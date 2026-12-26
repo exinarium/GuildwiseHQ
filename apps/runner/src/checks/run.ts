@@ -17,6 +17,11 @@ import {
   type HandoffGuard,
   type IntegrationSuite,
   isSafeRelativeDir,
+  loadAtTimeoutText,
+  type MachineLoad,
+  machineLoadLine,
+  overloadedText,
+  overloadedTimeout,
   timeoutRetryMin,
   UNIT_BUDGET_MS,
   UNIT_HANDOFF_TIMEOUT_MIN,
@@ -143,6 +148,22 @@ export interface RunChecksInput {
     allowanceMs: number;
     /** Called when a retry starts (progress line; the in-flight deadline grows by `retryMs`). */
     onRetry?: (r: TimeoutRetryStart) => void;
+    /** Called when an overloaded timeout starts waiting for the load to drop before its retry (GWP-744). */
+    onWait?: (w: TimeoutRetryWait) => void;
+  };
+  /**
+   * Reads the machine load after a timed-out run (GWP-744). An overloaded first timeout waits for the load to drop
+   * (at most `maxWaitMs`) inside the one timeout retry. Absent: no snapshot and no wait (the behaviour before).
+   */
+  load?: {
+    snapshot(): Promise<MachineLoad | undefined>;
+    waitForDrop(
+      threshold: number,
+      maxMs: number,
+      signal?: AbortSignal,
+    ): Promise<{ waitedMs: number; dropped: boolean }>;
+    /** The longest an overloaded timeout waits before its retry (ms; the runner setting). */
+    maxWaitMs: number;
   };
   /** Test seam: the length of one minute for the suites' own limits (production 60_000). */
   minuteMs?: number;
@@ -159,7 +180,21 @@ export interface TimeoutRetryStart {
   kind: 'check' | 'unit';
   firstLimitMin: number;
   retryLimitMin: number;
+  /** What the retry adds to the deadline: its grant plus the time it waited for the load to drop. */
   retryMs: number;
+  /** How long it waited for the load to drop first (ms; 0: no wait). */
+  waitedMs: number;
+  /** The first run timed out while the machine was overloaded. */
+  overloaded?: MachineLoad;
+}
+
+/** An overloaded timeout that waits for the load to drop before its retry (GWP-744). */
+export interface TimeoutRetryWait {
+  name: string;
+  kind: 'check' | 'unit';
+  firstLimitMin: number;
+  load: MachineLoad;
+  maxWaitMs: number;
 }
 
 /** What happened to one guard test of the repository at this handoff. */
@@ -641,6 +676,21 @@ function refusalText(
     } else if (ev.unfinished) {
       lines.push(`${what} "${ev.name}" (\`${ev.command}\`) did not finish (no failures): ${ev.summary}.`);
       if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
+    } else if (overloadedTimeout(ev)) {
+      const m = (ev.load?.retry ?? ev.load?.first) as MachineLoad;
+      lines.push(
+        `${what} "${ev.name}" (\`${ev.command}\`) timed out because the machine was overloaded: ${overloadedText(m).replace(/^The machine was overloaded: /, '')} This is an environment problem on this workstation, not a failure in your code or in the check.`,
+      );
+      if (ev.timeoutRetry?.retryLimitMin)
+        lines.push(
+          ev.load?.waitedMs
+            ? `It was run once more after waiting ${plural(Math.max(1, Math.round(ev.load.waitedMs / 60_000)), 'minute')} for the load to drop, and timed out again.`
+            : 'It was run once more and timed out again.',
+        );
+      lines.push(
+        'Wait a few minutes and run `aom handoff` again: the checks run afresh. Do not change the check, its limits or the tests.',
+      );
+      if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
     } else if (ev.status === 'error' || ev.status === 'timeout') {
       lines.push(
         `${what} "${ev.name}" (\`${ev.command}\`) did not produce a verdict (${ev.status === 'timeout' ? 'timed out' : 'error'}): ${ev.summary}.`,
@@ -649,6 +699,8 @@ function refusalText(
         lines.push(
           `It ran past its own time limit, so this is not a finding in your code. If the workstation was busy, the project owner can raise the limit: ${checkTimeLimitHint(ev.kind)}. Ask with \`aom question --topic environment\`, quoting this.`,
         );
+      const at = ev.status === 'timeout' ? (ev.load?.retry ?? ev.load?.first) : undefined;
+      if (at) lines.push(loadAtTimeoutText(at));
       if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
     } else {
       lines.push(`${what} "${ev.name}" (\`${ev.command}\`) fails: ${ev.summary}.`);
@@ -678,12 +730,20 @@ function refusalText(
     if (log) lines.push(`Full output: ${log}`);
     parts.push(lines.join('\n'));
   }
+  // every blocking row timed out on an overloaded machine: wait and run again, no question (it would Block the card)
+  const allOverloaded = blocking.length > 0 && blocking.every(({ ev }) => overloadedTimeout(ev));
   parts.push(
-    [
-      'Every lint, format and typecheck finding blocks, in any file of the repository, also in files you did not change. Fix them, commit, then run `aom handoff` again.',
-      'If a check itself cannot run here (a missing tool, a broken environment), ask with `aom question --topic environment`, quoting this.',
-      'Nothing was handed on.',
-    ].join('\n'),
+    (allOverloaded
+      ? [
+          'The machine was overloaded by other work: this is not a failure in your code. Wait a few minutes, then run `aom handoff` again.',
+          'Nothing was handed on.',
+        ]
+      : [
+          'Every lint, format and typecheck finding blocks, in any file of the repository, also in files you did not change. Fix them, commit, then run `aom handoff` again.',
+          'If a check itself cannot run here (a missing tool, a broken environment), ask with `aom question --topic environment`, quoting this.',
+          'Nothing was handed on.',
+        ]
+    ).join('\n'),
   );
   if (guardText) parts.push(guardText);
   const text = parts.join('\n\n');
@@ -1034,6 +1094,12 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       const ownMs = job.timeoutMin * minuteMs;
       let { cap, durationMs, output, log } = await attempt(l, Math.min(ownMs, remaining), '');
       let budgetCut = cap.timedOut && remaining < ownMs;
+      // GWP-744: the machine load at a timeout (also one cut by the budget); a probe failure never changes the verdict
+      const snapshot = async (): Promise<MachineLoad | undefined> =>
+        i.load ? await i.load.snapshot().catch(() => undefined) : undefined;
+      const firstLoad = cap.timedOut && !cap.aborted ? await snapshot() : undefined;
+      let retryLoad: MachineLoad | undefined;
+      let waitedMs = 0;
       // GWP-454: a handoff run stopped at its own limit (not by the budget, not with a failure already seen) runs once more
       let timeoutRetry: CheckEvidence['timeoutRetry'];
       let firstMin: number | undefined;
@@ -1053,11 +1119,30 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         if (grantMs < ownMs) {
           retryNote = `; not retried: the timeout retries of this handoff already added ${plural(Math.ceil(reservedMs / 60_000), 'minute')}`;
         } else {
+          // an overloaded first timeout may wait for the load to drop first, within what the allowance has left (GWP-744)
+          const waitMs =
+            firstLoad?.overloaded && i.load
+              ? Math.max(0, Math.min(i.load.maxWaitMs, i.timeoutRetry.allowanceMs - reservedMs - grantMs))
+              : 0;
           // claimed now, with no await between the check above and this line: a parallel run cannot claim it too
-          reservedMs += grantMs;
+          reservedMs += grantMs + waitMs;
           let started = false;
           try {
-            if (!(await reapGroup(cap.pid))) {
+            const reaped = await reapGroup(cap.pid);
+            if (reaped && waitMs > 0 && i.load && firstLoad && !i.signal?.aborted) {
+              i.timeoutRetry.onWait?.({
+                name: suite.name,
+                kind: job.kind,
+                firstLimitMin: job.timeoutMin,
+                load: firstLoad,
+                maxWaitMs: waitMs,
+              });
+              const w = await i.load
+                .waitForDrop(firstLoad.threshold, waitMs, i.signal)
+                .catch(() => ({ waitedMs: 0, dropped: false }));
+              waitedMs = Math.min(waitMs, Math.max(0, Math.round(w.waitedMs)));
+            }
+            if (!reaped) {
               retryNote = "; not retried: the first run's processes did not stop";
             } else if (!i.signal?.aborted) {
               let l2: CheckLaunch;
@@ -1073,9 +1158,9 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
                 );
               }
               started = true;
-              // the deadline grows by the retry's own limit: it is never cut by the budget and later jobs lose no time
-              extraMs += grantMs;
-              group.budget += grantMs;
+              // the deadline grows by the retry's own limit and its wait: it is never cut by the budget and later jobs lose no time
+              extraMs += grantMs + waitedMs;
+              group.budget += grantMs + waitedMs;
               const retryLimitMin = Math.max(
                 job.timeoutMin,
                 Math.min(retryMin, Math.floor(grantMs / minuteMs)),
@@ -1085,7 +1170,9 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
                 kind: job.kind,
                 firstLimitMin: job.timeoutMin,
                 retryLimitMin,
-                retryMs: grantMs,
+                retryMs: grantMs + waitedMs,
+                waitedMs,
+                ...(firstLoad?.overloaded ? { overloaded: firstLoad } : {}),
               });
               const firstDurationMs = durationMs;
               l = l2;
@@ -1095,16 +1182,26 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               timeoutRetry = { firstLimitMin: job.timeoutMin, retryLimitMin, firstDurationMs };
               firstMin = job.timeoutMin;
               judgeMin = retryLimitMin;
+              const waitText = waitedMs
+                ? `; it waited ${plural(Math.max(1, Math.round(waitedMs / 60_000)), 'minute')} for the load to drop before the retry`
+                : '';
+              const overloadedFirst = firstLoad?.overloaded
+                ? ` because the machine was overloaded (${machineLoadLine(firstLoad)})`
+                : '';
               retryNote =
                 cap.timedOut && !cap.aborted
-                  ? ''
+                  ? waitText
                   : !cap.aborted && cap.spawnError === undefined && cap.exitCode === 0
-                    ? `; the first run timed out after ${plural(job.timeoutMin, 'minute')}, passed on retry (limit ${plural(retryLimitMin, 'minute')})`
-                    : ` (after the first run timed out after ${plural(job.timeoutMin, 'minute')})`;
+                    ? overloadedFirst
+                      ? `; passed on retry; the first run timed out after ${plural(job.timeoutMin, 'minute')}${overloadedFirst}, and the retry ran after the load dropped (limit ${plural(retryLimitMin, 'minute')})`
+                      : `; the first run timed out after ${plural(job.timeoutMin, 'minute')}, passed on retry (limit ${plural(retryLimitMin, 'minute')})`
+                    : ` (after the first run timed out after ${plural(job.timeoutMin, 'minute')}${overloadedFirst})${waitText}`;
+              if (cap.timedOut && !cap.aborted) retryLoad = await snapshot();
             }
           } finally {
-            // a retry that did not start gives its share back
-            if (!started) reservedMs -= grantMs;
+            // a retry that did not start gives its share back; one that started gives back the wait it did not use
+            if (!started) reservedMs -= grantMs + waitMs;
+            else reservedMs -= waitMs - waitedMs;
           }
         }
       }
@@ -1234,6 +1331,26 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           }
         }
       }
+      if (firstLoad) {
+        ev.load = {
+          first: firstLoad,
+          ...(retryLoad ? { retry: retryLoad } : {}),
+          ...(waitedMs ? { waitedMs } : {}),
+        };
+        if (overloadedTimeout(ev)) {
+          const m = retryLoad ?? firstLoad;
+          const busy = m.busiest
+            .slice(0, 3)
+            .map((b) => `${b.label} ${Math.round(b.cpuPct)}%`)
+            .join(', ');
+          ev.summary =
+            `the machine was overloaded (${machineLoadLine(m)}${busy ? `; busiest: ${busy}` : ''}): ${ev.summary}`.slice(
+              0,
+              500,
+            );
+          if (notRun) notRun = ev.summary.slice(0, 300);
+        }
+      }
       return {
         ev,
         log,
@@ -1348,7 +1465,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     const notRetried = e.timeoutRetry !== undefined && e.timeoutRetry.retryLimitMin === undefined;
     return e.status === 'passed'
       ? e.timeoutRetry?.retryLimitMin
-        ? `${n} passed on retry (the first run timed out at its ${e.timeoutRetry.firstLimitMin}-min limit; retry limit ${e.timeoutRetry.retryLimitMin} min)`
+        ? `${n} passed on retry (the first run timed out at its ${e.timeoutRetry.firstLimitMin}-min limit${e.load?.first.overloaded ? ' while the machine was overloaded' : ''}; retry limit ${e.timeoutRetry.retryLimitMin} min)`
         : `${n} passed`
       : e.status === 'deferred'
         ? `${n}: ${e.summary}`
@@ -1360,7 +1477,9 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               ? notRetried
                 ? `${n} timed out (no failures), not retried`
                 : `${n} not finished (no failures)`
-              : e.status === 'timeout' && notRetried
+              : overloadedTimeout(e)
+                ? `${n} timed out (the machine was overloaded)${notRetried ? ', not retried' : ''}`
+                : e.status === 'timeout' && notRetried
                 ? `${n} timed out, not retried`
                 : `${n} ${e.status}`;
   });

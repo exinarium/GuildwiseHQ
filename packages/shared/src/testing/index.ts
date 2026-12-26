@@ -40,6 +40,8 @@ export const DESK_SUBKIND = {
   leftoverContainers: 'leftover_containers',
   /** A handoff check produced no verdict (error or timeout) twice in a row on a project: one alert per project and check. */
   handoffCheckBroken: 'handoff_check_broken',
+  /** A handoff check timed out while the workstation was overloaded (an environment problem): one alert per workstation. */
+  machineOverloaded: 'machine_overloaded',
   bugReported: 'bug_reported',
   /** A clone on a workstation where git fails (for example an empty `.git/commondir`) stayed broken for minutes: one item per clone. */
   brokenClone: 'broken_clone',

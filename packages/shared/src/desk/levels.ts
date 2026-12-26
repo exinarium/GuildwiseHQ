@@ -151,6 +151,7 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   merge_check_paused: 'retry', // MERGE_CHECK_PAUSED_SUBKIND (server): It is fixed: test again
 
   // ---- notices (routine only while closing them does nothing else)
+  [DESK_SUBKIND.machineOverloaded]: 'notice',
   ceo_report: 'notice',
   ceo_notice: 'notice',
   ceo_graduated: 'notice',

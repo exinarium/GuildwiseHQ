@@ -104,6 +104,9 @@ import {
   uuidv7,
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
+  busiestLine,
+  machineLoadLine,
+  overloadedTimeout,
 } from '@aom/shared';
 import {
   isReadOnlyWorktreeRole,
@@ -162,6 +165,15 @@ import {
   type RunChecksResult,
   runHandoffChecks,
 } from '../checks/run.ts';
+import {
+  type LoadSource,
+  OVERLOAD_FACTOR_DEFAULT,
+  OVERLOAD_WAIT_MAX_MIN_DEFAULT,
+  realLoadSource,
+  type ShiftLabel,
+  takeSnapshot,
+  waitForLoadDrop,
+} from '../checks/machine-load.ts';
 import { handoffConcurrency } from '../checks/schedule.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';
@@ -953,6 +965,12 @@ export interface SupervisorDeps {
   conflictAbortGraceMs?: number;
   /** The runner config's `handoffChecksConcurrency` (absent: half the CPUs). */
   checksConcurrency?: () => number | undefined;
+  /** The runner config's `handoffOverloadFactor` (absent: `OVERLOAD_FACTOR_DEFAULT`). */
+  overloadFactor?: () => number | undefined;
+  /** The runner config's `handoffOverloadWaitMin` (absent: `OVERLOAD_WAIT_MAX_MIN_DEFAULT`). */
+  overloadWaitMaxMin?: () => number | undefined;
+  /** Test hook: where the machine load at a check timeout is read (default: `realLoadSource()`). */
+  loadSource?: LoadSource;
   /** Test hook: how a card worktree's submodules are filled (default: `initWorktreeSubmodules`). */
   initWorktreeSubmodules?: typeof initWorktreeSubmodules;
   /** Test hook: the offline submodule fill of the conflict pre-move check folder. */
@@ -7697,14 +7715,26 @@ export class ShiftSupervisor {
             totalBudgetMs: Math.max(0, totalMs - (Date.now() - startedAt)),
             handoffBudgetMs: totalMs,
             // GWP-454: a run stopped at its own limit runs once more; all retries add at most the budget again
+            load: this.checkLoad(),
             timeoutRetry: {
               allowanceMs: totalMs,
-              onRetry: (r) => {
-                const line = `${r.kind === 'unit' ? 'unit tests ' : ''}"${r.name}" timed out at its own ${r.firstLimitMin}-min limit; running it once more with ${r.retryLimitMin} min`;
+              // GWP-744: an overloaded timeout waits for the load to drop before its one retry
+              onWait: (w) => {
+                const busy = w.load.busiest
+                  .slice(0, 3)
+                  .map((b) => `${b.label} ${Math.round(b.cpuPct)}%`)
+                  .join(', ');
+                const line = `${w.kind === 'unit' ? 'unit tests ' : ''}"${w.name}" timed out at its own ${w.firstLimitMin}-min limit while the machine was overloaded (${machineLoadLine(w.load)}${busy ? `; busiest: ${busy}` : ''}); waiting up to ${Math.max(1, Math.ceil(w.maxWaitMs / 60_000))} min for the load to drop before running it once more`;
                 this.log.info(`${msg.brief.card.ref}: handoff checks: ${line}`);
                 this.addProgress(s, 'status', line);
-                // keeps "at most N more minutes" true for a repeat `aom handoff`
-                if (s.checksInFlight) s.checksInFlight.totalMs += r.retryMs;
+                if (s.checksInFlight) s.checksInFlight.totalMs += w.maxWaitMs;
+              },
+              onRetry: (r) => {
+                const line = `${r.kind === 'unit' ? 'unit tests ' : ''}"${r.name}" timed out at its own ${r.firstLimitMin}-min limit; running it once more with ${r.retryLimitMin} min${r.waitedMs ? ` (after waiting ${Math.max(1, Math.round(r.waitedMs / 60_000))} min for the load to drop)` : ''}`;
+                this.log.info(`${msg.brief.card.ref}: handoff checks: ${line}`);
+                this.addProgress(s, 'status', line);
+                // keeps "at most N more minutes" true for a repeat `aom handoff` (the wait was added by onWait)
+                if (s.checksInFlight) s.checksInFlight.totalMs += r.retryMs - r.waitedMs;
               },
             },
             scope: {
@@ -7859,13 +7889,44 @@ export class ShiftSupervisor {
    * A refused handoff's checks go to the server as a card comment carrying the results (stored, shown on the card, and
    * counted for the desk alert). Not sent again for the same refusal text in this shift. Fire and forget.
    */
+  /** How a check timeout reads the machine load and waits for it to drop (GWP-744). */
+  private checkLoad(): NonNullable<Parameters<typeof runHandoffChecks>[0]['load']> {
+    const src = this.deps.loadSource ?? realLoadSource();
+    const factor = this.deps.overloadFactor?.() ?? OVERLOAD_FACTOR_DEFAULT;
+    const labelOf = (id: string): ShiftLabel => {
+      const a = this.active.get(id);
+      if (!a) return { label: `session ${id.slice(0, 8)}` };
+      const m = a.msg;
+      const role = m.agent.isDevops ? 'devops' : m.agent.roleKey;
+      if (m.kind === 'card' && m.brief.card?.ref)
+        return { label: `${m.brief.card.ref} ${role}`, cardRef: m.brief.card.ref, role };
+      return { label: `${m.kind} ${role}`, role };
+    };
+    return {
+      snapshot: () => takeSnapshot(src, { factor, labelOf }),
+      waitForDrop: (threshold, maxMs, signal) =>
+        waitForLoadDrop(src, threshold, maxMs, signal ? { signal } : {}),
+      maxWaitMs: (this.deps.overloadWaitMaxMin?.() ?? OVERLOAD_WAIT_MAX_MIN_DEFAULT) * 60_000,
+    };
+  }
+
   private postRefusal(s: ActiveShift, refusal: string, checks: CheckEvidence[], headSha: string): void {
     const hash = createHash('sha256').update(refusal).digest('hex').slice(0, 16);
     if (s.lastRefusalHash === hash) return;
     s.lastRefusalHash = hash;
     const blocking = checks.filter((c) => !checkStatusPasses(c.status));
+    // GWP-744: a timeout row names the machine load and the busiest shifts at its timeout
+    const loadText = (c: CheckEvidence): string => {
+      const m = c.status === 'timeout' ? (c.load?.retry ?? c.load?.first) : undefined;
+      if (!m) return '';
+      const busy = busiestLine(m);
+      return `; machine load: ${machineLoadLine(m)}${busy ? `; busiest shifts: ${busy}` : ''}${overloadedTimeout(c) ? '; an environment problem, not a failing check' : ''}`;
+    };
     const note = `The handoff checks refused this handoff at ${headSha.slice(0, 10)}: ${blocking
-      .map((c) => `${c.kind === 'unit' ? 'unit tests ' : ''}"${c.name}" ${c.status} (${c.summary})`)
+      .map(
+        (c) =>
+          `${c.kind === 'unit' ? 'unit tests ' : ''}"${c.name}" ${c.status} (${c.summary}${loadText(c)})`,
+      )
       .join('; ')}`.slice(0, 4000);
     this.deps.transport.send('shift.report', {
       shiftId: s.msg.shiftId,
@@ -8442,6 +8503,7 @@ export class ShiftSupervisor {
         logDir,
         launch,
         signal,
+        load: this.checkLoad(),
       });
       if (fast.aborted || signal.aborted) return aborted();
       const fastC = classifyPreMove(fast, prepProblem);
@@ -8483,6 +8545,7 @@ export class ShiftSupervisor {
           logDir,
           launch,
           signal,
+          load: this.checkLoad(),
           assistantPack: false,
           budgetMs: Math.max(0, CHECKS_BUDGET_MS - (Date.now() - started)),
         });

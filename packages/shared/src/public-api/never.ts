@@ -60,6 +60,7 @@ export const ENVIRONMENT_DESK_SUBKINDS: ReadonlySet<string> = new Set([
   DESK_SUBKIND.testEnvironment,
   DESK_SUBKIND.runStopTimeout,
   DESK_SUBKIND.handoffCheckBroken,
+  DESK_SUBKIND.machineOverloaded,
 ]);
 
 const NEVER_SUBKIND_REASON: Record<string, NeverReason> = {
