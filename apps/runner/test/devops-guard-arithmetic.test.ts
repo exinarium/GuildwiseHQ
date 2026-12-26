@@ -130,6 +130,23 @@ const REFUSED: string[] = [
   'y=${X:- GIT_CONFIG_COUNT = 5 }; echo $((y))',
   'export y=${X:- GIT_CONFIG_COUNT = 5 }; echo $((y))',
   'local y=${X:- GIT_CONFIG_COUNT++ }',
+  // the words after a `${ }` the guard cannot close (`${X:-{}` ends at the first `}` in bash) are still judged
+  'N=GIT_CONFIG_COUNT; y=${X:-{} a[$N=0]=1',
+  'X=1; declare -i y=${X:-{} z=1 GIT_CONFIG_COUNT',
+  `N=GIT_CONFIG_COUNT; y="\${X:-'}" a[$N=0]=1`,
+  // a `${ }` default word as an operand of an arithmetic test in `[[ ]]`
+  '[[ ${X:-++GIT_CONFIG_COUNT$X|=8} -eq 1 ]]',
+  '[[ --${X:-GIT_CONFIG_COUNT = 5 } -eq 1 ]]',
+  '[[ 1 -eq --${X:-GIT_CONFIG_COUNT = 5 } ]]',
+  '[[ ${X:-GIT_CONFIG_COUNT|=8} -eq 1 ]]',
+  '[[ ${X:-GIT_CONFIG_COUNT&=8} -eq 1 ]]',
+  '[[ ${X:-GIT_CONFIG_COUNT<<=8} -eq 1 ]]',
+  // `|`, `&`, `<` inside `${ }`: bash keeps them in the word, the guard ends the word there
+  'let ${X:-GIT_CONFIG_COUNT|=8}',
+  'declare -i n=${X:-GIT_CONFIG_COUNT|=8}',
+  'y=${X:-GIT_CONFIG_COUNT|=8}; (( y ))',
+  'declare -i n=1 m=${X:- GIT_CONFIG_COUNT\\<<=1 }',
+  'let ${X:- GIT_CONFIG_COUNT\\<<=1 }',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -315,6 +332,11 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     // a value with unquoted spaces inside `${ }` and no protected write
     'V=${X:- a b }; echo "$V"',
     'n=${X:- 1 + 2 }; echo "$n"',
+    // a `${ }` operand of `[[ ]]` that reads a protected name, or is not compared as a number
+    '[[ ${X:-1} -eq 1 ]]',
+    '[[ ${X:-GIT_CONFIG_COUNT} -eq 1 ]]',
+    '[[ $GIT_CONFIG_COUNT -eq 0 ]] && echo none',
+    '[[ ${X:-a|b} == x ]]',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

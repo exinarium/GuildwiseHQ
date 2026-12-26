@@ -5440,8 +5440,8 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
     target = args[0];
   else if (cmd === 'let') {
     // GWP-723: each argument is an arithmetic expression (comma lists, `++x`, `x += 1`)
-    for (const a of args) {
-      const name = arithWrite(a);
+    for (let k = 0; k < args.length; k++) {
+      const name = arithWrite(args[k] as string) ?? redirectHidden(braceJoined(args, k)[0], seg);
       if (name !== null) return gitSessionArith(name, '`let`');
     }
   } else if (cmd === 'printf') {
@@ -5458,7 +5458,7 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
       .map((a) => a.slice(a.indexOf('=') + 1))
       .find((v) => GIT_SESSION_VARS.test(plain(v)));
   if (target !== undefined) return gitSessionDropped(plain(target), `\`${cmd}\` into`);
-  return gitSessionArithArgs(cmd, args);
+  return gitSessionArithArgs(cmd, args, seg);
 }
 
 /** GWP-723: an arithmetic write: `=`, `op=` (not `==`, `!=`, `<=`, `>=`), `++` or `--` right after the target. */
@@ -5470,6 +5470,30 @@ const arithProtected = (name: string): boolean => GIT_LOAD_VARS.test(name);
 /** GWP-723: every arithmetic operator that holds `=`, `++` or `--`; the comparisons among them are not writes. */
 const ARITH_OPS = /<<=|>>=|\*\*=|==|!=|<=|>=|\+\+|--|[-+*/%&^|]=|=/g;
 const ARITH_COMPARE = /^(?:==|!=|<=|>=)$/;
+
+/** GWP-723: the index of the first `${` that the text does not close, -1 when every `${` closes in it. */
+function unclosedBrace(w: string): number {
+  for (const m of w.matchAll(/\$\{/g))
+    if (matchClose(w, (m.index ?? 0) + 1, '{', '}') >= w.length) return m.index ?? 0;
+  return -1;
+}
+
+/**
+ * GWP-723: the first protected name (`arithProtected`) in a text: a whole name, or the end of a `$NAME` run
+ * (`$XGIT_CONFIG_COUNT`, where a removed quote may have ended `$X`); null when there is none.
+ */
+function protectedNameIn(text: string): string | null {
+  for (const m of text.matchAll(/[A-Za-z_]\w*/g)) {
+    const name = m[0];
+    if (arithProtected(name)) return name;
+    if (text[(m.index ?? 0) - 1] !== '$') continue;
+    for (let s = 1; s < name.length; s++) {
+      const tail = name.slice(s);
+      if (/^[A-Za-z_]/.test(tail) && arithProtected(tail)) return tail;
+    }
+  }
+  return null;
+}
 
 /**
  * GWP-723: the first protected variable (`arithProtected`) an arithmetic expression assigns, increments or decrements;
@@ -5491,6 +5515,14 @@ const ARITH_COMPARE = /^(?:==|!=|<=|>=)$/;
 function arithWrite(expr: string, expansions = true): string | null {
   // bash joins a backslash-newline before it reads arithmetic; it removes quotes inside `(( ))`; `let` words are unquoted
   const t = expr.replace(/\\\n/g, '').replace(/["'\\]/g, '');
+  // `let ${X:-GIT_CONFIG_COUNT|=8}`: the guard ends a word at `|`, `&`, `;`, `<` or `>` even inside `${ }`, where bash
+  // does not, so the rest of the word (and its write operator) is not in this text: a protected name after a `${` the
+  // text does not close counts as written
+  const cut = unclosedBrace(t);
+  if (cut >= 0) {
+    const hidden = protectedNameIn(t.slice(cut));
+    if (hidden !== null) return hidden;
+  }
   const space = (p: number): boolean => t[p] === ' ' || t[p] === '\t' || t[p] === '\n';
   /** `$1`, `$$`, `$@`, ...: a parameter of one character ends at `p` (a name may start right after it). */
   const shortParam = (p: number): boolean => t[p - 1] === '$' && /[\d$@*#?!-]/.test(t[p] ?? '');
@@ -5538,7 +5570,7 @@ function arithWrite(expr: string, expansions = true): string | null {
     // parentheses, and a write operator after them is judged below
     const inside = !expansions && !braceParam(i) && /[)}`]/.test(t.slice(a));
     const glued = t[c] === '$' || t[c] === '`' || (b > 0 && expansionEnd(b - 1)) || inside;
-    return glued && (expansions || writeOps.length > 0);
+    return glued && (expansions || writeOps.length > 0 || cut >= 0);
   };
   for (let i = 0; i < t.length; i++) {
     const start = nameStart(i);
@@ -5608,16 +5640,31 @@ const subscriptOf = (w: string): string | null => {
 };
 
 /**
+ * GWP-723: `declare -i n=${X:- GIT_CONFIG_COUNT\<<=1 }`: the guard reads `<`, `>` and `<<` as redirects even inside
+ * `${ }`, where bash keeps them as text, so the write operator is not in the words. When the segment has a redirect, a
+ * protected name inside a `${ }` of a value or operand that may be arithmetic counts as written; null otherwise.
+ */
+function redirectHidden(w: string, seg: MaybeShellSegment): string | null {
+  const redirected =
+    seg.redirects.length +
+      (seg.inputs?.length ?? 0) +
+      (seg.heredocs?.length ?? 0) +
+      (seg.herestrings?.length ?? 0) >
+    0;
+  const at = w.indexOf('${');
+  return redirected && at >= 0 ? protectedNameIn(w.slice(at).replace(/["'\\]/g, '')) : null;
+}
+
+/**
  * GWP-723: the word at `from`, joined again with the words after it while it holds a `${` the shell has not closed yet:
  * the guard splits words at unquoted spaces, but bash reads `n=${X:- GIT_CONFIG_COUNT = 5 }` as one word. Returns the
- * word and the index of the last word it took.
+ * word and the index of the last word it took. Where `${` ends is only a guess (`${X:-{}` ends at the first `}` in bash),
+ * so the joined word is judged in addition to each word on its own, never instead of them.
  */
 function braceJoined(words: readonly string[], from: number): [string, number] {
-  const open = (w: string): boolean =>
-    [...w.matchAll(/\$\{/g)].some((m) => matchClose(w, (m.index ?? 0) + 1, '{', '}') >= w.length);
   let w = words[from] as string;
   let k = from;
-  while (k + 1 < words.length && open(w)) w += ` ${words[++k] as string}`;
+  while (k + 1 < words.length && unclosedBrace(w) >= 0) w += ` ${words[++k] as string}`;
   return [w, k];
 }
 
@@ -5640,7 +5687,11 @@ function arithAssign(w: string, how: string, integer = false): GuardVerdict | nu
  * name, the subscripts of the names unset, read, mapfile, getopts, wait or printf -v write, and the operands of `[[`
  * that are evaluated as arithmetic (`-eq`-style tests, `-v`). `args` start after the command word.
  */
-function gitSessionArithArgs(cmd: string, args: readonly string[]): GuardVerdict | null {
+function gitSessionArithArgs(
+  cmd: string,
+  args: readonly string[],
+  seg: MaybeShellSegment,
+): GuardVerdict | null {
   if (/^(declare|typeset|local|export|readonly)$/.test(cmd)) {
     const integer = args.some((a) => /^-[a-zA-Z]*i/.test(a));
     for (let k = 0; k < args.length; k++) {
@@ -5648,13 +5699,16 @@ function gitSessionArithArgs(cmd: string, args: readonly string[]): GuardVerdict
       if (a.startsWith('-') || a.startsWith('+')) continue;
       if (integer && arithProtected(a.replace(/[[=+][\s\S]*$/, '')))
         return gitSessionArith(a.replace(/[[=+][\s\S]*$/, ''), 'An integer declaration (`declare -i`)');
-      let r: GuardVerdict | null = null;
       if (isAssign(a)) {
+        // the word on its own, and joined with the words a `${ }` may take in; every later word is still judged
         const [w, last] = braceJoined(args, k);
-        r = arithAssign(w, 'A value for an integer variable', integer);
-        k = last;
+        const r =
+          arithAssign(a, 'A value for an integer variable', integer) ??
+          (last > k ? arithAssign(w, 'A value for an integer variable', integer) : null);
+        if (r) return r;
+        const hidden = redirectHidden(w, seg);
+        if (hidden !== null) return gitSessionArith(hidden, 'A value for an integer variable');
       }
-      if (r) return r;
       const sub = isAssign(a) ? null : subscriptOf(a);
       const inSub = sub === null ? null : arithWrite(sub);
       if (inSub !== null) return gitSessionArith(inSub, 'An array subscript');
@@ -5673,15 +5727,25 @@ function gitSessionArithArgs(cmd: string, args: readonly string[]): GuardVerdict
     return null;
   }
   if (cmd === '[[') {
+    const arithOp = (w: string | undefined): boolean => w !== undefined && /^-(eq|ne|lt|le|gt|ge)$/.test(w);
     for (let i = 0; i < args.length; i++) {
       const a = args[i] as string;
-      const operands = /^-(eq|ne|lt|le|gt|ge)$/.test(a)
+      const operands: (string | undefined)[] = arithOp(a)
         ? [args[i - 1], args[i + 1]]
         : a === '-v'
           ? [args[i + 1]]
           : [];
+      // `[[ --${X:-GIT_CONFIG_COUNT = 5 } -eq 1 ]]`: an operand is one word in bash, also when the guard split it inside
+      // `${ }`; joined again, it is judged when it stands next to an arithmetic test, or when its `${` does not close
+      // in this command (the guard ended it at `|`, `&` or `;`, so what it is compared with is not known)
+      const [w, last] = braceJoined(args, i);
+      if (last > i || unclosedBrace(w) >= 0) {
+        const next = args[last + 1];
+        if (arithOp(args[i - 1]) || args[i - 1] === '-v' || arithOp(next) || unclosedBrace(w) >= 0)
+          operands.push(w);
+      }
       for (const o of operands) {
-        const name = o === undefined ? null : arithWrite(o);
+        const name = o === undefined ? null : (arithWrite(o) ?? redirectHidden(o, seg));
         if (name !== null) return gitSessionArith(name, 'An arithmetic test in `[[ ]]`');
       }
     }
@@ -5699,11 +5763,22 @@ function gitSessionArithSeg(seg: MaybeShellSegment): GuardVerdict | null {
     if (name !== null)
       return gitSessionArith(name, 'Arithmetic (`(( ))`, `$(( ))`, a `for (( ))` header or `${ }`)');
   }
-  for (let k = 0; k < seg.words.length && isAssign(seg.words[k] as string); k++) {
+  // the assignments in front of the command: each word on its own, and joined with the words a `${ }` may take in
+  // (`n=${X:- GIT_CONFIG_COUNT = 5 }`); the words a join took in do not end the assignments, and are judged as well
+  const how = 'A value that may be evaluated as arithmetic';
+  let joinedTo = -1;
+  for (let k = 0; k < seg.words.length; k++) {
+    const a = seg.words[k] as string;
+    if (!isAssign(a)) {
+      if (k <= joinedTo) continue;
+      break;
+    }
     const [w, last] = braceJoined(seg.words, k);
-    const r = arithAssign(w, 'A value that may be evaluated as arithmetic');
+    const r = arithAssign(a, how) ?? (last > k ? arithAssign(w, how) : null);
     if (r) return r;
-    k = last;
+    const hidden = redirectHidden(w, seg);
+    if (hidden !== null) return gitSessionArith(hidden, how);
+    joinedTo = Math.max(joinedTo, last);
   }
   return null;
 }
