@@ -174,6 +174,9 @@ const REFUSED: string[] = [
   'let GIT_CONFIG_COUNT{${X},=0}',
   'let GIT_CONFIG_COUNT{${X:- a},=0}',
   'let GIT_CONFIG_COUNT{$(echo a),=0}',
+  // inside double quotes a backtick is plain text to brace expansion: the `"` in its run ends the quotes
+  'let "`printf %s "GIT_CONFIG_COUNT{,=0}"`"',
+  'let "`printf %s "++GIT_CONFIG_{COUNT,X}"`"',
 ];
 
 /** Where a form may stand: alone, after another command, in a subshell, a group or a command substitution. */
@@ -381,6 +384,8 @@ describe('GWP-723: reading and comparing in arithmetic, and other names, stay al
     'let n=${#arr[@]}',
     'let x=${count}*2',
     'let n=${#arr[@]}-1 i=${i}+1',
+    // a plain backtick inside double quotes
+    'let "x=`echo 1`"',
   ])('%s', (line) => {
     const v = judge(line);
     expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');

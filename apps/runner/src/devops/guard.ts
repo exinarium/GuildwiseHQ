@@ -5511,8 +5511,10 @@ function protectedNameIn(text: string): string | null {
  * reads them (`let GIT_CONFIG_COUNT{,' =0'}` runs `let GIT_CONFIG_COUNT 'GIT_CONFIG_COUNT =0'`): an unquoted `{` that is
  * not the `{` of a `${`, then an unquoted `,` or `..`, then an unquoted `}`. Quoted and escaped text neither counts nor
  * cancels it (the lexer's brace mark of a word misses `{,' =0'}`, `{,\ =0}` and `{${X},=0}`), and the commands of `$( )`,
- * `<( )`, `>( )` and backticks are skipped (they are judged on their own). A superset, so it fails closed: the braces are
- * not paired, a `{` inside a `${ }` counts too, and text it cannot read to its end counts as a brace expansion.
+ * `<( )` and `>( )` are skipped (they are judged on their own), as are backticks outside double quotes. Inside double
+ * quotes bash reads only a backslash and a `$( )` here, so a backtick there is plain text and a `"` inside its run ends
+ * the quotes: the braces after it are unquoted. A superset, so it fails closed: the braces are not paired, a `{` inside
+ * a `${ }` counts too, and text it cannot read to its end counts as a brace expansion.
  */
 function braceExpands(raw: string): boolean {
   // the index of the `)` of a substitution whose `(` is at `open`, -1 when the guard cannot read it to its end
@@ -5539,10 +5541,10 @@ function braceExpands(raw: string): boolean {
     else if ((c === '$' || c === '<' || c === '>') && next === '(') i = subEnd(i + 1);
     else if (c === '$' && next === '{') i++;
     else if (c === '"') {
-      // inside double quotes only a substitution or a backtick is read, to find the quote that ends them
+      // inside double quotes only a backslash or a substitution is read, to find the quote that ends them (as bash
+      // does: a backtick there is plain text)
       for (i++; i < raw.length && raw[i] !== '"'; i++) {
         if (raw[i] === '\\') i++;
-        else if (raw[i] === '`') i = closeAt(i, true);
         else if (raw[i] === '$' && raw[i + 1] === '(') i = subEnd(i + 1);
         if (i < 0) return true;
       }
