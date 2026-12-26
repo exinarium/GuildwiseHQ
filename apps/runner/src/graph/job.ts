@@ -23,7 +23,7 @@ export class GraphJobError extends Error {}
 
 export interface RunGraphJobOptions {
   timeoutMs?: number;
-  /** Called with the worker's pid once it started (tests use it to kill the worker mid-job). */
+  /** Called with the worker's pid once it started, before the job is handed over (tests use it to kill the worker). */
   onStart?: (pid: number) => void;
   /** The command that starts the worker (default `selfCommand('graph-worker')`; tests run the built `dist/graph-worker.mjs`). */
   command?: string[];
@@ -41,7 +41,9 @@ function workerEnv(): NodeJS.ProcessEnv {
  * event loop stays free for `aom` commands and the server while a repository is parsed, resolved and written. The child
  * reads blobs through `git cat-file --batch` only; every `git()` call was made by the runner before (src/graph/update.ts).
  * Rejects with `GraphIndexError` for a known failure the worker reported, and `GraphJobError` when the worker crashed, was
- * killed, or ran past `timeoutMs` (then it is killed): the graph on disk is the previous one, the manifest last.
+ * killed, or ran past `timeoutMs` (then it is killed): the graph on disk is the previous one, the manifest last. A worker
+ * that ends without an answer is always reported from its exit (code, signal, stderr tail), also one that was gone
+ * before it took its job: a failed send only kills the worker and adds a note, so one event gives one message.
  */
 export function runGraphJob(spec: GraphJobSpec, opts: RunGraphJobOptions = {}): Promise<IndexOutcome> {
   const timeoutMs = opts.timeoutMs ?? GRAPH_JOB_TIMEOUT_MS;
@@ -55,6 +57,7 @@ export function runGraphJob(spec: GraphJobSpec, opts: RunGraphJobOptions = {}): 
     let stderr = '';
     let settled = false;
     let timedOut = false;
+    let notHandedOver: Error | null = null;
     const finish = (err: Error | null, outcome?: IndexOutcome) => {
       if (settled) return;
       settled = true;
@@ -78,14 +81,13 @@ export function runGraphJob(spec: GraphJobSpec, opts: RunGraphJobOptions = {}): 
     child.on('error', (err) => finish(new GraphJobError(`the graph worker could not start: ${err.message}`)));
     // 'close', not 'exit': it comes after the IPC channel is drained, so a last 'done' message is never lost to the exit
     child.on('close', (code, signal) => {
-      if (timedOut)
-        finish(
-          new GraphJobError(`timed out after ${timeoutMs} ms${stderr.trim() ? `: ${stderr.trim()}` : ''}`),
-        );
+      const tail = stderr.trim() ? `: ${stderr.trim()}` : '';
+      if (timedOut) finish(new GraphJobError(`timed out after ${timeoutMs} ms${tail}`));
       else
         finish(
           new GraphJobError(
-            `ended without an answer (code ${code ?? 'none'}, signal ${signal ?? 'none'})${stderr.trim() ? `: ${stderr.trim()}` : ''}`,
+            `ended without an answer (code ${code ?? 'none'}, signal ${signal ?? 'none'})` +
+              `${notHandedOver ? `; the job was not handed over: ${notHandedOver.message}` : ''}${tail}`,
           ),
         );
     });
@@ -98,7 +100,10 @@ export function runGraphJob(spec: GraphJobSpec, opts: RunGraphJobOptions = {}): 
       opts.onStart?.(child.pid);
     }
     child.send({ type: 'job', spec }, (err) => {
-      if (err) finish(new GraphJobError(`the graph worker did not take the job: ${err.message}`));
+      if (!err || settled) return;
+      notHandedOver = err;
+      // the worker cannot get its job now: make sure it ends, so 'close' settles with its exit status and stderr
+      child.kill('SIGKILL');
     });
   });
 }
