@@ -25,6 +25,7 @@ import {
   BuildHandoffDataSchema,
   baseCommitNote,
   buildEvidenceProblem,
+  busiestLine,
   CHECKS_BUDGET_MS,
   CHECKS_POLICY,
   type CheckEvidence,
@@ -65,11 +66,13 @@ import {
   isTerminalReport,
   isValidReportPath,
   type LedgerMatch,
+  machineLoadLine,
   normalizeRemoteUrl,
   normalizeUrl,
   type OrgGraphScope,
   openE2eChanges,
   outcomeDataSchema,
+  overloadedTimeout,
   type PostAsPlan,
   PREP_OUTCOME,
   PREP_TASK_KINDS,
@@ -104,9 +107,6 @@ import {
   uuidv7,
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
-  busiestLine,
-  machineLoadLine,
-  overloadedTimeout,
 } from '@aom/shared';
 import {
   isReadOnlyWorktreeRole,
@@ -157,14 +157,6 @@ import { testFilesRpc } from '../checks/agent-test-run.ts';
 import { assistantPackApplies, regenerateAssistantPack } from '../checks/assistant-pack.ts';
 import { detectChecksFromRef, detectUnitSuitesFromRef, type RefReader } from '../checks/detect.ts';
 import { matchingGuards, presentGuards, withGuardNames } from '../checks/guards.ts';
-import { RegressionUnits } from '../checks/regression-units.ts';
-import {
-  capture,
-  forgetCheckResultsIn,
-  isFastCheck,
-  type RunChecksResult,
-  runHandoffChecks,
-} from '../checks/run.ts';
 import {
   type LoadSource,
   OVERLOAD_FACTOR_DEFAULT,
@@ -174,6 +166,14 @@ import {
   takeSnapshot,
   waitForLoadDrop,
 } from '../checks/machine-load.ts';
+import { RegressionUnits } from '../checks/regression-units.ts';
+import {
+  capture,
+  forgetCheckResultsIn,
+  isFastCheck,
+  type RunChecksResult,
+  runHandoffChecks,
+} from '../checks/run.ts';
 import { handoffConcurrency } from '../checks/schedule.ts';
 import { checkRunId } from '../checks/units.ts';
 import type { RunnerConfig } from '../config.ts';

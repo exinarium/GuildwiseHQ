@@ -168,6 +168,51 @@ describe('a refused handoff', () => {
     expect(alerts[0]?.body).toContain('unconfirm the check');
     r.ended(start.shiftId, 'reported');
   });
+
+  it('GWP-744: an overloaded timeout twice raises one machine_overloaded notice, never the broken alert', async () => {
+    await testerAtTest();
+    const start = await p.next('Tess');
+    await p.startShift(r, start);
+    const comment = { kind: 'comment', note: 'The handoff checks refused this handoff' };
+    const load = {
+      at: '2026-12-26T08:00:00.000Z',
+      load1: 112,
+      load5: 98,
+      load15: 60,
+      cores: 16,
+      threshold: 24,
+      overloaded: true,
+      busiest: [{ label: 'GWP-739 tester', cardRef: 'GWP-739', role: 'tester', cpuPct: 85, procs: 112 }],
+    };
+    const over = ev('timeout', {
+      summary: 'the machine was overloaded (load 112 on 16 cores): timed out after 5 minutes',
+      load: { first: load },
+    });
+    for (let k = 0; k < 3; k++)
+      await p.report(r, start.shiftId, comment, { checks: [over], headSha: 'abc1234', checksPolicy: 2 });
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='handoff_check_broken'`)).toHaveLength(0);
+    const notices = await q(
+      `SELECT title, body, blocking FROM desk_items WHERE subkind='machine_overloaded' AND status='open'`,
+    );
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.blocking).toBe(false);
+    expect(notices[0]?.title).toMatch(/^Workstation ".+" was overloaded during handoff checks$/);
+    expect(notices[0]?.body).toContain('The machine was overloaded: load 112 on 16 cores (5 min: 98).');
+    expect(notices[0]?.body).toContain('Busiest shifts: GWP-739 tester (85%, 112 processes).');
+    expect(notices[0]?.body).toContain('not a failing check');
+    // the load reaches the card note too (stored with the comment)
+    const msgs = await q(`SELECT data FROM thread_messages WHERE data ? 'handoffChecks'`);
+    expect(msgs[0]?.data.handoffChecks.checks[0].load.first.load1).toBe(112);
+    // a normal timeout twice afterwards still raises the broken alert, with the load line
+    const slow = ev('timeout', { load: { first: { ...load, load1: 9, load5: 8, overloaded: false } } });
+    await p.report(r, start.shiftId, comment, { checks: [slow], headSha: 'abc1234', checksPolicy: 2 });
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='handoff_check_broken'`)).toHaveLength(0);
+    await p.report(r, start.shiftId, comment, { checks: [slow], headSha: 'abc1234', checksPolicy: 2 });
+    const broken = await q(`SELECT body FROM desk_items WHERE subkind='handoff_check_broken'`);
+    expect(broken).toHaveLength(1);
+    expect(broken[0]?.body).toContain('Machine load at the timeout: load 9 on 16 cores (5 min: 8).');
+    r.ended(start.shiftId, 'reported');
+  });
 });
 
 const setPolicy2 = async (on: boolean) => {

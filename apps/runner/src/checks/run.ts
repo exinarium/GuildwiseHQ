@@ -1480,8 +1480,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
               : overloadedTimeout(e)
                 ? `${n} timed out (the machine was overloaded)${notRetried ? ', not retried' : ''}`
                 : e.status === 'timeout' && notRetried
-                ? `${n} timed out, not retried`
-                : `${n} ${e.status}`;
+                  ? `${n} timed out, not retried`
+                  : `${n} ${e.status}`;
   });
   const extraMin = Math.ceil(extraMs / 60_000);
   const retryText = extraMs

@@ -56,7 +56,9 @@ export async function handoffRefusalEvents(
   const ws0 = { name: undefined as string | undefined, loaded: false };
   const wsName = async () => {
     if (!ws0.loaded) {
-      ws0.name = (await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [workstationId]))?.name;
+      ws0.name = (
+        await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [workstationId])
+      )?.name;
       ws0.loaded = true;
     }
     return ws0.name ?? 'a workstation';
@@ -131,10 +133,10 @@ export const overloadedAlertTitle = (wsName: string): string =>
 /** The body of that notice: the load, the busiest shifts and what happened to the check. */
 export function overloadedAlertBody(c: CheckEvidence, cardRef: string): string {
   const m = finalLoad(c);
-  const waited = c.load?.waitedMs ? ` after waiting ${plural(Math.max(1, Math.round(c.load.waitedMs / 60_000)), 'minute')} for the load to drop` : '';
-  const retried = c.timeoutRetry?.retryLimitMin
-    ? ` It was retried once${waited} and timed out again.`
+  const waited = c.load?.waitedMs
+    ? ` after waiting ${plural(Math.max(1, Math.round(c.load.waitedMs / 60_000)), 'minute')} for the load to drop`
     : '';
+  const retried = c.timeoutRetry?.retryLimitMin ? ` It was retried once${waited} and timed out again.` : '';
   return `${m ? `${overloadedText(m)} ` : ''}The handoff of ${cardRef} was refused because "${c.name}" timed out.${retried} This is an environment problem on the workstation, not a failing check. Stop or slow down the busiest shift if it should not use the whole machine.`;
 }
 

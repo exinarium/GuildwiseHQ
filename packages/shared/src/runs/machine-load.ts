@@ -50,10 +50,7 @@ export function machineLoadLine(m: MachineLoad): string {
 export function busiestLine(m: MachineLoad, max = 6): string {
   return m.busiest
     .slice(0, max)
-    .map(
-      (b) =>
-        `${b.label} (${Math.round(b.cpuPct)}%${b.procs > 1 ? `, ${b.procs} processes` : ''})`,
-    )
+    .map((b) => `${b.label} (${Math.round(b.cpuPct)}%${b.procs > 1 ? `, ${b.procs} processes` : ''})`)
     .join(', ');
 }
 

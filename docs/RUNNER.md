@@ -656,6 +656,8 @@ GitHub uses your machine's `gh` CLI login (run `gh auth login` once).
 - **prepareWorktrees** (default `true`): prepare a card worktree the runner creates (the project's dependencies in the run-step sandbox; the submodules are filled separately, see "A new card worktree is prepared") before the agent starts; see "A new card worktree is prepared".
 - **maxRunEnvironments** (default `3`, enough for two test cards and a manual try): how many run environments this workstation holds at once ("Run a branch", below). The runner announces it in `hello`; a start beyond it is refused with the list of what runs. Restart the runner after changing it.
 - **runPortRange** (default `{ "from": 20000, "to": 29999 }`): where ports are allocated from when a service's default port is taken.
+- **handoffOverloadFactor** (0.5 to 10, default `1.5`): a handoff check that times out while the load average (the larger of the 1- and 5-minute figures) is above this x the cores counts as "the machine was overloaded" (see "Machine load at a timeout (GWP-744)" under "Handoff checks").
+- **handoffOverloadWaitMin** (0 to 30, default `5`): the longest an overloaded check timeout waits for the load to drop before its one retry, in minutes; `0` retries at once.
 
 ### Setting credentials
 
@@ -2947,6 +2949,35 @@ they share one total (below).
   for a timed-out row and the "cannot run" desk alert (`brokenCheckAlertBody`) name the limit field
   (`checkTimeLimitHint`). The conflict pre-move step, post-merge runs, regression units, CI jobs and the pack
   regeneration never retry.
+  An overloaded timeout (GWP-744, below) waits for the load to drop inside this same retry: a run still gets at most one
+  automatic retry per `aom handoff`, whichever reason applies.
+- **Machine load at a timeout (GWP-744).** After a run that timed out (also one cut by the budget, and in the conflict
+  pre-move step), the runner reads the machine load once (`checks/machine-load.ts`; never on a timer, capped at 5 s, a
+  probe failure never changes a verdict): `os.loadavg()` and the cores, and each process's share of the processor time.
+  On Linux that share comes from two `/proc/<pid>/stat` samples 1 s apart against the total ticks of `/proc/stat`; on
+  macOS from one `ps -A -ww -E -o pid=,ppid=,%cpu=,command=` (the recent average). No root is needed. A process whose
+  environment holds `AOM_SHIFT_ID` heads its shift's subtree (descendants by ppid); a process under a running shift is
+  labelled "<card ref> <role>" (other shift kinds: their kind and role; an unknown id: "session <id8>"); the runner's own
+  descendants are "handoff checks (runner)"; the rest is "other". The top 5 by share plus "other" are kept. Other
+  platforms record nothing. The row's evidence field `load` holds `first` (and `retry` when the retry also timed out,
+  and `waitedMs`).
+  - **Overloaded** means max(load1, load5) > `handoffOverloadFactor` (default 1.5) x cores; the last timeout of a row
+    decides. The status stays `timeout`; the summary starts with "the machine was overloaded (load 112 on 16 cores;
+    busiest: ...)". The refusal calls it an environment problem, not a failure in the code or the check, and says to wait
+    a few minutes and run `aom handoff` again; when every blocking row is an overloaded timeout it does not tell the
+    agent to ask a question. A timeout that is not overloaded keeps its text and gets one "Machine load at the timeout"
+    line.
+  - **The wait.** An overloaded first timeout that qualifies for the GWP-454 retry first waits for the load to drop:
+    load1 is read every 15 s until it is below the threshold, for at most `handoffOverloadWaitMin` (default 5 min), cut
+    to what the retry allowance has left, and ended by the shift's stop. The grant and the wait are claimed together, in
+    the same tick, and the unused part of the wait is given back. The deadline and the in-flight "at most N more
+    minutes" grow by the time waited. The progress line names the load, the busiest shifts and the wait.
+  - **Where it shows.** The refusal note on the card names the load and the busiest shifts of each timed-out row. The
+    server leaves overloaded rows out of the `handoff_check_broken` alert and its "twice in a row" rule, raises one open
+    `machine_overloaded` notice per workstation ("Workstation "x" was overloaded during handoff checks", an environment
+    item), and adds the load line to the broken-check alert of a normal timeout. An accepted handoff whose check passed
+    on its retry after an overloaded first timeout gets a system card note. A question that says "the machine was
+    overloaded" gets the environment problem key `env:<ws>:machine:overloaded`, so cards share one Desk question.
 - **One run, many short waits.** An agent's shell command is capped (15 minutes for Claude Code) and a command that is
   silent for 20 minutes trips the idle watchdog, so a total of 20 minutes or more cannot be one blocking `aom handoff`.
   The checks therefore run once in the background of the shift (`ActiveShift.checksInFlight`), and one `aom handoff` call
