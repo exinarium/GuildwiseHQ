@@ -367,13 +367,11 @@ describe('GWP-750: a nameref made with an option word built at run time', () => 
     ]);
   });
   describe('a run-time option word with a run-time target', () => {
-    refusedEverywhere([
-      'F=n; T=GIT_EXEC_PATH; declare -$F r=$T; r=/tmp/x; export GIT_EXEC_PATH; git status',
-    ]);
+    refusedEverywhere(['F=n; T=GIT_EXEC_PATH; declare -$F r=$T; r=/tmp/x; export GIT_EXEC_PATH; git status']);
     refused([
       'O=-n; T=GIT_EXEC_PATH; declare $O r="$T"; r=/tmp/x; export GIT_EXEC_PATH; git status',
       'F=n; declare -$F r=$T; r=/tmp/x; export GIT_EXEC_PATH; git status',
-      'F=n; T=PAGER; typeset -$F r=${T}; r=\'ssh host\'; export PAGER; git log',
+      "F=n; T=PAGER; typeset -$F r=${T}; r='ssh host'; export PAGER; git log",
       'F=n; T=GIT_SSH_COMMAND; local -$F r="$T"',
       'O=-n; [ -z x ] && O=+n; T=GIT_EXEC_PATH; declare $O r=$T; r=/tmp/x; git status',
       'O=-n; T=GIT_EXEC_PATH; declare -n +n $O r=$T; r=/tmp/x; git status',
