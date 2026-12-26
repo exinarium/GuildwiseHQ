@@ -5443,7 +5443,8 @@ function gitSessionWriter(words: readonly string[], seg: MaybeShellSegment): Gua
     // words a `${ }` may take in (`let ${X:- GIT_CONFIG_COUNT|=8 }`)
     for (let k = 0; k < args.length; k++) {
       const [w, last] = braceJoined(args, k);
-      const name = arithWrite(args[k] as string) ?? (last > k ? arithWrite(w) : null) ?? redirectHidden(w, seg);
+      const name =
+        arithWrite(args[k] as string) ?? (last > k ? arithWrite(w) : null) ?? redirectHidden(w, seg);
       if (name !== null) return gitSessionArith(name, '`let`');
     }
   } else if (cmd === 'printf') {
