@@ -305,3 +305,137 @@ describe('xargs that runs its input as code', () => {
     expect(v.reason).toContain(`xargs -I{} sh -c 'echo "$1"' _ {}`);
   });
 });
+
+/** The redirections bash allows anywhere in a declaration; none is a write the path rule refuses. */
+const REDIRECTIONS = [
+  '2>&1',
+  '>|/dev/null',
+  "<'a b'",
+  '<a\\ b',
+  "<'a;b'",
+  '<"$f"',
+  '<$(echo f)',
+  '<`echo f`',
+  "<<<'a b;c'",
+  '2>&-',
+  '>&2',
+  '<&0',
+  '&>/dev/null',
+  '{fd}</dev/null',
+];
+
+describe('a redirection does not hide an integer declaration', () => {
+  for (const declarer of ['declare', 'typeset', 'local'])
+    for (const r of REDIRECTIONS)
+      describe(`${declarer} ${r}`, () => {
+        const forms = [`${r} ${declarer} -i n`, `${declarer} ${r} -i n`, `${declarer} -i ${r} n`];
+        refused(
+          forms.map((d) =>
+            declarer === 'local' ? `f(){ ${d}; read n; }; f <<< ${P}` : `${d}; read n <<< ${P}`,
+          ),
+        );
+      });
+  refused([
+    'declare -g 2>&1 -i n; read n < f',
+    'declare -g >/dev/null -i n; read n < f',
+    'declare -gi 2>/dev/null n; read n < f',
+    'typeset -i <&0 n; read n < f',
+    'declare >>/dev/null -i n; read n < f',
+    'declare <>/dev/null -i n; read n < f',
+    'declare &>>/dev/null -i n; read n < f',
+    'declare <<EOF -i n; read n < f',
+    'declare 3< f -i n; read n < f',
+  ]);
+});
+
+describe('a redirection before a command word from a variable', () => {
+  refused([
+    'x=declare; 2>&1 $x -i n; read n < f',
+    'x=declare; >|/dev/null $x -i n; read n < f',
+    "x=declare; <'a b' $x -i n; read n < f",
+    "x=declare; <'a;b' $x -i n; read n < f",
+    'x=declare; <a\\ b $x -i n; read n < f',
+    'x=declare; <"$f" $x -i n; read n < f',
+    'x=declare; <$(echo f) $x -i n; read n < f',
+    "x=declare; <<<'a b;c' $x -i n; read n < f",
+    'x=declare; 2>&- $x -i n; read n < f',
+    'x=declare; >&2 $x -i n; read n < f',
+    'x=declare; <&0 $x -i n; read n < f',
+    'x=declare; $x 2>&1 -i n; read n < f',
+  ]);
+});
+
+describe('a redirection in a declaration, every position', () => {
+  refusedEverywhere([`declare 2>&1 -i n; read n <<< ${P}`, `declare <'a;b' -i n; read n <<< ${P}`]);
+});
+
+describe('a redirection in a declaration inside a code string', () => {
+  refused([
+    "eval 'declare 2>&1 -i n'; read n < f",
+    "bash -c 'declare 2>/dev/null -i n; read n < f'",
+    'bash -c "declare >\\"/dev/null\\" -i n; read n < f"',
+    "bash -c 'declare <'\\''a b'\\'' -i n; read n < f'",
+    "trap 'declare 2>&1 -i n' DEBUG; read n < f",
+  ]);
+});
+
+describe('the same redirections without an integer write stay allowed', () => {
+  allowed([
+    'declare 2>&1 -i n; read -r x < f',
+    "declare <'a b' -i n; read -r x < f",
+    "declare <'a;b' -i n; read -r x < f",
+    'declare <a\\ b -i n; read -r x < f',
+    "declare <<<'a b;c' -i n; read -r x < f",
+    'declare >&2 -i n; read -r x < f',
+    'x=declare; 2>&1 $x -i n; read -r y < f',
+    'read -r x 2>/dev/null < f',
+    'echo a 2>&1 | grep a',
+  ]);
+});
+
+describe('a process substitution is not a redirection', () => {
+  refused([
+    'declare -i n; cat <(echo a); read n < f',
+    'declare -i n; read n < <(cat f)',
+    'declare -i n; read n < <(echo $(cat f))',
+  ]);
+  allowed([
+    'diff <(sort a) <(sort b)',
+    'while read -r l; do echo "$l"; done < <(ls)',
+    'cat <(echo a) >(cat)',
+  ]);
+});
+
+describe('a word with more words than the brace reader reads', () => {
+  allowed([
+    'for i in {1..2000}; do echo $i; done',
+    'for i in {0001..2000}; do echo $i; done',
+    'for i in {1..2000}; do read -r l < f$i; done',
+    'echo f{1..2000}.txt',
+  ]);
+  refused([
+    'declare -i n; for i in {1..2000}; do echo $i; done',
+    'typeset -i n; for i in {1..2000}; do :; done; read n < f',
+    'f(){ local -i n; for i in {1..2000}; do :; done; read n; }; f < f',
+    'for i in {1..2000}$x; do echo $i; done; read -r n < f',
+    'x=echo; $x {1..2000}; read -r l < f',
+    'for w in d{e..e}clare{1..2000}; do echo $w; done; read -r n < f',
+  ]);
+});
+
+describe('an ANSI-C quoted word stays a word built at run time', () => {
+  refused([
+    "$'decl\\x61re' -i n; read n < f",
+    "declare $'-\\x69' n; read n < f",
+    "declare -i $'\\x6e'; read n < f",
+    "$'decl\\x61re' 2>&1 -i n; read n < f",
+    'declare $"-i" 2>&1 n; read n < f',
+  ]);
+  allowed(["echo $'a\\tb'", "printf '%s\\n' $'x\\ty' > /dev/null"]);
+});
+
+describe('a redirection nested deeper than the walker reads', () => {
+  const deep = (inner: string, levels: number): string =>
+    levels === 0 ? inner : `echo "$(${deep(inner, levels - 1)})"`;
+  refused([`${deep('declare 2>&1 -i n', 20)}; read n < f`]);
+});
