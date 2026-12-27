@@ -7675,7 +7675,9 @@ function withoutRedirections(s: string, moved: string[], depth: number): string 
       while (s[i] === ' ' || s[i] === '\t') i++;
       // the target: a process substitution as a whole, otherwise the word
       const end =
-        (s[i] === '<' || s[i] === '>') && s[i + 1] === '(' ? matchClose(s, i + 1, '(', ')') + 1 : wordEnd(s, i);
+        (s[i] === '<' || s[i] === '>') && s[i + 1] === '('
+          ? matchClose(s, i + 1, '(', ')') + 1
+          : wordEnd(s, i);
       const target = s.slice(i, Math.min(end, s.length));
       if (target !== '') moved.push(withoutRedirections(target, moved, depth + 1));
       out += ' ';
@@ -7710,7 +7712,11 @@ const DECLARATION_WORD = /(^|=)(declare|typeset|local|export|readonly)$/;
  * inside its braces (`d{e..e}clare`) or a declaration word once the braces and commas are gone (`de{,}clare`).
  */
 function mayBuildDeclaration(w: string): boolean {
-  return /[$`]/.test(w) || /\{[^}]*[A-Za-z]/.test(w) || /(declare|typeset|local|export|readonly)/.test(w.replace(/[{},]/g, ''));
+  return (
+    /[$`]/.test(w) ||
+    /\{[^}]*[A-Za-z]/.test(w) ||
+    /(declare|typeset|local|export|readonly)/.test(w.replace(/[{},]/g, ''))
+  );
 }
 
 /**
@@ -7758,7 +7764,10 @@ function integerNames(text: string): IntegerNames {
   };
   // GWP-760: a word with more words than the brace reader reads makes every name count only where it may hide a
   // declaration: the word itself may build one, or the line declares or runs a command word built at run time
-  if (long.length > 0 && (long.some(mayBuildDeclaration) || scan.some((t, i) => DECLARATION_WORD.test(t) || runTimeAt(i))))
+  if (
+    long.length > 0 &&
+    (long.some(mayBuildDeclaration) || scan.some((t, i) => DECLARATION_WORD.test(t) || runTimeAt(i)))
+  )
     any = true;
   for (let i = 0; i < scan.length; i++) {
     const t = scan[i] as string;

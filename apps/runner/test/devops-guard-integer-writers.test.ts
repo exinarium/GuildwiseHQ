@@ -330,7 +330,9 @@ describe('a redirection does not hide an integer declaration', () => {
       describe(`${declarer} ${r}`, () => {
         const forms = [`${r} ${declarer} -i n`, `${declarer} ${r} -i n`, `${declarer} -i ${r} n`];
         refused(
-          forms.map((d) => (declarer === 'local' ? `f(){ ${d}; read n; }; f <<< ${P}` : `${d}; read n <<< ${P}`)),
+          forms.map((d) =>
+            declarer === 'local' ? `f(){ ${d}; read n; }; f <<< ${P}` : `${d}; read n <<< ${P}`,
+          ),
         );
       });
   refused([
@@ -370,7 +372,7 @@ describe('a redirection in a declaration, every position', () => {
 describe('a redirection in a declaration inside a code string', () => {
   refused([
     "eval 'declare 2>&1 -i n'; read n < f",
-    'bash -c \'declare 2>/dev/null -i n; read n < f\'',
+    "bash -c 'declare 2>/dev/null -i n; read n < f'",
     'bash -c "declare >\\"/dev/null\\" -i n; read n < f"',
     "bash -c 'declare <'\\''a b'\\'' -i n; read n < f'",
     "trap 'declare 2>&1 -i n' DEBUG; read n < f",
