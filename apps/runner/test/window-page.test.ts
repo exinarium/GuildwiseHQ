@@ -89,7 +89,7 @@ class FakeEl {
   }
   listeners: Record<string, Array<() => void>> = {};
   addEventListener(type: string, fn: () => void) {
-    (this.listeners[type] ??= []).push(fn);
+    this.listeners[type] = [...(this.listeners[type] ?? []), fn];
   }
   get textContent(): string {
     return this.childNodes.map((c) => c.textContent).join('');

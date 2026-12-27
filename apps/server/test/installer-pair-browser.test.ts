@@ -60,7 +60,10 @@ describe('installer: the browser the installer opened is paired by a check text'
 
   it('not paired (no, timeout, Ctrl+C in the runner: exit 2): says so, asks no code, the install goes on', () => {
     setup = shHome();
-    const r = runSh(setup, `${STUB(2)}\nask_text() { echo "ASKED" >> "$STUB_LOG"; echo ""; }\nopen_approvals_page; echo after`);
+    const r = runSh(
+      setup,
+      `${STUB(2)}\nask_text() { echo "ASKED" >> "$STUB_LOG"; echo ""; }\nopen_approvals_page; echo after`,
+    );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('Not paired. Open http://127.0.0.1:47613/ any time');
     expect(r.stdout).not.toContain('can now open Approvals');
@@ -86,7 +89,12 @@ describe('installer: the browser the installer opened is paired by a check text'
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(LINK);
-    expect(r.log.split('\n').filter((l) => l.startsWith('report')).join('\n')).not.toContain(TOKEN);
+    expect(
+      r.log
+        .split('\n')
+        .filter((l) => l.startsWith('report'))
+        .join('\n'),
+    ).not.toContain(TOKEN);
     expect(r.log).toContain(`pair --installer ${ID}`);
   });
 
@@ -134,7 +142,8 @@ describe('installer: pair_code_from takes the code from a typed code or the past
   it('gives the same answers as the shared pairCodeFrom', () => {
     setup = shHome();
     const script = CASES.map(
-      ([input], i) => `printf '%s\\n' "${i}=[$(pair_code_from ${JSON.stringify(input).replace(/`/g, '\\`')})]"`,
+      ([input], i) =>
+        `printf '%s\\n' "${i}=[$(pair_code_from ${JSON.stringify(input).replace(/`/g, '\\`')})]"`,
     ).join('\n');
     const r = runSh(setup, `cd "$HOME"; touch K7M2-Q9.txt\n${script}`);
     expect(r.status, r.stderr).toBe(0);

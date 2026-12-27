@@ -413,7 +413,12 @@
     return [
       note ? h('p', { class: 'notice', text: note }) : null,
       h('p', { text: 'Type this code where the installer asks for it:' }),
-      h('div', { class: 'pair-code-box' }, h('div', { class: 'pair-code', text: p.code }), copyButton(p.code)),
+      h(
+        'div',
+        { class: 'pair-code-box' },
+        h('div', { class: 'pair-code', text: p.code }),
+        copyButton(p.code),
+      ),
       h('h2', { text: 'No installer open?' }),
       h('p', {
         text: 'Paste this command into a terminal on this computer and press Enter. Type yes when it asks.',
@@ -502,7 +507,11 @@
           const state = st.data.state;
           if (state === 'refused') {
             stopTimers();
-            const again = h('button', { class: 'btn primary', type: 'button', text: 'Pair with a code instead' });
+            const again = h('button', {
+              class: 'btn primary',
+              type: 'button',
+              text: 'Pair with a code instead',
+            });
             again.addEventListener('click', () => manual(null));
             steps.replaceChildren(...installerSteps(checkText, 'refused'), again);
           } else if (state === 'none') {

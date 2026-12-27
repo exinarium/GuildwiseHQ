@@ -7,8 +7,8 @@ import { assertNotAgentSession } from '../policy/integrity.ts';
 import { policyDir } from '../policy/store.ts';
 import { instanceOfUser } from '../setup/admin-command.ts';
 import { audit } from './audit.ts';
-import { LocalPasskeyStore, type PendingPasskey } from './local-passkeys.ts';
 import { INSTALL_ID_RE, InstallerPairStore } from './installer-pair.ts';
+import { LocalPasskeyStore, type PendingPasskey } from './local-passkeys.ts';
 import { DeviceStore, readPort, writePort } from './pairing.ts';
 import { localOrigin } from './passkey-register.ts';
 import { instanceLabel } from './server.ts';
@@ -466,10 +466,14 @@ export function registerApprovalsCommands(
     .description(
       'pair the browser that shows this code with this runner; the whole command pasted works too (needs a terminal)',
     )
-    .option('--installer <id>', 'pair the browser the installer opened (from installer-link), by its check text')
+    .option(
+      '--installer <id>',
+      'pair the browser the installer opened (from installer-link), by its check text',
+    )
     .action(async (code: string | undefined, o: { installer?: string }) => {
       try {
-        if (!!code === !!o.installer) throw new Error('use: approvals pair <code>  or  approvals pair --installer <id>');
+        if (!!code === !!o.installer)
+          throw new Error('use: approvals pair <code>  or  approvals pair --installer <id>');
         if (o.installer) process.exitCode = await approvalsPairInstaller(make(), o.installer);
         else await approvalsPair(make(), code as string);
       } catch (err) {

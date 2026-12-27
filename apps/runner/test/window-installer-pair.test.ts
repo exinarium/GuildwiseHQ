@@ -73,7 +73,7 @@ function terminal(
 
 const pageAsks = (e: Env, b: Browser, install?: string) =>
   post(e.port, '/api/pair', install === undefined ? { spki: b.spki } : { spki: b.spki, install });
-const pageState = async (e: Env, code: string) =>
+const pageState = async (e: Env, code: unknown) =>
   (await post(e.port, '/api/pair/state', { code })).json().state as string;
 
 describe('installer pairing: the page the installer opened, nothing typed', () => {
@@ -131,7 +131,7 @@ describe('installer pairing: the page the installer opened, nothing typed', () =
     expect(await run.done).toBe(INSTALLER_PAIR_EXIT.refused);
     expect(new DeviceStore(e.dir, () => e.clock.t).devices()).toEqual([]);
     // the request is dropped: its code pairs nothing later either
-    expect(new DeviceStore(e.dir, () => e.clock.t).findPending(p.code)).toBeNull();
+    expect(new DeviceStore(e.dir, () => e.clock.t).findPending(String(p.code))).toBeNull();
     expect(await pageState(e, p.code)).toBe('refused');
     expect(run.out).toContain('Not paired.');
     expect((await signIn(e.port, b, 'uat')).status).toBe(401);
@@ -206,7 +206,7 @@ describe('installer pairing: only the installer’s own request is ever offered'
     expect(await run.done).toBe(0);
     expect(run.questions).toEqual([`Pair the browser that shows ${mine.keyHash.slice(0, 8)}? (yes/no) `]);
     // the other request still waits for the manual path, untouched
-    expect(new DeviceStore(e.dir, () => e.clock.t).findPending(plain.code)).not.toBeNull();
+    expect(new DeviceStore(e.dir, () => e.clock.t).findPending(String(plain.code))).not.toBeNull();
   });
 
   it('a wrong token, a replaced session, an expired session or a closed terminal bind nothing', async () => {
@@ -292,7 +292,12 @@ describe('installer pairing: no page, or the person types a code instead', () =>
     const token0 = (await signIn(e.port, b, 'uat')).json().token as string;
     const { id, token } = link(e);
     const run = terminal(e, id, async () => 'yes');
-    const r = await post(e.port, '/api/pair/known', { install: token }, { authorization: `Bearer ${token0}` });
+    const r = await post(
+      e.port,
+      '/api/pair/known',
+      { install: token },
+      { authorization: `Bearer ${token0}` },
+    );
     expect(r.json().ok).toBe(true);
     expect(await run.done).toBe(0);
     expect(run.questions).toEqual([]);
@@ -311,12 +316,16 @@ describe('the manual path takes the pasted command', () => {
     [' k7m2-q9 '],
     ['"CODE"'],
     ['guildwise-runner approvals pair CODE'],
-    ['sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner approvals pair CODE'],
+    [
+      'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner approvals pair CODE',
+    ],
   ])('approvals pair %j pairs like the bare code', async (form) => {
     const e = await up();
     const b = await newBrowser();
     const code = (await pageAsks(e, b)).json().code as string;
-    const input = form.includes('CODE') ? form.replace('CODE', code) : form.replace('k7m2-q9', code.toLowerCase());
+    const input = form.includes('CODE')
+      ? form.replace('CODE', code)
+      : form.replace('k7m2-q9', code.toLowerCase());
     await approvalsPair(
       { dir: e.dir, instance: 'uat', now: () => e.clock.t, out: () => {}, ask: async () => 'yes' },
       input,
