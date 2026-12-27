@@ -121,7 +121,14 @@ beforeEach(() => {
           },
         ],
       });
-    if (path === '/api/auth/me') return json({ user: { id: ID(5) } });
+    if (path === '/api/auth/me')
+      return json({
+        user: { id: ID(5), email: 'a@b.test', displayName: 'A', role: 'member' },
+        isAdmin: false,
+        orgs: [{ id: ID(6), name: 'Acme', status: 'active', role: 'owner' }],
+        activeOrg: { id: ID(6), name: 'Acme', status: 'active', role: 'owner', mode: 'dev' },
+        visibleProjectIds: [],
+      });
     if (path === '/api/projects') return json({ projects: [] });
     return json({});
   });

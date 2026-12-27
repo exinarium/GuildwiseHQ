@@ -29,6 +29,7 @@ import { useCardSearch } from '../../api/queries/search.ts';
 import { canUseIntake } from '../../lib/intake.ts';
 import { useTheme } from '../../lib/useTheme.ts';
 import { AgentAvatar } from '../Face.tsx';
+import { NEW_PROJECT_PATH } from '../home/words.ts';
 import { MOVED_GROUP_LABEL, type MovedEntry, type NavSection } from '../shell/nav-config.ts';
 import { useTour } from '../tour/TourContext.tsx';
 import { cx } from '../ui/cx.ts';
@@ -160,7 +161,7 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
               value="action new project"
               keywords={['create', 'add', 'project', 'start']}
               icon={FolderPlus}
-              onSelect={go('/projects?new=1')}
+              onSelect={go(NEW_PROJECT_PATH)}
             >
               New project
             </Item>

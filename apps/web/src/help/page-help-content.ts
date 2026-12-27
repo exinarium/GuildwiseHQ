@@ -584,6 +584,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         name: 'Start the project',
         text: 'Creates the project from the plan. Until then nothing is created, and the draft with your changes is kept when you leave or reload.',
       },
+      {
+        name: 'Fill in the form yourself',
+        text: 'Opens the New project form: a name, a key and a workflow, with or without a repository.',
+      },
     ],
     article: 'projects',
   },
@@ -614,7 +618,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     controls: [
       {
         name: 'New project',
-        text: 'Create a project with a name, a key and a workflow (Code, Research or a custom one). Available to the Owner and Admins.',
+        text: 'Opens the page where you describe the project in one sentence and Ada drafts the plan. To fill in the name, key and workflow yourself, click Fill in the form yourself there. Available to the Owner and Admins.',
       },
       {
         name: 'Active tab',

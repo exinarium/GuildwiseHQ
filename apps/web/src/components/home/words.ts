@@ -34,5 +34,5 @@ export const HOME_WORDS = {
   } as Record<string, string>,
 } as const;
 
-/** Where the empty Home's "Start your first project" goes (the New project action) until a dedicated route exists. */
-export const NEW_PROJECT_PATH = '/projects?new=1';
+/** Where every "New project" way in goes: the 2.0 page (a project from one sentence). */
+export const NEW_PROJECT_PATH = '/new';

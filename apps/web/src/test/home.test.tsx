@@ -22,11 +22,12 @@ const q = (data: any): Q => ({ data, isPending: false, isError: false, refetch: 
 const pending = (): Q => ({ data: undefined, isPending: true, isError: false, refetch: vi.fn() });
 const failed = (): Q => ({ data: undefined, isPending: false, isError: true, refetch: vi.fn() });
 
-const state: { desk: Q; summary: Q; projects: Q; mobile: boolean } = {
+const state: { desk: Q; summary: Q; projects: Q; mobile: boolean; role: string } = {
   desk: q(null),
   summary: q(null),
   projects: q([]),
   mobile: false,
+  role: 'owner',
 };
 
 const ORG = '0192f3a0-0000-7000-8000-00000000aaaa';
@@ -35,7 +36,7 @@ vi.mock('../api/queries/auth.ts', () => ({
   useMe: () => ({
     data: {
       user: { displayName: 'Sam Rivers' },
-      activeOrg: { id: '0192f3a0-0000-7000-8000-00000000aaaa', role: 'owner' },
+      activeOrg: { id: '0192f3a0-0000-7000-8000-00000000aaaa', role: state.role },
     },
     isPending: false,
   }),
@@ -110,6 +111,7 @@ const show = () =>
   );
 
 beforeEach(() => {
+  state.role = 'owner';
   state.mobile = false;
   state.desk = q(deskOf([]));
   state.summary = q(busy);
@@ -122,14 +124,20 @@ describe('Home', () => {
     state.summary = q({ ...busy, agents: { working: 0, total: 0, workingNames: [] } });
     show();
     expect(screen.getByText('Your organization is empty, for now')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Start your first project' })).toHaveAttribute(
-      'href',
-      '/projects?new=1',
-    );
+    expect(screen.getByRole('link', { name: 'Start your first project' })).toHaveAttribute('href', '/new');
     expect(screen.queryByText('Agents working')).toBeNull();
     expect(screen.queryByTestId('home-projects')).toBeNull();
     expect(screen.queryByTestId('home-live')).toBeNull();
     expect(screen.queryByText('Nothing needs you.')).toBeNull();
+  });
+
+  it('empty organization seen by a Member: the card without "Start your first project"', () => {
+    state.role = 'member';
+    state.projects = q([]);
+    state.summary = q({ ...busy, agents: { working: 0, total: 0, workingNames: [] } });
+    show();
+    expect(screen.getByText('Your organization is empty, for now')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Start your first project' })).toBeNull();
   });
 
   it('empty organization with projects elsewhere: still w-01, no other organization project shows', () => {

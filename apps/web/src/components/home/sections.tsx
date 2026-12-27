@@ -1,5 +1,6 @@
 import type { DeskItemDto, HomeSummary, ProjectDto } from '@aom/shared';
 import { Link } from 'react-router';
+import { useCanManageOrg } from '../../lib/orgRole.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { Callout } from '../ui/Callout.tsx';
 import { Avatar } from '../ui.tsx';
@@ -258,6 +259,7 @@ export function LiveNow({ live, working }: { live: HomeSummary['live']; working:
 
 /** w-01: an organization without a project. */
 export function HomeEmpty() {
+  const manager = useCanManageOrg();
   return (
     <section
       aria-label="Start"
@@ -270,12 +272,14 @@ export function HomeEmpty() {
         Tell Ada what you want to build. She plans it, hires the team and gets a first version running on your
         computer.
       </p>
-      <Link
-        to={NEW_PROJECT_PATH}
-        className="rounded-control bg-brand px-4 py-2 text-sm font-medium text-brand-fg"
-      >
-        Start your first project
-      </Link>
+      {manager && (
+        <Link
+          to={NEW_PROJECT_PATH}
+          className="rounded-control bg-brand px-4 py-2 text-sm font-medium text-brand-fg"
+        >
+          Start your first project
+        </Link>
+      )}
     </section>
   );
 }

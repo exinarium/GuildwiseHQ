@@ -1,8 +1,8 @@
 import { completePlan, type PlanDraftDto, type ProjectPlan, STARTERS, type StarterId } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { checkPlan } from '../pages/new-project/check.ts';
@@ -66,6 +66,14 @@ let current: PlanDraftDto | null = null;
 let projects: { key: string }[] = [];
 let capacity: 'default' | 'never' | 'fail' | 'unknown' | { seats: number; label: string } = 'default';
 let putResponse: ((body: { version: number; plan: ProjectPlan }) => Response) | null = null;
+let role: 'owner' | 'admin' | 'member' = 'owner';
+const meOf = (r: string) => ({
+  user: { id: 'u1', email: 'a@b.test', displayName: 'A', role: 'member' },
+  isAdmin: false,
+  orgs: [{ id: 'o1', name: 'Acme', status: 'active', role: r }],
+  activeOrg: { id: 'o1', name: 'Acme', status: 'active', role: r, mode: 'dev' },
+  visibleProjectIds: [],
+});
 const fetchMock = vi.fn();
 const calls = (method: string, part: string) =>
   fetchMock.mock.calls.filter(
@@ -79,10 +87,12 @@ beforeEach(() => {
   projects = [];
   putResponse = null;
   capacity = 'default';
+  role = 'owner';
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0] as string;
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (path === '/api/auth/me') return json(meOf(role));
     if (path === '/api/project-plan' && method === 'GET')
       return current ? json(current) : new Response(null, { status: 204 });
     if (path === '/api/project-plan' && method === 'POST') {
@@ -124,6 +134,63 @@ function mount() {
       </ToastProvider>
     </QueryClientProvider>,
   );
+}
+
+describe('new project: who may start one, and the old form', () => {
+  it('a Member who types /new is told it is for Owners and Admins: no sentence box, no draft asked for', async () => {
+    role = 'member';
+    mount();
+    const denied = await screen.findByTestId('new-project-denied');
+    expect(denied).toHaveTextContent('Starting a project is for Owners and Admins');
+    expect(denied).toHaveTextContent('Ask an Owner or Admin of the organization to start one.');
+    expect(screen.queryByTestId('plan-sentence')).toBeNull();
+    expect(screen.queryByTestId('plan-fill-form')).toBeNull();
+    expect(calls('GET', '/api/project-plan')).toHaveLength(0);
+  });
+
+  it('an Admin gets the page', async () => {
+    role = 'admin';
+    mount();
+    expect(await screen.findByTestId('plan-sentence')).toBeInTheDocument();
+    expect(screen.queryByTestId('new-project-denied')).toBeNull();
+  });
+
+  it('"Fill in the form yourself" is one plain link to the old form, with and without a draft', async () => {
+    mount();
+    await screen.findByTestId('plan-describe');
+    const link = screen.getByRole('link', { name: 'Fill in the form yourself' });
+    expect(link).toHaveAttribute('href', '/projects?new=1');
+    expect(link).toHaveAttribute('data-testid', 'plan-fill-form');
+    expect(screen.getAllByText('Fill in the form yourself')).toHaveLength(1);
+    cleanup();
+    current = draft();
+    mount();
+    await screen.findByTestId('plan-view');
+    expect(screen.getByTestId('plan-fill-form')).toHaveAttribute('href', '/projects?new=1');
+  });
+
+  it('the link opens the New project form route', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/new']}>
+            <Routes>
+              <Route path="/new" element={<NewProject />} />
+              <Route path="/projects" element={<OldForm />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByTestId('plan-fill-form'));
+    expect(await screen.findByTestId('old-form')).toHaveTextContent('new=1');
+  });
+});
+
+function OldForm() {
+  const [params] = useSearchParams();
+  return <p data-testid="old-form">new={params.get('new')}</p>;
 }
 
 describe('new project: empty (np-01)', () => {

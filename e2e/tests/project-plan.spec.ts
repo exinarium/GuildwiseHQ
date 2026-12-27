@@ -506,8 +506,7 @@ test('an edited draft is kept over a projection rebuild; throwing it away afterw
 });
 
 test('regression: the Projects "New project" dialog still creates a project', async () => {
-  await page.goto('/projects');
-  await page.getByRole('button', { name: 'New project' }).first().click();
+  await page.goto('/projects?new=1');
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await dialog.getByLabel(/name/i).first().fill('Old way');

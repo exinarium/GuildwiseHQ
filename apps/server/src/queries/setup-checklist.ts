@@ -326,7 +326,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
         hint: 'A project holds a board of cards, its repositories and its team.',
         done: !!project,
         actionable: manager,
-        link: manager && !project ? '/projects?new=1' : null,
+        link: manager && !project ? '/new' : null,
       },
       {
         id: 'repository',
@@ -334,12 +334,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
         hint: 'Tell Guildwise HQ where the code lives: GitHub, GitLab, Bitbucket, Azure DevOps or any git server.',
         done: f.withRepo,
         actionable: manager,
-        link:
-          manager && !f.withRepo
-            ? project
-              ? `/projects/${project.id}/settings#repos`
-              : '/projects?new=1'
-            : null,
+        link: manager && !f.withRepo ? (project ? `/projects/${project.id}/settings#repos` : '/new') : null,
       },
       {
         id: 'workstation',
@@ -368,7 +363,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
       hint: 'A project holds a board of cards and the team that works on it.',
       done: !!project,
       actionable: manager,
-      link: manager && !project ? '/projects?new=1' : null,
+      link: manager && !project ? '/new' : null,
     },
     {
       id: 'workstation',

@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { AddRepoForm } from '../components/AddRepoForm.tsx';
 import { HireDialog } from '../components/agents/HireDialog.tsx';
 import { ToastProvider } from '../components/ui.tsx';
@@ -32,12 +33,13 @@ const sent = () =>
     body: (init as RequestInit)?.body ? JSON.parse(String((init as RequestInit).body)) : null,
   }));
 
-function wrap(ui: React.ReactElement) {
+function wrap(ui: React.ReactElement, opts: { path?: string; me?: unknown } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  if (opts.me) qc.setQueryData(meKey, opts.me);
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
-        <MemoryRouter>{ui}</MemoryRouter>
+        <MemoryRouter initialEntries={[opts.path ?? '/']}>{ui}</MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -177,8 +179,7 @@ describe('office-only workstations: a new code project', () => {
   it('explains what a code project needs when every computer is office only, and creates nothing', async () => {
     serveProjects([station(OFFICE, 'Office PC', true)]);
     const user = userEvent.setup();
-    wrap(<Projects />);
-    await user.click(await screen.findByRole('button', { name: 'New project' }));
+    wrap(<Projects />, { path: '/projects?new=1', me });
     const form = await screen.findByRole('form', { name: 'New project' });
     await waitFor(() => expect(within(form).getAllByRole('radio').length).toBeGreaterThan(1));
     expect(await within(form).findByTestId('office-refusal')).toHaveTextContent('Code projects need');
@@ -189,8 +190,7 @@ describe('office-only workstations: a new code project', () => {
   it('shows nothing extra when a full computer is there', async () => {
     serveProjects([station(FULL, 'Desk', false)]);
     const user = userEvent.setup();
-    wrap(<Projects />);
-    await user.click(await screen.findByRole('button', { name: 'New project' }));
+    wrap(<Projects />, { path: '/projects?new=1', me });
     const form = await screen.findByRole('form', { name: 'New project' });
     await waitFor(() => expect(within(form).getAllByRole('radio').length).toBeGreaterThan(1));
     await waitFor(() => expect(sent().some((c) => c.url.startsWith('/api/workstations'))).toBe(true));

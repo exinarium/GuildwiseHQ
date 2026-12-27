@@ -131,3 +131,8 @@ export const W_EMPTY_TITLE = 'No projects yet';
 export const W_EMPTY_LINE =
   'Describe what you want in a sentence. Ada picks what it is built with, hires the team and installs the tools.';
 export const W_EMPTY_ACTION = 'Start your first project';
+
+// ---------------------------------------------------------------- the old form, and a Member on /new
+export const W_FILL_FORM = 'Fill in the form yourself';
+export const W_MEMBER_TITLE = 'Starting a project is for Owners and Admins';
+export const W_MEMBER_LINE = 'Ask an Owner or Admin of the organization to start one.';

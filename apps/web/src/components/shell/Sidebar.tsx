@@ -2,6 +2,7 @@ import type { ProjectDto, UserAvatar as UserAvatarValue } from '@aom/shared';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { ChevronsLeft, ChevronsRight, LogOut, Plus, Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
+import { NEW_PROJECT_PATH } from '../home/words.ts';
 import { Logo, LogoMark } from '../Logo.tsx';
 import { cx } from '../ui/cx.ts';
 import { HealthLine } from './HealthLine.tsx';
@@ -169,7 +170,7 @@ export function SidebarBody({
   flowing?: boolean;
 }) {
   const create = canCreateProject
-    ? { to: '/projects?new=1', label: 'New project' }
+    ? { to: NEW_PROJECT_PATH, label: 'New project' }
     : { to: project ? `/cards/new?project=${project.key}` : '/cards/new', label: 'New card' };
   return (
     <div

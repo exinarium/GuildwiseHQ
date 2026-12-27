@@ -191,7 +191,7 @@ describe('the app shell on a phone', () => {
     mount();
     await user.click(await screen.findByTestId('tab-new'));
     const sheet = await screen.findByTestId('new-chooser');
-    expect(within(sheet).getByTestId('chooser-new-project')).toHaveAttribute('href', '/projects?new=1');
+    expect(within(sheet).getByTestId('chooser-new-project')).toHaveAttribute('href', '/new');
     expect(within(sheet).getByTestId('chooser-intake')).toHaveAttribute('href', '/intake');
     expect(within(sheet).getByTestId('chooser-chat')).toBeInTheDocument();
     await user.click(within(sheet).getByTestId('chooser-intake'));

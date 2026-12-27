@@ -36,6 +36,7 @@ import {
 } from '../api/queries/projects.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
 import { DeleteProjectDialog } from '../components/DeleteProjectDialog.tsx';
+import { NEW_PROJECT_PATH } from '../components/home/words.ts';
 import { ProjectCounts } from '../components/ProjectCounts.tsx';
 import { ProjectInvitations } from '../components/ProjectInvitations.tsx';
 import { PausedBadge } from '../components/ProjectPause.tsx';
@@ -128,7 +129,7 @@ export function Projects() {
   const projects = useProjects();
   const archived = useArchivedProjects();
   const [showArchived, setShowArchived] = useState(false);
-  // `/projects?new=1` (the setup hub) opens the New project form.
+  // `/projects?new=1` ("Fill in the form yourself" on /new) opens the New project form.
   const [params] = useSearchParams();
   const [open, setOpen] = useState(() => params.get('new') === '1' && canCreate);
   const [department, setDepartment] = useState('');
@@ -148,9 +149,9 @@ export function Projects() {
         sub="Each project owns a board, its agents and, for code, its repositories."
         actions={
           canCreate && (
-            <Button variant="primary" onClick={() => setOpen(true)}>
+            <ButtonLink to={NEW_PROJECT_PATH} variant="primary" data-testid="projects-new">
               New project
-            </Button>
+            </ButtonLink>
           )
         }
       />
@@ -200,9 +201,11 @@ export function Projects() {
             title={W_EMPTY_TITLE}
             description={W_EMPTY_LINE}
             action={
-              <ButtonLink to="/new" variant="primary" data-testid="start-first-project">
-                {W_EMPTY_ACTION}
-              </ButtonLink>
+              canCreate ? (
+                <ButtonLink to={NEW_PROJECT_PATH} variant="primary" data-testid="start-first-project">
+                  {W_EMPTY_ACTION}
+                </ButtonLink>
+              ) : undefined
             }
           />
         )}

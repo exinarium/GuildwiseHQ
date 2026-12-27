@@ -216,7 +216,7 @@ describe('the sidebar', () => {
     for (const gone of ['nav-workstations', 'workstations-badge', 'nav-releases', 'setup-widget'])
       expect(screen.queryByTestId(gone)).toBeNull();
     expect(screen.getByTestId('sidebar-search')).toHaveTextContent('Ask Ada or search');
-    expect(screen.getByTestId('sidebar-create')).toHaveAttribute('href', '/projects?new=1');
+    expect(screen.getByTestId('sidebar-create')).toHaveAttribute('href', '/new');
   });
 
   it('offers a member New card instead of New project', () => {

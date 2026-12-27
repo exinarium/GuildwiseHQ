@@ -219,7 +219,7 @@ describe('command palette', () => {
     setup();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     await user.click(await screen.findByText('New project'));
-    expect(screen.getByTestId('where')).toHaveTextContent('/projects?new=1');
+    expect(screen.getByTestId('where')).toHaveTextContent('/new');
   });
 
   it('New card goes to the new-card form of the current project', async () => {

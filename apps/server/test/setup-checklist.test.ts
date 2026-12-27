@@ -30,7 +30,7 @@ describe('setup checklist', () => {
     await q(`UPDATE projects SET status='archived' WHERE id=$1`, [w.projectId]);
     let c = await get();
     expect(c.steps.map((s: any) => s.id)).toEqual(['project', 'repository', 'workstation', 'team', 'ba']);
-    expect(step(c, 'project')).toMatchObject({ done: false, link: '/projects?new=1', actionable: true });
+    expect(step(c, 'project')).toMatchObject({ done: false, link: '/new', actionable: true });
     expect(step(c, 'repository')).toMatchObject({ done: false });
     expect(step(c, 'workstation')).toMatchObject({ done: true, link: null });
     expect(step(c, 'team')).toMatchObject({ done: false, link: '/agents?hire=ba' });
@@ -129,7 +129,7 @@ describe('setup checklist', () => {
     expect(hubStep(m, 'project').values.projectName).toBeTruthy();
     expect(m.hub.landOnStart).toBe(false);
     const o = await get();
-    expect(hubStep(o, 'project')).toMatchObject({ state: 'done', actionable: true, link: '/projects?new=1' });
+    expect(hubStep(o, 'project')).toMatchObject({ state: 'done', actionable: true, link: '/new' });
     expect(typeof o.hub.allRequiredDone).toBe('boolean');
     expect(JSON.stringify(o.hub)).not.toMatch(/runtimes|git_connections|configDir|cloneUrl|remote_url/);
   });

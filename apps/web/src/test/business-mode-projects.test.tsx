@@ -1,9 +1,9 @@
 import { BUILTIN_WORKFLOWS, type ProjectDto, type Workability } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { ToastProvider } from '../components/ui.tsx';
 import { WorkabilityWarning } from '../components/WorkabilityWarning.tsx';
 import { Projects } from '../pages/Projects.tsx';
@@ -44,15 +44,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function page(mode: 'dev' | 'business') {
+  const me = {
+    user: { id: ORG, email: 'a@b.test', displayName: 'A', role: 'member' },
+    isAdmin: false,
+    orgs: [{ id: ORG, name: 'Acme', status: 'active', role: 'owner' }],
+    activeOrg: { id: ORG, name: 'Acme', status: 'active', role: 'owner', mode },
+    visibleProjectIds: [],
+  };
   fetchMock.mockImplementation(async (url: string) => {
-    if (url === '/api/auth/me')
-      return json({
-        user: { id: ORG, email: 'a@b.test', displayName: 'A', role: 'member' },
-        isAdmin: false,
-        orgs: [{ id: ORG, name: 'Acme', status: 'active', role: 'owner' }],
-        activeOrg: { id: ORG, name: 'Acme', status: 'active', role: 'owner', mode },
-        visibleProjectIds: [],
-      });
+    if (url === '/api/auth/me') return json(me);
     if (url.startsWith('/api/projects?status=archived')) return json({ projects: [] });
     if (url.startsWith('/api/projects')) return json({ projects: [project] });
     if (url.includes('invitations')) return json({ invitations: [] });
@@ -60,10 +60,12 @@ function page(mode: 'dev' | 'business') {
     return json({});
   });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // The app has `me` before any page renders; `/projects?new=1` ("Fill in the form yourself" on /new) opens the form.
+  qc.setQueryData(meKey, me);
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={['/projects?new=1']}>
           <Projects />
         </MemoryRouter>
       </ToastProvider>
@@ -72,7 +74,6 @@ function page(mode: 'dev' | 'business') {
 }
 
 const openNewProject = async () => {
-  await userEvent.click(await screen.findByRole('button', { name: 'New project' }));
   const form = await screen.findByRole('form', { name: 'New project' });
   await waitFor(() => expect(within(form).getAllByRole('radio').length).toBeGreaterThan(1));
   return form;

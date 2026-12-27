@@ -42,6 +42,12 @@ test('the Owner invites a Member, who sees the organization read-only; the Owner
   // a Member cannot create projects and has no invitations, guests or plan tabs
   await mp.goto('/projects');
   await expect(mp.getByRole('button', { name: 'New project' })).toHaveCount(0);
+  await expect(mp.getByRole('link', { name: 'New project' })).toHaveCount(0);
+  await mp.goto('/new');
+  await expect(mp.getByTestId('new-project-denied')).toContainText(
+    'Starting a project is for Owners and Admins',
+  );
+  await expect(mp.getByRole('textbox')).toHaveCount(0);
   await mp.goto('/settings/org');
   await expect(mp.getByRole('tab', { name: 'Members' })).toBeVisible();
   await expect(mp.getByRole('tab', { name: 'Invitations' })).toHaveCount(0);
