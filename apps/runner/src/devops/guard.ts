@@ -7501,8 +7501,18 @@ const INT_SCAN_KEYWORDS = new Set([
   'time',
   'coproc',
 ]);
-/** GWP-752: commands that run the next word as a command, possibly a builtin, after their own flags. */
-const INT_SCAN_WRAPPERS = new Set(['command', 'builtin', 'eval', 'exec', 'time', 'nohup', 'env', 'nice']);
+/** GWP-752: commands that run the next word as a command, possibly a builtin, after their own flags. GWP-766: `trap` too. */
+const INT_SCAN_WRAPPERS = new Set([
+  'command',
+  'builtin',
+  'eval',
+  'trap',
+  'exec',
+  'time',
+  'nohup',
+  'env',
+  'nice',
+]);
 
 /**
  * GWP-752: the words and operator characters of a flattened line for the integer scan. `$(` opens a nested text like
@@ -7601,10 +7611,44 @@ function closingQuote(s: string, from: number, quote: string, escapes: boolean):
   return s.length;
 }
 
+/** GWP-766: `case` and `esac` as whole words. */
+const CASE_WORD = /(?<![A-Za-z0-9_])case(?![A-Za-z0-9_])/g;
+const ESAC_WORD = /(?<![A-Za-z0-9_])esac(?![A-Za-z0-9_])/g;
+
+/** GWP-766: whether `s` holds more `case` than `esac` words outside quotes: a case is still open. */
+function openCase(s: string): boolean {
+  const bare = s.replace(/\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, ' ');
+  return (bare.match(CASE_WORD)?.length ?? 0) > (bare.match(ESAC_WORD)?.length ?? 0);
+}
+
 /**
- * GWP-760: quote removal for one level of a word: `'…'` gives its content, `$'…'` and `"…"` give theirs with their
- * escapes taken out (`$( )` and backticks inside are copied raw), `\x` gives `x`. The value is shorter than the word.
- * A `$'…'` or `$"…"` keeps its `$`: its escapes are not decoded, so `$'decl\x61re'` stays a word built at run time.
+ * GWP-766: the `)` that ends the substitution whose `(` is at `open`. The `)` of a case pattern is not its end: while the
+ * text up to the `)` found holds an open `case`, the next unmatched `)` is taken. No end: the text's length (fail closed).
+ */
+function substitutionEnd(s: string, open: number): number {
+  let end = matchClose(s, open, '(', ')');
+  while (end < s.length && openCase(s.slice(open + 1, end))) {
+    let d = 0;
+    let next = s.length;
+    for (let j = end + 1; j < s.length; j++) {
+      const ch = s[j] as string;
+      if (ch === '\\') j++;
+      else if (ch === "'" || ch === '"') j = closingQuote(s, j + 1, ch, ch === '"');
+      else if (ch === '(') d++;
+      else if (ch === ')' && d-- === 0) {
+        next = j;
+        break;
+      }
+    }
+    end = next;
+  }
+  return end;
+}
+
+/**
+ * GWP-760: quote removal for one level of a word: `'…'` gives its content, `"…"` gives its content with its escapes
+ * taken out (`$( )` and backticks inside are copied raw), `\x` gives `x`. The value is shorter than the word.
+ * GWP-766: `$'…'` gives its content decoded as bash decodes it (`$'decl\x61re'` is `declare`), `$"…"` is read as `"…"`.
  */
 function wordValue(span: string): string {
   let out = '';
@@ -7617,14 +7661,14 @@ function wordValue(span: string): string {
       const e = closingQuote(span, j + 1, "'", false);
       out += span.slice(j + 1, e);
       j = e + 1;
-    } else if (c === '$' && (span[j + 1] === "'" || span[j + 1] === '"')) {
-      const q = span[j + 1] as string;
-      const e = closingQuote(span, j + 2, q, true);
-      out += `$${span.slice(j + 2, e).replace(q === "'" ? /\\(['\\])/g : /\\(["\\`$])/g, '$1')}`;
+    } else if (c === '$' && span[j + 1] === "'") {
+      const e = closingQuote(span, j + 2, "'", true);
+      out += decodeEscapes(span.slice(j + 2, e), 'ansi-c');
       j = e + 1;
-    } else if (c === '"') {
-      const e = closingQuote(span, j + 1, '"', true);
-      out += span.slice(j + 1, e).replace(/\\(["\\`$])/g, '$1');
+    } else if (c === '"' || (c === '$' && span[j + 1] === '"')) {
+      const from = c === '$' ? j + 2 : j + 1;
+      const e = closingQuote(span, from, '"', true);
+      out += span.slice(from, e).replace(/\\(["\\`$])/g, '$1');
       j = e + 1;
     } else {
       out += c;
@@ -7637,13 +7681,30 @@ function wordValue(span: string): string {
 /** GWP-760: what the redirection walker moves out of a text, and whether it gave up on a level nested too deep. */
 interface RedirectionWalk {
   moved: string[];
+  /** GWP-766: the commands of each substitution, and each quoted value or array value, read as a line of its own. */
+  extra: string[];
   deep: boolean;
 }
 
+/** GWP-766: a character that ends a word or a command where it stands unquoted (a quoted value is masked there). */
+const VALUE_OPERATOR = /[;&|()<>[\]{}`\n]/;
+const VALUE_MASK = /[;&|()<>[\]{}`\n]/g;
+/** GWP-766: the same without braces, for a value that holds a `${ }` (it keeps its reading as a run-time word). */
+const VALUE_MASK_KEEP_BRACES = /[;&|()<>[\]`\n]/g;
+/** GWP-766: what stands in place of a substitution or an array value: a word known only at run time. */
+const RUN_TIME_WORD = '$_';
+/** GWP-766: the name and `=` of an array value (`a=(`, `a[1]+=(`) right before its `(`. */
+const ARRAY_VALUE = /(?:^|(?<=[\s;&|()<>]))[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=$/;
+
 /**
  * GWP-760: `s` with every redirection taken out (see `redirectionsOut`); each target, and each `{NAME}`, is pushed onto
- * `walk.moved`. Past `MAX_SHELL_NESTING` levels the text is kept as it is and `walk.deep` is set (fail closed). Process substitutions, `$( )` and backticks are walked inside; `${ }` is copied as it is, so `${x}` keeps its
- * reading as a run-time word. A word with quotes or backslashes is replaced by its value, walked again as a script.
+ * `walk.moved`. Past `MAX_SHELL_NESTING` levels the text is kept as it is and `walk.deep` is set (fail closed). `${ }` is
+ * copied as it is, so `${x}` keeps its reading as a run-time word.
+ * GWP-766: a quoted word and a substitution are one word where they stand, and what they hold is read once more as a line
+ * of its own (`walk.extra`). A `$( )`, `<( )`, `>( )`, backtick run or array value `a=( )` becomes a run-time word in
+ * place, and its text goes to `walk.extra`. A quoted word becomes its value, walked again as a script; when the value
+ * holds an operator character or a newline, each of those is masked in place and the value goes to `walk.extra` too, as
+ * the argument of `:` (it is data, unless `eval`, `trap` or `bash -c` runs it).
  */
 function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): string {
   if (depth > MAX_SHELL_NESTING) {
@@ -7653,19 +7714,26 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
   const moved = walk.moved;
   let out = '';
   let i = 0;
-  const nested = (open: number, end: number) =>
-    withoutRedirections(s.slice(open, end), walk, depth + 1) + (end < s.length ? (s[end] as string) : '');
+  const aside = (open: number, end: number, lead: string) => {
+    walk.extra.push(lead + withoutRedirections(s.slice(open, end), walk, depth + 1));
+    out += RUN_TIME_WORD;
+  };
   while (i < s.length) {
     const c = s[i] as string;
     const n = s[i + 1];
     if ((c === '<' || c === '>' || c === '$') && n === '(') {
-      // a process substitution or a command substitution: its commands are walked, it stays where it is
-      const end = matchClose(s, i + 1, '(', ')');
-      out += `${c}(${nested(i + 2, end)}`;
+      // a process substitution or a command substitution: its commands are a line of their own
+      const end = substitutionEnd(s, i + 1);
+      aside(i + 2, end, '');
       i = end + 1;
     } else if (c === '`') {
       const end = closingQuote(s, i + 1, '`', true);
-      out += `\`${nested(i + 1, end)}`;
+      aside(i + 1, end, '');
+      i = end + 1;
+    } else if (c === '(' && ARRAY_VALUE.test(out)) {
+      // an array value: its words are read as the arguments of a command of their own
+      const end = matchClose(s, i, '(', ')');
+      aside(i + 1, end, ': ');
       i = end + 1;
     } else if (c === '$' && n === '{') {
       const end = Math.min(matchClose(s, i + 1, '{', '}') + 1, s.length);
@@ -7674,7 +7742,11 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
     } else if (c === "'" || c === '"' || c === '\\' || (c === '$' && (n === "'" || n === '"'))) {
       // a quoted word: bash may run its value (`eval`, `bash -c`, `trap`), so its value is read as a script
       const end = Math.max(wordEnd(s, i), i + 1);
-      out += withoutRedirections(wordValue(s.slice(i, end)), walk, depth + 1);
+      const value = withoutRedirections(wordValue(s.slice(i, end)), walk, depth + 1);
+      if (VALUE_OPERATOR.test(value)) {
+        out += value.replace(value.includes('${') ? VALUE_MASK_KEEP_BRACES : VALUE_MASK, '_');
+        walk.extra.push(`: ${value}`);
+      } else out += value;
       i = end;
     } else if ((c === '<' || c === '>' || (c === '&' && n === '>')) && REDIRECT_OP.test(s.slice(i))) {
       const fd = REDIRECT_FD.exec(out);
@@ -7686,9 +7758,7 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
       while (s[i] === ' ' || s[i] === '\t') i++;
       // the target: a process substitution as a whole, otherwise the word
       const end =
-        (s[i] === '<' || s[i] === '>') && s[i + 1] === '('
-          ? matchClose(s, i + 1, '(', ')') + 1
-          : wordEnd(s, i);
+        (s[i] === '<' || s[i] === '>') && s[i + 1] === '(' ? substitutionEnd(s, i + 1) + 1 : wordEnd(s, i);
       const target = s.slice(i, Math.min(end, s.length));
       if (target !== '') moved.push(withoutRedirections(target, walk, depth + 1));
       out += ' ';
@@ -7706,13 +7776,15 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
  * target word (quotes, escapes, expansions). bash allows a redirection anywhere in a command (`declare 2>&1 -i n`), and
  * there it would end the operands. Each target, and each `{NAME}`, is put back at the end as the argument of a command of
  * its own (`: target`). A here-string value and a command in a target are still read there, and every name keeps its
- * count. A process substitution is not a redirection and stays where it is. A word with quotes or backslashes is read again
- * as a script, because `eval`, `bash -c` and `trap` run its value. `deep` is set when a level was nested too deep to walk.
+ * count. A word with quotes or backslashes is read again as a script, because `eval`, `bash -c` and `trap` run its value.
+ * `deep` is set when a level was nested too deep to walk.
+ * GWP-766: the lines of `walk.extra` (substitutions, array values, quoted values with an operator character) are put at
+ * the end too, so a quoted `;` or a `$( )` among the operands no longer ends a declaration (`declare -i ';' n`).
  */
 function redirectionsOut(text: string): { text: string; deep: boolean } {
-  const walk: RedirectionWalk = { moved: [], deep: false };
+  const walk: RedirectionWalk = { moved: [], extra: [], deep: false };
   const body = withoutRedirections(text, walk, 0);
-  const lines = walk.moved.map((t) => `: ${t}`);
+  const lines = [...walk.extra, ...walk.moved.map((t) => `: ${t}`)];
   return { text: lines.length === 0 ? body : `${body}\n${lines.join('\n')}`, deep: walk.deep };
 }
 
@@ -7736,7 +7808,8 @@ function mayBuildDeclaration(w: string): boolean {
  * flag order or word, also in `eval`/`trap` strings, function bodies, `$( )` and `bash -c` texts, through a nameref, and
  * with a command word or flags built at run time), plus the built-in integer variables. bash evaluates a value written
  * into such a name as arithmetic, and an array subscript in it runs a command. The scan reads the raw text with quotes
- * and backslashes dropped: finding too much only refuses more.
+ * and backslashes dropped: finding too much only refuses more. GWP-766: quoted values and substitutions are read in place
+ * as one word and again as lines of their own.
  */
 function integerNames(text: string): IntegerNames {
   let any = false;
