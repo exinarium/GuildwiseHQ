@@ -1581,7 +1581,14 @@ async function gitConnectSsh(
 /** `connect <ai|github> --terminal`: the sign-in for a computer with no screen (the installer's last two steps). */
 async function connectCommand(
   target: string,
-  opts: { dataDir?: string; pairing?: string; terminal?: boolean; host?: string; timeout?: string; codeTimeout?: string },
+  opts: {
+    dataDir?: string;
+    pairing?: string;
+    terminal?: boolean;
+    host?: string;
+    timeout?: string;
+    codeTimeout?: string;
+  },
 ): Promise<void> {
   if (target !== 'ai' && target !== 'github')
     throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');

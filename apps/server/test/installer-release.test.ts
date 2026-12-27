@@ -781,9 +781,7 @@ parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n docker=[\${OPT_
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('https://www.docker.com/products/docker-desktop/');
-    expect(r.stdout).toContain(
-      'Waiting for Docker Desktop to start (at most 10 minutes). Press S to skip.',
-    );
+    expect(r.stdout).toContain('Waiting for Docker Desktop to start (at most 10 minutes). Press S to skip.');
     expect(countOf(r.stdout, QUESTION)).toBe(1);
     expect(r.stdout).toContain('Docker Desktop is running');
     expect(r.stdout).toContain('rc=0 checks=3 docker=[]');

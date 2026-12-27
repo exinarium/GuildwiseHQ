@@ -86,7 +86,8 @@ export function humanLimit(ms: number): string {
 
 /** What to do later, after a skip or a time limit. */
 const LATER: Record<ConnectTarget, string> = {
-  github: 'Connect it later: guildwise-runner connect github --terminal, or in the app under Settings > Code hosting.',
+  github:
+    'Connect it later: guildwise-runner connect github --terminal, or in the app under Settings > Code hosting.',
   ai: 'Sign in later: guildwise-runner connect ai --terminal, or on the Computers page.',
 };
 
@@ -131,7 +132,11 @@ export async function runTerminalLogin(d: TerminalLoginDeps): Promise<number> {
       await after(d, step, true);
       return CONNECT_EXIT.ok;
     }
-    if (r.code === CONNECT_EXIT.skipped || r.code === CONNECT_EXIT.timeout || r.code === CONNECT_EXIT.noAnswer) {
+    if (
+      r.code === CONNECT_EXIT.skipped ||
+      r.code === CONNECT_EXIT.timeout ||
+      r.code === CONNECT_EXIT.noAnswer
+    ) {
       d.out(`${step} … ${r.detail}. ${LATER[d.target]}`);
       return r.code;
     }

@@ -349,9 +349,7 @@ describe('the sign-ins in the terminal (connect ai|github --terminal)', () => {
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.log).not.toMatch(/^runner connect/m);
-    expect(r.log).toContain(
-      'report Connect your code|skipped|no keyboard',
-    );
+    expect(r.log).toContain('report Connect your code|skipped|no keyboard');
     expect(r.stdout).toContain(
       'Skipped (no keyboard). Later: guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)',
     );

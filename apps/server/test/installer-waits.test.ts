@@ -84,13 +84,17 @@ main "$@"`;
     ];
     for (const name of chain) expect(at(name), name).toBeGreaterThanOrEqual(0);
     for (let i = 1; i < chain.length; i += 1)
-      expect(at(chain[i - 1] as string), `${chain[i - 1]} < ${chain[i]}`).toBeLessThan(at(chain[i] as string));
+      expect(at(chain[i - 1] as string), `${chain[i - 1]} < ${chain[i]}`).toBeLessThan(
+        at(chain[i] as string),
+      );
     // the chosen level is saved before the first sign-in starts and is in force during both
     expect(order).toContain('sign_in_to_claude policy present');
     expect(order).toContain('connect_code policy present');
     // the step titles stay as they are, only moved
     expect(r.stdout).toMatch(/\[\d+\/\d+\] Pairing with .+\n[\s\S]*\[\d+\/\d+\] Choosing your code folder\n/);
-    expect(r.stdout.indexOf('Setting local permissions')).toBeLessThan(r.stdout.indexOf('Sign in to your AI'));
+    expect(r.stdout.indexOf('Setting local permissions')).toBeLessThan(
+      r.stdout.indexOf('Sign in to your AI'),
+    );
     expect(r.stdout.indexOf('Sign in to your AI')).toBeLessThan(r.stdout.indexOf('Connect your code'));
   });
 });
@@ -148,7 +152,10 @@ wait_until "something" 3 "do it later" never; echo "rc=$? result=$WAIT_RESULT ch
 
   it('a check that passes ends the wait at once', () => {
     setup = shHome();
-    const r = runSh(setup, `${REPORT}\nwait_until "something" 5 "later" true; echo "rc=$? result=$WAIT_RESULT"`);
+    const r = runSh(
+      setup,
+      `${REPORT}\nwait_until "something" 5 "later" true; echo "rc=$? result=$WAIT_RESULT"`,
+    );
     expect(r.stdout).toContain('rc=0 result=done');
     expect(r.stdout).not.toContain('Skipped');
   });
@@ -228,7 +235,9 @@ wait_for_projects; echo "rc=$? state=$PROJECTS_STATE"`,
       'Waiting for your projects to be cloned and prepared (it carries on by itself after that) (at most 15 minutes). Press S to skip.',
     );
     expect(r.stdout).toContain('rc=0 state=preparing');
-    expect(reports(r.log)).toContain('report Preparing your projects|skipped|you pressed S; it carries on by itself|');
+    expect(reports(r.log)).toContain(
+      'report Preparing your projects|skipped|you pressed S; it carries on by itself|',
+    );
   });
 
   it('the projects (W6): a finished runner ready keeps its lines and exit code', () => {
@@ -262,12 +271,17 @@ CURRENT_STEP="Connect your code"`;
     [2, 'fail', 'not signed in'],
   ])('exit %i: %s (%s); the installer goes on', (rc, status, detail) => {
     setup = shHome();
-    const r = runSh(setup, `${RUNNER(rc)}\nconnect_code; echo "rc=$?"; printf 'listed=%s\\n' "\${SKIPPED[@]}"`);
+    const r = runSh(
+      setup,
+      `${RUNNER(rc)}\nconnect_code; echo "rc=$?"; printf 'listed=%s\\n' "\${SKIPPED[@]}"`,
+    );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('rc=0');
     expect(r.log).toContain('connect_runner github --terminal');
     const rs = reports(r.log);
-    expect(rs[0]).toBe("report Connect your code|waiting|GitHub's sign-in code, then your approval in a browser|");
+    expect(rs[0]).toBe(
+      "report Connect your code|waiting|GitHub's sign-in code, then your approval in a browser|",
+    );
     expect(rs).toContain(`report Connect your code|${status}|${detail}|`);
     if (rc !== 0)
       expect(r.stdout).toContain(
@@ -334,9 +348,13 @@ sign_in_runner_user; echo "rc=$?"; printf 'listed=%s\\n' "\${SKIPPED[@]}"`,
 describe('steps switched off and the summary', () => {
   it('GUILDWISE_SKIP_GITHUB=1 is reported off', () => {
     setup = shHome();
-    const r = runSh(setup, `${REPORT}\napp_install() { return 1; }\nCURRENT_STEP="Connect your code"\nconnect_code`, {
-      env: { GUILDWISE_SKIP_GITHUB: '1' },
-    });
+    const r = runSh(
+      setup,
+      `${REPORT}\napp_install() { return 1; }\nCURRENT_STEP="Connect your code"\nconnect_code`,
+      {
+        env: { GUILDWISE_SKIP_GITHUB: '1' },
+      },
+    );
     expect(reports(r.log)).toEqual(['report Connect your code|off|GUILDWISE_SKIP_GITHUB=1|']);
   });
 

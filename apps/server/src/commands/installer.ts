@@ -87,7 +87,9 @@ const toStep = (s: Row): InstallerStep => ({
   ...(OfficeReasonSchema.safeParse(s.reason).success ? { reason: s.reason } : {}),
   ...(s.restart === true ? { restart: true } : {}),
   ...(typeof s.model === 'string' && s.model ? { model: s.model } : {}),
-  ...(Number.isInteger(s.limitSeconds) && (s.limitSeconds as number) > 0 ? { limitSeconds: s.limitSeconds } : {}),
+  ...(Number.isInteger(s.limitSeconds) && (s.limitSeconds as number) > 0
+    ? { limitSeconds: s.limitSeconds }
+    : {}),
   at: String(s.at),
 });
 
