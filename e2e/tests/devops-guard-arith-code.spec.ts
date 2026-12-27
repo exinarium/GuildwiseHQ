@@ -48,7 +48,9 @@ const WRAPPERS: Array<[string, (c: string) => string]> = [
   ['after ;', (c) => `true; ${c}`],
   ['after &&', (c) => `true && ${c}`],
   ['subshell', (c) => `( ${c} )`],
-  ['bash -c', (c) => `bash -c ${JSON.stringify(c)}`],
+  // Single quotes give the inner shell the form as it is. In double quotes the outer shell would expand the `${ }` itself
+  // and read `$'…'` as plain text, so the inner shell would never see the substring offset.
+  ['bash -c', (c) => `bash -c '${c.replace(/'/g, `'\\''`)}'`],
 ];
 
 const ALLOWED = [
