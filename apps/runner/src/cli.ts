@@ -892,9 +892,7 @@ async function doctor(opts: {
   }
   const states = statesOf(opts.states);
   process.stdout.write(
-    opts.lines
-      ? renderLines(buildReport(evals, states), fixPlatform, opts.only)
-      : renderJson(evals, states),
+    opts.lines ? renderLines(buildReport(evals, states), fixPlatform, opts.only) : renderJson(evals, states),
   );
   if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }

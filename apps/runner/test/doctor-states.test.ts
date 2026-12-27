@@ -21,10 +21,13 @@ import type { Policy } from '../src/policy/schema.ts';
 import { stubConfig, stubProbes } from './doctor-stub.ts';
 
 const noDocker = (bin: string) =>
-  bin === 'docker' ? undefined : { exitCode: 0, stdout: bin === 'socat' ? 'socat 1.8' : '2.1.0 (Claude Code)\n' };
+  bin === 'docker'
+    ? undefined
+    : { exitCode: 0, stdout: bin === 'socat' ? 'socat 1.8' : '2.1.0 (Claude Code)\n' };
 const offPolicy = () => ({ docker: 'none', passkeys: [] }) as unknown as Policy;
 
-const records = async (over: Partial<DoctorProbes>) => buildReport(await evaluateDoctor(stubProbes(over))).checks;
+const records = async (over: Partial<DoctorProbes>) =>
+  buildReport(await evaluateDoctor(stubProbes(over))).checks;
 
 describe('legacy states', () => {
   it('maps a warning to needs_you only with a fix, off to optional', () => {
@@ -121,7 +124,11 @@ describe('pinned downloads without gpg', () => {
   const all = ['brew install', 'apt install', 'dnf install', 'winget install'];
   for (const c of cases) {
     it(`${c.platform}${c.osRelease ? ` (${c.osRelease.split('\n')[0]})` : ''}: only its own instruction`, async () => {
-      const checks = await records({ platform: c.platform, pgpFound: () => false, osRelease: () => c.osRelease });
+      const checks = await records({
+        platform: c.platform,
+        pgpFound: () => false,
+        osRelease: () => c.osRelease,
+      });
       const pinned = checks.find((x) => x.id === 'pinned-fetch');
       expect(pinned?.state).toBe('optional');
       expect(pinned?.detail).toContain(c.own);
@@ -132,7 +139,9 @@ describe('pinned downloads without gpg', () => {
   }
 
   it('the hint reads ID_LIKE for a Debian derivative', () => {
-    expect(gpgInstallHint('linux', 'ID=linuxmint\nID_LIKE="ubuntu debian"')).toBe('sudo apt install gnupg gpgv');
+    expect(gpgInstallHint('linux', 'ID=linuxmint\nID_LIKE="ubuntu debian"')).toBe(
+      'sudo apt install gnupg gpgv',
+    );
     expect(gpgInstallHint('linux', null)).toBe('install gnupg with your package manager');
   });
 });
@@ -141,7 +150,12 @@ describe('organization lines', () => {
   const titles = ['Connected to the organization', 'Server reachable'];
   const scenarios: Array<[string, Partial<DoctorProbes>, string, string]> = [
     ['connected', {}, 'ok', 'ok'],
-    ['connecting (first minutes)', { connectionLine: () => ({ ok: 'warn', detail: 'connecting' }) }, 'waiting', 'ok'],
+    [
+      'connecting (first minutes)',
+      { connectionLine: () => ({ ok: 'warn', detail: 'connecting' }) },
+      'waiting',
+      'ok',
+    ],
     [
       'unreachable',
       {
@@ -170,7 +184,10 @@ describe('organization lines', () => {
     it(`${name}: each line exactly once, with its own title`, async () => {
       const checks = await records(over);
       for (const t of titles) expect(checks.filter((c) => c.title === t)).toHaveLength(1);
-      expect(checks.find((c) => c.id === 'server-connection')).toMatchObject({ title: titles[0], state: conn });
+      expect(checks.find((c) => c.id === 'server-connection')).toMatchObject({
+        title: titles[0],
+        state: conn,
+      });
       expect(checks.find((c) => c.id === 'server-health')).toMatchObject({ title: titles[1], state: health });
     });
   }
@@ -186,7 +203,11 @@ describe('needs you is a real action', () => {
       pgpFound: () => false,
       scanAllRepos: async () => [],
       ai: { runtimes: ['claude-code'], status: async () => ({ state: 'not_connected' }) },
-      passkey: { policy: () => ({ passkeys: [] }) as unknown as Policy, offers: () => [], workstationId: 'ws-1' },
+      passkey: {
+        policy: () => ({ passkeys: [] }) as unknown as Policy,
+        offers: () => [],
+        workstationId: 'ws-1',
+      },
     },
     {
       sandboxState: () => ({ state: 'unsandboxed', reason: 'allowUnsandboxed is on' }),
@@ -214,7 +235,10 @@ describe('needs you is a real action', () => {
     const checks = await records(computers[2] as Partial<DoctorProbes>);
     expect(checks.find((c) => c.id === 'sandbox')?.state).toBe('warning');
     expect(checks.find((c) => c.id === 'sealing-key')?.state).toBe('warning');
-    expect(checks.find((c) => c.id === 'yt-dlp')).toMatchObject({ state: 'optional', fixId: 'install-yt-dlp' });
+    expect(checks.find((c) => c.id === 'yt-dlp')).toMatchObject({
+      state: 'optional',
+      fixId: 'install-yt-dlp',
+    });
   });
 
   it('the text doctor prints the fix command under a Needs you line', async () => {
@@ -233,7 +257,13 @@ describe('states for older readers', () => {
     const evals = await evaluateDoctor(stubProbes({ policy: offPolicy, scanAllRepos: async () => [] }));
     const v1 = renderLines(buildReport(evals, 1), 'linux');
     const v2 = renderLines(buildReport(evals, 2), 'linux');
-    const statesIn = (s: string) => new Set(s.trim().split('\n').map((l) => l.split('\t')[0]));
+    const statesIn = (s: string) =>
+      new Set(
+        s
+          .trim()
+          .split('\n')
+          .map((l) => l.split('\t')[0]),
+      );
     for (const s of statesIn(v1)) expect(PREFLIGHT_STATES_V1).toContain(s);
     expect(statesIn(v2).has('optional')).toBe(true);
     expect(v1).toMatch(/^ok\trepos\t/m);

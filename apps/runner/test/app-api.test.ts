@@ -146,9 +146,13 @@ describe('app API endpoints', () => {
       }),
     });
     const old = await call('GET', '/app/v1/checks');
-    expect(old.body.report.checks.map((c: { state: string }) => c.state)).toEqual(['ok', 'needs_you']);
+    const oldBody = old.body as { report: { checks: Array<{ state: string }> } };
+    expect(oldBody.report.checks.map((c) => c.state)).toEqual(['ok', 'needs_you']);
     const full = await call('GET', '/app/v1/checks?states=2');
-    expect(AppChecksSchema.parse(full.body).report.checks.map((c) => c.state)).toEqual(['optional', 'warning']);
+    expect(AppChecksSchema.parse(full.body).report.checks.map((c) => c.state)).toEqual([
+      'optional',
+      'warning',
+    ]);
   });
 
   it('refuses admin and manual fixes and runs runner fixes as a job', async () => {

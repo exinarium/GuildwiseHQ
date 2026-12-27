@@ -516,7 +516,10 @@ describe('app API client', () => {
       return {
         status: 200,
         json: async () => ({
-          report: { version: 1, checks: [{ id: 'repos', title: 'R', detail: 'No projects yet', state: 'optional' }] },
+          report: {
+            version: 1,
+            checks: [{ id: 'repos', title: 'R', detail: 'No projects yet', state: 'optional' }],
+          },
           fixes: {},
         }),
       };

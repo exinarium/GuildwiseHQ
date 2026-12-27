@@ -19,7 +19,8 @@ export type PreflightState = z.infer<typeof PreflightStateSchema>;
 const KNOWN_STATES: ReadonlySet<string> = new Set(PREFLIGHT_STATES);
 
 /** A state string this build does not know (from a newer runner) reads as `optional`: shown, never a problem. */
-export const readState = (v: unknown): unknown => (typeof v === 'string' && !KNOWN_STATES.has(v) ? 'optional' : v);
+export const readState = (v: unknown): unknown =>
+  typeof v === 'string' && !KNOWN_STATES.has(v) ? 'optional' : v;
 
 /** The lenient read of a state: an unknown string becomes `optional`. */
 export const PreflightStateReadSchema = z.preprocess(readState, PreflightStateSchema);

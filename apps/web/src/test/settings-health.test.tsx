@@ -65,7 +65,12 @@ describe('buildHealthLines', () => {
   });
 
   it('counts off (optional) records as nothing to do, and a warning as a waiting line, never failing', () => {
-    const off = (id: string, title: string, detail: string) => ({ id, title, detail, state: 'optional' as const });
+    const off = (id: string, title: string, detail: string) => ({
+      id,
+      title,
+      detail,
+      state: 'optional' as const,
+    });
     const quiet = computer();
     quiet.preflight?.checks.splice(
       3,

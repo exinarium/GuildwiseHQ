@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import type { PreflightState } from '@aom/shared';
 import { type SandboxState, sandboxDoctorLines } from '../adapters/claude-policy.ts';
 import type { BwrapProbe } from '../box/bwrap.ts';
 import { type ShmContainer, shmDoctorLines } from '../box/test-service-shm.ts';
@@ -11,7 +12,6 @@ import type { Policy } from '../policy/schema.ts';
 import type { TestServicesSeen } from '../sandbox/test-services.ts';
 import { type PdfStatus, pdfRepairable, pdfStatusText } from '../storage/pdf.ts';
 import type { DoctorLine } from '../toolchain/extras.ts';
-import type { PreflightState } from '@aom/shared';
 import { instanceId } from './ids.ts';
 import { type Evaluated, type LegacyOk, legacyOkOf, stateOfLegacy, type TextLine } from './types.ts';
 
@@ -86,7 +86,12 @@ export function gpgInstallHint(platform: NodeJS.Platform, osRelease: string | nu
     (osRelease ?? '')
       .split('\n')
       .filter((l) => /^(ID|ID_LIKE)=/.test(l))
-      .flatMap((l) => l.replace(/^[A-Z_]+=/, '').replace(/["']/g, '').split(/\s+/)),
+      .flatMap((l) =>
+        l
+          .replace(/^[A-Z_]+=/, '')
+          .replace(/["']/g, '')
+          .split(/\s+/),
+      ),
   );
   if (['debian', 'ubuntu'].some((id) => ids.has(id))) return 'sudo apt install gnupg gpgv';
   if (['fedora', 'rhel', 'centos'].some((id) => ids.has(id))) return 'sudo dnf install gnupg2';
@@ -183,7 +188,15 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     // Always one line: connected, waiting (not yet, the runner is not running, not paired) or failed.
     const conn = p.connectionLine(p.paths.status);
     if (!conn && !config)
-      line('warn', 'server connection', NOT_PAIRED, 'server-connection', CONNECTION_TITLE, undefined, 'waiting');
+      line(
+        'warn',
+        'server connection',
+        NOT_PAIRED,
+        'server-connection',
+        CONNECTION_TITLE,
+        undefined,
+        'waiting',
+      );
     else if (!conn)
       line(
         'warn',
@@ -294,7 +307,13 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
   const dockerVersion = d && d.exitCode === 0 ? String(d.stdout).trim() : undefined;
   // Windows: the one Docker line is the CLI (no runner daemon there); elsewhere it is the runner's Docker below.
   if (p.platform === 'win32')
-    line(dockerVersion ? true : 'off', 'docker', dockerVersion ?? 'Off: Docker is not installed.', 'docker-cli', 'Docker');
+    line(
+      dockerVersion ? true : 'off',
+      'docker',
+      dockerVersion ?? 'Off: Docker is not installed.',
+      'docker-cli',
+      'Docker',
+    );
   // `aom fetch-pinned` checks OpenPGP signatures with the host's gpg and gpgv (minisign needs no binary)
   const pgp = p.pgpFound();
   line(
@@ -492,8 +511,8 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
         );
       }
     }
-  }
-  else line('warn', 'server reachable', NOT_PAIRED, 'server-health', SERVER_HEALTH_TITLE, undefined, 'waiting');
+  } else
+    line('warn', 'server reachable', NOT_PAIRED, 'server-health', SERVER_HEALTH_TITLE, undefined, 'waiting');
   return { evals, config, scanned };
 }
 

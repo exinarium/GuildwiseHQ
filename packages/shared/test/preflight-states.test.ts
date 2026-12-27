@@ -30,7 +30,9 @@ describe('preflight states (optional and warning)', () => {
 
   it('accepts the new states and still reads a v1 record unchanged', () => {
     for (const state of ['optional', 'warning'] as const) {
-      expect(PreflightCheckSchema.parse({ id: 'repos', title: 'Repositories', detail: 'x', state }).state).toBe(state);
+      expect(
+        PreflightCheckSchema.parse({ id: 'repos', title: 'Repositories', detail: 'x', state }).state,
+      ).toBe(state);
     }
     const v1 = { id: 'git', title: 'Git', detail: '2.4', state: 'needs_you', fixId: 'sign-in-ai' };
     expect(PreflightCheckSchema.parse(v1)).toEqual(v1);
@@ -41,9 +43,13 @@ describe('preflight states (optional and warning)', () => {
     expect(r.state).toBe('optional');
     expect(isQuietState(r.state)).toBe(true);
     expect(InstallerCheckReportSchema.parse({ id: 'git', state: 'later' }).state).toBe('optional');
-    expect(InstallerCheckSchema.parse({ id: 'git', title: 'G', detail: '', state: 'later', at }).state).toBe('optional');
+    expect(InstallerCheckSchema.parse({ id: 'git', title: 'G', detail: '', state: 'later', at }).state).toBe(
+      'optional',
+    );
     expect(InstallerCheckReportSchema.parse({ id: 'git', state: 'fixed' }).state).toBe('fixed');
-    expect(InstallerCheckReportSchema.parse({ id: 'docker-daemon', state: 'optional' }).state).toBe('optional');
+    expect(InstallerCheckReportSchema.parse({ id: 'docker-daemon', state: 'optional' }).state).toBe(
+      'optional',
+    );
   });
 
   it('maps to v1 for older readers: optional is ok, warning is needs_you', () => {

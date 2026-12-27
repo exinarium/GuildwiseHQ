@@ -92,7 +92,8 @@ export const PREFLIGHT_FIX_HINTS: Readonly<Record<PreflightFixId, string>> = {
   'install-wsl2': 'open the Guildwise app and choose Fix',
   'free-disk-space': 'free some disk space, then run guildwise-runner doctor',
   'connect-code-hosting': 'run guildwise-runner connect github --terminal',
-  'add-ssh-key': "add this computer's SSH key to your code host, or connect it under Settings > Code hosting.",
+  'add-ssh-key':
+    "add this computer's SSH key to your code host, or connect it under Settings > Code hosting.",
   'sign-in-ai': 'run guildwise-runner connect ai --terminal',
   'install-ai-runtime': 'run guildwise-runner connect ai --terminal',
   'create-approval-passkey': 'create your approval passkey on the approvals page of this computer',

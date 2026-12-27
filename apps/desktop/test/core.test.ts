@@ -113,7 +113,10 @@ describe('setup view', () => {
   it('a warning line is shown, but is neither failed nor needs you', () => {
     const v = setupView(report(rec('sealing-key', 'warning'), rec('node', 'ok')), FIXES, 'linux');
     const all = [...v.steps.flatMap((s) => s.checks), ...v.more];
-    expect(all.find((l) => l.id === 'sealing-key')).toMatchObject({ state: 'warning', stateLabel: 'warning' });
+    expect(all.find((l) => l.id === 'sealing-key')).toMatchObject({
+      state: 'warning',
+      stateLabel: 'warning',
+    });
     expect(v.fixAll).toBe(false);
   });
 
