@@ -6,6 +6,7 @@ import { Link, useLocation } from 'react-router';
 import { useBulkMoveTargets } from '../../api/queries/agent-move.ts';
 import { useOrgHealth } from '../../api/queries/health.ts';
 import { useWorkstationSafety } from '../../api/queries/safety.ts';
+import { useWorkstations } from '../../api/queries/workstations.ts';
 import { MoveAllAgentsDialog } from '../../components/agents/MoveAllAgentsDialog.tsx';
 import { isOffline } from '../../components/health/lines.ts';
 import { HEALTH_WORDS as W } from '../../components/health/words.ts';
@@ -19,6 +20,7 @@ import {
   useToast,
 } from '../../components/ui.tsx';
 import { SafetyChoice } from '../../components/workstations/SafetyChoice.tsx';
+import { UninstallPanel } from '../../components/workstations/UninstallPanel.tsx';
 
 const OS: Record<string, string> = { linux: 'Linux', darwin: 'macOS', win32: 'Windows' };
 const osOf = (p: string | null) => (p ? (OS[p] ?? p) : 'Computer');
@@ -41,6 +43,9 @@ function dayOf(iso: string): string {
 /** Settings > Computers (boards s-03, s-04): one card per computer of the organization. */
 export function SettingsComputers() {
   const health = useOrgHealth();
+  // the runner's own command prefix of the caller's online computers: it names the system, instance and runner user
+  const ws = useWorkstations({ refetchInterval: false });
+  const cliOf = new Map((ws.data ?? []).map((w) => [w.id, w.localAuthority?.cli ?? null]));
   const { hash } = useLocation();
   useEffect(() => {
     if (!hash || !health.data) return;
@@ -71,13 +76,13 @@ export function SettingsComputers() {
           </ButtonLink>
         </div>
       ) : (
-        health.data.computers.map((c) => <ComputerCard key={c.id} c={c} />)
+        health.data.computers.map((c) => <ComputerCard key={c.id} c={c} cli={cliOf.get(c.id) ?? null} />)
       )}
     </div>
   );
 }
 
-function ComputerCard({ c }: { c: HealthComputer }) {
+function ComputerCard({ c, cli }: { c: HealthComputer; cli: string | null }) {
   const offline = isOffline(c, Date.now());
   const record = (id: string) => c.preflight?.checks.find((r) => checkIdOf(r.id) === id);
   const sandbox = record('sandbox');
@@ -147,6 +152,8 @@ function ComputerCard({ c }: { c: HealthComputer }) {
           )}
         </div>
       )}
+      {/* keyed by the prefix: it arrives after the card, and the choices start from it */}
+      {c.canManage && <UninstallPanel key={cli ?? ''} c={c} cli={cli} />}
     </section>
   );
 }

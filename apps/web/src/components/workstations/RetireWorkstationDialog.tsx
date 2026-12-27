@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { ApiError } from '../../api/client.ts';
 import { useBulkMoveTargets } from '../../api/queries/agent-move.ts';
 import { useRetirePreview, useRetireWorkstation } from '../../api/queries/workstations.ts';
 import { Button, Dialog, ErrorBox, Select, useToast } from '../ui.tsx';
+import { UNINSTALL_WORDS } from './uninstall-words.ts';
 
 export interface RetireTarget {
   id: string;
@@ -106,6 +108,12 @@ export function RetireWorkstationDialog({
                   This also unpairs the computer: its token is revoked and the runner stops.
                 </p>
               )}
+              <p className="text-sm" data-testid="retire-uninstall-note">
+                {UNINSTALL_WORDS.dialogNote}{' '}
+                <Link className="underline" to={`/settings/computers#computer-${p.workstation.id}`}>
+                  {UNINSTALL_WORDS.dialogLink}
+                </Link>
+              </p>
               {hasAgents ? (
                 <div data-testid="retire-agents">
                   <p className="text-sm font-medium">
