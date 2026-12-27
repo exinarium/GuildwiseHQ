@@ -87,7 +87,10 @@ class FakeEl {
   setAttribute(k: string, v: string) {
     this.attrs[k] = v;
   }
-  addEventListener() {}
+  listeners: Record<string, Array<() => void>> = {};
+  addEventListener(type: string, fn: () => void) {
+    (this.listeners[type] ??= []).push(fn);
+  }
   get textContent(): string {
     return this.childNodes.map((c) => c.textContent).join('');
   }
@@ -107,10 +110,15 @@ const fakeDocument = {
 function loadPage(): {
   renderState: (s: unknown) => FakeEl[];
   headerText: (h: unknown) => string;
-  pairSteps: (p: unknown) => FakeEl[];
+  pairSteps: (p: unknown, note?: string) => FakeEl[];
+  installerSteps: (checkText: string, state: string) => FakeEl[];
   dialogChildren: (...a: unknown[]) => unknown[];
 } {
-  const sandbox: Record<string, unknown> = { document: fakeDocument };
+  return loadPageWith({});
+}
+
+function loadPageWith(extra: Record<string, unknown>): ReturnType<typeof loadPage> {
+  const sandbox: Record<string, unknown> = { document: fakeDocument, ...extra };
   sandbox.self = sandbox;
   runInNewContext(js, sandbox);
   return sandbox.gwApprovals as never;
@@ -263,6 +271,63 @@ describe('rendering [S2]', () => {
     expect(page.headerText({ instance: 'uat', serverHost: 'uat.example.com' })).toBe(
       'Approvals on this computer · instance uat · uat.example.com',
     );
+  });
+
+  it('no installer: the code large with its own Copy (the code only), and the command under "No installer open?"', async () => {
+    const copied: string[] = [];
+    const page = loadPageWith({
+      navigator: { clipboard: { writeText: async (t: string) => void copied.push(t) } },
+      setTimeout: () => 0,
+    });
+    const p = {
+      code: 'K7M2-Q9',
+      command: 'guildwise-runner approvals pair K7M2-Q9',
+      fingerprint: '3fa9c210',
+    };
+    const els: FakeEl[] = [];
+    const all = (n: FakeEl | FakeText) => {
+      if (n instanceof FakeEl) {
+        els.push(n);
+        n.childNodes.forEach(all);
+      }
+    };
+    page.pairSteps(p).forEach(all);
+    const code = els.find((e) => e.className === 'pair-code');
+    expect(code?.textContent).toBe('K7M2-Q9');
+    const box = els.find((e) => e.className === 'pair-code-box') as FakeEl;
+    const copy = box.childNodes.find((c) => c instanceof FakeEl && c.tagName === 'BUTTON') as FakeEl;
+    expect(copy.textContent).toBe('Copy');
+    for (const fn of copy.listeners.click ?? []) fn();
+    await new Promise((r) => setImmediate(r));
+    expect(copied).toEqual(['K7M2-Q9']);
+    const h2 = els.findIndex((e) => e.tagName === 'H2' && e.textContent === 'No installer open?');
+    expect(h2).toBeGreaterThanOrEqual(0);
+    const cmd = els.findIndex((e) => e.tagName === 'CODE' && e.textContent === p.command);
+    expect(cmd).toBeGreaterThan(h2);
+    // the command's own Copy copies the command
+    const cmdCopy = els.find((e) => e.className === 'cmd') as FakeEl;
+    const cb = cmdCopy.childNodes.find((c) => c instanceof FakeEl && c.tagName === 'BUTTON') as FakeEl;
+    for (const fn of cb.listeners.click ?? []) fn();
+    await new Promise((r) => setImmediate(r));
+    expect(copied).toEqual(['K7M2-Q9', p.command]);
+    // a note (installer closed, link used) is shown above
+    const [first] = page.pairSteps(p, 'The installer is no longer waiting.');
+    expect(first?.className).toBe('notice');
+    expect(first?.textContent).toBe('The installer is no longer waiting.');
+  });
+
+  it('the installer opened the page: the check text large, and a not-paired message after a no', () => {
+    const page = loadPage();
+    const out = { tags: [] as string[], texts: [] as string[] };
+    const els = page.installerSteps('3fa9c210', 'waiting');
+    for (const el of els) walk(el, out);
+    expect(out.texts.join('\n')).toContain('Your installer asks: Pair the browser that shows');
+    expect(els.some((e) => e.className === 'check-text' && e.textContent === '3fa9c210')).toBe(true);
+    expect(out.texts.join('\n')).toContain('type yes there');
+    const refused = { tags: [] as string[], texts: [] as string[] };
+    for (const el of page.installerSteps('3fa9c210', 'refused')) walk(el, refused);
+    expect(refused.texts.join('\n')).toContain('This browser was not paired');
+    expect(refused.texts.join('\n')).not.toContain('3fa9c210');
   });
 
   it('the pairing steps show the command and the fingerprint as text', () => {

@@ -477,9 +477,6 @@ export function registerApprovalsCommands(
         process.exitCode = 1;
       }
     });
-  a.command('installer-link')
-    .description('a one-time link to the approvals page for the installer (prints: <id> <url>)')
-    .action(run(() => approvalsInstallerLink(make())));
   a.command('devices')
     .description('list the browsers paired with this runner')
     .action(run(() => approvalsDevices(make())));
@@ -515,4 +512,7 @@ export function registerApprovalsCommands(
   a.command('port <port>')
     .description('move the approvals page to another port; every browser must pair again (needs a terminal)')
     .action(run((p: string) => approvalsPort(make(), p)));
+  a.command('installer-link')
+    .description('a one-time link to the approvals page for the installer (prints: <id> <url>)')
+    .action(run(() => approvalsInstallerLink(make())));
 }
