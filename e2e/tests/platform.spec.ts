@@ -279,7 +279,9 @@ test('the operator edits an AI plan row; users see the new number on the plans p
     await expect(
       member.getByTestId('plans-claude').getByRole('row', { name: /Claude Max 5x/ }),
     ).toContainText('6');
-    await expect(member.getByTestId('plans-claude')).toContainText('Not written yet.');
+    await expect(member.getByTestId('plans-claude')).toContainText(
+      'Read the terms of Claude before agents use a personal plan.',
+    );
     const refused = await member.request.put('/api/platform/ai-plans/claude_max_5x', {
       data: { agentsAtOnce: 9 },
     });
