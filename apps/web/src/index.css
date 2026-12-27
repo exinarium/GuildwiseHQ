@@ -65,6 +65,15 @@
   --color-side-hover: var(--side-hover);
   --color-side-active: var(--side-active);
   --color-side-line: var(--side-border);
+  --color-side-field: var(--side-field);
+  --color-side-ring: var(--side-ring);
+  --color-side-indicator: var(--side-indicator);
+  --color-ink: var(--ink);
+  --color-ink-fg: var(--ink-fg);
+  --color-ink-strong: var(--ink-fg-strong);
+  --color-ink-label: var(--ink-label);
+  --color-ink-hover: var(--ink-hover);
+  --color-ink-active: var(--ink-active);
 
   --radius-control: 0.5rem;
   --radius-card: 0.75rem;
@@ -72,6 +81,7 @@
   --shadow-sm: var(--elev-sm);
   --shadow-md: var(--elev-md);
   --shadow-lg: var(--elev-lg);
+  --shadow-side-active: var(--side-active-shadow);
 
   --text-xs: 0.75rem;
   --text-xs--line-height: 1rem;
@@ -185,7 +195,7 @@ h3 {
   outline: none;
 }
 .on-side :focus-visible {
-  outline-color: var(--accent);
+  outline-color: var(--side-ring);
 }
 ::selection {
   background: var(--brand-soft);

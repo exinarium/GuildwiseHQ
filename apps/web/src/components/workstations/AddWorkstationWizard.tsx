@@ -294,7 +294,7 @@ function CommandBox({ session }: { session: InstallerSession }) {
         data-testid="install-command"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
         tabIndex={0}
-        className="overflow-x-auto rounded-control bg-side p-2.5 font-mono text-xs text-side-strong"
+        className="overflow-x-auto rounded-control bg-ink p-2.5 font-mono text-xs text-ink-strong"
       >
         {session.oneLiner}
       </pre>
