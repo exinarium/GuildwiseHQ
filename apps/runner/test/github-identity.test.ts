@@ -165,6 +165,7 @@ describe('github.access changes (limit and default owner)', () => {
       owners: ['samlee', 'pawsome'],
       commitAs: { ...PROFILE, source: 'profile' },
       connectedVia: 'private',
+      confirmed: true,
     });
     expect(JSON.stringify(accessFacts(store.read()))).not.toMatch(/token/i);
   });
@@ -199,5 +200,97 @@ describe('github.access changes (limit and default owner)', () => {
 
   it('no record means no facts (legacy mode)', () => {
     expect(accessFacts({ kind: 'none' })).toBeUndefined();
+  });
+
+  it('confirms only when the change carries both the limit and the default owner, and says so in the facts', () => {
+    const store = signedIn();
+    expect(accessFacts(store.read())?.confirmed).toBe(false);
+    applyAccessChange(store, 'github.com', { limit: { mode: 'all', repos: [] } });
+    expect(accessFacts(store.read())?.confirmed).toBe(false);
+    applyAccessChange(store, 'github.com', { defaultOwner: 'pawsome' });
+    expect(accessFacts(store.read())?.confirmed).toBe(false);
+    applyAccessChange(store, 'github.com', {
+      limit: { mode: 'created', repos: [] },
+      defaultOwner: 'pawsome',
+    });
+    expect(accessFacts(store.read())?.confirmed).toBe(true);
+  });
+
+  it('saving the same answers again keeps it confirmed', () => {
+    const store = signedIn();
+    const change = { limit: { mode: 'chosen' as const, repos: ['samlee/app'] }, defaultOwner: 'samlee' };
+    applyAccessChange(store, 'github.com', change);
+    applyAccessChange(store, 'github.com', change);
+    expect(accessFacts(store.read())?.confirmed).toBe(true);
+  });
+
+  it('a refused change does not confirm', () => {
+    const store = signedIn();
+    expect(
+      applyAccessChange(store, 'github.com', {
+        limit: { mode: 'all', repos: [] },
+        defaultOwner: 'someone-else',
+      }),
+    ).toMatchObject({ ok: false });
+    expect(accessFacts(store.read())?.confirmed).toBe(false);
+  });
+
+  it('a single-answer change on a confirmed choice does not un-confirm it', () => {
+    const store = signedIn();
+    applyAccessChange(store, 'github.com', { limit: { mode: 'all', repos: [] }, defaultOwner: 'pawsome' });
+    applyAccessChange(store, 'github.com', { limit: { mode: 'created', repos: [] } });
+    expect(accessFacts(store.read())).toMatchObject({
+      limit: { mode: 'created', repos: [] },
+      defaultOwner: 'pawsome',
+      confirmed: true,
+    });
+  });
+
+  it('a re-sign-in keeps the confirmed choice, its limit and its default owner', () => {
+    const store = signedIn();
+    applyAccessChange(store, 'github.com', {
+      limit: { mode: 'chosen', repos: ['samlee/app'] },
+      defaultOwner: 'pawsome',
+    });
+    recordSignIn(store, 'github.com', { login: 'samlee', id: 42 }, ['samlee', 'pawsome'], PROFILE);
+    expect(accessFacts(store.read())).toMatchObject({
+      limit: { mode: 'chosen', repos: ['samlee/app'] },
+      defaultOwner: 'pawsome',
+      confirmed: true,
+    });
+  });
+
+  it('a re-sign-in for another account, or when the default owner is no longer visible, is not confirmed', () => {
+    const other = signedIn();
+    applyAccessChange(other, 'github.com', { limit: { mode: 'all', repos: [] }, defaultOwner: 'pawsome' });
+    recordSignIn(other, 'github.com', { login: 'someone', id: 99 }, ['someone'], PROFILE);
+    expect(accessFacts(other.read())).toMatchObject({ defaultOwner: 'someone', confirmed: false });
+
+    const lost = signedIn();
+    applyAccessChange(lost, 'github.com', { limit: { mode: 'all', repos: [] }, defaultOwner: 'pawsome' });
+    recordSignIn(lost, 'github.com', { login: 'samlee', id: 42 }, ['samlee'], PROFILE);
+    expect(accessFacts(lost.read())).toMatchObject({
+      limit: { mode: 'all', repos: [] },
+      defaultOwner: 'samlee',
+      confirmed: false,
+    });
+  });
+
+  it('a sign-in that skips the questions stays not confirmed', () => {
+    const store = signedIn();
+    recordSignIn(store, 'github.com', { login: 'samlee', id: 42 }, ['samlee', 'pawsome'], PROFILE);
+    expect(accessFacts(store.read())).toMatchObject({
+      limit: { mode: 'created', repos: [] },
+      defaultOwner: 'samlee',
+      confirmed: false,
+    });
+  });
+
+  it('disconnect clears the confirmed choice, so the next sign-in asks again', () => {
+    const store = signedIn();
+    applyAccessChange(store, 'github.com', { limit: { mode: 'all', repos: [] }, defaultOwner: 'pawsome' });
+    expect(recordDisconnect(store, 'github.com')).toMatchObject({ connected: false, confirmed: false });
+    recordSignIn(store, 'github.com', { login: 'samlee', id: 42 }, ['samlee', 'pawsome'], PROFILE);
+    expect(accessFacts(store.read())?.confirmed).toBe(false);
   });
 });
