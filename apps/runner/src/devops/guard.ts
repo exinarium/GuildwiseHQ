@@ -7407,6 +7407,82 @@ interface IntegerNames {
 }
 
 const NAME_RUN = /[A-Za-z_][A-Za-z0-9_]*/g;
+/** GWP-752: a word that assigns (`X=…`, `a[1]=…`, `X+=…`): it stays in front of the command word. */
+const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
+/** GWP-752: words after which bash still looks for a command word. */
+const INT_SCAN_KEYWORDS = new Set([
+  'if',
+  'then',
+  'else',
+  'elif',
+  'do',
+  'while',
+  'until',
+  '!',
+  'time',
+  'coproc',
+]);
+/** GWP-752: commands that run the next word as a command, possibly a builtin, after their own flags. */
+const INT_SCAN_WRAPPERS = new Set(['command', 'builtin', 'eval', 'exec', 'time', 'nohup', 'env', 'nice']);
+
+/**
+ * GWP-752: the words and operator characters of a flattened line for the integer scan. `$(` opens a nested text like
+ * `(`; a simple `${…}` (no blank, no brace inside) becomes one `$…` word, so `${x} -i n` reads as a run-time command word.
+ */
+function integerScanTokens(flat: string): string[] {
+  const words = flat
+    .replace(/\$\{([^\s{}]*)\}/g, (_m, inner: string) => `$${inner.replace(/[^A-Za-z0-9_]/g, '_')}`)
+    .replace(/\$\(/g, ' ( ');
+  return words.match(/[;&|(){}<>`\n]|[^\s;&|(){}<>`]+/g) ?? [];
+}
+
+/**
+ * GWP-752: which tokens stand where bash looks for a command word (start of a command, after a separator, a keyword,
+ * a wrapper such as `command`, assignments or a redirection). Only a word built at run time there may be `declare`; an
+ * argument such as `"$f"` may not. `(`, `$(` and a backtick open a nested text whose end gives back the state before it
+ * (`cp $(pwd)/$a $b`); with `case` on the line a `)` may end a pattern, so every `)` starts a command again.
+ */
+function commandPositions(toks: readonly string[], sep: (t: string) => boolean): boolean[] {
+  const at: boolean[] = [];
+  const outer: boolean[] = [];
+  const hasCase = toks.includes('case');
+  let tick = false;
+  let cmd = true;
+  let wrapper = false;
+  let target = false;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i] as string;
+    at.push(cmd && !target && !sep(t));
+    const next = toks[i + 1];
+    // a descriptor number in front of a redirection (`2>f $x -i n`) is not the command word
+    if (/^[0-9]+$/.test(t) && (next === '<' || next === '>')) continue;
+    if (t === '<' || t === '>') {
+      target = true;
+      continue;
+    }
+    if (t === '(' || (t === '`' && !tick)) {
+      if (t === '`') tick = true;
+      outer.push(cmd);
+      cmd = true;
+    } else if (t === '`' || (t === ')' && !hasCase && outer.length > 0)) {
+      if (t === '`') tick = false;
+      cmd = outer.pop() ?? true;
+    } else if (sep(t)) cmd = true;
+    else if (target) {
+      // the file name of a redirection; a command word may still follow it (`>f $x -i n`)
+      target = false;
+      continue;
+    } else if (!cmd) continue;
+    else if (INT_SCAN_KEYWORDS.has(t) || INT_SCAN_WRAPPERS.has(t)) {
+      wrapper = INT_SCAN_WRAPPERS.has(t);
+      continue;
+    } else if (wrapper && t.startsWith('-')) continue;
+    else if (!ASSIGNMENT_WORD.test(t)) cmd = false;
+    wrapper = false;
+    target = false;
+  }
+  return at;
+}
 
 /**
  * GWP-752: the names a command line gives the integer attribute through `declare`, `typeset` or `local` with `-i` (any
@@ -7426,15 +7502,21 @@ function integerNames(text: string): IntegerNames {
   const tokens = new Map<string, number>();
   for (const t of toks) for (const m of t.match(NAME_RUN) ?? []) tokens.set(m, (tokens.get(m) ?? 0) + 1);
   const nameOf = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*/.exec(t)?.[0] ?? null;
-  for (let i = 0; i < toks.length; i++) {
-    const t = toks[i] as string;
-    // `declare`, `X=declare` (a command word from a variable), or any word built at run time (`$x -i n`)
-    if (!/(^|=)(declare|typeset|local)$/.test(t) && !t.includes('$')) continue;
+  const scan = integerScanTokens(flat);
+  const atCommand = commandPositions(scan, sep);
+  for (let i = 0; i < scan.length; i++) {
+    const t = scan[i] as string;
+    // `declare`, `X=declare` (a command word from a variable), or a command word built at run time (`$x -i n`)
+    if (
+      !/(^|=)(declare|typeset|local)$/.test(t) &&
+      !(t.includes('$') && atCommand[i] && !ASSIGNMENT_WORD.test(t))
+    )
+      continue;
     let integer = false;
     let nameref = false;
     let j = i + 1;
-    for (; j < toks.length; j++) {
-      const f = toks[j] as string;
+    for (; j < scan.length; j++) {
+      const f = scan[j] as string;
       if (sep(f)) break;
       if (f === '--') {
         j++;
@@ -7450,8 +7532,8 @@ function integerNames(text: string): IntegerNames {
       if (f.startsWith('-') && /[i$]/.test(f)) integer = true;
       if (f.startsWith('-') && f.includes('n')) nameref = true;
     }
-    for (; j < toks.length; j++) {
-      const op = toks[j] as string;
+    for (; j < scan.length; j++) {
+      const op = scan[j] as string;
       if (sep(op)) break;
       if (/^[-+]/.test(op)) continue;
       const name = nameOf(op);

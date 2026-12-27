@@ -196,6 +196,45 @@ describe('normal use and the plain exceptions stay allowed', () => {
   ]);
 });
 
+describe('an argument built at run time is not a declaration', () => {
+  allowed([
+    'for f in *.log; do cp "$f" "$f.bak"; done',
+    'for f in migrations/*.sql; do psql "$DB" -f "$f"; done',
+    'while read -r a b; do mv "$a" "$b"; done < list',
+    ': "${OUT:=/tmp/o}"; cp "$a" "$b"',
+    'cp "$(pwd)/$a" "$b"; read -r line < f',
+    'cp ${a} $b $c; read -r line < f',
+    'echo `pwd` $a $b; read -r line < f',
+    'cat < "$f" "$g"; read -r line < f',
+  ]);
+});
+
+describe('a command word built at run time may still be declare', () => {
+  refused([
+    'x=declare; $x -i n; read n < f',
+    'x=declare; "$x" -i n; read n < f',
+    'x=declare; ${x} -i n; read n < f',
+    'x=declare; ${x:-declare} -i n; read n < f',
+    'x=declare; true && $x -i n; read n < f',
+    'x=declare; if $x -i n; then read n < f; fi',
+    'x=declare; while $x -i n; do read n < f; done',
+    'x=declare; command $x -i n; read n < f',
+    'x=declare; builtin $x -i n; read n < f',
+    'x=declare; ! $x -i n; read n < f',
+    'x=declare; A=1 $x -i n; read n < f',
+    'x=declare; >o $x -i n; read n < f',
+    'x=declare; 2>o $x -i n; read n < f',
+    'x=declare; echo $(pwd) ; $x -i n; read n < f',
+    'x=declare; f(){ $x -i n; read n; }; f < f',
+    'x=declare; case a in a) $x -i n;; esac; read n < f',
+    'x=declare; echo $(case a in a) $x -i n;; esac); read n < f',
+    'x=declare; ( $x -i n; read n < f )',
+    'x=declare; { $x -i n; read n < f; }',
+    'declare $F n; read n < f',
+    'local -${F} n; read n < f',
+  ]);
+});
+
 describe('the refusal names the writer, the variable and the reason', () => {
   it('read into an integer variable', () => {
     const v = judge('declare -i count; read count < data.txt');
