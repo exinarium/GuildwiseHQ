@@ -1711,6 +1711,8 @@ logs/runner.log, logs/shifts/<shiftId>.jsonl   # raw runtime stream per shift (l
 
 Endpoint `wss://<host>/api/runner/ws`, header `Authorization: Bearer aomr_...`, subprotocol `aom.runner.v1`. The server looks up `sha256(token)` in `workstations.token_hash` with `status='active'`; failures close with `4401`. A second connection for the same workstation supersedes the first (old closed with `4409`).
 
+**Leave socket.** `wss://<host>/api/runner/leave` (`RUNNER_LEAVE_PATH`) is a one-shot socket for an uninstall: same header, subprotocol and token rule. The runner sends a `hello` with `purpose: 'leave'` and a valid signed-release proof (always required here, whatever "Only signed runners" says; checked read-only, no `release_signed` write and no sweep), then `workstation.leave`. The server unlinks the workstation with `unlinkWorkstationIn(..., by 'uninstall')` in one transaction, answers `workstation.left` (`ok`, `alreadyUnlinked`, or a refusal `reason`) and closes. The socket is never registered in the runner registry and never runs the hello's start-up, so it never gets work and never supersedes a live runner. `workstation.leave`/`workstation.left` are not part of the runner socket's message unions, and the runner socket closes a leave hello with `4403`. An older server answers the upgrade with 404: the runner reports "older server" and the uninstall prints the retire-by-hand line.
+
 Envelope for every frame (JSON text):
 
 ```ts
