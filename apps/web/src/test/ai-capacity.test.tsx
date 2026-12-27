@@ -158,16 +158,17 @@ describe('RunOutCard and ChoosePlanLink', () => {
 });
 
 describe('AiPlans', () => {
-  it('lists each provider with its plans, numbers and the placeholder, and nothing about unattended use', async () => {
+  it('lists each provider with its plans, numbers and the rules line, and nothing about unattended use', async () => {
     wrap(<AiPlans />);
     expect(await screen.findByText('Claude Max 20x')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What each plan allows' })).toBeInTheDocument();
     for (const name of ['Claude', 'ChatGPT', 'Gemini'])
       expect(
         screen.getByText(
-          `Not written yet. Until it is, check ${name}’s own terms before agents use a personal plan.`,
+          `Read the terms of ${name} before agents use a personal plan. They decide what is allowed, and they can change.`,
         ),
       ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Not written yet/);
     expect(document.body.textContent).not.toMatch(/unattended/i);
   });
 });

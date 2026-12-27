@@ -117,7 +117,7 @@ export const useDeleteInterest = () =>
   useInterestAction((v: { id: string; confirmSlug: string }) =>
     del(`/interests/${v.id}${qs({ confirmSlug: v.confirmSlug })}`),
   );
-/** "Run now" (a scan) and "Research this". */
+/** "Run scan" and "Research this". */
 export const useRunInterest = () =>
   useInterestAction((v: { id: string; body?: RunInterestRequest }) =>
     post<{ runId: string; cardId: string; ref: string }>(`/interests/${v.id}/run`, v.body ?? {}),

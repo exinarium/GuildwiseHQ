@@ -1,5 +1,7 @@
 import {
   effectiveFeatures,
+  type InstallerOs,
+  InstallerOsSchema,
   involvementOf,
   isDevOnlyRoleKey,
   isOrgManager,
@@ -12,6 +14,7 @@ import { loadCeo } from '../ceo/state.ts';
 import { INSTALLER_PROGRESS_WINDOW_MS, installerSessionState } from '../commands/installer.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
+import { desktopRelease } from '../installer/desktop-release.ts';
 import { effectiveViewOf } from '../orgs/mode.ts';
 import { buildSetupHub, type HubComputer, type SetupHubFacts } from './setup-hub.ts';
 
@@ -270,7 +273,22 @@ async function hubFacts(ctx: Ctx, userId: string, orgId: string, owner: boolean)
     devices,
     pushEnabled,
     ...(involvement ? { involvement } : {}),
+    desktopSystems: await desktopSystemsOnOffer(ctx.config),
   };
+}
+
+/** The systems a desktop app file is offered for, as `GET /api/desktop/release/:os` answers; a broken release folder offers none. */
+export async function desktopSystemsOnOffer(
+  config: Parameters<typeof desktopRelease>[0],
+): Promise<InstallerOs[]> {
+  try {
+    const offered = await Promise.all(
+      InstallerOsSchema.options.map(async (os) => ((await desktopRelease(config, os)) ? os : null)),
+    );
+    return offered.filter((os): os is InstallerOs => os !== null);
+  } catch {
+    return [];
+  }
 }
 
 /** Doctor lines an install reported as ok. */

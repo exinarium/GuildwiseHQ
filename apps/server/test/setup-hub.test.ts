@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { SetupHubSchema } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { gitBrief } from '../src/commands/forges.ts';
 import { installerSessionState } from '../src/commands/installer.ts';
-import { doctorOk, splitRemote } from '../src/queries/setup-checklist.ts';
+import { clearDesktopReleaseCache } from '../src/installer/desktop-release.ts';
+import { desktopSystemsOnOffer, doctorOk, splitRemote } from '../src/queries/setup-checklist.ts';
 import { buildSetupHub, type HubComputer, type SetupHubFacts } from '../src/queries/setup-hub.ts';
 
 const OWNER = 'u-owner';
@@ -386,5 +390,53 @@ describe('the involvement step', () => {
       values: { involvementLevel: 'hands_off' },
     });
     expect(hub.steps.find((x) => x.optional && x.state !== 'done')?.id).toBe('devices');
+  });
+});
+
+describe('the desktop app on offer', () => {
+  const dirs: string[] = [];
+  afterEach(() => clearDesktopReleaseCache());
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+  const config = (desktopReleaseDir: string | undefined) => ({
+    runnerReleaseDir: undefined,
+    desktopReleaseDir,
+    runnerReleasePubkey: undefined,
+  });
+
+  it('buildSetupHub passes the systems through, and none when the facts carry none', () => {
+    const offered = buildSetupHub(facts({ desktopSystems: ['windows'] }), viewer);
+    expect(offered.desktopSystems).toEqual(['windows']);
+    expect(SetupHubSchema.parse(offered)).toEqual(offered);
+    const none = buildSetupHub(facts(), viewer);
+    expect(none.desktopSystems).toEqual([]);
+    expect(SetupHubSchema.parse(none)).toEqual(none);
+  });
+
+  it('an older hub without the field still parses', () => {
+    const { desktopSystems: _, ...older } = buildSetupHub(facts(), viewer);
+    expect(SetupHubSchema.parse(older).desktopSystems).toBeUndefined();
+  });
+
+  it('lists only the systems the release folder offers a file for', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hub-desktop-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'g.deb'), 'deb');
+    writeFileSync(
+      join(dir, 'latest.json'),
+      JSON.stringify({
+        version: '0.2.0',
+        files: { linux: { name: 'g.deb', size: 3, sha256: 'a'.repeat(64) } },
+      }),
+    );
+    expect(await desktopSystemsOnOffer(config(dir))).toEqual(['linux']);
+  });
+
+  it('offers none without a release folder, or with an empty one', async () => {
+    expect(await desktopSystemsOnOffer(config(undefined))).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), 'hub-desktop-empty-'));
+    dirs.push(dir);
+    expect(await desktopSystemsOnOffer(config(dir))).toEqual([]);
   });
 });

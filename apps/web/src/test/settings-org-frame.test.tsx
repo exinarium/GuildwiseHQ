@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { OrgSettings } from '../pages/OrgSettings.tsx';
-import { SettingsOrg } from '../pages/settings/SettingsSections.tsx';
+import { SettingsAi, SettingsOrg } from '../pages/settings/SettingsSections.tsx';
 
 const ID = '0192f3a0-0000-7000-8000-000000000001';
 const json = (body: unknown) =>
@@ -78,5 +78,13 @@ describe('Settings > Organization (s-09)', () => {
     renderIt(<OrgSettings />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Organization' })).toBeInTheDocument();
     expect(screen.queryByTestId('org-who')).toBeNull();
+  });
+});
+
+describe('Settings > AI accounts (s-05)', () => {
+  it('"Add an AI account" opens the AI sign-in page; "Open Computers" still goes to Computers', () => {
+    renderIt(<SettingsAi />);
+    expect(screen.getByRole('link', { name: 'Add an AI account' })).toHaveAttribute('href', '/start/ai');
+    expect(screen.getByRole('link', { name: 'Open Computers' })).toHaveAttribute('href', '/workstations');
   });
 });
