@@ -10,6 +10,12 @@ test.describe.configure({ mode: 'serial' });
 
 const setTour = (state: 'new' | 'in_progress' | 'completed' | 'dismissed', step = 0) =>
   q('UPDATE users SET tour_status=$2, tour_step=$3 WHERE email=$1', [TOURIST.email, state, step]);
+/** Setup is done for the tourist's organization once it has a project (then Home no longer sends it to /start). */
+async function finishSetup(): Promise<void> {
+  const api = await apiAs(TOURIST.email, TOURIST.password);
+  const res = await api.post('/api/projects', { data: { key: 'TOUR', name: 'Tour project' } });
+  expect([201, 409], await res.text()).toContain(res.status());
+}
 const tourRow = async () =>
   (
     await q<{ tour_status: string; tour_step: number }>(
@@ -47,8 +53,19 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
 
   // the tourist's organization has no project and setup is open: sign-in ends on the setup hub
   await expect(page).toHaveURL(/\/start$/);
-  // the hub is a bare frame: no tour there; the tour opens on the first screen with the shell
+  // the hub is a bare frame: no tour there; setup is still the next step, so no tour on any other route either
   await expect(page.getByTestId('tour')).toHaveCount(0);
+  await page.goto('/desk');
+  await expect(page.getByTestId('palette-button')).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+  await page.goto('/workstations?add=1');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+  expect((await tourRow())?.tour_status).toBe('new');
+  // setup done (a project exists): the tour opens on the normal menu
+  await finishSetup();
   await page.goto('/desk');
   const tour = page.getByTestId('tour');
   await expect(tour).toBeVisible();
@@ -229,6 +246,7 @@ test('a ? hint explains a control and links to its article', async ({ browser })
 
 test('on a phone the tour opens the menu for the sidebar steps', async ({ browser }) => {
   await setTour('new');
+  await finishSetup();
   const page = await signedIn(browser, { mobile: true });
   await page.goto('/desk');
   const tour = page.getByTestId('tour');
@@ -251,5 +269,53 @@ test('on a phone the tour opens the menu for the sidebar steps', async ({ browse
   await page.getByTestId('tour-skip').click();
   await expect(tour).toHaveCount(0);
   await expect.poll(async () => (await tourRow())?.tour_status).toBe('dismissed');
+  await page.context().close();
+});
+
+test('a reload in the middle of the tour offers to continue at the same step; Stop ends it for good', async ({
+  browser,
+}) => {
+  await finishSetup();
+  await setTour('new');
+  const page = await signedIn(browser);
+  await page.goto('/desk');
+  await expect(page.getByTestId('tour')).toBeVisible();
+  await page.getByTestId('tour-next').click();
+  await page.getByTestId('tour-next').click();
+  await expect(page.getByTestId('tour-title')).toHaveText('Home');
+  await expect.poll(async () => (await tourRow())?.tour_step).toBe(2);
+
+  await page.reload();
+  await expect(page.getByTestId('tour-continue-offer')).toBeVisible();
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+  await page.getByTestId('tour-continue').click();
+  await expect(page.getByTestId('tour-title')).toHaveText('Home');
+
+  await page.reload();
+  await expect(page.getByTestId('tour-continue-offer')).toBeVisible();
+  await page.getByTestId('tour-stop').click();
+  await expect(page.getByTestId('tour-continue-offer')).toHaveCount(0);
+  await expect.poll(async () => (await tourRow())?.tour_status).toBe('dismissed');
+  await page.reload();
+  await expect(page.getByTestId('palette-button')).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+  await expect(page.getByTestId('tour-continue-offer')).toHaveCount(0);
+  await page.context().close();
+});
+
+test('with setup done the tour waits for the add window on /workstations?add=1 and starts once it is closed', async ({
+  browser,
+}) => {
+  await finishSetup();
+  await setTour('new');
+  const page = await signedIn(browser);
+  await page.goto('/workstations?add=1');
+  const dialog = page.getByRole('dialog').first();
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId('tour')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('tour')).toBeVisible();
   await page.context().close();
 });

@@ -14,11 +14,14 @@ export interface TourApi {
   start: () => void;
   /** Carry on from the saved step (after Skip or a closed tab). */
   resume: () => void;
+  /** The "continue the tour?" offer after a reload is waiting or on screen. */
+  offering: boolean;
 }
 
 export const NO_TOUR: TourApi = {
   available: false,
   active: false,
+  offering: false,
   status: 'completed',
   step: 0,
   total: 0,

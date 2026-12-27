@@ -1,14 +1,18 @@
 import type { MeResponse } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { holdTourAt, setupKey, useSetupChecklist } from '../api/queries/setup.ts';
 import { buildNav } from '../components/shell/nav-config.ts';
-import { TourProvider } from '../components/tour/Tour.tsx';
+import { TOUR_RUNNING_KEY, TOUR_SETTLE_MS, TourProvider } from '../components/tour/Tour.tsx';
 import { useTour } from '../components/tour/TourContext.tsx';
+import { Dialog, ToastProvider } from '../components/ui.tsx';
 import { type TourRole, tourSteps } from '../lib/tour.ts';
 import { resetVideoManifest } from '../lib/video-manifest.ts';
+import { Help } from '../pages/Help.tsx';
 import { manifestOf } from './video-fixtures.ts';
 
 /** The entries the shell renders (main menu and Settings) plus the health line, as AppShell passes them. */
@@ -210,6 +214,8 @@ const makeMe = (tour: unknown, over: Record<string, unknown> = {}) =>
   }) as unknown as MeResponse;
 
 beforeEach(() => {
+  sessionStorage.clear();
+  landOnStart = false;
   puts.length = 0;
   videoInfo = null;
   mediaUp = true;
@@ -226,6 +232,22 @@ beforeEach(() => {
         return json(me);
       }
       if (url === '/api/workstations') return json({ workstations });
+      if (url === '/api/setup-checklist')
+        return json({
+          steps: [],
+          doneCount: 0,
+          complete: false,
+          dismissed: false,
+          hub: {
+            steps: [],
+            doneCount: 0,
+            requiredCount: 0,
+            allRequiredDone: !landOnStart,
+            resumeAt: null,
+            landOnStart,
+          },
+        });
+      if (url === '/api/support/tickets') return json({ tickets: [] });
       if (url === '/videos/manifest.json')
         return mediaUp ? json(manifestOf('getting-started')) : new Response('down', { status: 503 });
       if (url.split('?')[0] === '/videos/getting-started.json')
@@ -236,6 +258,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+/** What the setup checklist says: setup is still the organization's next step. */
+let landOnStart = false;
 let videoInfo: unknown = null;
 /** False: the media service is down, so the manifest cannot be loaded. */
 let mediaUp = true;
@@ -588,5 +612,229 @@ describe('progress saved before the Ask DevOps step was removed', () => {
     await user.click(screen.getByTestId('tour-next'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(puts.at(-1)?.status).toBe('completed');
+  });
+});
+
+// ---------------------------------------------------------------- when the tour opens on its own, and after a reload
+
+/** Long enough for the settle delay and the fetches around it. */
+const settled = () => new Promise((r) => setTimeout(r, TOUR_SETTLE_MS + 150));
+
+/** The shell's own wiring: the setup checklist decides `hold` on the current address. */
+function ShellTour({ children }: { children?: React.ReactNode }) {
+  const setup = useSetupChecklist();
+  const hold = holdTourAt(useLocation().pathname, setup);
+  return (
+    <TourProvider navIds={NAV} mobile={false} hold={hold}>
+      <a href="/x" data-tour="nav-home">
+        Home
+      </a>
+      <Replay />
+      {children}
+    </TourProvider>
+  );
+}
+
+/** A fresh query client each time: a remount with one is what a reload of the page looks like to the tour. */
+function mountAt(path: string, children?: React.ReactNode, client?: QueryClient) {
+  const qc = client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return {
+    qc,
+    ...render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <ShellTour>{children}</ShellTour>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+function AddWindow() {
+  const [open, setOpen] = useState(true);
+  return (
+    <Dialog open={open} onOpenChange={setOpen} title="Add a computer">
+      <button type="button" onClick={() => setOpen(false)}>
+        close window
+      </button>
+    </Dialog>
+  );
+}
+
+describe('the first tour opens only on the normal menu', () => {
+  it('does not open on /workstations?add=1 while setup is still the next step; it opens once setup is done', async () => {
+    me = makeMe({ status: 'new', step: 0 });
+    landOnStart = true;
+    const { qc } = mountAt('/workstations?add=1');
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('new:0'));
+    await settled();
+    expect(screen.queryByTestId('tour')).toBeNull();
+    expect(puts).toEqual([]);
+
+    landOnStart = false;
+    await qc.refetchQueries({ queryKey: setupKey });
+    expect(await screen.findByTestId('tour')).toBeInTheDocument();
+    await waitFor(() => expect(puts).toEqual([{ status: 'in_progress', step: 0 }]));
+  });
+
+  it('does not open while a window is open, and opens once it is closed', async () => {
+    me = makeMe({ status: 'new', step: 0 });
+    const user = userEvent.setup();
+    mountAt('/workstations?add=1', <AddWindow />);
+    expect(await screen.findByRole('dialog', { name: 'Add a computer' })).toBeInTheDocument();
+    await settled();
+    expect(screen.queryByTestId('tour')).toBeNull();
+    expect(puts).toEqual([]);
+
+    await user.click(screen.getByText('close window'));
+    expect(await screen.findByTestId('tour')).toBeInTheDocument();
+    await waitFor(() => expect(puts).toEqual([{ status: 'in_progress', step: 0 }]));
+  });
+
+  it('a window that opens during the settle delay stops the start until it closes', async () => {
+    me = makeMe({ status: 'new', step: 0 });
+    mountAt('/desk');
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('new:0'));
+    const late = document.createElement('div');
+    late.setAttribute('role', 'dialog');
+    document.body.appendChild(late);
+    await settled();
+    expect(screen.queryByTestId('tour')).toBeNull();
+    late.remove();
+    expect(await screen.findByTestId('tour')).toBeInTheDocument();
+  });
+
+  it('opens once on the normal menu; a new sign-in after that shows neither the tour nor an offer', async () => {
+    me = makeMe({ status: 'new', step: 0 });
+    const first = mountAt('/desk');
+    expect(await screen.findByTestId('tour')).toBeInTheDocument();
+    await waitFor(() => expect(puts).toHaveLength(1));
+    first.unmount();
+    sessionStorage.clear(); // a new tab or sign-in: nothing of this tab is left
+
+    mountAt('/desk');
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('in_progress:0'));
+    await settled();
+    expect(screen.queryByTestId('tour')).toBeNull();
+    expect(screen.queryByTestId('tour-continue-offer')).toBeNull();
+    expect(puts).toHaveLength(1);
+  });
+
+  it('after Finish or Skip, a reload shows nothing', async () => {
+    for (const end of ['skip', 'finish'] as const) {
+      sessionStorage.clear();
+      me = makeMe({ status: end === 'skip' ? 'new' : 'in_progress', step: end === 'skip' ? 0 : 100 });
+      const user = userEvent.setup();
+      const first = mountAt('/desk');
+      if (end === 'skip') {
+        await screen.findByTestId('tour');
+        await user.click(screen.getByTestId('tour-skip'));
+      } else {
+        await user.click(await screen.findByText('resume'));
+        await user.click(await screen.findByTestId('tour-next'));
+      }
+      expect(screen.queryByTestId('tour')).toBeNull();
+      first.unmount();
+
+      mountAt('/desk');
+      await screen.findByTestId('state');
+      await settled();
+      expect(screen.queryByTestId('tour')).toBeNull();
+      expect(screen.queryByTestId('tour-continue-offer')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('Help starts it again at any time, also while setup is still the next step', async () => {
+    me = makeMe({ status: 'completed', step: 5 });
+    landOnStart = true;
+    const user = userEvent.setup();
+    mountAt('/help', <Help />);
+    await user.click(await screen.findByTestId('help-replay-tour'));
+    expect(await screen.findByTestId('tour-progress')).toHaveTextContent(/Step 1 of/);
+    await waitFor(() => expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 0 }));
+  });
+});
+
+describe('a reload in the middle of the tour', () => {
+  /** Start the tour, go to the third step, then reload (the tab keeps its session storage). */
+  async function reloadAtStep2() {
+    me = makeMe({ status: 'new', step: 0 });
+    const user = userEvent.setup();
+    const first = mountAt('/desk');
+    await screen.findByTestId('tour');
+    await user.click(screen.getByTestId('tour-next'));
+    await user.click(screen.getByTestId('tour-next'));
+    await waitFor(() => expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 }));
+    first.unmount();
+    mountAt('/desk');
+    return user;
+  }
+
+  it('offers to continue at the same step; Continue carries on there', async () => {
+    const user = await reloadAtStep2();
+    const offer = await screen.findByTestId('tour-continue-offer');
+    expect(offer).toHaveTextContent('You were at step 3 of');
+    expect(screen.queryByTestId('tour')).toBeNull();
+    await user.click(screen.getByTestId('tour-continue'));
+    expect(screen.queryByTestId('tour-continue-offer')).toBeNull();
+    expect(await screen.findByTestId('tour-progress')).toHaveTextContent(/Step 3 of/);
+    expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 });
+  });
+
+  it('Stop ends it as skipped, and the next reload shows nothing', async () => {
+    const user = await reloadAtStep2();
+    await user.click(await screen.findByTestId('tour-stop'));
+    expect(screen.queryByTestId('tour-continue-offer')).toBeNull();
+    expect(screen.queryByTestId('tour')).toBeNull();
+    await waitFor(() => expect(puts.at(-1)).toEqual({ status: 'dismissed', step: 2 }));
+    expect(sessionStorage.getItem(TOUR_RUNNING_KEY)).toBeNull();
+    cleanup();
+
+    mountAt('/desk');
+    await screen.findByTestId('state');
+    await settled();
+    expect(screen.queryByTestId('tour-continue-offer')).toBeNull();
+    expect(screen.queryByTestId('tour')).toBeNull();
+  });
+
+  it('the offer waits while a window is open, and the tour context says it is offering', async () => {
+    me = makeMe({ status: 'in_progress', step: 1 });
+    sessionStorage.setItem(TOUR_RUNNING_KEY, U);
+    const user = userEvent.setup();
+    function Offering() {
+      return <p data-testid="offering">{String(useTour().offering)}</p>;
+    }
+    mountAt(
+      '/desk',
+      <>
+        <AddWindow />
+        <Offering />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByTestId('offering')).toHaveTextContent('true'));
+    await settled();
+    expect(screen.queryByTestId('tour-continue-offer')).toBeNull();
+    await user.click(screen.getByText('close window'));
+    expect(await screen.findByTestId('tour-continue-offer')).toHaveTextContent('You were at step 2 of');
+  });
+
+  it('no offer when the tour has ended since, or the tab belonged to another user; the marker is dropped', async () => {
+    for (const [tour, who] of [
+      [{ status: 'dismissed', step: 2 }, U],
+      [{ status: 'in_progress', step: 2 }, 'someone-else'],
+    ] as const) {
+      me = makeMe(tour);
+      sessionStorage.setItem(TOUR_RUNNING_KEY, who);
+      mountAt('/desk');
+      await screen.findByTestId('state');
+      await settled();
+      expect(screen.queryByTestId('tour-continue-offer')).toBeNull();
+      expect(screen.queryByTestId('tour')).toBeNull();
+      expect(sessionStorage.getItem(TOUR_RUNNING_KEY)).toBeNull();
+      cleanup();
+    }
   });
 });
