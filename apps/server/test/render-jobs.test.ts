@@ -11,6 +11,7 @@ import { renderNext } from '../src/video/sweep.ts';
 import { createTestApp, type TestApp } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { approvedPost, cleanVideo, fakeMp4, videoReady } from './helpers/render.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 
 /** R16: the render job API (claim, input, uploads, heartbeat, complete, fail) and the super admin's worker list. */
 
@@ -372,10 +373,7 @@ describe('signed links', () => {
     const w = await addWorker();
     await approvedPost(t, sa.cookie, 'jobs-sig');
     const job = (await claim(w.token)).json();
-    const tampered = job.inputUrl.replace(
-      /sig=([^&]+)/,
-      (_m: string, s: string) => `sig=${s.slice(0, -2)}AA`,
-    );
+    const tampered = job.inputUrl.replace(/sig=([^&]+)/, (_m: string, s: string) => `sig=${tamperEnd(s, 2)}`);
     expect((await call(w.token, 'GET', tampered)).json().error.code).toBe('bad_signature');
     const otherRender = job.inputUrl.replace(job.renderId, '00000000-0000-4000-8000-000000000002');
     expect((await call(w.token, 'GET', otherRender)).statusCode).toBe(403);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { q } from './helpers/db.ts';
 import { EXE, PDF, PNG, sha, usePublicFormsWorld } from './helpers/public-forms.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 import { ok } from './helpers/world.ts';
 
 /** The first row of a query (these queries always return one). */
@@ -410,12 +411,7 @@ describe('rejected on the server even when the browser checks are bypassed (AC4)
     expect(stale.json.error.code).toBe('session_invalid');
     pf.w.t.clock.advance(-5 * 3_600_000);
 
-    const forged = await pf.start(
-      publicId,
-      { session: `${old.session.slice(0, -3)}AAA` },
-      { full_name: 'x' },
-      f1,
-    );
+    const forged = await pf.start(publicId, { session: tamperEnd(old.session, 3) }, { full_name: 'x' }, f1);
     expect(forged.json.error.code).toBe('session_invalid');
 
     const beforeChange = (await pf.load(publicId)).json;

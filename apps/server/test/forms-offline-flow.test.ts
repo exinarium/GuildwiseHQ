@@ -6,6 +6,7 @@ import { toDeskDto } from '../src/queries/desk.ts';
 import { q as rawQ } from './helpers/db.ts';
 import { messagesTo, messageText, waitForMessages } from './helpers/mailpit.ts';
 import { PNG, serveStorage, usePublicFormsWorld } from './helpers/public-forms.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 import { ok } from './helpers/world.ts';
 
 const q = (sql: string, params?: unknown[]) => rawQ(sql, params) as Promise<any[]>;
@@ -350,7 +351,7 @@ describe('secure link refusals', () => {
     await sweep();
     const mail = await linkFromMail(email);
 
-    const tampered = `${mail.token.slice(0, -3)}AAA`;
+    const tampered = tamperEnd(mail.token, 3);
     const bad = await pf.load(publicId, tampered);
     expect(bad.status).toBe(404);
     expect(bad.json.error.code).toBe('link_invalid');

@@ -4,6 +4,7 @@ import { publicPageCsp } from '../src/public-forms/routes.ts';
 import { ORIGIN, uniqueEmail } from './helpers/app.ts';
 import { q } from './helpers/db.ts';
 import { usePublicFormsWorld } from './helpers/public-forms.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 import { ok } from './helpers/world.ts';
 
 const pf = usePublicFormsWorld();
@@ -184,7 +185,7 @@ describe('personal links (AC2)', () => {
     const link = await createLink(formId, { reference: 'A', expiresInDays: 1 });
     const token = tokenOf(link.url);
 
-    const flipped = `${token.slice(0, -2)}${token.endsWith('AA') ? 'BB' : 'AA'}`;
+    const flipped = tamperEnd(token, 2);
     expect((await pf.load(publicId, flipped)).json.error.code).toBe('link_invalid');
     expect((await pf.load(publicId, 'garbage')).json.error.code).toBe('link_invalid');
     // another form's address with this form's token

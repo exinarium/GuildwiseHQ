@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { sweepDeskActionTokens } from '../src/push/desk-actions.ts';
 import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 
 const send = vi.hoisted(() => vi.fn());
 vi.mock('web-push', () => ({ default: { sendNotification: send, generateVAPIDKeys: () => ({}) } }));
@@ -286,7 +287,7 @@ describe('the confirm link', () => {
 
   it('a tampered or foreign token is not valid', async () => {
     const { token } = await link();
-    const bad = `${token.slice(0, -2)}xx`;
+    const bad = tamperEnd(token, 2);
     expect(
       (await t.req('GET', `/api/m/desk/${encodeURIComponent(bad)}`, { cookie: owner.cookie })).status,
     ).toBe(404);
