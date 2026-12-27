@@ -30,6 +30,12 @@ import { loadPostAsPlan, postAsSettings, trackerAppFor } from './post-as.ts';
  * travels in `shift.start`, `finalize.execute` and `repo.create`.
  */
 
+/** The setting as stored: `null` when none (or the stored value is not valid). One parse rule for every reader. */
+export function commitAsOf(raw: unknown): CommitAs | null {
+  const parsed = CommitAsSchema.safeParse(raw ?? null);
+  return parsed.success ? parsed.data : null;
+}
+
 /** The project's setting, `null` when none (or the stored value is not valid). */
 export async function loadCommitAs(
   db: Queryable,
@@ -37,8 +43,7 @@ export async function loadCommitAs(
 ): Promise<CommitAs | null> {
   if (!projectId) return null;
   const r = await one<{ commit_as: unknown }>(db, 'SELECT commit_as FROM projects WHERE id=$1', [projectId]);
-  const parsed = CommitAsSchema.safeParse(r?.commit_as ?? null);
-  return parsed.success ? parsed.data : null;
+  return commitAsOf(r?.commit_as);
 }
 
 /**

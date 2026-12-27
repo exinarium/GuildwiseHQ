@@ -2687,7 +2687,8 @@ Every commit the runner or an agent makes carries the owner's own name, so the w
 One resolver (`src/git/identity.ts`) picks the identity, in this order:
 
 1. the project setting **Commit as** (name and e-mail, Project settings; arrives as `commitAs` in `shift.start`,
-   `finalize.execute` and `repo.create`),
+   `finalize.execute`, `repo.create` and, per repository, in the `spec` of `housekeeping.run` and of the DevOps
+   hygiene request, which the nightly check uses for its saved-work stashes; null = none, absent = an older server),
 2. the clone's repository-level `git config user.name` / `user.email` (a card worktree shares the clone's config),
 3. the workstation user's global git config, then the system one, as the runner's OS user sees it,
 4. none: the runner refuses to commit. A shift that works in a repository is rejected (`internal`, detail

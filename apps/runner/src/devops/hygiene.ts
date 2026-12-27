@@ -25,7 +25,7 @@ import {
   originRefs,
   revParse,
 } from '../git/git.ts';
-import { AppIdentityError, committerEnv, inContext } from '../git/identity.ts';
+import { AppIdentityError, type BoundPostAs, committerEnv, inContext } from '../git/identity.ts';
 import {
   bringBack,
   fetchOrigin,
@@ -41,7 +41,12 @@ import { latestTip, markTipPushed, recordTip, ruleA } from '../git/pushable-tips
 import { changedFiles } from '../git/sweep.ts';
 import { withTrustedHistory } from '../git/trusted-history.ts';
 import { type ChangeStateLookup, cleanFinishedCards } from './branch-cleanup.ts';
-import { migrateSavedWorkBranches, saveCommitsStash, saveUncommittedWork } from './saved-work.ts';
+import {
+  migrateSavedWorkBranches,
+  type SavedWorkIdentity,
+  saveCommitsStash,
+  saveUncommittedWork,
+} from './saved-work.ts';
 import { mayDeleteLocal } from './tidy-up-rules.ts';
 
 /**
@@ -89,6 +94,10 @@ class Repo {
   net: HygieneNetAuth | null = null;
   /** The "Sign off commits (DCO)" setting in effect for this repository. */
   signOff = false;
+  /** Whose name the saved-work stashes carry; undefined = an older server sent none (git config only, as before). */
+  saved?: SavedWorkIdentity;
+  /** The project this repository belongs to (context of an app identity failure). */
+  projectKey = '';
   constructor(
     readonly path: string,
     /** The DevOps shift's own identity: the committer of commits a pull rewrites in a repository not on an app. */
@@ -241,12 +250,21 @@ async function realignRewritten(
     const subjects = await repo.git(['log', '--no-walk=unsorted', '--format=%h %s', ...unique.slice(0, 20)]);
     info.commits = subjects.stdout.split('\n').filter(Boolean);
     const tip = (await repo.git(['rev-parse', `refs/heads/${wb}`])).stdout.trim();
-    const kept = await saveCommitsStash(repo.path, tip, {
-      count: unique.length,
-      branch: wb,
-      signOff: repo.signOff,
-      log: (c) => repo.commands.push(c),
-    });
+    let kept: { stash: string; error?: string };
+    try {
+      kept = await saveCommitsStash(repo.path, tip, {
+        count: unique.length,
+        branch: wb,
+        signOff: repo.signOff,
+        log: (c) => repo.commands.push(c),
+        ...(repo.saved ? { identity: repo.saved } : {}),
+      });
+    } catch (err) {
+      // The app cannot be used: no safe copy, so the branch stays as it is.
+      markAppFailure(repo, res, err);
+      res.rewritten = info;
+      return;
+    }
     if (!kept.stash) {
       // Without a safe copy the branch stays as it is.
       mark(
@@ -277,10 +295,18 @@ async function realignRewritten(
 
 /** The user's own uncommitted edits go to a stash entry (local, never pushed), never onto the working branch. */
 async function saveWork(repo: Repo, res: HygieneRepoResult, remote: boolean): Promise<void> {
-  const { saved, error } = await saveUncommittedWork(repo.path, {
-    signOff: repo.signOff,
-    log: (c) => repo.commands.push(c),
-  });
+  let outcome: Awaited<ReturnType<typeof saveUncommittedWork>>;
+  try {
+    outcome = await saveUncommittedWork(repo.path, {
+      signOff: repo.signOff,
+      log: (c) => repo.commands.push(c),
+      ...(repo.saved ? { identity: repo.saved } : {}),
+    });
+  } catch (err) {
+    markAppFailure(repo, res, err);
+    return;
+  }
+  const { saved, error } = outcome;
   if (saved?.stash) {
     res.savedWork = saved;
     res.actions.push(
@@ -300,6 +326,16 @@ const mark = (res: HygieneRepoResult, kind: HygieneProblemKind, detail: string) 
   // The first problem wins, except that an unconfirmed branch is always the one to ask about.
   if (!res.problem || kind === 'needs_branch') res.problem = { kind, detail };
 };
+
+/** An app that cannot be used marks the repository; any other error is not ours to swallow. */
+function markAppFailure(repo: Repo, res: HygieneRepoResult, err: unknown): void {
+  if (!(err instanceof AppIdentityError)) throw err;
+  mark(
+    res,
+    'app_identity_failed',
+    inContext(err, { projectKey: repo.projectKey, operation: 'hygiene' }).message,
+  );
+}
 
 /** Worktrees of the clone (other than the clone itself) that have a running shift. */
 async function busyShiftWorktrees(repo: Repo, busy: string[]): Promise<string[]> {
@@ -336,6 +372,8 @@ export interface HygieneDeps {
   identity?: { name: string; email: string };
   /** Whether "Sign off commits (DCO)" is in effect for the repository with this normalized remote URL. */
   signOff?: (remoteUrlNormalized: string) => boolean;
+  /** The repository's post-as entry bound to this runner's probe: the stash commits of an app repository carry the bot. */
+  postAs?: (remoteUrlNormalized: string) => BoundPostAs | null;
   /** The card branches this runner created or pushed (T1): absent, nothing is deleted on origin. */
   ledger?: BranchLedger;
   /**
@@ -419,13 +457,17 @@ export async function hygieneRepo(
   const stashOrDefer = async () => (shiftBusy ? defer('stash unsaved edits') : saveWork(repo, res, remote));
   const remote = await hasRemote(spec.localPath);
   let reachable = remote;
+  repo.projectKey = spec.projectKey;
+  const originUrl = remote ? (await repo.git(['remote', 'get-url', 'origin'])).stdout.trim() : '';
   // "Sign off commits (DCO)": the saved-work commits of a repository that signs off carry the identity's sign-off
-  if (remote && deps.signOff) {
-    const url = (await repo.git(['remote', 'get-url', 'origin'])).stdout.trim();
-    repo.signOff = !!url && deps.signOff(normalizeRemoteUrl(url));
+  if (remote && deps.signOff) repo.signOff = !!originUrl && deps.signOff(normalizeRemoteUrl(originUrl));
+  // The project's "Commit as" (null = none); absent = an older server, which leaves the git config as the only source.
+  if (spec.commitAs !== undefined) {
+    const entry = originUrl && deps.postAs ? deps.postAs(normalizeRemoteUrl(originUrl)) : null;
+    repo.saved = { commitAs: spec.commitAs, postAs: entry };
   }
   if (remote && deps.appAuth) {
-    const url = (await repo.git(['remote', 'get-url', 'origin'])).stdout.trim();
+    const url = originUrl;
     try {
       repo.net = url ? await deps.appAuth(url) : null;
     } catch (err) {
@@ -459,13 +501,18 @@ export async function hygieneRepo(
     ]);
     if (old.stdout.trim()) defer('migrate saved-work branches');
   } else {
-    const mig = await migrateSavedWorkBranches(spec.localPath, {
-      remote: remote && fetched,
-      log: (c) => repo.commands.push(c),
-      ...(repo.net ? { auth: repo.net } : {}),
-    });
-    res.actions.push(...mig.actions);
-    for (const e of mig.errors) mark(res, AUTH_RE.test(e) ? 'auth_failed' : 'error', e);
+    try {
+      const mig = await migrateSavedWorkBranches(spec.localPath, {
+        remote: remote && fetched,
+        log: (c) => repo.commands.push(c),
+        ...(repo.net ? { auth: repo.net } : {}),
+        ...(repo.saved ? { identity: repo.saved } : {}),
+      });
+      res.actions.push(...mig.actions);
+      for (const e of mig.errors) mark(res, AUTH_RE.test(e) ? 'auth_failed' : 'error', e);
+    } catch (err) {
+      markAppFailure(repo, res, err);
+    }
   }
   res.branches = await listBranches(repo, spec.branchPrefix);
   const cur = await currentBranch(spec.localPath);

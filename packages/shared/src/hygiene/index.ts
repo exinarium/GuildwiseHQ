@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { isSafeGitRef } from '../safe.ts';
 
 /**
@@ -215,6 +216,11 @@ export const HygieneRepoSpecSchema = z.object({
       }),
     )
     .default([]),
+  /**
+   * The project's "Commit as" setting: the identity of the stash commits hygiene makes (saved work, kept commits).
+   * null = the project has none. Absent = an older server: only the clone's and the workstation's git config, as before.
+   */
+  commitAs: CommitAsSchema.nullable().optional(),
 });
 export type HygieneRepoSpec = z.infer<typeof HygieneRepoSpecSchema>;
 
