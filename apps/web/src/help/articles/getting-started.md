@@ -51,7 +51,7 @@ Every account belongs to an organization. There are no standalone accounts excep
 
 ## The tour {#the-tour}
 
-The first time you sign in, Guildwise HQ starts a guided tour. Its **first step is the getting-started video** described above, right in the tour card, with captions and the chapter buttons; press **Next: take the tour** (or **Skip tour**) when you are done, and the video pauses. If the video is not available the step shows a short text instead. The rest of the tour covers the main pages: the board where your cards live, the desk where you answer questions, intake from external systems, **Ask DevOps** for help with your workstation, and more. The tour takes you to each area, shows you what is there and what you can do.
+The first time you sign in, Guildwise HQ starts a guided tour. Its **first step is the getting-started video** described above, right in the tour card, with captions and the chapter buttons; press **Next: take the tour** (or **Skip tour**) when you are done, and the video pauses. If the video is not available the step shows a short text instead. The rest of the tour covers the main pages: the board where your cards live, the desk where you answer questions, intake from external systems, and more. The tour takes you to each area, shows you what is there and what you can do.
 
 You can play the tour again any time: open **Help** (Settings > More pages, or Ctrl K) and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once, and you can watch the video again any time from **Help**. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
 
@@ -83,7 +83,7 @@ The left side of the app holds the main menu. From the top:
 - **Settings**: your own account, and under **More pages** every page that is not in the main menu: the current project's Board, Backlog, Environments and Research; Intake, Discovery, Boardroom and Automations; Computers (where your agents run, with the terminal installer and SSH keys), Org chart, CEO, Roles & workflows, Releases, Integrations, Metrics, Costs and Organization; Interests, Ledger, Documents, Vaults and Capabilities; and Help. Pages for Owners and Admins only are listed only for them.
 - Your name opens the user menu with theme, **Your settings**, **Help**, **Contact us**, **My requests** and **Log out**.
 
-The bar at the top of every page has the search box (the command palette), the **?** button (what is on this page), **Ask DevOps** (see [DevOps and repository hygiene](/help/devops-and-hygiene#devops-engineer)) and **Chat** (see [Chat with agents](/help/chat-with-agents)).
+The bar at the top of every page has the search box (the command palette), the **?** button (what is on this page), **Ask** followed by your CEO's name (Owner only, see [Your CEO](/help/your-ceo)) and **Chat** (see [Chat with agents](/help/chat-with-agents)).
 
 On a phone, the bar at the bottom has **Home**, **Projects**, **Ada** (the Owner's chat with the CEO; **Chats** for everyone else), **Desk** and **Team**, and the round **+** button, which offers a new project, a card or intake, and a chat. The **Menu** button at the top right opens the whole sidebar, with the health line, Settings and Log out.
 

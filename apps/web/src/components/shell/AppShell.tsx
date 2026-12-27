@@ -1,7 +1,7 @@
 import { ORG_ROLE_LABEL } from '@aom/shared';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { ChevronLeft, CircleHelp, Menu, MessageSquare, Search, Wrench, X } from 'lucide-react';
+import { ChevronLeft, CircleHelp, Menu, MessageSquare, Search, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { matchPath, Outlet, useLocation, useNavigate } from 'react-router';
 import { useLogout, useMe } from '../../api/queries/auth.ts';
@@ -343,19 +343,6 @@ function Shell({ name, live }: { name: string; live: string }) {
                     </kbd>
                   </button>
                   <PageHelpButton onClick={() => setPageHelp(true)} />
-                  {
-                    <button
-                      type="button"
-                      onClick={() => askDevOps()}
-                      aria-label={terms.askDevOps}
-                      data-testid="ask-devops-button"
-                      data-tour="ask-devops"
-                      className="inline-flex h-9 items-center gap-2 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken"
-                    >
-                      <Wrench aria-hidden="true" className="size-4" />
-                      <span className="hidden xl:inline">{terms.askDevOps}</span>
-                    </button>
-                  }
                   <AskCeoButton />
                   <button
                     type="button"

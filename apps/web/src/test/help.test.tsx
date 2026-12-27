@@ -112,6 +112,17 @@ describe('the help articles', () => {
     expect(bad).toEqual([]);
   });
 
+  it('no help article or What is new entry sends the reader to an Ask DevOps button in the top bar', () => {
+    const files = import.meta.glob(['../help/articles/*.md', '../whats-new/entries/*.md'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    });
+    expect(Object.keys(files).length).toBeGreaterThan(10);
+    for (const [file, src] of Object.entries(files))
+      expect(String(src), file).not.toMatch(/Ask DevOps.{0,40}top bar/);
+  });
+
   it('every ? hint in the app points at an existing article section', () => {
     const files = import.meta.glob('../components/**/*.tsx', {
       query: '?raw',

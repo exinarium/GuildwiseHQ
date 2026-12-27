@@ -232,14 +232,6 @@ const PAGE_HELP: TourStep = {
   more: 'getting-started#page-help',
 };
 
-const ASK_DEVOPS: TourStep = {
-  id: 'ask-devops',
-  target: 'ask-devops',
-  title: 'Ask DevOps',
-  body: 'Each workstation has a DevOps engineer that installs tools, fixes setup problems and runs commands for you. Your CEO passes your request on (the dialog says it works through the CEO now), so the button is Ask followed by your CEO’s name. Ask from here, from a card, a desk item or a workstation: what you are looking at is attached.',
-  more: 'devops-and-hygiene#devops-engineer',
-};
-
 const HELP: TourStep = {
   id: 'help',
   target: 'nav-settings',
@@ -358,7 +350,7 @@ const PLATFORM_STEPS: TourStep[] = [
 export function tourSteps(role: TourRole, nav: ReadonlySet<string>): TourStep[] {
   if (role === 'platform') return PLATFORM_STEPS;
   const only = (...ids: string[]): TourStep[] => ids.filter((i) => nav.has(i)).map(navStep);
-  const common = [PALETTE, PAGE_HELP, ASK_DEVOPS, HELP];
+  const common = [PALETTE, PAGE_HELP, HELP];
   switch (role) {
     case 'manager':
       return [VIDEO, WELCOME, ...only(...SIDEBAR_ORDER), ...common, DONE];
