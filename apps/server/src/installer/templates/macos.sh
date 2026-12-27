@@ -60,15 +60,17 @@ install_claude_code() {
 
 # macOS baseline (DESIGN deps-without-sudo §1): the Xcode Command Line Tools (compilers, git, make), with the same
 # wait-and-recheck as Docker Desktop below. Not yet tested on hardware.
+xcode_clt_ready() { xcode-select -p >/dev/null 2>&1; }
+
 install_xcode_clt() {
   if xcode-select -p >/dev/null 2>&1; then step_ok "The Xcode Command Line Tools are installed"; return; fi
   [ "${OPT_SKIP_BASELINE}" = 1 ] && die "The Xcode Command Line Tools are missing (--skip-baseline installs nothing)." "Run \`xcode-select --install\`, then run the command again."
   xcode-select --install >/dev/null 2>&1 || true
   interactive || die "The Xcode Command Line Tools are needed; their installer window has opened." "Finish it, then run the command again."
-  while ! xcode-select -p >/dev/null 2>&1; do
-    say "    Finish the Command Line Tools installer window, then press Enter to check again."
-    wait_enter || die "No keyboard to wait on." "Finish the Command Line Tools install, then run the command again."
-  done
+  say "    Finish the Command Line Tools installer window; this step goes on by itself once they are there."
+  # Homebrew, git and Node need them: a skip or the time limit ends at the existing stop.
+  wait_until "the Command Line Tools installer to finish" 1800 "" xcode_clt_ready ||
+    die "The Xcode Command Line Tools are not installed yet." "Finish the Command Line Tools install, then run the command again."
   step_ok "The Xcode Command Line Tools are installed"
 }
 
@@ -83,6 +85,7 @@ wait_enter() { read -r _ </dev/tty; }
 read_answer() { ANSWER=""; printf '%s' "$1"; read -r ANSWER </dev/tty; }
 
 DOCKER_DESKTOP_URL="https://www.docker.com/products/docker-desktop/"
+DOCKER_LATER="install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then run the installer again with --docker host --accept-root-equivalent"
 
 # Asks the two choices. Returns 0 for install now (1), 1 for go on without Docker (2, Enter, or no answer at all).
 docker_desktop_choice() {
@@ -97,7 +100,7 @@ docker_desktop_choice() {
 }
 
 wait_for_docker_desktop() {
-  [ "${OPT_DOCKER}" = none ] && { note "Docker skipped (--docker none)."; return 0; }
+  [ "${OPT_DOCKER}" = none ] && { step_off "--docker none"; return 0; }
   desktop_docker_answers && { good "Docker Desktop is running"; return 0; }
   if ! interactive; then
     [ "${OPT_DOCKER}" = host ] && die "Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then run the command again." "Or run the installer with --docker none."
@@ -105,12 +108,11 @@ wait_for_docker_desktop() {
     return 0
   fi
   if [ "${OPT_DOCKER}" = host ]; then
-    # Docker was asked for by flag: wait for it, as before.
-    while ! desktop_docker_answers; do
-      say "    Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
-      wait_enter || die "No keyboard to wait on." "Install Docker Desktop, then run the command again."
-    done
-    good "Docker Desktop is running"
+    # Docker was asked for by flag: wait for it. A skip or the time limit goes on without Docker (setup with --docker
+    # host and no answering socket would fail).
+    say "    Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL} and start it."
+    if wait_until "Docker Desktop to start" 600 "${DOCKER_LATER}" desktop_docker_answers; then good "Docker Desktop is running"; return 0; fi
+    OPT_DOCKER=""; OPT_ACCEPT_ROOT_EQ=0
     return 0
   fi
   say "    Docker Desktop was not found. Docker lets agents run their work in isolated containers; you can add it later."
@@ -120,10 +122,9 @@ wait_for_docker_desktop() {
       note "Going on without Docker. The end of the installer says how to add it later."
       return 0
     fi
-    say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
-    wait_enter || true
-    if desktop_docker_answers; then good "Docker Desktop is running"; return 0; fi
-    say "    Docker Desktop is not answering yet."
+    say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL} and start it."
+    if wait_until "Docker Desktop to start" 600 "${DOCKER_LATER}" desktop_docker_answers; then good "Docker Desktop is running"; return 0; fi
+    return 0
   done
 }
 
@@ -241,12 +242,12 @@ main() {
   step "Installing the runner"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
+  step "Choosing your code folder"; add_repo_folders
+  step "Setting local permissions"; set_local_permissions; docker_later_hint
   step "Installing GitHub's sign-in tool"; install_gh
   step "Installing the PDF renderer"; install_pdf_renderer
-  step "Choosing your code folder"; add_repo_folders
   step "Sign in to your AI"; sign_in_to_claude
   step "Connect your code"; connect_code
-  step "Setting local permissions"; set_local_permissions; docker_later_hint
   step "Starting the runner and checking everything"
   install_service
   if wait_until_connected; then good "The runner is connected to ${SERVER_URL}"; report "Connected" ok "runner connected"; open_approvals_page

@@ -1581,7 +1581,7 @@ async function gitConnectSsh(
 /** `connect <ai|github> --terminal`: the sign-in for a computer with no screen (the installer's last two steps). */
 async function connectCommand(
   target: string,
-  opts: { dataDir?: string; pairing?: string; terminal?: boolean; host?: string; timeout?: string },
+  opts: { dataDir?: string; pairing?: string; terminal?: boolean; host?: string; timeout?: string; codeTimeout?: string },
 ): Promise<void> {
   if (target !== 'ai' && target !== 'github')
     throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
@@ -1597,11 +1597,13 @@ async function connectCommand(
   const begin = adapter.begin.bind(adapter);
   const instance = target === 'ai' ? '' : (opts.host ?? 'github.com');
   const { spawnLoginProcess } = await import('./integrations/pty.ts');
-  const seconds = Number(opts.timeout ?? '600');
+  const seconds = Number(opts.timeout ?? '');
+  const codeSeconds = Number(opts.codeTimeout ?? '');
   const { terminalPrompter } = await import('./setup/prompt.ts');
   // macOS with a person at the terminal: Claude runs on that terminal itself (`pty.ts`, the script-tty plan)
   const ownsTerminal =
     target === 'ai' && terminalOwnsSignIn(process.platform, !!process.stdin.isTTY, !!process.stdout.isTTY);
+  const { terminalSkipWatch } = await import('./setup/skip-key.ts');
   process.exitCode = await runTerminalLogin({
     target: target as ConnectTarget,
     status: () => adapter.status(instance),
@@ -1615,8 +1617,11 @@ async function connectCommand(
     out: (l) => console.log(l),
     interactive: Boolean(process.stdin.isTTY),
     confirm: (q, d) => terminalPrompter.confirm(q, d),
-    secret: (q) => terminalPrompter.secret(q),
+    secret: (q, signal) => terminalPrompter.secret(q, signal),
+    // no key watch while Claude reads this terminal itself: two readers would fight over its keys
+    ...(process.stdin.isTTY && !ownsTerminal ? { watchSkip: () => terminalSkipWatch() } : {}),
     ...(Number.isFinite(seconds) && seconds > 0 ? { limitMs: seconds * 1000 } : {}),
+    ...(Number.isFinite(codeSeconds) && codeSeconds > 0 ? { codeLimitMs: codeSeconds * 1000 } : {}),
     instance,
     ...(target === 'github'
       ? {
@@ -2196,7 +2201,14 @@ export function buildProgram(): Command {
     )
     .option('--terminal', 'show the link and the code here (for a computer with no screen)')
     .option('--host <host>', 'github: the host (default github.com)')
-    .option('--timeout <seconds>', 'how long to wait for the approval (default 600)')
+    .option(
+      '--code-timeout <seconds>',
+      'how long to wait for the sign-in link or code (default 30 for github, 60 for ai); S skips any wait',
+    )
+    .option(
+      '--timeout <seconds>',
+      'how long to wait for your approval once the link is shown (default 300 for github, 600 for ai)',
+    )
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(connectCommand);
