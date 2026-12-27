@@ -19,6 +19,7 @@ import {
   PACK_AUTHORING_CAPABILITY,
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
+  PREFLIGHT_STATES_FEATURE,
   REJECT_LIMIT_CAPABILITY,
   RELAY_FEATURE,
   RELAY_FORGE_HINT_FEATURE,
@@ -1611,6 +1612,7 @@ export class RunnerHandlers {
       // Safe mode: the runner version this workstation is pinned to (the runner's updater follows it, not the latest).
       runnerPin: await pinForWelcome(ctx.pool, conn.workstationId),
       features: [
+        PREFLIGHT_STATES_FEATURE,
         CHAT_ACTIVITY_FEATURE,
         CHAT_PROFILE_FEATURE,
         DEVOPS_PARK_FEATURE,

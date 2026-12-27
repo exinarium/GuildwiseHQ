@@ -16,10 +16,17 @@ afterEach(() => setup?.cleanup());
 const rec = (state: string, id: string, fix: string, runas: string, title: string, detail: string) =>
   [state, id, fix, runas, title, detail].join('\t');
 
-const stubs = (opts: { yes?: boolean; adminReady?: boolean } = {}) =>
+const stubs = (opts: { yes?: boolean; adminReady?: boolean; states?: boolean } = {}) =>
   [
     'runner() {',
     '  echo "runner $*" >> "$STUB_LOG"',
+    // a runner with `doctor --states`: its help names it, and the stub drops the option before reading the file
+    ...(opts.states
+      ? [
+          '  [ "$1 $2" = "doctor --help" ] && { echo "--lines --states <n>"; return 0; }',
+          '  [ "$1 $2 ${3:-} ${4:-}" = "doctor --lines --states 2" ] && set -- doctor --lines "${@:5}"',
+        ]
+      : []),
     '  case "$1 $2" in',
     '    "doctor --lines")',
     '      if [ -f "$STUB_HOME/fixed" ] && [ -f "$STUB_HOME/lines-after" ]; then f="$STUB_HOME/lines-after"; else f="$STUB_HOME/lines"; fi',
@@ -38,7 +45,10 @@ const stubs = (opts: { yes?: boolean; adminReady?: boolean } = {}) =>
     'ADMIN=/nonexistent/guildwise-admin; ADMIN_HINT="${ADMIN}"',
   ].join('\n');
 
-const run = (lines: string[], opts: { yes?: boolean; adminReady?: boolean; after?: string[] } = {}) => {
+const run = (
+  lines: string[],
+  opts: { yes?: boolean; adminReady?: boolean; after?: string[]; states?: boolean } = {},
+) => {
   setup = shHome();
   if (lines.length) writeFileSync(join(setup.home, 'lines'), `${lines.join('\n')}\n`);
   if (opts.after) writeFileSync(join(setup.home, 'lines-after'), `${opts.after.join('\n')}\n`);
@@ -163,5 +173,35 @@ describe('run_checks in the terminal installer', () => {
     expect(r.stderr).not.toContain('unbound variable');
     expect(r.stdout).toContain('RESULT=0');
     expect(r.reports).toHaveLength(0);
+  });
+});
+
+describe('run_checks with the optional and warning states', () => {
+  it('asks a runner with --states for them; off and warning lines are never failed and ask nothing', () => {
+    const r = run(
+      [
+        rec('optional', 'docker-daemon', '-', '-', 'Docker', 'Off: this runner does not use Docker.'),
+        rec('optional', 'repos', '-', '-', 'Repositories', 'No projects yet.'),
+        rec('optional', 'yt-dlp', 'install-yt-dlp', 'runner', 'yt-dlp', 'not installed'),
+        rec('warning', 'sealing-key', '-', '-', 'Sealing key', 'no key file'),
+      ],
+      { states: true },
+    );
+    expect(r.log).toContain('runner doctor --lines --states 2');
+    expect(r.stdout).toContain('Docker … off: Off: this runner does not use Docker.\n');
+    expect(r.stdout).toContain('Repositories … off: No projects yet.\n');
+    expect(r.stdout).toContain('Sealing key … warning: no key file\n');
+    expect(r.stdout).not.toContain('failed');
+    expect(r.stdout).not.toContain('needs you');
+    expect(r.log).not.toContain('ask ');
+    expect(r.stdout).toContain('RESULT=0');
+    const states = r.reports.map((b) => InstallerProgressRequestSchema.parse(b).check?.state);
+    expect(states).toEqual(['optional', 'optional', 'optional', 'warning']);
+  });
+
+  it('does not pass --states to an older runner', () => {
+    const r = run([rec('ok', 'free-disk', '-', '-', 'Free disk', '212 GB free.')]);
+    expect(r.log).toContain('runner doctor --lines');
+    expect(r.log).not.toContain('--states');
   });
 });
