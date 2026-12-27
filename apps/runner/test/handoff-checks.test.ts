@@ -144,8 +144,13 @@ describe('checks at aom handoff', () => {
     expect(res?.json.error).toContain('did not produce a verdict (timed out)');
     expect(res?.json.error).toContain('Verifying lockfile against supply-chain policies');
     expect(res?.json.error).toContain('aom question --topic environment');
+    expect(res?.json.error).not.toContain('overloaded');
     expect(outcomes()).toHaveLength(0);
-    expect(comments()[0]?.checks?.[0]).toMatchObject({ name: 'lint', status: 'timeout' });
+    expect(comments()[0]?.checks?.[0]).toMatchObject({
+      name: 'lint',
+      status: 'timeout',
+      load: { first: { load1: 0.1, cores: 4, overloaded: false } },
+    });
   }, 120_000);
 
   it('a call that waits too long answers "still running" (nothing sent, nothing posted); the repeat call joins the same run and hands off once', async () => {
