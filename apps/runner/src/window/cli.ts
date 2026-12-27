@@ -1,12 +1,14 @@
 import { rmSync } from 'node:fs';
 import { hostname, userInfo } from 'node:os';
 import { createInterface } from 'node:readline/promises';
+import { pairCodeFrom } from '@aom/shared';
 import type { Command } from 'commander';
 import { assertNotAgentSession } from '../policy/integrity.ts';
 import { policyDir } from '../policy/store.ts';
 import { instanceOfUser } from '../setup/admin-command.ts';
 import { audit } from './audit.ts';
 import { LocalPasskeyStore, type PendingPasskey } from './local-passkeys.ts';
+import { INSTALL_ID_RE, InstallerPairStore } from './installer-pair.ts';
 import { DeviceStore, readPort, writePort } from './pairing.ts';
 import { localOrigin } from './passkey-register.ts';
 import { instanceLabel } from './server.ts';
@@ -23,8 +25,16 @@ export interface ApprovalsCliDeps {
   /** The instance name the prompt names (`uat`, `prod`, `default`). */
   instance: string;
   out: (line: string) => void;
-  /** Asks at the terminal. Absent when stdin is not a terminal: pairing and port moves are refused. */
-  ask?: (question: string) => Promise<string>;
+  /**
+   * Asks at the terminal. Absent when stdin is not a terminal: pairing and port moves are refused. Rejects on Ctrl+C and
+   * when `signal` aborts (a time limit).
+   */
+  ask?: (question: string, opts?: { signal?: AbortSignal }) => Promise<string>;
+  /**
+   * Resolves when the person presses Enter while the installer pairing waits for the page (skip to the code). Absent:
+   * never. `stop` ends the watch.
+   */
+  watchEnter?: () => { pressed: Promise<void>; stop: () => void };
   now?: () => number;
   /** Pauses between two looks at a waiting passkey registration (default 500 ms; tests make it instant). */
   sleep?: (ms: number) => Promise<void>;
@@ -37,20 +47,40 @@ export function defaultApprovalsCliDeps(): ApprovalsCliDeps {
     out: (l) => console.log(l),
     ...(process.stdin.isTTY
       ? {
-          ask: async (q: string) => {
+          ask: async (q: string, opts?: { signal?: AbortSignal }) => {
             const rl = createInterface({ input: process.stdin, output: process.stdout });
             try {
-              return await rl.question(q);
+              // Ctrl+C at the question is a no (without this readline only pauses, and the command could end as a yes)
+              const interrupted = new Promise<never>((_, reject) =>
+                rl.once('SIGINT', () => reject(new Error('interrupted'))),
+              );
+              return await Promise.race([
+                rl.question(q, opts?.signal ? { signal: opts.signal } : {}),
+                interrupted,
+              ]);
             } finally {
               rl.close();
             }
+          },
+          watchEnter: () => {
+            const rl = createInterface({ input: process.stdin });
+            let stop = (): void => {};
+            const pressed = new Promise<void>((resolve) => {
+              rl.once('line', () => resolve());
+              rl.once('SIGINT', () => {
+                rl.close();
+                process.exit(130);
+              });
+              stop = () => rl.close();
+            });
+            return { pressed, stop: () => stop() };
           },
         }
       : {}),
   };
 }
 
-const needTty = (d: ApprovalsCliDeps): ((q: string) => Promise<string>) => {
+const needTty = (d: ApprovalsCliDeps): NonNullable<ApprovalsCliDeps['ask']> => {
   if (!d.ask) throw new Error('this needs a person at a terminal (stdin must be a terminal)');
   return d.ask;
 };
@@ -59,7 +89,8 @@ const needTty = (d: ApprovalsCliDeps): ((q: string) => Promise<string>) => {
 export async function approvalsPair(d: ApprovalsCliDeps, code: string): Promise<void> {
   const ask = needTty(d);
   const devices = new DeviceStore(d.dir, d.now);
-  const p = devices.findPending(code);
+  // the bare code or the whole command the page shows, pasted
+  const p = devices.findPending(pairCodeFrom(code) ?? code);
   if (!p)
     throw new Error(
       `no browser waits with code ${code}: open the approvals page again and use the code it shows (codes last 10 minutes)`,
@@ -79,6 +110,120 @@ export async function approvalsPair(d: ApprovalsCliDeps, code: string): Promise<
   const dev = devices.confirmPending(p.code);
   audit(d.dir, null, { action: 'pair', target: `fingerprint ${dev.fingerprint}` }, d.now);
   d.out(`Paired. The page signs in by itself within a few seconds (fingerprint ${dev.fingerprint}).`);
+}
+
+/**
+ * `approvals installer-link`: one line `<id> <url>` for the installer. The url holds a one-time token in its fragment
+ * (10 minutes, single use); the installer opens it from a private file and never passes it on a command line.
+ */
+export function approvalsInstallerLink(d: ApprovalsCliDeps): void {
+  assertNotAgentSession();
+  const port = readPort(d.dir);
+  if (!port) throw new Error('The approvals page has not started yet. Start the runner once first.');
+  const { id, url } = new InstallerPairStore(d.dir, d.now).start(port);
+  d.out(`${id} ${url}`);
+}
+
+/** How long `pair --installer` waits for the page, and for the yes. */
+export const INSTALLER_WAIT_MS = 3 * 60_000;
+export const INSTALLER_ANSWER_MS = 2 * 60_000;
+
+/** Exit codes of `approvals pair --installer`: paired (or already paired), not paired, nothing came (type a code). */
+export const INSTALLER_PAIR_EXIT = { paired: 0, refused: 2, noPage: 3 } as const;
+
+/**
+ * `approvals pair --installer <id>`: waits for the page the installer opened, then asks about that one request by the
+ * check text the page shows. Only the request bound to this session is ever looked at; only a typed yes pairs.
+ */
+export async function approvalsPairInstaller(
+  d: ApprovalsCliDeps,
+  id: string,
+  o: { waitMs?: number; answerMs?: number } = {},
+): Promise<number> {
+  const ask = needTty(d);
+  assertNotAgentSession();
+  const now = d.now ?? Date.now;
+  const store = new InstallerPairStore(d.dir, d.now);
+  const devices = new DeviceStore(d.dir, d.now);
+  const s = INSTALL_ID_RE.test(id) ? store.session() : null;
+  if (!s || s.id !== id) {
+    d.out('This pairing link has expired.');
+    return INSTALLER_PAIR_EXIT.noPage;
+  }
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const waitMs = o.waitMs ?? INSTALLER_WAIT_MS;
+  d.out(
+    `Waiting for the page in your browser (at most ${Math.round(waitMs / 60_000) || 1} minutes). Press Enter to type a code instead.`,
+  );
+  const enter = d.watchEnter?.();
+  let skipped = false;
+  void enter?.pressed.then(() => {
+    skipped = true;
+  });
+  const end = now() + waitMs;
+  let bound = store.bound(id);
+  try {
+    while (!bound) {
+      store.heartbeat(id);
+      if (skipped || now() >= end) {
+        store.setState(id, 'closed');
+        return INSTALLER_PAIR_EXIT.noPage;
+      }
+      await sleep(500);
+      bound = store.bound(id);
+    }
+  } finally {
+    enter?.stop();
+  }
+
+  if ('known' in bound) {
+    if (devices.device(bound.keyHash)) {
+      store.setState(id, 'paired');
+      d.out(`This browser is already paired with ${d.instance}.`);
+      return INSTALLER_PAIR_EXIT.paired;
+    }
+    store.setState(id, 'refused');
+    d.out('Not paired.');
+    return INSTALLER_PAIR_EXIT.refused;
+  }
+  const p = devices.findPending(bound.code);
+  if (!p || p.keyHash !== bound.keyHash) {
+    store.setState(id, 'refused');
+    d.out('Not paired: the request from the page is gone. Open the page again.');
+    return INSTALLER_PAIR_EXIT.refused;
+  }
+
+  store.setState(id, 'asking');
+  store.heartbeat(id);
+  const beat = setInterval(() => store.heartbeat(id), 1000);
+  let answer = '';
+  try {
+    d.out('Your browser shows a check text. Answer yes only if it is exactly the same.');
+    answer = await ask(`Pair the browser that shows ${p.fingerprint}? (yes/no) `, {
+      signal: AbortSignal.timeout(o.answerMs ?? INSTALLER_ANSWER_MS),
+    });
+  } catch {
+    answer = ''; // Ctrl+C, the time limit or a closed input: no
+  } finally {
+    clearInterval(beat);
+  }
+  if (answer.trim().toLowerCase() !== 'yes') {
+    devices.dropPending(p.code);
+    store.setState(id, 'refused');
+    audit(
+      d.dir,
+      null,
+      { action: 'pair.refused', target: `fingerprint ${p.fingerprint}`, method: 'cli' },
+      d.now,
+    );
+    d.out('Not paired.');
+    return INSTALLER_PAIR_EXIT.refused;
+  }
+  const dev = devices.confirmPending(p.code);
+  store.setState(id, 'paired');
+  audit(d.dir, null, { action: 'pair', target: `fingerprint ${dev.fingerprint}`, method: 'cli' }, d.now);
+  d.out('Paired. The page in your browser opens by itself.');
+  return INSTALLER_PAIR_EXIT.paired;
 }
 
 /** `approvals devices`: the paired browsers. */
@@ -317,9 +462,24 @@ export function registerApprovalsCommands(
   const a = program
     .command('approvals')
     .description('Approvals on this computer: the local page and its paired browsers');
-  a.command('pair <code>')
-    .description('pair the browser that shows this code with this runner (needs a terminal)')
-    .action(run((code: string) => approvalsPair(make(), code)));
+  a.command('pair [code]')
+    .description(
+      'pair the browser that shows this code with this runner; the whole command pasted works too (needs a terminal)',
+    )
+    .option('--installer <id>', 'pair the browser the installer opened (from installer-link), by its check text')
+    .action(async (code: string | undefined, o: { installer?: string }) => {
+      try {
+        if (!!code === !!o.installer) throw new Error('use: approvals pair <code>  or  approvals pair --installer <id>');
+        if (o.installer) process.exitCode = await approvalsPairInstaller(make(), o.installer);
+        else await approvalsPair(make(), code as string);
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exitCode = 1;
+      }
+    });
+  a.command('installer-link')
+    .description('a one-time link to the approvals page for the installer (prints: <id> <url>)')
+    .action(run(() => approvalsInstallerLink(make())));
   a.command('devices')
     .description('list the browsers paired with this runner')
     .action(run(() => approvalsDevices(make())));
