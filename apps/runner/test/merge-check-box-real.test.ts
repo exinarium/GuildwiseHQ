@@ -8,6 +8,7 @@ import { capture } from '../src/checks/run.ts';
 import { HOME_SECRET_ENTRIES } from '../src/devops/home-secrets.ts';
 import { type BoxSpec, boxEnv, boxLaunch, prepareBoxDir } from '../src/merge-check/box.ts';
 import { approvedPrograms } from '../src/merge-check/programs.ts';
+import { envOutputNames, forbiddenBoxEnvNames } from './helpers/box-env-rule.ts';
 
 /**
  * The sealed box on the real host: nested bubblewrap and Unix-socket listen do not work inside an agent sandbox, so this
@@ -92,8 +93,10 @@ describe.skipIf(!REAL)('merge-check box on the real host', () => {
       expect(r.code, `${p} must not be readable: ${r.out}`).not.toBe(0);
     }
     const env = await run('env');
-    expect(env.out).not.toMatch(/^(ANTHROPIC|CLAUDE|OPENAI|GEMINI|GOOGLE|GH|GITHUB|AOM)_/m);
-    expect(env.out).not.toMatch(/^SSH_AUTH_SOCK=/m);
+    expect(env.code, env.out).toBe(0);
+    const names = envOutputNames(env.out);
+    expect(names).toContain('PATH'); // the env output was parsed: an empty output must not pass
+    expect(forbiddenBoxEnvNames(names)).toEqual([]);
   });
 
   it('cannot push and cannot reach an undeclared host', async () => {
