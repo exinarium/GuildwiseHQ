@@ -51,8 +51,6 @@ export const SECTION_WORDS = {
   // s-06
   codeTitle: 'Code hosting',
   codeSub: 'Where your repositories live and how your team reaches them.',
-  codeBody: 'Sign in once. No keys to make.',
-  codeConnect: 'Connect GitHub',
   // s-07 is the Tools page (pages/SettingsTools.tsx, its own words)
   // s-08 is the Phones and watches page (pages/settings/Devices.tsx, its own words)
   // s-09

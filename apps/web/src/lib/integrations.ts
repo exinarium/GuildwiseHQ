@@ -101,3 +101,14 @@ export function writeLastWorkstation(userId: string | undefined, id: string): vo
     /* storage may be blocked; the choice is a convenience only */
   }
 }
+
+/** The rows of one integration: its reported instances, or the default instance when none is reported yet. */
+export function instancesOf(
+  kind: IntegrationKind,
+  statuses: IntegrationStatus[],
+): Array<IntegrationStatus | { instance: string }> {
+  const mine = statuses.filter((s) => s.kind === kind.id);
+  if (mine.length > 0) return mine;
+  const def = typeof kind.instances === 'object' ? (kind.instances.defaultInstance ?? '') : '';
+  return [{ instance: def }];
+}

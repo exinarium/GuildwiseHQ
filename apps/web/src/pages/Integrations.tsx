@@ -1,29 +1,17 @@
-import {
-  INTEGRATION_KINDS,
-  type IntegrationKind,
-  type IntegrationStatus,
-  integrationKind,
-} from '@aom/shared';
-import { useEffect, useState } from 'react';
+import { INTEGRATION_KINDS, integrationKind } from '@aom/shared';
+import { useEffect } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router';
 import { useMe } from '../api/queries/auth.ts';
 import { useIntegrationWorkstations, useWorkstationIntegrations } from '../api/queries/integrations.ts';
 import { AiRuntimeSection } from '../components/integrations/AiRuntimeSection.tsx';
-import { ConnectDialog } from '../components/integrations/ConnectDialog.tsx';
+import { ConnectAnother } from '../components/integrations/ConnectAnother.tsx';
 import { IntegrationTile } from '../components/integrations/IntegrationTile.tsx';
 import { McpSignInList } from '../components/integrations/McpSignInList.tsx';
 import { WorkstationChooser } from '../components/integrations/WorkstationChooser.tsx';
-import {
-  Button,
-  Callout,
-  ConnectionDot,
-  EmptyState,
-  ErrorBox,
-  ListSkeleton,
-  PageHeader,
-} from '../components/ui.tsx';
+import { Callout, ConnectionDot, EmptyState, ErrorBox, ListSkeleton, PageHeader } from '../components/ui.tsx';
 import {
   GROUPS,
+  instancesOf,
   type PageCtx,
   parseFocus,
   readLastWorkstation,
@@ -86,34 +74,6 @@ function KeyLine({ keyId, name }: { keyId: string | null; name: string }) {
       <code className="font-mono text-xs">{keyId}</code>.{' '}
       <code className="font-mono text-xs">guildwise-runner doctor</code> shows the same id.
     </p>
-  );
-}
-
-function instancesOf(
-  kind: IntegrationKind,
-  statuses: IntegrationStatus[],
-): Array<IntegrationStatus | { instance: string }> {
-  const mine = statuses.filter((s) => s.kind === kind.id);
-  if (mine.length > 0) return mine;
-  const def = typeof kind.instances === 'object' ? (kind.instances.defaultInstance ?? '') : '';
-  return [{ instance: def }];
-}
-
-function ConnectAnother({ ctx, kind }: { ctx: PageCtx; kind: IntegrationKind }) {
-  const [open, setOpen] = useState(false);
-  if (typeof kind.instances !== 'object') return null;
-  return (
-    <>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() => setOpen(true)}
-        data-testid={`connect-another-${kind.id}`}
-      >
-        Connect another {kind.instances.label.toLowerCase()}
-      </Button>
-      {open && <ConnectDialog open={open} onOpenChange={setOpen} ctx={ctx} kind={kind} instance={null} />}
-    </>
   );
 }
 

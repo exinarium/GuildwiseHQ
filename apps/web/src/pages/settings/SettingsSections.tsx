@@ -1,4 +1,5 @@
 import { SECTION_WORDS as S } from '../../components/health/words.ts';
+import { CodeHosting } from '../../components/settings/CodeHosting.tsx';
 import { MorePagesPanel } from '../../components/settings/MorePagesPanel.tsx';
 import { ButtonLink, PageHeader } from '../../components/ui.tsx';
 import { OrgSettings } from '../OrgSettings.tsx';
@@ -57,7 +58,7 @@ export function SettingsAi() {
 export function SettingsCode() {
   return (
     <Frame title={S.codeTitle} sub={S.codeSub}>
-      <Today text={S.codeBody} to="/integrations" label={S.codeConnect} />
+      <CodeHosting />
     </Frame>
   );
 }
