@@ -327,6 +327,54 @@ describe.each([
       expect(state(m)).toEqual(before);
     });
 
+    it('finds clones three levels down, in the repo roots of the config and in the card worktrees', async () => {
+      // only these hold work; every other repository is clean
+      const dirtyIn = ['/src/acme/shop', '/work/team/api', '/.aom-runner/worktrees/GWP-p1/GWP-9'];
+      const { m } = await installed({
+        answers: ['UNINSTALL', 'yes'],
+        handle: (c) => {
+          if (!c.args.includes('git')) return undefined;
+          const repo = c.args[c.args.indexOf('-C') + 1] as string;
+          const sub = c.args[c.args.indexOf('-c') + 4];
+          if (sub === 'status' && dirtyIn.some((d) => repo.endsWith(d)))
+            return { code: 0, stdout: ' M a.ts\0?? b.ts\0', stderr: '' };
+          return { code: 0, stdout: '', stderr: '' };
+        },
+      });
+      const home = mac ? L.macHome : `/home/${L.user}`;
+      const alice = person(platform).home;
+      rmSync(join(m.root, home, 'src/app'), { recursive: true });
+      const dir = (p: string) => mkdirSync(join(m.root, p), { recursive: true });
+      dir(`${home}/src/acme/shop/.git`);
+      dir(`${home}/work/team/api/.git`);
+      dir(`${home}/src/acme/node_modules/dep/.git`);
+      dir(`${home}/src/.cache/x/.git`);
+      dir(`${home}/src/a/b/c/too-deep/.git`);
+      dir(`${alice}/elsewhere/repo/.git`);
+      symlinkSync(join(m.root, alice, 'elsewhere'), join(m.root, home, 'src/linked'));
+      dir(`${home}/.aom-runner/worktrees/GWP-p1`);
+      dir(`${home}/.aom-runner/worktrees/GWP-p1/GWP-9`);
+      writeFileSync(join(m.root, home, '.aom-runner/worktrees/GWP-p1/GWP-9/.git'), 'gitdir: x\n');
+      writeFileSync(
+        join(m.root, home, '.aom-runner/config.json'),
+        JSON.stringify({ repoRoots: [`${home}/work`, `${alice}/elsewhere`] }),
+      );
+      const after = state(m);
+      expect(await adm(['uninstall'], m.sys, instance)).toBe(1);
+      const text = out(m);
+      expect(text).toContain(`${home}/src/acme/shop: 2 file(s) not saved`);
+      expect(text).toContain(`${home}/work/team/api: 2 file(s) not saved`);
+      expect(text).toContain(`${home}/.aom-runner/worktrees/GWP-p1/GWP-9: 2 file(s) not saved`);
+      expect(text).toContain('Nothing was changed.');
+      expect(state(m)).toEqual(after);
+      expect(mutating(m.calls)).toEqual([]);
+      // never a link, a dot or build folder, a fourth level, or a repo root outside the runner's home
+      const scanned = m.calls
+        .filter((c) => c.args.includes('git'))
+        .map((c) => c.args[c.args.indexOf('-C') + 1] as string);
+      for (const s of scanned) expect(s).not.toMatch(/node_modules|\.cache|too-deep|linked|elsewhere/);
+    });
+
     it('a repository git cannot read counts as possible work', async () => {
       const { m } = await installed({
         answers: ['UNINSTALL', ''],
@@ -571,6 +619,25 @@ describe('uninstall command line', () => {
     expect(await admin.main(['uninstall', '--instance', 'uat'], m.sys)).toBe(2);
     expect(await adm(['uninstall', '--dry-run'], m.sys, null)).toBe(0);
     expect(out(m)).toContain('Nothing of runner guildwise-runner is left on this computer.');
+  });
+
+  it('--user --data-dir takes only a runner data folder below the home', async () => {
+    const m = machine('linux', { answers: ['UNINSTALL'] });
+    mkdirSync(join(m.root, ALICE.home, 'Documents'), { recursive: true });
+    writeFileSync(join(m.root, ALICE.home, 'Documents/report.txt'), 'mine');
+    const before = state(m);
+    for (const dir of ['Documents', '.', ALICE.home])
+      expect(await adm(['uninstall', '--user', 'alice', '--data-dir', dir], m.sys, null)).toBe(64);
+    // outside the home: refused by the shared data-dir rule
+    expect(await adm(['uninstall', '--user', 'alice', '--data-dir', '/tmp/x'], m.sys, null)).toBe(1);
+    expect(m.err.join('\n')).toContain('--data-dir must be inside');
+    expect(state(m)).toEqual(before);
+    expect(mutating(m.calls)).toEqual([]);
+    mkdirSync(join(m.root, ALICE.home, 'runner-data'), { recursive: true });
+    writeFileSync(join(m.root, ALICE.home, 'runner-data/config.json'), '{}');
+    expect(await adm(['uninstall', '--user', 'alice', '--data-dir', 'runner-data'], m.sys, null)).toBe(0);
+    expect(existsSync(join(m.root, ALICE.home, 'runner-data'))).toBe(false);
+    expect(readFileSync(join(m.root, ALICE.home, 'Documents/report.txt'), 'utf8')).toBe('mine');
   });
 });
 

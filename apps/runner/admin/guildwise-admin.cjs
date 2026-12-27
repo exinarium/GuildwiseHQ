@@ -2479,13 +2479,59 @@ function countDirty(text) {
   return n;
 }
 
+const CLONE_WALK_SKIP = new Set(['node_modules', 'dist', 'vendor']);
+
+/**
+ * The git folders under `abs`, found the way the runner's repository scan finds clones: a folder with `.git` stops the
+ * walk, otherwise up to three levels down; links are never followed, dot folders and build folders are skipped.
+ * `gitFile` also accepts a `.git` file (a worktree).
+ */
+function gitDirsUnder(sys, abs, opts = {}, depth = 0, out = []) {
+  const st = lstatOf(sys, abs);
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return out;
+  const dotGit = lstatOf(sys, path.posix.join(abs, '.git'));
+  if (dotGit && (dotGit.isDirectory() || (opts.gitFile && dotGit.isFile()))) {
+    out.push(abs);
+    return out;
+  }
+  if (depth >= 3) return out;
+  for (const name of fs.readdirSync(P(sys, abs)).sort())
+    if (!name.startsWith('.') && !CLONE_WALK_SKIP.has(name))
+      gitDirsUnder(sys, path.posix.join(abs, name), opts, depth + 1, out);
+  return out;
+}
+
+/** True when `abs` is `home` or below it (by path; links below are refused by the walk). */
+function insideHome(home, abs) {
+  const rel = path.posix.relative(home, abs);
+  return !rel.startsWith('..') && !path.posix.isAbsolute(rel);
+}
+
+/** The repo roots of the runner's config files that lie inside its home (others are not the runner's to remove). */
+function configRepoRoots(sys, u, dirs) {
+  const out = [];
+  for (const dir of dirs) {
+    let cfg = {};
+    try {
+      cfg = JSON.parse(readOwnedFile(sys, path.posix.join(dir, 'config.json'), u.uid) || '{}');
+    } catch {
+      continue;
+    }
+    for (const r of Array.isArray(cfg && cfg.repoRoots) ? cfg.repoRoots : []) {
+      const s = String(r);
+      if (SAFE_ABS_RE.test(s) && insideHome(u.home, s)) out.push(path.posix.normalize(s));
+    }
+  }
+  return out;
+}
+
 /** What only this computer holds: agents working, deploys running, commits not pushed, files not saved. */
 function localWork(sys, ctx) {
   const work = { shifts: [], deploys: [], repos: [], unknown: [] };
   const u = ctx.user;
   if (!u || !lstatOf(sys, u.home)) return work;
+  let dirs = [];
   if (ctx.dataRoot && lstatOf(sys, ctx.dataRoot)) {
-    let dirs;
     try {
       dirs = pairingDirs(sys, u, ctx.dataRoot);
     } catch (e) {
@@ -2558,7 +2604,12 @@ function localWork(sys, ctx) {
       work.unknown.push(repo);
     }
   };
-  for (const repo of reposUnder(sys, ctx.srcDir)) scan(repo);
+  // the clones folder and the config's repo roots in the home (three levels, as the runner scans them), then each
+  // pairing's card worktrees directly: a worktree whose main clone was not found is still checked
+  const roots = [ctx.srcDir, ...configRepoRoots(sys, u, dirs)].filter((r) => r && insideHome(u.home, r));
+  for (const root of [...new Set(roots)]) for (const repo of gitDirsUnder(sys, root)) scan(repo);
+  for (const dir of dirs)
+    for (const wt of gitDirsUnder(sys, path.posix.join(dir, 'worktrees'), { gitFile: true })) scan(wt);
   return work;
 }
 
@@ -3032,6 +3083,26 @@ function staysList(sys, L, ctx) {
   return stays;
 }
 
+/**
+ * A `--data-dir` is removed with the runner: it must be a real folder below the home (never the home itself) that holds
+ * the runner's `config.json` or `pairings.json`, so a mistyped folder of the person is never taken. A folder already gone
+ * (a second run) passes: there is nothing left to remove.
+ */
+function checkUninstallDataDir(sys, u, dataRoot) {
+  const rel = path.posix.relative(u.home, dataRoot);
+  if (!rel || rel.startsWith('..') || path.posix.isAbsolute(rel))
+    throw new AdminError(`--data-dir must be a folder below ${u.home}, not ${dataRoot}`, 64);
+  const st = lstatOf(sys, dataRoot);
+  if (!st) return;
+  if (st.isSymbolicLink() || !st.isDirectory())
+    throw new AdminError(`--data-dir ${dataRoot} is not a real folder: not removed`, 64);
+  if (!['config.json', 'pairings.json'].some((f) => lstatOf(sys, path.posix.join(dataRoot, f))))
+    throw new AdminError(
+      `--data-dir ${dataRoot} holds no runner config.json or pairings.json: it does not look like a runner's data folder`,
+      64,
+    );
+}
+
 function retireLines(servers) {
   return servers.map(
     (s) =>
@@ -3072,6 +3143,7 @@ async function uninstall(sys, opts = {}) {
   if (!u && record && record.user === name && Number.isInteger(record.uid) && typeof record.home === 'string')
     u = { name, uid: record.uid, gid: record.gid, home: checkSafeAbs(record.home, 'the recorded home') };
   const dataRoot = u ? runnerDataRoot(u, opts.dataDir) : null;
+  if (opts.dataDir && u) checkUninstallDataDir(sys, u, dataRoot);
   const homeThere = Boolean(u && lstatOf(sys, u.home));
   const ctx = {
     mode,
