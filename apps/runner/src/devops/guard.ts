@@ -1870,6 +1870,11 @@ interface Ctx {
    * judged as `export NAME=value`.
    */
   lineWrites?: Map<string, Array<string | null>>;
+  /**
+   * GWP-752: the names the whole command line may give the integer attribute, scanned once from the top-level text and
+   * kept for every text judged inside it (a child shell included: that only refuses more).
+   */
+  intNames?: IntegerNames;
   /** GWP-750: the line turns on `set -a` / `set -o allexport`: every assignment on it is exported. */
   allExport?: boolean;
   /**
@@ -6107,6 +6112,49 @@ function exportedCommandVars(
     // GWP-737: a word that is not an assignment as written is expanded and split by bash first
     const g = gluedNameRefusal(cmd, rawWordAt(seg, offset + i), a, 'assign', GIT_LOAD_NAMES);
     if (g) return g;
+    // GWP-752: `export PAG${U}ER='ssh h'`: any other protected name built next to an expansion gets the plain verdict
+    const p = gluedPlainRefusal(rawWordAt(seg, offset + i) ?? a, c, seg);
+    if (p) return p;
+  }
+  return null;
+}
+
+/** The names of an alternation regex `^(A|B|C)$`. */
+const alternatives = (re: RegExp): string[] => re.source.replace(/^\^\(|\)\$$/g, '').split('|');
+
+/**
+ * GWP-752: every name a plain assignment or export refuses besides the git load names (pagers, editors, ssh and
+ * askpass helpers, the shell startup files, the preload and profiler variables, the prompts, the alias and command
+ * tables, and where Docker and Kubernetes connect).
+ */
+const PLAIN_PROTECTED_NAMES: ReadonlyArray<{ stem: string }> = [
+  ...alternatives(COMMAND_VARS),
+  ...alternatives(SHELL_ENV_VARS),
+  'PS0',
+  'PS1',
+  'PS2',
+  'PS3',
+  'PS4',
+  'PROMPT_COMMAND',
+  ...alternatives(NAME_TABLES),
+  'DOCKER_HOST',
+  'DOCKER_CONTEXT',
+  'KUBECONFIG',
+].map((stem) => ({ stem }));
+
+/**
+ * GWP-752: a word that is not an assignment as written but builds one of PLAIN_PROTECTED_NAMES next to an expansion
+ * (`PAG${U}ER=…`, `BASH_${U}ENV=…`) is judged as the plain assignment of every such name it may build. The expansion
+ * comes before the `=`, so it may also hold the `=` and part of the value (`E${U}NV=x` with `U='DITOR=ssh h;'` sets
+ * EDITOR): the value is only known when the line runs.
+ */
+function gluedPlainRefusal(raw: string, c: Ctx, seg: Segment): GuardVerdict | null {
+  if (RAW_ASSIGN.test(raw)) return null;
+  const pieces = wordPieces(raw);
+  for (const entry of PLAIN_PROTECTED_NAMES) {
+    const name = gluedProtectedName(pieces, 'assign', [entry]);
+    const r = name === null ? null : varWriteRefusal(name, null, c, seg);
+    if (r) return r;
   }
   return null;
 }
@@ -7328,12 +7376,16 @@ function assignDefaultRefusal(seg: MaybeShellSegment, c: Ctx): GuardVerdict | nu
       if (d.indirect) {
         for (const v of lookupVar(d.target, c)) {
           if (v === null || !VAR_NAME.test(v)) return dynNameRefusal(`\${!${d.target}}`);
-          const r = varWriteRefusal(v, d.value, c, seg, 'A subscript of a `${NAME:=word}` name');
+          const r =
+            varWriteRefusal(v, d.value, c, seg, 'A subscript of a `${NAME:=word}` name') ??
+            integerWriterRefusal('${NAME:=word}', v, d.value, c, seg);
           if (r) return r;
         }
         continue;
       }
-      const r = varWriteRefusal(d.target, d.value, c, seg, 'A subscript of a `${NAME:=word}` name');
+      const r =
+        varWriteRefusal(d.target, d.value, c, seg, 'A subscript of a `${NAME:=word}` name') ??
+        integerWriterRefusal('${NAME:=word}', d.target, d.value, c, seg);
       if (r) return r;
     }
   }
@@ -7341,6 +7393,304 @@ function assignDefaultRefusal(seg: MaybeShellSegment, c: Ctx): GuardVerdict | nu
 }
 
 const DECLARERS = /^(declare|typeset|local)$/;
+
+/** GWP-752: built-in variables bash starts with the integer attribute and that a write can set (bash 5.3 `declare -pi`). */
+const BASH_INTEGER_VARS = ['OPTIND', 'RANDOM', 'SRANDOM', 'HISTCMD'];
+
+/** GWP-752: the names that may carry the integer attribute on a command line. */
+interface IntegerNames {
+  names: Set<string>;
+  /** A declaration whose operand is built at run time: any name may be an integer. */
+  any: boolean;
+  /** How often each name-like piece occurs in the line, quotes and backslashes dropped. */
+  tokens: Map<string, number>;
+}
+
+const NAME_RUN = /[A-Za-z_][A-Za-z0-9_]*/g;
+/** GWP-752: a word that assigns (`X=…`, `a[1]=…`, `X+=…`): it stays in front of the command word. */
+const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
+/** GWP-752: words after which bash still looks for a command word. */
+const INT_SCAN_KEYWORDS = new Set([
+  'if',
+  'then',
+  'else',
+  'elif',
+  'do',
+  'while',
+  'until',
+  '!',
+  'time',
+  'coproc',
+]);
+/** GWP-752: commands that run the next word as a command, possibly a builtin, after their own flags. */
+const INT_SCAN_WRAPPERS = new Set(['command', 'builtin', 'eval', 'exec', 'time', 'nohup', 'env', 'nice']);
+
+/**
+ * GWP-752: the words and operator characters of a flattened line for the integer scan. `$(` opens a nested text like
+ * `(`; a simple `${…}` (no blank, no brace inside) becomes one `$…` word, so `${x} -i n` reads as a run-time command word.
+ */
+function integerScanTokens(flat: string): string[] {
+  const words = flat
+    .replace(/\$\{([^\s{}]*)\}/g, (_m, inner: string) => `$${inner.replace(/[^A-Za-z0-9_]/g, '_')}`)
+    .replace(/\$\(/g, ' ( ');
+  return words.match(/[;&|(){}<>`\n]|[^\s;&|(){}<>`]+/g) ?? [];
+}
+
+/**
+ * GWP-752: which tokens stand where bash looks for a command word (start of a command, after a separator, a keyword,
+ * a wrapper such as `command`, assignments or a redirection). Only a word built at run time there may be `declare`; an
+ * argument such as `"$f"` may not. `(`, `$(` and a backtick open a nested text whose end gives back the state before it
+ * (`cp $(pwd)/$a $b`); with `case` on the line a `)` may end a pattern, so every `)` starts a command again.
+ */
+function commandPositions(toks: readonly string[], sep: (t: string) => boolean): boolean[] {
+  const at: boolean[] = [];
+  const outer: boolean[] = [];
+  const hasCase = toks.includes('case');
+  let tick = false;
+  let cmd = true;
+  let wrapper = false;
+  let target = false;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i] as string;
+    at.push(cmd && !target && !sep(t));
+    const next = toks[i + 1];
+    // a descriptor number in front of a redirection (`2>f $x -i n`) is not the command word
+    if (/^[0-9]+$/.test(t) && (next === '<' || next === '>')) continue;
+    if (t === '<' || t === '>') {
+      target = true;
+      continue;
+    }
+    if (t === '(' || (t === '`' && !tick)) {
+      if (t === '`') tick = true;
+      outer.push(cmd);
+      cmd = true;
+    } else if (t === '`' || (t === ')' && !hasCase && outer.length > 0)) {
+      if (t === '`') tick = false;
+      cmd = outer.pop() ?? true;
+    } else if (sep(t)) cmd = true;
+    else if (target) {
+      // the file name of a redirection; a command word may still follow it (`>f $x -i n`)
+      target = false;
+      continue;
+    } else if (!cmd) continue;
+    else if (INT_SCAN_KEYWORDS.has(t) || INT_SCAN_WRAPPERS.has(t)) {
+      wrapper = INT_SCAN_WRAPPERS.has(t);
+      continue;
+    } else if (wrapper && t.startsWith('-')) continue;
+    else if (!ASSIGNMENT_WORD.test(t)) cmd = false;
+    wrapper = false;
+    target = false;
+  }
+  return at;
+}
+
+/**
+ * GWP-752: the names a command line gives the integer attribute through `declare`, `typeset` or `local` with `-i` (any
+ * flag order or word, also in `eval`/`trap` strings, function bodies, `$( )` and `bash -c` texts, through a nameref, and
+ * with a command word or flags built at run time), plus the built-in integer variables. bash evaluates a value written
+ * into such a name as arithmetic, and an array subscript in it runs a command. The scan reads the raw text with quotes
+ * and backslashes dropped: finding too much only refuses more.
+ */
+function integerNames(text: string): IntegerNames {
+  const flat = text.replace(/\\([\s\S])/g, '$1').replace(/['"]/g, '');
+  // words, and each operator character as a token of its own (a declaration's operands end there)
+  const toks = flat.replace(/\$\(/g, ' ( ').match(/[;&|(){}<>`\n]|[^\s;&|(){}<>`]+/g) ?? [];
+  const sep = (t: string) => /^[;&|(){}<>`\n]$/.test(t);
+  const names = new Set<string>(BASH_INTEGER_VARS);
+  const refs: Array<[string, string | null]> = [];
+  let any = false;
+  const tokens = new Map<string, number>();
+  for (const t of toks) for (const m of t.match(NAME_RUN) ?? []) tokens.set(m, (tokens.get(m) ?? 0) + 1);
+  const nameOf = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*/.exec(t)?.[0] ?? null;
+  const scan = integerScanTokens(flat);
+  const atCommand = commandPositions(scan, sep);
+  for (let i = 0; i < scan.length; i++) {
+    const t = scan[i] as string;
+    // `declare`, `X=declare` (a command word from a variable), or a command word built at run time (`$x -i n`)
+    if (
+      !/(^|=)(declare|typeset|local)$/.test(t) &&
+      !(t.includes('$') && atCommand[i] && !ASSIGNMENT_WORD.test(t))
+    )
+      continue;
+    let integer = false;
+    let nameref = false;
+    let j = i + 1;
+    for (; j < scan.length; j++) {
+      const f = scan[j] as string;
+      if (sep(f)) break;
+      if (f === '--') {
+        j++;
+        break;
+      }
+      if (f.startsWith('$')) {
+        // `declare $F n`, `declare $O`: the flags (or the whole declaration) are built at run time
+        integer = true;
+        any = true;
+        continue;
+      }
+      if (!/^[-+]/.test(f)) break;
+      if (f.startsWith('-') && /[i$]/.test(f)) integer = true;
+      if (f.startsWith('-') && f.includes('n')) nameref = true;
+    }
+    for (; j < scan.length; j++) {
+      const op = scan[j] as string;
+      if (sep(op)) break;
+      if (/^[-+]/.test(op)) continue;
+      const name = nameOf(op);
+      if (name === null) {
+        if (integer) any = true;
+        continue;
+      }
+      if (integer) names.add(name);
+      if (nameref) {
+        const target = op.startsWith(`${name}=`) ? nameOf(op.slice(name.length + 1)) : null;
+        refs.push([name, target]);
+      }
+      if (!integer && !nameref) break;
+    }
+  }
+  // `declare -n r=n; declare -i r` gives n the attribute; `declare -i n; declare -n r=n; read r` writes n through r
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [r, target] of refs) {
+      if (target === null) continue;
+      for (const [a, b] of [
+        [r, target],
+        [target, r],
+      ] as const)
+        if (names.has(a) && !names.has(b)) {
+          names.add(b);
+          changed = true;
+        }
+    }
+  }
+  return { names, any, tokens };
+}
+
+/** GWP-752: an optionally signed decimal number, the only value text arithmetic cannot run a command from. */
+const PLAIN_NUMBER = /^[-+]?[0-9]+$/;
+/** GWP-752: a name bash never fills itself (it fills only upper-case names and `_`). */
+const PLAIN_LOWER_NAME = /^[a-z][a-z0-9_]*$/;
+
+/**
+ * GWP-752: a plain lower-case name as an integer value is evaluated as the value of that variable, recursively. It is
+ * safe only when it is not protected, and occurs nowhere else on the line (no eval, trap, function, nameref or child
+ * shell on it can have filled it with text).
+ */
+function plainIntegerName(name: string, c: Ctx, seg: Segment): boolean {
+  return (
+    PLAIN_LOWER_NAME.test(name) &&
+    c.varsUnknown !== true &&
+    c.intNames?.tokens.get(name) === 1 &&
+    varWriteRefusal(name, null, c, seg) === null
+  );
+}
+
+/**
+ * GWP-752: the text `read`/`mapfile` store when the segment shows all of its input: one literal here-string and no other
+ * input (no here-doc, file, descriptor or `-u`). Null when the input is only known when the line runs.
+ */
+function visibleInput(words: readonly string[], seg: MaybeShellSegment): string | null {
+  const here = seg.herestrings ?? [];
+  if (here.length !== 1 || (here[0] as { dyn: boolean }).dyn) return null;
+  if ((seg.heredocs ?? []).length > 0 || (seg.inputs ?? []).length > 0) return null;
+  // only the `<<<` itself: no `<file`, `<&3`, `<(…)`, `<>` around it
+  if ((seg.raw.match(/</g) ?? []).length !== 3) return null;
+  for (const w of words.slice(1)) {
+    if (w === '--' || !w.startsWith('-')) break;
+    if (w.includes('u')) return null;
+  }
+  return (here[0] as { text: string }).text;
+}
+
+/**
+ * GWP-752: may `writer` store `value` (null: known only when the line runs) into `name`? Refused when the line may give
+ * `name` the integer attribute, unless the value is a plain number or a plain lower-case name the line uses nowhere else.
+ * `whole`: the value is a `read`/`mapfile` input text, which bash may split.
+ */
+function integerWriterRefusal(
+  writer: string,
+  name: string,
+  value: string | null,
+  c: Ctx,
+  seg: Segment,
+  whole?: { single: boolean },
+): GuardVerdict | null {
+  const ints = c.intNames;
+  const base = name.replace(/\[[\s\S]*$/, '');
+  if (!ints || !(ints.any || ints.names.has(base))) return null;
+  if (value !== null) {
+    if (whole === undefined) {
+      if (PLAIN_NUMBER.test(value) || plainIntegerName(value, c, seg)) return null;
+    } else {
+      // split at any IFS, delimiter or count, digits and signs stay numbers or a harmless syntax error
+      if (/^[\s0-9+-]*$/.test(value)) return null;
+      const one = value.replace(/^[ \t]+|[ \t]*\n?$/g, '');
+      if (whole.single && !ints.tokens.has('IFS') && plainIntegerName(one, c, seg)) return null;
+    }
+  }
+  return loadsCode(
+    `\`${writer}\` writing into \`${base}\``,
+    'which may have the integer attribute on this line: bash evaluates the value as arithmetic, and an array subscript in it runs a command',
+    'Write a plain number (or a plain lower-case name the line uses nowhere else) as the value, or drop the integer attribute.',
+  );
+}
+
+/**
+ * GWP-752: the integer rule for the variables a writer sets, the ones bash fills implicitly included (`REPLY` for `read`
+ * without a name and for `select`, `MAPFILE`, `OPTARG`).
+ */
+function integerTargetsRefusal(
+  words: readonly string[],
+  seg: MaybeShellSegment,
+  targets: readonly WriterTarget[],
+  c: Ctx,
+): GuardVerdict | null {
+  const ints = c.intNames;
+  if (!ints) return null;
+  const cmd = baseName(words[0] ?? '');
+  const writer = cmd === 'printf' ? 'printf -v' : cmd;
+  const input =
+    cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray' ? visibleInput(words, seg) : undefined;
+  const opts = words.slice(1).filter((w) => /^-[a-zA-Z]/.test(w));
+  const single =
+    cmd === 'read' &&
+    targets.length === 1 &&
+    !opts.some((o) => /[adnN]/.test(o.slice(1))) &&
+    !targets[0]?.dyn;
+  const judge = (name: string, value: string | null) =>
+    input === undefined
+      ? integerWriterRefusal(writer, name, value, c, seg)
+      : integerWriterRefusal(writer, name, input, c, seg, { single });
+  for (const t of targets) {
+    if (!t.dyn) {
+      const r = judge(t.target, cmd === 'getopts' ? null : t.value);
+      if (r) return r;
+      continue;
+    }
+    // a name built at run time: every name it may be
+    if (t.raw === null) return dynNameRefusal(t.target);
+    const res = resolveCommandWord(t.raw, false, c);
+    if (res.unknown) return dynNameRefusal(t.raw);
+    for (const name of res.cands.flat()) {
+      const r = VAR_NAME.test(name) ? judge(name, null) : null;
+      if (r) return r;
+    }
+  }
+  const implicit: string[] = [];
+  if (cmd === 'read' && targets.length === 0) implicit.push('REPLY');
+  if ((cmd === 'mapfile' || cmd === 'readarray') && targets.length === 0) implicit.push('MAPFILE');
+  if (cmd === 'getopts') implicit.push('OPTARG');
+  if (cmd === 'select') implicit.push('REPLY');
+  for (const name of implicit) {
+    const r =
+      cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray'
+        ? judge(name, null)
+        : integerWriterRefusal(writer, name, null, c, seg);
+    if (r) return r;
+  }
+  return null;
+}
 
 /**
  * GWP-750: `read`, `mapfile`, `getopts`, `printf -v`, `wait -p`, `for` and `select` may not set what a plain assignment
@@ -7379,6 +7729,9 @@ function varWriterRefusal(
     const v = varWriteRefusal(t.target, t.value, c, seg, 'An array subscript', c.lone !== true);
     if (v) return v;
   }
+  // GWP-752: after the rules above, so a refusal they give keeps its reason; not lifted for a lone command
+  const integer = integerTargetsRefusal(words, seg, targets, c);
+  if (integer) return integer;
   // `mapfile -C callback`: bash runs the callback as a command
   if (callback !== undefined) {
     const v = judgeLine(`${callback} 0 x`, sameShell(c));
@@ -8193,6 +8546,77 @@ function writerVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict 
   return run({ ...seg, words, rawWords, dyn, glob });
 }
 
+/** GWP-752: wrappers that run the words after them as a command and add nothing of their own. */
+const XARGS_PASS_WRAPPERS = new Set([
+  'env',
+  'nice',
+  'nohup',
+  'timeout',
+  'stdbuf',
+  'setsid',
+  'ionice',
+  'chrt',
+  'taskset',
+  'time',
+  'command',
+  'builtin',
+  'exec',
+]);
+
+const xargsInputRefusal = (): GuardVerdict =>
+  refuse(
+    'shell_stdin',
+    "`xargs` would run text from its input as a command or as shell script (the command after the wrappers is missing, a shell's `-c` script is missing, or the command or script holds the replace string), and the DevOps guard cannot see that input, so it was not run. Keep the input a separate argument, for example `xargs -I{} sh -c 'echo \"$1\"' _ {}`, or `xargs -I{} echo {}`.",
+  );
+
+/**
+ * GWP-752: does this `xargs` (word `k`, options read into `p`) run its input as code? It does when the command after
+ * wrappers that add nothing (`env`, `nice`, `timeout 5`, …) is missing (the input words are the command), when that
+ * command is a shell with `-c` and no script (the input is the script), or when the command word or a shell's `-c`
+ * script holds the replace string (`-I R`, `-iR`, `-i`, `--replace[=R]`): xargs puts the input into it before it runs.
+ */
+function xargsRunsInput(words: readonly string[], k: number, p: WrapperParse): boolean {
+  let replace: string | null = null;
+  for (const v of p.values) if (v.opt === '-I' && v.val !== undefined) replace = v.val;
+  for (const w of words.slice(k + 1, p.next)) {
+    const long = /^--replace(?:=([\s\S]*))?$/.exec(w);
+    if (long) replace = long[1] || '{}';
+    const short = /^-[0rtpxo]*i([\s\S]*)$/.exec(w);
+    if (short) replace = short[1] || '{}';
+  }
+  let i = p.next;
+  let wrapped = false;
+  while (i < words.length) {
+    const name = baseName(words[i] as string);
+    if (!XARGS_PASS_WRAPPERS.has(name)) break;
+    wrapped = true;
+    const spec = WRAPPER_SPECS[name] as WrapperSpec | undefined;
+    if (spec === undefined) {
+      i++;
+      while (i < words.length && (words[i] as string).startsWith('-')) i++;
+      continue;
+    }
+    const q = parseWrapper(name, spec, words, i);
+    // an option the guard cannot read: whatever follows may be the input
+    if ('bad' in q) return true;
+    if (q.noCommand) return false;
+    i = q.next;
+  }
+  if (i >= words.length) return wrapped;
+  const head = words[i] as string;
+  if (replace !== null && replace !== '' && head.includes(replace)) return true;
+  if (!SHELLS.has(baseName(head))) return false;
+  for (let j = i + 1; j < words.length; j++) {
+    const w = words[j] as string;
+    if (w === '--' || !/^[-+]/.test(w)) return false;
+    if (/^-[a-zA-Z]*c/.test(w)) {
+      const script = words[j + 1];
+      return script === undefined || (replace !== null && replace !== '' && script.includes(replace));
+    }
+  }
+  return false;
+}
+
 function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   let c = ctx;
   // writing to a block device or a system account file by redirect
@@ -8319,7 +8743,10 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
     if (name === 'xargs') {
       const p = parseWrapper(name, WRAPPER_SPECS.xargs as WrapperSpec, seg.words, k);
       if ('bad' in p) return wrapperOption(p.bad, name);
-      if (p.noCommand || p.next >= seg.words.length) return ok();
+      if (p.noCommand) return ok();
+      // GWP-752: `xargs env`, `xargs sh -c`, `xargs -I{} sh -c 'echo {}'`: the input becomes the command or the script
+      if (xargsRunsInput(seg.words, k, p)) return xargsInputRefusal();
+      if (p.next >= seg.words.length) return ok();
       // the arguments come from a pipe: a delete or a remote command cannot be checked
       const rest = seg.words.slice(p.next);
       const inner = judgeSegment({ words: rest, raw: rest.join(' '), redirects: [] }, sameShell(c));
@@ -8636,9 +9063,17 @@ function restoreCwd(c: Ctx, s: CwdState): void {
 /** GWP-692 R5: `${X@P}` expands a variable as a prompt, which runs the command substitutions in its value. */
 const PROMPT_EXPANSION = /\$\{[!#]?[A-Za-z_0-9@*]*(\[[^\]]*\])?@P\}/;
 
-function judgeLine(line: string, c: Ctx, lenient = false): GuardVerdict {
-  if ((c.depth ?? 0) > MAX_SHELL_NESTING)
+function judgeLine(line: string, ctx: Ctx, lenient = false): GuardVerdict {
+  if ((ctx.depth ?? 0) > MAX_SHELL_NESTING)
     return refuse('shell_syntax', shellSyntaxText('too many shells inside shells'));
+  // GWP-752: the integer names of the whole line, read once from the top-level text
+  const c = ctx.intNames === undefined ? { ...ctx, intNames: integerNames(line) } : ctx;
+  if (c.intNames?.names.has('_'))
+    return loadsCode(
+      '`_` with the integer attribute',
+      'bash writes the last argument of every command into it and evaluates it as arithmetic, where an array subscript runs a command',
+      'Do not give `_` the integer attribute.',
+    );
   if (PROMPT_EXPANSION.test(line))
     return stringCommand(
       '`${X@P}` expands a variable as a prompt, which runs the command substitutions inside its value; it',

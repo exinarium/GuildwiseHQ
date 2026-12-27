@@ -1,0 +1,307 @@
+import { describe, expect, it } from 'vitest';
+import { classifyCommand, deleteRootsFor, type GuardConfig } from '../src/devops/guard.ts';
+
+// bash evaluates a value stored into a variable with the integer attribute as arithmetic; an array subscript in it
+// runs a command. The payload below is literal text, never run.
+
+const ROOT = '/home/u/.aom-runner';
+const CWD = `${ROOT}/worktrees/TOY-ab12cd34/TOY-1`;
+/** Every switch off (installs, Docker, paths), in a card worktree. */
+const off = (): GuardConfig => ({
+  sessionRef: 'shift-1',
+  kind: 'shift',
+  deleteRoots: deleteRootsFor(ROOT, '/tmp'),
+  home: '/home/u',
+  protectedBranches: ['dev-working'],
+  approvedCommands: [],
+  access: { allowInstall: false, allowDocker: false, allowedPaths: [] },
+});
+
+const judge = (line: string) => classifyCommand(line, off(), CWD);
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** The positions the GWP-723 tests use, a nested `bash -c`, a function body and an `if` branch. */
+const WRAPPERS: Array<[string, (f: string) => string]> = [
+  ['alone', (f) => f],
+  ['after ;', (f) => `true; ${f}`],
+  ['after &&', (f) => `true && ${f}`],
+  ['after ||', (f) => `false || ${f}`],
+  ['after |', (f) => `true | ${f}`],
+  ['after a newline', (f) => `true\n${f}`],
+  ['in a subshell', (f) => `( ${f} )`],
+  ['in a group', (f) => `{ ${f}; }`],
+  ['in a command substitution', (f) => `echo $( ${f} )`],
+  ['in bash -c', (f) => `bash -c ${shq(f)}`],
+  ['in a function body', (f) => `f(){ ${f}; }; f`],
+  ['after if/then', (f) => `if true; then ${f}; fi`],
+];
+
+const P = "'a[$(touch /tmp/x)]'";
+
+const refusedEverywhere = (forms: string[]) => {
+  for (const form of forms)
+    describe(JSON.stringify(form), () => {
+      for (const [where, wrap] of WRAPPERS)
+        it(where, () => {
+          const line = wrap(form);
+          const v = judge(line);
+          expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+        });
+    });
+};
+
+const refused = (forms: string[]) => {
+  for (const line of forms)
+    it(JSON.stringify(line), () => {
+      const v = judge(line);
+      expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+    });
+};
+
+const allowed = (forms: string[]) => {
+  for (const line of forms)
+    it(JSON.stringify(line), () => {
+      const v = judge(line);
+      expect(v.decision, `${line}: ${v.reason}`).toBe('allowed');
+    });
+};
+
+describe('the card example, each writer, every position', () => {
+  refusedEverywhere([
+    `declare -a a; declare -i n; read n <<< ${P}`,
+    `declare -i n; read -r n <<< ${P}`,
+    `declare -ai n; read -a n <<< ${P}`,
+    `declare -i n; mapfile n <<< ${P}`,
+    `declare -i n; readarray -t n <<< ${P}`,
+    `declare -i n; printf -v n %s ${P}`,
+    `declare -i n; for n in ${P}; do :; done`,
+    `declare -i n; select n in ${P}; do break; done`,
+    `declare -i n; declare -n r=n; read r <<< ${P}`,
+    `declare -i OPTARG; getopts a: o -a ${P}`,
+    `declare -i REPLY; read <<< ${P}`,
+    `declare -ai MAPFILE; mapfile <<< ${P}`,
+  ]);
+});
+
+describe('hidden sources, each writer, every position', () => {
+  refusedEverywhere([
+    'declare -i n; read n < f',
+    'declare -i n; read -r n < f',
+    'declare -ai n; read -a n < f',
+    'declare -i n; mapfile n < f',
+    'declare -i n; readarray n < f',
+    'declare -i n; printf -v n %s "$(<f)"',
+    'declare -i n; for n in *.log; do :; done',
+    'declare -i n; select n; do break; done',
+    'declare -i n; getopts ab n',
+    'declare -i REPLY; read < f',
+    'declare -i n; : ${n:=$(cat f)}',
+    'read OPTIND < f',
+  ]);
+});
+
+describe('every way of giving the attribute on the line', () => {
+  refused([
+    'declare -i n; read n < f',
+    'typeset -i n; read n < f',
+    'f(){ local -i n; read n; }; f < f',
+    'declare -ai n; read -a n < f',
+    'declare -ia n; read -a n < f',
+    'declare -il n; read n < f',
+    'declare -li n; read n < f',
+    'declare -i -a n; read -a n < f',
+    'declare -a -i n; read -a n < f',
+    'declare -Ai n; read n < f',
+    'declare -gi n; read n < f',
+    'declare -i -- n; read n < f',
+    'declare -i m n; read n < f',
+    'declare -i m=1 n; read n < f',
+    'declare -a a; declare -i n; read n < f',
+    "declare -i 'n'; read n < f",
+    'declare -i n[0]; read n < f',
+    "eval 'declare -i n'; read n < f",
+    'x=declare; $x -i n; read n < f',
+    'F=i; declare -$F n; read n < f',
+    'N=n; declare -i $N; read n < f',
+    "X='-i n'; declare $X; read n < f",
+    'declare -n r=n; declare -i r; read n < f',
+    'declare -i n; f(){ local -I n; read n; }; f < f',
+  ]);
+});
+
+describe('values that only look plain', () => {
+  refused([
+    'declare -i n; read n',
+    'cat f | { declare -i n; read n; }',
+    'declare -i n; read n < <(cat f)',
+    'declare -i n; read n <<E\na[$(touch /tmp/x)]\nE',
+    'declare -i n; read n <<< "$X"',
+    'declare -i n; read n <<< $(cat f)',
+    'declare -i n; read -u 3 n <<< 5',
+    'declare -i n; printf -v n %b x',
+    'declare -i n; for n; do :; done',
+    'declare -i n; for n in $X; do :; done',
+    "declare -i n; read n <<< 'GIT_CONFIG_COUNT=7'",
+    'declare -i n; read n <<< _',
+    'declare -i n; read n <<< REPLY',
+    'declare -i n; read n <<< OPTARG',
+    'declare -i n; read n <<< BASH_ENV',
+    'declare -i n; read n <<< PAGER',
+    'declare -i n; printf -v n %s count; count=$(cat f)',
+    'read x < f; declare -i n; read n <<< x',
+    'eval "read x < f"; declare -i n; read n <<< x',
+    'trap "read x < f" DEBUG; declare -i n; read n <<< x',
+    'declare -n r=x; read r < f; declare -i n; read n <<< x',
+    'f(){ read x < f; }; f; declare -i n; read n <<< x',
+    'read x < f; export x; bash -c "declare -i n; read n <<< x"',
+    'declare -i n; IFS=x read n <<< count',
+    'declare -i n; read -d x n <<< count',
+  ]);
+});
+
+describe('built-in integer variables and `_`', () => {
+  refused([
+    'read OPTIND < f',
+    `read RANDOM <<< ${P}`,
+    `printf -v SRANDOM %s ${P}`,
+    `for HISTCMD in ${P}; do :; done`,
+    'mapfile OPTIND < f',
+    'declare -i _; :',
+  ]);
+});
+
+describe('normal use and the plain exceptions stay allowed', () => {
+  allowed([
+    'declare -i n=5',
+    'declare -i n; n=7',
+    'read -r line',
+    'read -r a b',
+    'while IFS= read -r line; do echo "$line"; done < f',
+    'for f in *.log; do echo "$f"; done',
+    'mapfile -t lines < f',
+    'printf -v out %s x',
+    'getopts ab opt',
+    'while getopts ab opt; do :; done',
+    'declare -i n; printf -v n 5',
+    'declare -i n; printf -v n %s -5',
+    'declare -i n; for n in 1 2 3; do :; done',
+    'declare -i n; read n <<< 5',
+    "declare -i n; read n <<< ' 42 '",
+    'declare -i n; read n <<< count',
+    'declare -i n; mapfile n <<< 5',
+    'declare -i n; : ${n:=3}',
+    'declare -i n; read -r line < f',
+    'declare -ai n; mapfile -t lines < f',
+  ]);
+});
+
+describe('an argument built at run time is not a declaration', () => {
+  allowed([
+    'for f in *.log; do cp "$f" "$f.bak"; done',
+    'for f in migrations/*.sql; do psql "$DB" -f "$f"; done',
+    'while read -r a b; do mv "$a" "$b"; done < list',
+    ': "${OUT:=/tmp/o}"; cp "$a" "$b"',
+    'cp "$(pwd)/$a" "$b"; read -r line < f',
+    'cp ${a} $b $c; read -r line < f',
+    'echo `pwd` $a $b; read -r line < f',
+    'cat < "$f" "$g"; read -r line < f',
+  ]);
+});
+
+describe('a command word built at run time may still be declare', () => {
+  refused([
+    'x=declare; $x -i n; read n < f',
+    'x=declare; "$x" -i n; read n < f',
+    'x=declare; ${x} -i n; read n < f',
+    'x=declare; ${x:-declare} -i n; read n < f',
+    'x=declare; true && $x -i n; read n < f',
+    'x=declare; if $x -i n; then read n < f; fi',
+    'x=declare; while $x -i n; do read n < f; done',
+    'x=declare; command $x -i n; read n < f',
+    'x=declare; builtin $x -i n; read n < f',
+    'x=declare; ! $x -i n; read n < f',
+    'x=declare; A=1 $x -i n; read n < f',
+    'x=declare; >o $x -i n; read n < f',
+    'x=declare; 2>o $x -i n; read n < f',
+    'x=declare; echo $(pwd) ; $x -i n; read n < f',
+    'x=declare; f(){ $x -i n; read n; }; f < f',
+    'x=declare; case a in a) $x -i n;; esac; read n < f',
+    'x=declare; echo $(case a in a) $x -i n;; esac); read n < f',
+    'x=declare; ( $x -i n; read n < f )',
+    'x=declare; { $x -i n; read n < f; }',
+    'declare $F n; read n < f',
+    'local -${F} n; read n < f',
+  ]);
+});
+
+describe('the refusal names the writer, the variable and the reason', () => {
+  it('read into an integer variable', () => {
+    const v = judge('declare -i count; read count < data.txt');
+    expect(v.decision).toBe('refused');
+    expect(v.reason).toContain('`read`');
+    expect(v.reason).toContain('`count`');
+    expect(v.reason).toContain('integer attribute');
+    expect(v.reason).toContain('arithmetic');
+  });
+  it('printf -v into a built-in integer variable', () => {
+    const v = judge(`printf -v OPTIND %s ${P}`);
+    expect(v.decision).toBe('refused');
+    expect(v.reason).toMatch(/printf|OPTIND|subscript/);
+  });
+});
+
+describe('a protected name built next to an expansion gets the plain verdict', () => {
+  refused([
+    "export PAG${U}ER='ssh h ls'",
+    'export BASH_${U}ENV=/tmp/x',
+    'export E${U}NV=/tmp/x',
+    'export LD_PRE${U}LOAD=/tmp/x.so',
+    'export LD_AU${U}DIT=/tmp/x.so',
+    'export GIT_ASK${U}PASS=/tmp/x',
+    "export GIT_SSH_${U}COMMAND='ssh h'",
+    "export ED${U}ITOR='ssh h'",
+    "export PS${U}1='$(ssh h)'",
+    "export PROMPT_${U}COMMAND='ssh h'",
+    'export DOCKER_${U}HOST=tcp://remote:2375',
+    'export KUBE${U}CONFIG=/tmp/k',
+    'declare -x BASH_${U}ENV=/tmp/x',
+    "export MAN${U}PAGER='ssh h'",
+    "export VIS${U}UAL='ssh h'",
+  ]);
+  allowed(['export PATH=$PATH:/x', 'export FOO${U}BAR=1']);
+});
+
+describe('xargs that runs its input as code', () => {
+  refused([
+    "echo 'ssh h' | xargs -I{} sh -c {}",
+    "echo 'ssh h' | xargs sh -c",
+    "echo 'ssh h' | xargs -n1 bash -c",
+    "echo 'ssh h' | xargs -d '\\n' sh -c",
+    "echo 'ssh h' | xargs env",
+    "echo 'ssh h' | xargs nice",
+    "echo 'ssh h' | xargs timeout 5",
+    "xargs -I{} bash -c {} <<< 'ssh h'",
+    "echo 'x; ssh h' | xargs -I{} sh -c 'echo {}'",
+    "echo 'ssh h' | xargs -0 sh -c",
+    "echo 'ssh h' | xargs --replace sh -c {}",
+    "echo 'ssh h' | xargs -i bash -c {}",
+    "echo 'ssh h' | xargs -I X sh -c 'echo X'",
+    "echo 'ssh h' | xargs -I{} {}",
+    'bash -c \'echo a | xargs -I{} sh -c "echo {}"\'',
+  ]);
+  allowed([
+    'echo a | xargs -I{} echo {}',
+    'echo a | xargs -I{} sh -c \'echo "$1"\' _ {}',
+    'echo a | xargs wc',
+    'echo a | xargs grep x',
+    'echo a | xargs git add',
+    'echo a | xargs',
+    'xargs --help',
+  ]);
+  it('the refusal shows the safe form', () => {
+    const v = judge("echo a | xargs -I{} sh -c 'echo {}'");
+    expect(v.decision).toBe('refused');
+    expect(v.reason).toContain(`xargs -I{} sh -c 'echo "$1"' _ {}`);
+  });
+});
