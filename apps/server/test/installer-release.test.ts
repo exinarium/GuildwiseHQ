@@ -709,7 +709,132 @@ manifest_get "$HOME/m.json" docker:darwin-arm64:docker; echo "rc=$?"`,
 });
 
 describe('macOS: Docker Desktop and the Command Line Tools (not yet tested on hardware)', () => {
-  it('waits for Docker Desktop: shows the link, rechecks on Enter until _ping answers', () => {
+  // The keyboard is faked: a question reads one line of stdin, the Enter prompt reads one line too.
+  const KEYBOARD = `interactive() { return 0; }
+read_answer() { ANSWER=""; printf '%s' "$1"; read -r ANSWER; }
+wait_enter() { read -r _; }`;
+  const QUESTION = '1) Install Docker Desktop now';
+  const countOf = (text: string, part: string) => text.split(part).length - 1;
+
+  it('Docker Desktop not found: one question with both choices and the one-sentence explanation; Enter goes on without Docker', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin: '\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(
+      'Docker lets agents run their work in isolated containers; you can add it later.',
+    );
+    expect(r.stdout).toContain('2) Go on without Docker');
+    expect(countOf(r.stdout, QUESTION)).toBe(1);
+    expect(r.stdout).toContain('Going on without Docker');
+    expect(r.stdout).not.toContain('Docker Desktop is needed');
+    expect(r.stdout).toContain('rc=0 docker=[]');
+  });
+
+  it.each([
+    ['2 chooses going on', '2\n'],
+    ['end of input (no answer at all) goes on and does not hang', ''],
+  ])('%s', (_name, stdin) => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Going on without Docker');
+    expect(r.stdout).toContain('rc=0 docker=[]');
+  });
+
+  it('a wrong answer asks again; the question never accepts anything but 1, 2 or Enter', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$?"`,
+      { os: 'macos', stdin: 'x\n\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Type 1 or 2');
+    expect(countOf(r.stdout, QUESTION)).toBe(2);
+    expect(r.stdout).toContain('rc=0');
+  });
+
+  it('install Docker Desktop now: shows the link, checks again, asks the two choices again, then the running Docker path', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `n=0
+desktop_docker_answers() { n=$((n+1)); [ "$n" -ge 3 ]; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin: '1\n\n1\n\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('https://www.docker.com/products/docker-desktop/');
+    expect(r.stdout).toContain('Docker Desktop is not answering yet.');
+    expect(countOf(r.stdout, QUESTION)).toBe(2);
+    expect(r.stdout).toContain('Docker Desktop is running');
+    expect(r.stdout).toContain('rc=0 checks=3 docker=[]');
+  });
+
+  it('install, still not answering after the check: the question comes back and Enter goes on without Docker', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin: '1\n\n\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(countOf(r.stdout, QUESTION)).toBe(2);
+    expect(r.stdout).toContain('Going on without Docker');
+    expect(r.stdout).toContain('rc=0 docker=[]');
+  });
+
+  it('Docker Desktop already running: no question, the same running path as before', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 0; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$?"`,
+      { os: 'macos', stdin: '' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Docker Desktop is running');
+    expect(r.stdout).not.toContain('Go on without Docker');
+    expect(r.stdout).toContain('rc=0');
+  });
+
+  it('--docker none skips the wait and the question; without a keyboard it never loops (host stops with the link)', () => {
+    setup = shHome();
+    const W =
+      'desktop_docker_answers() { echo CHECKED; return 1; }\nparse_flags "$@"; wait_for_docker_desktop; echo done';
+    const n = runSh(setup, W, { os: 'macos', args: ['--docker', 'none'] });
+    expect(n.stdout).toContain('done');
+    expect(n.stdout).not.toContain('CHECKED');
+    expect(n.stdout).not.toContain('Go on without Docker');
+    const y = runSh(setup, W, { os: 'macos' });
+    expect(y.status, y.stderr).toBe(0);
+    expect(y.stdout).toContain('the runner gets no Docker');
+    expect(y.stdout).not.toContain('Go on without Docker');
+    const h = runSh(setup, W, { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] });
+    expect(h.status).toBe(1);
+    expect(h.stderr).toContain('https://www.docker.com/products/docker-desktop/');
+    expect(h.stdout).not.toContain('Go on without Docker');
+  });
+
+  it('--docker host at the keyboard keeps the wait for Docker Desktop, with no question', () => {
     setup = shHome();
     const r = runSh(
       setup,
@@ -717,24 +842,55 @@ describe('macOS: Docker Desktop and the Command Line Tools (not yet tested on ha
 desktop_docker_answers() { n=$((n+1)); [ "$n" -ge 3 ]; }
 interactive() { return 0; }
 wait_enter() { return 0; }
-parse_flags "$@"; wait_for_docker_desktop; echo "checks=$n"`,
-      { os: 'macos' },
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n"`,
+      { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] },
     );
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('https://www.docker.com/products/docker-desktop/');
-    expect(r.stdout).toContain('checks=3');
+    expect(r.stdout).toContain('Docker Desktop is needed');
+    expect(r.stdout).not.toContain('Go on without Docker');
+    expect(r.stdout).toContain('rc=0 checks=3');
   });
 
-  it('--docker none skips the wait; without a keyboard it never loops (host stops with the link)', () => {
+  it('going on sets the runner up with no Docker choice: setup gets --docker-found none and no --docker', () => {
     setup = shHome();
-    const W = 'desktop_docker_answers() { return 1; }\nparse_flags "$@"; wait_for_docker_desktop; echo done';
-    expect(runSh(setup, W, { os: 'macos', args: ['--docker', 'none'] }).stdout).toContain('done');
-    const y = runSh(setup, W, { os: 'macos' });
-    expect(y.status, y.stderr).toBe(0);
-    expect(y.stdout).toContain('the runner gets no Docker');
-    const h = runSh(setup, W, { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] });
-    expect(h.status).toBe(1);
-    expect(h.stderr).toContain('https://www.docker.com/products/docker-desktop/');
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+setup_supported() { return 0; }
+as_runner() { return 1; }
+detect_docker() { DOCKER_FOUND=none; }
+runner() { echo "runner $*"; }
+apply_root_choices() { :; }
+parse_flags "$@"; wait_for_docker_desktop
+interactive() { return 1; }
+set_local_permissions; echo "docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin: '\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    const setupLine = r.stdout.split('\n').find((l) => l.startsWith('runner setup')) ?? '';
+    expect(setupLine).toContain('--docker-found none');
+    expect(setupLine.split(' ')).not.toContain('--docker');
+    expect(r.stdout).toContain('docker=[]');
+  });
+
+  it('the end summary says how to add Docker later when the runner has none, and is quiet otherwise', () => {
+    setup = shHome();
+    const hint = (policy: string, app: string) =>
+      runSh(
+        setup,
+        `app_install() { ${app}; }
+policy_value() { ${policy}; }
+docker_later_hint; echo "warnings=\${#WARNINGS[@]}"`,
+        { os: 'macos' },
+      );
+    const none = hint('echo none', 'return 1');
+    expect(none.stdout).toContain('--docker host --accept-root-equivalent');
+    expect(none.stdout).toContain('https://www.docker.com/products/docker-desktop/');
+    expect(none.stdout).toContain('warnings=1');
+    expect(hint('echo host', 'return 1').stdout).toContain('warnings=0');
+    expect(hint('echo none', 'return 0').stdout).toContain('warnings=0');
+    expect(hint('return 1', 'return 1').stdout).toContain('warnings=0');
   });
 });
 

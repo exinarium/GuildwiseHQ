@@ -72,14 +72,30 @@ install_xcode_clt() {
   step_ok "The Xcode Command Line Tools are installed"
 }
 
-# Docker on a Mac (owner 2026-11-21): Docker Desktop is used when it is there; without it the installer stops, shows the
-# download link, waits and checks again. --docker none skips the wait. Without a keyboard: --docker host stops with the
-# link; otherwise the wait is skipped and the runner gets no Docker (an unattended re-run cannot loop). Not yet tested on
-# hardware.
-# Waits for Enter at the keyboard.
+# Docker on a Mac (owner 2026-12-27, replaces 2026-11-21): Docker Desktop is used when it answers. Without it the installer
+# asks once: 1) install Docker Desktop now (the link, a check on Enter, then the question again) or 2) go on without Docker
+# (the Enter default). Going on leaves OPT_DOCKER empty: setup then gives a Mac without Docker Desktop none, and a re-run
+# keeps a Docker choice already made. --docker none skips the question; --docker host waits at the keyboard as before.
+# Without a keyboard: --docker host stops with the link; otherwise the runner gets no Docker and nothing waits. Not yet
+# tested on hardware.
+# Waits for Enter at the keyboard; reads one answer into ANSWER at the keyboard (tests replace both).
 wait_enter() { read -r _ </dev/tty; }
+read_answer() { ANSWER=""; printf '%s' "$1"; read -r ANSWER </dev/tty; }
 
 DOCKER_DESKTOP_URL="https://www.docker.com/products/docker-desktop/"
+
+# Asks the two choices. Returns 0 for install now (1), 1 for go on without Docker (2, Enter, or no answer at all).
+docker_desktop_choice() {
+  while :; do
+    read_answer "    1) Install Docker Desktop now   2) Go on without Docker   [2]: " || true
+    case "${ANSWER}" in
+      1) return 0 ;;
+      ''|2) return 1 ;;
+      *) say "    Type 1 or 2 (Enter goes on without Docker)." ;;
+    esac
+  done
+}
+
 wait_for_docker_desktop() {
   [ "${OPT_DOCKER}" = none ] && { note "Docker skipped (--docker none)."; return 0; }
   desktop_docker_answers && { good "Docker Desktop is running"; return 0; }
@@ -88,11 +104,34 @@ wait_for_docker_desktop() {
     step_warn "No Docker Desktop: the runner gets no Docker (install it from ${DOCKER_DESKTOP_URL} and run the installer again)."
     return 0
   fi
-  while ! desktop_docker_answers; do
-    say "    Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
-    wait_enter || die "No keyboard to wait on." "Install Docker Desktop, then run the command again."
+  if [ "${OPT_DOCKER}" = host ]; then
+    # Docker was asked for by flag: wait for it, as before.
+    while ! desktop_docker_answers; do
+      say "    Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
+      wait_enter || die "No keyboard to wait on." "Install Docker Desktop, then run the command again."
+    done
+    good "Docker Desktop is running"
+    return 0
+  fi
+  say "    Docker Desktop was not found. Docker lets agents run their work in isolated containers; you can add it later."
+  while :; do
+    if ! docker_desktop_choice; then
+      # OPT_DOCKER stays empty on purpose: setting it to none would make a re-run of a Mac that already chose Docker fail.
+      note "Going on without Docker. The end of the installer says how to add it later."
+      return 0
+    fi
+    say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
+    wait_enter || true
+    if desktop_docker_answers; then good "Docker Desktop is running"; return 0; fi
+    say "    Docker Desktop is not answering yet."
   done
-  good "Docker Desktop is running"
+}
+
+# A Mac runner without Docker: the end summary says how to add Docker later (the warning is listed again there).
+docker_later_hint() {
+  app_install && return 0
+  [ "$(policy_value docker 2>/dev/null)" = none ] || return 0
+  warn "The runner has no Docker. To add it later: install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then on the Workstations page (${SERVER_URL}/workstations) copy a new macOS command and add  -s -- --docker host --accept-root-equivalent  after  bash, so that it reads  | bash -s -- --docker host --accept-root-equivalent . This Mac stays the same workstation."
 }
 
 # The browser that makes the PDF copy of a form's answers. Never fatal: the copies stay off until it works.
@@ -203,7 +242,7 @@ main() {
   step "Choosing your code folder"; add_repo_folders
   step "Sign in to your AI"; sign_in_to_claude
   step "Connect your code"; connect_code
-  step "Setting local permissions"; set_local_permissions
+  step "Setting local permissions"; set_local_permissions; docker_later_hint
   step "Starting the runner and checking everything"
   install_service
   if wait_until_connected; then good "The runner is connected to ${SERVER_URL}"; report "Connected" ok "runner connected"; open_approvals_page

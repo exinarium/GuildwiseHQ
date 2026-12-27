@@ -197,6 +197,7 @@ describe('installer --app', () => {
       'add_repo_folders',
       'sign_in_to_claude',
       'set_local_permissions',
+      'docker_later_hint',
       'install_service',
       'open_approvals_page',
     ];
