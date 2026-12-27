@@ -7563,6 +7563,156 @@ function commandPositions(toks: readonly string[], sep: (t: string) => boolean):
   return at;
 }
 
+/** GWP-760: a redirection operator, longest first. `<(` and `>(` are process substitutions, never one. */
+const REDIRECT_OP = /^(?:&>>|&>|<<<|<<-|<<|<>|<&|>&|>>|>\||<|>)/;
+/** GWP-760: a descriptor number or a `{NAME}`/`{NAME[sub]}` written as a whole word right before the operator. */
+const REDIRECT_FD = /(?:^|(?<=[\s;&|()<>]))(?:[0-9]+|\{[A-Za-z_]\w*(?:\[[^\]]*\])?\})$/;
+/** GWP-760: the characters that end an unquoted shell word. */
+const WORD_END = /[\s;&|()<>]/;
+
+/**
+ * GWP-760: the index after the shell word that starts at `from`: it ends at an unquoted blank or operator character and
+ * skips `\x`, quoted runs, backticks, `$( )` and `${ }`. Unterminated means the end of the text (fail closed).
+ */
+function wordEnd(s: string, from: number): number {
+  let j = from;
+  while (j < s.length) {
+    const c = s[j] as string;
+    if (WORD_END.test(c)) return j;
+    if (c === '\\') j += 2;
+    else if (c === "'") j = closingQuote(s, j + 1, "'", false) + 1;
+    else if (c === '$' && s[j + 1] === "'") j = closingQuote(s, j + 2, "'", true) + 1;
+    else if (c === '"') j = closingQuote(s, j + 1, '"', true) + 1;
+    else if (c === '`') j = closingQuote(s, j + 1, '`', true) + 1;
+    else if (c === '$' && s[j + 1] === '(') j = matchClose(s, j + 1, '(', ')') + 1;
+    else if (c === '$' && s[j + 1] === '{') j = matchClose(s, j + 1, '{', '}') + 1;
+    else j++;
+  }
+  return s.length;
+}
+
+/** GWP-760: the index of the quote that closes a run started before `from`, `\x` skipped when `escapes`; else the end. */
+function closingQuote(s: string, from: number, quote: string, escapes: boolean): number {
+  for (let j = from; j < s.length; j++) {
+    const c = s[j];
+    if (escapes && c === '\\') j++;
+    else if (c === quote) return j;
+  }
+  return s.length;
+}
+
+/**
+ * GWP-760: quote removal for one level of a word: `'…'` gives its content, `$'…'` and `"…"` give theirs with their
+ * escapes taken out (`$( )` and backticks inside are copied raw), `\x` gives `x`. The value is shorter than the word.
+ */
+function wordValue(span: string): string {
+  let out = '';
+  for (let j = 0; j < span.length; ) {
+    const c = span[j] as string;
+    if (c === '\\') {
+      out += span[j + 1] ?? '';
+      j += 2;
+    } else if (c === "'") {
+      const e = closingQuote(span, j + 1, "'", false);
+      out += span.slice(j + 1, e);
+      j = e + 1;
+    } else if (c === '$' && (span[j + 1] === "'" || span[j + 1] === '"')) {
+      const q = span[j + 1] as string;
+      const e = closingQuote(span, j + 2, q, true);
+      out += span.slice(j + 2, e).replace(q === "'" ? /\\(['\\])/g : /\\(["\\`$])/g, '$1');
+      j = e + 1;
+    } else if (c === '"') {
+      const e = closingQuote(span, j + 1, '"', true);
+      out += span.slice(j + 1, e).replace(/\\(["\\`$])/g, '$1');
+      j = e + 1;
+    } else {
+      out += c;
+      j++;
+    }
+  }
+  return out;
+}
+
+/**
+ * GWP-760: `s` with every redirection taken out (see `redirectionsOut`); each target, and each `{NAME}`, is pushed onto
+ * `moved`. Process substitutions, `$( )` and backticks are walked inside; `${ }` is copied as it is, so `${x}` keeps its
+ * reading as a run-time word. A word with quotes or backslashes is replaced by its value, walked again as a script.
+ */
+function withoutRedirections(s: string, moved: string[], depth: number): string {
+  if (depth > MAX_SHELL_NESTING) return s;
+  let out = '';
+  let i = 0;
+  const nested = (open: number, end: number) =>
+    withoutRedirections(s.slice(open, end), moved, depth + 1) + (end < s.length ? (s[end] as string) : '');
+  while (i < s.length) {
+    const c = s[i] as string;
+    const n = s[i + 1];
+    if ((c === '<' || c === '>' || c === '$') && n === '(') {
+      // a process substitution or a command substitution: its commands are walked, it stays where it is
+      const end = matchClose(s, i + 1, '(', ')');
+      out += `${c}(${nested(i + 2, end)}`;
+      i = end + 1;
+    } else if (c === '`') {
+      const end = closingQuote(s, i + 1, '`', true);
+      out += `\`${nested(i + 1, end)}`;
+      i = end + 1;
+    } else if (c === '$' && n === '{') {
+      const end = Math.min(matchClose(s, i + 1, '{', '}') + 1, s.length);
+      out += s.slice(i, end);
+      i = end;
+    } else if (c === "'" || c === '"' || c === '\\' || (c === '$' && (n === "'" || n === '"'))) {
+      // a quoted word: bash may run its value (`eval`, `bash -c`, `trap`), so its value is read as a script
+      const end = Math.max(wordEnd(s, i), i + 1);
+      out += withoutRedirections(wordValue(s.slice(i, end)), moved, depth + 1);
+      i = end;
+    } else if ((c === '<' || c === '>' || (c === '&' && n === '>')) && REDIRECT_OP.test(s.slice(i))) {
+      const fd = REDIRECT_FD.exec(out);
+      if (fd !== null) {
+        out = out.slice(0, fd.index);
+        if (fd[0].startsWith('{')) moved.push(fd[0]);
+      }
+      i += (REDIRECT_OP.exec(s.slice(i)) as RegExpExecArray)[0].length;
+      while (s[i] === ' ' || s[i] === '\t') i++;
+      // the target: a process substitution as a whole, otherwise the word
+      const end =
+        (s[i] === '<' || s[i] === '>') && s[i + 1] === '(' ? matchClose(s, i + 1, '(', ')') + 1 : wordEnd(s, i);
+      const target = s.slice(i, Math.min(end, s.length));
+      if (target !== '') moved.push(withoutRedirections(target, moved, depth + 1));
+      out += ' ';
+      i = Math.max(end, i);
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/**
+ * GWP-760: the text for the integer scan with every redirection taken out: the descriptor, the operator and the whole
+ * target word (quotes, escapes, expansions). bash allows a redirection anywhere in a command (`declare 2>&1 -i n`), and
+ * there it would end the operands. Each target, and each `{NAME}`, is put back at the end as the argument of a command of
+ * its own (`: target`). A here-string value and a command in a target are still read there, and every name keeps its
+ * count. A process substitution is not a redirection and stays where it is. A word with quotes or backslashes is read again
+ * as a script, because `eval`, `bash -c` and `trap` run its value.
+ */
+function redirectionsOut(text: string): string {
+  const moved: string[] = [];
+  const body = withoutRedirections(text, moved, 0);
+  return moved.length === 0 ? body : `${body}\n${moved.map((t) => `: ${t}`).join('\n')}`;
+}
+
+/** GWP-760: a word that declares, also as the value of an assignment (`X=declare`). */
+const DECLARATION_WORD = /(^|=)(declare|typeset|local|export|readonly)$/;
+
+/**
+ * GWP-760: a word with more words than the brace reader reads may build a declaration only with an expansion, a letter
+ * inside its braces (`d{e..e}clare`) or a declaration word once the braces and commas are gone (`de{,}clare`).
+ */
+function mayBuildDeclaration(w: string): boolean {
+  return /[$`]/.test(w) || /\{[^}]*[A-Za-z]/.test(w) || /(declare|typeset|local|export|readonly)/.test(w.replace(/[{},]/g, ''));
+}
+
 /**
  * GWP-752: the names a command line gives the integer attribute through `declare`, `typeset` or `local` with `-i` (any
  * flag order or word, also in `eval`/`trap` strings, function bodies, `$( )` and `bash -c` texts, through a nameref, and
@@ -7572,10 +7722,11 @@ function commandPositions(toks: readonly string[], sep: (t: string) => boolean):
  */
 function integerNames(text: string): IntegerNames {
   let any = false;
+  const long: string[] = [];
   // GWP-759: join continued lines first (bash removes a backslash-newline before it splits words), then drop quotes and
-  // backslashes, and read each word as bash brace-expands it (`declare {-i,n}`, `declare -g{i,} n`, `declare -i {m,n}`)
-  const joined = text
-    .replace(/\\\n/g, '')
+  // backslashes, and read each word as bash brace-expands it (`declare {-i,n}`, `declare -g{i,} n`, `declare -i {m,n}`).
+  // GWP-760: redirections are taken out before the quotes are dropped (`declare 2>&1 -i n`, `declare >'a;b' -i n`)
+  const joined = redirectionsOut(text.replace(/\\\n/g, ''))
     .replace(/\\([\s\S])/g, '$1')
     .replace(/['"]/g, '');
   // the odd pieces are blanks and operator characters, kept as they are (`$(` stays one piece)
@@ -7585,8 +7736,8 @@ function integerNames(text: string): IntegerNames {
       if (n % 2 === 1 || w === '') return w;
       const words = braceWords(w);
       if (words !== null) return words.join(' ');
-      // more words than the brace reader reads: every name counts (fail closed)
-      any = true;
+      // more words than the brace reader reads: judged below, once the line's command words are known
+      long.push(w);
       return w;
     })
     .join('');
@@ -7600,14 +7751,19 @@ function integerNames(text: string): IntegerNames {
   const nameOf = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*/.exec(t)?.[0] ?? null;
   const scan = integerScanTokens(flat);
   const atCommand = commandPositions(scan, sep);
+  // a command word built at run time (`$x -i n`)
+  const runTimeAt = (i: number) => {
+    const t = scan[i] as string;
+    return t.includes('$') && atCommand[i] === true && !ASSIGNMENT_WORD.test(t);
+  };
+  // GWP-760: a word with more words than the brace reader reads makes every name count only where it may hide a
+  // declaration: the word itself may build one, or the line declares or runs a command word built at run time
+  if (long.length > 0 && (long.some(mayBuildDeclaration) || scan.some((t, i) => DECLARATION_WORD.test(t) || runTimeAt(i))))
+    any = true;
   for (let i = 0; i < scan.length; i++) {
     const t = scan[i] as string;
     // `declare`, `X=declare` (a command word from a variable), or a command word built at run time (`$x -i n`)
-    if (
-      !/(^|=)(declare|typeset|local)$/.test(t) &&
-      !(t.includes('$') && atCommand[i] && !ASSIGNMENT_WORD.test(t))
-    )
-      continue;
+    if (!/(^|=)(declare|typeset|local)$/.test(t) && !runTimeAt(i)) continue;
     let integer = false;
     let nameref = false;
     let j = i + 1;
