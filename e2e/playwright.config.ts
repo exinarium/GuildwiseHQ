@@ -103,6 +103,10 @@ const config = defineConfig({
     // The DevOps guard and bash 5.3 current-shell substitution (`${ cmd; }`, `${| cmd; }`) and a protected git variable
     // name glued to an expansion in export/declare arguments: the built hook and real bash; no server or browser.
     { name: 'devops-guard-current-shell', testMatch: 'devops-guard-current-shell.spec.ts' },
+    // The DevOps guard and the builtins that write a protected variable without a plain assignment (read, mapfile,
+    // getopts, printf -v, for, select, a name reference, ${NAME:=word}): the built hook and guard shell, and real bash;
+    // no server or browser.
+    { name: 'devops-guard-writers', testMatch: 'devops-guard-writers.spec.ts' },
     { name: 'sharing', testMatch: 'sharing.spec.ts', dependencies: ['devops'] },
     { name: 'test-loop', testMatch: 'test-loop.spec.ts', dependencies: ['sharing'] },
     { name: 'research', testMatch: 'research.spec.ts', dependencies: ['sharing'] },
