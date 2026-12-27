@@ -1815,6 +1815,15 @@ const isAssign = (w: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+
 /** What a refused root step says since 1.10.0 (no `aom sudo`, no sudo grant). */
 const OWNER_TEXT = 'this runner has no root (1.10.0): tell the machine owner the exact command to run';
 
+/**
+ * GWP-759: a value a line writes into a name: the text as the guard reads the word, whether it holds an expansion, and
+ * the word as written (`raw`, null when it is not known). Null when nothing about it is known (`+=`, a subscript, input).
+ */
+type LineValue = { text: string; dyn: boolean; raw: string | null } | null;
+
+/** GWP-759: the text of a recorded value when it is written out on the line, else null. */
+const lineText = (v: LineValue): string | null => (v === null || v.dyn ? null : v.text);
+
 interface Ctx {
   cfg: GuardConfig;
   cwd: string;
@@ -1869,7 +1878,7 @@ interface Ctx {
    * any order, with the values the guard can see (`null`: known only at run time). A bare `export NAME` of one of them is
    * judged as `export NAME=value`.
    */
-  lineWrites?: Map<string, Array<string | null>>;
+  lineWrites?: Map<string, LineValue[]>;
   /**
    * GWP-752: the names the whole command line may give the integer attribute, scanned once from the top-level text and
    * kept for every text judged inside it (a child shell included: that only refuses more).
@@ -3670,7 +3679,24 @@ function stringCommandVerdict(
 }
 
 /** `DOCKER_HOST=tcp://remote` (a prefix assignment or an `env` one) points Docker or Kubernetes elsewhere. */
-function assignRefusal(w: string, c: Ctx, seg: Segment, dyn = false, beforeGit = false): GuardVerdict | null {
+/**
+ * GWP-759: how an assignment's value is written: `raw` is the word as written (`G="ssh -i $K"`), `values` the values the
+ * names in it may have (the current ones when absent).
+ */
+interface WrittenValue {
+  dyn: boolean;
+  raw: string | null;
+  values?: Pick<Ctx, 'vars' | 'varsUnknown'>;
+}
+
+function assignRefusal(
+  w: string,
+  c: Ctx,
+  seg: Segment,
+  dyn = false,
+  beforeGit = false,
+  written?: WrittenValue,
+): GuardVerdict | null {
   // GWP-671: code in a prompt variable, or a name in the alias/command-hash tables
   const code = codeAssign(w, dyn);
   if (code) return code;
@@ -3678,7 +3704,7 @@ function assignRefusal(w: string, c: Ctx, seg: Segment, dyn = false, beforeGit =
   const sub = subscriptAssign(w);
   if (sub) return sub;
   // GWP-692: `PAGER='ssh h' git log`: a value a program runs as a command
-  const runs = commandVarRefusal(w, c, dyn);
+  const runs = commandVarRefusal(w, c, dyn, written);
   if (runs) return runs;
   // GWP-692: `GIT_CONFIG_COUNT=0`: the session's git settings replaced or taken away (any value; before git itself
   // a value is refused by the git rules, which read the prefix words)
@@ -6104,10 +6130,20 @@ const GIT_LOAD_VARS = namesRegex(GIT_LOAD_NAMES);
  * GWP-692 (7.2): `PAGER='ssh h' git log`, `export GIT_SSH_COMMAND='ssh h ls'`: the value of a command-valued variable is
  * judged as a command line. A value the guard cannot know is refused (unless it is plain ssh for git's ssh variables).
  */
-function commandVarRefusal(w: string, c: Ctx, dyn: boolean): GuardVerdict | null {
+function commandVarRefusal(w: string, c: Ctx, dyn: boolean, written?: WrittenValue): GuardVerdict | null {
   const m = /^([A-Za-z_][A-Za-z0-9_]*)\+?=([\s\S]*)$/.exec(w);
   if (!m || !COMMAND_VARS.test(m[1] as string)) return null;
   const name = m[1] as string;
+  // GWP-759: `K='x; ssh h'; GIT_SSH_COMMAND="ssh -i $K"`: a value with expansions is also judged with every value the
+  // line gives them, besides the text as written below (this only adds refusals)
+  const raw = written?.raw ?? null;
+  if (dyn && raw !== null && raw.includes('=')) {
+    const r = resolveCommandWord(raw.slice(raw.indexOf('=') + 1), false, written?.values ?? c);
+    for (const fields of r.cands) {
+      const v = commandVarRefusal(`${name}=${fields.join(' ')}`, c, false);
+      if (v) return v;
+    }
+  }
   // LESSOPEN='|lesspipe %s', '||lesspipe %s', '-|...': the leading pipe marks are less's own syntax
   const value = (name.startsWith('LESS') ? (m[2] as string).replace(/^-?\|{1,2}/, '') : (m[2] as string))
     .replace(/%s/g, 'x')
@@ -6138,7 +6174,11 @@ function exportedCommandVars(
   for (let i = 1; i < words.length; i++) {
     const a = words[i] as string;
     if (isAssign(a)) {
-      const r = commandVarRefusal(a, c, seg.dyn?.[offset + i] === true) ?? gitLoadVarRefusal(a);
+      // GWP-759: the plain assignment's rules, the same ones a bare `export NAME` of a value the line wrote gets
+      const dyn = seg.dyn?.[offset + i] === true;
+      const r =
+        assignRefusal(a, c, seg as Segment, dyn, false, { dyn, raw: rawWordAt(seg, offset + i) }) ??
+        gitLoadVarRefusal(a);
       if (r) return r;
     }
     // GWP-737: a word that is not an assignment as written is expanded and split by bash first
@@ -6339,6 +6379,9 @@ const nameLabel = (e: (typeof GIT_LOAD_NAMES)[number]): string => (e.n ? `${e.st
  * out first; a numbered family counts by its stem.
  */
 function holeNamed(hole: string, names: typeof GIT_LOAD_NAMES): (typeof GIT_LOAD_NAMES)[number] | undefined {
+  // GWP-759: a plain read (`APP_${ENV}`, `APP_$ENV`) puts the variable's value into the word, not its name; that value
+  // is judged like any other run-time text (`APP_$SUFFIX`)
+  if (/^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/.test(hole)) return undefined;
   const text = hole.replace(/["'\\]/g, '');
   return names.find((e) => text.includes(e.stem));
 }
@@ -7211,12 +7254,16 @@ function varWriteRefusal(
   seg: Segment,
   how = 'A subscript of a `{NAME}` redirect',
   exported = true,
+  written?: WrittenValue,
 ): GuardVerdict | null {
   const sub = subscriptOf(target);
   const inSub = sub === null ? null : arithWrite(sub);
   if (inSub !== null) return gitSessionArith(inSub, how);
   const w = `${target.replace(/\[[\s\S]*$/, '')}=${value ?? '10'}`;
-  return assignRefusal(w, c, seg, value === null) ?? (exported ? gitLoadVarRefusal(w) : null);
+  return (
+    assignRefusal(w, c, seg, written?.dyn ?? value === null, false, written) ??
+    (exported ? gitLoadVarRefusal(w) : null)
+  );
 }
 
 /** GWP-750: a variable a builtin writes. `dyn`: the name itself is built when the line runs (`read $N`). */
@@ -7925,8 +7972,27 @@ function bareExportRefusal(words: readonly string[], c: Ctx, seg: Segment): Guar
       }
       continue;
     }
+    // GWP-759: a value with an expansion is judged like the one-step `export NAME=value` with the same text, with the
+    // values the line gives the names in it, in any order (the assignment may have run earlier)
+    const values = {
+      vars: new Map(c.vars ?? []),
+      varsUnknown: c.varsUnknown,
+    };
+    for (const [n, vs] of c.lineWrites ?? []) {
+      const s = new Set(values.vars.get(n) ?? []);
+      for (const v of vs) s.add(lineText(v));
+      values.vars.set(n, s);
+    }
     for (const value of c.lineWrites?.get(a.replace(/\[[\s\S]*$/, '')) ?? []) {
-      const r = varWriteRefusal(a, value, c, seg, 'A subscript of an exported name');
+      const r = varWriteRefusal(
+        a,
+        value?.text ?? null,
+        c,
+        seg,
+        'A subscript of an exported name',
+        true,
+        value === null ? undefined : { dyn: value.dyn, raw: value.raw, values },
+      );
       if (r) return r;
     }
   }
@@ -7939,20 +8005,29 @@ function bareExportRefusal(words: readonly string[], c: Ctx, seg: Segment): Guar
  */
 function recordLineWrites(
   segs: readonly MaybeShellSegment[],
-  into: Map<string, Array<string | null>>,
+  into: Map<string, LineValue[]>,
 ): boolean {
   let allExport = false;
-  const add = (name: string, value: string | null) => {
+  const add = (name: string, value: LineValue) => {
     const base = name.replace(/\[[\s\S]*$/, '').replace(/\+$/, '');
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(base)) return;
     const values = into.get(base) ?? [];
-    if (!values.includes(value) && values.length < MAX_CANDIDATES) values.push(value);
+    const same = (v: LineValue) =>
+      v === null || value === null ? v === value : v.text === value.text && v.dyn === value.dyn;
+    if (!values.some(same)) {
+      // GWP-759: a name with too many values gets one that is not known (fail closed) instead of losing the new one
+      if (values.length < MAX_CANDIDATES) values.push(value);
+      else values[values.length - 1] = null;
+    }
     into.set(base, values);
   };
-  const assign = (w: string, dyn: boolean) => {
+  const known = (text: string | null): LineValue => (text === null ? null : { text, dyn: false, raw: null });
+  // GWP-759: a value with an expansion keeps its text and its word as written, so a bare export is judged like the
+  // one-step `export NAME=value`
+  const assign = (w: string, dyn: boolean, raw: string | null) => {
     const eq = w.indexOf('=');
     const lhs = w.slice(0, eq);
-    add(lhs, dyn || /[[+]/.test(lhs) ? null : w.slice(eq + 1));
+    add(lhs, /[[+]/.test(lhs) ? null : { text: w.slice(eq + 1), dyn, raw });
   };
   for (const seg of segs) {
     for (const fd of seg.fdVars ?? []) add(fd, null);
@@ -7961,11 +8036,11 @@ function recordLineWrites(
       add(`${seg.coprocName}_PID`, null);
     }
     for (const text of [seg.raw, ...(seg.rawWords ?? [])])
-      if (text.includes('${')) for (const d of assignDefaults(text)) if (!d.indirect) add(d.target, d.value);
+      if (text.includes('${')) for (const d of assignDefaults(text)) if (!d.indirect) add(d.target, known(d.value));
     const words = seg.words;
     let k = 0;
     while (k < words.length && isAssign(words[k] as string)) {
-      assign(words[k] as string, seg.dyn?.[k] === true);
+      assign(words[k] as string, seg.dyn?.[k] === true, rawWordAt(seg, k));
       k++;
     }
     while (k < words.length && (words[k] === 'command' || words[k] === 'builtin')) k++;
@@ -7977,8 +8052,32 @@ function recordLineWrites(
     }
     if (DECLARERS.test(cmd) || cmd === 'export' || cmd === 'readonly')
       for (let i = k + 1; i < words.length; i++)
-        if (isAssign(words[i] as string)) assign(words[i] as string, seg.dyn?.[i] === true);
-    for (const t of writerTargets(words.slice(k), seg, k).targets) if (!t.dyn) add(t.target, t.value);
+        if (isAssign(words[i] as string)) assign(words[i] as string, seg.dyn?.[i] === true, rawWordAt(seg, i));
+    for (const t of writerTargets(words.slice(k), seg, k).targets) if (!t.dyn) add(t.target, known(t.value));
+  }
+  // GWP-759: `N=PAGER; declare $N=v; export PAGER`: a name taken from a variable the line set to a known value is a
+  // write to that name; its value counts as not known
+  const view = {
+    vars: new Map([...into].map(([n, v]): [string, Set<string | null>] => [n, new Set(v.map(lineText))])),
+    varsUnknown: false,
+  };
+  for (const seg of segs) {
+    const words = seg.words;
+    let k = 0;
+    while (k < words.length && isAssign(words[k] as string)) k++;
+    while (k < words.length && (words[k] === 'command' || words[k] === 'builtin')) k++;
+    const cmd = baseName(words[k] ?? '');
+    if (!(DECLARERS.test(cmd) || cmd === 'export' || cmd === 'readonly')) continue;
+    for (let i = k + 1; i < words.length; i++) {
+      const raw = rawWordAt(seg, i);
+      if (raw === null || !seg.dyn?.[i] || /^[-+]/.test(words[i] as string)) continue;
+      const parts = runtimeNameParts(raw, seg.glob?.[i] === true, view);
+      for (const fields of parts?.cands ?? [])
+        for (const f of fields) {
+          const name = f.includes('=') ? f.slice(0, f.indexOf('=')) : f;
+          if (VAR_NAME.test(name)) add(name, null);
+        }
+    }
   }
   return allExport;
 }
@@ -8587,12 +8686,99 @@ function fieldsOf(raw: string): string[] | null {
  * `${NAME op word}`, again on the words bash makes of it with the default words in place (`unset ${X:-GIT_CONFIG_COUNT}`,
  * `export ${X:- a GIT_CONFIG_COUNT=5}`): a `${ }` is one word, but its result is split at blanks.
  */
+/**
+ * GWP-759: the first `=` of a word as written that bash's `export`/`declare` sees after expansion: outside single quotes,
+ * `${ }`, `$( )`, `$[ ]` and backticks (an `=` in double quotes counts: `"$N=v"`). -1 when there is none.
+ */
+function assignEqOf(raw: string): number {
+  let depth = 0;
+  let tick = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i] as string;
+    if (ch === '\\') i++;
+    else if (ch === "'" && depth === 0 && !tick) {
+      const end = raw.indexOf("'", i + 1);
+      if (end < 0) return -1;
+      i = end;
+    } else if (ch === '`') tick = !tick;
+    else if (ch === '$' && /[{([]/.test(raw[i + 1] ?? '')) {
+      depth++;
+      i++;
+    } else if (depth > 0 && /[})\]]/.test(ch)) depth--;
+    else if (depth > 0 && /[{([]/.test(ch)) depth++;
+    else if (ch === '=' && depth === 0 && !tick) return i;
+  }
+  return -1;
+}
+
+/** GWP-759: the names a run-time name operand of `export`/`declare`/`typeset`/`local`/`readonly` may be, and the rest. */
+function runtimeNameParts(
+  raw: string,
+  glob: boolean,
+  c: Pick<Ctx, 'vars' | 'varsUnknown'>,
+): { cands: string[][]; rawValue: string | null } | null {
+  if (RAW_ASSIGN.test(raw)) return null;
+  const cut = assignEqOf(raw);
+  let rawName = cut < 0 ? raw : raw.slice(0, cut);
+  let rawValue = cut < 0 ? null : raw.slice(cut + 1);
+  // `"$N=v"`: the `=` is inside the double quotes; close them on the name and open them again on the value
+  if (rawValue !== null && (rawName.replace(/\\[\s\S]|'[^']*'/g, '').match(/"/g) ?? []).length % 2 === 1) {
+    rawName += '"';
+    rawValue = `"${rawValue}`;
+  }
+  if (!/[$`]/.test(rawName)) return null;
+  const r = resolveCommandWord(rawName, glob, c);
+  // a name the guard cannot know keeps the verdict it has without this rule
+  if (r.unknown) return null;
+  return { cands: r.cands, rawValue };
+}
+
+/**
+ * GWP-759: `N=PAGER; export $N='ssh h'` (also `"$N=v"`, `"$N"=v`, `declare -x $N=v`, `typeset`, `local`, `readonly`):
+ * a name taken from a variable the line set to a known value is judged as that name. The segment is rebuilt with the
+ * name written out and judged again in the same shell, so every rule for a written-out name applies.
+ */
+function runtimeNameRefusal(
+  words: readonly string[],
+  seg: MaybeShellSegment,
+  k: number,
+  c: Ctx,
+): GuardVerdict | null {
+  const cmd = baseName(words[0] ?? '');
+  if (!(DECLARERS.test(cmd) || cmd === 'export' || cmd === 'readonly')) return null;
+  if (rawWordAt(seg, 0) === null) return null;
+  const raws = seg.rawWords as string[];
+  for (let i = 1; i < words.length; i++) {
+    const raw = raws[k + i] as string;
+    if (!seg.dyn?.[k + i] || /^[-+]/.test(words[i] as string)) continue;
+    const parts = runtimeNameParts(raw, seg.glob?.[k + i] === true, c);
+    if (parts === null) continue;
+    for (const fields of parts.cands) {
+      if (fields.length === 0) continue;
+      let rebuilt: string[];
+      if (parts.rawValue === null) rebuilt = fields.map(shellQuote);
+      else {
+        const name = fields[fields.length - 1] as string;
+        // not a name: bash refuses the word and sets nothing
+        if (!VAR_NAME.test(name)) continue;
+        rebuilt = [...fields.slice(0, -1).map(shellQuote), `${name}=${parts.rawValue}`];
+      }
+      if (!spendArg(c)) return tooManyArgs(cmd, c);
+      const text = [...raws.slice(0, k + i), ...rebuilt, ...raws.slice(k + i + 1)].join(' ');
+      const v = judgeLine(text, sameShell(c));
+      if (v.decision === 'refused') return v;
+    }
+  }
+  return null;
+}
+
 function writerVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict | null {
   const run = (s: MaybeShellSegment): GuardVerdict | null => {
     const words = s.words.slice(k);
     return (
       stringCommandVerdict(words, s, k) ??
       exportedCommandVars(words, s, k, c) ??
+      runtimeNameRefusal(words, s, k, c) ??
       gitSessionUnset(words) ??
       gitSessionWriter(words, s) ??
       varWriterRefusal(words, s, k, c)
@@ -8749,7 +8935,10 @@ function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
   for (let i = 0; i < k; i++) {
     const w = seg.words[i] as string;
     const refused =
-      assignRefusal(w, c, seg, seg.dyn?.[i] === true, directGit) ??
+      assignRefusal(w, c, seg, seg.dyn?.[i] === true, directGit, {
+        dyn: seg.dyn?.[i] === true,
+        raw: rawWordAt(seg, i),
+      }) ??
       // GWP-750: after `set -a` bash exports every assignment; a bare `export` of it is judged the same way
       (c.allExport ? gitLoadVarRefusal(w) : null);
     if (refused) return refused;
@@ -9191,8 +9380,8 @@ function judgeParsed(line: string, parsed: ParsedShellLine, c: Ctx, lenient: boo
     traps: c.traps ?? [],
   };
   // GWP-750: what the line writes, in any order, for a bare `export NAME` and `set -a`
-  const writes = new Map<string, Array<string | null>>(
-    [...(c.lineWrites ?? [])].map(([n, v]): [string, Array<string | null>] => [n, [...v]]),
+  const writes = new Map<string, LineValue[]>(
+    [...(c.lineWrites ?? [])].map(([n, v]): [string, LineValue[]] => [n, [...v]]),
   );
   here.allExport = recordLineWrites(parsed.segments, writes) || c.allExport === true;
   here.lineWrites = writes;
