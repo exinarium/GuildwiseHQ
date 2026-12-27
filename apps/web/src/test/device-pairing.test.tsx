@@ -159,6 +159,17 @@ describe('the computer side (/start/devices)', () => {
     expect(screen.getByText(W.policyTitle)).toBeTruthy();
   });
 
+  it('says how to answer on the watch itself', () => {
+    states = ['waiting'];
+    renderIn(<StartDevices />);
+    expect(
+      screen.getByText(
+        'Shows each decision. A tap opens it on your iPhone. To answer on the watch itself, add Apple Watch answers under Settings, Phones and watches.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/come later/)).toBeNull();
+  });
+
   it('shows the failed state for an expired code and makes a new one', async () => {
     states = ['expired'];
     renderIn(<StartDevices />);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { InvolvementLevel } from '../ceo/involvement-schema.ts';
+import { InstallerOsSchema } from './installer.ts';
 
 export const SETUP_STEP_IDS = [
   'project',
@@ -114,6 +115,8 @@ export const SetupHubSchema = z.object({
   resumeAt: SetupHubStepId.nullable(),
   /** A new organization: sent to `/start` instead of the board. */
   landOnStart: z.boolean(),
+  /** The systems this server offers the desktop app for (none: the computer step shows the terminal installer). */
+  desktopSystems: z.array(InstallerOsSchema).max(3).optional(),
 });
 export type SetupHub = z.infer<typeof SetupHubSchema>;
 

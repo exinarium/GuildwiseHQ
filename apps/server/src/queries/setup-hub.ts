@@ -1,6 +1,7 @@
 import {
   FORGE_LABELS,
   type ForgeKind,
+  type InstallerOs,
   type InvolvementLevel,
   type SetupHub,
   type SetupHubStep,
@@ -44,6 +45,8 @@ export interface SetupHubFacts {
   pushEnabled: boolean;
   /** The Owner's level and whether they chose it; left out for everyone else (no step). */
   involvement?: { level: InvolvementLevel; chosen: boolean };
+  /** The systems the desktop app is offered for; absent or empty: the computer step shows the terminal installer. */
+  desktopSystems?: InstallerOs[];
 }
 
 export interface HubViewer {
@@ -250,5 +253,6 @@ export function buildSetupHub(f: SetupHubFacts, viewer: HubViewer): SetupHub {
     allRequiredDone,
     resumeAt,
     landOnStart: !allRequiredDone && !projectDone,
+    desktopSystems: f.desktopSystems ?? [],
   };
 }

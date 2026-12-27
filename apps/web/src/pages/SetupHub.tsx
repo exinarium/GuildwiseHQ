@@ -2,9 +2,10 @@ import { useEffect, useRef } from 'react';
 import { Navigate } from 'react-router';
 import { useSetupChecklist } from '../api/queries/setup.ts';
 import { HubStepRow } from '../components/setup/HubStepRow.tsx';
-import { HUB_COPY } from '../components/setup/hubCopy.ts';
+import { HUB_COPY, hubLead } from '../components/setup/hubCopy.ts';
 import { SetupFrame } from '../components/setup/SetupFrame.tsx';
 import { ButtonLink, ErrorBox, PageSkeleton } from '../components/ui.tsx';
+import { detectOs } from '../lib/installer-guide.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
 
 /**
@@ -50,7 +51,9 @@ export function SetupHub() {
         <h1 className="text-2xl font-semibold tracking-tight text-fg">
           {done ? HUB_COPY.doneHeading : HUB_COPY.heading}
         </h1>
-        <p className="mt-1 text-base text-muted">{done ? HUB_COPY.doneLead : HUB_COPY.lead}</p>
+        <p className="mt-1 text-base text-muted">
+          {done ? HUB_COPY.doneLead : hubLead(hub.desktopSystems, detectOs(navigator))}
+        </p>
         <ol className="mt-6 space-y-3" aria-label="Setup steps">
           {required.map((s, i) => (
             <HubStepRow

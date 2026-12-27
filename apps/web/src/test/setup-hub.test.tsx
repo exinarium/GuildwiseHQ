@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { holdTourAt } from '../api/queries/setup.ts';
 import { FinishSetupCardView } from '../components/setup/FinishSetupCard.tsx';
-import { doneLine, failedLine, waitingLine } from '../components/setup/hubCopy.ts';
+import { doneLine, failedLine, hubLead, waitingLine } from '../components/setup/hubCopy.ts';
 import { SetupHub as SetupHubPage } from '../pages/SetupHub.tsx';
 import { RootRedirect } from '../router.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
@@ -231,6 +231,52 @@ describe('the setup hub page', () => {
       expect(screen.getByTestId('hub-step-computer')).toHaveAttribute('data-state', 'done'),
     );
     expect(screen.getByTestId('hub-step-ai')).toHaveAttribute('data-current', 'true');
+  });
+});
+
+describe('"Nothing here needs a terminal" on the setup hub', () => {
+  const LEAD = 'About seven minutes. You can stop anywhere and carry on later.';
+  const NO_TERMINAL = 'Nothing here needs a terminal.';
+  const windowsBrowser = () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('hubLead adds the sentence only when the desktop app is offered for the system', () => {
+    expect(hubLead(['windows', 'macos'], 'macos')).toBe(`${LEAD} ${NO_TERMINAL}`);
+    expect(hubLead(['windows'], 'linux')).toBe(LEAD);
+    expect(hubLead([], 'windows')).toBe(LEAD);
+    expect(hubLead(undefined, 'windows')).toBe(LEAD);
+  });
+
+  it('shows the sentence when the server offers the desktop app for this browser’s system', async () => {
+    windowsBrowser();
+    mockFetch(() => hub(fresh().steps, { desktopSystems: ['windows'] }));
+    renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByText(`${LEAD} ${NO_TERMINAL}`)).toBeInTheDocument();
+  });
+
+  it('leaves it out when the desktop app is not offered (the computer step gives a Terminal command)', async () => {
+    windowsBrowser();
+    mockFetch(() => hub(fresh().steps, { desktopSystems: [] }));
+    renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByText(LEAD)).toBeInTheDocument();
+    expect(screen.queryByText(/needs a terminal/)).not.toBeInTheDocument();
+  });
+
+  it('leaves it out when the desktop app is offered only for other systems, or the server says nothing', async () => {
+    windowsBrowser();
+    mockFetch(() => hub(fresh().steps, { desktopSystems: ['macos', 'linux'] }));
+    const first = renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByText(LEAD)).toBeInTheDocument();
+    expect(screen.queryByText(/needs a terminal/)).not.toBeInTheDocument();
+    first.unmount();
+
+    mockFetch(fresh);
+    renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByText(LEAD)).toBeInTheDocument();
+    expect(screen.queryByText(/needs a terminal/)).not.toBeInTheDocument();
   });
 });
 

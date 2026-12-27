@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { InterestForm } from '../components/interests/InterestForm.tsx';
 import {
   cronOf,
   describeDelivery,
@@ -589,5 +590,15 @@ describe('Interest detail', () => {
     wrap(<InterestDetail />, `/interests/${U(10)}?tab=settings`);
     expect(await screen.findByTestId('interest-readonly')).toBeInTheDocument();
     expect(screen.queryByTestId('interest-save')).toBeNull();
+  });
+});
+
+describe('Interest form', () => {
+  it('names the button the person presses for a manual scan: Run scan', () => {
+    wrap(<InterestForm v={emptyValues('UTC')} set={() => {}} errors={{}} />);
+    expect(screen.getByTestId('interest-manual').closest('label')).toHaveTextContent(
+      'Only when I press Run scan',
+    );
+    expect(screen.getByTestId('interest-form').textContent).not.toMatch(/Run now/);
   });
 });

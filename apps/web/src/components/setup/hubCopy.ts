@@ -1,9 +1,16 @@
-import { INVOLVEMENT_LABEL, INVOLVEMENT_WORDS, type SetupHubStep, type SetupHubStepId } from '@aom/shared';
+import {
+  INVOLVEMENT_LABEL,
+  INVOLVEMENT_WORDS,
+  type InstallerOs,
+  type SetupHubStep,
+  type SetupHubStepId,
+} from '@aom/shared';
 
 /** The words of the setup hub (boards fr-02, fr-19, p-13). */
 export const HUB_COPY = {
   heading: 'Four steps to a working team',
-  lead: 'About seven minutes. You can stop anywhere and carry on later. Nothing here needs a terminal.',
+  lead: 'About seven minutes. You can stop anywhere and carry on later.',
+  noTerminal: 'Nothing here needs a terminal.',
   doneHeading: 'You are set up.',
   doneLead: 'Your team is working. Add your phone and watch so decisions reach you anywhere.',
   goHome: 'Go to Home',
@@ -64,6 +71,14 @@ export const HUB_STEPS: Record<SetupHubStepId, { title: string; subtitle: string
     eta: '1 min',
   },
 };
+
+/**
+ * The lead under the heading. "Nothing here needs a terminal" holds only when the desktop app is offered for the
+ * visitor's system; without it the computer step gives a Terminal command.
+ */
+export function hubLead(desktopSystems: readonly InstallerOs[] | undefined, os: InstallerOs): string {
+  return desktopSystems?.includes(os) ? `${HUB_COPY.lead} ${HUB_COPY.noTerminal}` : HUB_COPY.lead;
+}
 
 /** The line of a finished step, from its real values; parts without a value are left out. */
 export function doneLine(step: SetupHubStep): string {

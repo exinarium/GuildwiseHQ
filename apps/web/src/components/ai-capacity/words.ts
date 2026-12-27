@@ -31,9 +31,9 @@ export const TRY_AGAIN = 'Try again';
 export const PLANS_TITLE = 'What each plan allows';
 export const PLAN_COL = 'Plan';
 export const AGENTS_COL = 'Agents at once';
-/** To be replaced by the owner's text. */
+/** The rules line under each provider on "What each plan allows". */
 export const PLAN_RULES_PLACEHOLDER = (provider: string) =>
-  `Not written yet. Until it is, check ${provider}’s own terms before agents use a personal plan.`;
+  `Read the terms of ${provider} before agents use a personal plan. They decide what is allowed, and they can change.`;
 export const OPERATOR_TITLE = 'AI plans';
 export const OPERATOR_LEAD =
   'How many agents each plan runs at once. Users see these numbers on the AI screen, the Team page and the project plan.';

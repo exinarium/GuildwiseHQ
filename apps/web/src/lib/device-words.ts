@@ -46,7 +46,7 @@ export const DEVICE_WORDS = {
   on: 'On',
   appleWatch: 'Apple Watch',
   appleWatchHint:
-    'Shows each decision. A tap opens it on your iPhone. Buttons on the watch itself come later.',
+    'Shows each decision. A tap opens it on your iPhone. To answer on the watch itself, add Apple Watch answers under Settings, Phones and watches.',
   appleWatchChip: 'Shows, tap to open',
   skip: 'Skip for now',
   testWrist: 'Send a test to my wrist',
