@@ -1,4 +1,10 @@
-import type { AgentHome, MoveTargetsResponse, RuntimeInfo } from '@aom/shared';
+import {
+  type AgentHome,
+  type MoveTargetsResponse,
+  type RuntimeInfo,
+  type WorkstationUnlinkedBy,
+  WorkstationUnlinkedBySchema,
+} from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 
@@ -63,14 +69,18 @@ export async function agentHomes(
     db,
     `SELECT w.id, w.name, w.status, w.connected, u.display_name AS owner_name, (w.user_id = $2) AS mine,
             count(DISTINCT a.id) FILTER (WHERE NOT a.is_builtin)::int AS agent_count,
-            count(DISTINCT s.agent_id) FILTER (WHERE NOT a.is_builtin)::int AS running_count
+            count(DISTINCT s.agent_id) FILTER (WHERE NOT a.is_builtin)::int AS running_count,
+            ub.by AS unlinked_by
        FROM agents a
        JOIN workstations w ON w.id = a.workstation_id
        JOIN users u ON u.id = w.user_id
        LEFT JOIN shifts s ON s.agent_id = a.id AND s.status <> 'ended'
+       LEFT JOIN LATERAL (SELECT e.payload->>'by' AS by FROM events e
+                           WHERE e.stream_id = 'workstation-' || w.id::text AND e.type = 'WorkstationUnlinked'
+                           ORDER BY e.seq DESC LIMIT 1) ub ON w.status <> 'active'
       WHERE a.org_id = $1 AND a.status <> 'retired'
         ${opts.own ? 'AND a.manager_user_id = $2 AND NOT a.is_builtin' : ''}
-      GROUP BY w.id, u.display_name
+      GROUP BY w.id, u.display_name, ub.by
       ORDER BY w.status, lower(w.name), w.id`,
     [orgId, viewerId],
   );
@@ -83,5 +93,12 @@ export async function agentHomes(
     mine: w.mine === true,
     agentCount: w.agent_count,
     runningCount: w.running_count,
+    unlinkedBy: unlinkedByOf(w.unlinked_by),
   }));
+}
+
+/** The stored `WorkstationUnlinked.by`, or null when there is none (an active workstation) or it is not known here. */
+function unlinkedByOf(by: unknown): WorkstationUnlinkedBy | null {
+  const parsed = WorkstationUnlinkedBySchema.safeParse(by);
+  return parsed.success ? parsed.data : null;
 }

@@ -4,6 +4,10 @@ import { PasskeyAlgSchema, WorkstationReleaseSchema } from '../security/index.ts
 import { OfficeReasonSchema, WorkstationModeSchema } from '../setup/office.ts';
 import { defineEvent, Id } from './define.ts';
 
+/** Who unlinked a workstation (`WorkstationUnlinked.by`). */
+export const WorkstationUnlinkedBySchema = z.enum(['owner', 'admin', 'signed_required', 'uninstall']);
+export type WorkstationUnlinkedBy = z.infer<typeof WorkstationUnlinkedBySchema>;
+
 export const workstationEvents = [
   defineEvent(
     'WorkstationPaired',
@@ -92,11 +96,11 @@ export const workstationEvents = [
     }),
   ),
   defineEvent('WorkstationRenamed', z.object({ workstationId: Id, name: z.string().min(1) })),
-  /** `signed_required`: unlinked by the signed-runner sweep (R21) because it has no valid signed-release proof. */
-  defineEvent(
-    'WorkstationUnlinked',
-    z.object({ workstationId: Id, by: z.enum(['owner', 'admin', 'signed_required']) }),
-  ),
+  /**
+   * `signed_required`: unlinked by the signed-runner sweep (R21) because it has no valid signed-release proof.
+   * `uninstall`: the computer left itself when its runner was uninstalled (the signed leave socket).
+   */
+  defineEvent('WorkstationUnlinked', z.object({ workstationId: Id, by: WorkstationUnlinkedBySchema })),
   /** An Owner or Admin retired a workstation and handed its agents over (the audit of the retirement, one per organization). */
   defineEvent(
     'WorkstationRetired',
