@@ -128,7 +128,7 @@ function ComputerCard({ c, cli }: { c: HealthComputer; cli: string | null }) {
                 <span className="font-medium">{r.title}</span>
                 <span className="text-subtle">
                   {' '}
-                  · {r.state === 'ok' ? 'ok' : r.state.replace('_', ' ')} · {r.detail}
+                  · {r.state === 'ok' ? 'ok' : r.state === 'optional' ? 'off' : r.state.replace('_', ' ')} · {r.detail}
                 </span>
               </li>
             ))}
