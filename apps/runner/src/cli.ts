@@ -581,6 +581,8 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           organizations: pairings.map((e) => ({
             name: new URL(e.serverUrl).host,
             connected: running.some((r) => r.serverUrl === e.serverUrl && r.runner.client.isReady),
+            server: e.serverUrl,
+            computerId: e.workstationId,
           })),
         };
       },

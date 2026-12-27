@@ -79,9 +79,11 @@ export function Line({ line, onFix }: { line: CheckLine; onFix: (id: string) => 
         <button type="button" onClick={() => onFix(line.id)}>
           {line.button === 'fix'
             ? WORDS.fix
-            : line.button === 'try-again'
-              ? WORDS.tryAgain
-              : WORDS.tryAgainAdmin}
+            : line.button === 'open'
+              ? WORDS.open
+              : line.button === 'try-again'
+                ? WORDS.tryAgain
+                : WORDS.tryAgainAdmin}
         </button>
       )}
     </li>
