@@ -339,19 +339,34 @@ describe('landing', () => {
   });
 });
 
-describe('holdTourAt (first-login tour on `/`)', () => {
+describe('holdTourAt (the first-login tour waits until the normal menu)', () => {
   const landing = { hub: { landOnStart: true } };
   const staying = { hub: { landOnStart: false } };
   it('waits on `/` while the setup loads and while a new organization is about to go to /start', () => {
     expect(holdTourAt('/', { isPending: true })).toBe(true);
     expect(holdTourAt('/', { isPending: false, data: landing })).toBe(true);
   });
-  it('lets the tour open on Home (`/`) of a set-up organization and anywhere else', () => {
+  it('waits on every address while setup is still the next step or not known yet', () => {
+    expect(holdTourAt('/workstations', { isPending: false, data: landing })).toBe(true);
+    expect(holdTourAt('/desk', { isPending: false, data: landing })).toBe(true);
+    expect(holdTourAt('/integrations', { isPending: false, data: landing })).toBe(true);
+    expect(holdTourAt('/desk', { isPending: true })).toBe(true);
+  });
+  it('waits on the setup pages inside the shell even once setup is done', () => {
+    expect(holdTourAt('/start/ai', { isPending: false, data: staying })).toBe(true);
+    expect(holdTourAt('/start', { isPending: false, data: staying })).toBe(true);
+    expect(holdTourAt('/new', { isPending: false, data: staying })).toBe(true);
+    expect(holdTourAt('/new/abc', { isPending: false, data: staying })).toBe(true);
+    expect(holdTourAt('/newsroom', { isPending: false, data: staying })).toBe(false);
+    expect(holdTourAt('/starter', { isPending: false, data: staying })).toBe(false);
+  });
+  it('lets the tour open on the normal menu of a set-up organization, for guests, and when the setup failed to load', () => {
     expect(holdTourAt('/', { isPending: false, data: staying })).toBe(false);
+    expect(holdTourAt('/desk', { isPending: false, data: staying })).toBe(false);
+    expect(holdTourAt('/workstations', { isPending: false, data: staying })).toBe(false);
     expect(holdTourAt('/', { isPending: false, data: { hub: null } })).toBe(false);
+    expect(holdTourAt('/desk', { isPending: false, data: { hub: null } })).toBe(false);
     expect(holdTourAt('/', { isPending: false })).toBe(false);
-    expect(holdTourAt('/desk', { isPending: true })).toBe(false);
-    expect(holdTourAt('/desk', { isPending: false, data: landing })).toBe(false);
   });
 });
 
