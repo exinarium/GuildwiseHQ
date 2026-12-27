@@ -70,6 +70,7 @@ import { ClaudeCredentialStore, claudeAccountFile, claudeFile } from './integrat
 import { headlessAdapters, headlessEnv } from './integrations/headless.ts';
 import { JiraIntegration } from './integrations/jira.ts';
 import { isFailure, type Outcome } from './integrations/types.ts';
+import { leaveCommand, MAX_LEAVE_TIMEOUT_SEC } from './leave-command.ts';
 import { createLogger } from './log.ts';
 import { MergeCheckClient } from './merge-check/client.ts';
 import { createMergeCheckService } from './merge-check/main.ts';
@@ -2105,6 +2106,17 @@ export function buildProgram(): Command {
     .option('--purge', "also delete that pairing's data directory (worktrees, clones, logs)")
     .option(...dataDirOpt)
     .action(unpair);
+  program
+    .command('leave <pairing>')
+    .description(
+      'tell the server this computer leaves (unlinks it there: cards released, token refused); the pairing stays here until `unpair`',
+    )
+    .option('--json', 'print the result as one JSON line')
+    .option('--timeout <seconds>', `give up after this many seconds (default 15, at most ${MAX_LEAVE_TIMEOUT_SEC})`)
+    .option(...dataDirOpt)
+    .action(async (selector: string, opts: { dataDir?: string; json?: boolean; timeout?: string }) => {
+      process.exitCode = await leaveCommand(selector, opts);
+    });
   program
     .command('git-connect <provider>')
     .description(
