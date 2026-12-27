@@ -622,3 +622,37 @@ describe('the over-refusals the limits document names for quoted data', () => {
     'x=$(echo case); declare -i n; read n < f',
   ]);
 });
+
+// eval and trap join their words into one script: a quoted operator character glued to a name, or a declaration split
+// over several words, still ends the declaration there and gives the name the attribute.
+
+/** An operator character glued to the name, quoted or escaped. */
+const GLUED_NAMES = ['"n;"', 'n\\;', "'n;'", "$'n;'", "$'n\\n'", '"n; true"', '"n && true"', "$'n\\x3b'"];
+
+/** Declarations that only bash's joining of the eval or trap words completes. */
+const joinedDeclarations = (declarer: string): string[] => [
+  ...GLUED_NAMES.map((g) => `eval ${declarer} -i ${g}`),
+  ...GLUED_NAMES.map((g) => `eval "${declarer}" -i ${g}`),
+  `eval "${declarer}" "-i n;"`,
+  `eval "" "${declarer} -i n;"`,
+  `eval "true;${declarer}" -i n`,
+  `x=${declarer}; eval "$x -i n;"`,
+  `x=${declarer}; eval "$x" "-i n;"`,
+  `x=${declarer}; eval "$x" -i "n;"`,
+  `trap ${declarer}\\ -i\\ n\\; DEBUG`,
+  `trap "${declarer} -i n;" DEBUG`,
+  `x=${declarer}; trap "$x"\\ -i\\ n\\; DEBUG`,
+  `x=${declarer}; trap "$x -i n;" DEBUG`,
+];
+
+describe('a quoted operator character joined into an eval or trap string', () => {
+  for (const declarer of ['declare', 'typeset', 'local'])
+    describe(declarer, () => {
+      refused(
+        joinedDeclarations(declarer).flatMap((d) => [
+          ...(declarer === 'local' ? [] : [`${d}; read n < f`]),
+          `f(){ ${d}; read n; }; f < f`,
+        ]),
+      );
+    });
+});

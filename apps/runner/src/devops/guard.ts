@@ -7704,7 +7704,8 @@ const ARRAY_VALUE = /(?:^|(?<=[\s;&|()<>]))[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=$/;
  * of its own (`walk.extra`). A `$( )`, `<( )`, `>( )`, backtick run or array value `a=( )` becomes a run-time word in
  * place, and its text goes to `walk.extra`. A quoted word becomes its value, walked again as a script; when the value
  * holds an operator character or a newline, each of those is masked in place and the value goes to `walk.extra` too, as
- * the argument of `:` (it is data, unless `eval`, `trap` or `bash -c` runs it).
+ * the argument of `:` (it is data, unless `eval`, `trap` or `bash -c` runs it). The level is then also put on
+ * `walk.extra` with each masked value as it is, so a value that `eval` or `trap` joins with its neighbours is read there.
  */
 function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): string {
   if (depth > MAX_SHELL_NESTING) {
@@ -7713,10 +7714,17 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
   }
   const moved = walk.moved;
   let out = '';
+  // the same text with each masked value put back as it is: bash joins the words of `eval` and `trap` (and of a value
+  // a later level runs) into one script, where a quoted operator character does end a command or a word
+  let live = '';
   let i = 0;
+  const add = (text: string, asLive: string = text) => {
+    out += text;
+    live += asLive;
+  };
   const aside = (open: number, end: number, lead: string) => {
     walk.extra.push(lead + withoutRedirections(s.slice(open, end), walk, depth + 1));
-    out += RUN_TIME_WORD;
+    add(RUN_TIME_WORD);
   };
   while (i < s.length) {
     const c = s[i] as string;
@@ -7737,21 +7745,23 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
       i = end + 1;
     } else if (c === '$' && n === '{') {
       const end = Math.min(matchClose(s, i + 1, '{', '}') + 1, s.length);
-      out += s.slice(i, end);
+      add(s.slice(i, end));
       i = end;
     } else if (c === "'" || c === '"' || c === '\\' || (c === '$' && (n === "'" || n === '"'))) {
       // a quoted word: bash may run its value (`eval`, `bash -c`, `trap`), so its value is read as a script
       const end = Math.max(wordEnd(s, i), i + 1);
       const value = withoutRedirections(wordValue(s.slice(i, end)), walk, depth + 1);
       if (VALUE_OPERATOR.test(value)) {
-        out += value.replace(value.includes('${') ? VALUE_MASK_KEEP_BRACES : VALUE_MASK, '_');
+        add(value.replace(value.includes('${') ? VALUE_MASK_KEEP_BRACES : VALUE_MASK, '_'), value);
         walk.extra.push(`: ${value}`);
-      } else out += value;
+      } else add(value);
       i = end;
     } else if ((c === '<' || c === '>' || (c === '&' && n === '>')) && REDIRECT_OP.test(s.slice(i))) {
       const fd = REDIRECT_FD.exec(out);
       if (fd !== null) {
+        // the descriptor holds no masked character, so it is the same suffix of `live`
         out = out.slice(0, fd.index);
+        live = live.slice(0, live.length - fd[0].length);
         if (fd[0].startsWith('{')) moved.push(fd[0]);
       }
       i += (REDIRECT_OP.exec(s.slice(i)) as RegExpExecArray)[0].length;
@@ -7761,13 +7771,15 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
         (s[i] === '<' || s[i] === '>') && s[i + 1] === '(' ? substitutionEnd(s, i + 1) + 1 : wordEnd(s, i);
       const target = s.slice(i, Math.min(end, s.length));
       if (target !== '') moved.push(withoutRedirections(target, walk, depth + 1));
-      out += ' ';
+      add(' ');
       i = Math.max(end, i);
     } else {
-      out += c;
+      add(c);
       i++;
     }
   }
+  // a masked value is also read where it stands, joined with its neighbours (`eval declare -i "n;"`)
+  if (live !== out) walk.extra.push(live);
   return out;
 }
 
