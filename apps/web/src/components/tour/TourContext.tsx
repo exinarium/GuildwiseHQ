@@ -7,7 +7,10 @@ export interface TourApi {
   /** The tour is on screen now. */
   active: boolean;
   status: 'new' | 'in_progress' | 'completed' | 'dismissed';
-  /** The saved step (0-based) and the number of steps of this user's tour. */
+  /**
+   * Where a resumed tour opens (0-based) and the number of steps of this user's tour, counted the way the tour card
+   * counts them: a step that cannot be shown now (the hidden video) is left out.
+   */
   step: number;
   total: number;
   /** Replay from the first step. */

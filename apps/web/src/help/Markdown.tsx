@@ -56,14 +56,18 @@ function InlineNodes({ c }: { c: Inline[] }): ReactNode {
 export function Markdown({
   blocks,
   afterHeading,
+  hide,
 }: {
   blocks: Block[];
   /** Extra content shown right below the heading with this anchor id (a section video). */
   afterHeading?: (id: string) => ReactNode;
+  /** Anchor ids of sections left out: the heading and everything up to the next heading of the same or a higher level. */
+  hide?: ReadonlySet<string>;
 }) {
+  const shown = hide?.size ? withoutSections(blocks, hide) : blocks.map((b, i) => ({ b, i }));
   return (
     <div className="flex flex-col gap-3 text-base leading-relaxed text-muted" data-testid="help-article-body">
-      {blocks.map((b, i) => (
+      {shown.map(({ b, i }) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: static content
         <Fragment key={`${i}-${b.t}`}>
           <BlockView b={b} i={i} />
@@ -72,6 +76,20 @@ export function Markdown({
       ))}
     </div>
   );
+}
+
+/** The blocks (with their index in the article) outside the hidden sections; a hidden `##` takes its `###`s with it. */
+export function withoutSections(blocks: Block[], hide: ReadonlySet<string>): Array<{ b: Block; i: number }> {
+  const out: Array<{ b: Block; i: number }> = [];
+  let hiddenLevel: number | null = null;
+  blocks.forEach((b, i) => {
+    if (b.t === 'h') {
+      if (hiddenLevel !== null && b.level > hiddenLevel) return;
+      hiddenLevel = hide.has(b.id) ? b.level : null;
+    }
+    if (hiddenLevel === null) out.push({ b, i });
+  });
+  return out;
 }
 
 function BlockView({ b, i }: { b: Block; i: number }): ReactNode {
