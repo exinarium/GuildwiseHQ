@@ -7604,6 +7604,7 @@ function closingQuote(s: string, from: number, quote: string, escapes: boolean):
 /**
  * GWP-760: quote removal for one level of a word: `'…'` gives its content, `$'…'` and `"…"` give theirs with their
  * escapes taken out (`$( )` and backticks inside are copied raw), `\x` gives `x`. The value is shorter than the word.
+ * A `$'…'` or `$"…"` keeps its `$`: its escapes are not decoded, so `$'decl\x61re'` stays a word built at run time.
  */
 function wordValue(span: string): string {
   let out = '';
@@ -7619,7 +7620,7 @@ function wordValue(span: string): string {
     } else if (c === '$' && (span[j + 1] === "'" || span[j + 1] === '"')) {
       const q = span[j + 1] as string;
       const e = closingQuote(span, j + 2, q, true);
-      out += span.slice(j + 2, e).replace(q === "'" ? /\\(['\\])/g : /\\(["\\`$])/g, '$1');
+      out += `$${span.slice(j + 2, e).replace(q === "'" ? /\\(['\\])/g : /\\(["\\`$])/g, '$1')}`;
       j = e + 1;
     } else if (c === '"') {
       const e = closingQuote(span, j + 1, '"', true);
@@ -7633,17 +7634,27 @@ function wordValue(span: string): string {
   return out;
 }
 
+/** GWP-760: what the redirection walker moves out of a text, and whether it gave up on a level nested too deep. */
+interface RedirectionWalk {
+  moved: string[];
+  deep: boolean;
+}
+
 /**
  * GWP-760: `s` with every redirection taken out (see `redirectionsOut`); each target, and each `{NAME}`, is pushed onto
- * `moved`. Process substitutions, `$( )` and backticks are walked inside; `${ }` is copied as it is, so `${x}` keeps its
+ * `walk.moved`. Past `MAX_SHELL_NESTING` levels the text is kept as it is and `walk.deep` is set (fail closed). Process substitutions, `$( )` and backticks are walked inside; `${ }` is copied as it is, so `${x}` keeps its
  * reading as a run-time word. A word with quotes or backslashes is replaced by its value, walked again as a script.
  */
-function withoutRedirections(s: string, moved: string[], depth: number): string {
-  if (depth > MAX_SHELL_NESTING) return s;
+function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): string {
+  if (depth > MAX_SHELL_NESTING) {
+    walk.deep = true;
+    return s;
+  }
+  const moved = walk.moved;
   let out = '';
   let i = 0;
   const nested = (open: number, end: number) =>
-    withoutRedirections(s.slice(open, end), moved, depth + 1) + (end < s.length ? (s[end] as string) : '');
+    withoutRedirections(s.slice(open, end), walk, depth + 1) + (end < s.length ? (s[end] as string) : '');
   while (i < s.length) {
     const c = s[i] as string;
     const n = s[i + 1];
@@ -7663,7 +7674,7 @@ function withoutRedirections(s: string, moved: string[], depth: number): string 
     } else if (c === "'" || c === '"' || c === '\\' || (c === '$' && (n === "'" || n === '"'))) {
       // a quoted word: bash may run its value (`eval`, `bash -c`, `trap`), so its value is read as a script
       const end = Math.max(wordEnd(s, i), i + 1);
-      out += withoutRedirections(wordValue(s.slice(i, end)), moved, depth + 1);
+      out += withoutRedirections(wordValue(s.slice(i, end)), walk, depth + 1);
       i = end;
     } else if ((c === '<' || c === '>' || (c === '&' && n === '>')) && REDIRECT_OP.test(s.slice(i))) {
       const fd = REDIRECT_FD.exec(out);
@@ -7679,7 +7690,7 @@ function withoutRedirections(s: string, moved: string[], depth: number): string 
           ? matchClose(s, i + 1, '(', ')') + 1
           : wordEnd(s, i);
       const target = s.slice(i, Math.min(end, s.length));
-      if (target !== '') moved.push(withoutRedirections(target, moved, depth + 1));
+      if (target !== '') moved.push(withoutRedirections(target, walk, depth + 1));
       out += ' ';
       i = Math.max(end, i);
     } else {
@@ -7696,12 +7707,13 @@ function withoutRedirections(s: string, moved: string[], depth: number): string 
  * there it would end the operands. Each target, and each `{NAME}`, is put back at the end as the argument of a command of
  * its own (`: target`). A here-string value and a command in a target are still read there, and every name keeps its
  * count. A process substitution is not a redirection and stays where it is. A word with quotes or backslashes is read again
- * as a script, because `eval`, `bash -c` and `trap` run its value.
+ * as a script, because `eval`, `bash -c` and `trap` run its value. `deep` is set when a level was nested too deep to walk.
  */
-function redirectionsOut(text: string): string {
-  const moved: string[] = [];
-  const body = withoutRedirections(text, moved, 0);
-  return moved.length === 0 ? body : `${body}\n${moved.map((t) => `: ${t}`).join('\n')}`;
+function redirectionsOut(text: string): { text: string; deep: boolean } {
+  const walk: RedirectionWalk = { moved: [], deep: false };
+  const body = withoutRedirections(text, walk, 0);
+  const lines = walk.moved.map((t) => `: ${t}`);
+  return { text: lines.length === 0 ? body : `${body}\n${lines.join('\n')}`, deep: walk.deep };
 }
 
 /** GWP-760: a word that declares, also as the value of an assignment (`X=declare`). */
@@ -7732,9 +7744,10 @@ function integerNames(text: string): IntegerNames {
   // GWP-759: join continued lines first (bash removes a backslash-newline before it splits words), then drop quotes and
   // backslashes, and read each word as bash brace-expands it (`declare {-i,n}`, `declare -g{i,} n`, `declare -i {m,n}`).
   // GWP-760: redirections are taken out before the quotes are dropped (`declare 2>&1 -i n`, `declare >'a;b' -i n`)
-  const joined = redirectionsOut(text.replace(/\\\n/g, ''))
-    .replace(/\\([\s\S])/g, '$1')
-    .replace(/['"]/g, '');
+  const walked = redirectionsOut(text.replace(/\\\n/g, ''));
+  // nested too deep to take the redirections out: a declaration may hide there, so every name counts (fail closed)
+  if (walked.deep) any = true;
+  const joined = walked.text.replace(/\\([\s\S])/g, '$1').replace(/['"]/g, '');
   // the odd pieces are blanks and operator characters, kept as they are (`$(` stays one piece)
   const flat = joined
     .split(/([\s;&|()<>`]+)/)

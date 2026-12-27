@@ -422,3 +422,20 @@ describe('a word with more words than the brace reader reads', () => {
     'for w in d{e..e}clare{1..2000}; do echo $w; done; read -r n < f',
   ]);
 });
+
+describe('an ANSI-C quoted word stays a word built at run time', () => {
+  refused([
+    "$'decl\\x61re' -i n; read n < f",
+    "declare $'-\\x69' n; read n < f",
+    "declare -i $'\\x6e'; read n < f",
+    "$'decl\\x61re' 2>&1 -i n; read n < f",
+    'declare $"-i" 2>&1 n; read n < f',
+  ]);
+  allowed(["echo $'a\\tb'", "printf '%s\\n' $'x\\ty' > /dev/null"]);
+});
+
+describe('a redirection nested deeper than the walker reads', () => {
+  const deep = (inner: string, levels: number): string =>
+    levels === 0 ? inner : `echo "$(${deep(inner, levels - 1)})"`;
+  refused([`${deep('declare 2>&1 -i n', 20)}; read n < f`]);
+});
