@@ -3,9 +3,9 @@
  * the plan is kept as a draft and nothing is created until "Start the project".
  */
 import { PLAN_STARTING_POINTS, type PlanDraftDto, type PlanSource } from '@aom/shared';
-import { Check, Circle } from 'lucide-react';
+import { Check, Circle, FolderLock } from 'lucide-react';
 import { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate } from 'react-router';
 import { ApiError } from '../../api/client.ts';
 import {
   useAnswerPlanQuestion,
@@ -15,7 +15,16 @@ import {
   useRetryPlan,
   useStartPlanDraft,
 } from '../../api/queries/project-plan.ts';
-import { Button, ButtonLink, ErrorBox, PageSkeleton, Spinner, TextArea } from '../../components/ui.tsx';
+import {
+  Button,
+  ButtonLink,
+  EmptyState,
+  ErrorBox,
+  PageSkeleton,
+  Spinner,
+  TextArea,
+} from '../../components/ui.tsx';
+import { useCanManageOrg } from '../../lib/orgRole.ts';
 import { BringIn } from './BringIn.tsx';
 import { B_TILE } from './bring-in-words.ts';
 import { PlanView } from './PlanView.tsx';
@@ -26,7 +35,10 @@ import {
   W_DISCARD,
   W_DRAFT,
   W_DRAFTING,
+  W_FILL_FORM,
   W_LEAD,
+  W_MEMBER_LINE,
+  W_MEMBER_TITLE,
   W_SAMPLE,
   W_SAVE_CLOSE,
   W_START_FROM,
@@ -40,7 +52,22 @@ import {
   W_TRY_AGAIN,
 } from './words.ts';
 
+/** Starting a project is for the Owner and Admins; a Member who types the address is told so (the server refuses too). */
 export function NewProject() {
+  const manager = useCanManageOrg();
+  if (!manager)
+    return (
+      <EmptyState
+        icon={FolderLock}
+        title={W_MEMBER_TITLE}
+        description={W_MEMBER_LINE}
+        data-testid="new-project-denied"
+      />
+    );
+  return <PlanFlow />;
+}
+
+function PlanFlow() {
   const draft = usePlanDraft();
   const [redrafting, setRedrafting] = useState(false);
   const [bringing, setBringing] = useState(false);
@@ -92,6 +119,15 @@ export function NewProject() {
         </ButtonLink>
       </div>
       {body}
+      <p className="text-sm text-muted">
+        <Link
+          to="/projects?new=1"
+          className="text-brand-text underline-offset-2 hover:underline"
+          data-testid="plan-fill-form"
+        >
+          {W_FILL_FORM}
+        </Link>
+      </p>
     </div>
   );
 }

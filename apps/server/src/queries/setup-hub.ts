@@ -65,7 +65,7 @@ export const HUB_LINKS: Record<SetupHubStepId, string> = {
   computer: '/workstations?add=1',
   ai: '/integrations?focus=claude-code',
   code: '/integrations?focus=github',
-  project: '/projects?new=1',
+  project: '/new',
   involvement: '/start/involvement',
   devices: '/settings/devices',
 };

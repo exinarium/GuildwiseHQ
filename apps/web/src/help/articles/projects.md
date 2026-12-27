@@ -9,7 +9,7 @@ A project is a container for cards and agents working on a shared goal. Every ca
 
 ## Creating a project {#creating-a-project}
 
-1. Go to **Projects** and click **New project** (Owner and Admin only).
+1. Click **New project** (on **Projects**, in the sidebar, the command palette or the plus on a phone; Owner and Admin only). It opens the page where you describe the project in one sentence (see [A project from one sentence](#from-one-sentence)). To fill in a form instead, click **Fill in the form yourself** at the bottom of that page.
 2. Enter a **Name** and a **Key**. The key is a short code (2 to 10 characters, letters and digits, starting with a letter, like `WEB` or `DOCS`) that labels cards from this project. It is suggested from the name.
 3. Choose the **Workflow**: Code, Research, or a custom workflow your organization designed.
 4. Click **Create project**.
@@ -24,7 +24,7 @@ Cards stay as drafts until you are ready to specify them. A new project goes to 
 
 ## A project from one sentence {#from-one-sentence}
 
-With no projects yet, the Projects page says **No projects yet** and offers **Start your first project** (or open `/new`; Owner and Admin only).
+**New project** and **Start your first project** open this page (`/new`; Owner and Admin only). A Member who opens `/new` is told that starting a project is for Owners and Admins.
 
 1. Under **What do you want to build?**, write one sentence and click **Draft the plan**, or pick a tile under **Or start from**.
 2. Ada, your chief of staff, drafts the plan on your own computer, with the AI sign-in of that computer. The server never calls an AI for this and stores no git, AI or database sign-in.
@@ -33,7 +33,7 @@ With no projects yet, the Projects page says **No projects yet** and offers **St
 5. The plan and your changes are kept as a draft: reload, sign out and back in, or click **Save and close**, and it is there when you come back. **Throw away this plan** deletes the draft and leaves nothing behind.
 6. Nothing is created until you click **Start the project**. Then the plan becomes one setup job and **Setting up {name}** opens (see below); a double click starts one job. If the start is refused (for example when the Guildwise app on the computer is too old to set up a project), the message shows, the plan is kept and you can try again.
 
-If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a complete plan, the screen says so and offers **Try again**. The **New project** button and dialog above work as before.
+If Ada cannot reach your computer (it is offline, or the Guildwise app on it needs an update), or her answer is not a complete plan, the screen says so and offers **Try again**. **Fill in the form yourself** opens the form described above.
 
 ## Start the project: the eight steps {#start-the-project}
 

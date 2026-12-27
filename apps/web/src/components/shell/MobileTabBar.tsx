@@ -18,6 +18,7 @@ import { useChats, useUnreadChatTotal } from '../../api/queries/chats.ts';
 import { ceoChatPath } from '../../lib/openCeoChat.ts';
 import { useActiveOrgRole } from '../../lib/orgRole.ts';
 import { useKeyboardOpen } from '../../lib/viewport.ts';
+import { NEW_PROJECT_PATH } from '../home/words.ts';
 import { BottomSheet } from '../ui/BottomSheet.tsx';
 import { cx } from '../ui/cx.ts';
 import type { DeskCounts } from './Sidebar.tsx';
@@ -253,7 +254,7 @@ export function MobileTabBar({
           {canCreateProject && (
             <li>
               <Link
-                to="/projects?new=1"
+                to={NEW_PROJECT_PATH}
                 onClick={() => setChooser(false)}
                 data-testid="chooser-new-project"
                 className={chooserRow}

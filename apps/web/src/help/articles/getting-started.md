@@ -17,7 +17,7 @@ On the **Help** page, the **Getting started** video is a spoken tutorial of unde
 
 1. **The setup page:** a new organization opens on the setup page, with what is left to do. Each step ticks itself off.
 2. **Add a workstation:** on **Workstations**, **Add a workstation** asks where your agents run, gives you one command to copy and shows the progress live.
-3. **Create a project:** on **Projects**, **New project** with a name and a short key; then add the repository in the project settings.
+3. **Create a project:** **New project** opens the page where you describe it in one sentence and Ada drafts the plan; **Fill in the form yourself** there opens the form with a name and a short key, and you add the repository in the project settings.
 4. **Hire a lean team:** on **Agents**, **Hire agent** for each role, with the project selected under **Where may this agent work**. A lean team has seven roles: a business analyst, a planner, an architect, a builder, a pre-reviewer, a reviewer and a tester.
 5. **Create a card and talk to the BA:** **New card** at the top of the sidebar, then **Specify**; or open the chat, pick the business analyst and ask in plain words. The analyst can turn the conversation into cards.
 6. **Answer on the Desk:** when an agent needs a decision it lands on the **Desk**, and the number in the sidebar tells you. Pick an option and choose **Answer**.
