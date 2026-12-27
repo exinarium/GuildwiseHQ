@@ -283,6 +283,20 @@ describe.each([
     expect(readFileSync(join(m.root, cmd), 'utf8')).toBe(admin.shortCommandText(L.user, PROGRAM(made)));
   });
 
+  it('apply goes on without it when the folder is refused', async () => {
+    const m = machine(platform, []);
+    writeFileSync(
+      join(m.root, 'ca.pem'),
+      '-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n',
+    );
+    mkdirSync(join(m.root, 'var'), { recursive: true });
+    mkdirSync(join(m.root, '/usr/local/bin'), { recursive: true });
+    chmodSync(join(m.root, '/usr/local/bin'), 0o777);
+    expect(await adm(['apply', '--yes', '--ca-file', '/ca.pem'], m.sys, instance)).toBe(0);
+    expect(m.out.join('\n')).toContain('No short command: the runner user could write /usr/local/bin');
+    expect(() => lstatSync(join(m.root, cmd))).toThrow();
+  });
+
   it('verify reports a command that group or others could write', async () => {
     const { m, file } = setUp();
     expect(await adm(['command', 'install'], m.sys, instance)).toBe(0);

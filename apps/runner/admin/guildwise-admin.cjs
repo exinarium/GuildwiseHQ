@@ -2230,8 +2230,14 @@ async function apply(sys, o) {
       mergeCheckCpu: o['merge-check-cpu'],
       mergeCheckMemory: o['merge-check-memory'],
     });
-    // a file of that name that is not ours stays as it is (commandInstall said so): the full command still works
-    commandInstall(sys, { L });
+    // never fatal: a file of that name that is not ours stays as it is (commandInstall said so), and a folder the runner
+    // could write gets no command; the full command still works in both cases
+    try {
+      commandInstall(sys, { L });
+    } catch (e) {
+      if (!(e instanceof AdminError)) throw e;
+      note(sys, `No short command: ${e.message}`);
+    }
   } else {
     user = o.user || sys.env.SUDO_USER;
     if (!user) throw new AdminError('with --runner-user current, name the user: --user <name>');
