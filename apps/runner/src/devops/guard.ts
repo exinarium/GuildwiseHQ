@@ -3928,9 +3928,19 @@ const SHELL_LONG_VALUES = new Set(['--rcfile', '--init-file']);
 const STDIN_PATH = /^(\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/self\/fd\/\d+)$/;
 
 /** GWP-641: a shell, judged by where its commands come from: a `-c` string, a script file, or its input. */
-function shellVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict {
-  const words = seg.words.slice(k);
-  const shell = baseName(words[0] as string);
+/** GWP-759: a shell's options as bash reads them (`-o errexit`, `-O x`, `--rcfile f`, `-ec`, `--`). */
+interface ShellOptions {
+  /** An option the guard does not know (refused by `shellVerdict`). */
+  bad?: string;
+  cFlag: boolean;
+  sFlag: boolean;
+  info: boolean;
+  /** The index of the first word after the options; with `-c` it is the script. */
+  operand: number;
+}
+
+/** GWP-759: read the options of a shell command; `words[0]` is the shell. */
+function shellOptions(words: readonly string[]): ShellOptions {
   let cFlag = false;
   let sFlag = false;
   let info = false;
@@ -3947,7 +3957,7 @@ function shellVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict {
         if (!w.includes('=')) i++;
         continue;
       }
-      if (!SHELL_LONG.has(name)) return wrapperOption(name, shell);
+      if (!SHELL_LONG.has(name)) return { bad: name, cFlag, sFlag, info, operand: i };
       if (name === '--version' || name === '--help') info = true;
       continue;
     }
@@ -3955,7 +3965,7 @@ function shellVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict {
       let values = 0;
       for (const ch of w.slice(1)) {
         if (ch === 'o' || ch === 'O') values++;
-        else if (!SHELL_FLAGS.includes(ch)) return wrapperOption(`${w[0]}${ch}`, shell);
+        else if (!SHELL_FLAGS.includes(ch)) return { bad: `${w[0]}${ch}`, cFlag, sFlag, info, operand: i };
         else if (ch === 'c' && w[0] === '-') cFlag = true;
         else if (ch === 's' && w[0] === '-') sFlag = true;
       }
@@ -3964,6 +3974,16 @@ function shellVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict {
     }
     break;
   }
+  return { cFlag, sFlag, info, operand: i };
+}
+
+function shellVerdict(seg: MaybeShellSegment, k: number, c: Ctx): GuardVerdict {
+  const words = seg.words.slice(k);
+  const shell = baseName(words[0] as string);
+  const o = shellOptions(words);
+  if (o.bad !== undefined) return wrapperOption(o.bad, shell);
+  const { cFlag, sFlag, info } = o;
+  const i = o.operand;
   // `bash -c -- 'cmd'`: the command string is the first operand after all options
   // GWP-726: bash, zsh and ksh read a bare `(( ))` as arithmetic; every other shell keeps the command reading
   if (cFlag)
@@ -7492,13 +7512,30 @@ function commandPositions(toks: readonly string[], sep: (t: string) => boolean):
  * and backslashes dropped: finding too much only refuses more.
  */
 function integerNames(text: string): IntegerNames {
-  const flat = text.replace(/\\([\s\S])/g, '$1').replace(/['"]/g, '');
+  let any = false;
+  // GWP-759: join continued lines first (bash removes a backslash-newline before it splits words), then drop quotes and
+  // backslashes, and read each word as bash brace-expands it (`declare {-i,n}`, `declare -g{i,} n`, `declare -i {m,n}`)
+  const joined = text
+    .replace(/\\\n/g, '')
+    .replace(/\\([\s\S])/g, '$1')
+    .replace(/['"]/g, '');
+  // the odd pieces are blanks and operator characters, kept as they are (`$(` stays one piece)
+  const flat = joined
+    .split(/([\s;&|()<>`]+)/)
+    .map((w, n) => {
+      if (n % 2 === 1 || w === '') return w;
+      const words = braceWords(w);
+      if (words !== null) return words.join(' ');
+      // more words than the brace reader reads: every name counts (fail closed)
+      any = true;
+      return w;
+    })
+    .join('');
   // words, and each operator character as a token of its own (a declaration's operands end there)
   const toks = flat.replace(/\$\(/g, ' ( ').match(/[;&|(){}<>`\n]|[^\s;&|(){}<>`]+/g) ?? [];
   const sep = (t: string) => /^[;&|(){}<>`\n]$/.test(t);
   const names = new Set<string>(BASH_INTEGER_VARS);
   const refs: Array<[string, string | null]> = [];
-  let any = false;
   const tokens = new Map<string, number>();
   for (const t of toks) for (const m of t.match(NAME_RUN) ?? []) tokens.set(m, (tokens.get(m) ?? 0) + 1);
   const nameOf = (t: string) => /^[A-Za-z_][A-Za-z0-9_]*/.exec(t)?.[0] ?? null;
@@ -8606,15 +8643,13 @@ function xargsRunsInput(words: readonly string[], k: number, p: WrapperParse): b
   const head = words[i] as string;
   if (replace !== null && replace !== '' && head.includes(replace)) return true;
   if (!SHELLS.has(baseName(head))) return false;
-  for (let j = i + 1; j < words.length; j++) {
-    const w = words[j] as string;
-    if (w === '--' || !/^[-+]/.test(w)) return false;
-    if (/^-[a-zA-Z]*c/.test(w)) {
-      const script = words[j + 1];
-      return script === undefined || (replace !== null && replace !== '' && script.includes(replace));
-    }
-  }
-  return false;
+  // GWP-759: the shell's options as bash reads them (`sh -o errexit -c {}`, `bash -c -- {}`)
+  const o = shellOptions(words.slice(i));
+  // an option the guard cannot read: the input may be the script
+  if (o.bad !== undefined) return true;
+  if (!o.cFlag) return false;
+  const script = words[i + o.operand];
+  return script === undefined || (replace !== null && replace !== '' && script.includes(replace));
 }
 
 function judgeSegment(seg: MaybeShellSegment, ctx: Ctx): GuardVerdict {
