@@ -75,9 +75,10 @@ install_xcode_clt() {
 }
 
 # Docker on a Mac (owner 2026-12-27, replaces 2026-11-21): Docker Desktop is used when it answers. Without it the installer
-# asks once: 1) install Docker Desktop now (the link, a check on Enter, then the question again) or 2) go on without Docker
-# (the Enter default). Going on leaves OPT_DOCKER empty: setup then gives a Mac without Docker Desktop none, and a re-run
-# keeps a Docker choice already made. --docker none skips the question; --docker host waits at the keyboard as before.
+# asks once: 1) install Docker Desktop now (the link, then a wait of at most 10 minutes that S skips) or 2) go on without
+# Docker (the Enter default). Going on leaves OPT_DOCKER empty: setup then gives a Mac without Docker Desktop none, and a
+# re-run keeps a Docker choice already made. --docker none skips the question (reported off); --docker host waits at the
+# keyboard the same way, and a skip or the time limit goes on without Docker.
 # Without a keyboard: --docker host stops with the link; otherwise the runner gets no Docker and nothing waits. Not yet
 # tested on hardware.
 # Waits for Enter at the keyboard; reads one answer into ANSWER at the keyboard (tests replace both).
@@ -116,16 +117,16 @@ wait_for_docker_desktop() {
     return 0
   fi
   say "    Docker Desktop was not found. Docker lets agents run their work in isolated containers; you can add it later."
-  while :; do
-    if ! docker_desktop_choice; then
-      # OPT_DOCKER stays empty on purpose: setting it to none would make a re-run of a Mac that already chose Docker fail.
-      note "Going on without Docker. The end of the installer says how to add it later."
-      return 0
-    fi
-    say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL} and start it."
-    if wait_until "Docker Desktop to start" 600 "${DOCKER_LATER}" desktop_docker_answers; then good "Docker Desktop is running"; return 0; fi
+  # OPT_DOCKER stays empty on purpose when going on: setting it to none would make a re-run of a Mac that already chose
+  # Docker fail.
+  if ! docker_desktop_choice; then
+    note "Going on without Docker. The end of the installer says how to add it later."
     return 0
-  done
+  fi
+  say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL} and start it."
+  # a skip or the time limit goes on without Docker, like choice 2
+  if wait_until "Docker Desktop to start" 600 "${DOCKER_LATER}" desktop_docker_answers; then good "Docker Desktop is running"; fi
+  return 0
 }
 
 # A Mac runner without Docker: the end summary says how to add Docker later (the warning is listed again there).

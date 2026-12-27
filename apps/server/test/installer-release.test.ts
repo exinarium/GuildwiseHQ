@@ -712,7 +712,8 @@ describe('macOS: Docker Desktop and the Command Line Tools (not yet tested on ha
   // The keyboard is faked: a question reads one line of stdin, the Enter prompt reads one line too.
   const KEYBOARD = `interactive() { return 0; }
 read_answer() { ANSWER=""; printf '%s' "$1"; read -r ANSWER; }
-wait_enter() { read -r _; }`;
+wait_enter() { read -r _; }
+read_skip_key() { return 1; }`;
   const QUESTION = '1) Install Docker Desktop now';
   const countOf = (text: string, part: string) => text.split(part).length - 1;
 
@@ -768,7 +769,7 @@ parse_flags "$@"; wait_for_docker_desktop; echo "rc=$?"`,
     expect(r.stdout).toContain('rc=0');
   });
 
-  it('install Docker Desktop now: shows the link, checks again, asks the two choices again, then the running Docker path', () => {
+  it('install Docker Desktop now: shows the link, waits with a limit and the skip key, then the running Docker path', () => {
     setup = shHome();
     const r = runSh(
       setup,
@@ -780,25 +781,28 @@ parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n docker=[\${OPT_
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('https://www.docker.com/products/docker-desktop/');
-    expect(r.stdout).toContain('Docker Desktop is not answering yet.');
-    expect(countOf(r.stdout, QUESTION)).toBe(2);
+    expect(r.stdout).toContain(
+      'Waiting for Docker Desktop to start (at most 10 minutes). Press S to skip.',
+    );
+    expect(countOf(r.stdout, QUESTION)).toBe(1);
     expect(r.stdout).toContain('Docker Desktop is running');
     expect(r.stdout).toContain('rc=0 checks=3 docker=[]');
   });
 
-  it('install, still not answering after the check: the question comes back and Enter goes on without Docker', () => {
+  it('install, still not answering at the time limit: goes on without Docker and lists it as skipped', () => {
     setup = shHome();
     const r = runSh(
       setup,
       `desktop_docker_answers() { return 1; }
 ${KEYBOARD}
-parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}]"`,
-      { os: 'macos', stdin: '1\n\n\n' },
+parse_flags "$@"; CURRENT_STEP="Checking Docker"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}] result=\${WAIT_RESULT}"; printf '%s\n' "\${SKIPPED[@]}"`,
+      { os: 'macos', stdin: '1\n' },
     );
     expect(r.status, r.stderr).toBe(0);
-    expect(countOf(r.stdout, QUESTION)).toBe(2);
-    expect(r.stdout).toContain('Going on without Docker');
-    expect(r.stdout).toContain('rc=0 docker=[]');
+    expect(countOf(r.stdout, QUESTION)).toBe(1);
+    expect(r.stdout).toContain('Skipped (nothing came within 10 minutes)');
+    expect(r.stdout).toContain('rc=0 docker=[] result=timeout');
+    expect(r.stdout).toContain('Checking Docker: install and start Docker Desktop');
   });
 
   it('Docker Desktop already running: no question, the same running path as before', () => {
@@ -841,14 +845,30 @@ parse_flags "$@"; wait_for_docker_desktop; echo "rc=$?"`,
       `n=0
 desktop_docker_answers() { n=$((n+1)); [ "$n" -ge 3 ]; }
 interactive() { return 0; }
-wait_enter() { return 0; }
-parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n"`,
+read_skip_key() { return 1; }
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n docker=[\${OPT_DOCKER}]"`,
       { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] },
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('Docker Desktop is needed');
+    expect(r.stdout).toContain('Waiting for Docker Desktop to start (at most 10 minutes). Press S to skip.');
     expect(r.stdout).not.toContain('Go on without Docker');
-    expect(r.stdout).toContain('rc=0 checks=3');
+    expect(r.stdout).toContain('rc=0 checks=3 docker=[host]');
+  });
+
+  it('--docker host: S skips the wait and the install goes on without Docker (no root-equivalence kept)', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+interactive() { return 0; }
+read_skip_key() { return 0; }
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}] eq=\${OPT_ACCEPT_ROOT_EQ} result=\${WAIT_RESULT}"`,
+      { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Skipped (you pressed S)');
+    expect(r.stdout).toContain('rc=0 docker=[] eq=0 result=skipped');
   });
 
   it('going on sets the runner up with no Docker choice: setup gets --docker-found none and no --docker', () => {

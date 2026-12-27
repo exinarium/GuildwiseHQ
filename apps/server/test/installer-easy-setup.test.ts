@@ -350,7 +350,10 @@ describe('the sign-ins in the terminal (connect ai|github --terminal)', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.log).not.toMatch(/^runner connect/m);
     expect(r.log).toContain(
-      'report Connect your code|warn|No keyboard to ask on. Later: guildwise-runner connect github --terminal',
+      'report Connect your code|skipped|no keyboard',
+    );
+    expect(r.stdout).toContain(
+      'Skipped (no keyboard). Later: guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)',
     );
   });
 
@@ -367,8 +370,10 @@ describe('the sign-ins in the terminal (connect ai|github --terminal)', () => {
 
   it('the Linux and macOS steps use the screen words for both sign-ins', () => {
     setup = shHome();
-    const r = runSh(setup, 'declare -f connect_code sign_in_runner_user');
-    expect(r.stdout).toContain('runner connect github --terminal');
-    expect(r.stdout).toContain('runner connect ai --terminal');
+    const r = runSh(setup, 'declare -f connect_code sign_in_runner_user connect_runner connect_later');
+    expect(r.stdout).toContain('connect_step github');
+    expect(r.stdout).toContain('connect_step ai');
+    expect(r.stdout).toContain('runner connect "$@"');
+    expect(r.stdout).toContain('guildwise-runner connect %s --terminal');
   });
 });

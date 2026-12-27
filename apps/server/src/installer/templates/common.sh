@@ -171,20 +171,20 @@ step_off() { note "Off: $1"; report "${CURRENT_STEP:-installer}" off "$1"; }
 # stubbed sleep cannot make it endless and a slow check cannot make it longer than the limit. With <later> set, a skip or
 # a time-out is listed in the summary.
 wait_until() {
-  local what="$1" limit="$2" later="$3" n=0 end
-  end=$((SECONDS + limit))
+  local what="$1" limit="$2" later="$3" wait_n=0 wait_end
+  wait_end=$((SECONDS + limit))
   shift 3
   wait_line "${what}" "${limit}"
-  while [ "${n}" -lt "${limit}" ] && [ "${SECONDS}" -lt "${end}" ]; do
-    if "$@"; then WAIT_RESULT=done; return 0; fi
+  while [ "${wait_n}" -lt "${limit}" ] && [ "${SECONDS}" -lt "${wait_end}" ]; do
+    if "$@"; then WAIT_RESULT="done"; return 0; fi
     if read_skip_key; then
       WAIT_RESULT=skipped
       [ -z "${later}" ] || step_skipped "you pressed S" "${later}"
       return 1
     fi
-    n=$((n + 1))
+    wait_n=$((wait_n + 1))
   done
-  if "$@"; then WAIT_RESULT=done; return 0; fi
+  if "$@"; then WAIT_RESULT="done"; return 0; fi
   WAIT_RESULT=timeout
   [ -z "${later}" ] || step_skipped "nothing came within $(human_secs "${limit}")" "${later}"
   return 1
@@ -193,22 +193,22 @@ wait_until() {
 # wait_program <what> <seconds> <outfile> <command...>: runs a program that waits by itself in the background and stops
 # it on S or at the limit. Its output goes to <outfile>, its exit code to WAIT_RC (0 when it was stopped).
 wait_program() {
-  local what="$1" limit="$2" outfile="$3" pid n=0 end
-  end=$((SECONDS + limit))
+  local what="$1" limit="$2" outfile="$3" wait_pid wait_n=0 wait_end
+  wait_end=$((SECONDS + limit))
   shift 3
   WAIT_RC=0
   wait_line "${what}" "${limit}"
   "$@" >"${outfile}" 2>&1 &
-  pid=$!
-  while kill -0 "${pid}" 2>/dev/null; do
-    if read_skip_key; then WAIT_RESULT=skipped; kill "${pid}" 2>/dev/null || true; wait "${pid}" 2>/dev/null || true; return 1; fi
-    n=$((n + 1))
-    if [ "${n}" -ge "${limit}" ] || [ "${SECONDS}" -ge "${end}" ]; then
-      WAIT_RESULT=timeout; kill "${pid}" 2>/dev/null || true; wait "${pid}" 2>/dev/null || true; return 1
+  wait_pid=$!
+  while kill -0 "${wait_pid}" 2>/dev/null; do
+    if read_skip_key; then WAIT_RESULT=skipped; kill "${wait_pid}" 2>/dev/null || true; wait "${wait_pid}" 2>/dev/null || true; return 1; fi
+    wait_n=$((wait_n + 1))
+    if [ "${wait_n}" -ge "${limit}" ] || [ "${SECONDS}" -ge "${wait_end}" ]; then
+      WAIT_RESULT=timeout; kill "${wait_pid}" 2>/dev/null || true; wait "${wait_pid}" 2>/dev/null || true; return 1
     fi
   done
-  wait "${pid}" || WAIT_RC=$?
-  WAIT_RESULT=done
+  wait "${wait_pid}" || WAIT_RC=$?
+  WAIT_RESULT="done"
   return 0
 }
 
@@ -1943,6 +1943,9 @@ connect_later() {
   else printf 'guildwise-runner connect %s --terminal' "$1"; fi
 }
 
+# The runner's sign-in at the keyboard (tests replace it).
+connect_runner() { runner connect "$@" </dev/tty; }
+
 # connect_step <ai|github> <what it waits for> <how to finish later> <done text>: one sign-in by the runner. The runner
 # prints each wait with its limit and the S key; its exit code says how it ended. Skips and time limits go on; Ctrl+C
 # (exit 130 from the runner's raw mode) stops the install as before.
@@ -1950,12 +1953,12 @@ connect_step() {
   local target="$1" what="$2" later="$3" done_text="$4" rc=0
   if connect_waits_supported; then
     report "${CURRENT_STEP}" waiting "${what}"
-    runner connect "${target}" --terminal </dev/tty || rc=$?
+    connect_runner "${target}" --terminal || rc=$?
   else
     # an older runner release: no skip key; a short total limit instead of its 10 minutes
     say "    Waiting for ${what} (at most 3 minutes). This runner version has no skip key: it goes on by itself after that."
     report "${CURRENT_STEP}" waiting "${what}" 180
-    runner connect "${target}" --terminal --timeout 180 </dev/tty || rc=$?
+    connect_runner "${target}" --terminal --timeout 180 || rc=$?
   fi
   case "${rc}" in
     0) step_ok "${done_text}" ;;
