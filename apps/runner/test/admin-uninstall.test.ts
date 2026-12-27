@@ -274,6 +274,104 @@ describe.each([
     );
   });
 
+  describe('telling each server that the computer leaves', () => {
+    const leaveOf = (c: Call) => (c.args.includes('leave') ? c.args[c.args.indexOf('leave') + 1] : null);
+    /** Server a unlinks it; server b answers the way `b` says. */
+    const servers =
+      (b: { code: number; stdout: string; stderr: string }): Handle =>
+      (c) => {
+        const id = leaveOf(c);
+        if (id === 'a-example-w1')
+          return {
+            code: 0,
+            stdout: `${JSON.stringify({ outcome: 'left', detail: 'ok', serverUrl: 'https://a.example' })}\n`,
+            stderr: '',
+          };
+        if (id === 'b-example-w2') return b;
+        return undefined;
+      };
+
+    it.each([
+      [
+        'unreachable',
+        {
+          code: 1,
+          stdout: `${JSON.stringify({ outcome: 'unreachable', detail: 'connect ECONNREFUSED', serverUrl: 'https://b.example' })}\n`,
+          stderr: '',
+        },
+        'connect ECONNREFUSED',
+      ],
+      [
+        'an older installed runner without leave',
+        { code: 1, stdout: '', stderr: "error: unknown command 'leave'" },
+        'the runner on this computer could not ask the server (too old or it failed)',
+      ],
+    ])(
+      'two servers, b %s: a is left, b gets the retire-by-hand line, both pairings are forgotten after their leave',
+      async (_name, b, detail) => {
+        const { m, before } = await installed({ answers: ['UNINSTALL'], handle: servers(b) });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+        expect(state(m)).toEqual(before);
+        const leaves = m.calls.filter((c) => leaveOf(c));
+        expect(leaves.map(leaveOf)).toEqual(['a-example-w1', 'b-example-w2']);
+        for (const c of leaves) {
+          expect(c.args).toContain('--json');
+          expect(c.args).toContain(L.user);
+        }
+        // order: leave a < unpair a < leave b < unpair b, all before the runner user is deleted
+        const at = (pred: (c: Call) => boolean) => m.calls.findIndex(pred);
+        const unpairOf = (id: string) => (c: Call) => c.args.includes('unpair') && c.args.includes(id);
+        const iLeaveA = at((c) => leaveOf(c) === 'a-example-w1');
+        const iUnpairA = at(unpairOf('a-example-w1'));
+        const iLeaveB = at((c) => leaveOf(c) === 'b-example-w2');
+        const iUnpairB = at(unpairOf('b-example-w2'));
+        expect(iLeaveA).toBeLessThan(iUnpairA);
+        expect(iUnpairA).toBeLessThan(iLeaveB);
+        expect(iLeaveB).toBeLessThan(iUnpairB);
+        if (!mac) expect(iUnpairB).toBeLessThan(at((c) => c.cmd === 'userdel'));
+        const text = out(m);
+        expect(text).toContain('Guildwise https://a.example unlinked primary.');
+        expect(text).toContain(
+          `Could not tell https://b.example that second leaves (${detail}`,
+        );
+        expect(text).toContain('retire it in Guildwise (Computers page) by hand.');
+        expect(text).toContain('primary is unlinked on https://a.example.');
+        expect(text).not.toContain('Still to do: retire primary');
+        expect(text).toContain('Still to do: retire second on https://b.example in Guildwise (Computers page).');
+      },
+    );
+
+    it('the dry run tells no server', async () => {
+      const { m } = await installed({
+        handle: servers({ code: 0, stdout: '{"outcome":"left","detail":""}', stderr: '' }),
+      });
+      expect(await adm(['uninstall', '--dry-run'], m.sys, instance)).toBe(0);
+      expect(m.calls.filter((c) => leaveOf(c))).toEqual([]);
+      expect(out(m)).toContain('Guildwise is told that primary leaves https://a.example.');
+    });
+
+    if (!mac)
+      it('a rerun after an interruption past the pairings step prints the retire line only for servers not left', async () => {
+        const told = servers({ code: 1, stdout: '', stderr: 'boom' });
+        const { m, before } = await installed({
+          answers: ['UNINSTALL', 'UNINSTALL'],
+          handle: (c, sys) => (c.cmd === 'userdel' ? { code: 1, stdout: '', stderr: 'interrupted' } : told(c, sys)),
+        });
+        expect(await adm(['uninstall'], m.sys, instance)).not.toBe(0);
+        const record = JSON.parse(
+          readFileSync(join(m.root, `/var/lib/guildwise/uninstall${instance ? `-${instance}` : ''}.json`), 'utf8'),
+        );
+        expect(record.left).toEqual(['a-example-w1']);
+        m.setHandle(undefined); // a rerun can no longer ask any server
+        m.out.length = 0;
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+        expect(state(m)).toEqual(before);
+        const text = out(m);
+        expect(text).toContain('primary is unlinked on https://a.example.');
+        expect(text).toContain('Still to do: retire second on https://b.example in Guildwise (Computers page).');
+      });
+  });
+
   describe('work that exists only on this computer', () => {
     const git: Handle = (c) => {
       if (!c.args.includes('git')) return undefined;
