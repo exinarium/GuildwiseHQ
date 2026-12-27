@@ -1275,7 +1275,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'Owner and Admin: retire your own computer for good and hand its agents over. Removed computers that still hold agents are listed at the bottom with Hand over agents.',
       },
     ],
-    article: 'workstations-and-installer#add-a-workstation',
+    article: 'workstations-and-installer#uninstalling',
   },
   '/settings/computers/:id/approvals': {
     title: 'Approvals',

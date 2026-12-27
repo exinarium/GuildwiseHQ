@@ -225,7 +225,7 @@ describe('project settings: accounts for other providers', () => {
     expect(await screen.findByTestId('pa-status-codex')).toHaveTextContent('Sign-in needed');
     expect(screen.getByTestId('pa-fix-codex')).toHaveAttribute(
       'href',
-      expect.stringContaining(`/workstations/${WS}/integrations?focus=codex%3Awork&connect=1`),
+      expect.stringContaining(`/settings/computers/${WS}/integrations?focus=codex%3Awork&connect=1`),
     );
   });
 
@@ -353,7 +353,7 @@ describe('the desk notice for an account that needs a sign-in or a key', () => {
     );
     expect(screen.getByTestId('desk-sign-in-web')).toHaveAttribute(
       'href',
-      `/workstations/${WS}/integrations?focus=codex%3Awork&connect=1`,
+      `/settings/computers/${WS}/integrations?focus=codex%3Awork&connect=1`,
     );
   });
 });
