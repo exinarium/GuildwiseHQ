@@ -80,7 +80,7 @@ export function resolveFixes(
 
 /**
  * What the person runs or does for a fix, as one plain command or sentence. The terminal installer's `fix_hint` prints
- * the same text for the manual fixes (a test compares them).
+ * the same text for the manual fixes (apps/server/test/installer-run-checks.test.ts compares them).
  */
 export const PREFLIGHT_FIX_HINTS: Readonly<Record<PreflightFixId, string>> = {
   'install-pdf-renderer': 'run guildwise-runner fix install-pdf-renderer',

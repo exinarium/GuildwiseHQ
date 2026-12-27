@@ -1,6 +1,11 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { InstallerProgressRequestSchema } from '@aom/shared';
+import {
+  InstallerProgressRequestSchema,
+  PREFLIGHT_FIX_HINTS,
+  PREFLIGHT_FIXES,
+  type PreflightFixId,
+} from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSh, type ShSetup, shHome } from './helpers/installer-sh.ts';
 
@@ -203,5 +208,34 @@ describe('run_checks with the optional and warning states', () => {
     const r = run([rec('ok', 'free-disk', '-', '-', 'Free disk', '212 GB free.')]);
     expect(r.log).toContain('runner doctor --lines');
     expect(r.log).not.toContain('--states');
+  });
+});
+
+describe('fix_hint in the terminal installer', () => {
+  const plain = (s: string) => s.replace(/^To do: /, '').replace(/\.$/, '');
+
+  it('prints the same command or sentence as the shared fix table for every manual fix', () => {
+    const manual = Object.values(PREFLIGHT_FIXES)
+      .filter((f) => f.runAs === 'manual')
+      .map((f) => f.id);
+    expect(manual.length).toBeGreaterThan(0);
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `unset APPROVALS_URL\nfor id in ${manual.join(' ')}; do fix_hint manual "$id"; echo; done`,
+    );
+    const out = r.stdout.split('\n');
+    manual.forEach((id, i) => {
+      const line = out[i] ?? '';
+      expect(line, id).toMatch(/^To do: /);
+      expect(line, id).not.toContain('see this check on the install page');
+      expect(plain(line), id).toBe(plain(PREFLIGHT_FIX_HINTS[id as PreflightFixId]));
+    });
+  });
+
+  it('prints the guildwise-admin command for an administrator fix', () => {
+    setup = shHome();
+    const r = runSh(setup, 'ADMIN=/bin/true; ADMIN_HINT=guildwise-admin\nfix_hint admin set-up-docker');
+    expect(r.stdout).toBe('To fix it, run: sudo guildwise-admin fix set-up-docker');
   });
 });

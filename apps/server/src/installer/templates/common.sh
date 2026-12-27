@@ -1878,6 +1878,8 @@ fix_hint() {
     connect-code-hosting) printf 'To do: run guildwise-runner connect github --terminal' ;;
     add-ssh-key) printf "To do: add this computer's SSH key to your code host, or connect it under Settings > Code hosting." ;;
     free-disk-space) printf 'To do: free some disk space, then run guildwise-runner doctor' ;;
+    turn-on-virtualization) printf 'To do: turn on virtualization in the computer firmware settings, then restart' ;;
+    upgrade-to-wsl2) printf 'To do: open the Guildwise app and choose Fix' ;;
     *) printf 'To do: see this check on the install page.' ;;
   esac
 }
