@@ -2502,7 +2502,7 @@ function localWork(sys, ctx) {
             const s = JSON.parse(readOwnedFile(sys, path.posix.join(active, f), u.uid) || '{}');
             const m = (s && s.msg) || {};
             const ref = m.cardRef || (m.card && m.card.ref) || m.ref;
-            name = `${ref || m.kind || 'shift'} (shift ${m.shiftId || name})`;
+            name = printable(`${ref || m.kind || 'shift'} (shift ${m.shiftId || name})`);
           } catch {
             // an unreadable file still names a shift
           }
@@ -2664,7 +2664,14 @@ function readServers(sys, u, dataRoot) {
   }
   return (Array.isArray(index.pairings) ? index.pairings : [])
     .filter((p) => p && typeof p.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id))
-    .map((p) => ({ id: p.id, label: String(p.label || p.id), serverUrl: String(p.serverUrl || '') }));
+    .map((p) => ({ id: p.id, label: printable(p.label || p.id), serverUrl: printable(p.serverUrl || '') }));
+}
+
+/** A runner-written string as one plain line for the administrator's terminal: control characters become `?`. */
+function printable(v) {
+  return String(v)
+    .replace(/\p{Cc}/gu, '?')
+    .slice(0, 200);
 }
 
 /** The person whose desktop app is linked to this runner (`operator` of `<data>/app-link.json`), or null. */
@@ -2697,6 +2704,9 @@ function uninstallPlan(sys, L, ctx) {
   const mac = sys.platform === 'darwin';
   const u = ctx.user;
   const person = ctx.mode === 'current';
+  // a runner as a person uses the default layout: its AppArmor profiles and app link file are the dedicated runner's
+  // too, so they stay while that runner exists
+  const sharedWithDedicated = sharesDedicated(L, ctx);
   const items = [];
   const add = (key, label, present, remove) => items.push({ key, label, present, remove });
   const exists = (abs) => Boolean(lstatOf(sys, abs));
@@ -2789,7 +2799,7 @@ function uninstallPlan(sys, L, ctx) {
     },
   );
 
-  if (!mac) {
+  if (!mac && !sharedWithDedicated) {
     const profiles = [L.apparmorProfile, `/etc/apparmor.d/${L.user}-bwrap`];
     add(
       'apparmor',
@@ -2851,7 +2861,7 @@ function uninstallPlan(sys, L, ctx) {
     );
   }
 
-  const op = ctx.operator ? lookupUser(sys, ctx.operator) : null;
+  const op = ctx.operator && !sharedWithDedicated ? lookupUser(sys, ctx.operator) : null;
   const opLink = op ? operatorLinkPath(sys, op, L) : null;
   if (op)
     add(
@@ -2990,6 +3000,11 @@ function uninstallPlan(sys, L, ctx) {
   return items;
 }
 
+/** True for a runner as a person (`--user`) while the dedicated default runner, which shares its layout, exists. */
+function sharesDedicated(L, ctx) {
+  return ctx.mode === 'current' && !L.instance && ctx.others.includes(RUNNER_USER);
+}
+
 function isWsl(sys) {
   return /microsoft|wsl/i.test(readSystemFile(sys, '/proc/sys/kernel/osrelease'));
 }
@@ -3005,6 +3020,10 @@ function staysList(sys, L, ctx) {
   for (const o of ctx.others) stays.push(`The other runner ${o}, its service and its files.`);
   if (ctx.others.length && !L.instance)
     stays.push(`The shared tools in ${ADMIN_DIR} (guildwise-admin, node): another runner still uses them.`);
+  if (sharesDedicated(L, ctx))
+    stays.push(
+      `The AppArmor profiles and desktop app link file of ${RUNNER_USER}: that runner uses them (they share its names).`,
+    );
   if (L.instance) stays.push(`The shared tools folder ${ADMIN_DIR} and everything in it but ${L.toolsDir}.`);
   if (isWsl(sys))
     stays.push(
@@ -3159,7 +3178,7 @@ async function uninstall(sys, opts = {}) {
 function readServersFrom(list) {
   return list
     .filter((p) => p && typeof p.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id))
-    .map((p) => ({ id: p.id, label: String(p.label || p.id), serverUrl: String(p.serverUrl || '') }));
+    .map((p) => ({ id: p.id, label: printable(p.label || p.id), serverUrl: printable(p.serverUrl || '') }));
 }
 
 // ----------------------------------------------------------------------------------------------- main

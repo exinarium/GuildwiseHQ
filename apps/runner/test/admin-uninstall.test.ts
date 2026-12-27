@@ -511,6 +511,56 @@ describe.each([
       expect(out(m)).toContain('The user alice, their home folder');
       expect(await adm(['uninstall', '--user', 'guildwise-runner'], m.sys, null)).toBe(64);
     });
+
+  if (!instance)
+    it('--user next to the dedicated runner: its AppArmor profiles, app link and tree stay', async () => {
+      const m = machine(platform, { answers: ['UNINSTALL'] });
+      await install(m, null);
+      const home = person(platform).home;
+      const runnerRoot = `${home}/.local/share/guildwise/runner`;
+      const w = (p: string, text = 'x') => {
+        mkdirSync(dirname(join(m.root, p)), { recursive: true });
+        writeFileSync(join(m.root, p), text);
+      };
+      // a runner as alice left behind next to the dedicated one (migrate-user --finish keeps it)
+      w(`${runnerRoot}/1.12.0/aom-runner/cli.js`);
+      w(`${home}/.aom-runner/app-link.json`, JSON.stringify({ operator: 'alice' }));
+      w(
+        `${home}/.aom-runner/pairings.json`,
+        JSON.stringify({
+          pairings: [{ id: 'c-example-w3', label: 'bad\u001b[2Jlabel', serverUrl: 'https://c.example' }],
+        }),
+      );
+      w(`${home}/.config/aom-runner/policy.json`, '{}');
+      const linkDir = mac ? 'Library/Application Support/Guildwise' : '.config/guildwise';
+      const dedicatedLink = `${home}/${linkDir}/app-link.json`;
+      const profiles = mac ? [] : [L.apparmorProfile, `/etc/apparmor.d/${L.user}-bwrap`];
+      const dedicated = (t: Record<string, string>) =>
+        Object.fromEntries(
+          Object.entries(t).filter(
+            ([k]) =>
+              k.includes(`/${L.user}`) ||
+              k === dedicatedLink ||
+              k.startsWith('/etc/apparmor.d/') ||
+              k.startsWith('/usr/local/lib/guildwise/'),
+          ),
+        );
+      const before = dedicated(tree(m.root));
+      expect(existsSync(join(m.root, dedicatedLink))).toBe(true);
+      for (const p of profiles) expect(existsSync(join(m.root, p))).toBe(true);
+      m.calls.length = 0;
+      expect(await adm(['uninstall', '--user', 'alice'], m.sys, null)).toBe(0);
+      expect(dedicated(tree(m.root))).toEqual(before);
+      expect(m.users.has(L.user)).toBe(true);
+      expect(m.calls.some((c) => c.cmd === 'apparmor_parser')).toBe(false);
+      expect(existsSync(join(m.root, runnerRoot))).toBe(false);
+      expect(existsSync(join(m.root, home, '.aom-runner'))).toBe(false);
+      if (!mac) expect(out(m)).toContain(`The AppArmor profiles and desktop app link file of ${L.user}`);
+      expect(out(m)).toContain(`The other runner ${L.user}`);
+      // a runner-written label reaches the terminal without its control characters
+      expect(out(m)).toContain('bad?[2Jlabel');
+      expect(out(m)).not.toContain('\u001b');
+    });
 });
 
 describe('uninstall command line', () => {
