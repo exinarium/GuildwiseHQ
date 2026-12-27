@@ -16,7 +16,7 @@ export function integrationsLink(
   focus?: string,
   opts?: { connect?: boolean },
 ): string {
-  const base = workstationId ? `/workstations/${workstationId}/integrations` : '/integrations';
+  const base = workstationId ? `/settings/computers/${workstationId}/integrations` : '/integrations';
   const sp = new URLSearchParams();
   if (focus) sp.set('focus', focus);
   if (focus && opts?.connect) sp.set('connect', '1');

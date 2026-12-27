@@ -166,7 +166,7 @@ export function HomeStats({ summary }: { summary: HomeSummary }) {
       <Stat
         label="Computers"
         {...computers}
-        {...(summary.computers.total === 0 ? { to: '/workstations' } : {})}
+        {...(summary.computers.total === 0 ? { to: '/settings/computers' } : {})}
       />
       <Stat label="Cards done this week" {...cards} />
     </ul>

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const json = (body: unknown, status = 200) =>

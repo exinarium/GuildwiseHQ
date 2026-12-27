@@ -1185,10 +1185,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'phases#delivery-recipes',
   },
-  '/workstations': {
-    title: 'Workstations',
+  '/settings/computers': {
+    title: 'Computers',
     intro:
-      'The machines that run your agents: your own computers, a VPS or a GitHub Codespace. Add a workstation with the wizard, or pair one with a code.',
+      'The computers that run your agents: your own computers, a VPS or a GitHub Codespace, and the other computers that work for the organization. Add a computer with the wizard, or pair one with a code.',
     controls: [
       {
         name: 'Add a workstation',
@@ -1250,10 +1250,34 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         name: 'Unpair',
         text: 'Disconnect a workstation for good. Its runner token is revoked, cards claimed there go back to the queue and its agents wait to be re-homed. The dialog lists the places and environments that deployed from it: they are kept, marked "computer removed", and you choose another computer for each on the project\'s Environments page. Unpairing does not remove Guildwise from the computer: Settings > Computers shows the command that does.',
       },
+      {
+        name: 'Other computers',
+        text: 'The computers of other members that work for the organization: name, system, Online or Offline, and how many agents work there.',
+      },
+      {
+        name: 'Try to reconnect',
+        text: 'For a computer that stopped answering: says how to start Guildwise again there and watches for it for two minutes. Move its work hands its agents to another computer.',
+      },
+      {
+        name: 'Safety settings',
+        text: 'How careful your own computer is, and the settings behind it. Changes are approved with that computer’s passkey.',
+      },
+      {
+        name: 'Remove Guildwise from this computer',
+        text: 'The command that removes Guildwise from that computer, for its system, named runner or own-user runner, with Copy. It needs the administrator password, lists what it removes first, and --dry-run only shows the list. Then retire the computer on this page; unpairing alone leaves Guildwise on the computer. It also shows how to remove the Guildwise app.',
+      },
+      {
+        name: 'Checks on this computer',
+        text: 'Every check the computer last reported, and when the next ones are due. While none have arrived, the line says why and when they are expected: about a minute after it connects, then every six hours.',
+      },
+      {
+        name: 'Retire',
+        text: 'Owner and Admin: retire your own computer for good and hand its agents over. Removed computers that still hold agents are listed at the bottom with Hand over agents.',
+      },
     ],
     article: 'workstations-and-installer#add-a-workstation',
   },
-  '/workstations/:id/approvals': {
+  '/settings/computers/:id/approvals': {
     title: 'Approvals',
     intro:
       'What this workstation holds until you say yes, and the passkeys it may trust. The workstation decides: this page only shows its list and passes a passkey answer on.',
@@ -1340,31 +1364,6 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
     ],
     article: 'getting-started#your-settings',
-  },
-  '/settings/computers': {
-    title: 'Computers',
-    intro:
-      'One card per computer that works for the organization: whether it is online, its agents’ private space, its safety settings, its app version and the checks it last ran.',
-    controls: [
-      { name: 'Add a computer', text: 'Opens Add a workstation, to set up another computer.' },
-      {
-        name: 'Computer card',
-        text: 'Name, system, Online or Offline, and how many agents work there. Checks on this computer lists every check it last reported.',
-      },
-      {
-        name: 'Try to reconnect',
-        text: 'For a computer that stopped answering: says how to start Guildwise again there and watches for it for two minutes. Move its work hands its agents to another computer.',
-      },
-      {
-        name: 'Safety settings',
-        text: 'How careful your own computer is, and the settings behind it. Changes are approved with that computer’s passkey.',
-      },
-      {
-        name: 'Remove Guildwise from this computer',
-        text: 'The command that removes Guildwise from that computer, for its system, named runner or own-user runner, with Copy. It needs the administrator password, lists what it removes first, and --dry-run only shows the list. Then retire the computer on the Workstations page; unpairing alone leaves Guildwise on the computer. It also shows how to remove the Guildwise app.',
-      },
-    ],
-    article: 'workstations-and-installer#uninstalling',
   },
   '/settings/account': {
     title: 'Your account',
@@ -1611,7 +1610,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'organizations-and-roles#ownership-transfer',
   },
-  '/workstations/:id/devops-log': {
+  '/settings/computers/:id/devops-log': {
     title: 'DevOps commands',
     intro:
       'Every shell command a DevOps session ran on this workstation, for every organization it serves, and the commands the runner refused. Only the workstation owner sees it.',

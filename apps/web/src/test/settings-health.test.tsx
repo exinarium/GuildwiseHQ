@@ -152,7 +152,7 @@ describe('buildHealthLines', () => {
 
   it('maps every fix and phrases the waiting work', () => {
     expect(fixFor('free-disk-space', U(1)).to).toBe(`/settings/computers#computer-${U(1)}`);
-    expect(fixFor('create-approval-passkey', U(1)).to).toBe(`/workstations/${U(1)}/approvals`);
+    expect(fixFor('create-approval-passkey', U(1)).to).toBe(`/settings/computers/${U(1)}/approvals`);
     expect(fixFor('userns-bwrap', U(1))).toEqual({
       label: 'Fix',
       to: `/settings/computers#computer-${U(1)}`,
@@ -184,6 +184,11 @@ beforeEach(() => {
         headers: { 'content-type': 'application/json' },
       });
     }
+    if (u.endsWith('/api/workstations'))
+      return new Response(JSON.stringify({ workstations: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     if (u.includes('/move-targets'))
       return new Response(JSON.stringify({ workstations: [] }), {
         status: 200,
@@ -264,7 +269,7 @@ describe('Settings > Computers', () => {
     const empty = await screen.findByTestId('computers-empty');
     expect(empty).toHaveTextContent('No computer yet');
     expect(empty).toHaveTextContent('Agents need one to work on.');
-    expect(within(empty).getByRole('link', { name: 'Connect this computer' })).toBeInTheDocument();
+    expect(within(empty).getByRole('button', { name: 'Connect this computer' })).toBeInTheDocument();
   });
 
   it('shows an offline computer with since when, its waiting work and Try to reconnect', async () => {

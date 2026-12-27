@@ -217,7 +217,9 @@ describe.each([
     expect(text).toContain('Stays on this computer');
     for (const p of ['Homebrew', 'Node.js', 'git', 'Claude Code', 'Docker Desktop'])
       expect(text).toContain(p);
-    expect(text).toContain('retire primary on https://a.example in Guildwise');
+    expect(text).toContain(
+      'after this, retire primary in Guildwise under Settings > Computers (https://a.example/settings/computers).',
+    );
     expect(text).toContain('Dry run: nothing was changed.');
     expect(state(m)).toEqual(after);
     expect(mutating(m.calls)).toEqual([]);
@@ -251,8 +253,12 @@ describe.each([
     }
     const text = out(m);
     expect(text).toContain(`Runner ${L.user} is removed.`);
-    expect(text).toContain('Still to do: retire primary on https://a.example in Guildwise (Computers page).');
-    expect(text).toContain('Still to do: retire second on https://b.example in Guildwise (Computers page).');
+    expect(text).toContain(
+      'Still to do: retire primary in Guildwise under Settings > Computers (https://a.example/settings/computers).',
+    );
+    expect(text).toContain(
+      'Still to do: retire second in Guildwise under Settings > Computers (https://b.example/settings/computers).',
+    );
     expect(text).toMatch(/Homebrew, Node\.js, git, gh, Claude Code, Docker Engine or Docker Desktop/);
     for (const c of m.calls) expect(c.cmd).not.toMatch(/brew|npm|apt|dpkg/);
     expect(existsSync(join(m.root, '/opt/homebrew/bin/brew'))).toBe(true);
@@ -267,10 +273,10 @@ describe.each([
     expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
     expect(state(m)).toEqual(before);
     expect(out(m)).toContain(
-      'Still to do: retire primary on https://a.example in Guildwise (Computers page).',
+      'Still to do: retire primary in Guildwise under Settings > Computers (https://a.example/settings/computers).',
     );
     expect(out(m)).toContain(
-      'Still to do: retire second on https://b.example in Guildwise (Computers page).',
+      'Still to do: retire second in Guildwise under Settings > Computers (https://b.example/settings/computers).',
     );
   });
 

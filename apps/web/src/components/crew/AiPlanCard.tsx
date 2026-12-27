@@ -29,7 +29,7 @@ export function AiPlanCard({ crew, seats }: { crew: CrewPreset; seats: AiSeats }
       {seats.state === 'none' && (
         <p className="mt-1 flex flex-wrap items-center gap-2" data-testid="ai-plan-none">
           <span className="text-fg">{NO_AI_ROW}</span>
-          <Link to="/workstations" className="font-medium text-brand-text hover:underline">
+          <Link to="/settings/computers" className="font-medium text-brand-text hover:underline">
             {DO_THIS}
           </Link>
         </p>

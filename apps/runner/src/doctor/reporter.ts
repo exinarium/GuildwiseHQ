@@ -1,9 +1,7 @@
-import type { PreflightReport } from '@aom/shared';
+import { PREFLIGHT_FIRST_DELAY_MS, PREFLIGHT_INTERVAL_MS, type PreflightReport } from '@aom/shared';
 
-/** The first report goes out this long after `welcome`, not during start-up. */
-export const PREFLIGHT_FIRST_DELAY_MS = 60_000;
-/** Then every six hours: some checks are heavy (the PDF renderer starts a browser, the SSH check opens a connection). */
-export const PREFLIGHT_INTERVAL_MS = 6 * 60 * 60_000;
+/** The first report goes out a minute after `welcome`, then every six hours (shared with the server's health page). */
+export { PREFLIGHT_FIRST_DELAY_MS, PREFLIGHT_INTERVAL_MS };
 
 export interface PreflightReporterDeps {
   /** Runs the doctor checks once and returns the redacted report (`buildReport(await evaluateDoctor(probes))`). */

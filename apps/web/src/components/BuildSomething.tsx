@@ -59,7 +59,7 @@ export function BuildSomething({ project }: { project: ProjectDto }) {
             hasStation,
             'A workstation',
             'The computer that runs the work, yours or a server you rent.',
-            <ButtonLink to="/workstations?add=1" data-testid="build-workstation">
+            <ButtonLink to="/settings/computers?add=1" data-testid="build-workstation">
               Add a workstation
             </ButtonLink>,
             'workstation',

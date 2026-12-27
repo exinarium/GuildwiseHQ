@@ -229,7 +229,7 @@ export async function listSystemSchedules(ctx: Ctx, userId: string): Promise<Sys
       when: `Every ${w.hygiene_interval_hours} hour${w.hygiene_interval_hours === 1 ? '' : 's'}`,
       lastRunAt: iso(last),
       nextRunAt: new Date(base.getTime() + w.hygiene_interval_hours * 3_600_000).toISOString(),
-      configureAt: '/workstations',
+      configureAt: '/settings/computers',
     });
   }
   const orgs = await rows(

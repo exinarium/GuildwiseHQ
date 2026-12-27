@@ -315,7 +315,7 @@ const windowsFlow = new WindowsFlow({
 async function startOffice(server: string, reason: 'no_admin' | 'virtualization_off'): Promise<void> {
   const link = controller.pendingLink();
   if (!link) {
-    void shell.openExternal(`${server}/workstations`);
+    void shell.openExternal(`${server}/settings/computers`);
     return;
   }
   // a waiting screen while the office runner installs, and a banner when it did not

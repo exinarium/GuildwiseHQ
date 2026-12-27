@@ -3103,10 +3103,15 @@ function checkUninstallDataDir(sys, u, dataRoot) {
     );
 }
 
+/** The Computers page of a server, where Retire is (Settings > Computers). */
+function computersPage(serverUrl) {
+  return `${String(serverUrl).replace(/\/+$/, '')}/settings/computers`;
+}
+
 function retireLines(servers) {
   return servers.map(
     (s) =>
-      `Guildwise is not told: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page) after this.`,
+      `Guildwise is not told: after this, retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}).`,
   );
 }
 
@@ -3236,7 +3241,10 @@ async function uninstall(sys, opts = {}) {
   removeIfEmpty(sys, STATE_DIR);
   note(sys, `Runner ${name} is removed.`);
   for (const s of ctx.servers)
-    note(sys, `Still to do: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page).`);
+    note(
+      sys,
+      `Still to do: retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}).`,
+    );
   note(sys, 'Stayed on this computer:');
   for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);
   note(

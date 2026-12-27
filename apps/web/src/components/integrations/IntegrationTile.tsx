@@ -228,8 +228,8 @@ export function IntegrationTile({
       )}
       {isSsh && (
         <p className="mt-2 text-sm">
-          <Link to="/workstations" className="text-brand-text underline" data-testid="ssh-manage">
-            Manage SSH keys on the Workstations page (Git hosts)
+          <Link to="/settings/computers" className="text-brand-text underline" data-testid="ssh-manage">
+            Manage SSH keys on the Computers page (Git hosts)
           </Link>
         </p>
       )}

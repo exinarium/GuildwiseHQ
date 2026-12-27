@@ -22,7 +22,7 @@ export function WorkstationChooser({
         <li key={w.id}>
           <Panel>
             <Link
-              to={`/workstations/${w.id}/integrations${search}`}
+              to={`/settings/computers/${w.id}/integrations${search}`}
               onClick={() => onChoose(w.id)}
               className="flex flex-wrap items-center gap-3 rounded-control focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none"
               data-testid={`choose-${w.id}`}

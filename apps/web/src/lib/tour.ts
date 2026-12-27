@@ -381,6 +381,6 @@ export function tourSteps(role: TourRole, nav: ReadonlySet<string>): TourStep[] 
 /** The step to show after the last one of the list when the user has no workstation yet. */
 export const WORKSTATION_OFFER = {
   label: 'Add a workstation',
-  to: '/workstations?add=1',
+  to: '/settings/computers?add=1',
   text: 'You have no workstation yet, and agents need one to run. Add one now: the wizard installs everything for you.',
 };

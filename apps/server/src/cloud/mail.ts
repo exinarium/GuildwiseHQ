@@ -16,7 +16,7 @@ export function cloudProblemMail(opts: {
     heading: opts.title,
     origin: opts.origin,
     body: [opts.text, `Cards that need this workstation wait until it runs again.`],
-    cta: { label: `Open ${PRODUCT}`, url: `${opts.origin.replace(/\/+$/, '')}/workstations` },
+    cta: { label: `Open ${PRODUCT}`, url: `${opts.origin.replace(/\/+$/, '')}/settings/computers` },
     note: 'You receive this because you set up this cloud workstation.',
   });
 }
