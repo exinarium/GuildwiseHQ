@@ -85,6 +85,20 @@ describe('buildSetupHub', () => {
     expect(SetupHubSchema.parse(hub)).toEqual(hub);
   });
 
+  it('lands on /start only for a person who was never shown the setup', () => {
+    expect(buildSetupHub(facts(), { ...viewer, startSeen: false }).landOnStart).toBe(true);
+    expect(buildSetupHub(facts(), { ...viewer, startSeen: true }).landOnStart).toBe(false);
+    const project = { project: { name: 'Pawsome Booking', key: 'PAW' }, agentsHired: 0 };
+    expect(buildSetupHub(facts(project), viewer).landOnStart).toBe(false);
+    expect(buildSetupHub(facts(project), { ...viewer, startSeen: true }).landOnStart).toBe(false);
+    const allDone = facts({
+      computers: [computer({ runtimes: [claude], gitConnections: [github] })],
+      ...project,
+    });
+    expect(buildSetupHub(allDone, { ...viewer, startSeen: false }).landOnStart).toBe(false);
+    expect(buildSetupHub(allDone, { ...viewer, startSeen: true }).landOnStart).toBe(false);
+  });
+
   it('each required step done in turn moves the resume step on and fills the done values', () => {
     let hub = buildSetupHub(facts({ computers: [computer()], checksPassed: 6 }), viewer);
     expect(step(hub, 'computer')).toMatchObject({

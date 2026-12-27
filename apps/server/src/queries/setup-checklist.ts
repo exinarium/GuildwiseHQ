@@ -53,12 +53,13 @@ export async function getSetupChecklist(
   orgId: string,
   role: OrgRole | null,
 ): Promise<SetupChecklist> {
-  const dismissed =
-    (
-      await one<{ d: boolean }>(ctx.pool, 'SELECT setup_checklist_dismissed AS d FROM users WHERE id=$1', [
-        userId,
-      ])
-    )?.d === true;
+  const prefs = await one<{ d: boolean; s: boolean }>(
+    ctx.pool,
+    'SELECT setup_checklist_dismissed AS d, setup_start_seen_at IS NOT NULL AS s FROM users WHERE id=$1',
+    [userId],
+  );
+  const dismissed = prefs?.d === true;
+  const startSeen = prefs?.s === true;
   if (role === null) return { steps: [], doneCount: 0, complete: false, dismissed, hub: null };
   const manager = isOrgManager({ orgRole: role });
   const org = await one<{ plan: string; features: unknown }>(
@@ -142,6 +143,7 @@ export async function getSetupChecklist(
     userId,
     manager,
     business,
+    startSeen,
   });
 
   const checklist = summarize(

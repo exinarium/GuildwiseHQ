@@ -113,7 +113,7 @@ export const SetupHubSchema = z.object({
   allRequiredDone: z.boolean(),
   /** The first required step not done; else the optional one if not done; else null. */
   resumeAt: SetupHubStepId.nullable(),
-  /** A new organization: sent to `/start` instead of the board. */
+  /** A new person in an organization with no project, never shown the setup: `/` sends them to `/start` once. */
   landOnStart: z.boolean(),
   /** The systems this server offers the desktop app for (none: the computer step shows the terminal installer). */
   desktopSystems: z.array(InstallerOsSchema).max(3).optional(),

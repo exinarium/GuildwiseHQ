@@ -2,6 +2,7 @@ import { SetupChecklistSchema, streamId, UpdateSetupChecklistRequestSchema } fro
 import type { FastifyInstance } from 'fastify';
 import { requireOrg } from '../auth/guards.ts';
 import { userActor, userScope } from '../commands/common.ts';
+import { markSetupStartSeen } from '../commands/reporting.ts';
 import type { Ctx } from '../context.ts';
 import { getSetupChecklist } from '../queries/setup-checklist.ts';
 import { typed } from './util.ts';
@@ -31,6 +32,13 @@ export function setupChecklistRoutes(ctx: Ctx) {
         },
       ]);
       return SetupChecklistSchema.parse(await getSetupChecklist(ctx, user.id, a.orgId, a.role));
+    });
+
+    // The setup hub was shown: `/` stops sending this person to /start by itself. Answers the fresh hub.
+    app.put('/api/setup-checklist/start-seen', async (req) => {
+      const a = await requireOrg(ctx, req);
+      await markSetupStartSeen(ctx, a.session.user);
+      return SetupChecklistSchema.parse(await getSetupChecklist(ctx, a.session.user.id, a.orgId, a.role));
     });
   };
 }

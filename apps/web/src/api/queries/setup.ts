@@ -1,6 +1,7 @@
-import { SetupChecklistSchema } from '@aom/shared';
-import { useQuery } from '@tanstack/react-query';
-import { get } from '../client.ts';
+import { type MeResponse, type SetupChecklist, SetupChecklistSchema } from '@aom/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { get, put } from '../client.ts';
+import { meKey } from './auth.ts';
 
 export const setupKey = ['setup-checklist'] as const;
 
@@ -22,6 +23,28 @@ export function useSetupChecklist(enabled = true, opts: { live?: boolean } = {})
             q.state.data?.hub?.steps.some((s) => s.state === 'waiting') ? 5_000 : 20_000,
         }
       : { staleTime: 15_000, refetchInterval: 60_000 }),
+  });
+}
+
+/**
+ * The setup hub was shown to this person: `/` stops sending them to `/start` by itself (kept on the server, so it
+ * holds on every device). The cache says so at once; a refetch already under way is cancelled first, so it cannot
+ * bring `landOnStart` back and bounce the person to the setup when they leave it.
+ */
+export function useMarkSetupStartSeen() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => put('/setup-checklist/start-seen', {}, SetupChecklistSchema),
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: setupKey });
+      qc.setQueryData<SetupChecklist>(setupKey, (c) =>
+        c?.hub ? { ...c, hub: { ...c.hub, landOnStart: false } } : c,
+      );
+      qc.setQueryData<MeResponse | null>(meKey, (me) =>
+        me ? { ...me, user: { ...me.user, setupStartSeen: true } } : me,
+      );
+    },
+    onSuccess: (c) => qc.setQueryData(setupKey, c),
   });
 }
 

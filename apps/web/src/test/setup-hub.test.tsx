@@ -66,6 +66,36 @@ function mockFetch(get: () => unknown) {
   );
 }
 
+/**
+ * A server that remembers whether this person was shown the setup: the hub lands on /start until
+ * `PUT /api/setup-checklist/start-seen` arrives. Records every request as `METHOD path`.
+ */
+function mockSeenServer(steps: () => SetupHub, seen = false) {
+  const calls: string[] = [];
+  const state = { seen };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+      const method = (init?.method ?? 'GET').toUpperCase();
+      calls.push(`${method} ${url.replace(/^https?:\/\/[^/]+/, '')}`);
+      if (url.includes('/api/setup-checklist/start-seen') && method === 'PUT') state.seen = true;
+      if (url.includes('/api/setup-checklist')) {
+        const h = steps();
+        return json({
+          steps: [],
+          doneCount: 0,
+          complete: false,
+          dismissed: false,
+          hub: { ...h, landOnStart: h.landOnStart && !state.seen },
+        });
+      }
+      return json({});
+    }),
+  );
+  return { calls, state, marks: () => calls.filter((c) => c.startsWith('PUT') && c.includes('start-seen')) };
+}
+
 function renderAt(path: string, el: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return {
@@ -145,7 +175,9 @@ describe('the setup hub page', () => {
     expect(within(first).getByText('Connect this computer')).toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).toBe(first));
     expect(screen.getByText('What gets installed, and what stays with you')).toBeInTheDocument();
-    expect(screen.queryByText('Go to Home')).not.toBeInTheDocument();
+    // the way out is there but quiet: the steps keep the focus and the primary look
+    expect(screen.getByTestId('hub-go-home')).toHaveTextContent('Go to Home');
+    expect(screen.getByTestId('hub-go-home').className).not.toMatch(/bg-brand/);
   });
 
   it('resumes at the first step not done and shows done lines with the values', async () => {
@@ -208,6 +240,65 @@ describe('the setup hub page', () => {
     expect(await screen.findByText('You are set up.')).toBeInTheDocument();
     expect(screen.getByTestId('hub-go-home')).toHaveAttribute('href', '/home');
     expect(screen.getByTestId('hub-step-devices')).toHaveAttribute('data-current', 'true');
+  });
+
+  it('a person sent here for the first time: the page tells the server once, and / stops sending them back', async () => {
+    const server = mockSeenServer(fresh);
+    const { qc } = renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByTestId('hub-step-computer')).toBeInTheDocument();
+    await waitFor(() => expect(server.marks()).toEqual(['PUT /api/setup-checklist/start-seen']));
+    expect(server.state.seen).toBe(true);
+    await waitFor(() =>
+      expect(qc.getQueryData<{ hub: SetupHub }>(['setup-checklist'])?.hub.landOnStart).toBe(false),
+    );
+    // a later refetch (a live event) does not mark again
+    await qc.invalidateQueries({ queryKey: ['setup-checklist'] });
+    await waitFor(() => expect(server.calls.filter((c) => c.startsWith('GET')).length).toBeGreaterThan(1));
+    expect(server.marks()).toHaveLength(1);
+  });
+
+  it('a person who was already shown the setup: opening it again sends nothing', async () => {
+    const server = mockSeenServer(fresh, true);
+    renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByTestId('hub-step-computer')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(server.calls.some((c) => c.startsWith('GET /api/setup-checklist'))).toBe(true),
+    );
+    expect(server.marks()).toEqual([]);
+  });
+
+  it('can be left at any step: Go to Home while the setup is open, and the logo leads Home', async () => {
+    mockSeenServer(fresh);
+    renderAt('/start-test', <SetupHubPage />);
+    expect(await screen.findByTestId('hub-step-computer')).toBeInTheDocument();
+    expect(screen.getByTestId('setup-hub')).toHaveAttribute('data-all-done', 'false');
+    expect(screen.getByTestId('hub-go-home')).toHaveAttribute('href', '/home');
+    expect(screen.getByTestId('hub-go-home')).toHaveTextContent('Go to Home');
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/');
+  });
+
+  it('leaving mid-way for Home stays on Home (no bounce back to /start)', async () => {
+    const server = mockSeenServer(fresh);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<RootRedirect>{<p>home page</p>}</RootRedirect>} />
+            <Route path="/start" element={<SetupHubPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    // the first visit to / opens the setup by itself
+    expect(await screen.findByTestId('setup-hub')).toBeInTheDocument();
+    await waitFor(() => expect(server.marks()).toHaveLength(1));
+    fireEvent.click(screen.getByRole('link', { name: 'Home' }));
+    expect(await screen.findByText('home page')).toBeInTheDocument();
+    // a refetch of the setup keeps them on Home
+    await qc.invalidateQueries({ queryKey: ['setup-checklist'] });
+    expect(screen.getByText('home page')).toBeInTheDocument();
+    expect(screen.queryByTestId('setup-hub')).not.toBeInTheDocument();
   });
 
   it('updates without a reload when the setup is refetched (a live event)', async () => {
@@ -324,6 +415,13 @@ describe('landing', () => {
     mockFetch(fresh);
     renderAt('/', <RootRedirect />);
     expect(await screen.findByText('hub page')).toBeInTheDocument();
+  });
+
+  it('after the first time, / stays on Home even with no project and the setup open', async () => {
+    mockFetch(() => hub(fresh().steps, { landOnStart: false }));
+    renderAt('/', <RootRedirect>{<p>home page</p>}</RootRedirect>);
+    expect(await screen.findByText('home page')).toBeInTheDocument();
+    expect(screen.queryByText('hub page')).not.toBeInTheDocument();
   });
 
   it('leaves an organization that is set up where it was', async () => {
