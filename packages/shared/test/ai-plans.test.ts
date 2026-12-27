@@ -4,11 +4,15 @@ import {
   type AiPlanId,
   aiCapacityOf,
   aiPlanChoiceKey,
+  aiPlanChoiceTarget,
   aiPlanNumbers,
+  aiPlanRow,
   aiPlanTableOf,
+  aiSignInChanged,
   type CapacityAccountInput,
   ClaudeAccountInfoSchema,
   capacityInputsOf,
+  detectedPlanChanges,
   planOfAccount,
   SetAiPlanCapacityRequestSchema,
   SetAiPlanChoiceRequestSchema,
@@ -37,11 +41,50 @@ describe('AI_PLANS', () => {
     expect(new Set(AI_PLANS.map((p) => p.id)).size).toBe(AI_PLANS.length);
     for (const p of AI_PLANS) expect(p.defaultAgentsAtOnce).toBeGreaterThanOrEqual(1);
   });
-  it('ships the design defaults: Claude 3, ChatGPT 2, Gemini 2, API key 4', () => {
-    expect(TABLE.claude_max_20x).toBe(3);
+  it('ships the design defaults: Claude 3 (Ultra 10), ChatGPT 2, Gemini 2, API key 4', () => {
+    expect(TABLE.claude_max_20x).toBe(10);
+    expect(TABLE.claude_pro).toBe(3);
+    expect(TABLE.claude_max_5x).toBe(3);
+    expect(TABLE.claude_team).toBe(3);
+    expect(TABLE.claude_enterprise).toBe(3);
     expect(TABLE.chatgpt_plus).toBe(2);
     expect(TABLE.gemini_google_ai).toBe(2);
     expect(TABLE.api_key).toBe(4);
+  });
+});
+
+describe('Ultra (Max 20x)', () => {
+  it('keeps the id, is labelled Ultra (Max 20x) and defaults to 10', () => {
+    expect(aiPlanRow('claude_max_20x')).toEqual({
+      id: 'claude_max_20x',
+      provider: 'claude',
+      label: 'Ultra (Max 20x)',
+      defaultAgentsAtOnce: 10,
+    });
+    expect(aiPlanRow('claude_max_5x').label).toBe('Claude Max 5x');
+  });
+  it('uses the operator number over the new default, and 10 without one', () => {
+    const over = aiPlanTableOf({ claude_max_20x: 5 }).find((r) => r.id === 'claude_max_20x');
+    expect(over).toMatchObject({
+      agentsAtOnce: 5,
+      defaultAgentsAtOnce: 10,
+      overridden: true,
+      label: 'Ultra (Max 20x)',
+    });
+    const none = aiPlanTableOf({}).find((r) => r.id === 'claude_max_20x');
+    expect(none).toMatchObject({ agentsAtOnce: 10, overridden: false });
+    const table = aiPlanNumbers(aiPlanTableOf({ claude_max_20x: 5 }));
+    expect(run([acct()], {}, table).accounts[0]).toMatchObject({ agentsAtOnce: 5 });
+    expect(run([acct()]).accounts[0]).toMatchObject({ agentsAtOnce: 10, planLabel: 'Ultra (Max 20x)' });
+  });
+  it('detects the Ultra plan under its new and old names', () => {
+    for (const planFacts of [
+      { type: 'max', tier: 'default_claude_max_20x' },
+      { type: 'ultra' },
+      { type: 'claude_ultra' },
+      { tier: 'default_claude_ultra' },
+    ])
+      expect(planOfAccount('claude-code', { planFacts })).toEqual({ id: 'claude_max_20x' });
   });
 });
 
@@ -118,23 +161,23 @@ describe('planOfAccount', () => {
 });
 
 describe('aiCapacityOf', () => {
-  it('sizes one Claude Max 20x account at three', () => {
+  it('sizes one Ultra (Max 20x) account at ten', () => {
     const r = run([acct()]);
-    expect(r.org).toEqual({ state: 'known', seats: 3, label: 'Claude' });
+    expect(r.org).toEqual({ state: 'known', seats: 10, label: 'Claude' });
     expect(r.accounts[0]).toMatchObject({
       planId: 'claude_max_20x',
-      planLabel: 'Claude Max 20x',
+      planLabel: 'Ultra (Max 20x)',
       planSource: 'detected',
-      agentsAtOnce: 3,
+      agentsAtOnce: 10,
       candidates: [],
     });
   });
   it('counts the same account on two computers once', () => {
-    expect(run([acct(), acct({ workstationId: 'w2' })]).org).toMatchObject({ seats: 3 });
+    expect(run([acct(), acct({ workstationId: 'w2' })]).org).toMatchObject({ seats: 10 });
   });
   it('adds Claude and Codex and calls the label AI', () => {
     const codex = acct({ scope: 'codex', email: 'b@x.io', planFacts: { type: 'plus' } });
-    expect(run([acct(), codex]).org).toEqual({ state: 'known', seats: 5, label: 'AI' });
+    expect(run([acct(), codex]).org).toEqual({ state: 'known', seats: 12, label: 'AI' });
   });
   it('sizes an API key at four', () => {
     expect(run([acct({ source: 'api_key', email: undefined, planFacts: undefined })]).org).toEqual({
@@ -153,7 +196,7 @@ describe('aiCapacityOf', () => {
     expect(run([]).org).toEqual({ state: 'none' });
     expect(run([acct({ usable: false })]).org).toEqual({ state: 'none' });
   });
-  it('uses a chosen plan, ignores a stale one, and a detected plan wins', () => {
+  it('uses a chosen plan, ignores a stale one, and a chosen plan beats a detected one', () => {
     const tok = acct({ planFacts: undefined, source: 'token' });
     const key = aiPlanChoiceKey('w1', 'claude-code', 'main');
     expect(run([tok], { [key]: 'claude_pro' }).accounts[0]).toMatchObject({
@@ -163,13 +206,37 @@ describe('aiCapacityOf', () => {
     });
     expect(run([tok], { [key]: 'chatgpt_plus' }).org).toEqual({ state: 'unknown' });
     expect(run([acct()], { [key]: 'claude_pro' }).accounts[0]).toMatchObject({
+      planId: 'claude_pro',
+      planSource: 'chosen',
+      agentsAtOnce: 3,
+    });
+    expect(run([acct()], { [key]: 'chatgpt_plus' }).accounts[0]).toMatchObject({
       planId: 'claude_max_20x',
       planSource: 'detected',
     });
   });
+  it('lists the rows Change may pick: the provider rows, none for a key or a single row', () => {
+    const claudeRows = AI_PLANS.filter((p) => p.provider === 'claude').map((p) => p.id);
+    expect(run([acct()]).accounts[0]?.options).toEqual(claudeRows);
+    const tok = acct({ planFacts: undefined, source: 'token' });
+    expect(
+      run([tok], { [aiPlanChoiceKey('w1', 'claude-code', 'main')]: 'claude_pro' }).accounts[0]?.options,
+    ).toEqual(claudeRows);
+    expect(run([acct({ planFacts: { type: 'max' } })]).accounts[0]?.options).toEqual([
+      'claude_max_5x',
+      'claude_max_20x',
+    ]);
+    expect(run([acct({ source: 'api_key', planFacts: undefined })]).accounts[0]?.options).toEqual([]);
+    expect(run([acct({ scope: 'gemini', planFacts: undefined })]).accounts[0]?.options).toEqual([]);
+    expect(run([acct({ scope: 'direct', planFacts: undefined })]).accounts[0]?.options).toEqual([]);
+    const choice = { [aiPlanChoiceKey('w1', 'gemini', 'main')]: 'gemini_google_ai' };
+    expect(run([acct({ scope: 'gemini', planFacts: undefined })], choice).accounts[0]?.planSource).toBe(
+      'detected',
+    );
+  });
   it('still counts a limited account', () => {
     expect(run([acct({ usage: 'limited', limitedUntil: '2026-12-17T18:00:00.000Z' })]).org).toMatchObject({
-      seats: 3,
+      seats: 10,
     });
   });
   it('follows the operator table', () => {
@@ -186,7 +253,7 @@ describe('aiCapacityOf', () => {
   it('lists only the viewer’s own accounts, but counts the others', () => {
     const other = acct({ workstationId: 'w9', mine: false, email: 'z@x.io' });
     const r = run([acct(), other]);
-    expect(r.org).toMatchObject({ seats: 6 });
+    expect(r.org).toMatchObject({ seats: 20 });
     expect(r.accounts.map((a) => a.email)).toEqual(['a@x.io']);
   });
 });
@@ -232,5 +299,59 @@ describe('ClaudeAccountInfoSchema', () => {
       type: 'max',
     });
     expect(ClaudeAccountInfoSchema.parse(base).planFacts).toBeUndefined();
+  });
+});
+
+describe('aiPlanChoiceTarget', () => {
+  it('maps an AI integration instance to its choice key, other kinds to null', () => {
+    expect(aiPlanChoiceTarget('claude-code', '')).toEqual({ scope: 'claude-code', account: 'main' });
+    expect(aiPlanChoiceTarget('codex', 'work')).toEqual({ scope: 'codex', account: 'work' });
+    expect(aiPlanChoiceTarget('github', '')).toBeNull();
+    expect(aiPlanChoiceTarget('claude-code', 'Not A Key!')).toBeNull();
+  });
+});
+
+describe('aiSignInChanged', () => {
+  const s = {
+    method: 'oauth_token',
+    account: 'a@x.io',
+    savedAt: '2026-12-01T10:00:00.000Z',
+    keyEnding: 'ab12',
+  };
+  it('fires when a field both sides report differs', () => {
+    expect(aiSignInChanged(s, { ...s, savedAt: '2026-12-02T10:00:00.000Z' })).toBe(true);
+    expect(aiSignInChanged(s, { ...s, account: 'b@x.io' })).toBe(true);
+    expect(aiSignInChanged(s, { ...s, method: 'cli' })).toBe(true);
+    expect(aiSignInChanged(s, { ...s, keyEnding: 'zz99' })).toBe(true);
+  });
+  it('does not fire on an unchanged re-report, a case change or a field only one side has', () => {
+    expect(aiSignInChanged(s, { ...s })).toBe(false);
+    expect(aiSignInChanged(s, { ...s, account: 'A@X.io' })).toBe(false);
+    expect(aiSignInChanged({ method: 'cli' }, { ...s, method: 'cli' })).toBe(false);
+    expect(aiSignInChanged(s, { method: s.method })).toBe(false);
+    expect(aiSignInChanged(undefined, s)).toBe(false);
+  });
+});
+
+describe('detectedPlanChanges', () => {
+  const rt = (planFacts?: { type?: string; tier?: string }, key = 'main') => [
+    {
+      id: 'claude-code',
+      available: true,
+      accounts: [{ key, source: 'default', login: 'ok', usage: 'ok', ...(planFacts ? { planFacts } : {}) }],
+    },
+  ];
+  it('lists an account whose detected plan id changed', () => {
+    expect(detectedPlanChanges(rt({ type: 'pro' }), rt({ type: 'ultra' }))).toEqual([
+      { scope: 'claude-code', account: 'main' },
+    ]);
+  });
+  it('ignores the same id, a flap to rows to choose from, new accounts and bad input', () => {
+    expect(detectedPlanChanges(rt({ type: 'pro' }), rt({ type: 'pro' }))).toEqual([]);
+    expect(detectedPlanChanges(rt({ type: 'pro' }), rt())).toEqual([]);
+    expect(detectedPlanChanges(rt(), rt({ type: 'pro' }))).toEqual([]);
+    expect(detectedPlanChanges(rt({ type: 'pro' }), rt({ type: 'ultra' }, 'work'))).toEqual([]);
+    expect(detectedPlanChanges(null, rt({ type: 'pro' }))).toEqual([]);
+    expect(detectedPlanChanges([{ nope: 1 }], rt({ type: 'pro' }))).toEqual([]);
   });
 });

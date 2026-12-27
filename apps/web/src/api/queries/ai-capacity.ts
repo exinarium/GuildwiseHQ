@@ -31,12 +31,15 @@ export function useAiPlans() {
   return useQuery({ queryKey: ['ai-plans'], queryFn: () => get('/ai-plans', AiPlanCapacityListSchema) });
 }
 
-/** The owner chooses the plan of an account whose plan the computer cannot read. */
+/**
+ * The owner chooses the plan of an account (the computer cannot read it, or Change). The capacity is refetched before
+ * the mutation settles, so a picker closed on success shows the new plan at once.
+ */
 export function useSetAiPlanChoice(workstationId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (b: SetAiPlanChoiceRequest) => put(`/workstations/${workstationId}/ai-plan`, b),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ai-capacity'] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['ai-capacity'] }),
   });
 }
 
