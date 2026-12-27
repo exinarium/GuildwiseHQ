@@ -2304,7 +2304,13 @@ export const HelloSchema = msg('hello', {
 /** Runner -> server, leave socket only: unlink this workstation (after a signed hello with purpose 'leave'). */
 export const WorkstationLeaveSchema = msg('workstation.leave', {});
 /** Why the leave socket refused (a string on the wire, so a newer reason never fails an older runner's parse). */
-export const LEAVE_REFUSALS = ['hello_first', 'not_leave_hello', 'not_signed', 'not_a_runner', 'server_error'] as const;
+export const LEAVE_REFUSALS = [
+  'hello_first',
+  'not_leave_hello',
+  'not_signed',
+  'not_a_runner',
+  'server_error',
+] as const;
 export type LeaveRefusal = (typeof LEAVE_REFUSALS)[number];
 /** Server -> runner, leave socket only: the answer to `workstation.leave`; the server closes the socket after it. */
 export const WorkstationLeftSchema = msg('workstation.left', {

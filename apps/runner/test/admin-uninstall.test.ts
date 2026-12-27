@@ -331,13 +331,13 @@ describe.each([
         if (!mac) expect(iUnpairB).toBeLessThan(at((c) => c.cmd === 'userdel'));
         const text = out(m);
         expect(text).toContain('Guildwise https://a.example unlinked primary.');
-        expect(text).toContain(
-          `Could not tell https://b.example that second leaves (${detail}`,
-        );
+        expect(text).toContain(`Could not tell https://b.example that second leaves (${detail}`);
         expect(text).toContain('retire it in Guildwise (Computers page) by hand.');
         expect(text).toContain('primary is unlinked on https://a.example.');
         expect(text).not.toContain('Still to do: retire primary');
-        expect(text).toContain('Still to do: retire second on https://b.example in Guildwise (Computers page).');
+        expect(text).toContain(
+          'Still to do: retire second on https://b.example in Guildwise (Computers page).',
+        );
       },
     );
 
@@ -355,11 +355,15 @@ describe.each([
         const told = servers({ code: 1, stdout: '', stderr: 'boom' });
         const { m, before } = await installed({
           answers: ['UNINSTALL', 'UNINSTALL'],
-          handle: (c, sys) => (c.cmd === 'userdel' ? { code: 1, stdout: '', stderr: 'interrupted' } : told(c, sys)),
+          handle: (c, sys) =>
+            c.cmd === 'userdel' ? { code: 1, stdout: '', stderr: 'interrupted' } : told(c, sys),
         });
         expect(await adm(['uninstall'], m.sys, instance)).not.toBe(0);
         const record = JSON.parse(
-          readFileSync(join(m.root, `/var/lib/guildwise/uninstall${instance ? `-${instance}` : ''}.json`), 'utf8'),
+          readFileSync(
+            join(m.root, `/var/lib/guildwise/uninstall${instance ? `-${instance}` : ''}.json`),
+            'utf8',
+          ),
         );
         expect(record.left).toEqual(['a-example-w1']);
         m.setHandle(undefined); // a rerun can no longer ask any server
@@ -368,7 +372,9 @@ describe.each([
         expect(state(m)).toEqual(before);
         const text = out(m);
         expect(text).toContain('primary is unlinked on https://a.example.');
-        expect(text).toContain('Still to do: retire second on https://b.example in Guildwise (Computers page).');
+        expect(text).toContain(
+          'Still to do: retire second on https://b.example in Guildwise (Computers page).',
+        );
       });
   });
 

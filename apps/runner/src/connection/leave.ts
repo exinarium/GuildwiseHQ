@@ -74,13 +74,15 @@ export function leaveServer(opts: {
       const parsed = WorkstationLeftSchema.safeParse(json);
       if (!parsed.success) return; // anything else is ignored: nothing is acked and nothing runs
       const m = parsed.data;
-      if (m.ok && m.alreadyUnlinked) done('already_unlinked', 'the server had already unlinked this computer');
+      if (m.ok && m.alreadyUnlinked)
+        done('already_unlinked', 'the server had already unlinked this computer');
       else if (m.ok) done('left', 'the server unlinked this computer');
       else done('refused', `the server refused the leave (${m.reason ?? 'no reason given'})`);
     });
     ws.on('unexpected-response', (_req, res) => {
       const code = res.statusCode ?? 0;
-      if (code === 401 || code === 403) done('refused', `the server rejected the runner token (HTTP ${code})`);
+      if (code === 401 || code === 403)
+        done('refused', `the server rejected the runner token (HTTP ${code})`);
       else
         done(
           'older_server',
@@ -92,7 +94,11 @@ export function leaveServer(opts: {
       const reason = reasonBuf.toString();
       if (code === WS_CLOSE.forbidden && reason === UNPAIRED_CLOSE_REASON)
         done('already_unlinked', 'the server no longer accepts this computer (already unlinked)');
-      else if (code === WS_CLOSE.unauthorized || code === WS_CLOSE.forbidden || code === SIGNED_RUNNER_CLOSE_CODE)
+      else if (
+        code === WS_CLOSE.unauthorized ||
+        code === WS_CLOSE.forbidden ||
+        code === SIGNED_RUNNER_CLOSE_CODE
+      )
         done('refused', `the server rejected the runner token (${code}${reason ? ` ${reason}` : ''})`);
       else
         done(

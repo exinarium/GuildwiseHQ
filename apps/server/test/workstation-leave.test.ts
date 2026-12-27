@@ -42,7 +42,11 @@ function leave(
   during?: () => Promise<void>,
 ): Promise<LeaveRun> {
   const url = `${w.baseUrl.replace(/^http/, 'ws')}${RUNNER_LEAVE_PATH}`;
-  const ws = new WebSocket(url, [RUNNER_SUBPROTOCOL], token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+  const ws = new WebSocket(
+    url,
+    [RUNNER_SUBPROTOCOL],
+    token ? { headers: { Authorization: `Bearer ${token}` } } : {},
+  );
   const frames: Array<Record<string, unknown>> = [];
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('leave socket never closed')), 10_000);
@@ -101,7 +105,8 @@ async function pairSigned(w: World, name: string) {
   return r;
 }
 
-const status = async (id: string) => (await q('SELECT status FROM workstations WHERE id=$1', [id]))[0]!.status;
+const status = async (id: string) =>
+  (await q('SELECT status FROM workstations WHERE id=$1', [id]))[0]!.status;
 const unlinkedEvents = (id: string) =>
   q(`SELECT payload, actor_kind, actor_id FROM events WHERE type='WorkstationUnlinked' AND stream_id=$1`, [
     `workstation-${id}`,
@@ -176,7 +181,9 @@ describe.each([false, true])('the leave socket (Only signed runners: %s)', (requ
       `shift-${s.shiftId}`,
     ]);
     expect(ended[0]!.payload.outcome).toBe('lost');
-    expect((await q('SELECT status FROM runner_commands WHERE id=$1', [s.commandId]))[0]!.status).toBe('failed');
+    expect((await q('SELECT status FROM runner_commands WHERE id=$1', [s.commandId]))[0]!.status).toBe(
+      'failed',
+    );
 
     // the token no longer works on the runner socket
     const again = await FakeRunner.connect(w.baseUrl, s.runnerToken);
@@ -230,10 +237,15 @@ describe.each([false, true])('the leave socket (Only signed runners: %s)', (requ
     const before = (await q('SELECT release_signed FROM workstations WHERE id=$1', [s.workstationId]))[0]!;
     const r = await FakeRunner.connect(w.baseUrl, s.runnerToken);
     r.send('hello', leaveHello().payload);
-    expect(await r.waitClosed()).toEqual({ code: WS_CLOSE.forbidden, reason: 'leave hello on the runner socket' });
+    expect(await r.waitClosed()).toEqual({
+      code: WS_CLOSE.forbidden,
+      reason: 'leave hello on the runner socket',
+    });
     expect(r.received).toHaveLength(0);
     expect(await status(s.workstationId)).toBe('active');
-    expect((await q('SELECT release_signed FROM workstations WHERE id=$1', [s.workstationId]))[0]).toEqual(before);
+    expect((await q('SELECT release_signed FROM workstations WHERE id=$1', [s.workstationId]))[0]).toEqual(
+      before,
+    );
   });
 
   const tampered = () => {
@@ -249,7 +261,9 @@ describe.each([false, true])('the leave socket (Only signed runners: %s)', (requ
     ['a frame that is not JSON', ['nope', LEAVE], 'not_leave_hello'],
   ] as const)('AC5: %s is refused and unlinks nothing', async (_name, messages, reason) => {
     const s = await busyStation();
-    const before = (await q('SELECT release_signed, release_key_id FROM workstations WHERE id=$1', [s.workstationId]))[0];
+    const before = (
+      await q('SELECT release_signed, release_key_id FROM workstations WHERE id=$1', [s.workstationId])
+    )[0];
     const r = await leave(w, s.runnerToken, messages as never);
     expect(r.frames).toHaveLength(1);
     expect(r.frames[0]).toMatchObject({ type: 'workstation.left', ok: false, reason });
@@ -257,9 +271,9 @@ describe.each([false, true])('the leave socket (Only signed runners: %s)', (requ
     expect(await status(s.workstationId)).toBe('active');
     expect(await unlinkedEvents(s.workstationId)).toHaveLength(0);
     // read-only: no release write, no sweep
-    expect((await q('SELECT release_signed, release_key_id FROM workstations WHERE id=$1', [s.workstationId]))[0]).toEqual(
-      before,
-    );
+    expect(
+      (await q('SELECT release_signed, release_key_id FROM workstations WHERE id=$1', [s.workstationId]))[0],
+    ).toEqual(before);
     expect((await q('SELECT claim_id FROM cards WHERE id=$1', [s.card.id]))[0]!.claim_id).toBe(s.claimId);
   });
 

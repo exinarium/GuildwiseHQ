@@ -128,8 +128,8 @@ describe('leaveServer (the one-shot leave socket)', () => {
     expect((await leaveVia({ kind: 'http', status: 401 })).r.outcome).toBe('refused');
     await open?.close();
     expect(
-      (await leaveVia({ kind: 'socket', onFrames: (ws) => ws.close(WS_CLOSE.unauthorized, 'unauthorized') })).r
-        .outcome,
+      (await leaveVia({ kind: 'socket', onFrames: (ws) => ws.close(WS_CLOSE.unauthorized, 'unauthorized') }))
+        .r.outcome,
     ).toBe('refused');
   });
 

@@ -97,7 +97,10 @@ export function handleLeaveSocket(ctx: Ctx, socket: WebSocket, authorization: st
         // Read-only on purpose: no `release_signed` write and no sweep, so a refused leave changes nothing.
         const verdict = checkReleaseProof(ctx.config, m.runnerVersion, m.release);
         if (!verdict.ok) {
-          ctx.log.warn({ workstationId, reason: verdict.reason }, 'leave refused: not a signed runner release');
+          ctx.log.warn(
+            { workstationId, reason: verdict.reason },
+            'leave refused: not a signed runner release',
+          );
           refuse('not_signed');
           return;
         }

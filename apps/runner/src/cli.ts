@@ -2112,7 +2112,10 @@ export function buildProgram(): Command {
       'tell the server this computer leaves (unlinks it there: cards released, token refused); the pairing stays here until `unpair`',
     )
     .option('--json', 'print the result as one JSON line')
-    .option('--timeout <seconds>', `give up after this many seconds (default 15, at most ${MAX_LEAVE_TIMEOUT_SEC})`)
+    .option(
+      '--timeout <seconds>',
+      `give up after this many seconds (default 15, at most ${MAX_LEAVE_TIMEOUT_SEC})`,
+    )
     .option(...dataDirOpt)
     .action(async (selector: string, opts: { dataDir?: string; json?: boolean; timeout?: string }) => {
       process.exitCode = await leaveCommand(selector, opts);

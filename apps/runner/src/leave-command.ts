@@ -69,7 +69,9 @@ export async function leaveCommand(
     : { outcome: 'refused', detail: 'this runner is not a signed release, so the server would refuse it' };
   const ok = result.outcome === 'left' || result.outcome === 'already_unlinked';
   if (opts.json) {
-    deps.print(JSON.stringify({ outcome: result.outcome, detail: result.detail, serverUrl: config.serverUrl }));
+    deps.print(
+      JSON.stringify({ outcome: result.outcome, detail: result.detail, serverUrl: config.serverUrl }),
+    );
   } else if (result.outcome === 'left') {
     deps.print(
       `${entry.label} left ${config.serverUrl}: Guildwise unlinked it, released its cards and stopped accepting its token. ` +
