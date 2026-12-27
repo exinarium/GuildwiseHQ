@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PREFLIGHT_ID_RE, PREFLIGHT_STATES } from '../preflight/index.ts';
+import { PREFLIGHT_ID_RE, PREFLIGHT_STATES, readState } from '../preflight/index.ts';
 import { OfficeReasonSchema } from '../setup/office.ts';
 import { IsoTime } from './common.ts';
 
@@ -48,10 +48,16 @@ export type InstallerStepStatus = z.infer<typeof InstallerStepStatusSchema>;
 export const InstallerCheckStateSchema = z.enum([...PREFLIGHT_STATES, 'fixed']);
 export type InstallerCheckState = z.infer<typeof InstallerCheckStateSchema>;
 
+/** The lenient read of a check state: one this build does not know reads as `optional` (shown, never a problem). */
+const InstallerCheckStateReadSchema = z.preprocess(
+  (v) => (v === 'fixed' ? v : readState(v)),
+  InstallerCheckStateSchema,
+);
+
 /** One check result the installer reports (a `doctor --lines` record). No sign-in code, link or token ever goes in it. */
 export const InstallerCheckReportSchema = z.object({
   id: z.string().max(120).regex(PREFLIGHT_ID_RE),
-  state: InstallerCheckStateSchema,
+  state: InstallerCheckStateReadSchema,
   title: z.string().trim().max(80).optional(),
   fixId: z.string().max(60).optional(),
 });
@@ -113,7 +119,7 @@ export const InstallerCheckSchema = z.object({
   id: z.string(),
   title: z.string(),
   detail: z.string(),
-  state: InstallerCheckStateSchema,
+  state: InstallerCheckStateReadSchema,
   fixId: z.string().optional(),
   at: IsoTime,
 });

@@ -57,11 +57,22 @@ export function sectionOfRecord(recordId: string): Exclude<HealthSection, 'org'>
   return KNOWN_IDS.has(id) ? PREFLIGHT_SECTION[id as PreflightCheckId] : 'computers';
 }
 
-const RANK: Record<PreflightState, number> = { ok: 0, running: 1, waiting: 1, needs_you: 2, failed: 3 };
+const RANK: Record<PreflightState, number> = {
+  ok: 0,
+  optional: 0,
+  running: 1,
+  waiting: 1,
+  warning: 2,
+  needs_you: 3,
+  failed: 4,
+};
 
-/** The worst of a list of states: failed > needs_you > waiting | running > ok. An empty list is ok. */
+/**
+ * The worst of a list of states: failed > needs_you > warning > waiting | running > ok | optional. An empty list is ok;
+ * `optional` never outranks `ok` (both are nothing to do), and an unknown state counts as `optional`.
+ */
 export function worstState(states: readonly PreflightState[]): PreflightState {
   let worst: PreflightState = 'ok';
-  for (const s of states) if (RANK[s] > RANK[worst]) worst = s;
+  for (const s of states) if ((RANK[s] ?? 0) > RANK[worst]) worst = s;
   return worst;
 }
