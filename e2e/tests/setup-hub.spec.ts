@@ -52,7 +52,7 @@ test('each step links to the screen that completes it', async ({ page }) => {
     computer: '/workstations?add=1',
     ai: '/integrations?focus=claude-code',
     code: '/integrations?focus=github',
-    project: '/projects?new=1',
+    project: '/new',
   };
   for (const [id, href] of Object.entries(hrefs)) {
     await expect(row(page, id)).toHaveAttribute('href', href);
@@ -63,14 +63,25 @@ test('each step links to the screen that completes it', async ({ page }) => {
   await page.goBack();
   await expect(page).toHaveURL(/\/start$/);
   await row(page, 'project').click();
-  await expect(page).toHaveURL(/\/projects/);
+  await expect(page).toHaveURL(/\/new$/);
+  await page.getByRole('link', { name: 'Fill in the form yourself' }).click();
+  await expect(page).toHaveURL(/\/projects\?new=1/);
   await expect(page.getByRole('form', { name: 'New project' })).toBeVisible();
-  await page.goBack();
+  await page.goto('/start');
   await row(page, 'ai').click();
   await expect(page).toHaveURL(/\/integrations/);
   await page.goBack();
   await row(page, 'code').click();
   await expect(page).toHaveURL(/\/integrations/);
+});
+
+test('on a phone the project step opens the 2.0 page /new', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await expect(page).toHaveURL(/\/start$/);
+  await row(page, 'project').click();
+  await expect(page).toHaveURL(/\/new$/);
+  await expect(page.getByRole('link', { name: 'Fill in the form yourself' })).toBeVisible();
 });
 
 test('finishing steps updates the hub without a reload; a reload resumes at the first open step; no credentials in the response', async ({

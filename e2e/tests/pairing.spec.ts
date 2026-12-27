@@ -43,10 +43,7 @@ test('AC2: pairing code, aom-runner pair + start, workstation Connected with the
   // The server lists only repos that match a project repo (ARCHITECTURE: workstation_repos), so the toy repo
   // shows once project TOY has it. Part of AC3 (project creation) lives here because it needs this workstation.
   await page.getByRole('link', { name: 'Projects' }).click();
-  await page
-    .getByRole('button', { name: /new project/i })
-    .first()
-    .click();
+  await page.goto('/projects?new=1');
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel('Key').fill('TOY');
   await dlg.getByLabel('Name').first().fill('Toy project');

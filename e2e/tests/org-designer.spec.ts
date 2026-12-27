@@ -387,8 +387,7 @@ test('validation: a workflow with an unreachable stage cannot be sent, and the p
 });
 
 test("a project's type is its workflow: created from the Projects page, filtered by department", async () => {
-  await page.goto('/projects');
-  await page.getByRole('button', { name: 'New project' }).click();
+  await page.goto('/projects?new=1');
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel('Key').fill('SUP');
   // the dialog has a second Name field further down (who commits as); the project name is the first

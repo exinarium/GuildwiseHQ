@@ -58,7 +58,8 @@ test('record the projects video', async ({ browser }) => {
     await expect(page.getByTestId('project-rank-list')).toBeVisible();
   });
   await narrate('c1-b', async () => {
-    await click(page, page.getByRole('button', { name: 'New project' }).first());
+    await click(page, page.getByRole('link', { name: 'New project' }).first());
+    await click(page, page.getByRole('link', { name: 'Fill in the form yourself' }));
     const form = page.getByRole('form', { name: 'New project' });
     await type(page, form.getByLabel('Name'), 'Help centre');
     await expect(form.getByLabel('Key')).toHaveValue('HELP');

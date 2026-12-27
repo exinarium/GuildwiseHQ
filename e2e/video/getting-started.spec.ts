@@ -170,7 +170,8 @@ test('record the getting-started video', async ({ browser }) => {
   await chapter(3);
   await narrate('c3-a', async () => {
     await click(page, nav(page, 'Projects'));
-    await click(page, page.getByRole('button', { name: /new project/i }).first());
+    await click(page, page.getByRole('link', { name: /new project/i }).first());
+    await click(page, page.getByRole('link', { name: 'Fill in the form yourself' }));
     const dlg = page.getByRole('form', { name: 'New project' });
     await type(page, dlg.getByLabel('Name'), 'Web shop');
     await click(page, dlg.getByLabel('Key'), 100);

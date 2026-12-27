@@ -2421,7 +2421,7 @@ cap('agents', async () => {
 cap('projects, settings, phases, conversion', async () => {
   await open(pPage, '/projects');
   await snap(pPage, 'projects-ranked', { maxH: 900, content: true });
-  await pPage.getByRole('button', { name: 'New project' }).click();
+  await open(pPage, '/projects?new=1');
   await snap(pPage, 'dlg-new-project', { sel: pPage.getByRole('dialog') });
   await pPage.keyboard.press('Escape');
   await pPage.setViewportSize({ width: 1280, height: 1000 });
