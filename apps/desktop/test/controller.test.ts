@@ -509,6 +509,23 @@ describe('app API client', () => {
     expect(calls.every((c) => c.auth === `Bearer ${link.token}`)).toBe(true);
   });
 
+  it('asks the runner for the optional and warning states', async () => {
+    const urls: string[] = [];
+    const client = new AppApiClient(link, async (url: string) => {
+      urls.push(url);
+      return {
+        status: 200,
+        json: async () => ({
+          report: { version: 1, checks: [{ id: 'repos', title: 'R', detail: 'No projects yet', state: 'optional' }] },
+          fixes: {},
+        }),
+      };
+    });
+    const r = await client.checks();
+    expect(urls).toEqual(['http://127.0.0.1:47710/app/v1/checks?states=2']);
+    expect(r.report.checks[0]?.state).toBe('optional');
+  });
+
   it('picks the link from the last JSON line of app-link --stdout', () => {
     const out = `Linked the Guildwise app of windows to the runner (port 47710).\nRunner service: restart done.\n${JSON.stringify(link)}\n`;
     expect(pickAppLink(out)).toEqual(link);

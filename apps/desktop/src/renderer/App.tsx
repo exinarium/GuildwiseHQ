@@ -56,6 +56,8 @@ const ICON: Record<CheckLine['state'], string> = {
   failed: '✗',
   waiting: '',
   not_checked: '',
+  optional: '–',
+  warning: '!',
 };
 
 export function Line({ line, onFix }: { line: CheckLine; onFix: (id: string) => void }) {

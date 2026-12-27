@@ -11,7 +11,15 @@ import { canFix } from './fix-plan.ts';
 import { stepSentence, stepTitle, WORDS } from './words.ts';
 
 /** What a line shows: A2's states plus the app's own "not checked yet" (before the first report). */
-export type LineState = 'ok' | 'running' | 'needs_you' | 'failed' | 'waiting' | 'not_checked';
+export type LineState =
+  | 'ok'
+  | 'running'
+  | 'needs_you'
+  | 'failed'
+  | 'waiting'
+  | 'not_checked'
+  | 'optional'
+  | 'warning';
 
 export interface LineCallout {
   title: string;
@@ -59,9 +67,15 @@ export const STATE_LABELS: Record<LineState, string> = {
   failed: 'failed',
   waiting: 'waiting',
   not_checked: 'not checked yet',
+  optional: 'off',
+  warning: 'warning',
 };
 
-const ORDER: LineState[] = ['failed', 'needs_you', 'running', 'not_checked', 'waiting', 'ok'];
+/** Nothing to do on the line: ok, or off / not set up (never a problem, never counted). */
+const quiet = (s: LineState): boolean => s === 'ok' || s === 'optional';
+
+const ORDER: LineState[] = ['failed', 'needs_you', 'warning', 'running', 'not_checked', 'waiting', 'ok'];
+/** The worst state of a step; a step whose lines are all off is ok. */
 const worst = (states: LineState[]): LineState =>
   states.length ? (ORDER.find((s) => states.includes(s)) ?? 'ok') : 'waiting';
 
@@ -72,11 +86,11 @@ function line(check: PreflightCheck, fixes: Record<string, ResolvedFix>, memory:
     title: check.title,
     detail: check.detail,
     state: check.state,
-    stateLabel: STATE_LABELS[check.state],
+    stateLabel: STATE_LABELS[check.state] ?? STATE_LABELS.optional,
   };
   if (fixId && memory.inFlight.includes(fixId))
     return { ...base, state: 'running', stateLabel: STATE_LABELS.running };
-  if (check.state === 'ok') return base;
+  if (quiet(check.state)) return base;
   if (fixId && memory.refused.includes(fixId))
     return {
       ...base,
@@ -130,7 +144,7 @@ export function setupView(
     // The separate account is made by the install itself: on Linux and macOS no check reports it, so a runner that
     // answers with a report (it runs as that account) is the proof the step is done.
     const state = id === 'separation' && lines.length === 0 ? 'ok' : worst(lines.map((l) => l.state));
-    const bad = lines.find((l) => l.state !== 'ok' && l.state !== 'waiting');
+    const bad = lines.find((l) => !quiet(l.state) && l.state !== 'waiting');
     return {
       id: `step:${id}`,
       title,
@@ -148,7 +162,7 @@ export function setupView(
   return {
     steps,
     more,
-    moreOpen: more.some((l) => l.state !== 'ok'),
+    moreOpen: more.some((l) => !quiet(l.state)),
     fixAll: all.some((l) => l.button === 'fix' || l.button === 'try-again' || l.button === 'try-again-admin'),
     connected:
       !!report && steps.every((s) => s.state === 'ok' || (s.step === 'safety' && s.state === 'waiting')),
