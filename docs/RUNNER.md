@@ -1229,7 +1229,7 @@ The runner refuses to start, with **exit code 78** (the workstation page shows i
 
 ### `guildwise-admin`
 
-A root-owned program the installer copies from the verified package to `/usr/local/lib/guildwise/`; it runs only under the bundled Node at `/usr/local/lib/guildwise/node`. The runner can never change it. Commands: `user create`, `service install|remove`, `docker rootless|host|shared|none`, `cleanup-legacy`, `readers add|remove`, `migrate-user [--finish]`, `apply`, `verify` (which also reports any sudoers file left for the runner), and for the desktop app `fix <id...> | fix --needed`, `service start|stop|restart`, `app-link` and `pair` (under "Fixes and the desktop app's API"). Every command takes `--dry-run` and `--instance <name>` (below).
+A root-owned program the installer copies from the verified package to `/usr/local/lib/guildwise/`; it runs only under the bundled Node at `/usr/local/lib/guildwise/node`. The runner can never change it. Commands: `user create`, `service install|remove`, `docker rootless|host|shared|none`, `cleanup-legacy`, `readers add|remove`, `migrate-user [--finish]`, `apply`, `verify` (which also reports any sudoers file left for the runner), and for the desktop app `fix <id...> | fix --needed`, `service start|stop|restart`, `app-link` and `pair` (under "Fixes and the desktop app's API"), and `uninstall` (under "Uninstalling a runner"). Every command takes `--dry-run` and `--instance <name>` (below).
 
 ### Two runners on one machine (named instances)
 
@@ -1240,7 +1240,14 @@ One machine can run several fully separate runners, for example one paired with 
 | dedicated user and HOME | `guildwise-runner` | `guildwise-runner-uat` (Linux `/home/guildwise-runner-uat`, macOS `/var/guildwise-runner-uat`) |
 | runner root, data, `policy.json`, clones | in that HOME | in that HOME (mode 0700: the other runner cannot read or write them) |
 | service | systemd `guildwise-runner`, LaunchDaemon `com.guildwisehq.runner` | systemd `guildwise-runner-uat`, LaunchDaemon `com.guildwisehq.runner.uat` |
-| CA copy (`--ca-file`) | `/etc/guildwise-runner/ca.pem` | `/etc/guildwise-runner-uat/ca.pem` |
+| merge check service (Linux) | `guildwise-runner-merge-check` | `guildwise-runner-uat-merge-check` |
+| pairings with servers | `~/.aom-runner/pairings.json` in that HOME | the same, in its own HOME |
+| lingering (Linux, rootless Docker) | `/var/lib/systemd/linger/guildwise-runner` | `/var/lib/systemd/linger/guildwise-runner-uat` |
+| settings folder with the CA copy (`--ca-file`) | `/etc/guildwise-runner/` (`ca.pem`) | `/etc/guildwise-runner-uat/` (`ca.pem`) |
+| sandbox AppArmor profile (`fix userns-bwrap`) | `/etc/apparmor.d/guildwise-runner-bwrap` | `/etc/apparmor.d/guildwise-runner-uat-bwrap` |
+| Docker Desktop access (macOS, `docker host`) | ACL entries for `guildwise-runner` on `/Users/<you>/.docker` | ACL entries for `guildwise-runner-uat` |
+| old narrow-mode app state (before 1.10.0) | `/var/lib/guildwise/apps` | `/var/lib/guildwise/apps-uat` |
+| desktop app link of the person | `~/.config/guildwise/app-link.json` (macOS `~/Library/Application Support/Guildwise/`) | `app-link-uat.json` in the same folder |
 | rootless Docker | its own daemon, `/run/user/<uid>/docker.sock`; AppArmor `/etc/apparmor.d/guildwise-runner-rootlesskit` | its own daemon; `/etc/apparmor.d/guildwise-runner-uat-rootlesskit`; its own subordinate id range |
 | readers group, migration marker | `guildwise-readers`, `/var/lib/guildwise/migrate-user.json` | `guildwise-readers-uat`, `/var/lib/guildwise/migrate-user-uat.json` |
 | root-owned tools (guildwise-admin, its Node, the rootless Docker binaries) | `/usr/local/lib/guildwise/` | `/usr/local/lib/guildwise/uat/` |
@@ -1261,6 +1268,36 @@ curl -fsSL 'https://hq.example.com/install/<token>/install.sh' | bash -s -- --in
 Manage each one with its own copy of the tools: `sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat <command>` (every command takes it, including `service install|remove`, `docker`, `cleanup-legacy`, `readers`, `migrate-user`, `apply` and `verify`), and `sudo -u guildwise-runner-uat -H guildwise-runner setup` for its local permissions (setup prints the root steps with `--instance uat`). Without `--instance` everything is the single `guildwise-runner` as before; an existing single runner can stay next to named ones.
 
 Each instance has its own root-owned tools in `/usr/local/lib/guildwise/<name>/`, installed from its own server's verified release (only the interpreter line of guildwise-admin is changed, to that folder's Node), so a release signed with the UAT key never supplies the tools production's runner uses. An install for one instance never writes another's folder or the top-level one. The tools enforce it: the top-level `guildwise-admin` refuses `--instance`, and an instance's copy refuses any other instance (and manages its own without the flag). Both servers must be on a release that knows `--instance`.
+
+### Uninstalling a runner
+
+One command removes everything one runner owns from the computer. It needs the administrator's password: it refuses to run without root (also with `--dry-run`), as the runner user (through sudo, pkexec or doas, or below one of its processes), inside an agent's session, and without a terminal to confirm on.
+
+```sh
+# Linux, macOS: the single runner
+sudo /usr/local/lib/guildwise/guildwise-admin uninstall --dry-run   # only shows the list
+sudo /usr/local/lib/guildwise/guildwise-admin uninstall
+# a named runner, with its own copy of the tools
+sudo /usr/local/lib/guildwise/uat/guildwise-admin uninstall --instance uat
+# a runner that runs as you (installed with --runner-user current)
+sudo /usr/local/lib/guildwise/guildwise-admin uninstall --user <you> [--data-dir <dir>]
+```
+
+On Windows (the dedicated WSL distribution), in PowerShell: `wsl -d guildwise-runner -u root /usr/local/lib/guildwise/guildwise-admin uninstall`. To remove the distribution itself afterwards: `wsl --unregister guildwise-runner`, `Unregister-ScheduledTask -TaskName "Guildwise runner"`, and delete the `vmIdleTimeout=-1` line from `%USERPROFILE%\.wslconfig`.
+
+**What it removes**, in this order (the table above has the names per instance): the runner service and the merge check service; the pairings with servers (`pairings.json`, forgotten on this computer); the runner user's processes and its lingering; old sudo rules and the narrow-mode helper of before 1.10.0; the AppArmor profiles (`-rootlesskit` and `-bwrap`); the subordinate id range in `/etc/subuid` and `/etc/subgid`; the Docker Desktop ACL entries (macOS); the person's desktop app link file (`app-link.json`, removed with the person's own rights); the readers group; the settings folder `/etc/guildwise-runner[-<name>]/`; the migration marker (`migrate-user.json`) and old app state; the runner's home folder (runner, data, clones, worktrees, logs, its logins and Docker data); the runner user; and last its root-owned tools. The shared folders `/usr/local/lib/guildwise/` and `/var/lib/guildwise/` go only when they are empty. For a runner that runs as you, only its own files go (runner root, data folder, `~/.config/aom-runner`, its links in `~/.local/bin`, `~/guildwise-runner/src`, its user service); you, your home, groups and subordinate ids stay.
+
+**What stays**: Homebrew, Node.js, git, gh, Claude Code, Docker Engine or Docker Desktop, the Xcode command line tools and every other program you installed; your own folders and logins; every other runner with its service and files; the shared tools `guildwise-admin` and `node` in `/usr/local/lib/guildwise/` while another runner exists (the desktop app calls them); the desktop app itself.
+
+**First the list, then two typed words.** The command prints what it will remove and what stays, then asks you to type `UNINSTALL`. Before that it looks for work that exists only on this computer: agents working now, deploys running, branches with commits not pushed, files not saved and saved-work stashes in the runner's clones (git runs as the runner user, never as root). Each is named; you must then also type `LOSE WORK`. Any other answer changes nothing.
+
+**Retire it in Guildwise afterwards.** The servers are not told: for each pairing the command prints `retire <label> on <server> in Guildwise (Computers page)`. Do that on the Computers page, so its agents are moved and its token is revoked.
+
+**Interrupted?** Run the same command again: every item is checked before it is removed, and a progress record (`/var/lib/guildwise/uninstall[-<name>].json`) keeps the user, home and servers after the user is gone. When nothing is left it says so and exits 0.
+
+**Installing again** works on the same computer, also with the same `--instance` name: run the installer command from the server's **Add a workstation** page.
+
+**Removing the desktop app** is a separate step: Linux, with your package manager (for example `sudo apt remove guildwise`); macOS, drag Guildwise.app from Applications to the Bin; Windows, Settings > Apps > Guildwise > Uninstall.
 
 ### Untrusted text
 
