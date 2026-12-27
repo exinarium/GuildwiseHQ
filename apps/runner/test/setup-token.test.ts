@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IntegrationSessionMsg } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import {
   parseSetupToken,
 } from '../src/integrations/claude-code.ts';
 import { headlessEnv } from '../src/integrations/headless.ts';
+import { type LoginSpawner, makeLoginSpawner, type RunFn } from '../src/integrations/pty.ts';
 import { LoginSession, type LoginSpec } from '../src/integrations/session.ts';
 import { cleanTerminal } from '../src/integrations/terminal.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -32,6 +33,20 @@ const tr = (raw: string, ended = false) => {
 const wrap = (s: string, width: number): string =>
   s.match(new RegExp(`.{1,${width}}`, 'g'))?.join('\r\n') ?? s;
 
+/**
+ * The token as the Claude CLI's Ink screen draws it on a terminal `width` columns wide, in the recorded format
+ * (fixtures/integrations/s1.raw.txt): two-space indent, every line ending "\r\r\n", a cursor move before the block.
+ */
+const inkScreen = (token: string, width: number): string => {
+  const lines = token.match(new RegExp(`.{1,${width - 2}}`, 'g')) ?? [token];
+  return (
+    '\r\x1b[1C\x1b[1A*\r\r\n  Long-lived authentication token created successfully!\r\r\n\r\r\n' +
+    '  Your OAuth token (valid for 1 year):\r\r\n\r\r\n' +
+    lines.map((l) => `  ${l}\r\r\n`).join('') +
+    '\r\r\n  Store this token securely. You won’t be able to see it again.\r\r\n'
+  );
+};
+
 describe('the whole setup token, however the terminal drew it', () => {
   it('the test token has the real shape', () => {
     expect(BODY.length).toBe(95);
@@ -53,6 +68,17 @@ describe('the whole setup token, however the terminal drew it', () => {
   it('indented by the Ink screen, and redrawn twice: the last one counts, once', () => {
     const screen = `   ${wrap(TOKEN, 60).split('\r\n').join('\r\n   ')}${AFTER}`;
     expect(parseSetupToken(tr(screen + screen)).secrets).toEqual([TOKEN]);
+  });
+
+  it('drawn by Ink at 80 columns: every line ends with "\\r\\r\\n", the token is still joined whole', () => {
+    const r = parseSetupToken(tr(inkScreen(TOKEN, 80)));
+    expect(r).toEqual({ done: true, secrets: [TOKEN] });
+    expect(findSetupToken(cleanTerminal(inkScreen(TOKEN, 40)), false)).toEqual({ token: TOKEN });
+  });
+
+  it('Ink line ends never join the next paragraph onto the token', () => {
+    const raw = `  ${TOKEN}\r\r\n\r\r\n  Store\r\r\n`;
+    expect(findSetupToken(cleanTerminal(raw), true)).toEqual({ token: TOKEN });
   });
 
   it('a token at the very end of a running CLI waits for more; once the CLI ended it is taken', () => {
@@ -164,6 +190,48 @@ describe('a session saves only a whole token', () => {
     const ok = await spec.finish({ exitCode: 0, transcript: tr(AFTER, true), secrets: [cut, TOKEN] });
     expect(ok).toMatchObject({ kind: 'claude-code' });
     expect(t.env.claudeStore.load()?.oauthToken).toBe(TOKEN);
+  });
+
+  it('macOS terminal route: Ink wraps the token at 80 columns with "\\r\\r\\n", the whole token is saved', async () => {
+    const t = setup();
+    const spec = (await t.a.begin('', 'setup_token')) as LoginSpec;
+    let record = '';
+    let end!: (r: { exitCode?: number }) => void;
+    const run: RunFn = (_cmd, args) => {
+      record = args[3] as string;
+      const p = new Promise<{ exitCode?: number }>((r) => {
+        end = r;
+      });
+      return {
+        // biome-ignore lint/suspicious/noThenProperty: a promise-like child, as execa's
+        then: (a, b) => p.then(a, b),
+        pid: undefined,
+        stdout: null,
+        stderr: null,
+        stdin: null,
+        kill: () => true,
+      };
+    };
+    const darwin = makeLoginSpawner({
+      platform: 'darwin',
+      run,
+      pollMs: 10,
+      modes: { save: () => undefined, restore: () => undefined },
+    });
+    // as `connect ai --terminal` on a Mac with a person at it
+    const spawner: LoginSpawner = (sp) => darwin({ ...sp, terminal: true });
+    const msgs: IntegrationSessionMsg[] = [];
+    const s = new LoginSession('s1', 'claude-code', '', spec, spawner, (m) => void msgs.push(m), {
+      settleMs: 50,
+    });
+    s.start();
+    expect(record).not.toBe('');
+    writeFileSync(record, inkScreen(TOKEN, 80));
+    end({ exitCode: 0 });
+    await s.ended;
+    expect(msgs[msgs.length - 1]?.state).toBe('connected');
+    expect(t.env.claudeStore.load()?.oauthToken).toBe(TOKEN);
+    expect(existsSync(record)).toBe(false);
   });
 
   it('a cut-short token pasted on the page is refused before the probe, nothing saved', async () => {

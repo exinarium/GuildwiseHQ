@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  clearStaleRecords,
   DARWIN_INNER_RELAY,
   DARWIN_INNER_TTY,
   DARWIN_RELAY,
@@ -166,6 +167,34 @@ describe('makeLoginSpawner: the options each plan is started with', () => {
     expect(seen).toBeGreaterThanOrEqual(2);
     expect(existsSync(dirname(record))).toBe(false);
     expect(modes).toEqual(['saved-modes']);
+  });
+
+  it('darwin terminal: script is ended at the hard time limit', async () => {
+    const f = fakeRun();
+    const p = makeLoginSpawner({
+      platform: 'darwin',
+      run: f.run,
+      modes: { save: () => undefined, restore: () => undefined },
+    })(spec({ terminal: true, cwd: tmp('aom-pty-'), timeoutMs: 20 }));
+    await until(() => f.killed.length > 0, 'the time limit');
+    expect(f.killed).toEqual(['SIGTERM']);
+    f.end({ signal: 'SIGTERM' });
+    await p.done;
+  });
+
+  it('record folders left by a killed runner are removed at the next start; a running one is kept', () => {
+    const cwd = tmp('aom-pty-');
+    const old = join(cwd, 'login-old');
+    const live = join(cwd, 'login-live');
+    const other = join(cwd, 'keep-me');
+    for (const d of [old, live, other]) mkdirSync(d);
+    writeFileSync(join(old, 'screen'), 'sk-ant-oat01-secret');
+    const t = Date.now() - 120_000;
+    utimesSync(old, t / 1000, t / 1000);
+    utimesSync(other, t / 1000, t / 1000);
+    clearStaleRecords(cwd, 60_000);
+    expect(readdirSync(cwd).sort()).toEqual(['keep-me', 'login-live']);
+    clearStaleRecords(join(cwd, 'missing'), 60_000);
   });
 
   it('darwin terminal: kill ends script, and the folder is removed when the start itself fails', async () => {

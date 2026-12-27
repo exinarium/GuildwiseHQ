@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -242,6 +242,7 @@ function spawnOnTerminal(
 ): LoginProcess {
   let out = '';
   const cbs: Array<() => void> = [];
+  if (spec.cwd) clearStaleRecords(spec.cwd, spec.timeoutMs);
   const dir = mkdtempSync(join(spec.cwd ?? tmpdir(), 'login-'));
   let child: RunChild;
   let saved: string | undefined;
@@ -285,6 +286,15 @@ function spawnOnTerminal(
   };
   const timer = setInterval(read, pollMs);
   timer.unref();
+  // the same hard time limit as the other routes
+  const limit = setTimeout(() => {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      // already gone
+    }
+  }, spec.timeoutMs);
+  limit.unref();
   let signal: string | undefined;
   const done = Promise.resolve(child)
     .then(
@@ -296,6 +306,7 @@ function spawnOnTerminal(
     )
     .then((code) => {
       clearInterval(timer);
+      clearTimeout(limit);
       try {
         read();
       } finally {
@@ -318,6 +329,28 @@ function spawnOnTerminal(
     },
     signal: () => signal,
   };
+}
+
+/**
+ * Removes the screen-record folders of earlier sign-ins that never cleaned up (the runner was killed): any `login-*`
+ * folder older than the time limit, so a sign-in that is still running keeps its own.
+ */
+export function clearStaleRecords(dir: string, maxAgeMs: number, now = Date.now()): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!name.startsWith('login-')) continue;
+    const path = join(dir, name);
+    try {
+      if (now - statSync(path).mtimeMs > maxAgeMs) rmSync(path, { recursive: true, force: true });
+    } catch {
+      // gone already
+    }
+  }
 }
 
 /** The real thing, for this computer's platform. */
