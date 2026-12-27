@@ -6363,6 +6363,7 @@ export class ShiftSupervisor {
             },
             ...this.devopsAppAuth(msg.postAs),
             signOff: (url: string) => signOffFor(msg.postAs, url),
+            postAs: (url: string) => boundPostAsFor(msg.postAs, url, this.deps.appProbe),
             ...(identity ? { identity: { name: identity.name, email: identity.email } } : {}),
           });
       const routine = await this.hygieneContainers(msg.shiftId);
@@ -6829,8 +6830,12 @@ export class ShiftSupervisor {
   }
 
   /** What routine housekeeping (devops/housekeeping.ts) reuses of the DevOps hygiene routine: ledger and app auth. */
-  housekeepingDeps(plan: PostAsPlan | null | undefined): Pick<HygieneDeps, 'appAuth' | 'ledger'> {
-    return { ledger: this.ledger, ...this.devopsAppAuth(plan) };
+  housekeepingDeps(plan: PostAsPlan | null | undefined): Pick<HygieneDeps, 'appAuth' | 'ledger' | 'postAs'> {
+    return {
+      ledger: this.ledger,
+      postAs: (url) => boundPostAsFor(plan, url, this.deps.appProbe),
+      ...this.devopsAppAuth(plan),
+    };
   }
 
   /** Per-repository app auth of a DevOps shift's plan; empty for a runner without post-as credentials. */

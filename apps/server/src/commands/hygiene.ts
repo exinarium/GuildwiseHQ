@@ -30,6 +30,7 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { appIdentityAlertEvents } from './app-identity-alert.ts';
+import { commitAsOf } from './commit-as.ts';
 import {
   agentActor,
   cardMessage,
@@ -82,7 +83,7 @@ export async function hygieneSpecFor(
     db,
     `SELECT wr.local_path, r.id AS repo_id, r.name, r.remote_url, r.working_branch AS repo_branch,
             r.main_branch, p.id AS project_id, p.key AS project_key, p.name AS project_name, p.branch_prefix,
-            p.remove_finished_branches
+            p.remove_finished_branches, p.commit_as
        FROM workstation_repos wr
        JOIN project_repos r ON r.id = wr.project_repo_id AND r.removed_at IS NULL
        JOIN projects p ON p.id = r.project_id AND p.status = 'active' AND p.workflow_key <> '${RESEARCH_STAGE_WORKFLOW}'
@@ -138,6 +139,8 @@ export async function hygieneSpecFor(
       branchPrefix: r.branch_prefix,
       finishedBranches: r.remove_finished_branches ? finished.map((f) => f.branch_name) : [],
       mainBranch: r.main_branch ?? null,
+      // Always sent (null when unset): an absent field means an older server to the runner.
+      commitAs: commitAsOf(r.commit_as),
       finishedCards: finishedCards.map((c) => ({
         cardId: c.id,
         ref: c.ref,

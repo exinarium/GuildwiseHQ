@@ -619,3 +619,55 @@ describe("the sweep's worktrees live outside the clone (AC3, AC4)", () => {
     expect(reqs[0]?.summary).toContain('uncommitted changes');
   });
 });
+
+describe('the project "Commit as" reaches the runner with the check', () => {
+  const projectRow = (id: string) => (id === w.repoId ? true : false);
+
+  it('the spec carries the setting for the repository, and null when the project has none', async () => {
+    const who = { name: 'Pieter Jordaan', email: 'pieter@example.test' };
+    await q(`UPDATE projects SET commit_as=$2 WHERE id=$1`, [w.projectId, JSON.stringify(who)]);
+    await q(`DELETE FROM runner_commands WHERE workstation_id=$1 AND type='housekeeping.run'`, [
+      w.workstationId,
+    ]);
+    const withSetting = await specNow();
+    const repo = withSetting.spec.repos.find((x: any) => projectRow(x.repoId));
+    expect(repo.commitAs).toEqual(who);
+
+    await q(`UPDATE projects SET commit_as=NULL WHERE id=$1`, [w.projectId]);
+    await q(`DELETE FROM runner_commands WHERE workstation_id=$1 AND type='housekeeping.run'`, [
+      w.workstationId,
+    ]);
+    const without = await specNow();
+    const bare = without.spec.repos.find((x: any) => projectRow(x.repoId));
+    // sent as null, not left out: absent means an older server to the runner
+    expect('commitAs' in bare).toBe(true);
+    expect(bare.commitAs).toBeNull();
+  });
+});
+
+describe('the "Git error" warning clears once a later check finds the repository in order (AC6)', () => {
+  it('an error finding opens on the failed check and is resolved by the clean one', async () => {
+    const open = () =>
+      q(`SELECT kind, detail FROM hygiene_findings WHERE status='open' AND workstation_id=$1`, [
+        w.workstationId,
+      ]);
+    const failed = await specNow();
+    await applyHousekeepingResult(
+      ctx(),
+      w.workstationId,
+      failed,
+      true,
+      result(failed, {
+        problem: { kind: 'error', detail: 'No commit identity is set, so nothing was committed' },
+      }),
+    );
+    expect((await open()).map((f: any) => f.kind)).toContain('error');
+
+    await q(`DELETE FROM runner_commands WHERE workstation_id=$1 AND type='housekeeping.run'`, [
+      w.workstationId,
+    ]);
+    const clean = await specNow();
+    await applyHousekeepingResult(ctx(), w.workstationId, clean, true, result(clean, { problem: null }));
+    expect(await open()).toHaveLength(0);
+  });
+});

@@ -24,7 +24,9 @@ export interface HousekeepingDeps {
   /** Worktrees of running shifts, environments and chats, and of shifts about to resume: never removed. */
   busyPaths: () => string[];
   /** Ledger and app auth, as the DevOps hygiene routine has them (the supervisor's). */
-  hygieneDeps: (postAs: HousekeepingRunPayload['postAs']) => Pick<HygieneDeps, 'appAuth' | 'ledger'>;
+  hygieneDeps: (
+    postAs: HousekeepingRunPayload['postAs'],
+  ) => Pick<HygieneDeps, 'appAuth' | 'ledger' | 'postAs'>;
   repoRoots: () => readonly string[];
   worktreeRoots: () => readonly string[];
   identity: () => Promise<{ name: string; email: string } | null>;
