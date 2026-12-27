@@ -3786,10 +3786,21 @@ const onlyFolderUnknown = (raw: string): boolean => {
   return slash >= 0 && /^[\w.+@%-]+$/.test(raw.slice(slash + 1));
 };
 
-/** GWP-641: variables set on the line (`X=ssh; $X h`): what the command word of a later segment may expand to. */
-function trackVars(seg: MaybeShellSegment, here: Ctx, compound: boolean): void {
+/**
+ * GWP-641: variables set on the line (`X=ssh; $X h`): what the command word of a later segment may expand to.
+ * GWP-759: returns true when no value is known after this segment: a declaration that may be a name reference through a
+ * run-time option word (`F=n; declare -$F r=X; r=rm; $X`) or behind `command`/`builtin`. The caller sets `varsUnknown`
+ * after the segment is judged, so the declaration itself still reads its option word with the known values.
+ */
+function trackVars(seg: MaybeShellSegment, here: Ctx, compound: boolean): boolean {
   const vars = here.vars as Map<string, Set<string | null>>;
   const words = seg.words;
+  let start = 0;
+  while (start < words.length && isAssign(words[start] as string)) start++;
+  if (/^(command|builtin)$/.test(words[start] ?? ''))
+    for (start++; start < words.length && /^(command|builtin|--|-p)$/.test(words[start] as string); ) start++;
+  const unknownAfter =
+    DECLARERS.test(baseName(words[start] ?? '')) && declOptions(words.slice(start), seg, start, here).nameref;
   const decl = /^(export|local|declare|readonly|typeset)$/.test(words[0] ?? '') ? 1 : 0;
   const rest = words.slice(decl);
   const mark = (name: string) => {
@@ -3819,7 +3830,7 @@ function trackVars(seg: MaybeShellSegment, here: Ctx, compound: boolean): void {
         vars.set(name, s);
       } else vars.set(name, new Set([value]));
     });
-    return;
+    return unknownAfter;
   }
   // any other writer of a name (`read X`, `for X in`, `printf -v X`, `let X=..`, `${X:=..}`): its value is not known
   let k = 0;
@@ -3831,6 +3842,7 @@ function trackVars(seg: MaybeShellSegment, here: Ctx, compound: boolean): void {
   }
   for (const r of seg.rawWords ?? [])
     for (const m of r.matchAll(/\$\{([A-Za-z_]\w*):?=/g)) mark(m[1] as string);
+  return unknownAfter;
 }
 
 /** What a literal `echo` or `printf` writes (several readings when the shell may decode escapes), or null. */
@@ -7783,17 +7795,30 @@ function varWriterRefusal(
  * built at run time (`declare -$F r=…`) is read with the values the line gave it; one the guard cannot know counts as
  * `-n`, and unquoted it may hold a whole `-n r=TARGET`, so it is refused.
  */
-function namerefRefusal(
+/** GWP-759: the option words and operands of `declare`/`typeset`/`local`, read as bash makes them. */
+interface DeclOptions {
+  /** `run`: the word is one of the values a run-time word may have; the values are alternatives, not words in a row. */
+  args: Array<{ word: string; dyn: boolean; run?: boolean }>;
+  /** Run-time words the guard cannot resolve (as written). */
+  unknown: string[];
+  /** A run-time word after a written-out `-n`: it stays refused, whatever it resolves to. */
+  literalDyn?: string;
+  /** Some reading of the words makes the declaration a name reference. */
+  nameref: boolean;
+}
+
+/**
+ * GWP-759 (taken from GWP-750's `namerefRefusal`): `F=n; declare -$F r=GIT_EXEC_PATH`, `O='-n r=PAGER'; declare $O`: a
+ * word built at run time is read as the words bash makes of it; one the guard cannot know may be `-n` (and, unquoted, a
+ * whole `-n r=TARGET`). `words` start at the declarer, word `k` of `seg`; `c` gives the values the line set so far.
+ */
+function declOptions(
   words: readonly string[],
   seg: MaybeShellSegment,
   k: number,
-  c: Ctx,
-): GuardVerdict | null {
-  if (!DECLARERS.test(baseName(words[0] ?? ''))) return null;
-  // `F=n; declare -$F r=GIT_EXEC_PATH`, `O='-n r=PAGER'; declare $O`: a word built at run time is read as the words
-  // bash makes of it; one the guard cannot know may be `-n` (and, unquoted, a whole `-n r=TARGET`)
-  // `run`: the word is one of the values a run-time word may have; the values are alternatives, not words in a row
-  const args: Array<{ word: string; dyn: boolean; run?: boolean }> = [];
+  c: Pick<Ctx, 'vars' | 'varsUnknown'>,
+): DeclOptions {
+  const args: DeclOptions['args'] = [];
   const unknown: string[] = [];
   // after a written-out `-n`, a word built at run time stays refused as it was before, whatever it resolves to
   let literal = false;
@@ -7808,12 +7833,7 @@ function namerefRefusal(
       args.push({ word: a, dyn: seg.dyn?.[k + i] === true });
       continue;
     }
-    if (literal)
-      return loadsCode(
-        `A name reference without a target (\`${a.slice(0, 80)}\`)`,
-        'takes its target from the first write, which may be a variable the guard protects',
-        'Give the name reference its target, or use the variable itself.',
-      );
+    if (literal) return { args, unknown, literalDyn: a, nameref: true };
     // without its raw text the word cannot be resolved: it counts as unknown
     const r = raw === null ? { cands: [], unknown: true } : resolveCommandWord(raw, false, c);
     if (r.unknown) unknown.push(raw ?? a);
@@ -7826,6 +7846,23 @@ function namerefRefusal(
     if (/^-[a-zA-Z]+$/.test(a) && a.includes('n')) nameref = true;
     else if (/^\+[a-zA-Z]+$/.test(a) && a.includes('n') && unknown.length === 0 && !run) nameref = false;
   }
+  return { args, unknown, nameref };
+}
+
+function namerefRefusal(
+  words: readonly string[],
+  seg: MaybeShellSegment,
+  k: number,
+  c: Ctx,
+): GuardVerdict | null {
+  if (!DECLARERS.test(baseName(words[0] ?? ''))) return null;
+  const { args, unknown, literalDyn, nameref } = declOptions(words, seg, k, c);
+  if (literalDyn !== undefined)
+    return loadsCode(
+      `A name reference without a target (\`${literalDyn.slice(0, 80)}\`)`,
+      'takes its target from the first write, which may be a variable the guard protects',
+      'Give the name reference its target, or use the variable itself.',
+    );
   if (!nameref) return null;
   const split = unknown.find((raw) => !/^"[^"]*"$/.test(raw));
   if (split !== undefined)
@@ -9189,7 +9226,8 @@ function judgeParsed(line: string, parsed: ParsedShellLine, c: Ctx, lenient: boo
       const v = judgeLine(h.body, here, true);
       if (v.decision === 'refused') return v;
     }
-    trackVars(seg, here, parsed.compound);
+    // GWP-759: a declaration that may be a name reference makes every value unknown once it has been judged
+    const unknownAfter = trackVars(seg, here, parsed.compound);
     const first = baseName(seg.words[0] ?? '');
     // gate-fixes-5 Rework 2: `D=~/x` (also after export/local/declare/readonly): remember whether D may name the box home
     if (c.cfg.pathGrant) {
@@ -9238,6 +9276,7 @@ function judgeParsed(line: string, parsed: ParsedShellLine, c: Ctx, lenient: boo
     const v = judgeSegment(seg, here);
     if (v.decision === 'refused') return v;
     if (v.rule !== 'ok') verdict = v;
+    if (unknownAfter) here.varsUnknown = true;
   }
   // GWP-641: the traps this shell set run where it is when the line ends
   if (!c.traps)
