@@ -7995,10 +7995,7 @@ function bareExportRefusal(words: readonly string[], c: Ctx, seg: Segment): Guar
  * GWP-750: every variable the segments write, in any order (subshells and groups included: more can only refuse more),
  * into `into`. Returns whether a segment turns on `set -a`.
  */
-function recordLineWrites(
-  segs: readonly MaybeShellSegment[],
-  into: Map<string, LineValue[]>,
-): boolean {
+function recordLineWrites(segs: readonly MaybeShellSegment[], into: Map<string, LineValue[]>): boolean {
   let allExport = false;
   const add = (name: string, value: LineValue) => {
     const base = name.replace(/\[[\s\S]*$/, '').replace(/\+$/, '');
@@ -8028,7 +8025,8 @@ function recordLineWrites(
       add(`${seg.coprocName}_PID`, null);
     }
     for (const text of [seg.raw, ...(seg.rawWords ?? [])])
-      if (text.includes('${')) for (const d of assignDefaults(text)) if (!d.indirect) add(d.target, known(d.value));
+      if (text.includes('${'))
+        for (const d of assignDefaults(text)) if (!d.indirect) add(d.target, known(d.value));
     const words = seg.words;
     let k = 0;
     while (k < words.length && isAssign(words[k] as string)) {
@@ -8044,7 +8042,8 @@ function recordLineWrites(
     }
     if (DECLARERS.test(cmd) || cmd === 'export' || cmd === 'readonly')
       for (let i = k + 1; i < words.length; i++)
-        if (isAssign(words[i] as string)) assign(words[i] as string, seg.dyn?.[i] === true, rawWordAt(seg, i));
+        if (isAssign(words[i] as string))
+          assign(words[i] as string, seg.dyn?.[i] === true, rawWordAt(seg, i));
     for (const t of writerTargets(words.slice(k), seg, k).targets) if (!t.dyn) add(t.target, known(t.value));
   }
   // GWP-759: `N=PAGER; declare $N=v; export PAGER`: a name taken from a variable the line set to a known value is a
