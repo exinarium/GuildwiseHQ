@@ -967,3 +967,190 @@ describe('GWP-737: a newline right after && or || keeps the [[ ]] operand checks
     expect(judge737(line).decision).toBe('allowed');
   });
 });
+
+describe('GWP-759: the last open forms around variables and xargs', () => {
+  const on = (): GuardConfig =>
+    cfg({ access: { allowInstall: true, allowDocker: true, allowedPaths: [CWD, '/tmp'] } });
+  const judgeOff = (line: string) => classifyCommand(line, cfg(), CWD);
+  const judgeOn = (line: string) => classifyCommand(line, on(), CWD);
+  const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  /** The positions of the existing guard tests, a here-string and a redirection before the form. */
+  const WRAPPERS: Array<[string, (f: string) => string]> = [
+    ['alone', (f) => f],
+    ['after ;', (f) => `true; ${f}`],
+    ['after &&', (f) => `true && ${f}`],
+    ['after ||', (f) => `false || ${f}`],
+    ['after |', (f) => `true | ${f}`],
+    ['after a newline', (f) => `true\n${f}`],
+    ['in a subshell', (f) => `( ${f} )`],
+    ['in a group', (f) => `{ ${f}; }`],
+    ['in a command substitution', (f) => `echo $( ${f} )`],
+    ['in bash -c', (f) => `bash -c ${shq(f)}`],
+    ['in a function body', (f) => `g(){ ${f}; }; g`],
+    ['after if/then', (f) => `if true; then ${f}; fi`],
+    ['after a here-string', (f) => `cat <<< x; ${f}`],
+    ['after a redirection', (f) => `echo x > /tmp/o; ${f}`],
+  ];
+  const refusedEverywhere = (forms: string[]) => {
+    for (const form of forms)
+      describe(JSON.stringify(form), () => {
+        for (const [where, wrap] of WRAPPERS)
+          it(where, () => {
+            const line = wrap(form);
+            const v = judgeOff(line);
+            expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+          });
+      });
+  };
+
+  describe('R2: an option word that may be -n makes later values unknown', () => {
+    refusedEverywhere([
+      ...['declare', 'typeset'].flatMap((d) => [
+        `F=n; X=ls; ${d} -$F r=X; r=rm; $X`,
+        `F=n; X=ls; ${d} -\${F} r=X; r=rm; $X`,
+        `F=n; X=ls; ${d} "-$F" r=X; r=rm; $X`,
+        `O=-n; X=ls; ${d} $O r=X; r=rm; $X`,
+      ]),
+      'F=n; X=ls; f(){ local -$F r=X; r=rm; $X; }; f',
+      'F=n; X=ls; f(){ local -${F} r=X; r=rm; $X; }; f',
+      'X=ls; builtin declare -n r=X; r=rm; $X',
+      'X=ls; command declare -n r=X; r=rm; $X',
+    ]);
+    it.each(['F=a; X=ls; declare -$F r=X; $X', 'F=n; declare -$F r=foo; r=1', 'X=ls; $X'])(
+      '%j stays allowed',
+      (line) => {
+        expect(judgeOn(line).decision).toBe('allowed');
+      },
+    );
+  });
+
+  describe('R3: a name taken from a variable the line set is judged as that name', () => {
+    const VALUES: Array<[string, string]> = [
+      ['PAGER', "'ssh h'"],
+      ['EDITOR', "'ssh h'"],
+      ['GIT_SSH_COMMAND', "'ssh -o ProxyCommand=x h'"],
+      ['GIT_EXEC_PATH', '/tmp/x'],
+      ['BASH_ENV', '/tmp/x'],
+      ['LD_PRELOAD', '/tmp/x.so'],
+    ];
+    refusedEverywhere(
+      VALUES.flatMap(([name, v]) => [
+        `N=${name}; export $N=${v}; ls`,
+        `N=${name}; export "$N=${v.replace(/'/g, '')}"; ls`,
+        `N=${name}; export "$N"=${v}; ls`,
+        `N=${name}; declare -x $N=${v}; ls`,
+        `N=${name}; declare $N=${v}; export ${name}; ls`,
+        `N=${name}; typeset -x $N=${v}; ls`,
+        `N=${name}; readonly $N=${v}; export ${name}; ls`,
+        `N=${name}; f(){ local -x $N=${v}; ls; }; f`,
+      ]),
+    );
+    it.each(VALUES)('%s: the one-step form is refused too', (name, v) => {
+      expect(judgeOff(`export ${name}=${v}; ls`).decision).toBe('refused');
+    });
+    it.each([
+      'export $X=1',
+      'export APP_$SUFFIX=1',
+      'export APP_${ENV}=1',
+      'N=APP_X; export $N=1',
+      'N=APP_X; declare $N=1; export APP_X',
+    ])('%j: an unknown or harmless name keeps its verdict (allowed)', (line) => {
+      expect(judgeOn(line).decision).toBe('allowed');
+    });
+  });
+
+  describe('R4: an integer declaration built by brace expansion or a continued line', () => {
+    refusedEverywhere(
+      ['declare', 'typeset'].flatMap((d) => [
+        `declare -a a; ${d} {-i,n}; read n < f`,
+        `${d} -{i,g} n; read n < f`,
+        `${d} -g{i,} n; read n < f`,
+        `${d} -i {m,n}; read n < f`,
+        `${d} \\\n -i n; read n < f`,
+      ]),
+    );
+    refusedEverywhere([
+      'f(){ local {-i,n}; read n; }; f < f',
+      'f(){ local -{i,g} n; read n; }; f < f',
+      'f(){ local -g{i,} n; read n; }; f < f',
+      'f(){ local -i {m,n}; read n; }; f < f',
+      'f(){ local \\\n -i n; read n; }; f < f',
+    ]);
+    it.each(['declare {-a,n}; read -r line < f', 'declare -i {m,n}=5', 'declare -i n; read -r line < f'])(
+      '%j stays allowed',
+      (line) => {
+        expect(judgeOn(line).decision).toBe('allowed');
+      },
+    );
+  });
+
+  describe('R5: xargs reads a shell with the shell option reader', () => {
+    refusedEverywhere([
+      "echo 'ssh h' | xargs -I{} sh -c {}",
+      "echo 'ssh h' | xargs -I{} sh -o errexit -c {}",
+      "echo 'ssh h' | xargs -I{} bash -c -- {}",
+      "echo 'ssh h' | xargs -I{} bash -ec {}",
+      "echo 'ssh h' | xargs -I{} bash -c -e {}",
+      "echo 'ssh h' | xargs -I{} bash -O extglob -c {}",
+      "echo 'ssh h' | xargs -I{} bash --norc -c {}",
+    ]);
+  });
+
+  describe('R1: the two-step export gets the one-step verdict', () => {
+    const NAMES: Array<[string, string]> = [
+      ['PAGER', 'less'],
+      ['GIT_EXEC_PATH', '/usr/lib/git-core'],
+      ['BASH_ENV', '/tmp/x'],
+      ['LD_PRELOAD', '/tmp/x.so'],
+      ['GIT_SSH_COMMAND', "'ssh -i /k'"],
+      ['EDITOR', 'vim'],
+      ['DOCKER_HOST', 'unix:///run/docker.sock'],
+    ];
+    const VALUES = (lit: string) => [lit, '$V', '${V}', '$(cat f)', `"${lit.replace(/'/g, '')} $V"`];
+    for (const [name, lit] of NAMES)
+      for (const value of VALUES(lit))
+        for (const vset of ['', "V='x; ssh h'; ", 'V=/tmp/y; '])
+          it(`${name}=${value} (${vset || 'V not set'})`, () => {
+            const one = judgeOn(`${vset}export ${name}=${value}; ls`);
+            const two = judgeOn(`${vset}${name}=${value}; export ${name}; ls`);
+            expect(two.decision, `${two.reason} / ${one.reason}`).toBe(one.decision);
+          });
+    it.each([
+      'K=~/.ssh/id; GIT_SSH_COMMAND="ssh -i $K"; export GIT_SSH_COMMAND; git fetch',
+      'K=~/.ssh/id; export GIT_SSH_COMMAND="ssh -i $K"; git fetch',
+      'DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock; export DOCKER_HOST; docker ps',
+      'export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock; docker ps',
+      'PAGER=less; export PAGER; git log',
+    ])('%j is allowed', (line) => {
+      const v = judgeOn(line);
+      expect(v.decision, v.reason).toBe('allowed');
+    });
+    it.each([
+      `K='x; ssh h'; export GIT_SSH_COMMAND="ssh -i $K"; git fetch`,
+      `K='x; ssh h'; GIT_SSH_COMMAND="ssh -i $K"; export GIT_SSH_COMMAND; git fetch`,
+      `K='x; ssh h'; GIT_SSH_COMMAND="ssh -i $K" git fetch`,
+      `GIT_SSH_COMMAND="ssh -i $K"; export GIT_SSH_COMMAND; K='x; ssh h'; git fetch`,
+    ])('%j is refused (a known value with a command in it)', (line) => {
+      expect(judgeOn(line).decision).toBe('refused');
+    });
+  });
+
+  describe('normal lines stay allowed', () => {
+    it.each([
+      'for f in *.txt; do cp "$f" out/; done',
+      'for f in *.txt; do mv "$f" "$f.bak"; done',
+      'while read a b; do mv "$a" "$b"; done < list',
+      'while read -r a b; do mv "$a" "$b"; done < list',
+      'export APP_$SUFFIX=1',
+      'export APP_${ENV}=1',
+      'ls | xargs grep foo',
+      'ls | xargs -0 wc -l',
+      "find . -name '*.js' | xargs node --check",
+      'ls | xargs -I{} grep foo {}',
+      'echo a | xargs -I{} sh -c \'echo "$1"\' _ {}',
+    ])('%j', (line) => {
+      const v = judgeOn(line);
+      expect(v.decision, v.reason).toBe('allowed');
+    });
+  });
+});

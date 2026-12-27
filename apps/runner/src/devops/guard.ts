@@ -7974,15 +7974,7 @@ function bareExportRefusal(words: readonly string[], c: Ctx, seg: Segment): Guar
     }
     // GWP-759: a value with an expansion is judged like the one-step `export NAME=value` with the same text, with the
     // values the line gives the names in it, in any order (the assignment may have run earlier)
-    const values = {
-      vars: new Map(c.vars ?? []),
-      varsUnknown: c.varsUnknown,
-    };
-    for (const [n, vs] of c.lineWrites ?? []) {
-      const s = new Set(values.vars.get(n) ?? []);
-      for (const v of vs) s.add(lineText(v));
-      values.vars.set(n, s);
-    }
+    const values = lineValues(c);
     for (const value of c.lineWrites?.get(a.replace(/\[[\s\S]*$/, '')) ?? []) {
       const r = varWriteRefusal(
         a,
@@ -8711,6 +8703,22 @@ function assignEqOf(raw: string): number {
   return -1;
 }
 
+/**
+ * GWP-759: every value a name may have on this line, in any order: the ones known here and every value the line writes
+ * anywhere (`lineWrites`). A name the guard cannot know also may be anything (`null`), so the view is only used to find
+ * more values to judge, never fewer. With `varsUnknown` (a function or `eval` on the line) the written values still count.
+ */
+function lineValues(c: Ctx): Pick<Ctx, 'vars' | 'varsUnknown'> {
+  const vars = new Map<string, Set<string | null>>();
+  for (const [n, s] of c.vars ?? []) vars.set(n, new Set(c.varsUnknown ? [...s, null] : s));
+  for (const [n, vs] of c.lineWrites ?? []) {
+    const s = vars.get(n) ?? new Set<string | null>(c.varsUnknown ? [null] : []);
+    for (const v of vs) s.add(lineText(v));
+    vars.set(n, s);
+  }
+  return { vars, varsUnknown: false };
+}
+
 /** GWP-759: the names a run-time name operand of `export`/`declare`/`typeset`/`local`/`readonly` may be, and the rest. */
 function runtimeNameParts(
   raw: string,
@@ -8727,9 +8735,9 @@ function runtimeNameParts(
     rawValue = `"${rawValue}`;
   }
   if (!/[$`]/.test(rawName)) return null;
+  // every name the guard knows it may be (`true && N=PAGER`: N may also be unset); a name the guard cannot know keeps
+  // the verdict it has without this rule
   const r = resolveCommandWord(rawName, glob, c);
-  // a name the guard cannot know keeps the verdict it has without this rule
-  if (r.unknown) return null;
   return { cands: r.cands, rawValue };
 }
 
@@ -8748,10 +8756,11 @@ function runtimeNameRefusal(
   if (!(DECLARERS.test(cmd) || cmd === 'export' || cmd === 'readonly')) return null;
   if (rawWordAt(seg, 0) === null) return null;
   const raws = seg.rawWords as string[];
+  const values = lineValues(c);
   for (let i = 1; i < words.length; i++) {
     const raw = raws[k + i] as string;
     if (!seg.dyn?.[k + i] || /^[-+]/.test(words[i] as string)) continue;
-    const parts = runtimeNameParts(raw, seg.glob?.[k + i] === true, c);
+    const parts = runtimeNameParts(raw, seg.glob?.[k + i] === true, values);
     if (parts === null) continue;
     for (const fields of parts.cands) {
       if (fields.length === 0) continue;
