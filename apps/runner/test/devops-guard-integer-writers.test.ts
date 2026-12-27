@@ -439,3 +439,246 @@ describe('a redirection nested deeper than the walker reads', () => {
     levels === 0 ? inner : `echo "$(${deep(inner, levels - 1)})"`;
   refused([`${deep('declare 2>&1 -i n', 20)}; read n < f`]);
 });
+
+// GWP-766: a quoted word and a substitution are one word where they stand; what they hold is read as a line of its own.
+// Every form below gives `n` the integer attribute in bash, which then runs the command hidden in the subscript in `f`.
+
+/** The operator characters that end a command or a word where they stand unquoted. */
+const OPS = [';', '&', '|', '(', ')', '[', ']', '{', '}', '<', '>'];
+/** Each operator character quoted, escaped, or inside a quoted value. */
+const QUOTED_OPS = OPS.flatMap((c) => [
+  `'${c}'`,
+  `"${c}"`,
+  `\\${c}`,
+  `'a${c}b'`,
+  `"a${c}b"`,
+  `a\\${c}b`,
+  `$'${c}'`,
+  `$"${c}"`,
+]);
+/** Substitutions, array values and ANSI-C text among the operands. */
+const SUBSTITUTIONS = [
+  '$(echo x)',
+  '$(echo ";")',
+  '"$(echo x)"',
+  '$( : ; echo x )',
+  '<(echo x)',
+  '>(cat >/dev/null)',
+  '`echo x`',
+  '"`echo x`"',
+  'a=(1 2)',
+  "$'\\x3b'",
+  "$'a\\x20b'",
+  "$'\\x29'",
+  "$'\\x7c'",
+  "$'\\x0a'",
+  "$'\\n'",
+  "$'\\x26'",
+  "'a\nb'",
+  'm=$(echo 1)',
+  "m='a|b'",
+];
+/** Forms bash can still read as an option (or as nothing), so they may also stand before the flag. */
+const OPTION_FORMS = [
+  '$(:)',
+  '$(echo -g)',
+  '$(echo -g; :)',
+  '$(echo -g | cat)',
+  '$(echo -g & wait)',
+  '`echo -g`',
+  '`:`',
+  "$( : ')' )",
+  '$(echo "-g")',
+  '"$(echo -g)"',
+  "$'-g'",
+  '$"-g"',
+  "'-g'",
+  '"-g"',
+  "$'-\\x67'",
+  '$( (echo -g) )',
+  '$(echo -g)$(:)',
+  '`echo -g; :`',
+  '${x:-$(echo -g)}',
+  '$(echo -g)`:`',
+];
+
+/** The declarations of one declarer: each form after the flag, and the option forms before it and between flags. */
+const formDeclarations = (declarer: string): string[] => [
+  ...[...QUOTED_OPS, ...SUBSTITUTIONS, ...OPTION_FORMS].map((x) => `${declarer} -i ${x} n`),
+  ...OPTION_FORMS.map((x) => `${declarer} ${x} -i n`),
+  ...OPTION_FORMS.map((x) => `${declarer} -i ${x} -g n`),
+];
+
+/** Top level, eval and trap (not for `local`), and the same three inside a function body. */
+const formContexts = (declarer: string, d: string): string[] => [
+  ...(declarer === 'local'
+    ? []
+    : [`${d}; read n < f`, `eval ${shq(d)}; read n < f`, `trap ${shq(d)} DEBUG; read n < f`]),
+  `f(){ ${d}; read n; }; f < f`,
+  `f(){ eval ${shq(d)}; read n; }; f < f`,
+  `f(){ trap ${shq(d)} DEBUG; read n; }; f < f`,
+];
+
+describe('a quoted word or a substitution among the operands does not end a declaration', () => {
+  for (const declarer of ['declare', 'typeset', 'local'])
+    describe(declarer, () => {
+      for (const d of formDeclarations(declarer))
+        for (const line of formContexts(declarer, d))
+          it(JSON.stringify(line), () => {
+            const v = judge(line);
+            expect(v.decision, `${line}: ${v.reason}`).toBe('refused');
+          });
+    });
+});
+
+describe('ANSI-C and locale text is decoded before the scan', () => {
+  const whole = [
+    "eval $'declare\\x20-i\\x20n'",
+    "eval $'typeset\\x20-i\\x20n'",
+    "trap $'declare\\x20-i\\x20n' DEBUG",
+    "eval $'declare\\t-i\\tn'",
+    "eval $'declare\\x20-\\x69\\x20n'",
+    "eval $'\\x64eclare -i n'",
+    'eval $"declare -i n"',
+    "eval $'declare -i\\x20n'",
+    "eval $'declare\\040-i\\040n'",
+    "eval $'declare\\u0020-i n'",
+    "eval $'declare\\x20-i\\x20\\x27;\\x27\\x20n'",
+    "trap $'typeset\\x20-i\\x20n' DEBUG",
+  ];
+  const lines = whole.flatMap((w) => {
+    const local = w.replace(/declare|typeset/, 'local');
+    return [
+      `${w}; read n < f`,
+      `f(){ ${w}; read n; }; f < f`,
+      ...(local === w ? [] : [`f(){ ${local}; read n; }; f < f`]),
+    ];
+  });
+  refused(lines);
+});
+
+describe('a substitution that holds a case pattern ends at its real bracket', () => {
+  refused([
+    'case a in a) declare -i <(echo x) n;; esac; read n < f',
+    'case a in a) declare -i a=(1 2) n;; esac; read n < f',
+    "case a in a) declare -i ';' n;; esac; read n < f",
+    'case a in a) declare $(:) -i n;; esac; read n < f',
+    'declare -i <(case a in a) echo x;; esac) n; read n < f',
+    'declare -i $(case a in (a) echo x;; esac) n; read n < f',
+  ]);
+});
+
+describe('a trap or eval string with a command word built at run time', () => {
+  refused([
+    `x=declare; trap "$x -i ';' n" DEBUG; read n < f`,
+    `x=declare; trap "true; $x -i ';' n" DEBUG; read n < f`,
+    `x=declare; eval "true; $x -i ';' n"; read n < f`,
+    `bash -c "declare -i ';' n; read n < f"`,
+    `eval "eval \\"declare -i ';' n\\""; read n < f`,
+  ]);
+});
+
+/** Redirection targets with a quoted operator character or ANSI-C escapes. */
+const QUOTED_REDIRECTIONS = ["<'a|b'", '<"a(b"', "<<<$'a\\x3bb'"];
+
+describe('a redirection does not hide an integer declaration in eval, trap or a function', () => {
+  for (const declarer of ['declare', 'typeset', 'local'])
+    for (const r of [...REDIRECTIONS, ...QUOTED_REDIRECTIONS])
+      describe(`${declarer} ${r}`, () => {
+        const forms = [`${r} ${declarer} -i n`, `${declarer} ${r} -i n`, `${declarer} -i ${r} n`];
+        refused(
+          forms.flatMap((d) => [
+            ...(declarer === 'local'
+              ? []
+              : [`eval ${shq(d)}; read n < f`, `trap ${shq(d)} DEBUG; read n < f`, `${d}; read n < f`]),
+            `f(){ ${d}; read n; }; f < f`,
+          ]),
+        );
+      });
+});
+
+describe('quoted data and substitutions in normal lines stay allowed', () => {
+  allowed([
+    'declare -i count=0; while read -r line; do count+=1; done < f; echo "$count"',
+    "declare -i count=0; git log --format='%h|%s' | while read -r line; do count+=1; done",
+    'declare -i n=$(wc -l < f); read -r line < f',
+    'declare -i n=$(git rev-list --count HEAD); read -r first < f',
+    `while IFS='|' read -r h s; do echo "$h | $s"; done < f`,
+    'while read -r a b; do echo "$a $b;"; done < f',
+    'while read -r l; do echo "$(date) $l"; done < f',
+    'while read -r l; do echo "$cmd $l;"; done < f',
+    'while read -r l; do echo "[$l]"; done < f',
+    'while read -r l; do arr=($l); echo "${arr[0]}"; done < f',
+    'x=$(case $y in a) echo 1;; *) echo 2;; esac); while read -r l; do echo "$x $l"; done < f',
+    `while read -r l; do echo $'\\t'"$l"; done < f`,
+    'while read -r l; do echo "${l//;/,}"; done < f',
+  ]);
+});
+
+describe('the over-refusals the limits document names for quoted data', () => {
+  refused([
+    'echo "x; $cmd $arg"; read -r l < f',
+    'declare -i $((1)) n; read -r l < f',
+    'x=$(echo case); declare -i n; read n < f',
+  ]);
+});
+
+// eval and trap join their words into one script: a quoted operator character glued to a name, or a declaration split
+// over several words, still ends the declaration there and gives the name the attribute.
+
+/** An operator character glued to the name, quoted or escaped. */
+const GLUED_NAMES = ['"n;"', 'n\\;', "'n;'", "$'n;'", "$'n\\n'", '"n; true"', '"n && true"', "$'n\\x3b'"];
+
+/** Declarations that only bash's joining of the eval or trap words completes. */
+const joinedDeclarations = (declarer: string): string[] => [
+  ...GLUED_NAMES.map((g) => `eval ${declarer} -i ${g}`),
+  ...GLUED_NAMES.map((g) => `eval "${declarer}" -i ${g}`),
+  `eval "${declarer}" "-i n;"`,
+  `eval "" "${declarer} -i n;"`,
+  `eval "true;${declarer}" -i n`,
+  `x=${declarer}; eval "$x -i n;"`,
+  `x=${declarer}; eval "$x" "-i n;"`,
+  `x=${declarer}; eval "$x" -i "n;"`,
+  `trap ${declarer}\\ -i\\ n\\; DEBUG`,
+  `trap "${declarer} -i n;" DEBUG`,
+  `x=${declarer}; trap "$x"\\ -i\\ n\\; DEBUG`,
+  `x=${declarer}; trap "$x -i n;" DEBUG`,
+];
+
+describe('a quoted operator character joined into an eval or trap string', () => {
+  for (const declarer of ['declare', 'typeset', 'local'])
+    describe(declarer, () => {
+      refused(
+        joinedDeclarations(declarer).flatMap((d) => [
+          ...(declarer === 'local' ? [] : [`${d}; read n < f`]),
+          `f(){ ${d}; read n; }; f < f`,
+        ]),
+      );
+    });
+});
+
+/** The operator character quoted one level deeper than the declarer: each eval or trap level joins its words again. */
+const deeperDeclarations = (declarer: string): string[] => [
+  `eval eval ${declarer} -i "'n;'"`,
+  `eval eval ${declarer} -i n\\\\\\;`,
+  `eval eval "'${declarer}'" -i "'n;'"`,
+  `eval eval eval ${declarer} -i "\\"'n;'\\""`,
+  `eval "eval ${declarer} -i 'n;'"`,
+  `eval eval ${declarer} -i "$'n\\\\x3b'"`,
+  `eval trap "'${declarer} -i n;'" DEBUG`,
+  `eval trap "${declarer}\\\\ -i\\\\ n\\\\;" DEBUG`,
+  `trap "eval ${declarer} -i 'n;'" DEBUG`,
+  `x=${declarer}; eval eval '"$x"' -i "'n;'"`,
+];
+
+describe('a quoted operator character joined into an eval or trap string at a deeper quoting level', () => {
+  for (const declarer of ['declare', 'typeset', 'local'])
+    describe(declarer, () => {
+      refused(
+        deeperDeclarations(declarer).flatMap((d) => [
+          ...(declarer === 'local' ? [] : [`${d}; read n < f`]),
+          `f(){ ${d}; read n; }; f < f`,
+        ]),
+      );
+    });
+});
