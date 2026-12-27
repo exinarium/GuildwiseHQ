@@ -7706,11 +7706,14 @@ const ARRAY_VALUE = /(?:^|(?<=[\s;&|()<>]))[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=$/;
  * holds an operator character or a newline, each of those is masked in place and the value goes to `walk.extra` too, as
  * the argument of `:` (it is data, unless `eval`, `trap` or `bash -c` runs it). The level is then also put on
  * `walk.extra` with each masked value as it is, so a value that `eval` or `trap` joins with its neighbours is read there.
+ * Each level returns both readings (`out` masked, `live` unmasked), and a quoted word puts its inner `live` into the
+ * outer `live`, so the unmasked line of the outermost level is the reading of the text with no value masked at any
+ * quoting level (`eval eval declare -i "'n;'"`).
  */
-function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): string {
+function walkLevel(s: string, walk: RedirectionWalk, depth: number): { out: string; live: string } {
   if (depth > MAX_SHELL_NESTING) {
     walk.deep = true;
-    return s;
+    return { out: s, live: s };
   }
   const moved = walk.moved;
   let out = '';
@@ -7750,11 +7753,13 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
     } else if (c === "'" || c === '"' || c === '\\' || (c === '$' && (n === "'" || n === '"'))) {
       // a quoted word: bash may run its value (`eval`, `bash -c`, `trap`), so its value is read as a script
       const end = Math.max(wordEnd(s, i), i + 1);
-      const value = withoutRedirections(wordValue(s.slice(i, end)), walk, depth + 1);
+      // the inner level's unmasked reading goes into this level's `live`, so it holds at every quoting level
+      const inner = walkLevel(wordValue(s.slice(i, end)), walk, depth + 1);
+      const value = inner.out;
       if (VALUE_OPERATOR.test(value)) {
-        add(value.replace(value.includes('${') ? VALUE_MASK_KEEP_BRACES : VALUE_MASK, '_'), value);
+        add(value.replace(value.includes('${') ? VALUE_MASK_KEEP_BRACES : VALUE_MASK, '_'), inner.live);
         walk.extra.push(`: ${value}`);
-      } else add(value);
+      } else add(value, inner.live);
       i = end;
     } else if ((c === '<' || c === '>' || (c === '&' && n === '>')) && REDIRECT_OP.test(s.slice(i))) {
       const fd = REDIRECT_FD.exec(out);
@@ -7780,7 +7785,12 @@ function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): s
   }
   // a masked value is also read where it stands, joined with its neighbours (`eval declare -i "n;"`)
   if (live !== out) walk.extra.push(live);
-  return out;
+  return { out, live };
+}
+
+/** GWP-760: `walkLevel` with only the masked reading (the unmasked one is on `walk.extra` already when it differs). */
+function withoutRedirections(s: string, walk: RedirectionWalk, depth: number): string {
+  return walkLevel(s, walk, depth).out;
 }
 
 /**

@@ -656,3 +656,29 @@ describe('a quoted operator character joined into an eval or trap string', () =>
       );
     });
 });
+
+/** The operator character quoted one level deeper than the declarer: each eval or trap level joins its words again. */
+const deeperDeclarations = (declarer: string): string[] => [
+  `eval eval ${declarer} -i "'n;'"`,
+  `eval eval ${declarer} -i n\\\\\\;`,
+  `eval eval "'${declarer}'" -i "'n;'"`,
+  `eval eval eval ${declarer} -i "\\"'n;'\\""`,
+  `eval "eval ${declarer} -i 'n;'"`,
+  `eval eval ${declarer} -i "$'n\\\\x3b'"`,
+  `eval trap "'${declarer} -i n;'" DEBUG`,
+  `eval trap "${declarer}\\\\ -i\\\\ n\\\\;" DEBUG`,
+  `trap "eval ${declarer} -i 'n;'" DEBUG`,
+  `x=${declarer}; eval eval '"$x"' -i "'n;'"`,
+];
+
+describe('a quoted operator character joined into an eval or trap string at a deeper quoting level', () => {
+  for (const declarer of ['declare', 'typeset', 'local'])
+    describe(declarer, () => {
+      refused(
+        deeperDeclarations(declarer).flatMap((d) => [
+          ...(declarer === 'local' ? [] : [`${d}; read n < f`]),
+          `f(){ ${d}; read n; }; f < f`,
+        ]),
+      );
+    });
+});
