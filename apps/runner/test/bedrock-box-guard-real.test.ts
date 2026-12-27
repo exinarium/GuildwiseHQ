@@ -8,11 +8,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
 } from 'node:fs';
+import { access, lstat, readdir } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -43,7 +43,8 @@ cleanupTmp();
  *   written since the run started, for this run's credential values (new in every run, so no older file can hold one).
  *   None of them is found; a canary written into a read-only folder the box shows, and a planted value written into a
  *   folder this user can write, are each found, so a broken or too narrow search cannot pass. Each case prints its walk
- *   time (the cold ctime walk of a large CI /usr used to overrun the limit);
+ *   time (the cold ctime walk of a large CI /usr used to overrun the limit). The system folders are read on the host once
+ *   per file, in a file-level hook under their own limit (the cold read of a fresh CI disk used to overrun a test's limit);
  * - opt-in (design test 9, `AOM_CLAUDE_REAL_BIN`): the real Claude Code in the inner box on Bedrock, against a fake Bedrock
  *   on this workstation behind the runner's route. It shows which path, headers and body keys Claude Code sends, and that its
  *   bearer reaches the route: the fake sees only the runner's signature.
@@ -94,44 +95,93 @@ const plainPath = (p: string) => /^\/[A-Za-z0-9._+@%,:=/-]+$/.test(p);
  * frozen when it is not writable (access W_OK, ACLs included), not owned by this user, readable, and every folder below it
  * is frozen too. Folders only (a Dirent's type, no stat of a file), no link followed. Reported at depth >= 2 (`/usr/share`,
  * never `/usr`), the largest frozen ones only, so a runner mount inside one root keeps only that branch in the walk.
+ * Asynchronous, many folders at a time (a cold CI disk answers parallel reads far faster than one by one), with at most
+ * FROZEN_READ_CONCURRENCY calls in flight; sorted, as the completion order varies. Any error keeps the folder (it is
+ * walked in the box); only an abort of `signal` is thrown, never read as "not frozen" (a stopped read would else return a
+ * short list that still looks valid).
  */
-function frozenDirs(roots: string[]): { frozen: string[]; folders: number; ms: number } {
+async function frozenDirs(
+  roots: string[],
+  signal?: AbortSignal,
+): Promise<{ frozen: string[]; folders: number; ms: number }> {
   const t0 = performance.now();
   const uid = process.getuid?.();
   const frozen: string[] = [];
   let folders = 0;
-  const visit = (d: string, depth: number): boolean => {
+  // a gate around each single call, never around a folder's whole visit (a visit that held a slot while waiting for its
+  // children would deadlock once the gate is full)
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const gate = async <T>(call: () => Promise<T>): Promise<T> => {
+    if (active < FROZEN_READ_CONCURRENCY) active++;
+    else await new Promise<void>((r) => waiting.push(r));
+    try {
+      signal?.throwIfAborted();
+      return await call();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+  const visit = async (d: string, depth: number): Promise<boolean> => {
+    signal?.throwIfAborted();
     folders++;
     let ok = true;
     try {
-      if (lstatSync(d).uid === uid) ok = false; // owned: its mode can be changed, kept
-    } catch {
+      if ((await gate(() => lstat(d))).uid === uid) ok = false; // owned: its mode can be changed, kept
+    } catch (e) {
+      if (signal?.aborted) throw e;
       return false;
     }
     try {
-      accessSync(d, constants.W_OK);
+      await gate(() => access(d, constants.W_OK));
       ok = false; // writable: kept
-    } catch {}
+    } catch (e) {
+      if (signal?.aborted) throw e;
+    }
     let kids: Dirent[];
     try {
-      kids = readdirSync(d, { withFileTypes: true });
-    } catch {
+      kids = await gate(() => readdir(d, { withFileTypes: true }));
+    } catch (e) {
+      if (signal?.aborted) throw e;
       return false; // unreadable here: nothing below it is proven frozen, kept
     }
-    const frozenKids: string[] = [];
-    for (const k of kids) {
-      if (!k.isDirectory()) continue;
-      const c = join(d, k.name);
-      if (visit(c, depth + 1)) frozenKids.push(c);
-      else ok = false;
-    }
+    const dirs = kids.filter((k) => k.isDirectory()).map((k) => join(d, k.name));
+    const res = await Promise.all(dirs.map((c) => visit(c, depth + 1)));
+    const frozenKids = dirs.filter((_, i) => res[i]);
+    if (frozenKids.length < dirs.length) ok = false;
     // a folder that is kept, or a root, reports its frozen children (one whose path is not plain is not reported, and
     // nothing below it is: it is walked in full)
     if (!ok || depth === 1) for (const c of frozenKids) if (plainPath(c)) frozen.push(c);
     return ok;
   };
-  for (const r of roots) visit(r, 1);
-  return { frozen, folders, ms: Math.round(performance.now() - t0) };
+  await Promise.all(roots.map((r) => visit(r, 1)));
+  return { frozen: frozen.sort(), folders, ms: Math.round(performance.now() - t0) };
+}
+
+/** At most this many file-system calls of the frozen-folder read in flight (keeps the thread pool fed; far from EMFILE). */
+const FROZEN_READ_CONCURRENCY = 32;
+
+/** The safety limit of the shared read (a slow CI disk); the tests' own limits stay as they are. */
+const FROZEN_READ_MS = 290_000;
+
+let systemRead: Promise<{ roots: string[]; frozen: string[]; folders: number; ms: number }> | undefined;
+
+/** The frozen folders under the system roots, read once per file (the first caller starts the read; all share it). */
+function systemFrozen() {
+  systemRead ??= (async () => {
+    const roots = systemRoBinds();
+    const signal = AbortSignal.timeout(FROZEN_READ_MS);
+    const f = await frozenDirs(roots, signal).catch((e: unknown) => {
+      throw signal.aborted ? new Error(`the frozen-folder read passed ${FROZEN_READ_MS} ms`) : e;
+    });
+    process.stdout.write(
+      `bedrock-box-guard-real: frozen folders ${f.frozen.length} of ${f.folders} folders under ${roots.join(' ')}, ${f.ms} ms\n`,
+    );
+    return { roots, ...f };
+  })();
+  return systemRead;
 }
 
 // Every regular file the box can read (a walk of `/` without /proc, /sys and /dev; find, like grep -r, follows no
@@ -303,24 +353,41 @@ function leftOutWrongly(p: string, roots: string[], runnerDirs: string[]): strin
   return why.map((w) => `${p}: ${w}`);
 }
 
+// Once per file, before every describe block: the cold read of the system folders (on a fresh CI disk the slow part) is
+// paid here, under its own limit, never inside a test's limit (it also warms the folders for the box walk below)
+beforeAll(async () => {
+  await systemFrozen();
+}, FROZEN_READ_MS + 10_000);
+
 describe('the frozen system folders (host side of the box walk below)', () => {
-  it('a folder this user owns or can write, and everything above it, is never left out', () => {
+  it('a folder this user owns or can write, and everything above it, is never left out', async () => {
     const d = realpathSync(tmp('aom-bbgr-frozen-'));
     mkdirSync(join(d, 'a', 'b'), { recursive: true });
     chmodSync(join(d, 'a', 'b'), 0o555);
     chmodSync(join(d, 'a'), 0o555);
     try {
       // owned (its mode can be changed back), so kept even when not writable
-      expect(frozenDirs([d]).frozen).toEqual([]);
+      expect((await frozenDirs([d])).frozen).toEqual([]);
     } finally {
       chmodSync(join(d, 'a'), 0o755);
       chmodSync(join(d, 'a', 'b'), 0o755);
     }
   });
 
-  it('every folder reported under the system roots obeys the rule, and none is a root or a plain-path outsider', () => {
-    const roots = systemRoBinds();
-    const r = frozenDirs(roots);
+  it('a stopped read fails, never returns a short list as if the folders were kept', async () => {
+    const d = realpathSync(tmp('aom-bbgr-abort-'));
+    mkdirSync(join(d, 'a', 'b'), { recursive: true });
+    await expect(frozenDirs([d], AbortSignal.abort())).rejects.toThrow();
+    // stopped while the walk runs: also thrown
+    const c = new AbortController();
+    const read = frozenDirs([d], c.signal);
+    c.abort();
+    await expect(read).rejects.toThrow();
+  });
+
+  it('every folder reported under the system roots obeys the rule, and none is a root or a plain-path outsider', async () => {
+    const r = await systemFrozen();
+    const roots = r.roots;
     expect(r.folders).toBeGreaterThan(0);
     for (const p of r.frozen) {
       expect(plainPath(p), p).toBe(true);
@@ -339,19 +406,10 @@ describe('the frozen system folders (host side of the box walk below)', () => {
 });
 
 describe.skipIf(!bwrapOk)('the guard with the real bubblewrap: a DevOps box on Bedrock (AC 2)', () => {
-  const roots = systemRoBinds();
-  let frozen: string[] = [];
-  // Once per file, on the host: the box shows the same roots at the same paths (also warms their folders for the walk)
-  beforeAll(() => {
-    const f = frozenDirs(roots);
-    frozen = f.frozen;
-    process.stdout.write(
-      `bedrock-box-guard-real: frozen folders ${f.frozen.length} of ${f.folders} folders under ${roots.join(' ')}, ${f.ms} ms\n`,
-    );
-  }, 180_000);
-
   for (const level of ['inner', 'outer'] as const)
     it(`${level} box: no credential in its environment, its arguments or anything it can read`, async () => {
+      // the shared read of the file-level hook: the box shows the same roots at the same paths
+      const { roots, frozen } = await systemFrozen();
       const dir = binHome();
       const bin = join(dir, 'claude');
       writeFileSync(bin, standin(frozen));
