@@ -11,8 +11,9 @@ import type { Policy } from '../policy/schema.ts';
 import type { TestServicesSeen } from '../sandbox/test-services.ts';
 import { type PdfStatus, pdfRepairable, pdfStatusText } from '../storage/pdf.ts';
 import type { DoctorLine } from '../toolchain/extras.ts';
+import type { PreflightState } from '@aom/shared';
 import { instanceId } from './ids.ts';
-import { type Evaluated, type LegacyOk, stateOfLegacy, type TextLine } from './types.ts';
+import { type Evaluated, type LegacyOk, legacyOkOf, stateOfLegacy, type TextLine } from './types.ts';
 
 export interface ExecResult {
   exitCode: number | undefined;
@@ -38,6 +39,8 @@ export interface LegacyProbes {
   probeLocalPort(host: string, port: number): Promise<boolean>;
   shmContainers(recorded: Record<string, TestServicesSeen>): Promise<ShmContainer[] | null>;
   pgpFound(): boolean;
+  /** Linux: the text of `/etc/os-release` (the gpg install hint names this distribution's command); null when unread. */
+  osRelease?(): string | null;
   ytDlpLines(): Promise<DoctorLine[]>;
   /** The tool folder's pnpm (GHSA-jg5c-8mvg-5wph): none when Guildwise installed no pnpm. */
   pnpmLines(): DoctorLine[];
@@ -72,6 +75,32 @@ const clip = (s: string): string => (s.length > MAX_DETAIL ? `${s.slice(0, MAX_D
 /** `<project> <service>` of a test service line: the record's instance. */
 const serviceKey = (detail: string): string => detail.split(' ').slice(0, 2).join(' ');
 
+const GPG_MISSING =
+  'gpg is not installed: pinned downloads signed with OpenPGP (aom fetch-pinned) are refused; minisign-signed downloads still work.';
+
+/** The one command that installs gpg on this computer's own system (never another system's). */
+export function gpgInstallHint(platform: NodeJS.Platform, osRelease: string | null): string {
+  if (platform === 'darwin') return 'brew install gnupg';
+  if (platform === 'win32') return 'winget install GnuPG.GnuPG';
+  const ids = new Set(
+    (osRelease ?? '')
+      .split('\n')
+      .filter((l) => /^(ID|ID_LIKE)=/.test(l))
+      .flatMap((l) => l.replace(/^[A-Z_]+=/, '').replace(/["']/g, '').split(/\s+/)),
+  );
+  if (['debian', 'ubuntu'].some((id) => ids.has(id))) return 'sudo apt install gnupg gpgv';
+  if (['fedora', 'rhel', 'centos'].some((id) => ids.has(id))) return 'sudo dnf install gnupg2';
+  return 'install gnupg with your package manager';
+}
+
+/** The Pinned downloads detail when gpg is missing: what does not work, and the own system's install command. */
+export const gpgMissingDetail = (platform: NodeJS.Platform, osRelease: string | null): string =>
+  `${GPG_MISSING} To turn it on: ${gpgInstallHint(platform, osRelease)}`;
+
+export const CONNECTION_TITLE = 'Connected to the organization';
+export const SERVER_HEALTH_TITLE = 'Server reachable';
+const NOT_PAIRED = 'Not paired with an organization yet.';
+
 /** The doctor's checks as they were before preflight records: same lines, same order, now with a record each. */
 export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
   const evals: Evaluated[] = [];
@@ -82,10 +111,18 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     restricted ??= p.usernsRestricted?.() ?? false;
     return restricted ? 'userns-bwrap' : undefined;
   };
-  const line = (ok: LegacyOk, name: string, detail: string, id: string, title: string, fixId?: string) => {
+  const line = (
+    ok: LegacyOk,
+    name: string,
+    detail: string,
+    id: string,
+    title: string,
+    fixId?: string,
+    state: PreflightState = stateOfLegacy(ok, fixId),
+  ) => {
     evals.push({
-      record: { id, title, detail: clip(detail), state: stateOfLegacy(ok), ...(fixId ? { fixId } : {}) },
-      lines: [{ ok, name, detail }],
+      record: { id, title, detail: clip(detail), state, ...(fixId ? { fixId } : {}) },
+      lines: [{ ok: legacyOkOf(state), name, detail }],
     });
   };
   const nodeMajor = Number(p.nodeVersion.replace(/^v/, '').split('.')[0]);
@@ -143,14 +180,35 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
       );
   }
   {
+    // Always one line: connected, waiting (not yet, the runner is not running, not paired) or failed.
     const conn = p.connectionLine(p.paths.status);
-    if (conn)
-      line(conn.ok, 'server connection', conn.detail, 'server-connection', 'Connected to the organization');
+    if (!conn && !config)
+      line('warn', 'server connection', NOT_PAIRED, 'server-connection', CONNECTION_TITLE, undefined, 'waiting');
+    else if (!conn)
+      line(
+        'warn',
+        'server connection',
+        'The runner is not running, so it is not connected now.',
+        'server-connection',
+        CONNECTION_TITLE,
+        undefined,
+        'waiting',
+      );
+    else
+      line(
+        conn.ok,
+        'server connection',
+        conn.detail,
+        'server-connection',
+        CONNECTION_TITLE,
+        undefined,
+        conn.ok === 'warn' ? 'waiting' : undefined,
+      );
   }
   const claudeBin = config?.runtimes['claude-code'].bin ?? 'claude';
   const c = await p.exec(claudeBin, ['--version'], 10_000);
   line(
-    c && c.exitCode === 0 ? true : 'warn',
+    c && c.exitCode === 0 ? true : 'off',
     'claude',
     c && c.exitCode === 0
       ? String(c.stdout).trim()
@@ -197,7 +255,26 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     else if (l.name === 'test services') line(l.ok, l.name, l.detail, 'test-services', 'Test services');
     else if (l.name === 'handoff checks' && l.detail.startsWith('socat '))
       line(l.ok, l.name, l.detail, 'handoff-check-socat', 'Handoff checks');
-    else line(l.ok, l.name, l.detail, instanceId('handoff-check', serviceKey(l.detail)), 'Handoff checks');
+    else {
+      // Not available on this platform: off. Not checked or not answering now: waiting. Anything else: as printed.
+      const state: PreflightState | undefined =
+        l.ok !== 'warn'
+          ? undefined
+          : l.detail.includes('no network namespace for checks on this platform')
+            ? 'optional'
+            : / not (checked|answering) now/.test(l.detail)
+              ? 'waiting'
+              : undefined;
+      line(
+        l.ok,
+        l.name,
+        l.detail,
+        instanceId('handoff-check', serviceKey(l.detail)),
+        'Handoff checks',
+        undefined,
+        state,
+      );
+    }
   }
   if (windowsSteps.length > 0 && !evals.some((e) => e.record.id === 'sandbox-windows-steps'))
     evals.push(windowsRecord(windowsSteps));
@@ -214,30 +291,36 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
       );
   }
   const d = await p.exec('docker', ['--version'], 10_000);
-  line(
-    d && d.exitCode === 0 ? true : 'warn',
-    'docker',
-    d && d.exitCode === 0 ? String(d.stdout).trim() : 'not found (optional)',
-    'docker-cli',
-    'Docker',
-  );
+  const dockerVersion = d && d.exitCode === 0 ? String(d.stdout).trim() : undefined;
+  // Windows: the one Docker line is the CLI (no runner daemon there); elsewhere it is the runner's Docker below.
+  if (p.platform === 'win32')
+    line(dockerVersion ? true : 'off', 'docker', dockerVersion ?? 'Off: Docker is not installed.', 'docker-cli', 'Docker');
   // `aom fetch-pinned` checks OpenPGP signatures with the host's gpg and gpgv (minisign needs no binary)
   const pgp = p.pgpFound();
   line(
-    pgp ? true : 'warn',
+    pgp ? true : 'off',
     'pinned fetch',
     pgp
       ? 'gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)'
-      : 'gpg/gpgv not found: OpenPGP checks of aom fetch-pinned are refused (apt install gnupg gpgv / brew install gnupg)',
+      : gpgMissingDetail(p.platform, p.platform === 'linux' ? (p.osRelease?.() ?? null) : null),
     'pinned-fetch',
     'Pinned downloads',
   );
   // [S5] the toolchains yt-dlp only (never PATH); leftover copies on PATH are named as not used.
   let unused = 0;
   for (const l of await p.ytDlpLines()) {
-    if (l.name === 'yt-dlp')
-      line(l.ok, l.name, l.detail, 'yt-dlp', 'yt-dlp', l.ok === true ? undefined : 'install-yt-dlp');
-    else line(l.ok, l.name, l.detail, `yt-dlp-unused:${++unused}`, 'yt-dlp');
+    if (l.name === 'yt-dlp') {
+      // Not installed is optional (the Install fix is offered, never counted); does not run or too old needs the fix.
+      const off = l.ok === 'warn' && l.detail.startsWith('not installed');
+      line(
+        off ? 'off' : l.ok,
+        l.name,
+        l.detail,
+        'yt-dlp',
+        'yt-dlp',
+        l.ok === true ? undefined : 'install-yt-dlp',
+      );
+    } else line(l.ok === 'warn' ? 'off' : l.ok, l.name, l.detail, `yt-dlp-unused:${++unused}`, 'yt-dlp');
   }
   for (const l of p.pnpmLines()) line(l.ok, l.name, l.detail, 'pnpm', 'pnpm');
   // The runner's Docker (deps-without-sudo §4): its own rootless daemon, the accepted installed or shared one, or none.
@@ -245,10 +328,12 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     const pol = p.policy();
     const docker = (ok: LegacyOk, detail: string, fixId?: 'set-up-docker') =>
       line(ok, 'docker', detail, 'docker-daemon', 'Docker', fixId);
-    if (pol.docker === 'rootless' && p.uid !== null) {
+    const cli = dockerVersion ? ` (${dockerVersion} is installed on this computer.)` : '';
+    if (pol.docker === 'none') docker('off', `Off: this runner does not use Docker.${cli}`);
+    else if (pol.docker === 'rootless' && p.uid !== null) {
       const sockPath = `/run/user/${p.uid}/docker.sock`;
       (await p.rootlessDaemon(sockPath))
-        ? docker(true, `the runner's own rootless daemon (${sockPath})`)
+        ? docker(true, `the runner's own rootless daemon (${sockPath})${cli}`)
         : docker(
             'warn',
             `the runner's rootless daemon is not running: as this user run \`systemctl --user start docker\`, or run the installer again`,
@@ -260,7 +345,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
         `the shared rootless daemon ${pol.sharedDocker?.socket ?? pol.dockerHost ?? '?'} (accepted at install: runners that share it can each control the other's containers)`,
       );
     else if (pol.docker === 'host') docker('warn', 'the installed Docker daemon (root-equivalent, accepted)');
-    else docker(true, 'none for this runner');
+    else docker('off', `Off: this runner does not use Docker.${cli}`);
     // quiet-approvals Rework 1 (REVIEW S4): DevOps needs its safety box; say plainly when it cannot start here
     if (p.platform === 'linux') {
       const bw = p.probeBwrap();
@@ -309,7 +394,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     // quiet-approvals T12: the runner's daemon also runs a Guildwise server stack (accepted for a local UAT only)
     if (pol.docker !== 'none') {
       const t12 = p.t12Warning(pol.dockerHost);
-      if (t12) line('warn', 'docker', t12, 'docker-server-stack', 'Docker');
+      if (t12) line('warn', 'docker', t12, 'docker-server-stack', 'Guildwise server on Docker');
     }
   }
   // The workstation sealing key (provider keys, target secrets are sealed with it): the Workstations page shows its id.
@@ -336,9 +421,11 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     scanned = await p.scanAllRepos(config.repoRoots);
     const repos = withRemote(scanned);
     line(
-      repos.length > 0 ? true : 'warn',
+      repos.length > 0 ? true : 'off',
       'repos',
-      `${repos.length} found under ${config.repoRoots.length} root(s)`,
+      repos.length > 0
+        ? `${repos.length} found under ${config.repoRoots.length} root(s)`
+        : 'No projects yet: repositories are cloned here when this computer works on a project.',
       'repos',
       'Repositories',
     );
@@ -359,18 +446,18 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
       const res = await p.healthFetch(new URL('/api/health', config.serverUrl), caPem);
       line(
         res.ok,
-        'server',
+        'server reachable',
         `${config.serverUrl} /api/health -> HTTP ${res.status}`,
         'server-health',
-        'Connected to the organization',
+        SERVER_HEALTH_TITLE,
       );
     } catch (err) {
       line(
         false,
-        'server',
+        'server reachable',
         `${config.serverUrl} unreachable: ${tlsHint(err, ca)}`,
         'server-health',
-        'Connected to the organization',
+        SERVER_HEALTH_TITLE,
       );
     }
     for (const o of p.others) {
@@ -406,6 +493,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
       }
     }
   }
+  else line('warn', 'server reachable', NOT_PAIRED, 'server-health', SERVER_HEALTH_TITLE, undefined, 'waiting');
   return { evals, config, scanned };
 }
 

@@ -132,6 +132,25 @@ describe('app API endpoints', () => {
     expect(checks.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
+  it('gives the optional and warning states only to an app that asks for them (states=2)', async () => {
+    await start({
+      checks: async () => ({
+        report: {
+          version: 1 as const,
+          checks: [
+            { id: 'repos', title: 'Repositories', detail: 'No projects yet', state: 'optional' as const },
+            { id: 'sandbox', title: 'Private space', detail: 'off', state: 'warning' as const },
+          ],
+        },
+        fixes: {},
+      }),
+    });
+    const old = await call('GET', '/app/v1/checks');
+    expect(old.body.report.checks.map((c: { state: string }) => c.state)).toEqual(['ok', 'needs_you']);
+    const full = await call('GET', '/app/v1/checks?states=2');
+    expect(AppChecksSchema.parse(full.body).report.checks.map((c) => c.state)).toEqual(['optional', 'warning']);
+  });
+
   it('refuses admin and manual fixes and runs runner fixes as a job', async () => {
     const { fix } = await start();
     const bad = await call('POST', '/app/v1/fix', { body: JSON.stringify({ ids: ['userns-bwrap'] }) });
