@@ -21,7 +21,17 @@ export class PdfError extends Error {
 
 export type PdfStatus =
   | { ready: true; version?: string; executablePath: string; browsersPath: string; browserVersion?: string }
-  | { ready: false; reason: 'unpinned' | 'missing' | 'untrusted'; detail: string; browsersPath?: string };
+  | {
+      ready: false;
+      reason: 'unpinned' | 'missing' | 'untrusted';
+      detail: string;
+      /** Why, for the runner log only. */
+      internal?: string;
+      browsersPath?: string;
+    };
+
+/** The one rule for offering a repair: only a missing verified copy can be installed here. */
+export const pdfRepairable = (st: PdfStatus): boolean => !st.ready && st.reason === 'missing';
 
 export interface PdfRenderer {
   /** HTML in, PDF bytes out. Throws PdfError. Never logs or returns the HTML in an error. */
@@ -37,6 +47,7 @@ export function pdfStatusText(st: PdfStatus): string {
     return `ready (Chrome Headless Shell${st.browserVersion ? ` ${st.browserVersion}` : ''}, shared verified copy in ${st.browsersPath})`;
   if (st.reason === 'missing')
     return 'missing — run guildwise-runner pdf-renderer install (the runner also installs it on start); PDF copies of form answers stay off until then';
+  if (st.reason === 'unpinned') return st.detail; // already a full sentence: a Guildwise update is needed
   return `${st.detail}: PDF copies of form answers stay off`;
 }
 

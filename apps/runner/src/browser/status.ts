@@ -1,18 +1,31 @@
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { macBoxMissing, SANDBOX_EXEC } from '../box/macos-launch.ts';
-import {
-  chromiumPlatformPinned,
-  type RunnerChromiumStatus,
-  runnerChromiumStatus,
-} from '../toolchain/playwright.ts';
-import type { Platform } from '../toolchain/types.ts';
+import { type RunnerChromiumStatus, runnerChromiumStatus } from '../toolchain/playwright.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
 
 /** Where the runner's verified Chromium is, or why there is none (the PDF renderer and the browser tool share it). */
 export type RunnerBrowserBuild =
   | { ready: true; executablePath: string; browsersPath: string; browserVersion?: string }
-  | { ready: false; reason: 'unpinned' | 'missing' | 'untrusted'; detail: string; browsersPath?: string };
+  | {
+      ready: false;
+      reason: 'unpinned' | 'missing' | 'untrusted';
+      /** One plain sentence for the person (doctor, status, installer). */
+      detail: string;
+      /** Why, for the runner log only. */
+      internal?: string;
+      browsersPath?: string;
+    };
+
+/** The customer sentence when the bundled browser build has no verified checksum: only a Guildwise update helps. */
+export const PDF_UPDATE_NEEDED =
+  'PDF copies of form answers are not available on this computer until Guildwise is updated. ' +
+  'Update Guildwise to the latest version, or contact support if it is already up to date.';
+export const pdfPlatformUnsupported = (key: string): string =>
+  `PDF copies of form answers are not available on this kind of computer (${key}) until Guildwise is updated to support it.`;
+
+/** Only a missing verified copy can be repaired here; everything else needs an update or another step. */
+export const runnerBrowserRepairable = (b: RunnerBrowserBuild): boolean => !b.ready && b.reason === 'missing';
 
 export interface ResolveBrowserOptions {
   /** The Guildwise tool folder: the browser is <root>/playwright-browsers/chromium_headless_shell-<rev>. */
@@ -37,9 +50,11 @@ export function resolveRunnerBrowser(o: ResolveBrowserOptions = {}): RunnerBrows
     return {
       ready: false,
       reason: 'unpinned',
-      detail: chromiumPlatformPinned(process.platform as Platform, process.arch)
-        ? `no verified Chromium for this runner: ${s.reason}`
-        : `no verified Chromium for this platform (${process.platform}-${process.arch})`,
+      detail:
+        s.cause === 'platform'
+          ? pdfPlatformUnsupported(`${process.platform}-${process.arch}`)
+          : PDF_UPDATE_NEEDED,
+      internal: s.reason,
     };
   }
   if (!s.installed || !existsSync(s.executablePath))

@@ -146,7 +146,7 @@ describe('PDF renderer repair at runner start (seams)', () => {
 
   it('does nothing on an unpinned platform or while the tool folder is untrusted: no download', async () => {
     for (const reason of ['unpinned', 'untrusted'] as const) {
-      const { pdf } = fake({ ready: false, reason, detail: 'no verified Chromium for this platform (x-y)' });
+      const { pdf } = fake({ ready: false, reason, detail: 'PDF copies are not available' });
       const ensure = vi.fn(async () => ({ status: 'installed' }));
       h = await startHarness({}, { pdfRenderer: pdf, pdfRepair: true, pdfBrowserEnsure: ensure });
       await settle();
