@@ -38,8 +38,13 @@ describe('terminal transcripts recorded from the real CLIs (claude 2.1.299, gh 2
 
   it('claude setup-token: finds the token the CLI prints, and only a real one', () => {
     const base = fixture('s1.raw.txt');
-    const token = `sk-ant-oat01-${'A1b2C3d4'.repeat(8)}`;
-    const ok = parseSetupToken(tr(`${base}\r\nYour OAuth token (valid for 1 year):\r\n\r\n${token}\r\n`));
+    // a real token is about 95 characters after the prefix; the line after it ends the token
+    const token = `sk-ant-oat01-${'A1b2C3d4'.repeat(12)}`;
+    const ok = parseSetupToken(
+      tr(
+        `${base}\r\nYour OAuth token (valid for 1 year):\r\n\r\n${token}\r\n\r\nStore this token securely.\r\n`,
+      ),
+    );
     expect(ok.done).toBe(true);
     expect(ok.secrets).toEqual([token]);
     // help text with a placeholder is not a token
