@@ -16,6 +16,7 @@
  *   guildwise-admin migrate-user [--finish]         move a 1.10.0 current-user install to the dedicated user
  *   guildwise-admin apply <flags>                   the installer's non-interactive form of the above
  *   guildwise-admin verify                          check the root-owned install, the sudoers files and root's PATH
+ *   guildwise-admin uninstall [--user <person>]     remove everything this runner owns (asks first; root even for --dry-run)
  *
  * Every command takes --dry-run (print what would change, change nothing; also allowed without root).
  * Every command takes --instance <name> for a named runner (two or more runners on one machine, for example one paired
@@ -217,6 +218,9 @@ function realSystem() {
         return e && e.code === 'EPERM';
       }
     },
+    /** The processes above this one (the uninstall refuses to run below a runner user's process). */
+    ancestors: realAncestors,
+    isTTY: () => Boolean(process.stdin.isTTY),
     async ask(question) {
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       try {
@@ -2308,6 +2312,947 @@ function adminPair(sys, opts = {}) {
   note(sys, 'Paired.');
 }
 
+// ----------------------------------------------------------------------------------------------- uninstall
+
+const UNINSTALL_WORD = 'UNINSTALL';
+const LOSE_WORK_WORD = 'LOSE WORK';
+/** Set inside an agent's session (the runner's shell and its sandbox): an agent never starts an uninstall. */
+const AGENT_ENV = ['AOM_SHIFT_ID', 'AOM_SHIFT_TOKEN', 'AOM_IPC_SOCKET', 'AOM_SESSIONS_DIR', 'AOM_SCRATCH'];
+/** The `saved work <ISO time>` stashes of the runner (SAVED_WORK_RE in apps/runner/src/devops/saved-work.ts). */
+const SAVED_WORK_RE = /saved work \d{4}-\d{2}-\d{2}T/;
+/** Tool leftovers of an interrupted update in the top-level tools folder (always this runner's own when no instance). */
+const TOOL_LEFTOVERS = ['docker', 'node.new', 'node.old', 'docker.new', 'docker.old'];
+/** Folders a runner's home may never be (a broken user record must not make root delete one). */
+const NEVER_HOME = ['/', '/home', '/Users', '/var', '/root', '/usr', '/etc', '/opt', '/tmp'];
+const GENERAL_PROGRAMS =
+  'Homebrew, Node.js, git, gh, Claude Code, Docker Engine or Docker Desktop, the Xcode command line tools and every other program you installed';
+
+function isRunnerUserName(name) {
+  return name === RUNNER_USER || String(name || '').startsWith(`${RUNNER_USER}-`);
+}
+
+function uninstallRecordPath(L) {
+  return `${STATE_DIR}/uninstall${L.instance ? `-${L.instance}` : ''}.json`;
+}
+
+/** Every account name on this computer (`getent passwd`, `dscl . -list /Users`). */
+function listUserNames(sys) {
+  const r =
+    sys.platform === 'darwin'
+      ? mustRun(sys, 'dscl', ['.', '-list', '/Users'], { readOnly: true, allowFail: true })
+      : mustRun(sys, 'getent', ['passwd'], { readOnly: true, allowFail: true });
+  if (r.code !== 0) return [];
+  return r.stdout
+    .split('\n')
+    .map((l) => (sys.platform === 'darwin' ? l.trim().split(/\s+/)[0] : l.split(':')[0]))
+    .filter((n) => n && USER_RE.test(n));
+}
+
+function lstatOf(sys, abs) {
+  return fs.lstatSync(P(sys, abs), { throwIfNoEntry: false }) || null;
+}
+
+/** The other runners on this computer: their users, their tools folders and their services (data only). */
+function otherRunners(sys, L, self) {
+  const others = new Set();
+  for (const n of listUserNames(sys)) if (isRunnerUserName(n) && n !== self) others.add(n);
+  const real = P(sys, ADMIN_DIR);
+  for (const n of fs.existsSync(real) ? fs.readdirSync(real) : [])
+    if (INSTANCE_RE.test(n) && !RESERVED_INSTANCES.includes(n) && n !== L.instance) {
+      const st = lstatOf(sys, `${ADMIN_DIR}/${n}`);
+      if (st && st.isDirectory()) others.add(`${RUNNER_USER}-${n}`);
+    }
+  const units = sys.platform === 'darwin' ? '/Library/LaunchDaemons' : '/etc/systemd/system';
+  const unitRe =
+    sys.platform === 'darwin'
+      ? /^com\.guildwisehq\.runner(?:\.([a-z0-9-]+))?\.plist$/
+      : /^guildwise-runner(?:-([a-z0-9-]+))?\.service$/;
+  for (const f of fs.existsSync(P(sys, units)) ? fs.readdirSync(P(sys, units)) : []) {
+    const m = unitRe.exec(f);
+    if (!m || (m[1] || '').endsWith('merge-check')) continue;
+    const n = m[1] ? `${RUNNER_USER}-${m[1]}` : RUNNER_USER;
+    if (n !== self) others.add(n);
+  }
+  return [...others].sort();
+}
+
+/** The processes above this one, up to pid 1 (`/proc/<pid>/status` on Linux, `ps` on macOS). */
+function realAncestors() {
+  const out = [];
+  let pid = process.ppid;
+  for (let i = 0; i < 64 && pid > 1; i++) {
+    let ppid = 0;
+    let uid = -1;
+    if (process.platform === 'linux') {
+      let text = '';
+      try {
+        text = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      } catch {
+        break;
+      }
+      ppid = Number((/^PPid:\s*(\d+)/m.exec(text) || [])[1] || 0);
+      uid = Number((/^Uid:\s*(\d+)/m.exec(text) || [])[1] ?? -1);
+    } else {
+      const r = childProcess.spawnSync('/bin/ps', ['-o', 'ppid=,uid=', '-p', String(pid)], {
+        encoding: 'utf8',
+        env: { PATH: SAFE_PATH },
+      });
+      const f = String(r.stdout || '')
+        .trim()
+        .split(/\s+/);
+      if (f.length < 2) break;
+      ppid = Number(f[0]);
+      uid = Number(f[1]);
+    }
+    out.push({ pid, uid });
+    pid = ppid;
+  }
+  return out;
+}
+
+/**
+ * Who may start an uninstall: root, obtained by an administrator. Never the runner user (through sudo, pkexec or doas,
+ * or as a process below one of its processes), never an agent's session, never without a terminal to confirm on.
+ */
+function uninstallGuards(sys, dryRun) {
+  if (sys.uid() !== 0)
+    throw new AdminError(
+      `uninstall needs root, also with --dry-run: run it as \`sudo ${SELF_PATH} uninstall ...\` with the administrator's password.`,
+      2,
+    );
+  const env = sys.env || {};
+  const agent = AGENT_ENV.filter((k) => env[k] !== undefined && env[k] !== '');
+  if (agent.length)
+    throw new AdminError(
+      `uninstall refuses to run inside an agent's session (${agent.join(', ')} set): run it yourself in a terminal.`,
+      2,
+    );
+  const runnerUids = new Set();
+  for (const n of listUserNames(sys).filter(isRunnerUserName)) {
+    const u = lookupUser(sys, n);
+    if (u) runnerUids.add(u.uid);
+  }
+  for (const k of ['SUDO_USER', 'DOAS_USER'])
+    if (env[k] && isRunnerUserName(env[k]))
+      throw new AdminError(`uninstall refuses the runner user ${env[k]}: an administrator must run it.`, 2);
+  for (const k of ['SUDO_UID', 'PKEXEC_UID'])
+    if (env[k] !== undefined && env[k] !== '' && runnerUids.has(Number(env[k])))
+      throw new AdminError(
+        `uninstall refuses the runner user (uid ${env[k]}): an administrator must run it.`,
+        2,
+      );
+  const ancestors = typeof sys.ancestors === 'function' ? sys.ancestors() : [];
+  const theirs = ancestors.find((a) => runnerUids.has(a.uid));
+  if (theirs)
+    throw new AdminError(
+      `uninstall refuses to run below a process of a runner user (pid ${theirs.pid}): an administrator must run it.`,
+      2,
+    );
+  if (!dryRun && !(typeof sys.isTTY === 'function' && sys.isTTY()))
+    throw new AdminError(
+      'uninstall asks you to confirm by typing: run it in a terminal (or use --dry-run to see the list).',
+      2,
+    );
+}
+
+/** Runs git as `u` (never as root: a repository's config can start programs) with fsmonitor and hooks off. */
+function gitAs(sys, u, repo, args) {
+  const git = ['git', '-C', P(sys, repo), '-c', 'core.fsmonitor=', '-c', 'core.hooksPath=/dev/null', ...args];
+  const r =
+    sys.platform === 'darwin'
+      ? sys.run('sudo', ['-u', u.name, '-H', '--', ...git], { timeoutMs: 30000 })
+      : sys.run('runuser', ['-u', u.name, '--', ...git], { timeoutMs: 30000 });
+  if (r.code !== 0) throw new AdminError(`git ${args[0]} failed in ${repo}`);
+  return String(r.stdout || '');
+}
+
+/** The number of changed or untracked paths of `git status --porcelain -z` (a rename or copy names two paths). */
+function countDirty(text) {
+  const parts = String(text).split('\0');
+  let n = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i];
+    if (e.length < 4) continue;
+    n++;
+    if (e[0] === 'R' || e[0] === 'C') i++;
+  }
+  return n;
+}
+
+const CLONE_WALK_SKIP = new Set(['node_modules', 'dist', 'vendor']);
+
+/**
+ * The git folders under `abs`, found the way the runner's repository scan finds clones: a folder with `.git` stops the
+ * walk, otherwise up to three levels down; links are never followed, dot folders and build folders are skipped.
+ * `gitFile` also accepts a `.git` file (a worktree).
+ */
+function gitDirsUnder(sys, abs, opts = {}, depth = 0, out = []) {
+  const st = lstatOf(sys, abs);
+  if (!st || st.isSymbolicLink() || !st.isDirectory()) return out;
+  const dotGit = lstatOf(sys, path.posix.join(abs, '.git'));
+  if (dotGit && (dotGit.isDirectory() || (opts.gitFile && dotGit.isFile()))) {
+    out.push(abs);
+    return out;
+  }
+  if (depth >= 3) return out;
+  for (const name of fs.readdirSync(P(sys, abs)).sort())
+    if (!name.startsWith('.') && !CLONE_WALK_SKIP.has(name))
+      gitDirsUnder(sys, path.posix.join(abs, name), opts, depth + 1, out);
+  return out;
+}
+
+/** True when `abs` is `home` or below it (by path; links below are refused by the walk). */
+function insideHome(home, abs) {
+  const rel = path.posix.relative(home, abs);
+  return !rel.startsWith('..') && !path.posix.isAbsolute(rel);
+}
+
+/** The repo roots of the runner's config files that lie inside its home (others are not the runner's to remove). */
+function configRepoRoots(sys, u, dirs) {
+  const out = [];
+  for (const dir of dirs) {
+    let cfg = {};
+    try {
+      cfg = JSON.parse(readOwnedFile(sys, path.posix.join(dir, 'config.json'), u.uid) || '{}');
+    } catch {
+      continue;
+    }
+    for (const r of Array.isArray(cfg && cfg.repoRoots) ? cfg.repoRoots : []) {
+      const s = String(r);
+      if (SAFE_ABS_RE.test(s) && insideHome(u.home, s)) out.push(path.posix.normalize(s));
+    }
+  }
+  return out;
+}
+
+/** What only this computer holds: agents working, deploys running, commits not pushed, files not saved. */
+function localWork(sys, ctx) {
+  const work = { shifts: [], deploys: [], repos: [], unknown: [] };
+  const u = ctx.user;
+  if (!u || !lstatOf(sys, u.home)) return work;
+  let dirs = [];
+  if (ctx.dataRoot && lstatOf(sys, ctx.dataRoot)) {
+    try {
+      dirs = pairingDirs(sys, u, ctx.dataRoot);
+    } catch (e) {
+      work.unknown.push(`${ctx.dataRoot}: ${e.message}`);
+      dirs = [ctx.dataRoot];
+    }
+    for (const dir of dirs) {
+      const active = path.posix.join(dir, 'active-shifts');
+      const st = lstatOf(sys, active);
+      if (st && st.isDirectory())
+        for (const f of fs.readdirSync(P(sys, active)).filter((n) => n.endsWith('.json'))) {
+          let name = f.slice(0, -'.json'.length);
+          try {
+            const s = JSON.parse(readOwnedFile(sys, path.posix.join(active, f), u.uid) || '{}');
+            const m = (s && s.msg) || {};
+            const ref = m.cardRef || (m.card && m.card.ref) || m.ref;
+            name = printable(`${ref || m.kind || 'shift'} (shift ${m.shiftId || name})`);
+          } catch {
+            // an unreadable file still names a shift
+          }
+          work.shifts.push(name);
+        }
+      try {
+        const s = JSON.parse(readOwnedFile(sys, path.posix.join(dir, 'status.json'), u.uid) || '{}');
+        if (
+          typeof s.activeShifts === 'number' &&
+          s.activeShifts > 0 &&
+          Number.isInteger(s.pid) &&
+          sys.pidAlive(s.pid)
+        )
+          work.shifts.push(`${s.activeShifts} shift(s) of the running runner (pid ${s.pid})`);
+      } catch {
+        // no status
+      }
+      const deploys = path.posix.join(dir, 'deploys');
+      for (const run of lstatOf(sys, deploys) ? fs.readdirSync(P(sys, deploys)) : []) {
+        const d = path.posix.join(deploys, run);
+        if (lstatOf(sys, `${d}/started.json`) && !lstatOf(sys, `${d}/result.json`)) work.deploys.push(run);
+      }
+    }
+  }
+  const seen = new Set();
+  const scan = (repo) => {
+    if (seen.has(repo)) return;
+    seen.add(repo);
+    try {
+      const ahead = [];
+      for (const b of gitAs(sys, u, repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'])
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)) {
+        const n = Number(
+          gitAs(sys, u, repo, ['rev-list', '--count', `refs/heads/${b}`, '--not', '--remotes']).trim(),
+        );
+        if (n > 0) ahead.push({ branch: b, commits: n });
+      }
+      const dirty = countDirty(gitAs(sys, u, repo, ['status', '--porcelain', '-z', '--untracked-files=all']));
+      const saved = gitAs(sys, u, repo, ['stash', 'list'])
+        .split('\n')
+        .filter((l) => SAVED_WORK_RE.test(l)).length;
+      if (ahead.length || dirty || saved) work.repos.push({ path: repo, ahead, dirty, saved });
+      for (const l of gitAs(sys, u, repo, ['worktree', 'list', '--porcelain']).split('\n')) {
+        if (!l.startsWith('worktree ')) continue;
+        let wt = l.slice('worktree '.length).trim();
+        if (sys.root !== '/' && wt.startsWith(sys.root)) wt = `/${path.relative(sys.root, wt)}`;
+        const rel = path.posix.relative(u.home, wt);
+        if (wt !== repo && !rel.startsWith('..') && !path.posix.isAbsolute(rel) && lstatOf(sys, wt)) scan(wt);
+      }
+    } catch {
+      work.unknown.push(repo);
+    }
+  };
+  // the clones folder and the config's repo roots in the home (three levels, as the runner scans them), then each
+  // pairing's card worktrees directly: a worktree whose main clone was not found is still checked
+  const roots = [ctx.srcDir, ...configRepoRoots(sys, u, dirs)].filter((r) => r && insideHome(u.home, r));
+  for (const root of [...new Set(roots)]) for (const repo of gitDirsUnder(sys, root)) scan(repo);
+  for (const dir of dirs)
+    for (const wt of gitDirsUnder(sys, path.posix.join(dir, 'worktrees'), { gitFile: true })) scan(wt);
+  return work;
+}
+
+function hasLocalWork(w) {
+  return w.shifts.length + w.deploys.length + w.repos.length + w.unknown.length > 0;
+}
+
+function printLocalWork(sys, w) {
+  note(sys, 'Work that exists only on this computer:');
+  for (const s of w.shifts) note(sys, `  Agent working: ${s}`);
+  for (const d of w.deploys) note(sys, `  Deploy running: ${d}`);
+  for (const r of w.repos) {
+    const parts = r.ahead.map((a) => `branch ${a.branch} has ${a.commits} commit(s) not pushed`);
+    if (r.dirty) parts.push(`${r.dirty} file(s) not saved`);
+    if (r.saved) parts.push(`${r.saved} saved-work stash(es)`);
+    note(sys, `  ${r.path}: ${parts.join('; ')}`);
+  }
+  for (const x of w.unknown) note(sys, `  Could not be checked (it may hold work): ${x}`);
+}
+
+/** Runs a removal with `u`'s own rights (runuser / sudo -u), never root's: a planted link cannot widen it. */
+function rmAs(sys, u, abs, flags = '-rf') {
+  // a program argument, never a shell word: spaces are fine (macOS "Application Support"), `..` and control characters not
+  if (
+    !path.posix.isAbsolute(abs) ||
+    abs.split('/').includes('..') ||
+    [...abs].some((ch) => ch.charCodeAt(0) < 32)
+  )
+    throw new AdminError(`not a plain absolute path: ${JSON.stringify(abs)}`);
+  // the parents must be real folders; the last part may be a link, which rm removes and never follows
+  assertNoSymlinkBelow(sys, u.home, path.posix.dirname(abs));
+  if (!lstatOf(sys, abs)) return;
+  if (sys.platform === 'darwin')
+    mustRun(sys, 'sudo', ['-u', u.name, '--', '/bin/rm', flags, '--', P(sys, abs)]);
+  else mustRun(sys, 'runuser', ['-u', u.name, '--', 'rm', flags, '--', P(sys, abs)]);
+}
+
+/** Removes a root-owned folder or file of an exact, fixed path (never a link: it is unlinked, never followed). */
+function removeRootPath(sys, abs) {
+  const st = lstatOf(sys, abs);
+  if (!st) return;
+  fs.rmSync(P(sys, abs), { recursive: st.isDirectory() && !st.isSymbolicLink(), force: true });
+}
+
+/** `rmdir` of a shared folder: only when it is empty. */
+function removeIfEmpty(sys, abs) {
+  const st = lstatOf(sys, abs);
+  if (st && st.isDirectory() && fs.readdirSync(P(sys, abs)).length === 0) fs.rmdirSync(P(sys, abs));
+}
+
+/** Mount points at or below `abs` (`/proc/self/mountinfo`, field 5, octal escapes undone). */
+function mountsBelow(sys, abs) {
+  return readSystemFile(sys, '/proc/self/mountinfo')
+    .split('\n')
+    .map((l) =>
+      (l.split(' ')[4] || '').replace(/\\([0-7]{3})/g, (_, o) => String.fromCharCode(Number.parseInt(o, 8))),
+    )
+    .filter((mp) => mp === abs || mp.startsWith(`${abs}/`));
+}
+
+/** The dedicated runner's home: only a real folder named after the runner user, owned by it, with nothing mounted below. */
+function removeRunnerHome(sys, L, u) {
+  checkSafeAbs(u.home, 'the runner home');
+  if (path.posix.basename(u.home) !== u.name || NEVER_HOME.includes(u.home) || !isRunnerUserName(u.name))
+    throw new AdminError(`${u.home} does not look like the home of ${u.name}: not removed`);
+  if (sys.platform === 'darwin' && u.home !== L.macHome)
+    throw new AdminError(`${u.home} is not ${L.macHome}: not removed`);
+  const st = lstatOf(sys, u.home);
+  if (!st) return;
+  if (st.isSymbolicLink() || !st.isDirectory())
+    throw new AdminError(`${u.home} is not a real folder: not removed`);
+  if (st.uid !== u.uid && !isTestOwner(sys, st.uid))
+    throw new AdminError(`${u.home} is not owned by ${u.name}: not removed`);
+  const mounts = sys.platform === 'darwin' ? [] : mountsBelow(sys, u.home);
+  if (mounts.length)
+    throw new AdminError(
+      `${mounts[0]} is still mounted inside ${u.home} (rootless Docker or a sandbox): run \`loginctl terminate-user ${u.name}\` or restart, then run uninstall again`,
+    );
+  fs.rmSync(P(sys, u.home), { recursive: true, force: true });
+}
+
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function processesOf(sys, name) {
+  return mustRun(sys, 'pgrep', ['-u', name], { readOnly: true, allowFail: true }).code === 0;
+}
+
+/** The pairings recorded in `pairings.json` (`{id, label, serverUrl}`), read as data. */
+function readServers(sys, u, dataRoot) {
+  let text = null;
+  try {
+    text = readOwnedFile(sys, path.posix.join(dataRoot, 'pairings.json'), u.uid);
+  } catch {
+    return [];
+  }
+  let index;
+  try {
+    index = JSON.parse(text || '{}');
+  } catch {
+    return [];
+  }
+  return (Array.isArray(index.pairings) ? index.pairings : [])
+    .filter((p) => p && typeof p.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id))
+    .map((p) => ({ id: p.id, label: printable(p.label || p.id), serverUrl: printable(p.serverUrl || '') }));
+}
+
+/** A runner-written string as one plain line for the administrator's terminal: control characters become `?`. */
+function printable(v) {
+  return String(v)
+    .replace(/\p{Cc}/gu, '?')
+    .slice(0, 200);
+}
+
+/** The person whose desktop app is linked to this runner (`operator` of `<data>/app-link.json`), or null. */
+function readOperator(sys, u, dataRoot) {
+  try {
+    const rec = JSON.parse(readOwnedFile(sys, path.posix.join(dataRoot, 'app-link.json'), u.uid) || 'null');
+    const op = rec && rec.operator;
+    return typeof op === 'string' && USER_RE.test(op) && !isRunnerUserName(op) && op !== 'root' ? op : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The Docker Desktop sockets of the people on a Mac (`/Users/<p>/.docker/run/docker.sock`). */
+function desktopSockets(sys) {
+  const out = [];
+  const users = P(sys, '/Users');
+  for (const n of fs.existsSync(users) ? fs.readdirSync(users) : []) {
+    const s = `/Users/${n}/.docker/run/docker.sock`;
+    if (USER_RE.test(n) && DESKTOP_SOCKET_RE.test(s) && lstatOf(sys, s)) out.push(s);
+  }
+  return out;
+}
+
+/**
+ * Everything one runner owns, in removal order. Each item is shown, then checked and removed on its own, so a second
+ * run after an interruption starts at the first one still present. Paths are exact (L, constants, the user record).
+ */
+function uninstallPlan(sys, L, ctx) {
+  const mac = sys.platform === 'darwin';
+  const u = ctx.user;
+  const person = ctx.mode === 'current';
+  // a runner as a person uses the default layout: its AppArmor profiles and app link file are the dedicated runner's
+  // too, so they stay while that runner exists
+  const sharedWithDedicated = sharesDedicated(L, ctx);
+  const items = [];
+  const add = (key, label, present, remove) => items.push({ key, label, present, remove });
+  const exists = (abs) => Boolean(lstatOf(sys, abs));
+
+  if (person) {
+    const units = mac
+      ? [path.posix.join(u.home, 'Library/LaunchAgents/com.guildwisehq.runner.plist')]
+      : [
+          path.posix.join(u.home, '.config/systemd/user/default.target.wants/aom-runner.service'),
+          path.posix.join(u.home, '.config/systemd/user/aom-runner.service'),
+        ];
+    add(
+      'service',
+      `Runner service of ${u.name} (${units[units.length - 1]})`,
+      () => units.some(exists),
+      () => {
+        disableOldService(sys, u);
+        for (const f of units) rmAs(sys, u, f, '-f');
+      },
+    );
+  } else if (mac)
+    add(
+      'service',
+      `Runner service ${L.launchdLabel} (${L.launchdPlist})`,
+      () => exists(L.launchdPlist),
+      () => serviceRemove(sys, { L }),
+    );
+  else
+    add(
+      'service',
+      `Runner service ${L.service} and merge check service ${L.mergeCheckService} (${L.systemdUnit}, ${L.mergeCheckUnit})`,
+      () => exists(L.systemdUnit) || exists(L.mergeCheckUnit),
+      () => serviceRemove(sys, { L }),
+    );
+
+  add(
+    'pairings',
+    `Pairings with servers, forgotten on this computer (${ctx.servers.map((s) => `${s.label} on ${s.serverUrl}`).join(', ') || 'none'})`,
+    () =>
+      Boolean(u && exists(u.home) && exists(path.posix.join(ctx.dataRoot, 'pairings.json'))) &&
+      ctx.servers.length > 0,
+    () => {
+      for (const s of ctx.servers) {
+        const c = asRunner(sys, u, ['unpair', s.id, ...(ctx.dataDir ? ['--data-dir', ctx.dataRoot] : [])]);
+        const r = sys.run(c.cmd, c.args, { timeoutMs: 60000 });
+        note(
+          sys,
+          r.code === 0
+            ? `Forgot the pairing ${s.label} with ${s.serverUrl} on this computer.`
+            : `Could not run the runner's unpair for ${s.label} (${s.serverUrl}); its files go with the runner.`,
+        );
+      }
+    },
+  );
+
+  if (!person) {
+    const linger = `/var/lib/systemd/linger/${L.user}`;
+    add(
+      'processes',
+      mac
+        ? `Processes of ${L.user}`
+        : `Processes and lingering of ${L.user} (its rootless Docker, ${linger})`,
+      () => (!mac && exists(linger)) || (Boolean(lookupUser(sys, L.user)) && processesOf(sys, L.user)),
+      () => {
+        if (!mac) {
+          mustRun(sys, 'loginctl', ['disable-linger', L.user], { allowFail: true });
+          mustRun(sys, 'loginctl', ['terminate-user', L.user], { allowFail: true });
+          removeRootPath(sys, linger);
+        }
+        if (lookupUser(sys, L.user)) {
+          mustRun(sys, 'pkill', ['-KILL', '-u', L.user], { allowFail: true });
+          const sleep = typeof sys.sleep === 'function' ? sys.sleep : sleepMs;
+          for (let i = 0; i < 20 && processesOf(sys, L.user); i++) sleep(500);
+          if (processesOf(sys, L.user))
+            throw new AdminError(
+              `processes of ${L.user} are still running: stop them, then run uninstall again`,
+            );
+        }
+      },
+    );
+  }
+
+  const legacy = [L.sudoersSudo, L.sudoersDocker, L.deployCompose, L.appsConfDir];
+  add(
+    'legacy',
+    `Old sudo rules and narrow-mode helper of before 1.10.0 (${legacy.join(', ')})`,
+    () => legacy.some(exists),
+    () => {
+      for (const f of legacy) removeRootPath(sys, f);
+    },
+  );
+
+  if (!mac && !sharedWithDedicated) {
+    const profiles = [L.apparmorProfile, `/etc/apparmor.d/${L.user}-bwrap`];
+    add(
+      'apparmor',
+      `AppArmor profiles of ${L.user} (${profiles.join(', ')})`,
+      () => profiles.some(exists),
+      () => {
+        for (const f of profiles)
+          if (exists(f)) {
+            mustRun(sys, 'apparmor_parser', ['-R', f], { allowFail: true });
+            removeRootPath(sys, f);
+          }
+      },
+    );
+  }
+
+  if (!person && !mac) {
+    const mine = () =>
+      ['/etc/subuid', '/etc/subgid'].map((f) => ({
+        f,
+        e: parseSubids(readSystemFile(sys, f)).filter((x) => x.name === L.user),
+      }));
+    add(
+      'subids',
+      `Subordinate id range of ${L.user} (/etc/subuid, /etc/subgid)`,
+      () => mine().some((m) => m.e.length > 0),
+      () => {
+        if (lookupUser(sys, L.user)) {
+          const [uids, gids] = mine();
+          for (const e of uids.e)
+            mustRun(sys, 'usermod', ['--del-subuids', `${e.start}-${e.start + e.count - 1}`, L.user], {
+              allowFail: true,
+            });
+          for (const e of gids.e)
+            mustRun(sys, 'usermod', ['--del-subgids', `${e.start}-${e.start + e.count - 1}`, L.user], {
+              allowFail: true,
+            });
+        }
+        for (const { f, e } of mine())
+          if (e.length) {
+            const keep = readSystemFile(sys, f)
+              .split('\n')
+              .filter((l) => l.trim().split(':')[0] !== L.user);
+            writeRootFile(sys, f, keep.join('\n'), 0o644);
+          }
+      },
+    );
+  }
+
+  if (mac && !person) {
+    add(
+      'docker-acl',
+      `Docker Desktop access of ${L.user} (ACL entries on /Users/<you>/.docker)`,
+      () => Boolean(lookupUser(sys, L.user)) && desktopSockets(sys).length > 0,
+      () => {
+        for (const socket of desktopSockets(sys))
+          for (const [acl, target] of macAclEntries(L.user, socket))
+            mustRun(sys, 'chmod', ['-a', acl, target], { allowFail: true });
+      },
+    );
+  }
+
+  const op = ctx.operator && !sharedWithDedicated ? lookupUser(sys, ctx.operator) : null;
+  const opLink = op ? operatorLinkPath(sys, op, L) : null;
+  if (op)
+    add(
+      'app-link',
+      `Desktop app link of ${op.name} (${opLink})`,
+      () => exists(opLink),
+      () => rmAs(sys, op, opLink, '-f'),
+    );
+
+  if (!person) {
+    add(
+      'readers',
+      `Readers group ${L.readersGroup}`,
+      () => groupGid(sys, L.readersGroup) !== null,
+      () =>
+        mac
+          ? mustRun(sys, 'dseditgroup', ['-o', 'delete', L.readersGroup])
+          : mustRun(sys, 'groupdel', [L.readersGroup]),
+    );
+    add(
+      'settings',
+      `Settings folder with the certificate copy (${L.etcDir})`,
+      () => exists(L.etcDir),
+      () => {
+        if (lstatOf(sys, L.etcDir).isSymbolicLink())
+          throw new AdminError(`${L.etcDir} is a link: not followed`);
+        removeRootPath(sys, L.etcDir);
+      },
+    );
+    add(
+      'state',
+      `Migration marker and old narrow-mode app state (${L.migrateMarker}, ${L.appsStateDir})`,
+      () => exists(L.migrateMarker) || exists(L.appsStateDir),
+      () => {
+        if (exists(L.appsStateDir))
+          note(
+            sys,
+            `Apps approved for narrow mode may still run: stop them with \`docker compose -p ${L.composePrefix}<app> down\` as root.`,
+          );
+        removeRootPath(sys, L.appsStateDir);
+        removeRootPath(sys, L.migrateMarker);
+      },
+    );
+  }
+
+  if (person) {
+    const runnerRoot = defaultRunnerRoot(u);
+    const bins = ['guildwise-runner', 'aom-runner', 'aom'].map((b) =>
+      path.posix.join(u.home, '.local/bin', b),
+    );
+    const ownLink = (b) => {
+      const st = lstatOf(sys, b);
+      if (!st || !st.isSymbolicLink()) return false;
+      const t = fs.readlinkSync(P(sys, b));
+      return t === runnerRoot || t.startsWith(`${runnerRoot}/`);
+    };
+    const clones = path.posix.join(u.home, 'guildwise-runner');
+    const paths = [runnerRoot, ctx.dataRoot, path.posix.join(u.home, '.config/aom-runner'), `${clones}/src`];
+    add(
+      'home',
+      `The runner's own files in ${u.home} (${paths.join(', ')}, its command links in ~/.local/bin)`,
+      () => paths.some(exists) || bins.some(ownLink),
+      () => {
+        for (const b of bins) if (ownLink(b)) rmAs(sys, u, b, '-f');
+        for (const p of paths) rmAs(sys, u, p);
+        const st = lstatOf(sys, clones);
+        if (st && st.isDirectory() && fs.readdirSync(P(sys, clones)).length === 0) rmAs(sys, u, clones, '-d');
+      },
+    );
+  } else {
+    add(
+      'home',
+      `Home folder of ${L.user} (${u ? u.home : mac ? L.macHome : `/home/${L.user}`}: runner, data, clones, worktrees, logs, its logins and Docker data)`,
+      () => Boolean(u && exists(u.home)),
+      () => removeRunnerHome(sys, L, u),
+    );
+    add(
+      'user',
+      `Runner user ${L.user}`,
+      () => Boolean(lookupUser(sys, L.user)),
+      () => {
+        const cur = lookupUser(sys, L.user);
+        if (mac) mustRun(sys, 'dscl', ['.', '-delete', `/Users/${L.user}`]);
+        else {
+          mustRun(sys, 'userdel', [L.user]);
+          if (cur && groupGid(sys, L.user) === cur.gid)
+            mustRun(sys, 'groupdel', [L.user], { allowFail: true });
+        }
+      },
+    );
+  }
+
+  // The root-owned tools come last: an instance's own copy removes the folder it runs from.
+  const keepTop = ctx.others.length > 0;
+  if (L.instance) {
+    add(
+      'tools',
+      `Root-owned tools of instance ${L.instance} (${L.toolsDir}: guildwise-admin, node, docker)`,
+      () => exists(L.toolsDir),
+      () => {
+        if (L.toolsDir !== `${ADMIN_DIR}/${L.instance}`)
+          throw new AdminError(`${L.toolsDir} is not an instance folder`);
+        const st = lstatOf(sys, L.toolsDir);
+        if (st.isSymbolicLink() || !st.isDirectory())
+          throw new AdminError(`${L.toolsDir} is not a real folder: not removed`);
+        removeRootPath(sys, L.toolsDir);
+      },
+    );
+  } else {
+    const always = person ? (keepTop ? [] : TOOL_LEFTOVERS) : TOOL_LEFTOVERS;
+    const top = keepTop ? [] : ['guildwise-admin', 'node', 'deploy-compose'];
+    const tools = [...always, ...top].map((n) => `${ADMIN_DIR}/${n}`);
+    if (tools.length)
+      add(
+        'tools',
+        `Root-owned tools in ${ADMIN_DIR} (${tools.map((t) => path.posix.basename(t)).join(', ')})`,
+        () => tools.some(exists),
+        () => {
+          for (const t of tools) removeRootPath(sys, t);
+        },
+      );
+  }
+  add(
+    'shared',
+    `Shared Guildwise folders when empty (${ADMIN_DIR}, ${STATE_DIR}${keepTop ? '' : `, ${PROGRESS_DIR}`})`,
+    () => {
+      const empty = (d) => exists(d) && fs.readdirSync(P(sys, d)).length === 0;
+      return empty(ADMIN_DIR) || empty(STATE_DIR) || (!keepTop && exists(PROGRESS_DIR));
+    },
+    () => {
+      if (!keepTop) removeRootPath(sys, PROGRESS_DIR);
+      removeIfEmpty(sys, ADMIN_DIR);
+      removeIfEmpty(sys, STATE_DIR);
+    },
+  );
+  return items;
+}
+
+/** True for a runner as a person (`--user`) while the dedicated default runner, which shares its layout, exists. */
+function sharesDedicated(L, ctx) {
+  return ctx.mode === 'current' && !L.instance && ctx.others.includes(RUNNER_USER);
+}
+
+function isWsl(sys) {
+  return /microsoft|wsl/i.test(readSystemFile(sys, '/proc/sys/kernel/osrelease'));
+}
+
+function staysList(sys, L, ctx) {
+  const stays = [
+    `General programs: ${GENERAL_PROGRAMS}.`,
+    'Your own folders and logins (~/.claude, ~/.config/gh and everything else in your home).',
+    'The Guildwise desktop app: remove it yourself as docs/RUNNER.md "Uninstalling a runner" describes.',
+  ];
+  if (ctx.mode === 'current')
+    stays.push(`The user ${ctx.user.name}, their home folder, groups and subordinate ids.`);
+  for (const o of ctx.others) stays.push(`The other runner ${o}, its service and its files.`);
+  if (ctx.others.length && !L.instance)
+    stays.push(`The shared tools in ${ADMIN_DIR} (guildwise-admin, node): another runner still uses them.`);
+  if (sharesDedicated(L, ctx))
+    stays.push(
+      `The AppArmor profiles and desktop app link file of ${RUNNER_USER}: that runner uses them (they share its names).`,
+    );
+  if (L.instance) stays.push(`The shared tools folder ${ADMIN_DIR} and everything in it but ${L.toolsDir}.`);
+  if (isWsl(sys))
+    stays.push(
+      'The WSL distribution itself and its Windows task: on Windows, `wsl --unregister guildwise-runner` removes the whole distribution.',
+    );
+  return stays;
+}
+
+/**
+ * A `--data-dir` is removed with the runner: it must be a real folder below the home (never the home itself) that holds
+ * the runner's `config.json` or `pairings.json`, so a mistyped folder of the person is never taken. A folder already gone
+ * (a second run) passes: there is nothing left to remove.
+ */
+function checkUninstallDataDir(sys, u, dataRoot) {
+  const rel = path.posix.relative(u.home, dataRoot);
+  if (!rel || rel.startsWith('..') || path.posix.isAbsolute(rel))
+    throw new AdminError(`--data-dir must be a folder below ${u.home}, not ${dataRoot}`, 64);
+  const st = lstatOf(sys, dataRoot);
+  if (!st) return;
+  if (st.isSymbolicLink() || !st.isDirectory())
+    throw new AdminError(`--data-dir ${dataRoot} is not a real folder: not removed`, 64);
+  if (!['config.json', 'pairings.json'].some((f) => lstatOf(sys, path.posix.join(dataRoot, f))))
+    throw new AdminError(
+      `--data-dir ${dataRoot} holds no runner config.json or pairings.json: it does not look like a runner's data folder`,
+      64,
+    );
+}
+
+function retireLines(servers) {
+  return servers.map(
+    (s) =>
+      `Guildwise is not told: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page) after this.`,
+  );
+}
+
+/**
+ * `uninstall [--instance <name>] [--user <person>] [--dry-run]`: removes everything one runner owns from this computer,
+ * after showing the list and two typed confirmations. Safe to run again: it finishes what an interrupted run left.
+ */
+async function uninstall(sys, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  const dryRun = Boolean(sys.dryRun);
+  uninstallGuards(sys, dryRun);
+  const recordPath = uninstallRecordPath(L);
+  let record = null;
+  if (lstatOf(sys, recordPath)) {
+    try {
+      record = JSON.parse(readOwnedFile(sys, recordPath, 0) || 'null');
+    } catch (e) {
+      throw new AdminError(`${recordPath} is not readable (${e.message}): remove it and run uninstall again`);
+    }
+  }
+  let mode = 'dedicated';
+  let name = L.user;
+  if (opts.user) {
+    if (L.instance)
+      throw new AdminError('--user is for a runner that runs as a person: not with --instance', 64);
+    name = checkUserName(opts.user);
+    if (isRunnerUserName(name) || name === 'root')
+      throw new AdminError(`--user names the person a runner runs as, not ${name}`, 64);
+    mode = 'current';
+  }
+  let u = lookupUser(sys, name);
+  if (mode === 'current' && !u) throw new AdminError(`user ${name} does not exist`);
+  if (u && u.uid === 0) throw new AdminError('the runner user may never be root');
+  if (!u && record && record.user === name && Number.isInteger(record.uid) && typeof record.home === 'string')
+    u = { name, uid: record.uid, gid: record.gid, home: checkSafeAbs(record.home, 'the recorded home') };
+  const dataRoot = u ? runnerDataRoot(u, opts.dataDir) : null;
+  if (opts.dataDir && u) checkUninstallDataDir(sys, u, dataRoot);
+  const homeThere = Boolean(u && lstatOf(sys, u.home));
+  const ctx = {
+    mode,
+    user: u,
+    dataDir: opts.dataDir,
+    dataRoot,
+    srcDir: u ? path.posix.join(u.home, mode === 'current' ? 'guildwise-runner/src' : 'src') : null,
+    servers: homeThere ? readServers(sys, u, dataRoot) : [],
+    operator: homeThere ? readOperator(sys, u, dataRoot) : null,
+    others: otherRunners(sys, L, mode === 'current' ? null : L.user),
+  };
+  if (record && record.user === name) {
+    if (!ctx.servers.length && Array.isArray(record.servers)) ctx.servers = readServersFrom(record.servers);
+    if (!ctx.operator && typeof record.operator === 'string' && USER_RE.test(record.operator))
+      ctx.operator = record.operator;
+  }
+  const items = uninstallPlan(sys, L, ctx);
+  const present = items.filter((i) => i.present());
+  if (present.length === 0) {
+    if (record && !dryRun) removeRootPath(sys, recordPath);
+    note(sys, `Nothing of runner ${name} is left on this computer.`);
+    if (
+      mode === 'dedicated' &&
+      !L.instance &&
+      sys.env &&
+      sys.env.SUDO_USER &&
+      !isRunnerUserName(sys.env.SUDO_USER)
+    ) {
+      const me = lookupUser(sys, checkUserName(sys.env.SUDO_USER));
+      if (me && lstatOf(sys, path.posix.join(me.home, '.local/share/guildwise/runner')))
+        note(
+          sys,
+          `A runner runs as ${me.name}: run \`sudo ${SELF_PATH} uninstall --user ${me.name}\` to remove it.`,
+        );
+    }
+    return 0;
+  }
+  note(sys, `Will be removed (runner ${name}${L.instance ? `, instance ${L.instance}` : ''}):`);
+  for (const i of present) note(sys, `  - ${i.label}`);
+  note(sys, 'Stays on this computer:');
+  for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);
+  for (const l of retireLines(ctx.servers)) note(sys, l);
+  const work = localWork(sys, ctx);
+  if (hasLocalWork(work)) printLocalWork(sys, work);
+  if (dryRun) {
+    note(sys, 'Dry run: nothing was changed.');
+    return 0;
+  }
+  const answer = String(await sys.ask(`Type ${UNINSTALL_WORD} to remove runner ${name}: `)).trim();
+  if (answer !== UNINSTALL_WORD) {
+    note(sys, 'Nothing was changed.');
+    return 1;
+  }
+  if (hasLocalWork(work)) {
+    const lose = String(
+      await sys.ask(`Type ${LOSE_WORK_WORD} to confirm that the work above may be lost: `),
+    ).trim();
+    if (lose !== LOSE_WORK_WORD) {
+      note(sys, 'Nothing was changed.');
+      return 1;
+    }
+  }
+  if (u)
+    writeRootFile(
+      sys,
+      recordPath,
+      `${JSON.stringify({
+        version: 1,
+        user: name,
+        uid: u.uid,
+        gid: u.gid,
+        home: u.home,
+        mode,
+        servers: ctx.servers,
+        operator: ctx.operator,
+        startedAt: (record && record.startedAt) || sys.now().toISOString(),
+      })}\n`,
+      0o600,
+    );
+  for (const i of items) {
+    if (i.key === 'tools') removeRootPath(sys, recordPath);
+    if (!i.present()) {
+      note(sys, `Already gone: ${i.label}`);
+      continue;
+    }
+    i.remove();
+    note(sys, `Removed: ${i.label}`);
+  }
+  removeRootPath(sys, recordPath);
+  removeIfEmpty(sys, STATE_DIR);
+  note(sys, `Runner ${name} is removed.`);
+  for (const s of ctx.servers)
+    note(sys, `Still to do: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page).`);
+  note(sys, 'Stayed on this computer:');
+  for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);
+  note(
+    sys,
+    `To install again: run the installer command from the server's Add a workstation page${L.instance ? ` (the same --instance ${L.instance} works)` : ''}.`,
+  );
+  return 0;
+}
+
+/** The servers of a progress record (root-owned, written by this tool), checked again before use. */
+function readServersFrom(list) {
+  return list
+    .filter((p) => p && typeof p.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(p.id))
+    .map((p) => ({ id: p.id, label: printable(p.label || p.id), serverUrl: printable(p.serverUrl || '') }));
+}
+
 // ----------------------------------------------------------------------------------------------- main
 
 const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
@@ -2330,6 +3275,7 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   app-link --for-user <name> | --stdout (the Windows app, inside WSL) [--port <n>] [--data-dir <dir>]
            [--first-choice] (a new computer: its first link allows one safety choice in the app)
   pair --server <url> --code <code>
+  uninstall [--user <person> [--data-dir <dir>]]   (shows the list, then asks you to type UNINSTALL; root even for --dry-run)
 desktop app: --progress-file <name> on fix and service start|stop|restart (/var/run/guildwise-app/<name>.jsonl)
 every command: --dry-run (print what would change; changes nothing)
 every command: --instance <name> for a named runner (user, service, CA, Docker of guildwise-runner-<name>)`;
@@ -2450,6 +3396,7 @@ async function main(argv, sys = realSystem()) {
     else if (cmd === 'migrate-user')
       migrateUser(sys, { L, from: o.from, to: o.to, dataDir: o['data-dir'], finish: o.finish });
     else if (cmd === 'apply') await apply(sys, { ...o, L });
+    else if (cmd === 'uninstall') return await uninstall(sys, { L, user: o.user, dataDir: o['data-dir'] });
     else if (cmd === 'verify') return verifyInstall(sys, { L, user: o.user }).length === 0 ? 0 : 1;
     else {
       sys.err(USAGE);
