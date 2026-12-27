@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import type { LoadSource } from '../src/checks/machine-load.ts';
 import type { RunnerConfig } from '../src/config.ts';
 import { Runner, type RunnerOptions } from '../src/runner.ts';
 import { FakeServer, type FakeServerOptions } from './fake-server.ts';
@@ -17,6 +18,16 @@ export interface Harness {
     o: Omit<ShiftOptions, 'remoteNormalized'>,
   ): Promise<{ shiftId: string; ended: import('@aom/shared').RunnerToServerOf<'shift.ended'> }>;
   stop(): Promise<void>;
+}
+
+/** A fixed, not-overloaded machine load: tests never read the real load of the machine they run on. */
+export function idleLoadSource(): LoadSource {
+  return {
+    loadavg: () => [0.1, 0.1, 0.1],
+    cores: () => 4,
+    procs: async () => [],
+    runnerPid: process.pid,
+  };
 }
 
 export async function startHarness(
@@ -38,6 +49,7 @@ export async function startHarness(
     // tool-pin-lib: never the account's real Guildwise tool folder (absent until a test makes it)
     toolchainsRoot: join(dataDir, 'test-toolchains'),
     ...runnerOpts,
+    supervisorOverrides: { loadSource: idleLoadSource(), ...runnerOpts.supervisorOverrides },
   });
   await runner.start();
   await waitUntil(() => server.helloCount > 0 && runner.client.isReady, 10_000, 'runner welcome');
