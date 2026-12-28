@@ -62,7 +62,7 @@ export function diskProblem(
     if (have < min) lines.push(`${path} has ${mb(have)} free (needs ${mb(min)})`);
   }
   if (lines.length === 0) return null;
-  return `disk_full: ${lines.join('; ')}. No shift can start on this workstation until space is freed (the DevOps engineer can clean up).`;
+  return `disk_full: ${lines.join('; ')}. No shift can start on this computer until space is freed (the DevOps engineer can clean up).`;
 }
 
 const size = (n: number): string => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : mb(n));
@@ -87,7 +87,7 @@ export function scratchCloneSpaceProblem(
   }
   if (have >= need) return null;
   const repo = repoBytes === null ? 'size unknown' : `about ${size(repoBytes)}`;
-  return `disk_full: a scratch clone for this conflict needs about ${size(need)} in ${dir} (the repository, ${repo}, plus a ${size(margin)} margin), but only ${size(have)} is free. Free disk space on this workstation, then try the request again. DevOps requests that do not resolve a conflict still run.`;
+  return `disk_full: a scratch clone for this conflict needs about ${size(need)} in ${dir} (the repository, ${repo}, plus a ${size(margin)} margin), but only ${size(have)} is free. Free disk space on this computer, then try the request again. DevOps requests that do not resolve a conflict still run.`;
 }
 
 // ------------------------------------------------------------------ low-disk guard (warning and stop limits)

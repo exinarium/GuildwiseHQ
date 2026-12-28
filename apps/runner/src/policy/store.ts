@@ -131,7 +131,7 @@ export class PolicyStore {
   private sealError(check: SealCheck, body: Record<string, unknown> | null): string | null {
     if (check === 'ok') return null;
     if (check === 'bad')
-      return `the policy was changed outside the runner (its seal does not match): everything asks until \`${cliHint('policy accept')}\``;
+      return `the policy was changed outside the Guildwise app (its seal does not match): everything asks until \`${cliHint('policy accept')}\``;
     if (check === 'unsealed')
       return `the policy has no seal: everything asks until \`${cliHint('policy accept')}\``;
     // no key: only a policy from before the seal may be adopted, once
@@ -223,7 +223,7 @@ export class PolicyStore {
     } else {
       if (body.toolchainPins.length > 0)
         throw new Error(
-          'toolchain approvals need a sealed policy: start the runner once, then approve again',
+          'toolchain approvals need a sealed policy: start the Guildwise app once, then approve again',
         );
       const { toolchainPins: _none, ...legacy } = body;
       writeFileAtomic(this.file, `${JSON.stringify(legacy, null, 2)}\n`, POLICY_FILE_MODE);

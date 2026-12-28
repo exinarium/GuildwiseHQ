@@ -261,7 +261,7 @@ describe('guildwise-runner setup [R20]', () => {
     const r = await runSetup(
       m.deps({
         prompter: scripted(m, [
-          [/fetch from the runner/, true],
+          [/fetch from the Guildwise app/, true],
           [/user name/, 'alice'],
         ]),
       }),
@@ -272,7 +272,7 @@ describe('guildwise-runner setup [R20]', () => {
     const r2 = await runSetup(
       old.deps({
         prompter: scripted(old, [
-          [/fetch from the runner/, true],
+          [/fetch from the Guildwise app/, true],
           [/user name/, 'alice'],
         ]),
       }),
@@ -382,13 +382,13 @@ describe('guildwise-runner setup for a named runner instance', () => {
     expect(r.adminCommands).toEqual([
       `sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat docker rootless`,
     ]);
-    expect(m.out.join('\n')).toContain('guildwise-runner-uat (dedicated, instance uat)');
+    expect(m.out.join('\n')).toContain('guildwise-runner-uat (private space, instance uat)');
   });
 
   it('refuses --instance prod when run as the uat runner user', async () => {
     const m = machine({ username: 'guildwise-runner-uat' });
     await expect(runSetup(m.deps(), opts({ yes: true, instance: 'prod' }))).rejects.toThrow(
-      /not the runner user of instance prod/,
+      /not the Guildwise app's own user of instance prod/,
     );
     expect(existsSync(policyPath(m.home))).toBe(false);
   });
@@ -407,7 +407,7 @@ describe('guildwise-runner setup for a named runner instance', () => {
     );
     await expect(
       runSetup(m.deps(), opts({ yes: true, instance: 'prod', runnerUser: 'current' })),
-    ).rejects.toThrow(/needs the dedicated runner user guildwise-runner-prod/);
+    ).rejects.toThrow(/needs the Guildwise app's own user guildwise-runner-prod/);
   });
 });
 
@@ -564,7 +564,7 @@ describe('setup step 4: Docker for the runner (deps-without-sudo §3)', () => {
     const m = machine({ username: 'alice' });
     await expect(
       runSetup(m.deps({ exec: groups(m) }), opts({ yes: true, runnerUser: 'current' })),
-    ).rejects.toThrow(/would refuse to start.*dedicated runner user/s);
+    ).rejects.toThrow(/would refuse to start.*its own private space/s);
     expect(existsSync(policyPath(m.home))).toBe(false);
     const i = machine({ username: 'alice' });
     const r = await runSetup(

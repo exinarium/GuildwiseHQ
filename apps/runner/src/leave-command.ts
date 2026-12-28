@@ -67,7 +67,10 @@ export async function leaveCommand(
         hello: leaveHello(release),
         timeoutMs: timeoutOf(opts.timeout),
       })
-    : { outcome: 'refused', detail: 'this runner is not a signed release, so the server would refuse it' };
+    : {
+        outcome: 'refused',
+        detail: 'this Guildwise app is not a signed release, so the server would refuse it',
+      };
   const ok = result.outcome === 'left' || result.outcome === 'already_unlinked';
   if (opts.json) {
     deps.print(

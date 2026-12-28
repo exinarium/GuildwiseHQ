@@ -282,7 +282,7 @@ export function prepBoxBrokenText(reason: string): string {
 
 /** GWP-566: why a release prep is refused where the box starts but cannot be narrowed for it (macOS, for now). */
 export function prepBoxNarrowText(reason: string): string {
-  return `Release prep cannot run on this computer: ${reason}. Nothing was run. Run it from a Linux or WSL2 workstation.`;
+  return `Release prep cannot run on this computer: ${reason}. Nothing was run. Run it from a Linux or WSL2 computer.`;
 }
 
 /** REVIEW S4: what the owner reads when DevOps cannot work on this computer yet (friendly, with the way to fix it). */

@@ -119,7 +119,7 @@ export async function approvalsPair(d: ApprovalsCliDeps, code: string): Promise<
 export function approvalsInstallerLink(d: ApprovalsCliDeps): void {
   assertNotAgentSession();
   const port = readPort(d.dir);
-  if (!port) throw new Error('The approvals page has not started yet. Start the runner once first.');
+  if (!port) throw new Error('The approvals page has not started yet. Start the Guildwise app once first.');
   const { id, url } = new InstallerPairStore(d.dir, d.now).start(port);
   d.out(`${id} ${url}`);
 }
@@ -234,7 +234,7 @@ export function approvalsDevices(d: ApprovalsCliDeps): void {
   const passkeys = new LocalPasskeyStore(d.dir, d.now).list().length;
   if (passkeys) d.out(`Approval passkeys: ${passkeys} (approvals passkey list)`);
   if (!list.length) {
-    d.out('No browser is paired with this runner.');
+    d.out('No browser is paired with the Guildwise app on this computer.');
     return;
   }
   for (const x of list) d.out(`${x.fingerprint}  paired ${x.pairedAt}  ${x.userAgent}`);
@@ -291,7 +291,7 @@ export async function approvalsPort(d: ApprovalsCliDeps, value: string): Promise
   );
   writePort(d.dir, port);
   d.out(
-    `Done. Restart the runner, then open http://127.0.0.1:${port}/ and pair this browser again (${gone} forgotten).`,
+    `Done. Restart the Guildwise app, then open http://127.0.0.1:${port}/ and pair this browser again (${gone} forgotten).`,
   );
 }
 
@@ -325,7 +325,7 @@ function beginPasskey(
 ): { rec: PendingPasskey; url: string; store: LocalPasskeyStore } {
   assertNotAgentSession();
   const port = readPort(dir);
-  if (!port) throw new Error('The approvals page has not started yet. Start the runner once first.');
+  if (!port) throw new Error('The approvals page has not started yet. Start the Guildwise app once first.');
   const store = new LocalPasskeyStore(dir, now);
   const { rec, token } = store.addPending(name?.trim() || hostname());
   return { rec, url: `${localOrigin(port)}/#passkey-new=${token}`, store };
@@ -464,12 +464,9 @@ export function registerApprovalsCommands(
     .description('Approvals on this computer: the local page and its paired browsers');
   a.command('pair [code]')
     .description(
-      'pair the browser that shows this code with this runner; the whole command pasted works too (needs a terminal)',
+      'pair the browser that shows this code with the Guildwise app on this computer; the whole command pasted works too (needs a terminal)',
     )
-    .option(
-      '--installer <id>',
-      'pair the browser the installer opened (from installer-link), by its check text',
-    )
+    .option('--installer <id>', 'pair the browser that setup opened (from installer-link), by its check text')
     .action(async (code: string | undefined, o: { installer?: string }) => {
       try {
         if (!!code === !!o.installer)
@@ -482,7 +479,7 @@ export function registerApprovalsCommands(
       }
     });
   a.command('devices')
-    .description('list the browsers paired with this runner')
+    .description('list the browsers paired with the Guildwise app on this computer')
     .action(run(() => approvalsDevices(make())));
   a.command('forget [fingerprint]')
     .description('forget a paired browser (or every one with --all)')
@@ -517,6 +514,6 @@ export function registerApprovalsCommands(
     .description('move the approvals page to another port; every browser must pair again (needs a terminal)')
     .action(run((p: string) => approvalsPort(make(), p)));
   a.command('installer-link')
-    .description('a one-time link to the approvals page for the installer (prints: <id> <url>)')
+    .description('a one-time link to the approvals page for setup (prints: <id> <url>)')
     .action(run(() => approvalsInstallerLink(make())));
 }

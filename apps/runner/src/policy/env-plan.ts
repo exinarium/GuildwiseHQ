@@ -24,9 +24,9 @@ export interface EnvPlanHold {
   nothingToApprove: boolean;
 }
 
-const STANDARD_DEPS = 'a dependency install: not part of the Standard profile';
-const STANDARD_DEPS_ACCEPTED = 'inside the Standard profile: this repository was accepted at setup';
-const STANDARD_NO_CHECKSUM = 'not part of the Standard profile';
+const STANDARD_DEPS = 'a dependency install: not covered by Balanced';
+const STANDARD_DEPS_ACCEPTED = 'covered by Balanced: this repository was accepted at setup';
+const STANDARD_NO_CHECKSUM = 'not covered by Balanced';
 
 /**
  * Grouped approvals: the hold of an `env.ensure` built from its plan. `base` is the gate's hold (its kind, note and
@@ -67,7 +67,7 @@ export function envPlanHold(
 ): EnvPlanHold {
   const actions: HeldAction[] = [];
   const ranWithout = [...(plan?.ranWithout ?? [])];
-  const why = opts.standard ? 'inside the Standard profile' : 'allowed by the download tick';
+  const why = opts.standard ? 'covered by Balanced' : 'allowed by the download tick';
   for (const a of plan?.actions ?? []) {
     if (a.kind === 'tool.install' && opts.toolsByManager) {
       ranWithout.push(`${a.label} (the tool manager installs it or asks on the Desk)`);

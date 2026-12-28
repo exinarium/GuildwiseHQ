@@ -124,7 +124,7 @@ export function verifyWebAuthnAssertion(i: WebAuthnAssertionInput): WebAuthnChec
   }
   if (client.type !== 'webauthn.get') return { ok: false, reason: 'not a webauthn.get assertion' };
   if (client.challenge !== i.expectedChallenge)
-    return { ok: false, reason: 'the assertion was not made for this request on this workstation' };
+    return { ok: false, reason: 'the assertion was not made for this request on this computer' };
   if (client.origin !== trusted.origin)
     return {
       ok: false,
@@ -158,7 +158,7 @@ export function verifyWebAuthnAssertion(i: WebAuthnAssertionInput): WebAuthnChec
 export function checkPasskeyAssertion(i: PasskeyCheckInput): PasskeyCheck {
   const { assertion: a, request: rq } = i;
   if (!rq.eligible)
-    return { ok: false, reason: `a passkey cannot approve ${rq.kind}: approve it on the workstation` };
+    return { ok: false, reason: `a passkey cannot approve ${rq.kind}: approve it on the computer` };
   const pk = rq.passkey;
   if (!pk || pk.v !== 2) return { ok: false, reason: 'no passkey challenge was published for this item' };
   if (pk.usedNonce) return { ok: false, reason: 'this challenge was already used' };
@@ -168,7 +168,7 @@ export function checkPasskeyAssertion(i: PasskeyCheckInput): PasskeyCheck {
   if (exp > i.now + PASSKEY_CHALLENGE_MS + 60_000)
     return { ok: false, reason: 'the challenge does not belong to this request' };
   if (pk.workstationId !== rq.workstationId)
-    return { ok: false, reason: 'the approval was made for another workstation' };
+    return { ok: false, reason: 'the approval was made for another computer' };
   if (pk.requestHash !== rq.requestHash || (a.requestHash !== undefined && a.requestHash !== rq.requestHash))
     return { ok: false, reason: CHANGED_AFTER_SHOWN };
   let expected: string;
@@ -188,7 +188,7 @@ export function checkPasskeyAssertion(i: PasskeyCheckInput): PasskeyCheck {
     return { ok: false, reason: 'the challenge does not belong to this request' };
   const trusted = i.trusted.find((t) => t.credentialId === a.credentialId);
   if (!trusted || (trusted.workstationId !== undefined && trusted.workstationId !== rq.workstationId))
-    return { ok: false, reason: 'the passkey is not trusted for this workstation' };
+    return { ok: false, reason: 'the passkey is not trusted for this computer' };
 
   const seen = Math.max(i.signCounts[trusted.credentialId] ?? 0, trusted.signCount);
   const w = verifyWebAuthnAssertion({
