@@ -22,6 +22,7 @@ import { CorrectButton } from './CorrectDialog.tsx';
 import { RepeatsSection } from './RepeatsSection.tsx';
 import { TopicsReportSection } from './TopicReview.tsx';
 import { UndoButton } from './UndoButton.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 export const ceoName = (item: Pick<DeskItemDto, 'ceo'>): string => item.ceo?.agentName ?? DEFAULT_CEO_NAME;
 
@@ -115,7 +116,7 @@ function CeoReportBody({ report: r, name }: { report: NonNullable<DeskItemDto['c
     <div className="mt-3 flex flex-col gap-3" data-testid="ceo-report">
       {r.fallback && (
         <Callout tone="info" role="note">
-          The CEO could not write this report itself, so this is the plain summary.
+          {name} could not write this report, so this is the plain summary.
         </Callout>
       )}
       {r.scores.length > 0 && (
@@ -400,6 +401,7 @@ export function RememberCheckbox({
   checked: boolean;
   onChange: (v: boolean) => void;
 }) {
+  const ceoName = useCeoName();
   const owner = useActiveOrgRole() === 'owner';
   const status = useCeoStatus(owner);
   if (!owner || status.data?.hired === false) return null;
@@ -412,7 +414,7 @@ export function RememberCheckbox({
         onChange={(e) => onChange(e.target.checked)}
         data-testid="ceo-remember"
       />
-      Remember this for the CEO
+      Remember this for {ceoName}
     </label>
   );
 }

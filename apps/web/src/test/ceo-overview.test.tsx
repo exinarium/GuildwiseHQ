@@ -124,6 +124,6 @@ describe('the CEO page: members', () => {
   it('a Member has no page', async () => {
     stubApi('member', []);
     renderCeoPage();
-    expect(await screen.findByText('The CEO page is for Owners and Admins')).toBeInTheDocument();
+    expect(await screen.findByText("Cora's page is for Owners and Admins")).toBeInTheDocument();
   });
 });

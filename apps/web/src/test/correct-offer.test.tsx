@@ -36,7 +36,7 @@ async function open(target: CorrectTarget = { actionId: U(41), label: 'Merge TOY
   wrap(<CorrectButton target={target} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Correct' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Correct the CEO' });
+  const dialog = await screen.findByRole('dialog', { name: `Correct ${target.ceoName ?? 'Cora'}` });
   await user.type(within(dialog).getByLabelText('What should I have done?'), 'Ask me first');
   return { user, dialog };
 }

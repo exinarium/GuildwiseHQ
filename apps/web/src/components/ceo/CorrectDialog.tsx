@@ -78,7 +78,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Correct the CEO"
+      title={`Correct ${target.ceoName ?? ceoName}`}
       description={target.label}
       footer={
         done ? (
@@ -123,7 +123,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            hint="In your own words. The CEO keeps it, and corrections come first in everything it does."
+            hint={`In your own words. ${target.ceoName ?? ceoName} keeps it, and corrections come first in everything ${target.ceoName ?? ceoName} does.`}
           />
           {target.involvementDecisionId && text.trim().length >= 3 && (
             <p className="text-sm text-muted" data-testid="correct-will-remember">

@@ -71,8 +71,8 @@ export function CeoChat() {
         title="No CEO to chat with"
         description={
           owner
-            ? 'Your CEO is not set up yet. Try again in a moment.'
-            : 'Only the organization Owner chats with the CEO.'
+            ? `${ceoName} is not set up yet. Try again in a moment.`
+            : `Only the organization Owner chats with ${ceoName}.`
         }
       />
     );
@@ -174,7 +174,7 @@ export function CeoChat() {
       <BottomSheet
         open={history}
         onOpenChange={setHistory}
-        title="Earlier chats with the CEO"
+        title={`Earlier chats with ${ceoName}`}
         testId="ceo-chat-history-sheet"
       >
         <CeoChatHistory chats={ceoChats} threadId={threadId} standingId={standingId} onOpen={open} />

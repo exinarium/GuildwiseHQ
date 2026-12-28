@@ -130,7 +130,9 @@ describe('the desk: CEO decisions', () => {
     const section = await screen.findByTestId('ceo-decisions');
     await userEvent.click(within(section).getByTestId(`desk-card-${U(90)}`));
     const card = await screen.findByTestId(`desk-item-${U(90)}`);
-    expect(within(card).getByTestId('ceo-decision-resolved')).toHaveTextContent('Resolved by the CEO');
+    expect(within(card).getByTestId('ceo-decision-resolved')).toHaveTextContent(
+      'Resolved by Johnny, nothing for you to decide',
+    );
     expect(within(card).getByTestId('ceo-decision-decided')).toHaveTextContent('moved to review');
     // exactly one card for it on the desk, and it is not counted as waiting on the owner
     expect(screen.getAllByTestId(`desk-item-${U(90)}`)).toHaveLength(1);
@@ -425,7 +427,7 @@ describe('the desk: CEO decisions', () => {
     );
     expect(await screen.findByTestId('ceo-review-chip')).toHaveTextContent('Under review');
     expect(screen.getByTestId('ceo-review-nofix')).toHaveTextContent('Nothing was built on it');
-    expect(screen.getByTestId('ceo-review-step-ceo')).toHaveTextContent('Waiting for the CEO');
+    expect(screen.getByTestId('ceo-review-step-ceo')).toHaveTextContent('Waiting for Johnny to reply.');
     expect(screen.queryByTestId('ceo-review-step-final')).toBeNull();
   });
 
@@ -438,7 +440,9 @@ describe('the desk: CEO decisions', () => {
         lesson: 'Lesson (owner correction, recorded without the CEO): use develop.',
       }),
     );
-    expect(await screen.findByTestId('ceo-review-without')).toHaveTextContent('Recorded without the CEO');
+    expect(await screen.findByTestId('ceo-review-without')).toHaveTextContent(
+      'Recorded without Johnny: no reply came in time.',
+    );
     expect(screen.getByTestId('ceo-review-chip')).toHaveTextContent('Lesson recorded · no fix cards');
   });
 

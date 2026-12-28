@@ -420,7 +420,7 @@ describe('the correct dialog', () => {
     wrap(<CorrectButton target={{ actionId: U(41), label: 'Release TOY-1', undoLabel: 'Release TOY-1' }} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Correct' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Correct the CEO' });
+    const dialog = await screen.findByRole('dialog', { name: 'Correct Cora' });
     expect(within(dialog).getByTestId('correct-rule')).toBeChecked();
     await user.type(within(dialog).getByLabelText('What should I have done?'), 'Ask me first');
     await user.click(within(dialog).getByTestId('correct-undo'));

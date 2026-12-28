@@ -10,6 +10,7 @@ import { PersonaTab } from '../components/ceo/PersonaTab.tsx';
 import { ReportingTab } from '../components/ceo/ReportingTab.tsx';
 import { TasksTab } from '../components/ceo/TasksTab.tsx';
 import { TopicsTab } from '../components/ceo/TopicsTab.tsx';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { WorkstationsTab } from '../components/ceo/WorkstationsTab.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import { EmptyState, ErrorBox, PageHeader, PageSkeleton, Tabs } from '../components/ui.tsx';
@@ -20,6 +21,7 @@ import { useActiveOrgRole } from '../lib/orgRole.ts';
  * Admins read (and may pause); Members have no page.
  */
 export function Ceo() {
+  const ceoName = useCeoName();
   const role = useActiveOrgRole();
   const manager = role === 'owner' || role === 'admin';
   const owner = role === 'owner';
@@ -30,15 +32,15 @@ export function Ceo() {
     return (
       <EmptyState
         icon={UserCog}
-        title="The CEO page is for Owners and Admins"
-        description="Ask an Owner or Admin of the organization about the CEO."
+        title={`${ceoName}'s page is for Owners and Admins`}
+        description={`Ask an Owner or Admin of the organization about ${ceoName}.`}
       />
     );
   if (!role || status.isPending)
     return (
       <div className="mx-auto max-w-5xl">
         <PageHeader title="CEO" />
-        <PageSkeleton label="Loading the CEO" />
+        <PageSkeleton label={`Loading ${ceoName}`} />
       </div>
     );
   if (!status.data)

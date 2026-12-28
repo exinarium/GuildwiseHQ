@@ -3,9 +3,11 @@ import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { useMoveCeo } from '../../api/queries/ceo.ts';
 import { Badge, Button, Callout, ErrorBox, Panel } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /** Where the CEO runs. It has one home workstation; moving it is deliberate, and there is no automatic failover. */
 export function WorkstationsTab({ status, owner }: { status: CeoStatusDto; owner: boolean }) {
+  const ceoName = useCeoName();
   const move = useMoveCeo();
   const [ack, setAck] = useState(false);
   const home = status.workstations.find((w) => w.current);
@@ -22,8 +24,8 @@ export function WorkstationsTab({ status, owner }: { status: CeoStatusDto; owner
           )}
         </p>
         <p className="mt-1 text-sm text-muted">
-          The CEO works on this computer only. If it goes offline the CEO waits; it does not move by itself.
-          Move it here when you want it elsewhere.
+          {ceoName} works on this computer only. If it goes offline, {ceoName} waits and does not move to
+          another computer. Move {ceoName} here when you want another computer.
         </p>
       </Panel>
       <Panel title="Your computers" padding="none">
@@ -52,12 +54,12 @@ export function WorkstationsTab({ status, owner }: { status: CeoStatusDto; owner
                 <Button
                   disabled={!w.capable}
                   loading={move.isPending && move.variables?.workstationId === w.id}
-                  aria-label={`Move the CEO to ${w.name}`}
+                  aria-label={`Move ${ceoName} to ${w.name}`}
                   onClick={() =>
                     move.mutate({ workstationId: w.id, ...(ack ? { acknowledgeUnsandboxed: true } : {}) })
                   }
                 >
-                  Move the CEO here
+                  Move {ceoName} here
                 </Button>
               )}
             </li>

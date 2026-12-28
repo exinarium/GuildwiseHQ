@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { errorMessage } from '../../api/client.ts';
 import { useUndoCeoAction } from '../../api/queries/ceo.ts';
 import { Button, ConfirmDialog, useToast } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /**
  * Undo one action of the CEO (Owner only): asks first, posts, and shows what the server says happened. A 409 (it can
@@ -19,6 +20,7 @@ export function UndoButton({
   what?: string;
   onDone?: (message: string) => void;
 }) {
+  const ceoName = useCeoName();
   const undo = useUndoCeoAction();
   const toast = useToast();
   const [ask, setAsk] = useState(false);
@@ -47,8 +49,8 @@ export function UndoButton({
         title="Undo this action?"
         description={
           what
-            ? `${what}. The CEO is told, and learns from your choice.`
-            : 'The CEO is told, and learns from your choice.'
+            ? `${what}. ${ceoName} is told, and learns from your choice.`
+            : `${ceoName} is told, and learns from your choice.`
         }
         confirmLabel="Undo"
         tone="primary"
