@@ -28,6 +28,7 @@ import {
   SCHEDULER,
   SMTP_URL,
 } from './support/env.ts';
+import { requireFreshBuild } from './support/fresh-build.ts';
 import { deleteMailFor } from './support/mail.ts';
 import { killAllRunners, killFakeServers, removeRunnerPolicyDirs } from './support/runner.ts';
 import { defaultAccounts, seedE2eAccounts } from './support/seed.ts';
@@ -112,6 +113,7 @@ async function pinTestClock(): Promise<void> {
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   requireBindable(PORT, 'E2E server');
+  requireFreshBuild();
   // the specs call `pnpm --filter @aom/server ...`; with copied dependencies pnpm must not try to install first (workers inherit this)
   process.env.pnpm_config_verify_deps_before_run ??= 'false';
   // a tester shift's node prints an "EnvHttpProxyAgent is experimental" warning on every start; it must not end up in the

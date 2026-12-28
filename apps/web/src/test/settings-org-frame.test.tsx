@@ -49,6 +49,8 @@ beforeEach(() => {
           diagnosticsSharing: false,
           diagnosticsSharingAvailable: false,
         });
+      if (path === '/api/integrations/workstations') return json({ workstations: [] });
+      if (path === '/api/org/health') return json({ computers: [], devices: { phones: 0, watches: 0 } });
       return json({});
     }),
   );
@@ -82,12 +84,10 @@ describe('Settings > Organization (s-09)', () => {
 });
 
 describe('Settings > AI accounts (s-05)', () => {
-  it('"Add an AI account" opens the AI sign-in page; "Open Computers" still goes to Computers', () => {
+  it('"Add an AI account" opens the AI sign-in page; the page lists computers, not a lone button', async () => {
     renderIt(<SettingsAi />);
     expect(screen.getByRole('link', { name: 'Add an AI account' })).toHaveAttribute('href', '/start/ai');
-    expect(screen.getByRole('link', { name: 'Open Computers' })).toHaveAttribute(
-      'href',
-      '/settings/computers',
-    );
+    expect(await screen.findByTestId('ai-empty')).toHaveTextContent('No computer yet');
+    expect(screen.queryByRole('link', { name: 'Open Computers' })).toBeNull();
   });
 });

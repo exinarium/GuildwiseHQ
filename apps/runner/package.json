@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "tsx src/cli.ts start",
-    "build": "tsup",
+    "build": "tsup && node ../../scripts/build-stamp.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --passWithNoTests",
     "test:smoke": "AOM_CLAUDE_SMOKE=1 vitest run test/claude-smoke.test.ts"

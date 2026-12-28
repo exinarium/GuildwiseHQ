@@ -12,11 +12,13 @@ import { resetCliHint } from '../src/policy/local-command.ts';
 import {
   aiSignInMethod,
   CONNECT_EXIT,
+  humanLimit,
   runTerminalLogin,
   type TerminalLoginDeps,
   terminalOwnsSignIn,
 } from '../src/setup/connect-terminal.ts';
 import { askGitHubAccess } from '../src/setup/github-choice.ts';
+import type { SkipWatch } from '../src/setup/skip-key.ts';
 
 /** A sign-in CLI the test drives: what it prints, when it ends, what was typed into it. */
 function fakeProcess() {
@@ -106,8 +108,9 @@ describe('connect --terminal', () => {
     expect(await run).toBe(CONNECT_EXIT.ok);
     expect(d.lines).toEqual([
       'Connect your code … starting',
+      'Waiting for GitHub to give a sign-in code (at most 30 seconds). Press S to skip and connect your code later.',
       'Connect your code … open https://github.com/login/device on any phone or computer and enter WDJB-MJHT',
-      'Connect your code … waiting for your approval',
+      'Waiting for your approval in the browser (at most 5 minutes). Press S to skip and connect your code later.',
       'Connect your code … done (signed in as sam-k)',
     ]);
   });
@@ -139,20 +142,158 @@ describe('connect --terminal', () => {
     expect(d.lines.at(-1)).toBe('Connect your code … done (signed in as sam-k)');
   });
 
-  it('timeout: failed with a retry, and after no retry it says how to sign in later', async () => {
+  it('code shown, no approval within the limit: exit 3, skipped with how to connect later, no retry asked', async () => {
     const f = fakeProcess();
+    const confirm = vi.fn(async () => true);
     const d = deps({
       begin: async () => deviceSpec(async () => signedIn('x')),
       spawn: () => f.proc,
-      limitMs: 20,
-      confirm: async () => false,
+      limitMs: 30,
+      confirm,
     });
-    const code = await runTerminalLogin(d);
-    expect(code).toBe(CONNECT_EXIT.timeout);
-    expect(d.lines.some((l) => l.startsWith('Connect your code … failed: '))).toBe(true);
+    const run = runTerminalLogin(d);
+    await tick();
+    f.print('code: AAAA-BBBB\n');
+    expect(await run).toBe(CONNECT_EXIT.timeout);
+    expect(confirm).not.toHaveBeenCalled();
     expect(d.lines.at(-1)).toBe(
-      'Connect your code … waiting: sign in later with guildwise-runner-uat connect github --terminal',
+      'Connect your code … no approval within 1 second; skipped. Connect it later: guildwise-runner-uat connect github --terminal, or in the app under Settings > Code hosting.',
     );
+  });
+
+  it('GitHub gives no code within the code limit: exit 6, says GitHub did not answer, no retry, the process is stopped', async () => {
+    const f = fakeProcess();
+    let killed = false;
+    f.proc.kill = () => {
+      killed = true;
+      f.exit(130);
+    };
+    const confirm = vi.fn(async () => true);
+    const d = deps({
+      begin: async () => deviceSpec(async () => signedIn('x')),
+      spawn: () => f.proc,
+      codeLimitMs: 20,
+      confirm,
+    });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.noAnswer);
+    expect(killed).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(d.lines[1]).toBe(
+      'Waiting for GitHub to give a sign-in code (at most 1 second). Press S to skip and connect your code later.',
+    );
+    expect(d.lines.at(-1)).toBe(
+      'Connect your code … GitHub did not answer within 1 second. Connect it later: guildwise-runner-uat connect github --terminal, or in the app under Settings > Code hosting.',
+    );
+  });
+
+  it('the default limits: GitHub 30 seconds for the code, 5 minutes for the approval; AI 1 and 10 minutes', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fakeProcess();
+      const d = deps({ begin: async () => deviceSpec(async () => signedIn('x')), spawn: () => f.proc });
+      const run = runTerminalLogin(d);
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(d.lines.some((l) => l.includes('did not answer'))).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(await run).toBe(CONNECT_EXIT.noAnswer);
+      expect(d.lines.at(-1)).toContain('GitHub did not answer within 30 seconds');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(humanLimit(60_000)).toBe('1 minute');
+    expect(humanLimit(600_000)).toBe('10 minutes');
+  });
+
+  /** A skip watch the test presses. */
+  const fakeWatch = () => {
+    let press!: () => void;
+    const stops: number[] = [];
+    let started = 0;
+    const make = (): SkipWatch => {
+      started += 1;
+      const pressed = new Promise<void>((r) => {
+        press = r;
+      });
+      return { pressed, stop: () => stops.push(started) };
+    };
+    return { make, press: () => press(), stops, started: () => started };
+  };
+
+  it('S while waiting for the code: exit 5, skipped, no retry, the watch is stopped', async () => {
+    const f = fakeProcess();
+    const w = fakeWatch();
+    const confirm = vi.fn(async () => true);
+    const d = deps({
+      begin: async () => deviceSpec(async () => signedIn('x')),
+      spawn: () => f.proc,
+      watchSkip: w.make,
+      confirm,
+    });
+    const run = runTerminalLogin(d);
+    await vi.waitFor(() => expect(w.started()).toBe(1));
+    w.press();
+    expect(await run).toBe(CONNECT_EXIT.skipped);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(w.stops.length).toBeGreaterThan(0);
+    expect(d.lines.at(-1)).toBe(
+      'Connect your code … skipped (you pressed S). Connect it later: guildwise-runner-uat connect github --terminal, or in the app under Settings > Code hosting.',
+    );
+  });
+
+  it('S while waiting for the approval: exit 5', async () => {
+    const f = fakeProcess();
+    const w = fakeWatch();
+    const d = deps({
+      begin: async () => deviceSpec(async () => signedIn('x')),
+      spawn: () => f.proc,
+      watchSkip: w.make,
+    });
+    const run = runTerminalLogin(d);
+    await tick();
+    f.print('code: AAAA-BBBB\n');
+    await vi.waitFor(() => expect(d.lines.some((l) => l.startsWith('Waiting for your approval'))).toBe(true));
+    w.press();
+    expect(await run).toBe(CONNECT_EXIT.skipped);
+  });
+
+  it('after an approved sign-in the S watch is stopped before the GitHub questions are asked', async () => {
+    const f = fakeProcess();
+    const w = fakeWatch();
+    let stopsWhenAsked = -1;
+    const afterSignIn = vi.fn(async () => {
+      stopsWhenAsked = w.stops.length;
+    });
+    const d = deps({
+      begin: async () => deviceSpec(async () => signedIn('sam-k')),
+      spawn: () => f.proc,
+      watchSkip: w.make,
+      afterSignIn,
+    });
+    const run = runTerminalLogin(d);
+    await vi.waitFor(() => expect(w.started()).toBe(1));
+    f.print('code: AAAA-BBBB\n');
+    await tick();
+    f.exit(0);
+    expect(await run).toBe(CONNECT_EXIT.ok);
+    expect(afterSignIn).toHaveBeenCalledWith(true);
+    expect(stopsWhenAsked).toBeGreaterThan(0);
+  });
+
+  it('a skip or a time limit never asks the GitHub questions', async () => {
+    const f = fakeProcess();
+    const w = fakeWatch();
+    const afterSignIn = vi.fn(async () => undefined);
+    const d = deps({
+      begin: async () => deviceSpec(async () => signedIn('x')),
+      spawn: () => f.proc,
+      watchSkip: w.make,
+      afterSignIn,
+    });
+    const run = runTerminalLogin(d);
+    await vi.waitFor(() => expect(w.started()).toBe(1));
+    w.press();
+    expect(await run).toBe(CONNECT_EXIT.skipped);
+    expect(afterSignIn).not.toHaveBeenCalled();
   });
 
   it('already signed in: done, nothing asked, nothing started', async () => {
@@ -205,10 +346,81 @@ describe('connect --terminal', () => {
     f.exit(0);
     expect(await run).toBe(CONNECT_EXIT.ok);
     expect(d.lines[1]).toBe(
+      'Waiting for the sign-in link (at most 1 minute). Press S to skip and sign in later.',
+    );
+    expect(d.lines[2]).toBe(
       'Sign in to your AI … open this link on any phone or computer and sign in:\n    https://claude.ai/oauth/authorize?x=1',
     );
     expect(d.lines.at(-1)).toBe('Sign in to your AI … done (signed in for this computer)');
     expect(d.lines.join('\n')).not.toContain('PASTED-SECRET-123');
+  });
+
+  const aiSpec = (): LoginSpec => ({
+    cmd: 'claude',
+    args: ['setup-token'],
+    pty: true,
+    terminalHint: 'claude setup-token',
+    parse(t) {
+      if (/Paste code here/.test(t.text))
+        return {
+          prompt: { url: 'https://claude.ai/oauth/authorize?x=1', inputKind: 'code' },
+          awaiting: 'code',
+        };
+      return {};
+    },
+    finish: async () => ({ kind: 'claude-code', instance: '', state: 'connected' }) as never,
+  });
+
+  it('AI: s at the paste prompt skips (exit 5); nothing is typed into the sign-in', async () => {
+    const f = fakeProcess();
+    let question = '';
+    const d = deps({
+      target: 'ai',
+      begin: async () => aiSpec(),
+      spawn: () => f.proc,
+      secret: async (q) => {
+        question = q;
+        return 's';
+      },
+    });
+    const run = runTerminalLogin(d);
+    await tick();
+    f.print('Open https://claude.ai/oauth/authorize?x=1\nPaste code here: ');
+    expect(await run).toBe(CONNECT_EXIT.skipped);
+    expect(question).toBe(
+      'Paste the code the page shows, or type s and press Enter to skip (at most 10 minutes):',
+    );
+    expect(f.written).toEqual([]);
+    expect(d.lines[1]).toBe(
+      'Waiting for the sign-in link (at most 1 minute). Press S to skip and sign in later.',
+    );
+    expect(d.lines.at(-1)).toBe(
+      'Sign in to your AI … skipped (you typed s). Sign in later: guildwise-runner-uat connect ai --terminal, or on the Computers page.',
+    );
+  });
+
+  it('AI: the time limit during the paste closes the prompt (signal) and ends with exit 3', async () => {
+    const f = fakeProcess();
+    let aborted = false;
+    const d = deps({
+      target: 'ai',
+      begin: async () => aiSpec(),
+      spawn: () => f.proc,
+      limitMs: 30,
+      secret: (_q, signal) =>
+        new Promise<string>((resolve) => {
+          signal?.addEventListener('abort', () => {
+            aborted = true;
+            resolve('');
+          });
+        }),
+    });
+    const run = runTerminalLogin(d);
+    await tick();
+    f.print('Open https://claude.ai/oauth/authorize?x=1\nPaste code here: ');
+    expect(await run).toBe(CONNECT_EXIT.timeout);
+    expect(aborted).toBe(true);
+    expect(f.written).toEqual([]);
   });
 
   it('a sign-in that cannot start is a failed line with the reason', async () => {
@@ -254,6 +466,74 @@ describe('connect --terminal', () => {
     expect(d.lines.join('\n')).not.toContain('https://claude.ai');
     expect(d.lines[1]).toMatch(/Claude opens in this terminal/);
     expect(d.lines.at(-1)).toBe('Sign in to your AI … done (signed in for this computer)');
+  });
+
+  it('AI on a Mac terminal: the wait names its limit, never watches for S, and a time-out goes on like a skip', async () => {
+    const f = fakeProcess();
+    let killed = false;
+    f.proc.kill = () => {
+      killed = true;
+      f.exit(130);
+    };
+    const w = fakeWatch();
+    const confirm = vi.fn(async () => true);
+    const d = deps({
+      target: 'ai',
+      begin: async () => ({
+        cmd: 'claude',
+        args: ['setup-token'],
+        pty: true,
+        terminalHint: 'claude setup-token',
+        parse: () => ({}),
+        finish: async () => ({ kind: 'claude-code', instance: '', state: 'connected' }) as never,
+      }),
+      spawn: () => f.proc,
+      terminalOwnsInput: true,
+      watchSkip: w.make,
+      codeLimitMs: 10,
+      limitMs: 20,
+      confirm,
+    });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.timeout);
+    expect(killed).toBe(true);
+    expect(w.started()).toBe(0);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(d.lines[2]).toBe(
+      'Waiting for you to sign in to Claude (at most 1 second). S cannot skip while Claude reads this terminal; after that the install goes on and you can sign in later.',
+    );
+    expect(d.lines.join('\n')).not.toContain('Press S');
+    expect(d.lines.at(-1)).toBe(
+      'Sign in to your AI … not signed in within 1 second; skipped. Sign in later: guildwise-runner-uat connect ai --terminal, or on the Computers page.',
+    );
+  });
+
+  it('AI on a Mac terminal: the default limit is the code and approval limits together (11 minutes)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fakeProcess();
+      const d = deps({
+        target: 'ai',
+        begin: async () => ({
+          cmd: 'claude',
+          args: ['setup-token'],
+          pty: true,
+          terminalHint: 'claude setup-token',
+          parse: () => ({}),
+          finish: async () => ({ kind: 'claude-code', instance: '', state: 'connected' }) as never,
+        }),
+        spawn: () => f.proc,
+        terminalOwnsInput: true,
+      });
+      const run = runTerminalLogin(d);
+      // the 1-minute link limit does not apply: Claude shows the link itself
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(d.lines.some((l) => l.includes('skipped'))).toBe(false);
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(await run).toBe(CONNECT_EXIT.timeout);
+      expect(d.lines[2]).toContain('(at most 11 minutes)');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

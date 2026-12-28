@@ -367,12 +367,12 @@ main() {
   step "Installing the runner"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
+  step "Choosing your code folder"; add_repo_folders
+  step "Setting local permissions"; set_local_permissions
   step "Installing GitHub's sign-in tool"; install_gh
   step "Installing the PDF renderer"; install_pdf_renderer
-  step "Choosing your code folder"; add_repo_folders
   step "Sign in to your AI"; sign_in_to_claude
   step "Connect your code"; connect_code
-  step "Setting local permissions"; set_local_permissions
   step "Starting the runner and checking everything"
   install_service
   if wait_until_connected; then good "The runner is connected to ${SERVER_URL}"; report "Connected" ok "runner connected"; open_approvals_page
