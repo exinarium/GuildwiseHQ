@@ -171,3 +171,36 @@ describe('the Desk: the open item starts with its own state', () => {
     expect(prevButton).toHaveFocus();
   });
 });
+
+describe('the Desk: a CEO decision starts with its own state', () => {
+  it('the Correct text typed on one decision is not on the next decision', async () => {
+    const user = userEvent.setup();
+    const decision = (n: number) =>
+      q(n, {
+        kind: 'alert',
+        subkind: 'ceo_decision',
+        options: [],
+        ceoDecision: {
+          question: `Question ${n}?`,
+          decision: 'Keep main',
+          reason: 'The default',
+          confidence: 0.9,
+          ceoName: 'Johnny',
+          class: 'desk.answer_question',
+          source: 'act',
+          questionItemId: U(80 + n),
+          correction: null,
+          acknowledgedAt: null,
+        },
+      });
+    show({ open: [decision(1), decision(2)] });
+    const first = await screen.findByTestId(`desk-item-${U(1)}`);
+    await user.click(await within(first).findByTestId('ceo-decision-correct'));
+    await user.type(within(await screen.findByRole('dialog')).getByTestId('ceo-correct-text'), 'Use develop');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await user.click(next());
+    const second = await screen.findByTestId(`desk-item-${U(2)}`);
+    await user.click(await within(second).findByTestId('ceo-decision-correct'));
+    expect(within(await screen.findByRole('dialog')).getByTestId('ceo-correct-text')).toHaveValue('');
+  });
+});
