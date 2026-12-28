@@ -2414,7 +2414,10 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
       };
       // a login session keeps the copy it was given; a key session with no main login there finds a left-over copy of a
       // signed-out main login, which goes before the session starts (the other files stay)
-      const leftover = { 'oauth_creds.json': j({ access_token: 'kept' }), 'gemini-credentials.json': 'cipher' };
+      const leftover = {
+        'oauth_creds.json': j({ access_token: 'kept' }),
+        'gemini-credentials.json': 'cipher',
+      };
       if (via === 'key') for (const [p, text] of Object.entries(leftover)) put(join(g, p), text);
       for (const [p, text] of Object.entries(kept)) put(join(g, p), text);
       mkdirSync(join(g, 'tmp', 'abc', 'chats2'), { recursive: true });
