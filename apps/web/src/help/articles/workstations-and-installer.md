@@ -64,7 +64,9 @@ Afterwards, a workstation's card on the **Workstations** page shows its name and
 
 ## The Guildwise app {#desktop-app}
 
-The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal. The runner still does all the work; the app only shows what it needs and runs its fixes.
+The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal.
+
+The runner still does all the work; the app only shows what it needs and runs its fixes.
 
 - **The setup list.** The window, **Guildwise setup**, shows six lines: check this computer, keep the agents separate, build the agents' private space, choose how careful to be, create your approval passkey and connect to your organization, each with a short sentence on what it is for. Each line shows whether it is ok, running, needs you, failed or waiting; before the first check it says **Not checked yet.** Open a line to see the checks under it. Everything else the runner checks is under **More checks**. These are the same checks `guildwise-runner doctor` and the terminal installer run.
 - **Fix and Fix all.** A line that is not green and has a fix shows **Fix**. **Fix all** runs every fix at once. Fixes that need administrator rights are collected and run behind **one** system prompt (UAC on Windows, your password on macOS, the system's own prompt on Linux); the others run without a prompt. After a fix the line is checked again. If you cancel the prompt, the lines say **Administrator rights were not given.** and nothing that needed them was changed: press **Try again as administrator**. A fix that fails shows why, with **Try again**.
@@ -108,7 +110,9 @@ When an update is ready the window says "An update is ready." and the tray has *
 
 ## Shifts at once {#shifts-at-once}
 
-Open a workstation and set **Shifts at once**: the runner's own value, a number or **Unlimited**. The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
+Open a workstation and set **Shifts at once**: the runner's own value, a number or **Unlimited**.
+
+The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
 
 ## Local model endpoints {#local-endpoints}
 
@@ -212,7 +216,9 @@ If something fails, for example a repository of that name already has commits, t
 
 ## Runner updates {#runner-updates}
 
-The runner on a workstation keeps itself up to date. A few minutes after it starts, and then once a day, it asks the server which runner version is current. When a newer one exists it downloads it, checks that the file is intact, and waits until no agent is working on that workstation before it restarts into the new version. It never cuts a running job short. If the workstation stays busy for a very long time (about six hours) it updates anyway.
+The runner on a workstation keeps itself up to date.
+
+A few minutes after it starts, and then once a day, it asks the server which runner version is current. When a newer one exists it downloads it, checks that the file is intact, and waits until no agent is working on that workstation before it restarts into the new version. It never cuts a running job short. If the workstation stays busy for a very long time (about six hours) it updates anyway.
 
 The runner version is shown under the workstation's name. When there is something to know, a small label appears next to it:
 
@@ -306,7 +312,7 @@ The workstation page shows what is waiting: setup pending, a start-up refusal wi
 
 Each workstation runs a small private page, **Approvals on this computer**, at an address starting with `127.0.0.1` (always "this very computer"). It opens only on that computer. The installer opens it at the end; the **Open Approvals on this computer** link on the Computers page does too.
 
-- **Pair the browser once.** Click **Pair this browser**, copy the command (like `guildwise-runner approvals pair K7M2-Q9`), paste it in a terminal on that computer, check the fingerprint matches, and type `yes`. The code works for 10 minutes. `guildwise-runner approvals devices` lists paired browsers; `approvals forget <fingerprint>` removes one.
+- **Pair the browser once.** At the end of the install the installer opens this page and pairs it for you: the page shows a short check text, and the installer asks "Pair the browser that shows ...?". If both show the same text, type `yes` in the installer. You type nothing on the page. Opened the page yourself? Click **Pair this browser**: it shows a code, large, with its own **Copy** button; type it where the installer asks for it. With no installer open, use the command under **No installer open?** (like `guildwise-runner approvals pair K7M2-Q9`): paste it in a terminal on that computer, check the fingerprint matches, and type `yes`. Pasting the whole command where a code is asked works too. The code works for 10 minutes. `guildwise-runner approvals devices` lists paired browsers; `approvals forget <fingerprint>` removes one.
 - **The top bar** names the instance and the server. It is yellow-orange for any instance other than prod, so a test window is never mistaken for the real one.
 - **The page** shows this computer's status, **Waiting for your yes** (one item at a time, with full detail; no approve-all), **What this computer allows** (tick boxes, including tool downloads and the daily tidy-up), **The most DevOps may get** (the limit a click on the website can give DevOps: Docker, test-container internet, extra folders checked by their real location) and **Changed only in a terminal** (Docker mode, signing keys and the like, each with its command).
 - **The safety settings** under What this computer allows (the helpers, website tasks, tool downloads, the tidy-up, install scripts, publishing, The most DevOps may get, and **Careful by default** with **Switch to Balanced** or **Switch to Strict**) and a waiting **Change the safety settings** ask for a touch of this computer's approval passkey. A browser paired with a code is asked to sign in with the passkey first; without one, change them with `guildwise-runner setup`.
@@ -330,7 +336,9 @@ Each passkey approval is bound to that workstation and that exact request. Befor
 
 ## Signed runners {#signed-runners}
 
-A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update. The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.
+A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update.
+
+The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.
 
 - **Official key**: Guildwise Cloud and the official image use the key published by the project.
 - **Your own key**: a self-hosted server can sign its own runner release and trust only that key (`AOM_RUNNER_RELEASE_PUBKEY`). This is optional. See [Open source and self-hosting](/help/open-source-and-self-hosting#security-settings).

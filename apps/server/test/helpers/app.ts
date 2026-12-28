@@ -81,6 +81,13 @@ export async function createTestApp(
   if (opts.reset !== false) await resetDb();
   const config = loadConfig({ ...process.env, ...opts.env });
   const clock = createClock();
+  // Opt-in: start the app clock at a given instant (an ISO date), to run a file as if it were another day.
+  const start = process.env.AOM_TEST_CLOCK_START;
+  if (start) {
+    const at = Date.parse(start);
+    if (Number.isNaN(at)) throw new Error(`AOM_TEST_CLOCK_START is not a date: ${start}`);
+    clock.setOffset(at - Date.now());
+  }
   const app = await createApp(config, {
     clock,
     logger: process.env.TEST_LOG || opts.logStream ? true : false,

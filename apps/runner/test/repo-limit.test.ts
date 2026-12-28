@@ -156,6 +156,22 @@ describe('the access record', () => {
     expect(again.commitAs?.name).toBe('Sam');
   });
 
+  it('a sign-in by another account goes back to the safe limit; the same account keeps its limit', () => {
+    const s = memoryAccessStore();
+    recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam']);
+    const rec = s.read();
+    if (rec.kind !== 'ok') throw new Error('no record');
+    const h = rec.access.hosts['github.com'] as HostAccess;
+    h.limit = { mode: 'all', repos: [] };
+    h.confirmed = true;
+    expect(recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam'])).toMatchObject({
+      limit: { mode: 'all' },
+      confirmed: true,
+    });
+    const b = recordSignIn(s, 'github.com', { login: 'kim', id: 8 }, ['kim']);
+    expect(b).toMatchObject({ limit: { mode: 'created', repos: [] }, defaultOwner: 'kim', confirmed: false });
+  });
+
   it('records created repositories and keeps them across disconnect', () => {
     const s = memoryAccessStore();
     recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam']);

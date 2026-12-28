@@ -46,7 +46,8 @@
       h('span', { class: 'value' }, ...value),
     );
 
-  function commandBox(command) {
+  // A Copy button that copies exactly `text`.
+  function copyButton(text) {
     const copy = h('button', { class: 'btn small', type: 'button', text: 'Copy' });
     copy.addEventListener('click', () => {
       const done = () => {
@@ -55,9 +56,12 @@
           copy.textContent = 'Copy';
         }, 1500);
       };
-      if (navigator.clipboard) navigator.clipboard.writeText(command).then(done, () => {});
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => {});
     });
-    return h('div', { class: 'cmd' }, h('code', { text: command }), copy);
+    return copy;
+  }
+  function commandBox(command) {
+    return h('div', { class: 'cmd' }, h('code', { text: command }), copyButton(command));
   }
 
   // ------------------------------------------------------------ header
@@ -404,25 +408,128 @@
       ),
     );
   }
-  function pairSteps(p) {
+  // No installer asks about this browser: the code, large, with its own Copy; then the command for a terminal.
+  function pairSteps(p, note) {
     return [
+      note ? h('p', { class: 'notice', text: note }) : null,
+      h('p', { text: 'Type this code where the installer asks for it:' }),
       h(
-        'ol',
-        { class: 'list' },
-        h('li', null, 'Copy this command:', commandBox(p.command)),
-        h('li', {
-          text: 'Paste it into a terminal on this computer and press Enter. Type yes when it asks.',
-        }),
-        h('li', { text: 'This page opens by itself. The code works for 10 minutes.' }),
+        'div',
+        { class: 'pair-code-box' },
+        h('div', { class: 'pair-code', text: p.code }),
+        copyButton(p.code),
       ),
+      h('h2', { text: 'No installer open?' }),
+      h('p', {
+        text: 'Paste this command into a terminal on this computer and press Enter. Type yes when it asks.',
+      }),
+      commandBox(p.command),
       h(
         'p',
         { class: 'muted' },
         'Fingerprint ',
         h('strong', { text: p.fingerprint }),
-        ' (the terminal shows the same).',
+        ' (the terminal shows the same). This page opens by itself. The code works for 10 minutes.',
       ),
+    ].filter(Boolean);
+  }
+
+  // The installer opened this page and asks about this browser: the check text to compare, large.
+  function installerSteps(checkText, state) {
+    if (state === 'refused')
+      return [
+        h('p', {
+          class: 'error',
+          text: 'This browser was not paired. The installer did not get a yes.',
+        }),
+      ];
+    return [
+      h('p', { text: 'Your installer asks: Pair the browser that shows' }),
+      h('div', { class: 'check-text', text: checkText }),
+      h('p', {
+        text: 'If the installer shows the same, type yes there and press Enter. This page opens by itself.',
+      }),
     ];
+  }
+
+  // Pairing the browser the installer opened (#pair=<token>): no click and nothing to type here.
+  async function showInstallerPair(install) {
+    stopTimers();
+    S.token = null;
+    S.passkeySession = false;
+    const app = document.getElementById('app');
+    const steps = h('div', { class: 'steps' });
+    app.replaceChildren(
+      h('section', { class: 'panel narrow' }, h('h1', { text: 'Pair this browser' }), steps),
+    );
+    const manual = async (note) => {
+      stopTimers();
+      try {
+        const r = await api('POST', '/api/pair', { spki: S.key.spki });
+        if (r.status !== 200) throw new Error(r.data.error || `error ${r.status}`);
+        steps.replaceChildren(...pairSteps(r.data, note));
+        S.pairTimer = setInterval(async () => {
+          if (await signIn()) showMain();
+        }, 3000);
+      } catch (err) {
+        steps.replaceChildren(h('p', { class: 'error', text: `Could not start pairing: ${err.message}` }));
+      }
+    };
+    try {
+      if (!S.key) S.key = await makeKey();
+      const r = await api('POST', '/api/pair', { spki: S.key.spki, install });
+      if (r.status !== 200) throw new Error(r.data.error || `error ${r.status}`);
+      const p = r.data;
+      if (p.installer !== 'waiting') {
+        steps.replaceChildren(
+          ...pairSteps(
+            p,
+            p.installNote === 'used'
+              ? 'This pairing link was already used. If the installer asks about a browser, answer no.'
+              : 'The installer is no longer waiting. This browser is not paired yet.',
+          ),
+        );
+        S.pairTimer = setInterval(async () => {
+          if (await signIn()) showMain();
+        }, 3000);
+        return;
+      }
+      // the page computes the check text from its own key: a swapped request would not match the terminal
+      const checkText = S.key.keyHash.slice(0, 8);
+      steps.replaceChildren(...installerSteps(checkText, 'waiting'));
+      let busy = false;
+      S.pairTimer = setInterval(async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          if (await signIn()) return showMain();
+          const st = await api('POST', '/api/pair/state', { code: p.code });
+          const state = st.data.state;
+          if (state === 'refused') {
+            stopTimers();
+            const again = h('button', {
+              class: 'btn primary',
+              type: 'button',
+              text: 'Pair with a code instead',
+            });
+            again.addEventListener('click', () => manual(null));
+            steps.replaceChildren(...installerSteps(checkText, 'refused'), again);
+          } else if (state === 'none') {
+            stopTimers();
+            steps.replaceChildren(
+              ...pairSteps(p, 'The installer is no longer waiting. This browser is not paired yet.'),
+            );
+            S.pairTimer = setInterval(async () => {
+              if (await signIn()) showMain();
+            }, 3000);
+          }
+        } finally {
+          busy = false;
+        }
+      }, 1500);
+    } catch (err) {
+      steps.replaceChildren(h('p', { class: 'error', text: `Could not start pairing: ${err.message}` }));
+    }
   }
 
   // ------------------------------------------------------------ main page
@@ -1453,12 +1560,20 @@
       }
       return showRegister(m[1]);
     }
+    // the installer's link: a one-time token in the fragment (never sent as a URL), removed from the address at once
+    const pm = /^#pair=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+    if (pm) history.replaceState(null, '', location.pathname);
     S.key = await loadKey();
-    if (S.key && (await signIn())) showMain();
-    else showSignIn(S.key ? 'This browser is not paired with this runner (or it was forgotten).' : null);
+    if (S.key && (await signIn())) {
+      // already paired: tell the waiting installer, so it does not wait for nothing
+      if (pm) await api('POST', '/api/pair/known', { install: pm[1] });
+      return showMain();
+    }
+    if (pm) return showInstallerPair(pm[1]);
+    showSignIn(S.key ? 'This browser is not paired with this runner (or it was forgotten).' : null);
   }
 
   // for the rendering test (a minimal DOM): the renderers, without starting anything
-  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren };
+  self.gwApprovals = { renderState, headerText, pairSteps, installerSteps, dialogChildren };
   if (typeof document.getElementById === 'function' && document.getElementById('app')) start();
 })();

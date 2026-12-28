@@ -69,7 +69,7 @@ export function PlatformShell() {
   return (
     <TourProvider navIds={NO_NAV} mobile={false}>
       <div className="flex min-h-dvh flex-col bg-canvas" data-testid="platform-shell">
-        <header className="bg-side text-side-strong">
+        <header className="bg-ink text-ink-strong">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5 sm:px-6">
             <Logo variant="dark" height={26} />
             <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium tracking-wide uppercase">
@@ -90,8 +90,8 @@ export function PlatformShell() {
                     cx(
                       'inline-flex min-h-9 shrink-0 items-center gap-2 rounded-control px-3 text-sm font-medium whitespace-nowrap',
                       isActive
-                        ? 'bg-side-active text-white'
-                        : 'text-side-label hover:bg-side-hover hover:text-white',
+                        ? 'bg-ink-active text-white'
+                        : 'text-ink-label hover:bg-ink-hover hover:text-white',
                     )
                   }
                 >
@@ -123,7 +123,7 @@ export function PlatformShell() {
                 data-tour="page-help"
                 data-testid="page-help-button"
                 aria-label="What is on this page"
-                className="inline-flex size-9 items-center justify-center rounded-control text-side-label hover:bg-side-hover hover:text-white"
+                className="inline-flex size-9 items-center justify-center rounded-control text-ink-label hover:bg-ink-hover hover:text-white"
               >
                 <CircleHelp aria-hidden="true" className="size-5" />
               </button>
@@ -131,11 +131,11 @@ export function PlatformShell() {
                 to="/platform/help"
                 data-tour="platform-help"
                 data-testid="platform-help-link"
-                className="inline-flex min-h-9 items-center rounded-control px-3 text-sm font-medium text-side-label hover:bg-side-hover hover:text-white"
+                className="inline-flex min-h-9 items-center rounded-control px-3 text-sm font-medium text-ink-label hover:bg-ink-hover hover:text-white"
               >
                 Help
               </Link>
-              <span className="hidden text-sm text-side-label sm:inline">{me.data?.user.email}</span>
+              <span className="hidden text-sm text-ink-label sm:inline">{me.data?.user.email}</span>
               <Button variant="secondary" size="sm" onClick={() => logout.mutate()}>
                 <LogOut aria-hidden="true" className="size-4" />
                 Log out

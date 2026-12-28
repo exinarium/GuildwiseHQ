@@ -1048,7 +1048,14 @@ describe('approvals CLI', () => {
     const program = new Command();
     registerApprovalsCommands(program);
     const a = program.commands.find((c) => c.name() === 'approvals');
-    expect(a?.commands.map((c) => c.name())).toEqual(['pair', 'devices', 'forget', 'passkey', 'port']);
+    expect(a?.commands.map((c) => c.name())).toEqual([
+      'pair',
+      'devices',
+      'forget',
+      'passkey',
+      'port',
+      'installer-link',
+    ]);
 
     const e = await makeEnv();
     await up(e);

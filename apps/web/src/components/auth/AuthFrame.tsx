@@ -14,7 +14,7 @@ const BULLETS = [
 export function AuthFrame({ children }: { children: ReactNode }) {
   return (
     <div className="auth-frame flex min-h-dvh flex-col bg-canvas lg:flex-row">
-      <aside className="relative isolate flex shrink-0 flex-col justify-between overflow-hidden bg-side px-6 pt-[max(1.5rem,var(--safe-top))] pb-8 text-white max-lg:h-44 max-lg:rounded-b-[24px] max-sm:h-48 sm:max-lg:h-56 lg:w-[55%] lg:p-10">
+      <aside className="relative isolate flex shrink-0 flex-col justify-between overflow-hidden bg-ink px-6 pt-[max(1.5rem,var(--safe-top))] pb-8 text-white max-lg:h-44 max-lg:rounded-b-[24px] max-sm:h-48 sm:max-lg:h-56 lg:w-[55%] lg:p-10">
         <LoginArt className="absolute inset-0 -z-10 opacity-90" />
         <div
           aria-hidden="true"

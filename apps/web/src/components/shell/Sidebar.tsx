@@ -110,12 +110,15 @@ function Item({
         'group relative flex items-center gap-3 rounded-control text-[14px] font-medium transition-colors duration-100',
         collapsed ? 'size-10 justify-center' : 'min-h-9 px-3 py-1.5 [@media(pointer:coarse)]:min-h-11',
         active
-          ? 'bg-side-active text-side-strong'
+          ? 'bg-side-active text-side-strong shadow-side-active'
           : 'text-side-fg hover:bg-side-hover hover:text-side-strong',
       )}
     >
       {active && (
-        <span aria-hidden="true" className="absolute top-2 bottom-2 -left-2 w-[3px] rounded-r bg-accent" />
+        <span
+          aria-hidden="true"
+          className="absolute top-2 bottom-2 -left-2 w-[3px] rounded-r bg-side-indicator"
+        />
       )}
       <entry.icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.75} />
       <span className={collapsed ? 'sr-only' : 'flex-1 truncate'}>{entry.label}</span>
@@ -185,7 +188,7 @@ export function SidebarBody({
           collapsed ? 'justify-center' : 'justify-between px-4',
         )}
       >
-        {collapsed ? <LogoMark size={32} /> : <Logo variant="dark" height={28} />}
+        {collapsed ? <LogoMark size={32} /> : <Logo variant="auto" height={28} />}
         {headerSlot}
       </div>
       <div className="space-y-2 px-3 pb-2">
@@ -201,7 +204,7 @@ export function SidebarBody({
               data-testid="sidebar-search"
               aria-label="Ask Ada or search (Ctrl K)"
               className={cx(
-                'flex items-center gap-2 rounded-control border border-side-line text-sm text-side-fg hover:bg-side-hover hover:text-side-strong',
+                'flex items-center gap-2 rounded-control border border-side-line bg-side-field text-sm text-side-fg hover:bg-side-hover hover:text-side-strong',
                 collapsed ? 'size-10 justify-center' : 'h-10 w-full px-3 [@media(pointer:coarse)]:h-11',
               )}
             >

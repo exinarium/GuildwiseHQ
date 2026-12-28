@@ -88,7 +88,7 @@ function AppProviders({ children }: { children: ReactNode }) {
   return ext.AppProviders ? <ext.AppProviders>{children}</ext.AppProviders> : <>{children}</>;
 }
 
-/** The signed-in application frame: dark sidebar (rail on tablets, drawer on phones), top bar, `main`. */
+/** The signed-in application frame: sidebar (rail on tablets, drawer on phones), top bar, `main`. */
 export function AppShell({ name, live }: { name: string; live: string }) {
   return (
     <AppProviders>

@@ -178,6 +178,8 @@ const config = defineConfig({
     // Import CI checks from GitHub Actions: its own user, mock runner and two local origins (one without workflows). The API
     // part needs no browser; the review screen part does.
     { name: 'ci-import', testMatch: 'ci-import.spec.ts' },
+    // A freshly paired computer shows its first-time-questions notice on the Desk once it serves the organization.
+    { name: 'desk-first-time-notice', testMatch: 'desk-first-time-notice.spec.ts', dependencies: ['auth'] },
     // The automatic CI gate with a two-repository project (a hosting repository with a core submodule): its own user, a scripted
     // CI workstation (the product's runner host with scripted ci.run answers) and local origins. No Docker, no network.
     { name: 'ci-gate-two-repos', testMatch: 'ci-gate-two-repos.spec.ts' },
@@ -339,6 +341,8 @@ const config = defineConfig({
     },
     // The 2.0 navigation shell on desktop, tablet and phone: needs only the seeded accounts.
     { name: 'navigation-shell', testMatch: 'navigation-shell.spec.ts' },
+    // The menu follows the mode (light menu in light mode, dark in dark): runtime switch, phone drawer, always-dark panels.
+    { name: 'menu-colours', testMatch: 'menu-colours.spec.ts' },
     // The 2.0 Home (empty, day one, phone, scoping): its own user and organization; needs only the seeded accounts.
     { name: 'home', testMatch: 'home.spec.ts', dependencies: ['auth'] },
     // "Start the project" as one tracked job (2.0 B5): its own user, runner and local-folder project.
