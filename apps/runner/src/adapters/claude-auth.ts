@@ -215,7 +215,12 @@ export interface CredentialPaths {
  */
 export async function prepareAgentCredentials(
   p: CredentialPaths,
-  opts: { refresh?: () => Promise<void>; now?: () => number } = {},
+  opts: {
+    refresh?: () => Promise<void>;
+    now?: () => number;
+    /** Runs under the lock right after the copy was written (the sign-out generation of the copy). */
+    onCopied?: () => void;
+  } = {},
 ): Promise<'copied' | 'missing'> {
   if (!existsSync(p.canonical)) return 'missing';
   const now = opts.now ?? Date.now;
@@ -233,6 +238,7 @@ export async function prepareAgentCredentials(
     }
     rmSync(p.copy, { force: true }); // also removes a symlink left by an older runner
     writeCredentialsAtomic(p.copy, doc);
+    opts.onCopied?.();
     return 'copied';
   });
 }
@@ -240,18 +246,30 @@ export async function prepareAgentCredentials(
 /**
  * After an agent session: when the agent's copy holds a newer login (its Claude Code refreshed the token) or newer
  * plugin sign-ins (`mcpOAuth`), writes them back to the machine's credentials, atomically and under the lock. Entries are
- * compared by `expiresAt` only; the canonical file keeps everything else it has. Returns what was written back.
+ * compared by `expiresAt` only; the canonical file keeps everything else it has. Returns what was written back. A model login
+ * goes back only into a file that still holds one: a signed-out file is never signed in again from a copy.
+ * `guard` (the main shared login) runs first under the lock, also when there is nothing to hand back; true: the model login of
+ * this session does not go back (it ran across a sign-out). Plugin sign-ins still go back while the canonical file exists.
  */
-export async function harvestAgentCredentials(p: CredentialPaths): Promise<{ login: boolean; mcp: number }> {
+export async function harvestAgentCredentials(
+  p: CredentialPaths,
+  o: { guard?: () => boolean } = {},
+): Promise<{ login: boolean; mcp: number }> {
   const none = { login: false, mcp: 0 };
   const copy = readCredentials(p.copy);
-  if (!copy || !existsSync(p.canonical)) return none;
+  if (!o.guard && (!copy || !existsSync(p.canonical))) return none;
   return withLock(p.lock, async () => {
-    const canon = readCredentials(p.canonical);
-    if (!canon) return none;
+    const blocked = o.guard?.() ?? false;
+    const canon = existsSync(p.canonical) ? readCredentials(p.canonical) : null;
+    if (!canon || !copy) return none;
     let login = false;
     let mcp = 0;
-    if (copy.claudeAiOauth && loginExpiresAt(copy) > loginExpiresAt(canon)) {
+    if (
+      !blocked &&
+      canon.claudeAiOauth &&
+      copy.claudeAiOauth &&
+      loginExpiresAt(copy) > loginExpiresAt(canon)
+    ) {
       canon.claudeAiOauth = copy.claudeAiOauth;
       login = true;
     }
