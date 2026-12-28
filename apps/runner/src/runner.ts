@@ -123,6 +123,7 @@ import {
   PR_REVIEW_RANGE_CAPABILITY,
   PR_REVIEW_SETTINGS_CAPABILITY,
   PREFLIGHT_CAPABILITY,
+  PREFLIGHT_REQUEST_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROJECT_PLAN_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
@@ -337,8 +338,9 @@ import { markOverrideRequestSent, pendingOverrideRequest } from './direct/backen
 import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
 import { realDoctorProbes } from './doctor/probes.ts';
-import { PreflightReporter, reportForServer } from './doctor/reporter.ts';
-import { buildReport, evaluateDoctor } from './doctor/run.ts';
+import { PreflightReporter, type PreflightReporterDeps, reportForServer } from './doctor/reporter.ts';
+import { buildReport, evaluateDoctor, evaluateDoctorPart } from './doctor/run.ts';
+import { signInKeyOf } from './doctor/sign-in-key.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
 import { JiraCredentialStore, jiraFile, resolveJira } from './external/jira-store.ts';
@@ -721,6 +723,8 @@ export interface RunnerOptions {
    * reaches a real forge from them.
    */
   gitReport?: boolean;
+  /** Test seam: replaces the preflight checks (`evaluate`, `evaluatePart`) of the report to the server. */
+  preflight?: Partial<Pick<PreflightReporterDeps, 'evaluate' | 'evaluatePart'>>;
   /**
    * Report the MCP servers of the installed, enabled Claude Code plugins (`mcp.servers`). Default on, off with the mock
    * runtime and under tests so the report never reads the machine's real Claude Code home.
@@ -930,6 +934,8 @@ export class Runner {
   private catalog: ScannedRepo[] = [];
   /** The runtimes last reported (hello or runtimes.report), to send a new report only on change. */
   private lastRuntimes: string | undefined;
+  /** The sign-in facts of the last runtimes report (`signInKeyOf`): a change runs the AI sign-in check again. */
+  private lastSignIn: string | undefined;
   /** Whether each runtime's write limit for path-limited edit was proven here: probed in the background, reported with the runtimes. */
   private readonly writeLimits = new WriteLimitReport();
   /** The plugin MCP servers last reported, to send a new report only on change. */
@@ -1068,11 +1074,15 @@ export class Runner {
   constructor(private readonly opts: RunnerOptions) {
     this.log = opts.log ?? nullLogger;
     this.paths = runnerPaths(opts.dataDir);
+    const doctorProbes = () => realDoctorProbes({ root: this.paths.root, paths: this.paths, others: [] });
     this.preflight = new PreflightReporter({
-      evaluate: async () =>
-        buildReport(
-          await evaluateDoctor(realDoctorProbes({ root: this.paths.root, paths: this.paths, others: [] })),
-        ),
+      evaluate: async () => buildReport(await evaluateDoctor(doctorProbes())),
+      evaluatePart: async (part) => {
+        const record = buildReport([await evaluateDoctorPart(doctorProbes(), part)]).checks[0];
+        if (!record) throw new Error(`no ${part} record`);
+        return record;
+      },
+      ...opts.preflight,
       send: (report) => this.client.send('preflight.report', reportForServer(report, this.serverFeatures)),
       log: this.log,
     });
@@ -2125,7 +2135,12 @@ export class Runner {
       },
       repoHosts: () => this.repoHosts(),
       sessionCwd: join(this.paths.root, 'tmp', 'integrations'),
-      touchRecheck: () => touchRecheck(this.paths.secrets),
+      touchRecheck: () => {
+        touchRecheck(this.paths.secrets);
+        // In-process sign-in (the web page): report the code host change at once; the marker watch still does the
+        // rest (and repeats this report harmlessly: the same key sends nothing).
+        void this.reportGit(false);
+      },
       sealKey: (name) => this.keys.deriveFileKey(name),
       apps: this.appBroker(),
       runnerUserMode: () => this.authority.policy().runnerUser?.mode ?? 'current',
@@ -3506,10 +3521,15 @@ export class Runner {
     const key = JSON.stringify(runtimes);
     const changed = this.lastRuntimes !== undefined && key !== this.lastRuntimes;
     this.lastRuntimes = key;
+    const signIn = signInKeyOf(runtimes);
+    const signInChanged = this.lastSignIn !== undefined && signIn !== this.lastSignIn;
+    this.lastSignIn = signIn;
     if (changed) {
       this.client.send('runtimes.report', { runtimes });
       void this.reportIntegrations(false);
     }
+    // an AI sign-in, sign-out or account change: Settings shows the new AI sign-in check within seconds
+    if (signInChanged) this.preflight.recheck('ai-sign-in');
   }
 
   /**
@@ -3705,6 +3725,7 @@ export class Runner {
       hostname: hostname(),
       runtimes: await this.runtimeInfos().then((r) => {
         this.lastRuntimes = JSON.stringify(r);
+        this.lastSignIn = signInKeyOf(r);
         return r;
       }),
       ...this.reposPayload(),
@@ -3777,6 +3798,7 @@ export class Runner {
         RUNNER_UPDATE_CHECK_CAPABILITY,
         // Sends the doctor's records (`preflight.report`) and answers `preflight.check` (Settings "Is everything working?")
         PREFLIGHT_CAPABILITY,
+        PREFLIGHT_REQUEST_CAPABILITY,
         DELIVERY_CAPABILITY,
         // Keeps delivery/ci/ out of the recipe bundle and answers `ci.inspect` / `ci.write` (CI checks per repository)
         CI_CHECKS_CAPABILITY,
@@ -3986,8 +4008,11 @@ export class Runner {
       const statusTokens = (this.forgeEnv.statusTokens?.list() ?? []).map((t) => t.key).sort();
       const key = JSON.stringify([connections.map(({ checkedAt: _c, ...c }) => c), statusTokens]);
       if (!force && key === this.lastGit) return;
+      const changed = this.lastGit !== undefined && key !== this.lastGit;
       this.lastGit = key;
       this.client.send('git.report', { connections, statusTokens });
+      // a code host signed in or out, or its access changed: Settings shows the new code host check within seconds
+      if (changed) this.preflight.recheck('git-host');
     } catch (err) {
       this.log.warn(`git status check failed: ${String(err)}`);
     }
@@ -7091,9 +7116,9 @@ export class Runner {
         done(true, await this.diagnostics(p));
       } else if (command === 'preflight.check') {
         // "Check again" on Settings: answered at once; the report follows when the checks are done
-        CommandPayloadSchemas['preflight.check'].parse(payload);
+        const p = CommandPayloadSchemas['preflight.check'].parse(payload);
         done(true, { ok: true });
-        void this.preflight.runOnce();
+        void this.preflight.runOnce(p.requestId);
       } else if (command === 'runner.update.check') {
         // "Check for updates": the answer is ok:true whatever the outcome (up to date, found, paused, disabled, failed).
         CommandPayloadSchemas['runner.update.check'].parse(payload);
@@ -7705,6 +7730,7 @@ export class Runner {
         if (r.widened) this.log.info(`GitHub limit on ${host} widened to "${r.entry.limit.mode}"`);
         this.lastGit = '';
         await this.reportGit(true);
+        this.preflight.recheck('git-host');
         done(true, { ok: true });
       } else if (command === 'git.ssh') {
         const p = CommandPayloadSchemas['git.ssh'].parse(payload);
@@ -7723,9 +7749,11 @@ export class Runner {
           });
         } catch (err) {
           await this.reportGit(true);
+          this.preflight.recheck('git-host');
           throw err;
         }
         await this.reportGit(true);
+        this.preflight.recheck('git-host');
         done(true, result);
       } else if (command === 'repo.inspect') {
         // A repository that cannot be read is an answer (ok:true, result.ok:false): the new-project page says why.
