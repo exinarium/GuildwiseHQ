@@ -155,10 +155,22 @@ describe('account probe environment and credentials', () => {
       canonical: join(t.home, '.claude-gw-work', '.credentials.json'),
       copy: '/data/agents/a1/claude-acct-work/.credentials.json',
       lock: join(t.home, '.claude-gw-work', '.aom-credentials.lock'),
+      // the profile names the signed-in account; a removed account's folder is never re-created by its lock
+      profile: join(t.home, '.claude-gw-work', '.claude.json'),
+      createLockDir: false,
     });
-    expect(reg.main.credentialPaths('/data/agents/a1/claude')?.canonical).toBe(
-      join(t.home, '.claude', '.credentials.json'),
-    );
+    const main = reg.main.credentialPaths('/data/agents/a1/claude');
+    expect(main?.canonical).toBe(join(t.home, '.claude', '.credentials.json'));
+    expect(main?.profile).toBe(join(t.home, '.claude.json'));
+    expect(main?.createLockDir).toBeUndefined();
+  });
+
+  it('registered(): main always, a configured key yes, a removed key no', () => {
+    const t = setup();
+    const reg = t.make();
+    expect(reg.registered('main')).toBe(true);
+    expect(reg.registered('work')).toBe(true);
+    expect(reg.registered('gone')).toBe(false);
   });
 
   it('a changed credentials file of a `none` account asks for an immediate probe; a lost login marks `none`', () => {

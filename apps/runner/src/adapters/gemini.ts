@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   type AgentPermissions,
   devopsUnboxedProblem,
@@ -83,17 +83,19 @@ import {
 } from './harness-session.ts';
 import { GEMINI_DEF, type LoginAccountRegistry } from './login-accounts.ts';
 import {
+  ACCOUNT_REMOVED,
   CROSSED_SIGN_OUT,
   copyGeneration,
   dropSignedOutCopies,
   harvestBlocked,
   mainSignedOut,
   noteMainSignedIn,
+  removeHomeCopiesLocked,
   removeMainCopiesLocked,
   setCopyGeneration,
   signOutGeneration,
 } from './login-copies.ts';
-import { withFileLock } from './login-lock.ts';
+import { withLoginLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';
 import type {
   AccountGate,
@@ -1165,14 +1167,6 @@ function writePrivate(file: string, text: string): void {
   renameSync(tmp, file);
 }
 
-/** Serialises copying and handing back the owner's login among this runner's sessions. */
-let authChain: Promise<unknown> = Promise.resolve();
-function withAuthLock<T>(fn: () => T | Promise<T>): Promise<T> {
-  const next = authChain.then(fn, fn);
-  authChain = next.catch(() => undefined);
-  return next;
-}
-
 /** GWP-698 (macOS): how long a CLI that never reports its start keeps the next session of its agent waiting. */
 export const GEMINI_START_LOCK_MS = 120_000;
 const startChains = new Map<string, Promise<void>>();
@@ -1252,6 +1246,8 @@ export class GeminiAdapter implements RuntimeAdapter {
   readonly id = GEMINI_RUNTIME;
   /** The login failed in a session: unavailable until the login file changes or a session works. One per account. */
   private readonly authBad = new Map<string, { freshness: number }>();
+  /** By agent home: the login folder of the named account it was prepared from (for its harvest). */
+  private readonly loginFolders = new Map<string, string>();
 
   constructor(
     private readonly cfg: GeminiConfig,
@@ -1268,19 +1264,22 @@ export class GeminiAdapter implements RuntimeAdapter {
     return this.host.parent ?? process.env;
   }
 
-  /** The owner's own `.gemini` folder: `loginDir`, else `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini`. */
+  /**
+   * The owner's own `.gemini` folder: `loginDir`, else `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini`. Resolved at each call (main
+   * from the registry, the configuration as it is now), so prepare, harvest, the checks and sign-out use the same folder and lock.
+   */
   loginDir(account?: string): string {
     if (account && account !== 'main') {
       const a = this.host.accounts?.get(account);
       return a ? a.folder : join(this.realHome(), `.gemini-gw-unknown-${account}`, '.gemini');
     }
-    return geminiMainFolder(this.cfg, this.realHome(), this.parentEnv());
+    return this.host.accounts?.mainFolder() ?? geminiMainFolder(this.cfg, this.realHome(), this.parentEnv());
   }
 
   /** The login file of an account in use: the encrypted store first, then the older plain file. Main by default. */
-  loginFile(account?: string): string | undefined {
+  loginFile(account?: string, dir: string = this.loginDir(account)): string | undefined {
     for (const n of LOGIN_FILES) {
-      const f = join(this.loginDir(account), n);
+      const f = join(dir, n);
       if (existsSync(f)) return f;
     }
     return undefined;
@@ -1784,10 +1783,13 @@ export class GeminiAdapter implements RuntimeAdapter {
     return { ghome, policyFile, loginFiles, userSettingsFile, userSettings, instructionsFile, lease };
   }
 
-  /** In-process chain plus a lock folder beside the owner's login, so two runners or the owner's own CLI cannot interleave with us. */
-  private locked<T>(fn: () => T | Promise<T>, account?: string): Promise<T> {
-    const f = this.loginFile(account) ?? join(this.loginDir(account), 'gemini-credentials.json');
-    return withAuthLock(() => withFileLock(`${f}.aom-lock`, fn));
+  /**
+   * In-process chain plus every lock folder of the login folder (`GEMINI_DEF.lockFiles`, the same set sign-out and removal take,
+   * whichever login file exists), so two runners or the owner's own CLI cannot interleave with us. `dir`: the folder bound at
+   * prepare (a harvest after removal).
+   */
+  private locked<T>(fn: () => T | Promise<T>, account?: string, dir?: string): Promise<T> {
+    return withLoginLock('gemini', GEMINI_DEF.lockFiles(dir ?? this.loginDir(account)), fn);
   }
 
   /**
@@ -1806,54 +1808,71 @@ export class GeminiAdapter implements RuntimeAdapter {
     });
   }
 
-  /** Main account: returns the sign-out generation the session starts in (for its harvest). */
+  /**
+   * Returns the generation the session starts in (main: the sign-out generation; a named account: its removal generation), for
+   * its harvest. The login folder used is bound to the agent home for that harvest.
+   */
   private prepareLogin(ghome: string, account?: string): Promise<number | undefined> {
-    return this.locked(() => {
-      const src = this.loginFile(account);
-      const dir = dotGemini(ghome);
-      const main = !account || account === 'main';
-      if (main && this.paths && mainSignedOut('gemini', this.loginDir())) {
-        // signed out: no agent keeps a copy of the old login
-        removeMainCopiesLocked('gemini', this.paths.agents);
+    const folder = this.loginDir(account);
+    return this.locked(
+      () => {
+        const src = this.loginFile(account, folder);
+        const dir = dotGemini(ghome);
+        const main = !account || account === 'main';
+        if (!main) {
+          if (this.host.accounts?.registered(account as string) === false) {
+            // removed while this start waited for the lock: no copy of it is made, and none stays
+            removeHomeCopiesLocked('gemini', ghome);
+            throw new Error(`Gemini account ${account} is not set up on this workstation`);
+          }
+          this.loginFolders.set(resolve(ghome), folder);
+        }
+        if (main && this.paths && mainSignedOut('gemini', this.loginDir())) {
+          // signed out: no agent keeps a copy of the old login
+          removeMainCopiesLocked('gemini', this.paths.agents);
+          for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
+          return undefined;
+        }
+        if (!src) {
+          // signed out (for instance from the page): no copy of the old login stays in the agent's home
+          for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
+          return undefined;
+        }
+        let gen: number | undefined;
+        if (main) {
+          noteMainSignedIn('gemini');
+          gen = signOutGeneration('gemini');
+        }
+        const accountGen = main ? gen : signOutGeneration('gemini', account);
+        // a copy written before a sign-out is never kept, whatever its expiry
+        const was = copyGeneration(ghome);
+        const crossed = gen !== undefined && was !== undefined && was !== gen;
+        if (gen !== undefined) setCopyGeneration(ghome, gen);
+        const name = src.endsWith('oauth_creds.json') ? 'oauth_creds.json' : 'gemini-credentials.json';
+        const dest = join(dir, name);
+        // keep a copy that an earlier session of this agent already refreshed
+        // (but not one that fails the checks of a login coming back: a private copy an agent edited is replaced by the owner's)
+        if (
+          !crossed &&
+          existsSync(dest) &&
+          geminiLoginFreshness(dest) > geminiLoginFreshness(src) &&
+          !geminiLoginProblem(
+            parseGeminiLogin(dest),
+            parseGeminiLogin(src),
+            (this.host.now?.() ?? new Date()).getTime(),
+          )
+        ) {
+          registerGeminiLoginSecrets(dest);
+          return accountGen;
+        }
         for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
-        return undefined;
-      }
-      if (!src) {
-        // signed out (for instance from the page): no copy of the old login stays in the agent's home
-        for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
-        return undefined;
-      }
-      let gen: number | undefined;
-      if (main) {
-        noteMainSignedIn('gemini');
-        gen = signOutGeneration('gemini');
-      }
-      // a copy written before a sign-out is never kept, whatever its expiry
-      const was = copyGeneration(ghome);
-      const crossed = gen !== undefined && was !== undefined && was !== gen;
-      if (gen !== undefined) setCopyGeneration(ghome, gen);
-      const name = src.endsWith('oauth_creds.json') ? 'oauth_creds.json' : 'gemini-credentials.json';
-      const dest = join(dir, name);
-      // keep a copy that an earlier session of this agent already refreshed
-      // (but not one that fails the checks of a login coming back: a private copy an agent edited is replaced by the owner's)
-      if (
-        !crossed &&
-        existsSync(dest) &&
-        geminiLoginFreshness(dest) > geminiLoginFreshness(src) &&
-        !geminiLoginProblem(
-          parseGeminiLogin(dest),
-          parseGeminiLogin(src),
-          (this.host.now?.() ?? new Date()).getTime(),
-        )
-      ) {
+        writePrivate(dest, readFileSync(src, 'utf8'));
         registerGeminiLoginSecrets(dest);
-        return gen;
-      }
-      for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
-      writePrivate(dest, readFileSync(src, 'utf8'));
-      registerGeminiLoginSecrets(dest);
-      return gen;
-    }, account);
+        return accountGen;
+      },
+      account,
+      folder,
+    );
   }
 
   /**
@@ -1862,51 +1881,72 @@ export class GeminiAdapter implements RuntimeAdapter {
    * Main account, first: a session that ran across a sign-out (`gen` is the generation it started in) hands nothing back.
    */
   private harvestLogin(ghome: string, account?: string, gen?: number): Promise<void> {
-    return this.locked(() => {
-      if ((!account || account === 'main') && this.paths) {
-        const why = harvestBlocked('gemini', {
-          mainFile: this.loginDir(),
-          agentsRoot: this.paths.agents,
-          gen,
-          home: ghome,
-        });
-        if (why === 'crossed')
-          (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(CROSSED_SIGN_OUT);
-        if (why) return;
-      }
-      const src = this.loginFile(account);
-      if (!src) return;
-      const dir = dotGemini(ghome);
-      const now = (this.host.now?.() ?? new Date()).getTime();
-      for (const n of LOGIN_FILES) {
-        const file = join(dir, n);
-        if (!existsSync(file) || geminiLoginFreshness(file) <= geminiLoginFreshness(src)) continue;
-        // tokens the CLI refreshed are secrets from now on, whatever becomes of the file
-        registerGeminiLoginSecrets(file);
-        const mine = parseGeminiLogin(file);
-        const problem = geminiLoginProblem(mine, parseGeminiLogin(src), now);
-        if (problem || !mine) {
-          (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(
-            `the login left by a Gemini session was not handed back to the owner: ${problem ?? 'unreadable'}`,
-          );
+    const main = !account || account === 'main';
+    // a named account: the folder bound at prepare (after a removal its name no longer leads to its folder, nor to its lock)
+    const folder = (main ? undefined : this.loginFolders.get(resolve(ghome))) ?? this.loginDir(account);
+    return this.locked(
+      () => {
+        if (!main) {
+          const reg = this.host.accounts;
+          const why = harvestBlocked('gemini', {
+            mainFile: folder,
+            agentsRoot: this.paths?.agents ?? '',
+            account,
+            gen,
+            home: ghome,
+            gone: () => reg?.registered(account as string) === false,
+          });
+          if (why) {
+            (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(ACCOUNT_REMOVED);
+            return;
+          }
+        } else if (this.paths) {
+          const why = harvestBlocked('gemini', {
+            mainFile: this.loginDir(),
+            agentsRoot: this.paths.agents,
+            gen,
+            home: ghome,
+          });
+          if (why === 'crossed')
+            (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(CROSSED_SIGN_OUT);
+          if (why) return;
+        }
+        const src = this.loginFile(account, folder);
+        if (!src) return;
+        const dir = dotGemini(ghome);
+        const now = (this.host.now?.() ?? new Date()).getTime();
+        for (const n of LOGIN_FILES) {
+          const file = join(dir, n);
+          if (!existsSync(file) || geminiLoginFreshness(file) <= geminiLoginFreshness(src)) continue;
+          // tokens the CLI refreshed are secrets from now on, whatever becomes of the file
+          registerGeminiLoginSecrets(file);
+          const mine = parseGeminiLogin(file);
+          const problem = geminiLoginProblem(mine, parseGeminiLogin(src), now);
+          if (problem || !mine) {
+            (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(
+              `the login left by a Gemini session was not handed back to the owner: ${problem ?? 'unreadable'}`,
+            );
+            return;
+          }
+          // the owner's file keeps its form; an encrypted store is never replaced by a plain file
+          if (!src.endsWith('oauth_creds.json') && mine.form === 'plain') {
+            (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(
+              'the login left by a Gemini session is a plain file but the owner keeps an encrypted one: not handed back',
+            );
+            return;
+          }
+          const srcLogin = parseGeminiLogin(src);
+          // an id token comes along only when the owner's login has one (and it is the same subject: checked above)
+          const keep: ParsedGeminiLogin = { ...mine };
+          if (!srcLogin?.idToken) delete keep.idToken;
+          const text = loginTextFor(src, keep, now);
+          if (text) writePrivate(src, text);
           return;
         }
-        // the owner's file keeps its form; an encrypted store is never replaced by a plain file
-        if (!src.endsWith('oauth_creds.json') && mine.form === 'plain') {
-          (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(
-            'the login left by a Gemini session is a plain file but the owner keeps an encrypted one: not handed back',
-          );
-          return;
-        }
-        const srcLogin = parseGeminiLogin(src);
-        // an id token comes along only when the owner's login has one (and it is the same subject: checked above)
-        const keep: ParsedGeminiLogin = { ...mine };
-        if (!srcLogin?.idToken) delete keep.idToken;
-        const text = loginTextFor(src, keep, now);
-        if (text) writePrivate(src, text);
-        return;
-      }
-    }, account);
+      },
+      account,
+      folder,
+    );
   }
 
   private sessionEnv(input: { env: Record<string, string> }): Record<string, string> {

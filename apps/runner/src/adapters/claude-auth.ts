@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -164,10 +165,16 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export async function withLock<T>(
   lockFile: string,
   fn: () => Promise<T>,
-  opts: { timeoutMs?: number; staleMs?: number } = {},
+  opts: {
+    timeoutMs?: number;
+    staleMs?: number;
+    /** False: a lock folder that is gone (a removed account's folder) is not created again; `fn` runs without the lock. */
+    createDir?: boolean;
+  } = {},
 ): Promise<T> {
   const timeoutMs = opts.timeoutMs ?? 120_000;
   const staleMs = opts.staleMs ?? 180_000;
+  if (opts.createDir === false && !existsSync(dirname(lockFile))) return fn();
   mkdirSync(dirname(lockFile), { recursive: true });
   const deadline = Date.now() + timeoutMs;
   let held = false;
@@ -205,6 +212,91 @@ export interface CredentialPaths {
   copy: string;
   /** The runner-wide lock file. */
   lock: string;
+  /** Claude Code's profile beside the login (`.claude.json`, its `oauthAccount` names the signed-in account). */
+  profile?: string;
+  /** False for a named account: its lock folder is never created again once the account folder is gone. */
+  createLockDir?: boolean;
+}
+
+// -------------------------------------------------------------------------------------------- account of a login
+
+/**
+ * Where an agent's copy of a login came from: the digest of its refresh token, and the account the profile named
+ * (`accountUuid|organizationUuid`). Only SHA-256 digests and ids are kept, in memory; never a token, never logged.
+ */
+export interface LoginOrigin {
+  refresh: string;
+  account?: string;
+}
+
+const digest = (v: string): string => createHash('sha256').update(v).digest('hex');
+
+function profileAccount(profileFile: string | undefined): string | undefined {
+  if (!profileFile) return undefined;
+  try {
+    const j = JSON.parse(readFileSync(profileFile, 'utf8')) as unknown;
+    const a: unknown = isObj(j) ? j.oauthAccount : undefined;
+    if (!isObj(a) || typeof a.accountUuid !== 'string' || a.accountUuid.length === 0) return undefined;
+    const org = typeof a.organizationUuid === 'string' ? a.organizationUuid : '';
+    return `${a.accountUuid}|${org}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The origin of a login doc (see `LoginOrigin`); `profileFile` is the `.claude.json` beside it. */
+export function loginOrigin(doc: CredentialsDoc | null, profileFile: string | undefined): LoginOrigin {
+  const o: unknown = doc?.claudeAiOauth;
+  const r = isObj(o) && typeof o.refreshToken === 'string' && o.refreshToken.length > 0 ? o.refreshToken : '';
+  const account = profileAccount(profileFile);
+  return { refresh: r ? digest(r) : '', ...(account ? { account } : {}) };
+}
+
+/**
+ * Per canonical file: refresh-token digest → the digest it descends from (a token an agent refreshed and handed back). Refresh
+ * tokens rotate, so equal tokens alone cannot prove the same account after a refresh; the lineage does. At most 64 per file.
+ */
+const lineage = new Map<string, Map<string, string>>();
+
+const rootOf = (canonical: string, refresh: string): string =>
+  lineage.get(canonical)?.get(refresh) ?? refresh;
+
+function noteLineage(canonical: string, from: string, to: string): void {
+  if (!from || !to || from === to) return;
+  let m = lineage.get(canonical);
+  if (!m) {
+    m = new Map();
+    lineage.set(canonical, m);
+  }
+  m.set(to, rootOf(canonical, from));
+  while (m.size > 64) m.delete(m.keys().next().value as string);
+}
+
+/** Tests only: forgets the lineage. */
+export function resetLoginLineage(): void {
+  lineage.clear();
+}
+
+export type SameAccount = 'same' | 'different' | 'unknown';
+
+/**
+ * Is the login now in `canonical` (`current`) the account the agent's copy came from (`origin`)? Same refresh-token lineage:
+ * same. Else both profiles name an account: same or different. Else (or no origin): unknown.
+ */
+export function sameClaudeAccount(
+  origin: LoginOrigin | null | undefined,
+  current: LoginOrigin,
+  canonical: string,
+): SameAccount {
+  if (!origin) return 'unknown';
+  if (
+    origin.refresh &&
+    current.refresh &&
+    rootOf(canonical, origin.refresh) === rootOf(canonical, current.refresh)
+  )
+    return 'same';
+  if (origin.account && current.account) return origin.account === current.account ? 'same' : 'different';
+  return 'unknown';
 }
 
 /**
@@ -218,71 +310,106 @@ export async function prepareAgentCredentials(
   opts: {
     refresh?: () => Promise<void>;
     now?: () => number;
-    /** Runs under the lock right after the copy was written (the sign-out generation of the copy). */
-    onCopied?: () => void;
+    /** Runs under the lock right after the copy was written, with the doc written (its origin, its generation). */
+    onCopied?: (doc: CredentialsDoc) => void;
+    /** Runs first under the lock: false means the account is gone, so no copy is made (and the caller's copy goes). */
+    allowed?: () => boolean;
   } = {},
 ): Promise<'copied' | 'missing'> {
   if (!existsSync(p.canonical)) return 'missing';
   const now = opts.now ?? Date.now;
-  return withLock(p.lock, async () => {
-    let doc = readCredentials(p.canonical);
-    if (!doc) return 'missing';
-    const exp = loginExpiresAt(doc);
-    if (opts.refresh && exp > 0 && exp - now() < REFRESH_WINDOW_MS) {
-      try {
-        await opts.refresh();
-      } catch {
-        // the session below reports a login that still does not work
+  return withLock(
+    p.lock,
+    async () => {
+      if (opts.allowed && !opts.allowed()) {
+        rmSync(p.copy, { force: true });
+        return 'missing';
       }
-      doc = readCredentials(p.canonical) ?? doc;
-    }
-    rmSync(p.copy, { force: true }); // also removes a symlink left by an older runner
-    writeCredentialsAtomic(p.copy, doc);
-    opts.onCopied?.();
-    return 'copied';
-  });
+      let doc = readCredentials(p.canonical);
+      if (!doc) return 'missing';
+      const exp = loginExpiresAt(doc);
+      if (opts.refresh && exp > 0 && exp - now() < REFRESH_WINDOW_MS) {
+        try {
+          await opts.refresh();
+        } catch {
+          // the session below reports a login that still does not work
+        }
+        doc = readCredentials(p.canonical) ?? doc;
+      }
+      rmSync(p.copy, { force: true }); // also removes a symlink left by an older runner
+      writeCredentialsAtomic(p.copy, doc);
+      opts.onCopied?.(doc);
+      return 'copied';
+    },
+    lockOpts(p),
+  );
 }
+
+const lockOpts = (p: CredentialPaths): { createDir?: boolean } =>
+  p.createLockDir === false ? { createDir: false } : {};
+
+/** What a harvest guard decides: false = the usual checks; true / `login` = the model login stays; `all` = nothing goes back. */
+export type HarvestVerdict = boolean | 'login' | 'all';
 
 /**
  * After an agent session: when the agent's copy holds a newer login (its Claude Code refreshed the token) or newer
  * plugin sign-ins (`mcpOAuth`), writes them back to the machine's credentials, atomically and under the lock. Entries are
  * compared by `expiresAt` only; the canonical file keeps everything else it has. Returns what was written back. A model login
  * goes back only into a file that still holds one: a signed-out file is never signed in again from a copy.
- * `guard` (the main shared login) runs first under the lock, also when there is nothing to hand back; true: the model login of
- * this session does not go back (it ran across a sign-out). Plugin sign-ins still go back while the canonical file exists.
+ * `guard` runs first under the lock, also when there is nothing to hand back; true or `login`: the model login of this session
+ * does not go back (it ran across a sign-out), plugin sign-ins still go back while the canonical file exists; `all`: nothing
+ * goes back (the account was removed). The copy is read under the lock, after the guard.
+ * `origin` (where the copy came from at prepare; null: unknown): checked under the lock against the login now in the canonical
+ * file; a different or unknown account gets nothing back, so the person's newer sign-in stays. Omitted: no account check.
  */
 export async function harvestAgentCredentials(
   p: CredentialPaths,
-  o: { guard?: () => boolean } = {},
-): Promise<{ login: boolean; mcp: number }> {
+  o: { guard?: () => HarvestVerdict; origin?: LoginOrigin | null } = {},
+): Promise<{ login: boolean; mcp: number; account?: SameAccount }> {
   const none = { login: false, mcp: 0 };
-  const copy = readCredentials(p.copy);
-  if (!o.guard && (!copy || !existsSync(p.canonical))) return none;
-  return withLock(p.lock, async () => {
-    const blocked = o.guard?.() ?? false;
-    const canon = existsSync(p.canonical) ? readCredentials(p.canonical) : null;
-    if (!canon || !copy) return none;
-    let login = false;
-    let mcp = 0;
-    if (
-      !blocked &&
-      canon.claudeAiOauth &&
-      copy.claudeAiOauth &&
-      loginExpiresAt(copy) > loginExpiresAt(canon)
-    ) {
-      canon.claudeAiOauth = copy.claudeAiOauth;
-      login = true;
-    }
-    for (const [k, v] of Object.entries(copy.mcpOAuth ?? {})) {
-      const have = canon.mcpOAuth?.[k];
-      if (!have || expiryOf(v) > expiryOf(have)) {
-        canon.mcpOAuth = { ...(canon.mcpOAuth ?? {}), [k]: v };
-        mcp += 1;
+  if (!o.guard && (!readCredentials(p.copy) || !existsSync(p.canonical))) return none;
+  return withLock(
+    p.lock,
+    async () => {
+      const verdict = o.guard?.() ?? false;
+      if (verdict === 'all') return none;
+      const blocked = verdict !== false;
+      const copy = readCredentials(p.copy);
+      const canon = existsSync(p.canonical) ? readCredentials(p.canonical) : null;
+      if (!canon || !copy) return none;
+      let account: SameAccount | undefined;
+      if (o.origin !== undefined) {
+        account = sameClaudeAccount(o.origin, loginOrigin(canon, p.profile), p.canonical);
+        if (account !== 'same') return { ...none, account };
       }
-    }
-    if (login || mcp > 0) writeCredentialsAtomic(p.canonical, canon);
-    return { login, mcp };
-  });
+      let login = false;
+      let mcp = 0;
+      if (
+        !blocked &&
+        canon.claudeAiOauth &&
+        copy.claudeAiOauth &&
+        loginExpiresAt(copy) > loginExpiresAt(canon)
+      ) {
+        const before = loginOrigin(canon, undefined).refresh;
+        canon.claudeAiOauth = copy.claudeAiOauth;
+        login = true;
+        // the refreshed token descends from the one it replaced: later sessions of the same account still match
+        noteLineage(p.canonical, before, loginOrigin(copy, undefined).refresh);
+        if (o.origin?.refresh)
+          noteLineage(p.canonical, o.origin.refresh, loginOrigin(copy, undefined).refresh);
+      }
+      for (const [k, v] of Object.entries(copy.mcpOAuth ?? {})) {
+        const have = canon.mcpOAuth?.[k];
+        if (!have || expiryOf(v) > expiryOf(have)) {
+          canon.mcpOAuth = { ...(canon.mcpOAuth ?? {}), [k]: v };
+          mcp += 1;
+        }
+      }
+      if (login || mcp > 0) writeCredentialsAtomic(p.canonical, canon);
+      return { login, mcp, ...(account ? { account } : {}) };
+    },
+    lockOpts(p),
+  );
 }
 
 // -------------------------------------------------------------------------------------------- MCP sign-in state

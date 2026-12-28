@@ -218,8 +218,22 @@ export class ClaudeAccount {
       copy: join(agentConfigDir, '.credentials.json'),
       lock: this.main
         ? join(this.ctx.root ?? dirname(dirname(agentConfigDir)), 'claude-credentials.lock')
-        : join(this.configDir as string, '.aom-credentials.lock'),
+        : (this.lockFile() as string),
+      profile: this.profileFile(),
+      // a removed account's folder is never created again by a lock
+      ...(this.main ? {} : { createLockDir: false }),
     };
+  }
+
+  /** The lock of a named config-dir account's credentials (undefined for main and for token accounts). */
+  lockFile(): string | undefined {
+    return !this.main && this.configDir ? join(this.configDir, '.aom-credentials.lock') : undefined;
+  }
+
+  /** Claude Code's profile beside the login (`.claude.json`, naming the signed-in account). */
+  profileFile(): string | undefined {
+    if (this.main) return join(this.ctx.home, '.claude.json');
+    return this.configDir ? join(this.configDir, '.claude.json') : undefined;
   }
 
   /** The environment a login or usage probe runs with. */
@@ -551,6 +565,19 @@ export class ClaudeAccountRegistry {
 
   get main(): ClaudeAccount {
     return this.accountsByKey.get(MAIN_ACCOUNT) as ClaudeAccount;
+  }
+
+  /**
+   * Is `key` a registered account, from a fresh read of the configuration? Main always is. Undefined when the configuration
+   * cannot be read (then nothing counts as removed).
+   */
+  registered(key: string): boolean | undefined {
+    if (key === MAIN_ACCOUNT) return true;
+    try {
+      return this.deps.accounts().some((c) => c.key === key);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
