@@ -1,5 +1,5 @@
-import type { MeResponse } from '@aom/shared';
-import { type Block, parseBlocks } from '../help/markdown.ts';
+import { type MeResponse, withCeoName } from '@aom/shared';
+import { type Block, type Inline, parseBlocks } from '../help/markdown.ts';
 
 export type Audience = 'all' | 'owner' | 'admin' | 'superadmin';
 
@@ -50,6 +50,40 @@ export function parseEntry(id: string, src: string): WhatsNewEntry {
     blocks: parseBlocks(body),
     body,
   };
+}
+
+const nameInline = (c: Inline[], name: string): Inline[] =>
+  c.map((x) => {
+    if (x.t === 'text') return { t: 'text', v: withCeoName(x.v, name) };
+    if (x.t === 'code') return x; // a command or file name stays as it is
+    return { ...x, c: nameInline(x.c, name) };
+  });
+
+/**
+ * The entry's blocks with "Ada" replaced by the organization's CEO name, at render time only: the files (and `body`) say
+ * Ada, the default name, and the public release page shows them as they are. Code stays untouched.
+ */
+export function withCeoNameInBlocks(blocks: Block[], name: string): Block[] {
+  return blocks.map((b): Block => {
+    switch (b.t) {
+      case 'h':
+        return { ...b, text: withCeoName(b.text, name) };
+      case 'p':
+      case 'quote':
+        return { ...b, c: nameInline(b.c, name) };
+      case 'ul':
+      case 'ol':
+        return { ...b, items: b.items.map((i) => nameInline(i, name)) };
+      case 'table':
+        return {
+          ...b,
+          head: b.head.map((h) => nameInline(h, name)),
+          rows: b.rows.map((r) => r.map((cell) => nameInline(cell, name))),
+        };
+      default:
+        return b;
+    }
+  });
 }
 
 // Bundled at build time, like the help articles: no request leaves the app.
