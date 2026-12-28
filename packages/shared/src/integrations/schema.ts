@@ -114,6 +114,18 @@ export const IntegrationStatusSchema = z.object({
   signInMethod: z.string().max(40).optional(),
   /** API key connections: the last 4 characters of the key, computed on the runner (never more). */
   keyEnding: z.string().max(4).optional(),
+  /**
+   * AI runtimes (Codex, Gemini CLI), main account with a sign-in: can the page sign it out, decided by the runner from where
+   * the sign-in is kept and which OS user it runs as. `terminal`: it is not the runner's alone; `reason` says why and `step`
+   * is the one thing to do (one command at most, never a path or a value).
+   */
+  signOut: z
+    .object({
+      from: z.enum(['page', 'terminal']),
+      reason: z.string().max(300).optional(),
+      step: z.string().max(200).optional(),
+    })
+    .optional(),
 });
 export type IntegrationStatus = z.infer<typeof IntegrationStatusSchema>;
 
@@ -262,7 +274,7 @@ export const IntegrationCommandResultSchema = z.object({
   accepted: z.boolean().optional(),
   status: IntegrationStatusSchema.optional(),
   error: z.string().max(400).optional(),
-  /** `allow_web_off`, `machine_scope`, `replayed`, `expired`, `key`, `busy`, `unsupported`, `failed`. */
+  /** `allow_web_off`, `machine_scope`, `replayed`, `expired`, `key`, `busy`, `unsupported`, `failed`, `not_owned`. */
   code: z.string().max(40).optional(),
 });
 export type IntegrationCommandResult = z.infer<typeof IntegrationCommandResultSchema>;

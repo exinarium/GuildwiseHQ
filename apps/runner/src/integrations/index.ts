@@ -22,6 +22,7 @@ import {
 } from '@aom/shared';
 import { AppCommands } from '../apps/commands.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { EnvelopeError, type RunnerKeys } from '../secrets/keys.ts';
 import { redact, registerSecret, unregisterSecret } from '../secrets/redact.ts';
 import { type AuditEntry, AuditLog } from './audit-log.ts';
@@ -92,8 +93,7 @@ export interface IntegrationServiceDeps {
 type Entry = Omit<AuditEntry, 'result' | 'detail'>;
 
 const REFUSED = {
-  allowWebOff:
-    'Turned off on this workstation. Run `guildwise-runner integrations allow-web on` there to allow it.',
+  allowWebOff: `Turned off on this workstation. Run \`${cliHint('integrations allow-web on')}\` there to allow it.`,
   machineScope: (primary: string) =>
     `This sign-in is shared by every pairing on this machine. Connect it from ${primary} or from a terminal on the workstation.`,
 };
@@ -481,7 +481,9 @@ export class IntegrationService {
     const entry = { kind: p.kind, instance: p.instance, op: 'remove' as const, via: 'web' as const };
     const adapter = this.adapterFor(p.kind);
     if (!adapter) return this.done(entry, { error: 'Unknown integration.', code: 'unsupported' });
-    const refused = this.refusal(adapter.scopeOf() === 'machine');
+    // signing the main Codex / Gemini login out changes the machine, like signing it in: the machine-wide policy
+    const mainLogin = adapter instanceof LoginRuntimeIntegration && p.instance === '';
+    const refused = this.refusal(mainLogin || adapter.scopeOf() === 'machine');
     if (refused) {
       this.audit.write({ ...entry, result: 'refused', detail: refused.code ?? '' });
       return refused;

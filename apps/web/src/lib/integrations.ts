@@ -7,6 +7,8 @@ import {
   integrationCli,
   integrationScope,
   integrationsSupportedBy,
+  type RunnerCliInfo,
+  runnerCommandText,
   type WorkstationDto,
   type WorkstationIntegrationsResponse,
 } from '@aom/shared';
@@ -50,6 +52,8 @@ export interface PageCtx {
   workstationId: string;
   workstationName: string;
   page: WorkstationIntegrationsResponse;
+  /** What this workstation reported about its runner command (from the workstation list), null while unknown. */
+  runner: RunnerCliInfo | null;
 }
 
 export const runnerCanWeb = (page: WorkstationIntegrationsResponse, kind: IntegrationKind): boolean =>
@@ -67,10 +71,11 @@ export function blockReason(
 ): string | null {
   const { runner } = ctx.page;
   if (!runnerCanWeb(ctx.page, kind))
-    return `Update to runner >= ${instance !== '' && kind.minRunnerForInstance ? kind.minRunnerForInstance : kind.minRunner} to connect from here; until then run ${integrationCli(kind, instance)}`;
+    return `Update to runner >= ${instance !== '' && kind.minRunnerForInstance ? kind.minRunnerForInstance : kind.minRunner} to connect from here; until then run ${integrationCli(kind, instance, ctx.runner)}`;
   if (!runner.connected) return `${ctx.workstationName} is offline.`;
   const p = runner.policy;
-  if (p && !p.allowWeb) return 'Turned off on this workstation (guildwise-runner integrations allow-web on)';
+  if (p && !p.allowWeb)
+    return `Turned off on this workstation (${runnerCommandText(ctx.runner, 'integrations allow-web on').text})`;
   if (scope === 'machine' && p && (!p.primaryPairing || p.machineScopeFromWeb === 'never'))
     return 'This sign-in is shared by every pairing on this machine; connect it from the machine’s primary pairing or from a terminal.';
   return null;

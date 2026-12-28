@@ -121,6 +121,27 @@ describe('migrate-user [rv6-5]', () => {
     expect(statSync(f.at(admin.MIGRATE_MARKER)).mode & 0o777).toBe(0o600);
   });
 
+  it('a signing key that is not moved: the note shows the runner command of this computer, never a bare one', async () => {
+    const f = aliceInstall({
+      version: '1.10.0',
+      policy: {
+        version: 1,
+        setupDone: true,
+        runnerUser: { mode: 'current', name: 'alice' },
+        devops: { agents: {}, sudo: false },
+        signingKeys: [
+          { keyId: '8399E5B65A3876B0', keyFile: '/home/alice/keys/release.key', autoSign: false },
+        ],
+      },
+    });
+    expect(await admin.main(['migrate-user', '--from', 'alice'], f.sys)).toBe(0);
+    const out = f.out.join('\n');
+    expect(out).toContain(
+      '(`sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner signing add-key`)',
+    );
+    expect(out).not.toMatch(/\(`guildwise-runner signing/);
+  });
+
   it('never follows a symlink: a planted link is copied as a link, its target is not read', async () => {
     const f = aliceInstall();
     expect(await admin.main(['migrate-user', '--from', 'alice'], f.sys)).toBe(0);

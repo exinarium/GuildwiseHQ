@@ -131,6 +131,8 @@ export function useIntegrationRequest(workstationId: string, requestId: string |
     if (state === 'done' || state === 'connected') {
       void qc.invalidateQueries({ queryKey: key(workstationId) });
       void qc.invalidateQueries({ queryKey: ['integrations', 'workstations'] });
+      // the AI runtime tiles read the same sign-ins: show a new one at once, not at their next poll
+      void qc.invalidateQueries({ queryKey: ['ai-runtimes', workstationId] });
     }
   }, [state, qc, workstationId]);
   return q;

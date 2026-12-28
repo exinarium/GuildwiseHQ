@@ -2107,7 +2107,8 @@ export const CommandPayloadSchemas = {
   'runner.pin': z.object({ version: z.string().max(40).nullable() }),
   /** "Check for updates" on the Workstations page: run the updater's check now instead of at the next timer. */
   'runner.update.check': z.object({}),
-  'preflight.check': z.object({}).strict(),
+  /** `requestId` only goes to a runner that announced `PREFLIGHT_REQUEST_CAPABILITY` (older runners parse this strictly). */
+  'preflight.check': z.object({ requestId: z.uuid().optional() }).strict(),
   /** The CEO's full-power owner turn reads this runner's logs and status (read-only, masked; runner 0.1.65+). */
   'runner.diagnostics': RunnerDiagnosticsRequestSchema,
   /** Project graphs: index a repository into the project vault / bring the graph up to a merge commit (docs/design/project-graphs.md). */
@@ -2410,6 +2411,10 @@ export const ToolchainsReportSchema = msg('toolchains.report', {
 });
 /** Announced in `hello.capabilities` by runners that send `preflight.report` and answer `preflight.check`. */
 export const PREFLIGHT_CAPABILITY = 'preflight:1';
+/** Announced in `hello.capabilities` by a runner that takes `preflight.check {requestId}` and echoes it on the report. */
+export const PREFLIGHT_REQUEST_CAPABILITY = 'preflight-request:1';
+/** The checks a runner may run again alone, after a sign-in or access change. */
+export const PREFLIGHT_RECHECK_IDS = ['ai-runtime-sign-in', 'git-host-sign-in'] as const;
 /** The runner's first preflight report goes out this long after `welcome`, not during start-up. */
 export const PREFLIGHT_FIRST_DELAY_MS = 60_000;
 /** Then every six hours: some checks are heavy (the PDF renderer starts a browser, the SSH check opens a connection). */
@@ -2420,7 +2425,12 @@ export const PREFLIGHT_INTERVAL_MS = 6 * 60 * 60_000;
  */
 export const PreflightReportMsgSchema = msg('preflight.report', {
   ...PreflightReportSchema.shape,
+  /** When the runner finished the checks. */
   checkedAt: z.iso.datetime(),
+  /** The "Check again" this full report answers (only after `preflight.check {requestId}`). */
+  requestId: z.uuid().optional(),
+  /** Which checks this report ran afresh; absent: all of them. The other records are the last full run's. */
+  rechecked: z.array(z.enum(PREFLIGHT_RECHECK_IDS)).optional(),
 });
 export type PreflightReportMsg = z.infer<typeof PreflightReportMsgSchema>;
 /**
@@ -2432,6 +2442,11 @@ export const PREFLIGHT_STATES_FEATURE = 'preflight-states:2';
 export const TOOL_MANAGER_CAPABILITY = 'tool-manager:1';
 /** Announced in `welcome.features` by a server that sends the organization's tool policy with install requests. */
 export const TOOL_POLICY_FEATURE = 'tool-policy:1';
+/**
+ * Announced in `welcome.features` by a server whose local-command grammar accepts the per-runner short command
+ * (`guildwise-runner-uat approve <id>`). The runner puts the short prefix into held items and local steps only then.
+ */
+export const SHORT_CLI_FEATURE = 'short-cli:1';
 /**
  * `tool.request` (acked): the runner asks on the Desk before installing a tool. No URL and no path: the server only
  * names the tool; the runner installs only a request it raised itself.

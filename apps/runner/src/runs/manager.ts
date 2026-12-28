@@ -72,6 +72,7 @@ import { fillSubmodules, redactGitError } from '../git/submodule-fill.ts';
 import { type GitAuth, removeWorktree } from '../git/worktrees.ts';
 import type { Logger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { agentTmpRoot, cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
 import { CHECK_BRIDGE_SCRIPT } from '../shims.ts';
 import { checkEnvVar } from '../toolchain/registry.ts';
@@ -1395,7 +1396,7 @@ export class RunManager {
       `Environment ${env.envId} of ${env.projectName} (${env.projectKey}): ${env.state}`,
       `Expires: ${env.ttlAt}`,
       `Port range for allocated ports: ${env.portRange.from}-${env.portRange.to} (a service's default port is used when it is free)`,
-      runDockerLine(dockerOf(env)) ?? 'Docker: not allowed',
+      runDockerLine(dockerOf(env), cliHint) ?? 'Docker: not allowed',
       'Steps and services run in the runner sandbox: host network, writes only to the worktrees below, the shared package caches and a private /tmp (HOME is /tmp/home); credential folders and the runner data are unreadable.',
       'Repositories (detached run worktrees, no branch; your own commands may read and build there):',
       ...env.sources.map(
@@ -1461,7 +1462,7 @@ export class RunManager {
       // an environment saved by an older runner has no reason: name both places
       const off: readonly RunDockerOff[] = env.dockerOff?.length ? env.dockerOff : ['project', 'ceiling'];
       throw new Error(
-        `this command uses Docker, which is not allowed here: ${runDockerOffText(off)}. End with \`aom run fail --reason\` if it cannot run without it`,
+        `this command uses Docker, which is not allowed here: ${runDockerOffText(off, cliHint)}. End with \`aom run fail --reason\` if it cannot run without it`,
       );
     }
   }

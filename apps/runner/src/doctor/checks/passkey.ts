@@ -1,3 +1,4 @@
+import { cliHint } from '../../policy/local-command.ts';
 import type { PasskeyOfferRecord } from '../../policy/passkey-store.ts';
 import type { Policy } from '../../policy/schema.ts';
 import { type Evaluated, single } from '../types.ts';
@@ -48,7 +49,7 @@ export function passkeyCheck(input: PasskeyInput): Evaluated {
   if (waiting)
     return ev(
       'needs_you',
-      'A passkey was created and waits for your yes on this computer (guildwise-runner passkey trust).',
+      `A passkey was created and waits for your yes on this computer (${cliHint('passkey trust')}).`,
       'trust-approval-passkey',
     );
   return ev(

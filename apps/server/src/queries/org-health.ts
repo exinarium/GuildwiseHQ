@@ -20,10 +20,22 @@ export const OFFLINE_WAITING_MS = 5 * 60_000;
 
 const iso = (d: Date | string | null): string | null => (d ? new Date(d).toISOString() : null);
 
-export function checkStateOf(requestedAt: Date | null, checkedAt: Date | null, now: Date): HealthCheckState {
+/**
+ * The state of the last "Check again". With a request id (a runner that echoes it), only the report that answers that
+ * id ends it: a re-check after a sign-in or a scheduled report that arrives meanwhile does not. Without one (an older
+ * runner), any report received after the request ends it.
+ */
+export function checkStateOf(
+  requestedAt: Date | null,
+  checkedAt: Date | null,
+  now: Date,
+  ids: { requestId?: string | null; answeredId?: string | null } = {},
+): HealthCheckState {
   if (!requestedAt) return 'idle';
   const req = new Date(requestedAt).getTime();
-  if (checkedAt && new Date(checkedAt).getTime() >= req) return 'idle';
+  if (ids.requestId) {
+    if (ids.answeredId === ids.requestId) return 'idle';
+  } else if (checkedAt && new Date(checkedAt).getTime() >= req) return 'idle';
   return now.getTime() - req < PREFLIGHT_CHECK_TIMEOUT_MS ? 'checking' : 'timed_out';
 }
 
@@ -59,6 +71,7 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
     ctx.pool,
     `SELECT w.id, w.name, w.platform, w.user_id, w.connected, w.last_seen_at, w.runner_version,
             w.preflight, w.preflight_checked_at, w.preflight_requested_at, w.connected_at,
+            w.preflight_request_id, w.preflight_answered_id,
             u.display_name AS owner_name,
             ($3 = ANY(COALESCE(cap.capabilities, '{}'::text[]))) AS preflight_cap,
             cap.workstation_id IS NOT NULL AS has_caps,
@@ -95,7 +108,10 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
       : w.has_caps
         ? 'unsupported'
         : 'unknown';
-    const state = checkStateOf(w.preflight_requested_at, w.preflight_checked_at, now);
+    const state = checkStateOf(w.preflight_requested_at, w.preflight_checked_at, now, {
+      requestId: w.preflight_request_id,
+      answeredId: w.preflight_answered_id,
+    });
     computers.push({
       id: w.id,
       name: w.name,
@@ -109,10 +125,18 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
       runnerVersion: w.runner_version ?? null,
       preflight:
         checks && w.preflight_checked_at
-          ? { checkedAt: iso(w.preflight_checked_at) as string, checks }
+          ? {
+              checkedAt: iso(w.preflight_checked_at) as string,
+              checks,
+              answersRequestId: w.preflight_answered_id ?? null,
+            }
           : null,
       preflightSupport: support,
-      check: { state, requestedAt: iso(w.preflight_requested_at) },
+      check: {
+        state,
+        requestedAt: iso(w.preflight_requested_at),
+        requestId: w.preflight_request_id ?? null,
+      },
       checksExpectedAt: checksExpectedAt(
         {
           connected: w.connected === true,

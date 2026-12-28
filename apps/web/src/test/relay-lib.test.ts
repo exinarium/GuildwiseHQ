@@ -7,6 +7,7 @@ import {
   relayOfflineNotice,
   relayRowState,
   relayServeCommand,
+  relayWhatsAppCommand,
 } from '../lib/relay.ts';
 import { keysForEvent } from '../ws/invalidate.ts';
 
@@ -97,10 +98,19 @@ describe('the offline notice rule', () => {
 
 describe('commands', () => {
   it('shows the serve command with the id and kind, and the runner CLI for the secrets', () => {
+    // no workstation known: the placeholder form, never a bare program name
     expect(relayServeCommand(dto(1, { kind: 'webhook_in' }))).toBe(
-      `guildwise-runner relay add ${ID(1)} --kind webhook_in`,
+      `<runner command> relay add ${ID(1)} --kind webhook_in`,
     );
-    expect(RELAY_WHATSAPP_CLI).toBe('guildwise-runner whatsapp-connect');
+    expect(RELAY_WHATSAPP_CLI).toBe('<runner command> whatsapp-connect');
+    // a known workstation: its own command
+    const full = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
+    expect(relayServeCommand(dto(1, { kind: 'webhook_in' }), { localAuthority: { cli: full } })).toBe(
+      `${full} relay add ${ID(1)} --kind webhook_in`,
+    );
+    expect(relayWhatsAppCommand(dto(1), { localAuthority: { shortCli: 'guildwise-runner' } })).toBe(
+      `guildwise-runner whatsapp-connect ${ID(1)}`,
+    );
   });
 });
 

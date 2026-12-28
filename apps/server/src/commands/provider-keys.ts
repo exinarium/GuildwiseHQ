@@ -24,6 +24,7 @@ import { visibleProjectIds } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { agentScope } from '../dispatcher/accounts.ts';
 import { reportedEndpoints } from '../dispatcher/endpoint-load.ts';
 import { conflict, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
@@ -384,6 +385,29 @@ export function applyPromoteResult(
   });
 }
 
+export interface MainAccountAgentRow {
+  id: string;
+  name: string;
+  runtime: string;
+  model: string | null;
+  runtimes: unknown;
+}
+
+/** The login scopes whose main account the page can sign out (the confirmation names the agents that use it). */
+const MAIN_SIGN_OUT_SCOPES = new Set(['codex', 'gemini']);
+
+/** Agents whose shifts spend a Codex or Gemini login: each uses the main account at least for chats. */
+export function mainAccountAgentsOf(
+  agents: MainAccountAgentRow[],
+): Array<{ scope: string; agentId: string; name: string }> {
+  return agents.flatMap((a) => {
+    const scope = agentScope({ runtime: a.runtime, model: a.model ?? '', runtimes: a.runtimes });
+    return scope && MAIN_SIGN_OUT_SCOPES.has(scope)
+      ? [{ scope, agentId: a.id, name: a.name.slice(0, 120) }]
+      : [];
+  });
+}
+
 /**
  * Integrations > AI runtime (S-A): the runtimes and providers of one workstation with their accounts, built from what its runner
  * reported. Only the workstation's owner.
@@ -422,9 +446,19 @@ export async function workstationAiRuntimes(
       ORDER BY p.key, ppa.scope LIMIT 200`,
     [await visibleProjectIds(ctx.pool, user.id)],
   );
+  const agents = await rows(
+    ctx.pool,
+    `SELECT a.id, a.name, a.runtime, a.model, ws.runtimes
+       FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
+      WHERE a.workstation_id = $1 AND a.status = 'active'
+        AND EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = a.org_id AND om.user_id = $2 AND om.status = 'active')
+      ORDER BY a.name LIMIT 200`,
+    [workstationId, user.id],
+  );
   return {
     workstationId,
     online: ctx.services.runners.isOnline(workstationId),
+    mainAccountAgents: mainAccountAgentsOf(agents as MainAccountAgentRow[]),
     shareAccounts: shared?.share_accounts === true,
     pinnedProjects: pinned.map((r) => ({
       scope: r.scope as string,

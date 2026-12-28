@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * 1.10.0 removed the sealed sudo password (DESIGN deps-without-sudo §6): at every start the runner deletes
@@ -43,7 +44,7 @@ export function legacyDockerNote(policyFile: string): string | null {
   try {
     const raw = JSON.parse(readFileSync(policyFile, 'utf8')) as { docker?: unknown };
     return raw.docker === 'narrow'
-      ? 'narrow mode was removed: run guildwise-runner setup (the runner has no Docker until then)'
+      ? `narrow mode was removed: run ${cliHint('setup')} (the runner has no Docker until then)`
       : null;
   } catch {
     return null;
