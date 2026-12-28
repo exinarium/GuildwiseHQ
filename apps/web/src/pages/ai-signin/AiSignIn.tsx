@@ -1,8 +1,8 @@
 import type { IntegrationStatus, WorkstationIntegrationsResponse } from '@aom/shared';
-import { Loader2 } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
+  computerWaitKey,
   integrationErrorMessage,
   useBeginIntegrationSession,
   useConnectIntegration,
@@ -13,9 +13,11 @@ import {
   useWorkstationIntegrations,
 } from '../../api/queries/integrations.ts';
 import { AccountCapacity } from '../../components/ai-capacity/AccountCapacity.tsx';
+import { WaitStatus } from '../../components/ui/WaitStatus.tsx';
 import { Button, TextInput } from '../../components/ui.tsx';
 import { sealIntegration } from '../../lib/runner-seal.ts';
 import { newId } from '../../lib/secure.ts';
+import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
 import {
   foundOffer,
   mainStatus,
@@ -300,9 +302,10 @@ function Installing({
     }
   }, [state, req.data?.error, onDone, onState]);
   return (
-    <section className="flex items-center gap-2" aria-live="polite">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-      <p>{label}</p>
+    // No web time-out here: a runtime download takes minutes and a second install must not start; the request's own
+    // expiry ends it as a failure with its own "Try again".
+    <section className="flex items-center gap-2">
+      <WaitStatus phase="waiting" label={label} data-testid="ai-install-status" />
     </section>
   );
 }
@@ -327,6 +330,8 @@ function Browser({
   const [attempt, setAttempt] = useState(0);
   const opened = useRef(false);
   const d = req.data;
+  // the time-out only while the computer must act (the person may take minutes on the provider's page)
+  const browserLate = useWaitTimeout(computerWaitKey(sessionId, d?.state ?? 'starting'));
   const url = safeUrl(d?.prompt?.url);
   useEffect(() => {
     if (url && !opened.current) {
@@ -378,10 +383,12 @@ function Browser({
           </Button>
         </div>
       )}
-      <p className="flex items-center gap-2" aria-live="polite">
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-        {DRAWN.waitingFor(p)}
-      </p>
+      <WaitStatus
+        phase={browserLate ? 'no_answer' : 'waiting'}
+        label={DRAWN.waitingFor(p)}
+        computer={data.workstation.name}
+        data-testid="ai-browser-status"
+      />
     </section>
   );
 }
@@ -438,6 +445,7 @@ function KeyDialog({
     }
   };
   const waiting = !!requestId && !error;
+  const keyLate = useWaitTimeout(waiting ? requestId : null);
   return (
     <section className="flex flex-col gap-3">
       <h1 className="text-2xl font-semibold">{UNDRAWN.keyTitle}</h1>
@@ -471,12 +479,13 @@ function KeyDialog({
           {UNDRAWN.somethingElse}
         </Button>
       </div>
-      {waiting && (
-        <p className="flex items-center gap-2" aria-live="polite">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-          {DRAWN.waitingFor(PROVIDER_NAMES[provider])}
-        </p>
-      )}
+      <WaitStatus
+        phase={waiting ? (keyLate ? 'no_answer' : 'waiting') : 'idle'}
+        label={DRAWN.waitingFor(PROVIDER_NAMES[provider])}
+        computer={data.workstation.name}
+        onTryAgain={onCancel}
+        data-testid="ai-key-status"
+      />
     </section>
   );
 }

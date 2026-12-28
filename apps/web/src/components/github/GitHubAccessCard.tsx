@@ -9,8 +9,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useGitReportWait, useRepoPicker, useSetGitHubAccess } from '../../api/queries/forges.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { HEALTH_WORDS, WAIT_WORDS } from '../health/words.ts';
-import { Button, ErrorBox } from '../ui.tsx';
 import { WaitStatus } from '../ui/WaitStatus.tsx';
+import { Button, ErrorBox } from '../ui.tsx';
 import { GITHUB_ACCESS_WORDS as G } from './words.ts';
 
 const LIMIT_LINES: Record<GitHubLimitMode, string> = {

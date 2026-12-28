@@ -17,12 +17,12 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useGitReportWait, useGitSsh, useRecheckGit } from '../api/queries/forges.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
-import { HEALTH_WORDS, WAIT_WORDS } from './health/words.ts';
-import { WaitStatus } from './ui/WaitStatus.tsx';
 import { focusOf, githubAccessUnconfirmed, integrationsLink } from '../lib/integrations.ts';
 import { copyText } from '../lib/secure.ts';
 import { GitHubConfirmLine } from './github/GitHubConfirmLine.tsx';
 import { GitHubConnect } from './github/GitHubConnect.tsx';
+import { HEALTH_WORDS, WAIT_WORDS } from './health/words.ts';
+import { WaitStatus } from './ui/WaitStatus.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
 
 /**
@@ -260,12 +260,7 @@ export function SshPanel({
             onChange={(e) => setKeyPath(e.target.value)}
           />
         )}
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={!w.connected || !keyOk || waiting}
-          onClick={save}
-        >
+        <Button size="sm" variant="primary" disabled={!w.connected || !keyOk || waiting} onClick={save}>
           {key === 'generated' ? 'Save and create key' : 'Save'}
         </Button>
       </div>
@@ -310,12 +305,7 @@ export function SshPanel({
           value={repoUrl}
           onChange={(e) => setRepoUrl(e.target.value)}
         />
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!w.connected || waiting}
-          onClick={checkSsh}
-        >
+        <Button size="sm" variant="secondary" disabled={!w.connected || waiting} onClick={checkSsh}>
           Check SSH
         </Button>
         {check ? (

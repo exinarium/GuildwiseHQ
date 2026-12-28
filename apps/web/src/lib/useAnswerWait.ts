@@ -36,7 +36,11 @@ export interface AnswerWait {
  * turns 'no_answer' but keeps watching: a late answer still turns it 'answered'. `poll` runs every CHECK_POLL_MS while
  * waiting and the page is visible.
  */
-export function useAnswerWait(opts: { stamp?: string | null; done?: boolean; poll?: () => void }): AnswerWait {
+export function useAnswerWait(opts: {
+  stamp?: string | null;
+  done?: boolean;
+  poll?: () => void;
+}): AnswerWait {
   const [phase, setPhase] = useState<WaitPhase>('idle');
   const [run, setRun] = useState(0);
   const stampRef = useRef(opts.stamp);

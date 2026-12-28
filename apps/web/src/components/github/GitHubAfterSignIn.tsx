@@ -3,8 +3,8 @@ import { useRecheckGit } from '../../api/queries/forges.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { githubConnectionOf } from '../../lib/integrations.ts';
 import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
-import { Button } from '../ui.tsx';
 import { WaitStatus } from '../ui/WaitStatus.tsx';
+import { Button } from '../ui.tsx';
 import { GitHubAccessCard } from './GitHubAccessCard.tsx';
 import { GITHUB_ACCESS_WORDS as G } from './words.ts';
 

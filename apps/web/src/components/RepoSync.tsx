@@ -8,8 +8,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { post } from '../api/client.ts';
 import { useAnswerWait } from '../lib/useAnswerWait.ts';
 import { WAIT_WORDS } from './health/words.ts';
-import { Badge, Button } from './ui.tsx';
 import { WaitStatus } from './ui/WaitStatus.tsx';
+import { Badge, Button } from './ui.tsx';
 
 /** "Sync now": the runner fetches the working branch and fast-forwards it when that is safe, then reports. */
 export function useSyncNow() {

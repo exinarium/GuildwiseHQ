@@ -18,6 +18,8 @@ import { useAddRepo } from '../api/queries/projects.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { ConnectHelper, ConnectionBadge, connectionOf } from './GitConnections.tsx';
+import { WAIT_WORDS } from './health/words.ts';
+import { WaitStatus } from './ui/WaitStatus.tsx';
 import { Button, ErrorBox, Select, TextInput, useToast } from './ui.tsx';
 import { isOfficeOnly, isOfficeRefusalError, OfficeRefusalNotice } from './workstations/OfficeOnly.tsx';
 
@@ -290,12 +292,20 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
                 <Button
                   type="button"
                   size="sm"
-                  loading={picker.start.isPending || picker.result?.state === 'pending'}
-                  onClick={() => picker.start.mutate(search)}
+                  disabled={picker.phase === 'waiting'}
+                  onClick={() => picker.ask(search)}
                 >
                   List repositories
                 </Button>
               </div>
+              <WaitStatus
+                phase={picker.phase === 'answered' ? 'idle' : picker.phase}
+                label={WAIT_WORDS.asking(FORGE_LABELS[pickProvider])}
+                computer={ws.name}
+                onTryAgain={picker.retry}
+                className="mt-2"
+                data-testid="repo-picker-status"
+              />
               <p className="mt-2 text-xs text-subtle">
                 Listed by {ws.name} with its {FORGE_LABELS[pickProvider]} login.
               </p>

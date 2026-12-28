@@ -369,6 +369,14 @@ describe('SSH instead of a token', () => {
         key: 'generated',
       }),
     );
+    // Saving shows the indicator, and the success text only once the workstation's next report arrived.
+    const status = within(panel).getByTestId('ssh-status-bitbucket-cloud');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toHaveTextContent('Saving…');
+    expect(status).not.toHaveTextContent(/Saved on/);
+    expect(within(panel).getByRole('button', { name: 'Check SSH' })).toBeDisabled();
+    gitState = { ...gitState, checkedAt: '2026-12-28T10:00:00.000Z' };
+    await waitFor(() => expect(status).toHaveTextContent(/Saved on/), { timeout: 5000 });
     calls.length = 0;
     await user.type(
       within(panel).getByLabelText('Check against a repository (optional)'),
