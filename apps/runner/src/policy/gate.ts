@@ -246,7 +246,7 @@ export function gateReleaseSign(policy: Policy, payload: unknown): GateDecision 
   if (!key)
     return {
       action: 'refuse',
-      reason: `this workstation holds no signing key ${p.keyId} (guildwise-runner signing add-key --key-id ${p.keyId} --key-file <path>)`,
+      reason: `this workstation holds no signing key ${p.keyId} (${cliHint(`signing add-key --key-id ${p.keyId} --key-file <path>`)})`,
     };
   if (key.autoSign && !setupPending(policy)) return { action: 'run' };
   return {

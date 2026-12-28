@@ -1,7 +1,8 @@
 /**
  * The runner's top-level command words (`guildwise-runner <verb> ...`). The repository test that keeps every shown
  * runner command working (`test/runner-command-texts.test.ts`) uses this list to tell a command text from a sentence
- * that only names the runner user.
+ * that only names the runner user. The same test checks that this list equals the top-level commands the runner
+ * registers (`program.command(...)` in cli.ts, policy/cli.ts, window/cli.ts and setup/command.ts).
  */
 export const RUNNER_CLI_VERBS = [
   'accounts',
@@ -9,18 +10,27 @@ export const RUNNER_CLI_VERBS = [
   'approve',
   'apps',
   'auth',
+  'backend',
   'ceo',
   'connect',
   'deny',
+  'deploy',
   'devcontainer',
   'devops',
   'doctor',
   'extras',
   'fix',
+  'formatter',
   'git-connect',
+  'git-credential',
+  'graph-check',
   'integrations',
   'jira-connect',
+  'key',
   'leave',
+  'maintenance',
+  'merge-check',
+  'org-folder',
   'pair',
   'pairing-proof',
   'pairings',
@@ -32,14 +42,17 @@ export const RUNNER_CLI_VERBS = [
   'relay',
   'repo',
   'repos',
+  'review-benchmark',
   'reviewer-token',
   'rotate-token',
   'setup',
+  'signing',
   'start',
   'status',
   'status-token',
   'toolchain',
   'unpair',
   'up',
+  'updates',
   'whatsapp-connect',
 ] as const;

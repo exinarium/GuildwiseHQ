@@ -1028,7 +1028,7 @@ function orgFolderList(opts: { dataDir?: string; pairing?: string }): void {
   const list = Object.entries(config.orgSourceFolders);
   if (list.length === 0)
     console.log(
-      'No organization source folder is set. Use `guildwise-runner org-folder set <organization-id> <path>`.',
+      `No organization source folder is set. Use \`${cliHint('org-folder set <organization-id> <path>')}\`.`,
     );
   for (const [org, folder] of list) console.log(`${org}\t${folder}`);
 }
@@ -1557,9 +1557,7 @@ async function gitConnectSsh(
         `\nNew repositories on ${host} are cloned over ${defaultMethod === 'ssh' ? 'SSH' : 'https'} on this workstation. A repository can override this in its project settings.`,
       );
     console.log(
-      `SSH covers git (clone, fetch, push). Pull requests, branch rules and the repository list still need the API token or CLI login (${cliHint('git-connect')} ` +
-        provider +
-        ').',
+      `SSH covers git (clone, fetch, push). Pull requests, branch rules and the repository list still need the API token or CLI login (${cliHint(`git-connect ${provider}`)}).`,
     );
   }
   if (opts.check !== undefined || opts.ssh || opts.sshKey) {

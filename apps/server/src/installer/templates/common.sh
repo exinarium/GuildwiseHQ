@@ -1437,13 +1437,13 @@ choose_ai_provider() {
   fi
   [ -n "${model}" ] || model="$(pick_gateway_model "${url}" "${token}")"
   if [ -z "${model}" ]; then
-    step_warn "No model chosen. Later: guildwise-runner backend set gateway --base-url ${url} --model <id> --token-stdin --request-override"
+    step_warn "No model chosen. Later: $(runner_cmd) backend set gateway --base-url ${url} --model <id> --token-stdin --request-override"
     return 0
   fi
   if set_gateway "${url}" "${model}" "${token}" "${style}" >/dev/null 2>&1; then
     step_ok "Agents will run on ${url} / ${model} (no Claude sign-in needed)"
   else
-    step_warn "The provider was not set up. Later: guildwise-runner backend set gateway --base-url ${url} --model ${model} --token-stdin --request-override"
+    step_warn "The provider was not set up. Later: $(runner_cmd) backend set gateway --base-url ${url} --model ${model} --token-stdin --request-override"
   fi
   return 0
 }

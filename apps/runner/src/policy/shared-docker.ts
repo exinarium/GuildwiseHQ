@@ -50,7 +50,7 @@ export async function recordSharedDocker(
   const p = cur.policy;
   if (p.docker !== 'shared')
     throw new Error(
-      `the local policy does not choose a shared Docker daemon (docker: ${p.docker}): run ${cliHint('setup')} with --docker shared first`,
+      `the local policy does not choose a shared Docker daemon (docker: ${p.docker}): run ${cliHint('setup --docker shared')} first`,
     );
   const host = p.dockerHost ?? '';
   if (!SHARED_HOST_RE.test(host))

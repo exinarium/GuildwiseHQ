@@ -1920,7 +1920,7 @@ function migrateUser(sys, opts = {}) {
   if (Array.isArray(policy.signingKeys) && policy.signingKeys.length > 0)
     note(
       sys,
-      '  release signing key files are never moved: add them again as the runner user (`guildwise-runner signing add-key`)',
+      `  release signing key files are never moved: add them again as the runner user (\`${runnerCmd(sys, L, to, 'signing add-key')}\`)`,
     );
   note(sys, `Redo these logins as ${to.name}:`);
   for (const l of loginsToRedo(sys, to, L)) note(sys, `  ${l}`);

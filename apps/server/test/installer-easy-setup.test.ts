@@ -349,8 +349,9 @@ describe('the sign-ins in the terminal (connect ai|github --terminal)', () => {
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.log).not.toMatch(/^runner connect/m);
-    expect(r.log).toContain(
-      'report Connect your code|warn|No keyboard to ask on. Later: guildwise-runner connect github --terminal',
+    // no short command placed in this test: the full command of this computer, never a bare guildwise-runner
+    expect(r.log).toMatch(
+      /^report Connect your code\|warn\|No keyboard to ask on\. Later: \/\S+\/\.local\/bin\/guildwise-runner connect github --terminal$/m,
     );
   });
 

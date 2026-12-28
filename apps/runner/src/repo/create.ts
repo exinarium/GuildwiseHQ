@@ -351,7 +351,7 @@ export class RepoCreator {
     if (status && status.state !== 'connected')
       return {
         ok: false,
-        error: `this workstation is not connected to ${kind} (${status.detail ?? `run \`${cliHint('git-connect')}\``})`,
+        error: `this workstation is not connected to ${kind} (${status.detail ?? `run \`${cliHint(`git-connect ${kind}`)}\``})`,
       };
     const repo = p.name.split('/').pop() as string;
     const t = this.targetFor(repo);

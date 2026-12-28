@@ -206,7 +206,7 @@ export async function approve(
     d.out(
       pinsCommitFor(policy.policy, targetId)
         ? 'With --pin, redeploys of exactly this command AT THIS COMMIT run without asking (this deploy target is bound to its commit: a new commit asks again, and a passkey may approve it).'
-        : `With --pin, redeploys of exactly this command run without asking. They build whatever is on the deployed branch: anyone who can push there gets code run at the next deploy (\`guildwise-runner deploy pin-commit on --target ${targetId ?? '<target id>'}\` binds this target's pins to a commit).`,
+        : `With --pin, redeploys of exactly this command run without asking. They build whatever is on the deployed branch: anyone who can push there gets code run at the next deploy (\`${cliHint(`deploy pin-commit on --target ${targetId ?? '<target id>'}`)}\` binds this target's pins to a commit).`,
     );
   if (always) d.out(alwaysWritesText(always));
   if (!(await confirm(d, `Run this ${r.kind}?`))) throw new Error('not approved');
@@ -406,7 +406,7 @@ export function maintenanceList(d: PolicyCliDeps): void {
 export function maintenanceSwitch(d: PolicyCliDeps, value: string, orgId: string): boolean {
   if ((value !== 'on' && value !== 'off') || !UUID.test(orgId))
     throw new Error(
-      'use: maintenance <on|off> <organization-id> (`guildwise-runner maintenance list` shows the ids)',
+      `use: maintenance <on|off> <organization-id> (\`${cliHint('maintenance list')}\` shows the ids)`,
     );
   const on = value === 'on';
   const { changed } = switchMaintenance(d.store, orgId, on, { method: 'cli' }, null, d.now ?? Date.now);

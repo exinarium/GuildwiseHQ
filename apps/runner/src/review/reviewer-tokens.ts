@@ -14,7 +14,7 @@ export interface StoredReviewerToken {
 
 export const REVIEWER_TOKENS_UNREADABLE = unreadableMessage(
   'reviewer tokens',
-  `Set the reviewer token again with \`${cliHint('reviewer-token set')} <remote url>\`.`,
+  `Set the reviewer token again with \`${cliHint('reviewer-token set <remote url>')}\`.`,
 );
 
 /**

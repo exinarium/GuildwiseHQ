@@ -136,6 +136,39 @@ describe('runner command texts', () => {
     ).toHaveLength(1);
   });
 
+  it('knows every top-level command the runner registers, so a new verb cannot slip past the guard', () => {
+    const sources = [
+      'apps/runner/src/cli.ts',
+      'apps/runner/src/policy/cli.ts',
+      'apps/runner/src/window/cli.ts',
+      'apps/runner/src/setup/command.ts',
+    ];
+    const registered = new Set<string>();
+    for (const f of sources) {
+      const text = readFileSync(join(ROOT, f), 'utf8');
+      for (const m of text.matchAll(/\bprogram\s*\.command\(\s*'([a-z][a-z-]*)/g))
+        registered.add(m[1] as string);
+    }
+    expect(registered.size).toBeGreaterThan(30);
+    expect([...RUNNER_CLI_VERBS].sort()).toEqual([...registered].sort());
+  });
+
+  it('flags the verbs added to the list (maintenance, signing, deploy, backend, org-folder and others)', () => {
+    for (const verb of [
+      'maintenance list',
+      'signing add-key',
+      'deploy pin-commit off',
+      'formatter pin',
+      'backend set gateway',
+      'org-folder set',
+      'updates allow-unsigned',
+    ])
+      expect(
+        scanText('apps/runner/src/x.ts', `const t = 'run guildwise-runner ${verb}';`),
+        verb,
+      ).toHaveLength(1);
+  });
+
   it('does not flag working forms, comments or the runner user name', () => {
     expect(
       scanText(
