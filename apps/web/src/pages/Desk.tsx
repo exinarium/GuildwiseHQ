@@ -562,7 +562,13 @@ function DeskItemView({
           </Button>
         </div>
       </div>
-      {isCeoDecision(item) ? <CeoDecisionItem item={item} /> : <DeskItem item={item} />}
+      {/* Keyed by id only: another item starts with its own state, a refetch of the same item keeps what is typed.
+          The key is on the inner item, not on this view, so Previous/Next stay mounted and keep focus. */}
+      {isCeoDecision(item) ? (
+        <CeoDecisionItem key={item.id} item={item} />
+      ) : (
+        <DeskItem key={item.id} item={item} />
+      )}
     </div>
   );
 }
