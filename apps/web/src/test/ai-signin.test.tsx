@@ -299,7 +299,8 @@ describe('making a main account: waiting for the computer', () => {
     act(async () => {
       await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
     });
-  const urls = () => fetchMock.mock.calls.map(([u, i]) => `${(i as RequestInit | undefined)?.method ?? 'GET'} ${String(u)}`);
+  const urls = () =>
+    fetchMock.mock.calls.map(([u, i]) => `${(i as RequestInit | undefined)?.method ?? 'GET'} ${String(u)}`);
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
   afterEach(() => vi.useRealTimers());
 
@@ -316,7 +317,9 @@ describe('making a main account: waiting for the computer', () => {
     expect(wait).toHaveTextContent('Sam’s PC has not answered yet.');
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(urls().filter((u) => u.endsWith('/sessions'))).toHaveLength(2));
-    const cancelAt = urls().findIndex((u) => u === `POST /api/workstations/${WS}/integrations/sessions/sess-1/cancel`);
+    const cancelAt = urls().findIndex(
+      (u) => u === `POST /api/workstations/${WS}/integrations/sessions/sess-1/cancel`,
+    );
     expect(cancelAt).toBeGreaterThan(-1);
     expect(cancelAt).toBeLessThan(urls().findLastIndex((u) => u.endsWith('/sessions')));
   });
@@ -324,7 +327,11 @@ describe('making a main account: waiting for the computer', () => {
   it('while the person signs in on the provider page the wait has no time-out', async () => {
     requests['sess-1'] = req('sess-1', {
       state: 'awaiting_user',
-      prompt: { url: 'https://auth.openai.com/codex/device', urlHost: 'auth.openai.com', userCode: 'AB12-CD345' },
+      prompt: {
+        url: 'https://auth.openai.com/codex/device',
+        urlHost: 'auth.openai.com',
+        userCode: 'AB12-CD345',
+      },
     });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     show(data([st('codex', 'not_connected', { signInMethod: 'codex_login' })]));

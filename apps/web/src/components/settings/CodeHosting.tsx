@@ -29,6 +29,7 @@ import { isOffline } from '../health/lines.ts';
 import { WAIT_WORDS } from '../health/words.ts';
 import { ConnectAnother } from '../integrations/ConnectAnother.tsx';
 import { IntegrationTile } from '../integrations/IntegrationTile.tsx';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import {
   Badge,
   Button,
@@ -40,7 +41,6 @@ import {
   ErrorBox,
   ListSkeleton,
 } from '../ui.tsx';
-import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { RunnerCommand } from '../workstations/RunnerCommand.tsx';
 import {
   offlineNote,

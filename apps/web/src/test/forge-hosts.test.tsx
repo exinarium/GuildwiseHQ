@@ -495,7 +495,9 @@ describe('waiting for the workstation: indicator, answer and time-out', () => {
     wrap(<Workstations />);
     await user.click(await screen.findByTestId('workstation-toggle'));
     const panel = await screen.findByTestId('git-connections');
-    await user.click(within(within(panel).getByTestId('git-azure-devops')).getByRole('button', { name: 'Connect' }));
+    await user.click(
+      within(within(panel).getByTestId('git-azure-devops')).getByRole('button', { name: 'Connect' }),
+    );
     const helper = await screen.findByTestId('connect-azure-devops');
     await user.click(within(helper).getByRole('button', { name: 'Check again' }));
     const wait = within(helper).getByTestId('git-check-status-azure-devops');

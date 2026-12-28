@@ -882,7 +882,10 @@ describe('Waiting for the workstation: indicator, answer and time-out', () => {
     await waitFor(() => expect(posts('/integrations/test')).toHaveLength(2));
     expect(wait).toHaveTextContent(/Testing with/);
 
-    server.requests.set(ID(901), req(ID(901), { op: 'test', state: 'done', status: status({ kind: 'jira' }) }));
+    server.requests.set(
+      ID(901),
+      req(ID(901), { op: 'test', state: 'done', status: status({ kind: 'jira' }) }),
+    );
     expect(await within(tile).findByTestId('tile-action-result', {}, { timeout: 4000 })).toBeInTheDocument();
     expect(wait).toHaveAttribute('data-phase', 'idle');
   });
@@ -936,14 +939,23 @@ describe('Waiting for the workstation: indicator, answer and time-out', () => {
     page();
     const tile = await screen.findByTestId('tile-github:github.com');
     await user.click(within(tile).getByRole('button', { name: 'Connect' }));
-    await user.click(within(await screen.findByTestId('connect-dialog-github')).getByRole('button', { name: 'Start sign-in' }));
+    await user.click(
+      within(await screen.findByTestId('connect-dialog-github')).getByRole('button', {
+        name: 'Start sign-in',
+      }),
+    );
     server.requests.set(
       ID(900),
       req(ID(900), {
         op: 'session',
         kind: 'github',
         state: 'awaiting_user',
-        prompt: { url: 'https://github.com/login/device', urlHost: 'github.com', userCode: 'ABCD-1234', inputKind: 'none' },
+        prompt: {
+          url: 'https://github.com/login/device',
+          urlHost: 'github.com',
+          userCode: 'ABCD-1234',
+          inputKind: 'none',
+        },
       }),
     );
     await screen.findByTestId('session-code', {}, { timeout: 4000 });

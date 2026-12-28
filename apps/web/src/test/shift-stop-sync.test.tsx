@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepoSyncLine, syncReason, syncText } from '../components/RepoSync.tsx';
-import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 import { lastActivityAt, minutesWord, ShiftClock, ShiftStopControls } from '../components/ShiftStop.tsx';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const json = (body: unknown, status = 200) =>
@@ -237,7 +237,13 @@ describe('Sync now waits for the computer', () => {
     const line = (checkedAt: string) => (
       <QueryClientProvider client={qc}>
         <MemoryRouter>
-          <RepoSyncLine sync={sync({ checkedAt })} workstationId={ID(7)} repoId={ID(8)} canSync where="Desk" />
+          <RepoSyncLine
+            sync={sync({ checkedAt })}
+            workstationId={ID(7)}
+            repoId={ID(8)}
+            canSync
+            where="Desk"
+          />
         </MemoryRouter>
       </QueryClientProvider>
     );

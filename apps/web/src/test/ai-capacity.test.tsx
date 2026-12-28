@@ -140,7 +140,9 @@ describe('AccountCapacity', () => {
         .click(screen.getByRole('button', { name: 'Try again' }));
       expect(wait).toHaveTextContent('Checking…');
       await waitFor(() =>
-        expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/ai-capacity').length).toBeGreaterThan(before),
+        expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/ai-capacity').length).toBeGreaterThan(
+          before,
+        ),
       );
       capacity = { org: { state: 'known', seats: 10, label: 'Claude' }, accounts: [acct()] };
       expect(

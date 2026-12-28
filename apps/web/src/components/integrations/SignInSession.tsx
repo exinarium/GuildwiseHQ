@@ -13,8 +13,8 @@ import { sealIntegration } from '../../lib/runner-seal.ts';
 import { canSealHere, copyText } from '../../lib/secure.ts';
 import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
-import { Button, Callout, ErrorBox, TextInput, useToast } from '../ui.tsx';
 import { WaitStatus } from '../ui/WaitStatus.tsx';
+import { Button, Callout, ErrorBox, TextInput, useToast } from '../ui.tsx';
 
 /** The runner accepts at most three pastes per session (`claude mcp login` keeps asking after a wrong address). */
 export const MAX_PASTES = 3;
@@ -94,7 +94,11 @@ export function SignInSession({
   const isRedirect = prompt?.inputKind === 'redirect_url';
   // The time-out applies only while the computer must act (preparing, taking a pasted code, finishing); while the
   // person signs in on the provider's page the session's own countdown covers the wait.
-  const waitKey = terminal ? null : sentState ? `${sessionId}:sent:${attempt}` : computerWaitKey(sessionId, state);
+  const waitKey = terminal
+    ? null
+    : sentState
+      ? `${sessionId}:sent:${attempt}`
+      : computerWaitKey(sessionId, state);
   const late = useWaitTimeout(waitKey);
   const waitLabel = sentState
     ? `Sent. Waiting for ${ctx.workstationName}…`
@@ -239,7 +243,12 @@ export function SignInSession({
                   variant="primary"
                   className="self-start"
                   disabled={
-                    !value.trim() || sentState || sealing || send.isPending || attempt > MAX_PASTES || !canSealHere()
+                    !value.trim() ||
+                    sentState ||
+                    sealing ||
+                    send.isPending ||
+                    attempt > MAX_PASTES ||
+                    !canSealHere()
                   }
                 >
                   {sealing ? `Encrypting for ${ctx.workstationName}...` : 'Send'}

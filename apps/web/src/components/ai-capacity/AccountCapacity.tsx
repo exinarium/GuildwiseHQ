@@ -8,11 +8,11 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useAiCapacity, useAiPlans, useSetAiPlanChoice } from '../../api/queries/ai-capacity.ts';
-import { Button } from '../ui/Button.tsx';
 import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
 import { HEALTH_WORDS } from '../health/words.ts';
-import { ErrorBox, Skeleton } from '../ui.tsx';
+import { Button } from '../ui/Button.tsx';
 import { WaitStatus } from '../ui/WaitStatus.tsx';
+import { ErrorBox, Skeleton } from '../ui.tsx';
 import {
   agentsAtOnce,
   BASED_ON_PLAN,

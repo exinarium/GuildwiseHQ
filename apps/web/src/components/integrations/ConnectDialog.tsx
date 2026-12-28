@@ -21,8 +21,8 @@ import { canSealHere, newId } from '../../lib/secure.ts';
 import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
 import { GitHubAfterSignIn } from '../github/GitHubAfterSignIn.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
-import { Button, Callout, Dialog, ErrorBox, TextInput } from '../ui.tsx';
 import { WaitStatus } from '../ui/WaitStatus.tsx';
+import { Button, Callout, Dialog, ErrorBox, TextInput } from '../ui.tsx';
 import { SignInSession } from './SignInSession.tsx';
 
 const inputType = (f: IntegrationField): string =>

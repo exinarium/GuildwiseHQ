@@ -50,7 +50,9 @@ beforeEach(() => {
       calls.push({ method, url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
       if (url.endsWith(`/integrations/requests/${SID}`)) return json(session);
       if (url === '/api/workstations')
-        return json({ workstations: [{ ...W, status: 'active', git: { connections: [], checkedAt: gitCheckedAt } }] });
+        return json({
+          workstations: [{ ...W, status: 'active', git: { connections: [], checkedAt: gitCheckedAt } }],
+        });
       if (method === 'POST' && url.endsWith('/integrations/sessions'))
         return json({ id: SID, state: 'starting' }, 202);
       if (method === 'POST') return json({ id: 'x', state: 'pending' }, 202);
@@ -220,7 +222,11 @@ describe('GitHubAccessCard: Finish waits for the computer', () => {
     createdCount: 1,
     defaultOwner: owner,
     owners: ['sam-okafor', 'pawsome-studio'],
-    commitAs: { name: 'Sam Okafor', email: '7+sam-okafor@users.noreply.github.com', source: 'profile' as const },
+    commitAs: {
+      name: 'Sam Okafor',
+      email: '7+sam-okafor@users.noreply.github.com',
+      source: 'profile' as const,
+    },
     connectedVia: 'private' as const,
   });
   const conn = (a: ReturnType<typeof access>): GitConnection => ({
