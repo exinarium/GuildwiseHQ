@@ -1787,6 +1787,15 @@ lines_supported() {
   return 1
 }
 
+# A runner whose doctor prints the optional ("off") and warning states when asked (`--states 2`); an older one only
+# prints the v1 states.
+states_supported() {
+  local h
+  h="$(runner doctor --help 2>/dev/null)" || true
+  case "${h}" in *"--states"*) return 0 ;; esac
+  return 1
+}
+
 # The runner signs in to the AI and the code host itself (`connect <ai|github> --terminal`); an older runner keeps the
 # old Claude sign-in and leaves the code host to the Workstations page.
 connect_supported() {
@@ -1830,6 +1839,8 @@ state_word() {
     ok) printf 'done' ;;
     needs_you) printf 'needs you' ;;
     waiting|running) printf 'waiting' ;;
+    optional) printf 'off' ;;
+    warning) printf 'warning' ;;
     *) printf 'failed' ;;
   esac
 }
@@ -1867,6 +1878,8 @@ fix_hint() {
     connect-code-hosting) printf 'To do: run guildwise-runner connect github --terminal' ;;
     add-ssh-key) printf "To do: add this computer's SSH key to your code host, or connect it under Settings > Code hosting." ;;
     free-disk-space) printf 'To do: free some disk space, then run guildwise-runner doctor' ;;
+    turn-on-virtualization) printf 'To do: turn on virtualization in the computer firmware settings, then restart' ;;
+    upgrade-to-wsl2) printf 'To do: open the Guildwise app and choose Fix' ;;
     *) printf 'To do: see this check on the install page.' ;;
   esac
 }
@@ -1877,8 +1890,9 @@ fix_hint() {
 # now, or its real state otherwise. Any other fix is one more line with the command or what to do, and no question.
 # Returns 1 when a check is still failed.
 run_checks() {
-  local out line state id fix runas title detail again before ok=0 records=()
-  out="$(runner doctor --lines 2>/dev/null)" || true
+  local out line state id fix runas title detail again before ok=0 records=() states=()
+  states_supported && states=(--states 2)
+  out="$(runner doctor --lines ${states[@]+"${states[@]}"} 2>/dev/null)" || true
   while IFS= read -r line; do [ -n "${line}" ] && records+=("${line}"); done <<<"${out}"
   for line in ${records[@]+"${records[@]}"}; do
     IFS=$'\t' read -r state id fix runas title detail <<<"${line}"
@@ -1891,6 +1905,17 @@ run_checks() {
         say "${title} … waiting: ${detail}"
         report_check "${id}" waiting "${title}" "${fix}" "${detail}"
         ;;
+      optional)
+        # Off or not set up yet (Docker off, no projects yet): never a problem, no question.
+        say "${title} … off: ${detail}"
+        report_check "${id}" optional "${title}" "${fix}" "${detail}"
+        ;;
+      warning)
+        # A real problem with no fix this run can offer: listed again in the summary, never failed.
+        say "${title} … warning: ${detail}"
+        report_check "${id}" warning "${title}" "${fix}" "${detail}"
+        WARNINGS+=("${title}: ${detail}")
+        ;;
       *)
         [ "${state}" = needs_you ] || state=failed
         say "${title} … $(state_word "${state}"): ${detail}"
@@ -1899,7 +1924,7 @@ run_checks() {
           if fix_runnable "${runas}"; then
             if ask_yn "Fix it now?" y; then
               run_fix "${runas}" "${fix}" || true
-              again="$(runner doctor --lines --only "${id}" 2>/dev/null | head -n 1)" || true
+              again="$(runner doctor --lines ${states[@]+"${states[@]}"} --only "${id}" 2>/dev/null | head -n 1)" || true
               before="${detail}"
               IFS=$'\t' read -r state _ _ _ _ detail <<<"${again}"
               detail="${detail:-${before}}"
@@ -1908,7 +1933,7 @@ run_checks() {
                 report_check "${id}" fixed "${title}" "${fix}" "${detail}"
                 continue
               fi
-              case "${state}" in needs_you|waiting|running) ;; *) state=failed ;; esac
+              case "${state}" in needs_you|waiting|running|optional|warning) ;; *) state=failed ;; esac
               say "${title} … $(state_word "${state}"): ${detail}"
               report_check "${id}" "${state/running/waiting}" "${title}" "${fix}" "${detail}"
             fi

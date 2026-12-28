@@ -49,6 +49,7 @@ import {
   renderJson,
   renderLines,
   renderText,
+  statesOf,
 } from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
@@ -580,6 +581,8 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           organizations: pairings.map((e) => ({
             name: new URL(e.serverUrl).host,
             connected: running.some((r) => r.serverUrl === e.serverUrl && r.runner.client.isReady),
+            server: e.serverUrl,
+            computerId: e.workstationId,
           })),
         };
       },
@@ -857,6 +860,7 @@ async function doctor(opts: {
   json?: boolean;
   lines?: boolean;
   only?: string;
+  states?: string;
 }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   let paths = runnerPaths(root);
@@ -869,9 +873,10 @@ async function doctor(opts: {
     // not paired: the config check below reports it
   }
   const probes = realDoctorProbes({ root, paths, others });
+  const fixPlatform = fixPlatformOf(platform(), process.env, readOsRelease());
   if (!opts.json && !opts.lines) {
     const evals = await evaluateDoctor(probes);
-    for (const l of renderText(evals)) console.log(l);
+    for (const l of renderText(evals, fixPlatform)) console.log(l);
     if (exitCodeOf(evals) === 1) process.exitCode = 1;
     return;
   }
@@ -887,10 +892,9 @@ async function doctor(opts: {
   } finally {
     Object.assign(console, saved);
   }
+  const states = statesOf(opts.states);
   process.stdout.write(
-    opts.lines
-      ? renderLines(buildReport(evals), fixPlatformOf(platform(), process.env, readOsRelease()), opts.only)
-      : renderJson(evals),
+    opts.lines ? renderLines(buildReport(evals, states), fixPlatform, opts.only) : renderJson(evals, states),
   );
   if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }
@@ -2073,6 +2077,11 @@ export function buildProgram(): Command {
       'print one tab-separated line per check: state, id, fix id, who runs the fix here, title, detail',
     )
     .option('--only <id>', 'with --lines: only the records of this check id')
+    .option(
+      '--states <n>',
+      'with --json or --lines: 2 prints the optional and warning states too (default 1: as ok and needs_you)',
+      '1',
+    )
     .action(doctor);
   program
     .command('fix <ids...>')

@@ -256,14 +256,15 @@ describe('virtualization', () => {
 });
 
 describe('legacy checks as records', () => {
-  it('every legacy line has a record; ok maps to ok, warn to needs_you, false to failed', async () => {
+  it('every legacy line has a record; ok maps to ok, off to optional, false to failed', async () => {
     const ok = await evaluateLegacy(stubProbes());
     expect(ok.evals.every((e) => e.record.state === 'ok')).toBe(true);
     const bad = await evaluateLegacy(
       stubProbes({ nodeVersion: 'v18.0.0', pgpFound: () => false, exec: async () => undefined }),
     );
     const byId = Object.fromEntries(bad.evals.map((e) => [e.record.id, e.record.state]));
-    expect(byId).toMatchObject({ node: 'failed', 'pinned-fetch': 'needs_you', 'docker-cli': 'needs_you' });
+    expect(byId).toMatchObject({ node: 'failed', 'pinned-fetch': 'optional', 'claude-cli': 'optional' });
+    expect(byId['docker-cli']).toBeUndefined();
   });
   it.each([
     ['git', { gitVersion: async () => null }],
@@ -287,9 +288,8 @@ describe('legacy checks as records', () => {
     expect(bad?.record.state).toBe('failed');
   });
   it.each([
-    ['claude-cli', { exec: async () => undefined }],
-    ['devops-box', { probeBwrap: () => ({ ok: false, reason: 'x' }) }],
-    ['docker-daemon', { rootlessDaemon: async () => false }],
+    ['claude-cli', { exec: async () => undefined }, 'optional'],
+    ['devops-box', { probeBwrap: () => ({ ok: false, reason: 'x' }) }, 'warning'],
     [
       'sealing-key',
       {
@@ -297,8 +297,17 @@ describe('legacy checks as records', () => {
           throw new Error('x');
         },
       },
+      'warning',
     ],
-    ['repos', { scanAllRepos: async () => [] }],
+    ['repos', { scanAllRepos: async () => [] }, 'optional'],
+  ] as const)('%s ok and not needs_you without a fix', async (id, over, state) => {
+    const good = (await evaluateLegacy(stubProbes())).evals.find((e) => e.record.id === id);
+    const bad = (await evaluateLegacy(stubProbes(over as never))).evals.find((e) => e.record.id === id);
+    expect(good?.record.state).toBe('ok');
+    expect(bad?.record.state).toBe(state);
+  });
+  it.each([
+    ['docker-daemon', { rootlessDaemon: async () => false }],
     ['yt-dlp', { ytDlpLines: async () => [{ ok: 'warn' as const, name: 'yt-dlp', detail: 'old' }] }],
     ['pdf-renderer', { pdfStatus: async () => ({ ready: false, reason: 'missing', detail: 'x' }) as never }],
   ] as const)('%s ok and needs_you', async (id, over) => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { PreflightCheck } from './index.ts';
+import type { PreflightCheck, PreflightFixId } from './index.ts';
 
 /**
  * Who runs a fix:
@@ -76,6 +76,69 @@ export function resolveFixes(
     if (resolved) out[check.fixId] = resolved;
   }
   return out;
+}
+
+/**
+ * What the person runs or does for a fix, as one plain command or sentence. The terminal installer's `fix_hint` prints
+ * the same text for the manual fixes (apps/server/test/installer-run-checks.test.ts compares them).
+ */
+export const PREFLIGHT_FIX_HINTS: Readonly<Record<PreflightFixId, string>> = {
+  'install-pdf-renderer': 'run guildwise-runner fix install-pdf-renderer',
+  'install-yt-dlp': 'run guildwise-runner fix install-yt-dlp',
+  'userns-bwrap': 'run sudo guildwise-admin fix userns-bwrap',
+  'set-up-docker': 'run sudo guildwise-admin fix set-up-docker',
+  'merge-check-unit': 'run sudo guildwise-admin fix merge-check-unit',
+  'turn-on-windows-feature': 'open the Guildwise app and choose Fix',
+  'install-wsl2': 'open the Guildwise app and choose Fix',
+  'free-disk-space': 'free some disk space, then run guildwise-runner doctor',
+  'connect-code-hosting': 'run guildwise-runner connect github --terminal',
+  'add-ssh-key':
+    "add this computer's SSH key to your code host, or connect it under Settings > Code hosting.",
+  'sign-in-ai': 'run guildwise-runner connect ai --terminal',
+  'install-ai-runtime': 'run guildwise-runner connect ai --terminal',
+  'create-approval-passkey': 'create your approval passkey on the approvals page of this computer',
+  'trust-approval-passkey': 'run guildwise-runner passkey trust',
+  'turn-on-virtualization': 'turn on virtualization in the computer firmware settings, then restart',
+  'upgrade-to-wsl2': 'open the Guildwise app and choose Fix',
+};
+
+/** The one command or sentence that fixes a record on this platform (the CLI doctor prints it under a Needs you line). */
+export function fixCommandOf(fixId: string, platform: FixPlatform): string | undefined {
+  const fix = PREFLIGHT_FIXES[fixId];
+  if (!fix) return undefined;
+  if (fix.runAs !== 'manual' && fix.platforms.includes(platform) && platform !== 'win32') {
+    return fix.runAs === 'runner' ? `guildwise-runner fix ${fixId}` : `sudo guildwise-admin fix ${fixId}`;
+  }
+  return PREFLIGHT_FIX_HINTS[fixId as PreflightFixId];
+}
+
+/**
+ * The web page a fix is done on (relative to the server URL); `:computer` is the computer's id. The web Settings
+ * buttons and the desktop app's Open button use the same table.
+ */
+export const PREFLIGHT_FIX_WEB_PATH: Readonly<Record<PreflightFixId, string>> = {
+  'connect-code-hosting': '/settings/code',
+  'add-ssh-key': '/settings/code',
+  'sign-in-ai': '/settings/ai',
+  'install-ai-runtime': '/settings/ai',
+  'create-approval-passkey': '/workstations/:computer/approvals',
+  'trust-approval-passkey': '/workstations/:computer/approvals',
+  'free-disk-space': '/settings/computers#computer-:computer',
+  'install-wsl2': '/settings/computers#computer-:computer',
+  'upgrade-to-wsl2': '/settings/computers#computer-:computer',
+  'turn-on-virtualization': '/settings/computers#computer-:computer',
+  'turn-on-windows-feature': '/settings/computers#computer-:computer',
+  'install-pdf-renderer': '/settings/computers#computer-:computer',
+  'install-yt-dlp': '/settings/computers#computer-:computer',
+  'userns-bwrap': '/settings/computers#computer-:computer',
+  'set-up-docker': '/settings/computers#computer-:computer',
+  'merge-check-unit': '/settings/computers#computer-:computer',
+};
+
+/** The web path of a fix for one computer; undefined for an unknown fix id. */
+export function fixWebPathOf(fixId: string, computerId: string): string | undefined {
+  const path = (PREFLIGHT_FIX_WEB_PATH as Readonly<Record<string, string>>)[fixId];
+  return path?.replaceAll(':computer', computerId);
 }
 
 /** Ids a given account may run, in the order given; anything else is refused by the caller. */

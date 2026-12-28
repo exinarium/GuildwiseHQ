@@ -19,14 +19,13 @@ describe('doctor text output (golden)', () => {
       'ok    server connection: connected',
       'ok    claude: 2.1.0 (Claude Code)',
       'ok    sandbox: enforced (bubblewrap and socat found)',
-      'ok    docker: Docker version 27.0.1',
       'ok    pinned fetch: gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)',
       'ok    yt-dlp: 2025.01.01 (/t/yt-dlp)',
-      "ok    docker: the runner's own rootless daemon (/run/user/1000/docker.sock)",
+      "ok    docker: the runner's own rootless daemon (/run/user/1000/docker.sock) (Docker version 27.0.1 is installed on this computer.)",
       'ok    devops box: bubblewrap 0.9.0 (the DevOps safety box can start)',
       'ok    sealing key: K1234 (the Workstations page shows the same id)',
       'ok    repos: 1 found under 1 root(s)',
-      'ok    server: https://gw.example.com /api/health -> HTTP 200',
+      'ok    server reachable: https://gw.example.com /api/health -> HTTP 200',
     ];
     const fresh = [
       "ok    disk space: 50.0 GB free on the drive that holds the runner's data.",
@@ -35,6 +34,48 @@ describe('doctor text output (golden)', () => {
       'ok    approval passkey: Created on this computer.',
     ];
     expect(renderText(evals)).toEqual([...legacy, ...fresh]);
+    expect(exitCodeOf(evals)).toBe(0);
+  });
+
+  it('a clean Mac without Docker and with no repositories: nothing needs you, nothing failed', async () => {
+    const evals = await evaluateDoctor(
+      stubProbes({
+        platform: 'darwin',
+        exec: async (bin) =>
+          bin === 'docker'
+            ? undefined
+            : bin === 'socat'
+              ? { exitCode: 0, stdout: 'socat 1.8' }
+              : { exitCode: 0, stdout: '2.1.0 (Claude Code)\n' },
+        sandboxState: () => ({ state: 'enforced', reason: 'sandbox-exec found' }),
+        pgpFound: () => false,
+        policy: () => ({ docker: 'none', passkeys: [] }) as unknown as Policy,
+        scanAllRepos: async () => [],
+        virtualization: { platform: 'darwin', osRelease: () => null, env: {}, windows: async () => null },
+      }),
+    );
+    expect(renderText(evals, 'darwin').slice(0, 15)).toEqual([
+      'ok    node: v22.11.0',
+      'ok    git: git version 2.43.0 (need >= 2.40)',
+      'ok    config: /data/config.json',
+      'ok    PDF renderer: ready (Chrome Headless Shell 131.0, shared verified copy in /b)',
+      'ok    server connection: connected',
+      'ok    claude: 2.1.0 (Claude Code)',
+      'ok    sandbox: enforced (sandbox-exec found)',
+      'off   pinned fetch: gpg is not installed: pinned downloads signed with OpenPGP (aom fetch-pinned) are refused; minisign-signed downloads still work. To turn it on: brew install gnupg',
+      'ok    yt-dlp: 2025.01.01 (/t/yt-dlp)',
+      'off   docker: Off: this runner does not use Docker.',
+      'ok    sealing key: K1234 (the Workstations page shows the same id)',
+      'off   repos: No projects yet: repositories are cloned here when this computer works on a project.',
+      'ok    server reachable: https://gw.example.com /api/health -> HTTP 200',
+      "ok    disk space: 50.0 GB free on the drive that holds the runner's data.",
+      expect.stringMatching(/^ok {4}code hosting: /),
+    ]);
+    const states = evals.map((e) => e.record.state);
+    expect(states).not.toContain('needs_you');
+    expect(states).not.toContain('failed');
+    expect(states).not.toContain('warning');
+    expect(evals.filter((e) => e.record.title === 'Docker')).toHaveLength(1);
     expect(exitCodeOf(evals)).toBe(0);
   });
 
@@ -119,7 +160,8 @@ describe('doctor text output (golden)', () => {
       'FAIL  clamd: clamd not reachable at 127.0.0.1:3310',
       'ok    PDF renderer: ready (Chrome Headless Shell, shared verified copy in /b)',
       'ok    PDF renderer: /data/browsers is no longer used and can be removed',
-      'warn  claude: `claude` not found (only needed for the claude-code runtime)',
+      'warn  server connection: The runner is not running, so it is not connected now.',
+      'off   claude: `claude` not found (only needed for the claude-code runtime)',
       'warn  sandbox: unsandboxed (allowUnsandboxed is on)',
       `ok    test service: web postgres 127.0.0.1:5433 (build, review and test shifts; as of ${at})`,
       `warn  test service: web redis 127.0.0.1:6379 opened but not answering on this workstation (as of ${at})`,
@@ -127,18 +169,17 @@ describe('doctor text output (golden)', () => {
       'warn  handoff checks: web redis 127.0.0.1:6379 not answering now: handoff unit runs that need it will report an environment problem',
       'warn  handoff checks: socat not installed: handoff unit runs cannot reach the test services',
       "ok    test service shm: web postgres 127.0.0.1:5433 shared memory not checked: no running container publishing this port on a Docker daemon this user can read (check with docker inspect -f '{{.HostConfig.ShmSize}}' <container>)",
-      'warn  docker: not found (optional)',
-      'warn  pinned fetch: gpg/gpgv not found: OpenPGP checks of aom fetch-pinned are refused (apt install gnupg gpgv / brew install gnupg)',
-      'warn  yt-dlp: not installed: guildwise-runner extras install yt-dlp',
+      'off   pinned fetch: gpg is not installed: pinned downloads signed with OpenPGP (aom fetch-pinned) are refused; minisign-signed downloads still work. To turn it on: install gnupg with your package manager',
+      'off   yt-dlp: not installed: guildwise-runner extras install yt-dlp',
       'ok    yt-dlp (not used): /usr/bin/yt-dlp',
       "warn  docker: the shared rootless daemon /run/docker-shared.sock (accepted at install: runners that share it can each control the other's containers)",
       'warn  devops box: DevOps cannot work on this computer yet: bwrap missing',
       'warn  docker: a Guildwise server stack runs on this daemon',
       'warn  sealing key: no key file',
-      'warn  repos: 0 found under 1 root(s)',
+      'off   repos: No projects yet: repositories are cloned here when this computer works on a project.',
       'FAIL  repo: /repos/bad is broken: bad object HEAD (remove the empty placeholder files in its .git, or re-clone it)',
       'FAIL  server CA: /etc/ca.pem not used: not a certificate',
-      'FAIL  server: https://gw.example.com unreachable: connect ECONNREFUSED',
+      'FAIL  server reachable: https://gw.example.com unreachable: connect ECONNREFUSED',
       'FAIL  pairing p2: no readable config in /data/pairings/p2',
       'ok    server (Beta): https://beta.example.com /api/health -> HTTP 200',
     ];
@@ -188,6 +229,7 @@ describe('doctor text output (golden)', () => {
       'ok    pinned fetch: gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)',
       'ok    yt-dlp: 2025.01.01 (/t/yt-dlp)',
       'ok    sealing key: K1234 (the Workstations page shows the same id)',
+      'warn  server reachable: Not paired with an organization yet.',
     ];
     const fresh = [
       "ok    disk space: 50.0 GB free on the drive that holds the runner's data.",

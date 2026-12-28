@@ -317,9 +317,15 @@ describe('progress', () => {
     expect(
       (await report({ step: 'x', status: 'info', check: { id: 'Bad Id', state: 'ok' } })).statusCode,
     ).toBe(400);
+    // a state this server does not know (a newer installer) is taken and shown as off, never as a problem
     expect(
       (await report({ step: 'x', status: 'info', check: { id: 'node', state: 'great' } })).statusCode,
-    ).toBe(400);
+    ).toBe(200);
+    expect((await status()).checks.find((c: any) => c.id === 'node')?.state).toBe('optional');
+    // a non-string state is still refused
+    expect((await report({ step: 'x', status: 'info', check: { id: 'node', state: 3 } })).statusCode).toBe(
+      400,
+    );
   });
 
   it('records a failure and rejects bad reports', async () => {

@@ -2419,6 +2419,11 @@ export const PreflightReportMsgSchema = msg('preflight.report', {
   checkedAt: z.iso.datetime(),
 });
 export type PreflightReportMsg = z.infer<typeof PreflightReportMsgSchema>;
+/**
+ * Announced in `welcome.features` by a server that reads the `optional` and `warning` check states. A runner sends any
+ * other server its report through `v1Report` (an older server rejects the whole report on an unknown state).
+ */
+export const PREFLIGHT_STATES_FEATURE = 'preflight-states:2';
 /** Announced in `hello.capabilities` by a runner with the tool manager (trusted list, per-tool Desk requests). */
 export const TOOL_MANAGER_CAPABILITY = 'tool-manager:1';
 /** Announced in `welcome.features` by a server that sends the organization's tool policy with install requests. */
