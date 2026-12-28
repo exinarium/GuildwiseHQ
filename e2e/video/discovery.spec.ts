@@ -94,7 +94,9 @@ test('record the discovery video', async ({ browser }) => {
     await pause(500);
   });
   await narrate('c1-c', async () => {
-    const ceo = dialog.locator('select', { has: dialog.page().locator('option', { hasText: 'With the CEO' }) });
+    const ceo = dialog.locator('select', {
+      has: dialog.page().locator('option', { hasText: 'With the CEO' }),
+    });
     await ceo.scrollIntoViewIfNeeded();
     await ceo.selectOption({ label: 'With the CEO' });
     await pause(1500);
