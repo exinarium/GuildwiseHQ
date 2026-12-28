@@ -5,15 +5,15 @@ What a workstation is, the Add a workstation wizard, installing by hand, Claude 
 - Claude sign-in: The installer asks how agents should use Claude:
 - Installing by hand: Only needed when the guided setup is not an option:
 - Health checks: While the installer runs, this page lists the health checks as they finish: Node, git, Claude, the sandbox, Docker, yt-dlp, your repositories and server connectivity.
-- The Guildwise app: The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal. The runner still does all the work; the app only shows what it needs and runs its fixes.
-- Shifts at once: Open a workstation and set Shifts at once: the runner's own value, a number or Unlimited. The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
+- The Guildwise app: The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal.
+- Shifts at once: Open a workstation and set Shifts at once: the runner's own value, a number or Unlimited.
 - Local model endpoints: A model server on this computer or your private network (llama-server, Ollama, LM Studio, vLLM) is listed under Model providers → Local model endpoints with its context window, as the server reports it or as you enter it.…
 - Shared package caches: Agents of one workstation share its package caches (NuGet, npm, pnpm, pip, Gradle, Maven, Go), kept in the runner's data folder, so each package is downloaded once.
 - Agent toolchains: Agents use the tools found under your home (several .NET SDKs, Node, Go, Python, Java) and any the DevOps engineer registers.
 - Windows: Default: WSL2 (recommended). Install the runner inside a WSL2 Ubuntu distribution and follow the Linux instructions. The installer turns on WSL2 for you; you just follow the steps.…
 - Git hosts: Each repository of a project has a git host: GitHub, GitLab, Bitbucket Cloud, Azure DevOps, or a plain git server.
 - Keep the code on this computer: You do not need a GitHub account to start.
-- Runner updates: The runner on a workstation keeps itself up to date. A few minutes after it starts, and then once a day, it asks the server which runner version is current.…
+- Runner updates: The runner on a workstation keeps itself up to date.
 - Works for: A workstation works only for the organizations you own when you pair it.
 - Reinstalling a runner: Reinstalling means running the Add a workstation command from your own server again.
 - Setting local permissions: In the Guildwise app, one choice. Setup in the app asks one question, Choose how careful to be, with two buttons: Balanced and Strict. Neither is selected for you, and you cannot continue until you click one.…
@@ -21,7 +21,7 @@ What a workstation is, the Add a workstation wizard, installing by hand, Claude 
 - The runner command: Each runner on a computer has its own short command: guildwise-runner for the single runner, guildwise-runner-<name> for a named runner (for example guildwise-runner-uat). The installer places it in /usr/local/bin, owned by root, on Linux and macOS.…
 - Approvals on the workstation: The commands below use the short command; see The runner command for a named runner or a computer not updated yet.
 - Passkey approvals: On the computer itself, the approval passkey created during setup in the Guildwise app (Windows Hello, Touch ID or a security key) signs you in to Approvals on this computer at http://localhost:<port> and approves or refuses each held item with one touch. It stays on that computer.…
-- Signed runners: A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update. The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.
+- Signed runners: A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update.
 - Run every agent on one backend: Under Workstations → Model providers, the workstation's owner can turn on Run every agent on this workstation on one backend and model and pick a backend that is set up there (a gateway, Bedrock or Vertex AI) and a model.…
 - Unpairing: If a workstation goes away (you sold the computer, decommissioned a server), go to Workstations and click Unpair on its card, then confirm.
 - Uninstalling: Unpairing or retiring a computer here does not remove Guildwise from it. One command on the computer removes the runner and everything it owns: its own user and home folder, its service, its private Docker, its certificate copy, its group and its root-owned tools.…

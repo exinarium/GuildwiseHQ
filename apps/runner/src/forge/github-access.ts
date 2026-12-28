@@ -208,7 +208,9 @@ export function recordCreated(store: AccessStore, host: string, repo: RepoId): v
 /**
  * Sign-in finished: connected, account, the default limit when new, the default owner when none. A new host is not
  * confirmed. A re-sign-in keeps an earlier confirmed choice only for the same account and while the default owner is
- * still one the sign-in can see; otherwise the answers are not the person's any more.
+ * still one the sign-in can see; otherwise the answers are not the person's any more. A different account than the
+ * stored one resets the host to the safe limit (only repositories Guildwise creates, no chosen repositories), the new
+ * account as default owner, not confirmed: a sign-in never widens access.
  */
 export function recordSignIn(
   store: AccessStore,
@@ -218,6 +220,18 @@ export function recordSignIn(
   commitAs?: { name: string; email: string },
 ): HostAccess {
   return updateHost(store, host, (h) => {
+    if (h.account && h.account.id !== account.id) {
+      return {
+        ...h,
+        connected: true,
+        account,
+        owners,
+        limit: { ...DEFAULT_LIMIT, repos: [] },
+        defaultOwner: account.login,
+        confirmed: false,
+        ...(h.commitAs ? {} : commitAs ? { commitAs: { ...commitAs, source: 'profile' as const } } : {}),
+      };
+    }
     const keepOwner =
       !!h.defaultOwner && owners.some((o) => o.toLowerCase() === h.defaultOwner?.toLowerCase());
     const sameAccount = h.account?.id === account.id;

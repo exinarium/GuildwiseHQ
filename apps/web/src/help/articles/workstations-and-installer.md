@@ -64,7 +64,9 @@ Afterwards, a workstation's card on the **Workstations** page shows its name and
 
 ## The Guildwise app {#desktop-app}
 
-The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal. The runner still does all the work; the app only shows what it needs and runs its fixes.
+The Guildwise app is a small desktop app for Windows, macOS and Linux that sets up and looks after the runner on your computer, without a terminal.
+
+The runner still does all the work; the app only shows what it needs and runs its fixes.
 
 - **The setup list.** The window, **Guildwise setup**, shows six lines: check this computer, keep the agents separate, build the agents' private space, choose how careful to be, create your approval passkey and connect to your organization, each with a short sentence on what it is for. Each line shows whether it is ok, running, needs you, failed or waiting; before the first check it says **Not checked yet.** Open a line to see the checks under it. Everything else the runner checks is under **More checks**. These are the same checks `guildwise-runner doctor` and the terminal installer run.
 - **Fix and Fix all.** A line that is not green and has a fix shows **Fix**. **Fix all** runs every fix at once. Fixes that need administrator rights are collected and run behind **one** system prompt (UAC on Windows, your password on macOS, the system's own prompt on Linux); the others run without a prompt. After a fix the line is checked again. If you cancel the prompt, the lines say **Administrator rights were not given.** and nothing that needed them was changed: press **Try again as administrator**. A fix that fails shows why, with **Try again**.
@@ -108,7 +110,9 @@ When an update is ready the window says "An update is ready." and the tray has *
 
 ## Shifts at once {#shifts-at-once}
 
-Open a workstation and set **Shifts at once**: the runner's own value, a number or **Unlimited**. The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
+Open a workstation and set **Shifts at once**: the runner's own value, a number or **Unlimited**.
+
+The machine's memory and CPU and the model usage limit still apply, and a platform ceiling, when there is one, is shown.
 
 ## Local model endpoints {#local-endpoints}
 
@@ -212,7 +216,9 @@ If something fails, for example a repository of that name already has commits, t
 
 ## Runner updates {#runner-updates}
 
-The runner on a workstation keeps itself up to date. A few minutes after it starts, and then once a day, it asks the server which runner version is current. When a newer one exists it downloads it, checks that the file is intact, and waits until no agent is working on that workstation before it restarts into the new version. It never cuts a running job short. If the workstation stays busy for a very long time (about six hours) it updates anyway.
+The runner on a workstation keeps itself up to date.
+
+A few minutes after it starts, and then once a day, it asks the server which runner version is current. When a newer one exists it downloads it, checks that the file is intact, and waits until no agent is working on that workstation before it restarts into the new version. It never cuts a running job short. If the workstation stays busy for a very long time (about six hours) it updates anyway.
 
 The runner version is shown under the workstation's name. When there is something to know, a small label appears next to it:
 
@@ -340,7 +346,9 @@ Each passkey approval is bound to that workstation and that exact request. Befor
 
 ## Signed runners {#signed-runners}
 
-A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update. The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.
+A signed runner release carries a signature (minisign) over its manifest, and the runner checks it before every update.
+
+The server's own check at pairing cannot prove what code runs on a remote machine, so the runner's check is the real protection.
 
 - **Official key**: Guildwise Cloud and the official image use the key published by the project.
 - **Your own key**: a self-hosted server can sign its own runner release and trust only that key (`AOM_RUNNER_RELEASE_PUBKEY`). This is optional. See [Open source and self-hosting](/help/open-source-and-self-hosting#security-settings).
