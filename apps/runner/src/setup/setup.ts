@@ -97,7 +97,7 @@ export const ROOTFUL_WARNING = 'Docker detected, not running in rootless mode';
 export const MAC_DOCKER_WARNING =
   'Docker Desktop: containers can read and write the folders Docker Desktop shares, by default all of /Users, your files included; narrow them in Settings > Resources > File sharing.';
 export const SHARED_WARNING =
-  "The runner joins that daemon's group: it can then control every container on that daemon. Runners that share a daemon can each control the other's containers; your typed acceptance records that you chose it.";
+  "The Guildwise app joins that daemon's group: it can then control every container on that daemon. Guildwise apps that share a daemon can each control the other's containers; your typed acceptance records that you chose it.";
 const SHARED_DAEMON_PHRASE = 'shared-daemon';
 const CHANGE_DOCKER_PHRASE = 'change-docker';
 
@@ -151,13 +151,13 @@ const setupHint = (deps: Pick<SetupDeps, 'username' | 'home'>, sub: string): str
 export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<SetupResult> {
   if (deps.uid === 0)
     throw new SetupError(
-      `\`${cliHint('setup')}\` refuses to run as root. Run it as the runner user (\`${dedicatedSetupCommand(deps.platform, opts.instance ?? null)}\`); the root steps it needs are printed for \`guildwise-admin\`.`,
+      `\`${cliHint('setup')}\` refuses to run as root. Run it as the Guildwise app's own user (\`${dedicatedSetupCommand(deps.platform, opts.instance ?? null)}\`); the root steps it needs are printed for \`guildwise-admin\`.`,
     );
   // a named instance is the user it runs as (guildwise-runner-<name>); --instance may only confirm it
   const ownInstance = instanceOfUser(deps.username);
   if (opts.instance !== undefined && isDedicatedUser(deps.username) && opts.instance !== ownInstance)
     throw new SetupError(
-      `this is ${deps.username}, not the runner user of instance ${opts.instance} (${dedicatedUserOf(opts.instance)}): run setup as that user`,
+      `this is ${deps.username}, not the Guildwise app's own user of instance ${opts.instance} (${dedicatedUserOf(opts.instance)}): run setup as that user`,
     );
   const instance = ownInstance ?? opts.instance ?? null;
   const DEDICATED_USER = dedicatedUserOf(instance);
@@ -182,12 +182,12 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     const want =
       opts.runnerUser ??
       (p
-        ? (await p.confirm(`Run the runner as its own dedicated user ${DEDICATED_USER} (recommended)?`, true))
+        ? (await p.confirm(`Give the Guildwise app its own private space, the user ${DEDICATED_USER} (recommended)?`, true))
           ? 'dedicated'
           : 'current'
         : 'dedicated');
     if (want === 'dedicated') {
-      say(`The runner should run as ${DEDICATED_USER}, not as ${deps.username}. As an administrator, run:`);
+      say(`The Guildwise app should run as ${DEDICATED_USER}, not as ${deps.username}. As an administrator, run:`);
       const cmds = [
         adminCmd(['user', 'create']),
         adminCmd(['service', 'install']),
@@ -195,18 +195,18 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       ];
       for (const c of cmds) say(`  ${c}`);
       say(
-        `(migrate-user only if this user already has a 1.10.0 runner to move.) Then run setup as that user:`,
+        `(migrate-user only if this user already has a 1.10.0 install of the Guildwise app to move.) Then run setup as that user:`,
       );
       say(`  ${dedicatedSetupCommand(deps.platform, instance)}${instance ? ` --instance ${instance}` : ''}`);
       return { policy: null, adminCommands: cmds, exitCode: 3, wrote: false };
     }
     if (instance)
       throw new SetupError(
-        `--instance ${instance} needs the dedicated runner user ${DEDICATED_USER} (not --runner-user current)`,
+        `--instance ${instance} needs the Guildwise app's own user ${DEDICATED_USER} (not --runner-user current)`,
       );
     mode = 'current';
     say(
-      `The runner keeps running as ${deps.username}. It refuses to start while ${deps.username} is root-equivalent (passwordless sudo, the docker group, a writable socket of another Docker daemon) unless you accept that below.`,
+      `The Guildwise app keeps running as ${deps.username}. It refuses to start while ${deps.username} is root-equivalent (passwordless sudo, the docker group, a writable socket of another Docker daemon) unless you accept that below.`,
     );
   }
   next.runnerUser = {
@@ -223,11 +223,11 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   const clones = clonesDir(deps.home, mode);
   ensureClonesDir(clones);
   note(
-    `The runner works only in its own clones under ${clones}; you get its work through git (by default it pushes branches to your remote).`,
+    `The Guildwise app works only in its own clones under ${clones}; you get its work through git (by default it pushes branches to your remote).`,
   );
   if (p && posix && mode === 'dedicated') {
     if (
-      await p.confirm("Also let a person on this machine fetch from the runner's clones (read-only)?", false)
+      await p.confirm("Also let a person on this machine fetch from the Guildwise app's clones (read-only)?", false)
     ) {
       const gv = await deps.exec.run('git', ['--version']);
       if (!gitVersionAtLeast(gv.stdout, MIN_FETCH_GIT))
@@ -282,7 +282,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       try {
         saveInvolvementAnswer(dirs, dirname(policyFile), { orgId: o.orgId, level: lvl });
         say(
-          `Involvement: ${INVOLVEMENT_WORDS.levels[lvl].title} for ${o.orgName}. Change what comes to you in Settings > Ada.`,
+          `Involvement: ${INVOLVEMENT_WORDS.levels[lvl].title} for ${o.orgName}. You can change what comes to you later on the website, in Settings for your CEO.`,
         );
         // GW2-07 8.1: row 2 on this computer, once per run (it belongs to the computer, not the organization)
         if (!devopsOffered && devopsOfferApplies(lvl)) {
@@ -296,7 +296,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
           }
         }
       } catch {
-        say('Involvement: not saved here. You can choose it in Settings > Ada.');
+        say('Involvement: not saved here. You can choose it later on the website, in Settings for your CEO.');
       }
     }
     // GWP-569: a later computer of organizations that already chose Hands-off or Check-ins gets the same row-2
@@ -325,7 +325,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   // UAT 1.10.0 finding 2: a grant for an agent the server no longer reports moves to the current helper (logged)
   for (const g of replacedGrants(choices))
     say(
-      `DevOps grant for ${g.orgName}: now the current helper${g.agentName ? ` "${g.agentName}"` : ''} (agent ${g.to}); the old agent ${g.from} is no longer this workstation's helper and was dropped.`,
+      `DevOps grant for ${g.orgName}: now the current helper${g.agentName ? ` "${g.agentName}"` : ''} (agent ${g.to}); the old agent ${g.from} is no longer this computer's helper and was dropped.`,
     );
 
   // ---- 4. Docker for the runner [R20 step 4, DESIGN deps-without-sudo §3]
@@ -379,8 +379,8 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       if (
         !(await typed(
           mac
-            ? 'Docker Desktop makes the runner user root-equivalent inside Docker.'
-            : 'The installed Docker daemon makes the runner user root-equivalent.',
+            ? 'Docker Desktop makes the Guildwise app\'s user root-equivalent inside Docker.'
+            : 'The installed Docker daemon makes the Guildwise app\'s user root-equivalent.',
           ROOT_EQUIVALENT_PHRASE,
         ))
       )
@@ -404,12 +404,12 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   if (!keep && docker === 'host' && !accept) {
     accept = await typed(
       mac
-        ? 'Docker Desktop makes the runner user root-equivalent inside Docker.'
-        : 'The installed Docker daemon makes the runner user root-equivalent.',
+        ? 'Docker Desktop makes the Guildwise app\'s user root-equivalent inside Docker.'
+        : 'The installed Docker daemon makes the Guildwise app\'s user root-equivalent.',
       ROOT_EQUIVALENT_PHRASE,
     );
     if (!accept) {
-      say('Not accepted: the runner gets no Docker.');
+      say('Not accepted: the Guildwise app gets no Docker.');
       docker = 'none';
     }
   }
@@ -420,7 +420,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       say(SHARED_WARNING);
       acceptShared = await typed('', SHARED_DAEMON_PHRASE);
       if (!acceptShared) {
-        say('Not accepted: the runner gets its own rootless Docker instead.');
+        say('Not accepted: the Guildwise app gets its own rootless Docker instead.');
         docker = 'rootless';
       }
     }
@@ -430,14 +430,14 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   if (mode === 'current' && posix && !mac && (docker === 'rootless' || docker === 'none') && !accept) {
     const reach = await dockerGroupsOf(deps);
     if (reach.length > 0) {
-      const why = `${deps.username} is in ${reach.join(', ')}, which reaches a Docker daemon: the runner would refuse to start (the start-up check), and setup does not change your groups.`;
+      const why = `${deps.username} is in ${reach.join(', ')}, which reaches a Docker daemon: the Guildwise app would refuse to start (the start-up check), and setup does not change your groups.`;
       if (!p)
         throw new SetupError(
-          `${why} Use a dedicated runner user (--runner-user dedicated, recommended) or the installed Docker (--docker host --accept-root-equivalent).`,
+          `${why} Give the Guildwise app its own private space (--runner-user dedicated, recommended) or the installed Docker (--docker host --accept-root-equivalent).`,
         );
       say(why);
       const pick = await p.choose(
-        '1) a dedicated runner user (recommended), 2) the installed Docker (root-equivalent)',
+        '1) a private space for the Guildwise app (recommended), 2) the installed Docker (root-equivalent)',
         ['1', '2'] as const,
         '1',
       );
@@ -449,7 +449,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
         return { policy: null, adminCommands: cmds, exitCode: 3, wrote: false };
       }
       accept = await typed(
-        'The installed Docker daemon makes the runner user root-equivalent.',
+        'The installed Docker daemon makes the Guildwise app\'s user root-equivalent.',
         ROOT_EQUIVALENT_PHRASE,
       );
       if (!accept) throw new SetupError('not accepted: nothing was written');
@@ -458,7 +458,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   }
   if (!accept && p && mode === 'current' && posix)
     accept = await typed(
-      `If ${deps.username} is root-equivalent, the runner refuses to start. Accept starting anyway, with a warning?`,
+      `If ${deps.username} is root-equivalent, the Guildwise app refuses to start. Accept starting anyway, with a warning?`,
       ROOT_EQUIVALENT_PHRASE,
     ).catch(() => false);
   if (keep) {
@@ -502,13 +502,13 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   else if (p && current.allowUnsignedUpdatesFrom.length > 0) {
     const keep: string[] = [];
     for (const o of current.allowUnsignedUpdatesFrom)
-      if (await p.confirm(`Keep accepting unsigned runner updates from ${o} (test machines only)?`, true))
+      if (await p.confirm(`Keep accepting unsigned updates of the Guildwise app from ${o} (test machines only)?`, true))
         keep.push(o);
     next.allowUnsignedUpdatesFrom = keep;
   }
   if (current.legacyUpdateOrigin && p) {
     const keep = await p.confirm(
-      `This runner arrived by the old self-update. Keep accepting unsigned updates from your server ${current.legacyUpdateOrigin}, as before?`,
+      `The Guildwise app on this computer arrived by the old self-update. Keep accepting unsigned updates from your server ${current.legacyUpdateOrigin}, as before?`,
       true,
     );
     if (!keep) delete next.legacyUpdateOrigin;
@@ -529,11 +529,11 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   note('');
   note(`Local policy written to ${policyFile} (mode 600):`);
   note(
-    `  runner user      ${mode === 'dedicated' ? `${deps.username} (dedicated${instance ? `, instance ${instance}` : ''})` : `${deps.username} (current user)`}`,
+    `  app user         ${mode === 'dedicated' ? `${deps.username} (private space${instance ? `, instance ${instance}` : ''})` : `${deps.username} (current user)`}`,
   );
   note(`  clones           ${clones}`);
   note(
-    `  trust profile    ${written.trustProfile === 'standard' ? `Standard${choices.standardAccepted ? ' (accepted at this keyboard)' : ''}` : 'Strict'}`,
+    `  trust profile    ${written.trustProfile === 'standard' ? `Balanced${choices.standardAccepted ? ' (accepted at this keyboard)' : ''}` : 'Strict'}`,
   );
   if (written.trustProfile === 'standard') {
     const n = Object.keys(written.dependencyInstallRepos ?? {}).length;
@@ -575,7 +575,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   );
   if (written.allowUnsignedUpdatesFrom.length > 0)
     note(`  unsigned updates from ${written.allowUnsignedUpdatesFrom.join(', ')}`);
-  note('  start-up refusal on (a root-equivalent runner user refuses to start unless accepted)');
+  note('  start-up refusal on (the Guildwise app refuses to start as a root-equivalent user unless accepted)');
   // item 6: yt-dlp in the runner's own folder (never system-wide) [S5]
   if (choices.ytdlp) {
     if (deps.installExtra) {
@@ -585,7 +585,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       }));
       say(
         r.ok
-          ? `  video transcripts yt-dlp installed in the runner's own folder (${r.detail})`
+          ? `  video transcripts yt-dlp installed in the Guildwise app's own folder (${r.detail})`
           : `  video transcripts yt-dlp not installed: ${r.detail}. Later: ${setupHint(deps, 'extras install yt-dlp')}`,
       );
     } else say(`  video transcripts run later: ${setupHint(deps, 'extras install yt-dlp')}`);
@@ -624,7 +624,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     );
   }
   note('');
-  note(`Sign in as ${deps.username} where the runner needs it (logins are never copied from another user):`);
+  note(`Sign in as ${deps.username} where the Guildwise app needs it (logins are never copied from another user):`);
   if (deps.platform === 'darwin' && mode === 'dedicated') {
     note(
       `  claude setup-token   then: ${cliHint('auth oauth-token')}   (a daemon user has no login keychain)`,

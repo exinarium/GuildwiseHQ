@@ -412,7 +412,7 @@ export class Approvals {
     for (const e of groupAuditEntries(gid, state, shown.hash, view?.summary ?? '', out))
       write?.(by === 'passkey' ? { ...e, device: 'passkey' } : e);
     this.deps.log.info(
-      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} ${by === 'passkey' ? 'with a passkey' : 'on the workstation'} (${out.length} steps)`,
+      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} ${by === 'passkey' ? 'with a passkey' : 'on the computer'} (${out.length} steps)`,
     );
     void this.tick();
     return out;
@@ -583,7 +583,7 @@ export class Approvals {
         })
       : ({
           ok: false,
-          reason: 'this runner does not know its workstation id: approve it on the workstation',
+          reason: "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
         } as const);
     if (!check.ok) return this.passkeyRefused(`${r.kind} ${r.id}`, check.reason);
     this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);
@@ -626,7 +626,7 @@ export class Approvals {
     if (!workstationId)
       return this.passkeyRefused(
         `group ${gid}`,
-        'this runner does not know its workstation id: approve it on the workstation',
+        "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
       );
     const first = members[0]?.passkey;
     const common =
@@ -737,18 +737,18 @@ export class Approvals {
       if (this.running.has(r.id)) continue;
       if (r.state === 'denied') {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'denied on the workstation', { denied: true });
+        this.deps.refuse(r, 'denied on the computer', { denied: true });
         this.deps.log.info(`held ${r.kind} ${r.id} denied on the workstation`);
       } else if (r.state === 'held' && Date.parse(r.expiresAt) <= now) {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'not approved on the workstation within 24 hours');
+        this.deps.refuse(r, 'not approved on the computer within 24 hours');
         this.deps.log.info(`held ${r.kind} ${r.id} expired`);
       } else if (r.state === 'approved') {
         if (this.deps.defer?.(r)) continue;
         this.running.add(r.id);
         this.deps.held.remove(r.id);
         this.deps.log.info(
-          `running ${r.kind} ${r.id}${r.group && r.groupHash ? ` (group ${r.group.id})` : ''}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the workstation'}`,
+          `running ${r.kind} ${r.id}${r.group && r.groupHash ? ` (group ${r.group.id})` : ''}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the computer'}`,
         );
         if (r.kind === 'env.ensure' || r.actions?.length)
           for (const a of r.actions ?? [])

@@ -149,7 +149,7 @@ export function findGroup(d: PolicyCliDeps, idOrPrefix: string): HeldGroupView |
 
 export function pendingList(d: PolicyCliDeps): HeldRecord[] {
   const items = d.held.list().filter((r) => r.state === 'held');
-  if (items.length === 0) d.out('Nothing is waiting for an approval on this workstation.');
+  if (items.length === 0) d.out('Nothing is waiting for an approval on this computer.');
   const { groups } = groupsOf(items, items[0]?.pairing ?? '');
   const grouped = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
   for (const g of groups)
@@ -184,7 +184,7 @@ export async function approve(
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
     throw new Error(
-      `setup pending: run \`${cliHint('setup')}\` on this workstation before approving anything`,
+      `setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`,
     );
   if (opts.pin && !r.pin) throw new Error(`--pin applies to deploys only, not to ${r.kind}`);
   // p8: "Yes, and always for these folders" only on an item that names write folders, for its own organization and
@@ -215,8 +215,8 @@ export async function approve(
     const body = r.replay.body as { payload: unknown; artefactPath?: string | null };
     const p = ReleaseSignPayloadSchema.parse(body.payload);
     const key = policy.policy.signingKeys.find((k) => k.keyId === p.keyId);
-    if (!key) throw new Error(`this workstation holds no signing key ${p.keyId}`);
-    if (!body.artefactPath) throw new Error('the artefact to sign is not on this workstation');
+    if (!key) throw new Error(`this computer holds no signing key ${p.keyId}`);
+    if (!body.artefactPath) throw new Error('the artefact to sign is not on this computer');
     const res = await signArtefact({
       payload: p,
       key,
@@ -259,7 +259,7 @@ export async function approve(
         d.out('It runs with the folders open for this request only.');
     }
   }
-  d.out(`Approved ${r.id}; the runner starts it within a few seconds.`);
+  d.out(`Approved ${r.id}; the Guildwise app starts it within a few seconds.`);
   return done;
 }
 
@@ -276,7 +276,7 @@ export async function approveGroup(
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
     throw new Error(
-      `setup pending: run \`${cliHint('setup')}\` on this workstation before approving anything`,
+      `setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`,
     );
   if (opts.pin || opts.alwaysWrites)
     throw new Error(
@@ -297,7 +297,7 @@ export async function approveGroup(
     throw err;
   }
   for (const e of groupAuditEntries(g.id, 'approved', g.hash, g.summary, done)) d.audit?.(e);
-  d.out(`Approved group ${g.id} (${done.length} steps); the runner starts them within a few seconds.`);
+  d.out(`Approved group ${g.id} (${done.length} steps); the Guildwise app starts them within a few seconds.`);
   return done;
 }
 
@@ -333,7 +333,7 @@ export function devopsList(d: PolicyCliDeps): void {
   const granted = d.store.get().devops.agents;
   if (!offers.length && !Object.keys(granted).length) {
     d.out(
-      'No organization offers a DevOps engineer for this workstation yet (start the runner once after pairing).',
+      'No organization offers a DevOps engineer for this computer yet (start the Guildwise app once after pairing).',
     );
     return;
   }
@@ -341,7 +341,7 @@ export function devopsList(d: PolicyCliDeps): void {
     const g = granted[o.orgId];
     d.out(`${o.orgName}  organization ${o.orgId}  (the server says you are ${o.role})`);
     if (!o.devopsAgentId)
-      d.out('  DevOps engineer: none on this workstation yet (hire one, then run this again)');
+      d.out('  DevOps engineer: none on this computer yet (hire one, then run this again)');
     else d.out(`  DevOps engineer: agent ${o.devopsAgentId}`);
     if (g)
       d.out(
@@ -365,11 +365,11 @@ export function devopsGrant(d: PolicyCliDeps, orgId: string, agentIdArg?: string
     );
   if (!agentId || !UUID.test(agentId))
     throw new Error(
-      `no DevOps engineer is known for organization ${orgId} on this workstation: pass --agent <agent-id> (\`${cliHint('devops list')}\` shows the ids)`,
+      `no DevOps engineer is known for organization ${orgId} on this computer: pass --agent <agent-id> (\`${cliHint('devops list')}\` shows the ids)`,
     );
   const p = d.store.update((p) => grants.devopsGrant(p, orgId, agentId));
   d.out(
-    `DevOps agent ${agentId} may now serve organization ${orgId} on this workstation (outside the sandbox).`,
+    `DevOps agent ${agentId} may now serve organization ${orgId} on this computer (outside the private space).`,
   );
   if (p.devopsRequests === 'ask')
     d.out(`Every DevOps task not started here still waits for \`${cliHint('approve')}\`.`);
@@ -446,8 +446,8 @@ export function devopsInstallCli(d: PolicyCliDeps, value: string): Policy {
   const p = d.store.update((p) => grants.devopsInstall(p, value === 'on'));
   d.out(
     value === 'on'
-      ? 'DevOps helpers may now install the tools your projects need (in the runner\'s own folder). The running runner turns on "Install packages and tools" for this workstation within a few seconds; DevOps requests that waited for it continue.'
-      : 'DevOps helpers may no longer install tools here. The running runner turns off "Install packages and tools" for this workstation.',
+      ? 'DevOps helpers may now install the tools your projects need (in the Guildwise app\'s own folder). The running Guildwise app turns on "Install packages and tools" for this computer within a few seconds; DevOps requests that waited for it continue.'
+      : 'DevOps helpers may no longer install tools here. The running Guildwise app turns off "Install packages and tools" for this computer.',
   );
   return p;
 }
@@ -477,7 +477,7 @@ export function repoScripts(d: PolicyCliDeps, url: string, allow: boolean): Poli
   const p = d.store.update((p) => grants.repoScripts(p, url, allow));
   d.out(
     allow
-      ? `Installs of ${key} may run their scripts on this workstation (environment set-up: outside the sandbox; "aom devops install": inside it).`
+      ? `Installs of ${key} may run their scripts on this computer (environment set-up: outside the private space; "aom devops install": inside it).`
       : `Installs of ${key} run without scripts again.`,
   );
   return p;
@@ -575,7 +575,7 @@ export async function unsignedOrigin(d: PolicyCliDeps, origin: string, allow: bo
     allow &&
     !(await confirm(
       d,
-      `Accept UNSIGNED runner updates from ${origin}? Only for test machines: that server can then run any code here.`,
+      `Accept UNSIGNED updates of the Guildwise app from ${origin}? Only for test machines: that server can then run any code here.`,
     ))
   )
     throw new Error('not changed');
@@ -586,7 +586,7 @@ export async function unsignedOrigin(d: PolicyCliDeps, origin: string, allow: bo
 
 export function passkeyList(d: PolicyCliDeps): void {
   const p = d.store.get();
-  d.out('Trusted on this workstation:');
+  d.out('Trusted on this computer:');
   if (p.passkeys.length === 0) d.out('  (none)');
   for (const k of p.passkeys)
     d.out(`  ${k.credentialId.slice(0, 12)}...  ${k.name ?? ''}  ${k.origin}  trusted ${k.trustedAt ?? ''}`);
@@ -613,7 +613,7 @@ export async function passkeyTrust(d: PolicyCliDeps, prefix?: string): Promise<P
   d.out(
     `For ${o.rpId} (${o.origin}). It will be able to approve a pinned redeploy at a new commit and a recipe write.`,
   );
-  if (!(await confirm(d, 'Trust this passkey on this workstation?'))) throw new Error('not trusted');
+  if (!(await confirm(d, 'Trust this passkey on this computer?'))) throw new Error('not trusted');
   const p = d.store.update((p) => grants.passkeyTrust(p, o, d.now?.() ?? Date.now()));
   d.passkeys.removeOffer(o.credentialId);
   d.out('Trusted.');
@@ -690,11 +690,11 @@ export function registerPolicyCommands(
 ): void {
   program
     .command('pending')
-    .description('list what waits for a local approval on this workstation')
+    .description('list what waits for a local approval on this computer')
     .action(run(() => pendingList(make())));
   program
     .command('approve <id>')
-    .description('show a held command exactly as the runner received it, and run it after your yes')
+    .description('show a held command exactly as the Guildwise app received it, and run it after your yes')
     .option('--pin', 'deploys: run unchanged redeploys of this command without asking from now on')
     .option(
       '--always-writes',
@@ -733,7 +733,7 @@ export function registerPolicyCommands(
   devops
     .command('list')
     .description(
-      'the organizations, their DevOps engineer on this workstation and the local grants (the ids `grant` takes)',
+      'the organizations, their DevOps engineer on this computer and the local grants (the ids `grant` takes)',
     )
     .action(run(() => devopsList(make())));
   devops
@@ -742,13 +742,13 @@ export function registerPolicyCommands(
       '--agent <agent-id>',
       'the DevOps agent of that organization (default: the one `devops list` shows)',
     )
-    .description('let that DevOps agent work outside the sandbox on this workstation')
+    .description('let that DevOps agent work outside the private space on this computer')
     .action(run((org: string, o: { agent?: string }) => devopsGrant(make(), org, o.agent)));
   devops.command('revoke <organization-id>').action(run((org: string) => devopsRevoke(make(), org)));
   devops
     .command('install <on|off>')
     .description(
-      "whether DevOps helpers may install the tools your projects need (sets the workstation's Install switch)",
+      "whether DevOps helpers may install the tools your projects need (sets the computer's Install switch)",
     )
     .action(run((v: string) => devopsInstallCli(make(), v)));
   devops
@@ -811,7 +811,7 @@ export function registerPolicyCommands(
   passkey.command('trust [credential-id]').action(run((p?: string) => passkeyTrust(make(), p)));
   passkey.command('remove <credential-id>').action(run((p: string) => passkeyRemove(make(), p)));
 
-  const signing = program.command('signing').description('release signing keys on this workstation (R30)');
+  const signing = program.command('signing').description('release signing keys on this computer (R30)');
   signing
     .command('add-key')
     .requiredOption('--key-id <id>', 'the minisign key id')
@@ -843,13 +843,13 @@ export function registerPolicyCommands(
 
   const policy = program
     .command('policy')
-    .description("print this workstation's local policy (policy.json)")
+    .description("print this computer's local policy (policy.json)")
     .action(
       run(() => {
         const d = make();
         const r = d.store.read();
         if (r.error) d.out(`INVALID (${r.error}): the safe defaults apply until it is fixed`);
-        else if (r.adoptable) d.out('NOT SEALED YET: the runner seals it at its next start');
+        else if (r.adoptable) d.out('NOT SEALED YET: the Guildwise app seals it at its next start');
         else if (!r.missing) d.out(`sealed with ${join(d.store.dir, POLICY_KEY_FILE)}`);
         d.out(d.store.file);
         show(d, r.policy);
@@ -857,12 +857,12 @@ export function registerPolicyCommands(
     );
   policy
     .command('accept')
-    .description('after a change made outside the runner (or a lost key): show the file and seal it as it is')
+    .description('after a change made outside the Guildwise app (or a lost key): show the file and seal it as it is')
     .action(run(() => policyAccept(make())));
   policy
     .command('record-shared-docker')
     .description(
-      'installer step after `guildwise-admin docker shared`: record the accepted shared rootless Docker daemon in the sealed policy (existing key only)',
+      'setup step after `guildwise-admin docker shared`: record the accepted shared rootless Docker daemon in the sealed policy (existing key only)',
     )
     .action(run(() => policyRecordSharedDocker(make())));
 }
@@ -910,7 +910,7 @@ export async function policyAccept(d: PolicyCliDeps): Promise<void> {
   if (!(await confirm(d, 'Seal this policy as the approval settings of this computer?')))
     throw new Error('not accepted');
   d.store.accept();
-  d.out('Sealed. The runner uses it from now on.');
+  d.out('Sealed. The Guildwise app uses it from now on.');
 }
 
 /** `guildwise-runner toolchain approve <hash>` (T2, D2): shows the entry and pins it after a typed yes. */
