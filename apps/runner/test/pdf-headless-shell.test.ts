@@ -79,22 +79,22 @@ describe('the PDF renderer uses the verified shared browser', () => {
   it('unpinned platform: not ready, and render fails as pdf_unavailable with a clear detail and nothing downloaded', async () => {
     const r = chromiumPdfRenderer({
       toolchainsRoot: tmp(),
-      locate: () => ({ supported: false, reason: 'not managed' }),
+      locate: () => ({ supported: false, cause: 'platform', reason: 'not managed' }),
     });
     const st = await r.status();
     expect(st).toMatchObject({ ready: false, reason: 'unpinned' });
-    expect(!st.ready && st.detail).toContain('no verified Chromium for this');
+    expect(!st.ready && st.detail).toContain('until Guildwise is updated');
     const err = await r.render('<p>secret</p>', AbortSignal.timeout(5000)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PdfError);
     expect(err).toMatchObject({ code: 'pdf_unavailable', reason: 'unpinned' });
-    expect((err as PdfError).detail).toContain('no verified Chromium for this');
+    expect((err as PdfError).detail).toContain('until Guildwise is updated');
     expect((err as PdfError).message).not.toContain('secret');
   });
 
   it('a runner version without a pinned build is unpinned too', async () => {
     const r = chromiumPdfRenderer({
       toolchainsRoot: tmp(),
-      locate: () => ({ supported: false, reason: 'no pinned Chromium for Playwright 9.9' }),
+      locate: () => ({ supported: false, cause: 'version', reason: 'no pinned Chromium for 9.9' }),
     });
     expect(await r.status()).toMatchObject({ ready: false, reason: 'unpinned' });
   });

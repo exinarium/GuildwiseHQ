@@ -137,7 +137,11 @@ docker_later_hint() {
 # The browser that makes the PDF copy of a form's answers. Never fatal: the copies stay off until it works.
 install_pdf_renderer() {
   note "Installing the browser for PDF copies of form answers (a download of roughly 100 MB) ..."
-  if runner pdf-renderer install >/dev/null 2>&1; then good "PDF renderer installed"; return; fi
+  local rc=0
+  runner pdf-renderer install >/dev/null 2>&1 || rc=$?
+  if [ "$rc" = 0 ]; then good "PDF renderer installed"; return; fi
+  # exit 2: nothing a person can repair here
+  if [ "$rc" = 2 ]; then step_warn "PDF copies of form answers are not available on this computer until Guildwise is updated."; return; fi
   step_warn "Could not install the PDF renderer. PDF copies of form answers stay off until \`guildwise-runner pdf-renderer install\` succeeds."
 }
 

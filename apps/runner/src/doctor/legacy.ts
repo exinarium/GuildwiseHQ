@@ -9,7 +9,7 @@ import { caLine, type InstanceCa, tlsHint } from '../health/instance-ca.ts';
 import type { PairingEntry } from '../pairings.ts';
 import type { Policy } from '../policy/schema.ts';
 import type { TestServicesSeen } from '../sandbox/test-services.ts';
-import { type PdfStatus, pdfStatusText } from '../storage/pdf.ts';
+import { type PdfStatus, pdfRepairable, pdfStatusText } from '../storage/pdf.ts';
 import type { DoctorLine } from '../toolchain/extras.ts';
 import { instanceId } from './ids.ts';
 import { type Evaluated, type LegacyOk, stateOfLegacy, type TextLine } from './types.ts';
@@ -130,7 +130,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
       pdfStatusText(st),
       'pdf-renderer',
       'PDF renderer',
-      st.ready ? undefined : 'install-pdf-renderer',
+      pdfRepairable(st) ? 'install-pdf-renderer' : undefined,
     );
     const old = join(p.paths.root, 'browsers');
     if (p.exists(old))

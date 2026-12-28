@@ -215,7 +215,11 @@ install_claude_code() {
 install_pdf_renderer() {
   note "Installing the browser for PDF copies of form answers (a download of roughly 100 MB) ..."
   # Its system libraries and fonts are in the baseline; the runner downloads the browser for itself, without root.
-  if runner pdf-renderer install >/dev/null 2>&1; then good "PDF renderer installed for ${RUNNER_NAME}"; return; fi
+  local rc=0
+  runner pdf-renderer install >/dev/null 2>&1 || rc=$?
+  if [ "$rc" = 0 ]; then good "PDF renderer installed for ${RUNNER_NAME}"; return; fi
+  # exit 2: nothing a person can repair here
+  if [ "$rc" = 2 ]; then step_warn "PDF copies of form answers are not available on this computer until Guildwise is updated."; return; fi
   step_warn "Could not install the PDF renderer. PDF copies of form answers stay off until \`guildwise-runner pdf-renderer install\` succeeds."
 }
 

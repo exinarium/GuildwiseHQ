@@ -8,6 +8,7 @@ import {
 } from '@aom/shared';
 import { execa } from 'execa';
 import { describe, expect, it } from 'vitest';
+import { PDF_UPDATE_NEEDED, pdfPlatformUnsupported } from '../src/browser/status.ts';
 import { aiSignInCheck } from '../src/doctor/checks/ai-sign-in.ts';
 import { freeDiskCheck } from '../src/doctor/checks/disk.ts';
 import { gitHostCheck, remoteHost } from '../src/doctor/checks/git-host.ts';
@@ -305,6 +306,40 @@ describe('legacy checks as records', () => {
     const bad = (await evaluateLegacy(stubProbes(over as never))).evals.find((e) => e.record.id === id);
     expect(good?.record.state).toBe('ok');
     expect(bad?.record.state).toBe('needs_you');
+  });
+});
+
+describe('the PDF renderer offer (Fix it now?)', () => {
+  const pdfRecord = async (st: object) =>
+    (await evaluateLegacy(stubProbes({ pdfStatus: async () => st as never }))).evals.find(
+      (e) => e.record.id === 'pdf-renderer',
+    )?.record;
+  const PLAIN = /playwright|chromium|checksum|@|downgrade|install|\d+\.\d+/i;
+
+  it('a missing browser is offered the fix', async () => {
+    expect((await pdfRecord({ ready: false, reason: 'missing', detail: 'x' }))?.fixId).toBe(
+      'install-pdf-renderer',
+    );
+  });
+  it.each([
+    ['version', PDF_UPDATE_NEEDED],
+    ['platform', pdfPlatformUnsupported('win32-x64')],
+  ])('an unpinned %s gets no offer and the plain update-needed sentence', async (_c, detail) => {
+    const r = await pdfRecord({
+      ready: false,
+      reason: 'unpinned',
+      detail,
+      internal: 'playwright-core 1.66.1 x',
+    });
+    expect(r?.fixId).toBeUndefined();
+    expect(r?.state).toBe('needs_you');
+    expect(r?.detail).toContain('until Guildwise is updated');
+    expect(r?.detail).not.toMatch(PLAIN);
+  });
+  it('an untrusted folder gets no offer', async () => {
+    expect(
+      (await pdfRecord({ ready: false, reason: 'untrusted', detail: 'changed' }))?.fixId,
+    ).toBeUndefined();
   });
 });
 
