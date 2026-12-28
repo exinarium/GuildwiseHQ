@@ -224,6 +224,8 @@ export function killRunner(signal: NodeJS.Signals = 'SIGKILL', home = paths.runn
   } catch {
     /* already gone */
   }
+  // A pause (SIGSTOP) and its continue (SIGCONT) keep the runner alive: it must stay known for the next signal and for the stop at the end.
+  if (signal === 'SIGSTOP' || signal === 'SIGCONT') return;
   current.delete(home);
   forgetPid(home);
 }

@@ -142,10 +142,10 @@ test('setup: a paired mock runner, project HRB on the toy repo, a senior reviewe
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Model').fill('opus');
   await form.getByLabel('Name theme').selectOption('birds');
-  const chip = form.getByTestId('name-suggestions').getByRole('button').first();
-  await expect(chip).toBeVisible();
   const birds = ['Heron', 'Kestrel', 'Wren', 'Osprey', 'Finch', 'Plover'];
-  expect(birds).toContain(await chip.innerText());
+  const chip = form.getByTestId('name-suggestions').getByRole('button').first();
+  // Before the names have loaded the first button is "More": wait for a real name.
+  await expect(chip).toHaveText(new RegExp(`^(${birds.join('|')})$`));
   await form.getByLabel('Name', { exact: true }).fill('Bea');
   await form.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(agentCard('Bea')).toBeVisible();

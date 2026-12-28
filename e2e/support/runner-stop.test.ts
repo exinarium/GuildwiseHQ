@@ -8,7 +8,7 @@ import { test } from 'node:test';
 const dir = mkdtempSync(join(tmpdir(), 'aom-e2e-stop-'));
 process.env.AOM_E2E_DIR = dir;
 const { paths } = await import('./env.ts');
-const { stopOtherSpecsRunners, stopRunnerSync } = await import('./runner.ts');
+const { killRunner, stopOtherSpecsRunners, stopRunnerSync } = await import('./runner.ts');
 
 /** Running, not a zombie (a stopped child of this process stays one until it is reaped). */
 const alive = (pid: number): boolean => {
@@ -64,6 +64,18 @@ test('stopOtherSpecsRunners stops runners of other spec files, not the default h
   } finally {
     process.kill(-chain.pid, 'SIGKILL');
   }
+});
+
+test('a pause and a continue keep the runner known, so the stop at the end still finds it', () => {
+  const a = standIn();
+  record({ [`${dir}/r-d`]: a.pid }, { [`${dir}/r-d`]: 'd.spec.ts' });
+  killRunner('SIGSTOP', `${dir}/r-d`);
+  assert.equal(readPids().runners[`${dir}/r-d`], a.pid);
+  killRunner('SIGCONT', `${dir}/r-d`);
+  assert.equal(readPids().runners[`${dir}/r-d`], a.pid);
+  stopRunnerSync(`${dir}/r-d`);
+  assert.equal(alive(a.pid), false);
+  assert.deepEqual(readPids().runners, {});
 });
 
 test.after(() => {
