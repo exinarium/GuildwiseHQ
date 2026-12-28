@@ -289,7 +289,7 @@ test('GitHub signed in from the web page: the Code hosting line is green with th
   await expect(page.getByRole('heading', { name: 'Code hosting', exact: true })).toBeVisible();
 });
 
-test('GitHub signed out on the computer: the line says why, its one Connect opens Code hosting and leads on to Integrations', async () => {
+test('GitHub signed out on the computer: the line says why and its one Connect opens Code hosting with a GitHub row to connect', async () => {
   await reportCodeHosting({
     detail: 'GitHub sign-in expired on this computer; connect again.',
     state: 'failed',
@@ -304,13 +304,10 @@ test('GitHub signed out on the computer: the line says why, its one Connect open
   await code.getByRole('link', { name: 'Connect' }).click();
   await expect(page).toHaveURL(/\/settings\/code$/);
   await expect(page.getByRole('heading', { name: 'Code hosting', exact: true })).toBeVisible();
-  await expect(page.getByText('Sign in once. No keys to make.')).toBeVisible();
-  // its Connect GitHub leads to today's Integrations, where the user picks the computer to sign in on (the GitHub panel
-  // itself needs the runner's git report and is covered by the github-signin spec)
-  await page.getByRole('link', { name: 'Connect GitHub' }).click();
-  await expect(page).toHaveURL(/\/integrations/);
-  await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
-  await expect(page.getByText('Hlt Up').first()).toBeVisible();
+  await expect(page.getByTestId(`code-computer-${ws.up}`)).toContainText('Hlt Up');
+  const github = page.getByTestId(`code-${ws.up}-github`);
+  await expect(github).toBeVisible();
+  await expect(github.getByRole('button', { name: 'Connect' })).toBeVisible();
 });
 
 test('/settings/tools shows the Tools help and one Settings > Tools breadcrumb', async () => {
