@@ -1,3 +1,5 @@
+import { RUNNER_COMMAND_HELP, RUNNER_COMMAND_PLACEHOLDER } from '../security/runner-command.ts';
+
 /**
  * card 22: where each DevOps switch lives, named the same way in every handoff, Desk item and refusal (a new workstation
  * took five owner steps because the texts did not say where the missing one was).
@@ -12,9 +14,13 @@ export const SWITCH_PLACES = {
     'Approvals on this computer > "The most DevOps may get" > "Extra folders a Desk click may give DevOps"',
 } as const;
 
-/** The `grant` place: the one-time terminal step, with the exact command when the runner could build one. */
+/**
+ * The `grant` place: the one-time terminal step, with the exact command when the runner could build one, else the
+ * placeholder form and how to find the command (never a bare program name that would not work).
+ */
 export function grantPlace(command: string | null | undefined, orgId: string): string {
-  return `a one-time step in a terminal on the workstation: \`${command ?? `guildwise-runner devops grant ${orgId}`}\``;
+  if (command) return `a one-time step in a terminal on the workstation: \`${command}\``;
+  return `a one-time step in a terminal on the workstation: \`${RUNNER_COMMAND_PLACEHOLDER} devops grant ${orgId}\` (${RUNNER_COMMAND_HELP})`;
 }
 
 /** The sentence a write refusal (or an "already approved" answer) ends with: both places a folder write depends on. */

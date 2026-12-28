@@ -1,6 +1,7 @@
 import {
   type HealthComputer,
   type OrgHealthResponse,
+  RUNNER_COMMAND_HELP,
   SAFETY_STATE_WORDS,
   type SafetyState,
 } from '@aom/shared';
@@ -69,10 +70,14 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const fetchMock = vi.fn();
 let safety: { state: SafetyState | null; request: unknown };
+/** The workstation list (what each computer reported about its runner command); empty: the command is unknown. */
+let workstations: unknown[] = [];
+const UNKNOWN_SETUP = '<runner command> setup';
 let post: () => Response;
 const posts: unknown[] = [];
 beforeEach(() => {
   safety = { state: STATE, request: null };
+  workstations = [];
   health = { computers: [computer()], devices: { phones: 0, watches: 0 } };
   post = () => json({ id: '0192f3a0-0000-7000-8000-0000000000aa', commandId: 'c' }, 202);
   posts.length = 0;
@@ -84,6 +89,7 @@ beforeEach(() => {
     }
     if (String(url).endsWith('/safety')) return json(safety);
     if (String(url).includes('/org/health')) return json(health);
+    if (String(url).endsWith('/api/workstations')) return json({ workstations });
     return json({}, 404);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -123,7 +129,7 @@ describe('Settings, Computers: the safety settings of a computer', () => {
     ).toBe('false');
     expect(askButton(d).disabled).toBe(true);
     // Docker, yt-dlp and the test browser only change in the terminal
-    expect(within(d).getAllByText(SAFETY_STATE_WORDS.readOnly)).toHaveLength(3);
+    expect(within(d).getAllByText(SAFETY_STATE_WORDS.readOnly(UNKNOWN_SETUP))).toHaveLength(3);
     expect(posts).toHaveLength(0);
   });
 
@@ -212,8 +218,57 @@ describe('Settings, Computers: the safety settings of a computer', () => {
     safety = { state: { ...STATE, canChange: 'terminal' }, request: null };
     wrap();
     const d = await openSheet();
-    expect(within(d).getByText(SAFETY_STATE_WORDS.terminalOnly('devbox'))).toBeTruthy();
+    expect(within(d).getByText(SAFETY_STATE_WORDS.terminalOnly('devbox', UNKNOWN_SETUP))).toBeTruthy();
     expect(within(d).queryByRole('button', { name: SAFETY_STATE_WORDS.ask('devbox') })).toBeNull();
+  });
+
+  const reported = (cli: string, shortCli: string | null) => ({
+    id: WS,
+    userId: ORG,
+    name: 'devbox',
+    connected: true,
+    localAuthority: { localPolicy: true, setupPending: false, startupRefused: null, held: [], cli, shortCli },
+  });
+
+  it('a named runner with its short command: the terminal lines name that runner, not the default one', async () => {
+    safety = { state: { ...STATE, canChange: 'terminal' }, request: null };
+    workstations = [
+      reported(
+        'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner',
+        'guildwise-runner-uat',
+      ),
+    ];
+    wrap();
+    const d = await openSheet();
+    expect(
+      await within(d).findByText(SAFETY_STATE_WORDS.terminalOnly('devbox', 'guildwise-runner-uat setup')),
+    ).toBeTruthy();
+    expect(within(d).getAllByText('Change it in the terminal: guildwise-runner-uat setup')).toHaveLength(3);
+    expect(within(d).queryByTestId('safety-terminal-help')).toBeNull();
+    expect(within(d).queryByTestId('safety-readonly-help')).toBeNull();
+  });
+
+  it('a Mac not updated by the installer yet: the full command with that runner user and its /var home', async () => {
+    safety = { state: { ...STATE, canChange: 'terminal' }, request: null };
+    const full = 'sudo -u guildwise-runner-uat -H /var/guildwise-runner-uat/.local/bin/guildwise-runner';
+    workstations = [reported(full, null)];
+    wrap();
+    const d = await openSheet();
+    expect(await within(d).findByText(`Change it in the terminal on devbox: ${full} setup`)).toBeTruthy();
+    expect(within(d).getAllByText(`Change it in the terminal: ${full} setup`)).toHaveLength(3);
+  });
+
+  it('an older runner that reported no command: the placeholder and the help line, never the bare program name', async () => {
+    safety = { state: { ...STATE, canChange: 'terminal' }, request: null };
+    workstations = [reported('guildwise-runner', null)];
+    wrap();
+    const d = await openSheet();
+    expect(await within(d).findByTestId('safety-terminal-only')).toHaveTextContent(
+      SAFETY_STATE_WORDS.terminalOnly('devbox', UNKNOWN_SETUP),
+    );
+    expect(within(d).getByTestId('safety-terminal-help')).toHaveTextContent(RUNNER_COMMAND_HELP);
+    expect(within(d).getByTestId('safety-readonly-help')).toHaveTextContent(RUNNER_COMMAND_HELP);
+    expect(d).not.toHaveTextContent(/: guildwise-runner setup/);
   });
 
   it('a click on the preset the computer already has, or an edit back to the same value, changes nothing', () => {

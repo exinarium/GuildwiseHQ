@@ -37,7 +37,8 @@ const RULE1_EXCLUDE = [
 const RULE1_ROOTS = /^(apps|packages|docs|scripts)\/|^README/;
 const TEXT_EXT = /\.(?:[cm]?[jt]sx?|sh|ps1|md|html|json)$/;
 
-const RULE2_ROOTS = /^(apps\/runner\/src|apps\/runner\/admin|apps\/server\/src|apps\/web\/src)\//;
+const RULE2_ROOTS =
+  /^(apps\/runner\/src|apps\/runner\/admin|apps\/server\/src|apps\/web\/src|packages\/shared\/src)\//;
 const RULE2_EXCLUDE = [
   /^apps\/server\/src\/assistant\/pack\//,
   /^apps\/server\/src\/installer\/templates\/windows\.ps1$/,
@@ -45,6 +46,8 @@ const RULE2_EXCLUDE = [
   /^apps\/web\/src\/whats-new\//,
   /(^|\/)test\//,
   /\.test\.[cm]?[jt]sx?$/,
+  // the preflight fix hints move to the builder in their own change (with the shared fix table and its readers)
+  /^packages\/shared\/src\/preflight\/fixes\.ts$/,
   // the builders
   /^apps\/runner\/src\/policy\/local-command\.ts$/,
   /^apps\/runner\/src\/setup\/short-command\.ts$/,
@@ -134,6 +137,13 @@ describe('runner command texts', () => {
     expect(
       scanText('apps/server/src/installer/templates/common.sh', '  say "Run guildwise-runner doctor"'),
     ).toHaveLength(1);
+    // shared words reach the web pages and the runner too (the safety sheet's terminal line)
+    expect(
+      scanText(
+        'packages/shared/src/safety.ts',
+        "  readOnly: 'Change it in the terminal: guildwise-runner setup',",
+      ),
+    ).toEqual([expect.objectContaining({ rule: 2 })]);
   });
 
   it('knows every top-level command the runner registers, so a new verb cannot slip past the guard', () => {

@@ -108,6 +108,18 @@ describe('integration registry', () => {
     if (codex) expect(integrationCli(codex, '', { shortCli: 'guildwise-runner' })).toBe(codex.cli);
   });
 
+  it('every runner command of the registry is a template, so it is always shown with that workstation command', () => {
+    for (const k of INTEGRATION_KINDS) {
+      expect(k.cli, k.id).not.toMatch(/^guildwise-runner\b/);
+      expect(integrationCli(k, 'x', { shortCli: 'guildwise-runner-uat' }), k.id).not.toContain('{runner}');
+    }
+    const jira = integrationKind('jira');
+    if (jira)
+      expect(integrationCli(jira, '', { shortCli: 'guildwise-runner-uat' })).toBe(
+        'guildwise-runner-uat jira-connect',
+      );
+  });
+
   it('builds the forge connect command for that workstation, never a bare program name', () => {
     expect(connectCommand('github')).toBe('<runner command> git-connect github');
     expect(connectCommand('azure-devops', { shortCli: 'guildwise-runner' })).toBe(

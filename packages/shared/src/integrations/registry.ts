@@ -66,8 +66,9 @@ export interface IntegrationKind {
   /** Human text: where the credential is kept on the workstation. */
   storage: string;
   /**
-   * The headless equivalent. `{instance}` is replaced by the instance. A `guildwise-runner ` prefix is a template:
-   * integrationCli() replaces it with the runner command of the workstation.
+   * The headless equivalent. `{instance}` is replaced by the instance. A `{runner} ` prefix stands for the runner
+   * program: integrationCli() replaces it with the runner command of the workstation. Always show it through
+   * integrationCli(), never as it is.
    */
   cli: string;
   /** The runner version that supports web connect for this kind (shown in the "update your runner" banner). */
@@ -177,7 +178,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     test: { label: 'Check the login', what: 'Asks `claude auth status`, then makes one minimal call.' },
     storage:
       'secrets/claude.json (mode 0600), this workstation only. The default login is ~/.claude/.credentials.json.',
-    cli: 'guildwise-runner auth oauth-token',
+    cli: '{runner} auth oauth-token',
     minRunner: MIN_RUNNER,
     minRunnerForInstance: '0.1.33',
     minIntegrationsVersion: 1,
@@ -312,7 +313,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     help: { summary: 'The GitHub CLI login of this machine. It is shared by every pairing on the machine.' },
     test: { label: 'Ask GitHub who you are', what: 'Runs `gh api user` and reads the token scopes.' },
     storage: "The GitHub CLI's own store (keyring or ~/.config/gh), shared by every pairing on this machine.",
-    cli: 'guildwise-runner git-connect github --host {instance}',
+    cli: '{runner} git-connect github --host {instance}',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -359,7 +360,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     help: { summary: 'Your GitLab account (gitlab.com or self-managed).' },
     test: { label: 'Ask GitLab who you are', what: 'GET /api/v4/user and personal_access_tokens/self.' },
     storage: 'secrets/git-tokens.json, sealed (encrypted) with the runner key, this workstation only.',
-    cli: 'guildwise-runner git-connect gitlab --host {instance}',
+    cli: '{runner} git-connect gitlab --host {instance}',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -409,7 +410,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     help: { summary: 'Bitbucket Cloud only signs in with an API token.' },
     test: { label: 'Ask Bitbucket who you are', what: 'GET /2.0/user, then one repository call.' },
     storage: 'secrets/git-tokens.json, sealed (encrypted) with the runner key, this workstation only.',
-    cli: 'guildwise-runner git-connect bitbucket-cloud',
+    cli: '{runner} git-connect bitbucket-cloud',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -464,7 +465,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     help: { summary: 'Azure DevOps repositories, per organization.' },
     test: { label: 'Ask Azure DevOps who you are', what: 'GET _apis/connectionData.' },
     storage: 'secrets/git-tokens.json, sealed (encrypted) with the runner key, this workstation only.',
-    cli: 'guildwise-runner git-connect azure-devops --organization {instance}',
+    cli: '{runner} git-connect azure-devops --organization {instance}',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -485,7 +486,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         flow: 'local_only',
         steps: [
           {
-            text: 'Manage SSH keys from Workstations, Git hosts, or run `guildwise-runner git-connect <provider> --ssh-key` on the workstation.',
+            text: 'Manage SSH keys from Workstations, Git hosts, or run `git-connect <provider> --ssh-key` with the runner command of the workstation (Settings › Computers shows the command of each computer).',
           },
         ],
       },
@@ -495,7 +496,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     },
     test: { label: 'Check SSH', what: 'Runs `ssh -T` or `git ls-remote`.' },
     storage: '~/.ssh/aom_<provider> and secrets/git-ssh.json. The private key never leaves the workstation.',
-    cli: 'guildwise-runner git-connect {provider} --ssh-key',
+    cli: '{runner} git-connect {provider} --ssh-key',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -545,7 +546,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     help: { summary: 'Reads tickets and posts approved updates with your own account.' },
     test: { label: 'Ask Jira who you are', what: 'GET /rest/api/2/myself.' },
     storage: 'secrets/jira.json, sealed (encrypted) with the runner key, this workstation only.',
-    cli: 'guildwise-runner jira-connect',
+    cli: '{runner} jira-connect',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -621,7 +622,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     help: { summary: 'Sends the result of an automation to WhatsApp numbers with your own Meta account.' },
     test: { label: 'Ask WhatsApp about the number', what: 'GET /<phone number ID> (name and number).' },
     storage: "secrets/whatsapp.json, encrypted (AES-256-GCM) with this runner's key, this workstation only.",
-    cli: 'guildwise-runner integrations connect whatsapp {instance}',
+    cli: '{runner} integrations connect whatsapp {instance}',
     minRunner: WHATSAPP_MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -667,7 +668,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     test: { label: 'Get an access token', what: 'Exchanges the key for a token at Google.' },
     storage:
       "secrets/google-sheets.json, encrypted (AES-256-GCM) with this runner's key, this workstation only.",
-    cli: 'guildwise-runner integrations connect google-sheets {instance}',
+    cli: '{runner} integrations connect google-sheets {instance}',
     minRunner: WHATSAPP_MIN_RUNNER,
     minIntegrationsVersion: 1,
   },
@@ -710,7 +711,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     },
     storage:
       "secrets/app-integrations.json, encrypted (AES-256-GCM) with this runner's key, this workstation only. Tokens are kept in memory only.",
-    cli: 'guildwise-runner apps connect github --app-id <id> --installation <id> --key-file <path>',
+    cli: '{runner} apps connect github --app-id <id> --installation <id> --key-file <path>',
     minRunner: '0.1.75',
     minIntegrationsVersion: 1,
   },
@@ -736,7 +737,7 @@ export function validIntegrationInstance(kind: IntegrationKind, instance: string
   return INTEGRATION_INSTANCE_RE.test(instance);
 }
 
-const RUNNER_TEMPLATE = 'guildwise-runner ';
+const RUNNER_TEMPLATE = '{runner} ';
 
 /**
  * The CLI line of a kind with the instance filled in. A runner command is built for that workstation (`runner`, what it
