@@ -1,4 +1,4 @@
-import { SETUP_STEPS } from '@aom/shared';
+import { OFFICE_TEXT, SETUP_STEPS, WIN_SETUP_TEXT } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import type { OsKind } from '../src/core/elevate.ts';
 import { runPlan } from '../src/core/fix-plan.ts';
@@ -34,6 +34,14 @@ const STATES: RunnerState[] = ['not-installed', 'running', 'connecting', 'stoppe
 
 async function visibleTexts(): Promise<string[]> {
   const texts: string[] = [...Object.values(WORDS), ...Object.values(STATE_LABELS)];
+  // the shared Windows setup and office-only texts the desktop shows
+  texts.push(
+    WIN_SETUP_TEXT.olderRunner('Ubuntu'),
+    WIN_SETUP_TEXT.itNote,
+    WIN_SETUP_TEXT.featureNotFinished,
+    OFFICE_TEXT.noAdmin.otherComputerDetail,
+    OFFICE_TEXT.virtualization.serverDetail,
+  );
   for (const os of SYSTEMS) {
     texts.push(
       passkeyWords.create(os),
@@ -114,6 +122,9 @@ describe('plain words in the desktop app', () => {
 
   it('calls the background program Guildwise and the group of agents your team', () => {
     expect(WORDS.runnerNoAnswer).toBe('Guildwise did not answer.');
+    expect(WIN_SETUP_TEXT.olderRunner('Ubuntu')).toBe(
+      'An older Guildwise app is already set up in Ubuntu. Use the terminal setup to move it.',
+    );
     expect(passkeyWords.failed('unavailable')).toBe('Guildwise did not answer. Nothing was saved.');
     expect(WORDS.linkFallback).toBe('Type the code from the Computers page instead.');
     expect(linkWords.failed('signed')).toBe(

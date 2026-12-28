@@ -26,7 +26,7 @@ export const OFFICE_TEXT = {
     askIt: 'Ask my IT person',
     askItDetail: 'A ready-made note saying exactly what gets switched on, and why.',
     otherComputer: 'Use another computer or a server',
-    otherComputerDetail: 'Agents work there. You still run everything from this PC.',
+    otherComputerDetail: 'Your team works there. You still run everything from this PC.',
     retry: 'Try again as administrator',
   },
   virtualization: {
@@ -35,7 +35,7 @@ export const OFFICE_TEXT = {
     showMeHow: 'Show me how',
     showMeHowOn: (model: string): string => `Show me how on a ${model}`,
     server: 'Use an always-on server instead',
-    serverDetail: 'Skip this PC. Agents work on a server you rent.',
+    serverDetail: 'Skip this PC. Your team works on a server you rent.',
     retry: 'I switched it on, check again',
   },
   office: {
