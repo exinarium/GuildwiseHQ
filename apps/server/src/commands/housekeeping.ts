@@ -184,12 +184,12 @@ const SKIP_TEXT: Record<string, string> = {
   unpushed: 'it has commits that are not on origin',
   origin_unreadable: 'origin could not be read',
   protected: 'it is on a protected branch',
-  outside_roots: 'it is outside the workstation folders',
+  outside_roots: 'it is outside the folders of the Guildwise app',
   sync_conflict: 'the working branch conflicts with its remote',
   sync_diverged: 'the working branch and its remote have diverged',
   pr_open: 'its pull request is still open',
   pr_declined_unmerged: 'its pull request was declined and the work is not merged',
-  not_runner_branch: 'the branch was not made by the runner',
+  not_runner_branch: 'the branch was not made by the Guildwise app',
   deferred_shift_running: 'a shift is working in the clone',
   error: 'git failed',
 };
@@ -368,7 +368,9 @@ export async function applyHousekeepingResult(
       if (events.length) await ctx.store.append(events, { tx });
     });
   if (!parsed?.success) {
-    await recordFailed(String(error ?? (parsed ? 'the runner sent an unreadable result' : 'the run failed')));
+    await recordFailed(
+      String(error ?? (parsed ? 'the Guildwise app sent an unreadable result' : 'the run failed')),
+    );
     ctx.services.dispatcher.trigger();
     return;
   }

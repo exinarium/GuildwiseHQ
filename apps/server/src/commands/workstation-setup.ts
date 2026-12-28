@@ -289,7 +289,7 @@ export async function applyRepoCloneResult(
     : {
         ok: false,
         state: 'failed',
-        error: error ?? 'the runner could not clone this repository (is it up to date?)',
+        error: error ?? 'the Guildwise app could not clone this repository (is it up to date?)',
       };
   await withAppendTx(ctx.pool, async (tx) => {
     const repo = await one(tx, 'SELECT * FROM project_repos WHERE id=$1 AND removed_at IS NULL', [
@@ -478,7 +478,7 @@ export async function applyEnvEnsureResult(
         state: 'ready' as const,
         stacks: [],
         tools: [],
-        summary: `Not checked: the runner could not check the environment${error ? ` (${error})` : ''}. Update the runner and check again.`,
+        summary: `Not checked: the Guildwise app could not check the environment${error ? ` (${error})` : ''}. Update the Guildwise app and check again.`,
         logTail: [],
       };
   let askedAgain = false;
@@ -651,7 +651,9 @@ export async function applyInitialCommitResult(
   error: string | undefined,
 ): Promise<void> {
   const parsed = ok ? RepoInitialCommitResultSchema.safeParse(result) : null;
-  const r = parsed?.success ? parsed.data : { ok: false, error: error ?? 'the runner could not do it' };
+  const r = parsed?.success
+    ? parsed.data
+    : { ok: false, error: error ?? 'the Guildwise app could not do it' };
   await withAppendTx(ctx.pool, async (tx) => {
     const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [payload.projectId]);
     if (!project) return;
@@ -919,9 +921,9 @@ export async function applyRightsResult(
   result: unknown,
   error?: string,
 ): Promise<string | null> {
-  if (!ok) return error || 'The runner could not check the rights.';
+  if (!ok) return error || 'The Guildwise app could not check the rights.';
   const parsed = RightsReportSchema.safeParse(result);
-  if (!parsed.success) return 'The runner sent a rights report this server does not understand.';
+  if (!parsed.success) return 'The Guildwise app sent a rights report this server does not understand.';
   const ws = await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [workstationId]);
   if (!ws) return null;
   await ctx.store.append([

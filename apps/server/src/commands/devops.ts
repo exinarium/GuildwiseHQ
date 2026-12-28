@@ -510,8 +510,8 @@ export async function createDevOpsRequestIn(
     throw conflict(
       'no_devops_agent',
       input.strictOrg
-        ? 'this workstation has no DevOps engineer for this organization'
-        : 'this workstation has no DevOps engineer',
+        ? 'this computer has no DevOps engineer for this organization'
+        : 'this computer has no DevOps engineer',
     );
   const requestId = randomUUID();
   const author: Parameters<typeof threadMessage>[2] =

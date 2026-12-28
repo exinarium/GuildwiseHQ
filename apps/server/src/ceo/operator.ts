@@ -456,7 +456,7 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
       act: {
         action: 'pin-bump',
         params: { item: n.id },
-        reason: `The pin lags the latest merge (${short(merge.commit)}): asking the workstation to move it.`,
+        reason: `The pin lags the latest merge (${short(merge.commit)}): asking the computer to move it.`,
       },
     });
   }

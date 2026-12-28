@@ -597,7 +597,7 @@ export async function unlinkWorkstationIn(
       [id],
     );
     events.push(
-      ...failDevopsRequestEvents(requests, why, 'The workstation was unpaired; the request failed.', {
+      ...failDevopsRequestEvents(requests, why, 'The computer was unpaired; the request failed.', {
         keepSwitchItems: true,
       }),
     );
@@ -631,11 +631,11 @@ export async function unlinkWorkstationIn(
       tx,
       id,
       { userId: user.id },
-      'The workstation was unpaired; the request failed.',
+      'The computer was unpaired; the request failed.',
     );
     await exec(
       tx,
-      `UPDATE runner_commands SET status='failed', last_error='workstation unpaired' WHERE workstation_id=$1 AND status IN ('pending','sent')`,
+      `UPDATE runner_commands SET status='failed', last_error='computer unpaired' WHERE workstation_id=$1 AND status IN ('pending','sent')`,
       [id],
     );
     // A pending rotated token must not let the runner back in.

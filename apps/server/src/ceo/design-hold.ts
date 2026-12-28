@@ -3,6 +3,7 @@ import { agentActor, projectScope } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { DEFAULT_CEO_NAME } from '../push/ceo-name.ts';
 import { involvementLevelOf } from './involvement.ts';
 import { releaseHeldEvents } from './signals.ts';
 
@@ -20,7 +21,9 @@ export async function escalateDesignToOwner(
 ): Promise<number> {
   if (!deskItemId) throw new Error(`card ${cardId} has no approval item to escalate`);
   return withAppendTx(ctx.pool, async (tx) => {
-    const events = await releaseHeldEvents(tx, [deskItemId], `Ada asks you to decide: ${note}`, {
+    const ceo = await one<{ name: string | null }>(tx, 'SELECT name FROM agents WHERE id=$1', [agentId]);
+    const name = ceo?.name?.trim() || DEFAULT_CEO_NAME;
+    const events = await releaseHeldEvents(tx, [deskItemId], `${name} asks you to decide: ${note}`, {
       kind: 'agent',
       agentId,
       role: 'ceo',

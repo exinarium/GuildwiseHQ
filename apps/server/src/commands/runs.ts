@@ -585,7 +585,7 @@ export async function startRunIn(
   if (!(await workstationServesOrg(tx, ws.id, project.org_id)))
     throw conflict(
       'workstation_not_serving',
-      `${ws.name} does not work for this organization: its owner switches it on under Works for on the Workstations page`,
+      `${ws.name} does not work for this organization: its owner switches it on under Works for on the Computers page`,
     );
   const caps = await capsOf(tx, ws.id);
   if (!caps.runs)
@@ -618,7 +618,7 @@ export async function startRunIn(
     if (!repos.some((r) => r.id === id))
       throw conflict(
         'repo_not_cloned',
-        'a chosen repository is not part of the project or not cloned on this workstation',
+        'a chosen repository is not part of the project or not cloned on this computer',
       );
   const sources = repos.map((r) => {
     const branch =
@@ -895,7 +895,7 @@ export async function stopRun(ctx: Ctx, user: AuthSession['user'], id: string): 
     const r = await loadEnv(tx, user.id, id, true);
     if (!(await mayManage(tx, user.id, r)))
       throw forbidden(
-        'only the person who started it, the workstation owner or an organization Owner or Admin can stop it',
+        'only the person who started it, the owner of the computer or an organization Owner or Admin can stop it',
       );
     const stopAgain = r.state === 'failed' && r.stop_problem != null;
     if (!stopAgain && (!isLiveRunState(r.state) || r.state === 'stopping')) return null;
@@ -970,7 +970,7 @@ export async function restartRun(
     if (!(await workstationServesOrg(tx, r.workstation_id, r.org_id)))
       throw conflict(
         'workstation_not_serving',
-        `${ws?.name ?? 'that workstation'} does not work for this organization: its owner switches it on under Works for on the Workstations page`,
+        `${ws?.name ?? 'that computer'} does not work for this organization: its owner switches it on under Works for on the Computers page`,
       );
     if (!ws?.connected) throw conflict('workstation_offline', `${ws?.name ?? 'the workstation'} is offline`);
     if (how === 'revive') {
@@ -1045,7 +1045,7 @@ export async function applyRunRestartResult(
 ): Promise<void> {
   const res = (result ?? {}) as { ok?: boolean; error?: string };
   if (ok && res.ok !== false) return;
-  const reason = (res.error ?? error ?? 'the runner could not restart the environment').slice(0, 2000);
+  const reason = (res.error ?? error ?? 'the Guildwise app could not restart the environment').slice(0, 2000);
   const now = ctx.clock.now();
   await withAppendTx(ctx.pool, async (tx) => {
     const r = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 AND workstation_id=$2 FOR UPDATE', [
@@ -1516,12 +1516,12 @@ export async function applyRunStartResult(
       envId: String(payload.envId),
       state: 'stopped',
       services: [],
-      error: (answer.error ?? 'the workstation runs its limit of environments').slice(0, 2000),
+      error: (answer.error ?? 'the computer runs its limit of environments').slice(0, 2000),
       endReason: 'stopped',
     });
     return;
   }
-  const reason = (res.error ?? error ?? 'the runner could not prepare the environment').slice(0, 2000);
+  const reason = (res.error ?? error ?? 'the Guildwise app could not prepare the environment').slice(0, 2000);
   await applyRunStatus(ctx, workstationId, {
     envId: String(payload.envId),
     state: 'failed',
@@ -1922,7 +1922,7 @@ export async function pastPurpose(
         ? {
             why:
               r.state === 'requested'
-                ? 'The runner did not pick the environment up in time.'
+                ? 'The Guildwise app did not pick the environment up in time.'
                 : r.devops_request_id === null
                   ? 'The saved plan did not finish starting in time.'
                   : 'The DevOps engineer finished without making the environment ready.',

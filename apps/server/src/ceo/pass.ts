@@ -343,7 +343,10 @@ async function endStale(ctx: Ctx, now: Date): Promise<void> {
       const shift = await one(tx, `SELECT * FROM shifts WHERE id=$1 AND status <> 'ended'`, [s.id]);
       if (shift)
         await ctx.store.append(
-          await endCeoShift(tx, shift, 'lost', { error: 'the runner never reported on this shift', at: now }),
+          await endCeoShift(tx, shift, 'lost', {
+            error: 'the Guildwise app never reported on this shift',
+            at: now,
+          }),
           { tx },
         );
     });
@@ -560,7 +563,7 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
       continue;
     }
     if (!(await sendShiftStartMessage(ctx, reach.workstationId as string, built, now))) {
-      await releaseBatch(ctx, batchId, 'the runner is not connected');
+      await releaseBatch(ctx, batchId, 'the Guildwise app is not connected');
       continue;
     }
     started++;

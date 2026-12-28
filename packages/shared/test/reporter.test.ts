@@ -269,7 +269,7 @@ describe('A24: holds waiting on a workstation in the daily report', () => {
       ],
     };
     const text = renderFloorReportFallback(d);
-    expect(text).toContain('## Waiting for approval on a workstation (over 1 hour)');
+    expect(text).toContain('## Waiting for approval on a computer (over 1 hour)');
     expect(text).toContain('devops.task for TOY-4 on Studio, waiting 3 h 5 min');
     expect(text).toContain('env.ensure for - on Studio, waiting 1 h 5 min');
     expect(floorDigestIsEmpty(d)).toBe(false);

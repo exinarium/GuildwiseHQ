@@ -25,6 +25,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { defaultSituation, recordDecisionIn, triageDecisionRef } from './decision-memory.ts';
 import { actAsAda } from './operator.ts';
 import type { CeoState } from './state.ts';
@@ -635,7 +636,7 @@ async function raiseBundle(ctx: Ctx, ceo: CeoState, run: TriageRunInput): Promis
           title,
           body: lines.join('\n'),
           options: [
-            { id: 'o1', label: 'Do what Ada suggests' },
+            { id: 'o1', label: `Do what ${await ceoName(db, run.orgId)} suggests` },
             { id: 'o2', label: 'Keep them open' },
           ],
           blocking: false,

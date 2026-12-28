@@ -146,7 +146,7 @@ export async function trackerAppForPoll(
   if (!(await canTrackerPostAs(db, workstationId)))
     throw conflict(
       'runner_too_old',
-      `Update the runner on this workstation so it can poll GitHub as the GitHub App ${trackerApp.label}.`,
+      `Update the Guildwise app on this computer so it can poll GitHub as the GitHub App ${trackerApp.label}.`,
     );
   return { trackerApp };
 }

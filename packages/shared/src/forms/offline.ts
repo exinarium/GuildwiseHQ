@@ -18,7 +18,7 @@ export type OfflineRequestBody = z.infer<typeof OfflineRequestSchema>;
 
 /** A sub-state of the form wait (journey_waits is one row per step visit), not a `journey_waits.kind`. */
 export const OFFLINE_WAIT_KIND = 'documents_pending_runner_offline';
-export const OFFLINE_WAIT_LABEL = 'Documents pending, runner offline';
+export const OFFLINE_WAIT_LABEL = 'Documents pending, computer offline';
 /** Days the secure link stays valid. */
 export const OFFLINE_LINK_DAYS = { default: 7, min: 1, max: 30 } as const;
 /** Days a case waits for the runner before the held email is deleted. */
@@ -53,12 +53,12 @@ export function offlineNoticeText(c: OfflineNoticeInput): { title: string; body:
     case 'sent':
       return {
         title: `Secure link sent: ${c.formTitle} (${who})`,
-        body: `Your runner was offline when ${who} tried to send "${c.formTitle}"${where}. It is back online and the secure link has been emailed. The form lands in your storage when it is used.`,
+        body: `Your computer was offline when ${who} tried to send "${c.formTitle}"${where}. It is back online and the secure link has been emailed. The form lands in your storage when it is used.`,
       };
     case 'hold_expired':
       return {
         title: `Secure link not sent: ${c.formTitle} (${who})`,
-        body: `Your runner was offline for ${c.holdDays ?? OFFLINE_HOLD_DAYS.default} days; we could not send the secure link${where} and have deleted the email address.${c.journey ? ' Open the journey and press "Send a new link" on the waiting step to get a new link for the client.' : ''}`,
+        body: `Your computer was offline for ${c.holdDays ?? OFFLINE_HOLD_DAYS.default} days; we could not send the secure link${where} and have deleted the email address.${c.journey ? ' Open the journey and press "Send a new link" on the waiting step to get a new link for the client.' : ''}`,
       };
     case 'failed':
       return {

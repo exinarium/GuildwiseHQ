@@ -253,6 +253,109 @@ describe('every desk and push notice the server raises uses the plain words', ()
   });
 });
 
+describe('the reason texts a notice or an e-mail is made with use the plain words', () => {
+  /**
+   * Files whose texts end up in a desk notice, a push text, an e-mail or the daily report, although they are made away
+   * from the notice: a reason (why the CEO cannot run, why a test environment was skipped), a fallback error, a label.
+   */
+  const REASON_FILES = [
+    'apps/server/src/ceo/state.ts',
+    'apps/server/src/ceo/gate.ts',
+    'apps/server/src/ceo/shift.ts',
+    'apps/server/src/ceo/pass.ts',
+    'apps/server/src/ceo/detectors.ts',
+    'apps/server/src/ceo/operator-devops.ts',
+    'apps/server/src/ceo/actions11.ts',
+    'apps/server/src/ceo/delegation.ts',
+    'apps/server/src/ceo/design-hold.ts',
+    'apps/server/src/ceo/signals.ts',
+    'apps/server/src/dispatcher/reaper.ts',
+    'apps/server/src/dispatcher/regression-loop.ts',
+    'apps/server/src/commands/testing.ts',
+    'apps/server/src/commands/test-environments.ts',
+    'apps/server/src/commands/commit-as.ts',
+    'apps/server/src/commands/runs.ts',
+    'apps/server/src/commands/merge-check-queue.ts',
+    'apps/server/src/commands/post-merge-suites.ts',
+    'apps/server/src/commands/housekeeping.ts',
+    'apps/server/src/commands/workstation-setup.ts',
+    'apps/server/src/commands/post-as.ts',
+    'apps/server/src/commands/schedule-actions.ts',
+    'apps/server/src/commands/devops-park.ts',
+    'apps/server/src/release/ship.ts',
+    'apps/server/src/release/publish.ts',
+    'apps/server/src/release/ship-stuck.ts',
+    'apps/server/src/delivery/submodule-pin.ts',
+    'apps/server/src/cloud/tick.ts',
+    'apps/server/src/cloud/bootstrap.ts',
+    'apps/server/src/platform-team/detectors.ts',
+    'apps/server/src/platform-team/intake.ts',
+    'apps/server/src/queries/workability.ts',
+    'apps/server/src/consultations/chain.ts',
+    'packages/shared/src/runs/types.ts',
+    'packages/shared/src/repo/sign-off.ts',
+    'packages/shared/src/repo/commit-identity.ts',
+    'packages/shared/src/reporter/index.ts',
+    'packages/shared/src/ceo/devops-follow.ts',
+    'packages/shared/src/security/local-steps.ts',
+    'packages/shared/src/forms/offline.ts',
+    'packages/shared/src/protocol/disk.ts',
+    'packages/shared/src/desk/choices.ts',
+  ];
+  const ROOT = join(import.meta.dirname, '../../..');
+  /** Code, not words: comments, log lines for developers and the error answers of the API (a card of their own). */
+  const NOT_WORDS =
+    /^\s*(\/\/|\/?\*)|\b(log|logger)\.(trace|debug|info|warn|error)\(|\b(conflict|badRequest|notFound|forbidden|unauthorized|HttpError)\(/;
+  const SQL = /\b(SELECT|UPDATE|INSERT INTO|DELETE FROM|WHERE|JOIN)\b|\|\|/;
+  /** A log line or an API error answer over several lines, read as one. */
+  const CALLS =
+    /\b(?:(?:log|logger)\.(?:trace|debug|info|warn|error)|conflict|badRequest|notFound|forbidden|unauthorized|HttpError)\([^;]*?\)\s*[;,)]/gs;
+  /**
+   * Literals that are code, not words: the runner's own refusal text the server matches (devops-park GRANT_TEXT), the
+   * process pattern pgrep looks for, and a note written to an agent about its own command.
+   */
+  const CODE = [
+    "'DevOps is not granted to this agent on this workstation'",
+    "'aom-runner.* up'",
+    'is a unit suite: the runner runs it and reports the result itself',
+  ];
+  /** The quoted prose of each line: no SQL, no identifier or path, no interpolation and no command in backticks. */
+  const prose = (src: string): string[] => {
+    const out: string[] = [];
+    for (const line of src.replace(CALLS, '').split('\n')) {
+      if (CODE.some((c) => line.includes(c))) continue;
+      if (NOT_WORDS.test(line)) continue;
+      for (const m of line.matchAll(/`(?:[^`\\]|\\.)*`|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g)) {
+        let s = m[0].replace(/\\`[^`\\]*\\`/g, '…');
+        for (let k = 0; k < 4; k++) s = s.replace(/\$?\{[^{}]*\}/g, '…');
+        if (!/\s/.test(s.slice(1, -1).trim()) || SQL.test(s)) continue;
+        out.push(s);
+      }
+    }
+    return out;
+  };
+
+  it('no reason, fallback or label text in those files names a workstation, the runner, a sandbox or the CEO agent', () => {
+    const found: string[] = [];
+    for (const f of REASON_FILES)
+      for (const s of prose(readFileSync(join(ROOT, f), 'utf8')))
+        if (OLD_WORDS.test(s)) found.push(`${f}: ${s.slice(0, 140)}`);
+    expect(found).toEqual([]);
+  });
+
+  it('the reason scan catches an old word in a reason and leaves SQL, logs, comments and commands alone', () => {
+    const src = [
+      "  if (!ws) return { ok: false, reason: 'the CEO has no workstation' };",
+      "  const r = await one(db, 'SELECT name FROM workstations WHERE id=$1', [id]);",
+      "  ctx.log.warn({ id }, 'the runner did not accept the shift');",
+      '  // the runner says so',
+      "  if (!x) throw conflict('no_workstation', 'this workstation is gone');",
+      '  const hint = `Run \\`guildwise-runner doctor\\` on this computer.`;',
+    ].join('\n');
+    expect(prose(src).filter((s) => OLD_WORDS.test(s))).toEqual(["'the CEO has no workstation'"]);
+  });
+});
+
 describe('the notices made by helpers use the plain words', () => {
   it('a DevOps request blocked by a switch names the computer and the Guildwise app', () => {
     const ask = { command: 'docker run --rm alpine true', alwaysOffered: true };

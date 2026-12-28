@@ -202,7 +202,7 @@ export async function applySubmodulePinResult(
   const project = await one(ctx.pool, `SELECT org_id, key FROM projects WHERE id=$1`, [projectId]);
   if (!project) return;
   const repo = await repoById(ctx.pool, projectId, repoId);
-  const why = r?.error ?? error ?? 'the workstation could not move the pin';
+  const why = r?.error ?? error ?? 'the computer could not move the pin';
   await raiseDeskNotice(ctx, {
     orgId: project.org_id,
     projectId,

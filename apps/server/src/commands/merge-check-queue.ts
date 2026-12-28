@@ -353,7 +353,7 @@ async function cancelLeftJob(ctx: Ctx, tx: Tx, lane: Lane, batch: Row): Promise<
  */
 async function endLostJob(ctx: Ctx, tx: Tx, lane: Lane, batch: Row): Promise<string> {
   const ws = await one(tx, 'SELECT name FROM workstations WHERE id=$1', [batch.workstation_id]);
-  const reason = `${ws?.name ?? 'the workstation'} went offline or stopped offering the merge check (${MERGE_CHECK_CAPABILITY})`;
+  const reason = `${ws?.name ?? 'the computer'} went offline or stopped offering the merge check (${MERGE_CHECK_CAPABILITY})`;
   const entries = (batch.entry_ids as string[]).length
     ? await rows(
         tx,
@@ -665,7 +665,7 @@ async function nextLaneJob(
         lane,
         rehomed,
         ctx.clock.now(),
-        "the card's workstation was removed: its branch is gone",
+        "the card's computer was removed: its branch is gone",
         (card, e) =>
           `the merge check cannot test ${card.ref}: its branch was on ${e.ws_name ?? 'its workstation'}, which was removed or no longer serves the organization. Nothing was merged.`,
       ),
@@ -1061,7 +1061,8 @@ export async function applyMergeCheckResult(
         : {
             jobId,
             status: 'not_run' as const,
-            reason: error ?? (parsed.success ? 'the runner gave no result' : 'the result could not be read'),
+            reason:
+              error ?? (parsed.success ? 'the Guildwise app gave no result' : 'the result could not be read'),
             reasonKind: 'runner_error' as const,
             conflict: null,
             tested: null,
@@ -2208,7 +2209,7 @@ export async function sweepMergeCheck(ctx: Ctx): Promise<void> {
       cmd?.payload ?? { job: { jobId: b.id } },
       false,
       null,
-      b.late ? 'the merge check passed its deadline' : 'the workstation did not pick up the merge check job',
+      b.late ? 'the merge check passed its deadline' : 'the computer did not pick up the merge check job',
     );
   }
   const landings = await rows(

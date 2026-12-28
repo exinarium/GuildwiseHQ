@@ -6,6 +6,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { designHoldsKeptForAda } from './design-hold.ts';
 import { type Detected, detectAll } from './detectors.ts';
 import { releaseHeldEvents } from './held-release.ts';
@@ -294,7 +295,7 @@ export async function releaseInvolvementHoldsWithoutCeo(ctx: Ctx, now: Date): Pr
     `SELECT id, org_id FROM desk_items WHERE triage='pending' AND status='open' AND held_for IS NOT NULL`,
   );
   if (held.length === 0) return 0;
-  const gone: string[] = [];
+  const gone: Array<{ id: string; org_id: string }> = [];
   const seen = new Map<string, boolean>();
   for (const h of held) {
     if (!seen.has(h.org_id))
@@ -302,11 +303,17 @@ export async function releaseInvolvementHoldsWithoutCeo(ctx: Ctx, now: Date): Pr
         h.org_id,
         !!(await ceoActive(ctx.pool, h.org_id)) && (await ceoReachable(ctx.pool, h.org_id, now)).ok,
       );
-    if (!seen.get(h.org_id)) gone.push(h.id);
+    if (!seen.get(h.org_id)) gone.push(h);
   }
   if (gone.length === 0) return 0;
   return withAppendTx(ctx.pool, async (tx) => {
-    const events = await releaseHeldEvents(tx, gone, 'Ada is not available: you decide');
+    const events: AppendInput[] = [];
+    for (const orgId of new Set(gone.map((h) => h.org_id))) {
+      const ids = gone.filter((h) => h.org_id === orgId).map((h) => h.id);
+      events.push(
+        ...(await releaseHeldEvents(tx, ids, `${await ceoName(tx, orgId)} is not available: you decide`)),
+      );
+    }
     await ctx.store.append(events, { tx });
     return events.length;
   });

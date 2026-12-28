@@ -1813,7 +1813,7 @@ export class RunnerHandlers {
         if (shift)
           await ctx.store.append(
             await endCeoShift(tx, shift, 'lost', {
-              error: 'the runner reconnected without this shift',
+              error: 'the Guildwise app reconnected without this shift',
               at: ctx.clock.now(),
             }),
             { tx },

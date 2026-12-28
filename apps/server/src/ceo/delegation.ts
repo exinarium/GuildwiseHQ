@@ -23,6 +23,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import type { AppendInput, StoredEvent } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { recordDecisionIn } from './decision-memory.ts';
 import { type CallOrigin, runAction } from './engine.ts';
 import { notifyOwner } from './notify.ts';
@@ -572,7 +573,7 @@ function ownerReportEvents(
   return events;
 }
 
-const notifyOwnerNotSolved = (
+const notifyOwnerNotSolved = async (
   ctx: Ctx,
   orgId: string,
   task: Row,
@@ -582,7 +583,7 @@ const notifyOwnerNotSolved = (
   notifyOwner(ctx, orgId, {
     kind: 'needs_you',
     title: `Not solved: ${String(task.title).slice(0, 150)}`,
-    text: `Ada tried ${tried} way(s) to handle "${task.title}" and none of them solved it. Tell her how to go on.`,
+    text: `${await ceoName(ctx.pool, orgId)} tried ${tried} way(s) to handle "${task.title}" and none of them solved it. Say how to go on.`,
     taskId: String(task.id),
     subject: `task:${task.id}`,
     once: { key: `task:${task.id}:${why}`, state: '1' },

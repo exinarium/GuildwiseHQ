@@ -87,7 +87,7 @@ describe('the hourly wake limit', () => {
     await wakeNow(w, 'desk_item', 'urgent');
     const s = await status();
     expect(s.waiting.text).toMatch(
-      /^waiting: backoff until \d\d:\d\d UTC after 1 shift the runner did not start \(busy: 4 shifts already running\)$/,
+      /^waiting: backoff until \d\d:\d\d UTC after 1 shift the Guildwise app did not start \(busy: 4 shifts already running\)$/,
     );
   });
 

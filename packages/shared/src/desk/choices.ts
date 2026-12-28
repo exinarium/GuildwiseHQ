@@ -322,7 +322,7 @@ const SPECS: DeskChoiceSpec[] = [
         choices,
         recommended: rec(
           ws[0]?.id ?? 'rejected',
-          ws[0] ? 'Your first workstation that can run it.' : 'No workstation can run it.',
+          ws[0] ? 'Your first computer that can run it.' : 'No computer can run it.',
         ),
       };
     },
@@ -417,7 +417,7 @@ const SPECS: DeskChoiceSpec[] = [
       return {
         choices: [approved('Approve', i.data?.needsPasskey === true || !!i.passkey), rejected('Not now')],
         recommended: onList
-          ? rec('approved', 'On the trusted list; stays inside the sandbox.')
+          ? rec('approved', 'On the trusted list; stays inside the private space.')
           : rec('rejected', 'Not on the trusted list.'),
       };
     },
@@ -445,7 +445,7 @@ const SPECS: DeskChoiceSpec[] = [
     min: 1,
     build: () => ({
       choices: [acknowledged('Done: I ran it'), dismiss('Not now')],
-      recommended: rec('acknowledged', 'The workstation waits for this one command.'),
+      recommended: rec('acknowledged', 'The computer waits for this one command.'),
     }),
   },
   {

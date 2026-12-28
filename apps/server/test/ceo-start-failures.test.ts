@@ -150,7 +150,7 @@ describe('a rejected CEO shift', () => {
     expect(b).toMatchObject({
       status: 'failed',
       outcome: 'rejected',
-      error: 'the runner did not accept the shift within 30 seconds',
+      error: 'the Guildwise app did not accept the shift within 30 seconds',
     });
     expect(await wakes('pending')).toHaveLength(1);
   });
