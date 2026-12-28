@@ -64,6 +64,7 @@ import {
   useToast,
 } from '../components/ui.tsx';
 import { WorkingBranchControl } from '../components/WorkingBranchControl.tsx';
+import { useSoleWorkstationCli } from '../components/workstations/RunnerCommand.tsx';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { money } from '../lib/money.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
@@ -96,6 +97,7 @@ export function ProjectSettings() {
   const projectKey = projectList.data?.find((p) => p.id === id)?.key ?? project?.key;
   const traits = useProjectWorkflowTraits(project?.id, project?.workflowKey);
   const business = useBusinessView();
+  const soleWs = useSoleWorkstationCli();
   // The repository, branch, environment and merge sections show whenever the project uses repositories, in every view.
   const repoUi = traits.usesRepos;
   const canConvert = useCanConvert(project);
@@ -369,7 +371,7 @@ export function ProjectSettings() {
                         canEdit={project?.myRole === 'owner' || canConvert}
                       />
                     )}
-                    {traits.usesRepos && <RepoReviewerTokenStatus repo={r} />}
+                    {traits.usesRepos && <RepoReviewerTokenStatus repo={r} w={soleWs} />}
                     {traits.usesRepos && (
                       <RepoProjectPathControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}

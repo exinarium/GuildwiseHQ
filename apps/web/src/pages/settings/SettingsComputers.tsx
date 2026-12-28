@@ -14,6 +14,7 @@ import {
   osOf,
   SafetyButton,
 } from '../../components/health/ComputerHealth.tsx';
+import { type CheckPhase, useCheckPhases } from '../../components/health/checkRun.ts';
 import { isOffline } from '../../components/health/lines.ts';
 import { HEALTH_WORDS as W } from '../../components/health/words.ts';
 import {
@@ -44,7 +45,12 @@ export { OfflinePanel, RECONNECT_WATCH_MS, reconnectStep } from '../../component
  */
 export function SettingsComputers() {
   const q = useWorkstations();
-  const health = useOrgHealth();
+  // a computer is running a check this page waits for: read the report more often (the push normally brings it)
+  const [waiting, setWaiting] = useState(false);
+  const health = useOrgHealth({ waiting });
+  const phases = useCheckPhases(health.data?.computers ?? []);
+  const anyChecking = [...phases.values()].includes('checking');
+  useEffect(() => setWaiting(anyChecking), [anyChecking]);
   const me = useMe();
   const canManageOrg = useCanManageOrg();
   const [open, setOpen] = useOpenRows(me.data?.user?.id);
@@ -160,6 +166,7 @@ export function SettingsComputers() {
               expanded={open.has(w.id)}
               onExpandedChange={(v) => setOpen(w.id, v)}
               health={healthOf.get(w.id)}
+              checkPhase={phases.get(w.id)}
               cli={w.localAuthority?.cli ?? null}
             />
           ))}
@@ -169,7 +176,7 @@ export function SettingsComputers() {
       {others.length > 0 && (
         <div className="flex flex-col gap-3" data-testid="other-computers">
           {others.map((c) => (
-            <ComputerCard key={c.id} c={c} />
+            <ComputerCard key={c.id} c={c} phase={phases.get(c.id)} />
           ))}
         </div>
       )}
@@ -185,7 +192,7 @@ export function SettingsComputers() {
 }
 
 /** A computer known only from the health report (another member's): its state, checks and (for Owner/Admin) the uninstall panel. */
-function ComputerCard({ c }: { c: HealthComputer }) {
+function ComputerCard({ c, phase }: { c: HealthComputer; phase?: CheckPhase }) {
   const offline = isOffline(c, Date.now());
   return (
     <section
@@ -208,7 +215,7 @@ function ComputerCard({ c }: { c: HealthComputer }) {
         </Badge>
       </div>
       {offline ? <OfflinePanel c={c} /> : <HealthRows c={c} />}
-      <ChecksBlock c={c} />
+      <ChecksBlock c={c} phase={phase} />
       <SafetyButton c={c} offline={offline} />
       {c.canManage && <UninstallPanel c={c} cli={null} />}
     </section>

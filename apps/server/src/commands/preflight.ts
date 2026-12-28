@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import {
   type OrgHealthCheckResponse,
   PREFLIGHT_CAPABILITY,
   PREFLIGHT_REPORT_VERSION,
+  PREFLIGHT_REQUEST_CAPABILITY,
   PreflightCheckSchema,
 } from '@aom/shared';
 import { z } from 'zod';
@@ -20,6 +22,8 @@ const MAX_RECORDS = 500;
 /**
  * `preflight.report` from the runner: replaces the records the computer reported before. Invalid records are dropped;
  * the time stored is when the server received it. The records are the runner's redacted doctor list: nothing secret is stored.
+ * A report that answers a "Check again" carries its request id. The open pages of the organizations the computer works
+ * for are told to refetch.
  */
 export async function applyPreflightReport(ctx: Ctx, workstationId: string, report: unknown): Promise<void> {
   const parsed = z
@@ -27,6 +31,7 @@ export async function applyPreflightReport(ctx: Ctx, workstationId: string, repo
       version: z.literal(PREFLIGHT_REPORT_VERSION),
       checkedAt: z.iso.datetime(),
       checks: z.array(z.unknown()),
+      requestId: z.uuid().optional(),
     })
     .safeParse(report);
   if (!parsed.success) return;
@@ -36,11 +41,14 @@ export async function applyPreflightReport(ctx: Ctx, workstationId: string, repo
   });
   // The server's receive time, not the runner's `checkedAt`: a runner clock behind the server (WSL2, a VM after sleep)
   // would otherwise leave "Check again" waiting for an answer that already came.
-  await exec(ctx.pool, `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=$3 WHERE id=$1`, [
-    workstationId,
-    JSON.stringify(checks),
-    ctx.clock.now(),
-  ]);
+  await exec(
+    ctx.pool,
+    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=$3,
+            preflight_answered_id=COALESCE($4::uuid, preflight_answered_id)
+      WHERE id=$1`,
+    [workstationId, JSON.stringify(checks), ctx.clock.now(), parsed.data.requestId ?? null],
+  );
+  ctx.services.browser.preflightChanged(workstationId);
 }
 
 /**
@@ -50,9 +58,9 @@ export async function applyPreflightReport(ctx: Ctx, workstationId: string, repo
  */
 export async function requestPreflightCheck(ctx: Ctx, who: Who): Promise<OrgHealthCheckResponse> {
   const admin = who.role === 'owner' || who.role === 'admin';
-  const list = await rows<{ id: string; requested_at: Date | null }>(
+  const list = await rows<{ id: string; requested_at: Date | null; takes_id: boolean }>(
     ctx.pool,
-    `SELECT w.id, w.preflight_requested_at AS requested_at
+    `SELECT w.id, w.preflight_requested_at AS requested_at, ($5 = ANY(c.capabilities)) AS takes_id
        FROM workstations w
        JOIN workstation_capabilities c ON c.workstation_id = w.id
       WHERE w.status = 'active' AND w.connected
@@ -60,7 +68,7 @@ export async function requestPreflightCheck(ctx: Ctx, who: Who): Promise<OrgHeal
         AND ($4::boolean OR w.user_id = $2)
         AND (${wsServesOrgSql('w', '$1::uuid')}
              OR EXISTS (SELECT 1 FROM agents a WHERE a.workstation_id = w.id AND a.org_id = $1 AND a.status <> 'retired'))`,
-    [who.orgId, who.userId, PREFLIGHT_CAPABILITY, admin],
+    [who.orgId, who.userId, PREFLIGHT_CAPABILITY, admin, PREFLIGHT_REQUEST_CAPABILITY],
   );
   const now = ctx.clock.now();
   let requested = 0;
@@ -73,15 +81,23 @@ export async function requestPreflightCheck(ctx: Ctx, who: Who): Promise<OrgHeal
       skipped += 1;
       continue;
     }
-    await exec(ctx.pool, 'UPDATE workstations SET preflight_requested_at=$2 WHERE id=$1', [w.id, now]);
+    // Only a runner that announced it takes the id: an older runner refuses any field in `preflight.check`.
+    const requestId = w.takes_id ? randomUUID() : null;
+    await exec(
+      ctx.pool,
+      'UPDATE workstations SET preflight_requested_at=$2, preflight_request_id=$3 WHERE id=$1',
+      [w.id, now, requestId],
+    );
     await enqueueRunnerCommand(
       ctx.pool,
       w.id,
       'preflight.check',
-      {},
+      requestId ? { requestId } : {},
       new Date(now.getTime() + PREFLIGHT_CHECK_TIMEOUT_MS),
     );
     void Promise.resolve(ctx.services.gateway.deliverPending(w.id)).catch(() => undefined);
+    // other open pages show the asked check at once
+    ctx.services.browser.preflightChanged(w.id);
     requested += 1;
   }
   return { requested, skipped };

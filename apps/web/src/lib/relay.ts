@@ -1,4 +1,9 @@
 import type { RelayIntegrationDto, RelayIntegrationStatus, RelayKind } from '@aom/shared';
+import {
+  anyRunnerCommand,
+  type RunnerCliSource,
+  runnerCommandString,
+} from '../components/workstations/RunnerCommand.tsx';
 
 /** An inbound webhook with its live status. `live` is null for a revoked row (the status covers active rows only). */
 export type RelayRow = RelayIntegrationDto & { live: RelayIntegrationStatus | null };
@@ -26,12 +31,14 @@ export const RELAY_OUTCOME_LABEL: Record<string, string> = {
 export const RELAY_RETRY_WINDOW: Partial<Record<RelayKind, string>> = { whatsapp_cloud: 'up to 7 days' };
 
 /** Runner command that binds the Meta app secret and verify token on the workstation (never in the browser). */
-export const RELAY_WHATSAPP_CLI = 'guildwise-runner whatsapp-connect';
+export const RELAY_WHATSAPP_CLI = `${anyRunnerCommand('whatsapp-connect')}`;
 
-export const relayServeCommand = (r: Pick<RelayIntegrationDto, 'id' | 'kind'>) =>
-  `guildwise-runner relay add ${r.id} --kind ${r.kind}`;
+/** The serve command, with the runner command of workstation `w` (the placeholder form when it is not known). */
+export const relayServeCommand = (r: Pick<RelayIntegrationDto, 'id' | 'kind'>, w: RunnerCliSource = null) =>
+  runnerCommandString(w, `relay add ${r.id} --kind ${r.kind}`);
 
-export const relayWhatsAppCommand = (r: Pick<RelayIntegrationDto, 'id'>) => `${RELAY_WHATSAPP_CLI} ${r.id}`;
+export const relayWhatsAppCommand = (r: Pick<RelayIntegrationDto, 'id'>, w: RunnerCliSource = null) =>
+  runnerCommandString(w, `whatsapp-connect ${r.id}`);
 
 export function mergeRelay(list: RelayIntegrationDto[], statuses: RelayIntegrationStatus[]): RelayRow[] {
   const byId = new Map(statuses.map((s) => [s.integrationId, s]));

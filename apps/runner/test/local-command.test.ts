@@ -1,6 +1,18 @@
 import { localCommandOk } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { BARE_CLI, detectWslDistro, localCli, localCommand, runnerCli } from '../src/policy/local-command.ts';
+import {
+  cliHint,
+  detectShortCli,
+  detectWslDistro,
+  hintText,
+  localCli,
+  localCommand,
+  prefixFor,
+  resetCliHint,
+  runnerCli,
+} from '../src/policy/local-command.ts';
+import type { ShortCommandDeps } from '../src/setup/short-command.ts';
+import { admin } from './admin/fake-system.ts';
 
 describe('local-command renderer', () => {
   it('dedicated user: sudo -u with the absolute bin path (sudo secure_path never finds the bare command)', () => {
@@ -66,13 +78,71 @@ describe('local-command renderer', () => {
     );
   });
 
-  it('a home that would need quoting falls back to the bare command', () => {
-    expect(localCli({ username: 'anna', home: '/home/an na' })).toBe(BARE_CLI);
+  it('a home that would need quoting gives no command, never the bare program name', () => {
+    expect(localCli({ username: 'anna', home: '/home/an na' })).toBeNull();
+    expect(localCommand(null, 'approve', ['a1b2c3d4e5'])).toBeNull();
   });
 
   it('refuses to render an argument outside the grammar', () => {
     const cli = localCli({ username: 'anna', home: '/home/anna' });
     expect(localCommand(cli, 'repo allow-scripts', ['--help'])).toBeNull();
     expect(localCommand(cli, 'approve', ['x; rm -rf ~'])).toBeNull();
+  });
+});
+
+/** A fake /usr/local/bin holding the installer's command for `owner` (root-owned, 0755). */
+function shortDeps(owner: string | null, over: Partial<ShortCommandDeps> = {}): Partial<ShortCommandDeps> {
+  return {
+    platform: 'linux',
+    wsl: false,
+    lstat: (p) =>
+      owner && p === `/usr/local/bin/${owner}` ? { isFile: () => true, uid: 0, mode: 0o100755 } : undefined,
+    readFile: () =>
+      owner ? (admin.shortCommandText(owner, `/home/${owner}/.local/bin/guildwise-runner`) as string) : '',
+    ...over,
+  };
+}
+
+describe('the short command (/usr/local/bin/<runner user>)', () => {
+  const linux = { username: 'guildwise-runner', home: '/home/guildwise-runner' };
+  const uat = { username: 'guildwise-runner-uat', home: '/var/guildwise-runner-uat' };
+
+  it('is used when the installer placed it, for the single and a named runner', () => {
+    expect(detectShortCli(linux, shortDeps('guildwise-runner'))).toBe('guildwise-runner');
+    expect(detectShortCli(uat, shortDeps('guildwise-runner-uat'))).toBe('guildwise-runner-uat');
+    expect(hintText(prefixFor(uat, shortDeps('guildwise-runner-uat')), 'approvals passkey add')).toBe(
+      'guildwise-runner-uat approvals passkey add',
+    );
+  });
+
+  it('falls back to the full form with the real user and home when it is absent or not ours', () => {
+    expect(detectShortCli(uat, shortDeps(null))).toBeNull();
+    // the file of another runner on the same computer
+    expect(detectShortCli(uat, shortDeps('guildwise-runner'))).toBeNull();
+    expect(hintText(prefixFor(uat, shortDeps(null)), 'approvals passkey add')).toBe(
+      'sudo -u guildwise-runner-uat -H /var/guildwise-runner-uat/.local/bin/guildwise-runner approvals passkey add',
+    );
+    expect(hintText(prefixFor(linux, shortDeps(null)), 'setup')).toBe(
+      'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner setup',
+    );
+  });
+
+  it('is never used for a person, under WSL, or for a writable file', () => {
+    expect(detectShortCli({ username: 'anna', home: '/home/anna' }, shortDeps('anna'))).toBeNull();
+    expect(detectShortCli({ ...linux, wslDistro: 'Ubuntu' }, shortDeps('guildwise-runner'))).toBeNull();
+    expect(
+      detectShortCli(
+        linux,
+        shortDeps('guildwise-runner', { lstat: () => ({ isFile: () => true, uid: 0, mode: 0o100777 }) }),
+      ),
+    ).toBeNull();
+  });
+
+  it('every hint shows a known prefix, or the placeholder with help, never a bare program name', () => {
+    resetCliHint('guildwise-runner-uat');
+    expect(cliHint('passkey trust')).toBe('guildwise-runner-uat passkey trust');
+    resetCliHint(null);
+    expect(cliHint('passkey trust')).toMatch(/^<runner command> passkey trust \(.*sudo -u <runner user> -H/);
+    resetCliHint();
   });
 });

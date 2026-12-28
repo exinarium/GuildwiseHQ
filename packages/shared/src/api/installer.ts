@@ -37,8 +37,25 @@ export const InstallerSessionSchema = z.object({
 });
 export type InstallerSession = z.infer<typeof InstallerSessionSchema>;
 
-/** `needs_you`: the script stopped to ask the person at the PC (for example the Linux feature cannot run there). */
-export const InstallerStepStatusSchema = z.enum(['start', 'ok', 'warn', 'fail', 'info', 'done', 'needs_you']);
+/**
+ * start: the step began; ok: done; warn: done with a warning; fail: failed (the install may go on); info: a note;
+ * done: the summary; needs_you: the script stopped to ask the person at the PC (for example the Linux feature cannot run
+ * there); waiting: the step waits for something outside the installer (detail: what, limitSeconds: the longest it
+ * waits); skipped: the step did not happen (S pressed, a time limit, no keyboard, GitHub did not answer; detail: why);
+ * off: the person switched the step off with a flag (for example --docker none).
+ */
+export const InstallerStepStatusSchema = z.enum([
+  'start',
+  'ok',
+  'warn',
+  'fail',
+  'info',
+  'done',
+  'needs_you',
+  'waiting',
+  'skipped',
+  'off',
+]);
 export type InstallerStepStatus = z.infer<typeof InstallerStepStatusSchema>;
 
 /**
@@ -63,6 +80,9 @@ export const InstallerCheckReportSchema = z.object({
 });
 export type InstallerCheckReport = z.infer<typeof InstallerCheckReportSchema>;
 
+/** How long a wait lasts at most, in whole seconds (one day at most). */
+export const InstallerLimitSecondsSchema = z.number().int().positive().max(86_400);
+
 /** `POST /install/:token/progress` (unauthenticated; the token is the credential). Sent by the install scripts. */
 export const InstallerProgressRequestSchema = z.object({
   step: z.string().trim().min(1).max(80),
@@ -72,6 +92,8 @@ export const InstallerProgressRequestSchema = z.object({
   reason: OfficeReasonSchema.optional(),
   /** A computer check result (terminal installer with a runner that has `doctor --lines`; older scripts omit it). */
   check: InstallerCheckReportSchema.optional(),
+  /** With `waiting`: the longest the installer waits, in seconds (older scripts omit it). */
+  limitSeconds: InstallerLimitSecondsSchema.optional(),
 });
 export type InstallerProgressRequest = z.infer<typeof InstallerProgressRequestSchema>;
 
@@ -110,6 +132,8 @@ export const InstallerStepSchema = z.object({
   restart: z.boolean().optional(),
   /** The computer's model, with virtualization off (desktop app setup): the web page names it. */
   model: z.string().optional(),
+  /** With `waiting`: the longest the installer waits, in seconds. */
+  limitSeconds: InstallerLimitSecondsSchema.optional(),
   at: IsoTime,
 });
 export type InstallerStep = z.infer<typeof InstallerStepSchema>;

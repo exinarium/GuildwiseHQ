@@ -295,6 +295,13 @@ export const AiRuntimesResponseSchema = z.object({
       }),
     )
     .default([]),
+  /**
+   * Active agents on this computer per login scope (`codex`, `gemini`), of organisations the owner is a member of: each uses the
+   * main account at least for chats (the CEO and DevOps always), so "Disconnect" of the main account names them.
+   */
+  mainAccountAgents: z
+    .array(z.object({ scope: z.string(), agentId: z.uuid(), name: z.string().max(120) }))
+    .default([]),
 });
 export type AiRuntimesResponse = z.infer<typeof AiRuntimesResponseSchema>;
 

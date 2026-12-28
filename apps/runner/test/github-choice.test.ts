@@ -257,16 +257,33 @@ describe('GitHub access questions in the terminal', () => {
     expect(d.lines.filter((l) => l.startsWith('Connect your code'))).toEqual([]);
   });
 
-  it('a new sign-in by a different account on a confirmed record is not confirmed: the later line', async () => {
+  it('a new sign-in by a different account goes back to the safe limit: the later line', async () => {
     const store = signedIn();
     await askGitHubAccess(deps(store, answering('3', '1')), true);
     recordSignIn(store, 'github.com', { login: 'alex-m', id: 9 }, ['alex-m']);
     const d = deps(store, answering(''));
     expect(await askGitHubAccess(d, true)).toBe('later');
     expect(entry(store).confirmed).toBe(false);
+    expect(entry(store).limit).toEqual({ mode: 'created', repos: [] });
+    expect(entry(store).defaultOwner).toBe('alex-m');
     expect(d.lines.at(-1)).toBe(
-      'Connect your code … Choose where the team may work later in Settings > Code hosting (for now: all your repositories; new repositories go to alex-m)',
+      'Connect your code … Choose where the team may work later in Settings > Code hosting (for now: only repositories Guildwise creates; new repositories go to alex-m)',
     );
+  });
+
+  it('a different account removes chosen repositories; the same account keeps its choice', () => {
+    const store = signedIn();
+    const rec = store.read();
+    if (rec.kind !== 'ok') throw new Error('no record');
+    const h = rec.access.hosts['github.com'] as HostAccess;
+    h.limit = { mode: 'chosen', repos: [{ fullName: 'a/b', id: 1 }] };
+    h.confirmed = true;
+    recordSignIn(store, 'github.com', ACCOUNT, [ACCOUNT.login]);
+    expect(entry(store).limit.mode).toBe('chosen');
+    expect(entry(store).confirmed).toBe(true);
+    recordSignIn(store, 'github.com', { login: 'alex-m', id: 9 }, ['alex-m']);
+    expect(entry(store).limit).toEqual({ mode: 'created', repos: [] });
+    expect(entry(store).confirmed).toBe(false);
   });
 
   it('no record, not connected or unreadable: nothing asked', async () => {

@@ -186,6 +186,7 @@ export function GitHubConnect({
         )}
         {c?.access && asking && (
           <GitHubAccessCard
+            key={c.account ?? ''}
             workstationId={w.id}
             host={host}
             access={c.access}

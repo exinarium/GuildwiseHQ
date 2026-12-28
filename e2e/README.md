@@ -15,7 +15,8 @@ anyone: when a check fails, step 10 says whom to ask for what.
    the runner builds the worktree (`apps/runner/dist`, `apps/server/dist`, `apps/web/dist`) from the card's current
    commit and rebuilds it when a source outside `e2e/` and `docs/` changed. The progress shows `Built the worktree for
    E2E at <commit>` or `Build up to date at <commit>`; a failed build returns the card to the queue as a preparation
-   problem, not as a test failure.
+   problem, not as a test failure. The setup also checks that the three builds belong to the sources under test and
+   rebuilds them or stops with one line (see *Running E2E in a box*).
 3. **Environment.** In a tester shift the runner already sets `AOM_E2E_DIR`, `AOM_AGENT_TMP_ROOT` and
    `PLAYWRIGHT_HTML_OUTPUT_DIR`; do not override them. Add `AOM_E2E_RESULTS="$TMPDIR/e2e-results"`. The runner
    **Browser.** On a platform whose Chromium download is pinned in the runner (`PLAYWRIGHT_CHROMIUM` in
@@ -46,7 +47,7 @@ anyone: when a check fails, step 10 says whom to ask for what.
    `aom-env --timeout 5 -- pnpm -C e2e preflight --no-docker`. Every line must be `ready` (docker shows `skipped`). If not,
    go to step 10. `--no-hosted` skips the hosted build and TLS proxy checks.
 6. **Full suite**, in one Bash call (the harness's own listeners live only in that call):
-   `aom-env --timeout 40 -- sh -c 'pnpm -C e2e full:shift; pnpm -C e2e summary'`.
+   `aom-env --timeout 40 -- sh -c 'export pnpm_config_verify_deps_before_run=false; pnpm -C e2e full:shift; pnpm -C e2e summary'`.
    `full:shift` sets `AOM_E2E_NO_DOCKER=1`, which leaves the Docker projects and `storage-vault` out and lists them
    in the report as "not run here". Baseline outside the sandbox at `caa6a44f`: 154 passed, 5 failed, 19 skipped, 201 did not run, 13.2 min
    (that includes the Docker projects).
@@ -89,7 +90,7 @@ anyone: when a check fails, step 10 says whom to ask for what.
 
     | Line | Ask | For |
     |---|---|---|
-    | dependencies, build | yourself, then DevOps | step 2; if the lockfile differs: `aom devops "refresh the gwp-core cache"` |
+    | dependencies, build | yourself, then DevOps | build: `node scripts/build.mjs`; if the lockfile differs: `aom devops "refresh the gwp-core cache"` |
     | scratch | DevOps | `aom devops "check the runner version: AOM_E2E_DIR is not writable"` |
     | test services | the project Owner | add or remove the port in Project settings > Local test services (applies from the next shift) |
     | postgres, mailpit, smtp, hosted build | DevOps | `aom devops "start <service> on <port>"` |
@@ -113,6 +114,29 @@ anyone: when a check fails, step 10 says whom to ask for what.
    on the card branch, run the affected spec(s), and report every entry on `aom test pass|fail` with
    `--e2e-change-made <n>` (the runner finds the commit) or `--e2e-change-not-made "<n>: <why>"`. The report is refused
    while an entry is not accounted for.
+
+## Running E2E in a box
+
+In a tester box `node_modules` is read-only. Before every `pnpm run`, pnpm checks whether the installed dependencies are
+up to date and, when it thinks they are not, starts an install. That install writes the bin shims and fails with
+`ERR_PNPM_CMD_SHIM_CHMOD`. (Vite's default config loader also writes into `node_modules/.vite-temp`; the web and desktop
+builds use `--configLoader runner` for that reason.)
+
+- **Build:** `node scripts/build.mjs`. Never `pnpm build` in a box. It first compares `pnpm-lock.yaml` with what is
+  installed, then builds server, web and runner with pnpm's own check switched off for that one command, and checks
+  that every `dist` is current. `node scripts/build.mjs --check` only prints the state of each app.
+- **`e2e` or `e2e:run`:** set `pnpm_config_verify_deps_before_run=false` for the command, for example
+  `pnpm_config_verify_deps_before_run=false pnpm -C e2e e2e`. `e2e` runs the build above and then all specs. `e2e:run`,
+  `full:shift` and `regression` have no build step; the stale-build guard builds when needed.
+- **The stale-build guard.** Each build writes `dist/.build-stamp.json` holding a key of the sources (everything tracked
+  outside `e2e/` and `docs/`, including uncommitted edits to tracked files). Before any server starts, the setup compares
+  it with the work copy. The outcomes are: the builds are current (nothing happens), `e2e build: rebuilt <apps> in <n>s`,
+  or one line that starts with `E2E build:` and names the command, for example
+  `E2E build: apps/web/dist is missing (no dist/index.html): run: node scripts/build.mjs`. No spec runs against an old
+  build.
+- **The lockfile differs.** The line says `pnpm-lock.yaml differs from what is installed in node_modules ...: an install
+  is needed`. In a shift run `aom devops install pnpm`; elsewhere `pnpm install --frozen-lockfile`. Do not run
+  `pnpm install` in the box.
 
 ## Agent sessions and local approvals
 

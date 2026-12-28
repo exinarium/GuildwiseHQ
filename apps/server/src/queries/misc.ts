@@ -741,6 +741,7 @@ export function localAuthorityDto(ctx: Ctx, w: Row): NonNullable<WorkstationDto[
     // easy-runner-setup: the copy-paste commands and the approvals page on the workstation
     steps: conn?.localSteps ?? [],
     cli: conn?.local?.cli ?? null,
+    shortCli: conn?.local?.shortCli ?? null,
     windowPort: conn?.local && !conn.local.windowError ? (conn.local.windowPort ?? null) : null,
     windowError: conn?.local?.windowError ?? null,
   };

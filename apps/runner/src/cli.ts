@@ -109,6 +109,7 @@ import {
   writeDockerChoice,
 } from './policy/docker-env.ts';
 import { HeldStore } from './policy/held.ts';
+import { cliHint } from './policy/local-command.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { decideStartup, probeHost, STARTUP_REFUSED_EXIT } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
@@ -175,7 +176,7 @@ const mockEnabled = (flag?: boolean) => flag === true || process.env.AOM_RUNNER_
 
 const pairingOpt = [
   '--pairing <id|name>',
-  'which pairing of this machine (see `guildwise-runner pairings`); default: the first, or all for `repos add`',
+  `which pairing of this machine (see \`${cliHint('pairings')}\`); default: the first, or all for \`repos add\``,
 ] as const;
 
 /** The pairings a command works on: the one named by --pairing, else all of them. */
@@ -186,7 +187,7 @@ function selectPairings(opts: { dataDir?: string; pairing?: string }): {
   const root = resolveDataDir(opts.dataDir);
   const index = loadIndex(root);
   if (index.pairings.length === 0)
-    throw new Error(`No runner config at ${runnerPaths(root).config}. Run \`guildwise-runner pair\` first.`);
+    throw new Error(`No runner config at ${runnerPaths(root).config}. Run \`${cliHint('pair')}\` first.`);
   return { root, entries: opts.pairing ? [findPairing(index, opts.pairing)] : index.pairings };
 }
 
@@ -280,8 +281,8 @@ async function pair(opts: {
     );
   console.log(
     office
-      ? 'Office work only: business agents on an AI API key, no files and no shell. Next: `guildwise-runner start`, then enter the key on the page it opens.'
-      : 'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
+      ? `Office work only: business agents on an AI API key, no files and no shell. Next: \`${cliHint('start')}\`, then enter the key on the page it opens.`
+      : `Next: \`${cliHint('repos add <path>')}\` for your code folders, then \`${cliHint('start')}\`.`,
   );
 }
 
@@ -313,7 +314,7 @@ async function authSet(
   for await (const chunk of process.stdin) value += String(chunk);
   value = value.trim();
   if (!value)
-    throw new Error(`Pipe the ${kind} in: \`read -rs K; printf %s "$K" | guildwise-runner auth ${kind}\``);
+    throw new Error(`Pipe the ${kind} in: \`read -rs K; printf %s "$K" | ${cliHint(`auth ${kind}`)}\``);
   const { root, entries } = selectPairings(opts);
   for (const e of entries) {
     // secrets/claude.json (mode 0600): a running runner reads it at the next session start, so no restart is needed
@@ -473,7 +474,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       if (dockerNotices.includes(r)) log.warn(`start-up check: ${r}`);
       else
         log.warn(
-          `start-up check: ${r}. Run \`guildwise-runner setup\` on this workstation (it shows up in every approve prompt until then).`,
+          `start-up check: ${r}. Run \`${cliHint('setup')}\` on this workstation (it shows up in every approve prompt until then).`,
         );
   if (first.action === 'refuse')
     log.error(`start-up refused (exit ${STARTUP_REFUSED_EXIT} after telling the server): ${first.reason}`);
@@ -739,7 +740,7 @@ function printStatus(root: string, entry: PairingEntry, heading: boolean): void 
   console.log(`server:       ${config.serverUrl}`);
   console.log(`workstation:  ${config.workstationId}`);
   console.log(
-    `repo roots:   ${config.repoRoots.join(', ') || '(none; use `guildwise-runner repos add <path>`)'}`,
+    `repo roots:   ${config.repoRoots.join(', ') || `(none; use \`${cliHint('repos add <path>')}\`)`}`,
   );
   console.log(`mock runtime: ${config.runtimes.mock?.enabled ? 'enabled' : 'disabled'}`);
   if (existsSync(paths.status)) {
@@ -778,7 +779,7 @@ function pairingsList(opts: { dataDir?: string }): void {
   const root = resolveDataDir(opts.dataDir);
   const index = loadIndex(root);
   if (index.pairings.length === 0) {
-    console.log('Not paired. Pair with `guildwise-runner pair --server <url> --code <code>`.');
+    console.log(`Not paired. Pair with \`${cliHint('pair --server <url> --code <code>')}\`.`);
     return;
   }
   for (const e of index.pairings) {
@@ -970,7 +971,7 @@ async function rotateToken(opts: { dataDir?: string; pairing?: string }): Promis
   const config = loadConfig(paths.config);
   if (runnerAlive(paths.status))
     throw new Error(
-      'the runner is running: stop it first (`guildwise-runner rotate-token` replaces its credentials)',
+      `the runner is running: stop it first (\`${cliHint('rotate-token')}\` replaces its credentials)`,
     );
   const token = await requestRotatedToken({ url: toWsUrl(config.serverUrl), token: config.runnerToken });
   saveConfig(paths.config, { ...config, runnerToken: token });
@@ -1027,7 +1028,7 @@ function orgFolderList(opts: { dataDir?: string; pairing?: string }): void {
   const list = Object.entries(config.orgSourceFolders);
   if (list.length === 0)
     console.log(
-      'No organization source folder is set. Use `guildwise-runner org-folder set <organization-id> <path>`.',
+      `No organization source folder is set. Use \`${cliHint('org-folder set <organization-id> <path>')}\`.`,
     );
   for (const [org, folder] of list) console.log(`${org}\t${folder}`);
 }
@@ -1062,7 +1063,7 @@ function relayList(opts: { dataDir?: string; pairing?: string }): void {
   const config = loadConfig(pairingPaths(opts).config);
   if (config.relay.integrations.length === 0)
     console.log(
-      'No relay integration is served. Use `guildwise-runner relay add <integration-id> --kind <kind>`.',
+      `No relay integration is served. Use \`${cliHint('relay add <integration-id> --kind <kind>')}\`.`,
     );
   for (const i of config.relay.integrations) console.log(`${i.id}\t${i.kind}\t${i.label ?? ''}`);
 }
@@ -1098,7 +1099,7 @@ async function whatsappConnect(idArg: string | undefined, opts: WhatsAppConnectO
     if (rows.length === 0 || rows.some((r) => !r.readable)) process.exitCode = 1;
     return;
   }
-  if (!idArg) throw new Error('give the integration id: guildwise-runner whatsapp-connect <integration-id>');
+  if (!idArg) throw new Error(`give the integration id: ${cliHint('whatsapp-connect <integration-id>')}`);
   const id = WhatsAppSecretStore.normalizeId(idArg);
   if (opts.disconnect) {
     const had = store.remove(id);
@@ -1134,7 +1135,7 @@ async function reposList(opts: { dataDir?: string; pairing?: string }): Promise<
   const repos = withRemote(scanned);
   const broken = scanned.filter((r) => r.broken);
   if (repos.length === 0 && broken.length === 0)
-    console.log('No repositories found. Add a folder with `guildwise-runner repos add <path>`.');
+    console.log(`No repositories found. Add a folder with \`${cliHint('repos add <path>')}\`.`);
   for (const r of repos) console.log(`${r.localPath}\t${r.remoteUrl}\t${r.headBranch ?? '(detached)'}`);
   for (const r of broken) console.log(`${r.localPath}\tBROKEN\t${r.broken}`);
 }
@@ -1226,7 +1227,7 @@ async function jiraConnect(opts: JiraConnectOpts): Promise<void> {
   if (opts.status) {
     const s = await first.jira.status();
     if (s.state === 'not_connected' && !current) {
-      console.log('Jira: not connected. Run `guildwise-runner jira-connect`.');
+      console.log(`Jira: not connected. Run \`${cliHint('jira-connect')}\`.`);
       process.exitCode = 1;
       return;
     }
@@ -1556,9 +1557,7 @@ async function gitConnectSsh(
         `\nNew repositories on ${host} are cloned over ${defaultMethod === 'ssh' ? 'SSH' : 'https'} on this workstation. A repository can override this in its project settings.`,
       );
     console.log(
-      'SSH covers git (clone, fetch, push). Pull requests, branch rules and the repository list still need the API token or CLI login (guildwise-runner git-connect ' +
-        provider +
-        ').',
+      `SSH covers git (clone, fetch, push). Pull requests, branch rules and the repository list still need the API token or CLI login (${cliHint(`git-connect ${provider}`)}).`,
     );
   }
   if (opts.check !== undefined || opts.ssh || opts.sshKey) {
@@ -1581,7 +1580,14 @@ async function gitConnectSsh(
 /** `connect <ai|github> --terminal`: the sign-in for a computer with no screen (the installer's last two steps). */
 async function connectCommand(
   target: string,
-  opts: { dataDir?: string; pairing?: string; terminal?: boolean; host?: string; timeout?: string },
+  opts: {
+    dataDir?: string;
+    pairing?: string;
+    terminal?: boolean;
+    host?: string;
+    timeout?: string;
+    codeTimeout?: string;
+  },
 ): Promise<void> {
   if (target !== 'ai' && target !== 'github')
     throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
@@ -1597,11 +1603,13 @@ async function connectCommand(
   const begin = adapter.begin.bind(adapter);
   const instance = target === 'ai' ? '' : (opts.host ?? 'github.com');
   const { spawnLoginProcess } = await import('./integrations/pty.ts');
-  const seconds = Number(opts.timeout ?? '600');
+  const seconds = Number(opts.timeout ?? '');
+  const codeSeconds = Number(opts.codeTimeout ?? '');
   const { terminalPrompter } = await import('./setup/prompt.ts');
   // macOS with a person at the terminal: Claude runs on that terminal itself (`pty.ts`, the script-tty plan)
   const ownsTerminal =
     target === 'ai' && terminalOwnsSignIn(process.platform, !!process.stdin.isTTY, !!process.stdout.isTTY);
+  const { terminalSkipWatch } = await import('./setup/skip-key.ts');
   process.exitCode = await runTerminalLogin({
     target: target as ConnectTarget,
     status: () => adapter.status(instance),
@@ -1615,8 +1623,11 @@ async function connectCommand(
     out: (l) => console.log(l),
     interactive: Boolean(process.stdin.isTTY),
     confirm: (q, d) => terminalPrompter.confirm(q, d),
-    secret: (q) => terminalPrompter.secret(q),
+    secret: (q, signal) => terminalPrompter.secret(q, signal),
+    // no key watch while Claude reads this terminal itself: two readers would fight over its keys
+    ...(process.stdin.isTTY && !ownsTerminal ? { watchSkip: () => terminalSkipWatch() } : {}),
     ...(Number.isFinite(seconds) && seconds > 0 ? { limitMs: seconds * 1000 } : {}),
+    ...(Number.isFinite(codeSeconds) && codeSeconds > 0 ? { codeLimitMs: codeSeconds * 1000 } : {}),
     instance,
     ...(target === 'github'
       ? {
@@ -1808,9 +1819,7 @@ async function accountsLogin(key: string, opts: { dataDir?: string; pairing?: st
   const { env } = headlessAdapters(paths);
   const account = env.claudeAccounts?.get(key);
   if (!account?.configDir)
-    throw new Error(
-      `No config-dir account "${key}" here. Run \`guildwise-runner accounts add ${key}\` first.`,
-    );
+    throw new Error(`No config-dir account "${key}" here. Run \`${cliHint(`accounts add ${key}`)}\` first.`);
   const clean: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: account.configDir };
   delete clean.CLAUDE_CODE_OAUTH_TOKEN;
   delete clean.ANTHROPIC_API_KEY;
@@ -1835,8 +1844,7 @@ function accountsRemove(key: string, opts: { dataDir?: string; pairing?: string 
 
 /** `aom-runner integrations allow-web on|off`: the local switch for credentials and sign-ins submitted from the web. */
 function integrationsAllowWeb(value: string, opts: { dataDir?: string; pairing?: string }): void {
-  if (value !== 'on' && value !== 'off')
-    throw new Error('use: guildwise-runner integrations allow-web on|off');
+  if (value !== 'on' && value !== 'off') throw new Error(`use: ${cliHint('integrations allow-web on|off')}`);
   const { root, entries } = selectPairings(opts);
   for (const e of entries) {
     const file = entryConfigPath(root, e);
@@ -1857,7 +1865,7 @@ function ceoFullPower(
   opts: { dataDir?: string; pairing?: string; strict?: boolean; bypass?: boolean },
 ): void {
   if (value !== 'on' && value !== 'off' && value !== 'status')
-    throw new Error('use: guildwise-runner ceo full-power on|off|status');
+    throw new Error(`use: ${cliHint('ceo full-power on|off|status')}`);
   if (opts.strict && opts.bypass) throw new Error('use --strict or --bypass, not both');
   const { root, entries } = selectPairings(opts);
   // R18-S: the opt-in lives in the local policy; config.json keeps the permission style
@@ -1898,7 +1906,7 @@ function ceoFullPower(
   }
   if (value !== 'status')
     console.log(
-      'Restart the runner (`guildwise-runner start`, or restart its service) so the server learns the change; until then the old state is announced.',
+      `Restart the runner (\`${cliHint('start')}\`, or restart its service) so the server learns the change; until then the old state is announced.`,
     );
 }
 
@@ -2196,7 +2204,14 @@ export function buildProgram(): Command {
     )
     .option('--terminal', 'show the link and the code here (for a computer with no screen)')
     .option('--host <host>', 'github: the host (default github.com)')
-    .option('--timeout <seconds>', 'how long to wait for the approval (default 600)')
+    .option(
+      '--code-timeout <seconds>',
+      'how long to wait for the sign-in link or code (default 30 for github, 60 for ai); S skips any wait',
+    )
+    .option(
+      '--timeout <seconds>',
+      'how long to wait for your approval once the link is shown (default 300 for github, 600 for ai)',
+    )
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(connectCommand);
