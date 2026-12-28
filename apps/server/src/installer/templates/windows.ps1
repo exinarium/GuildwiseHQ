@@ -301,7 +301,7 @@ function Show-NeedsYou([string]$Reason) {
       }
       2 {
         Write-Host ''
-        Write-Host "Add another computer or a server on $ServerUrl/workstations. You still run everything from this PC's browser."
+        Write-Host "Add another computer or a server on $ServerUrl/settings/computers. You still run everything from this PC's browser."
         Send-Report 'summary' 'done' 'failed: another computer or a server'
         Wait-Close
         exit 0
@@ -422,7 +422,7 @@ function Install-Office([string]$Reason) {
         Send-Report 'summary' 'done' 'success'
         Write-Host ''
         Write-Host "$AppName is ready for office work only." -ForegroundColor Green
-        Write-Host "  Open $ServerUrl/workstations and meet your office agent."
+        Write-Host "  Open $ServerUrl/settings/computers and meet your office agent."
         Write-Host '  Code projects need the Linux feature: run the same command again once it can run on this PC.'
         Write-AppEvent @{ type = 'done'; detail = 'office' }
         Wait-Close
@@ -708,7 +708,7 @@ function Install-DedicatedDistro {
   }
   Write-Host ''
   Write-Host "$AppName is ready." -ForegroundColor Green
-  Write-Host "  Open $ServerUrl/workstations to see this PC, then hire an agent onto it."
+  Write-Host "  Open $ServerUrl/settings/computers to see this PC, then hire an agent onto it."
   Write-Host "  The runner works only in its own clones inside $DedicatedDistro; you get its work through git."
   Write-Host "  The runner has no sudo inside $DedicatedDistro; its Docker is its own rootless engine there (not Docker Desktop)."
   Write-Host '  Run the same command again any time to upgrade or repair.'
@@ -1141,7 +1141,7 @@ if ($code -eq 0) {
   Complete-Step 'The runner is installed in Ubuntu and starts when you sign in to Windows'
   Write-Host ''
   Write-Host "$AppName is ready." -ForegroundColor Green
-  Write-Host "  Open $ServerUrl/workstations to see this PC, then hire an agent onto it."
+  Write-Host "  Open $ServerUrl/settings/computers to see this PC, then hire an agent onto it."
   Write-Host '  Run the same command again any time to upgrade or repair.'
 } else {
   Stop-Install "The Linux installer inside Ubuntu finished with problems (exit code $code)." 'Read the lines above (they come from Ubuntu), fix what they say, and run the command again.'
