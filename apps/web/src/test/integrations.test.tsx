@@ -1020,6 +1020,7 @@ describe('Chooser and deep links', () => {
     await user.click(await screen.findByRole('button', { name: 'Connect' }));
     const link = await screen.findByTestId('connect-on-integrations-github');
     expect(link.getAttribute('href')).toBe(`/settings/code?computer=${WS}&service=github&connect=1`);
+    expect(link).toHaveTextContent('Connect in Settings, Code hosting');
     await waitFor(() =>
       expect(screen.getByTestId('from-terminal-github')).toHaveTextContent(`${FULL} git-connect github`),
     );

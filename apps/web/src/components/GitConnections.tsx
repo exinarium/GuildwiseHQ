@@ -116,7 +116,7 @@ export function ConnectHelper({
             className="text-brand-text underline"
             data-testid={`connect-on-integrations-${provider}`}
           >
-            Connect on the Integrations page
+            Connect in Settings, Code hosting
           </Link>
         </p>
       )}

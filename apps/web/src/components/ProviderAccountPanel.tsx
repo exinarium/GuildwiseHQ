@@ -147,7 +147,7 @@ function ScopeRow({
                   disabled={!canChange}
                   onChange={(e) => setNewKey(e.target.value)}
                   error={keyError}
-                  hint="The name you gave the account on the Integrations page, the same on every workstation."
+                  hint="The name you gave the account in Settings, AI accounts, the same on every workstation."
                   data-testid={`pa-new-${id}`}
                 />
               </div>
@@ -253,8 +253,8 @@ export function ProviderAccountPanel({
       <h2 className="mb-2 text-lg font-semibold text-fg">Accounts for other providers</h2>
       <p className="mb-3 text-sm text-muted">
         Choose the account this project’s tickets use for Codex, the Gemini CLI and each API provider; the
-        default is each workstation’s main account. Accounts are made on the Integrations page, AI runtime.
-        The CEO, DevOps and chats always use the main account.
+        default is each workstation’s main account. Accounts are made in Settings, AI accounts. The CEO,
+        DevOps and chats always use the main account.
       </p>
       <ul className="flex flex-col gap-2" data-testid="provider-accounts">
         {scopes.map((def) => (

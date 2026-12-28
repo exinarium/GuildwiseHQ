@@ -89,6 +89,11 @@ describe('links to code-host and AI-account setup', () => {
       /Workstations, Git hosts/,
       /Workstations > Git hosts/,
       /Computers page \(Git hosts\)/,
+      /Integrations page, AI runtime/,
+      /gave the account on the Integrations page/,
+      // Jira is still connected on the Integrations page; code hosts are not
+      /Connect on the Integrations page(?!'\})/,
+      /terminal installer and SSH keys/,
     ];
     const roots = ['apps/web/src', 'apps/server/src', 'apps/runner/src', 'packages/shared/src'];
     const files = roots.flatMap((root) => textFiles(join(REPO, root)));
