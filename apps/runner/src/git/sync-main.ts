@@ -1,5 +1,10 @@
 import { basename, join } from 'node:path';
 import { type CommitAs, isSafeGitRef } from '@aom/shared';
+import {
+  placeholdersInTheWay,
+  putPlaceholdersBack,
+  setPlaceholdersAside,
+} from '../adapters/sandbox-placeholders.ts';
 import { describePushRejection, isProtectedBranchRejection } from './gh.ts';
 import {
   ambiguousMainMessage,
@@ -22,6 +27,7 @@ import {
   cloneRootOf,
   commitMerge,
   fetchOrigin,
+  gitIn,
   ingest,
   isAncestorIn,
   type MergeRepo,
@@ -218,7 +224,7 @@ export async function mergeMainIntoCard(
      */
     scopeCheck?: (conflicted: string[]) => string[];
   },
-): Promise<CardMergeOutcome | { error: string }> {
+): Promise<CardMergeOutcome | { error: string; detail?: string }> {
   let main = opts.mainBranch;
   if (!main) {
     const found = await resolveDefaultBranch(worktree, opts.auth ? { auth: opts.auth } : {});
@@ -254,7 +260,7 @@ export async function mergeMainIntoCard(
   if (!clone) return { error: 'the card worktree is not in a git clone' };
   // D1: the merge is made in the runner's private merge repository. Origin's tip comes from origin, the card head from
   // the shared clone through upload-pack; the card branch then moves to the result by compare-and-swap.
-  return withMergeRepo(clone, async (mr): Promise<CardMergeOutcome | { error: string }> => {
+  return withMergeRepo(clone, async (mr): Promise<CardMergeOutcome | { error: string; detail?: string }> => {
     let mainSha: string | null = null;
     if (await hasRemote(worktree)) {
       const a = await originAuth(worktree, opts.auth);
@@ -298,6 +304,11 @@ export async function mergeMainIntoCard(
         return {
           error: `the card branch was not moved: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
         };
+      // the sandbox's empty placeholders at protected names the merge adds are taken out of git's way (only those)
+      const way = await placeholdersInTheWay(worktree, head, result, (args) => gitIn(mr, args));
+      if (way.blocked.length) return { error: placeholderBlockedReason(`origin's ${main}`, way.blocked) };
+      const set = setPlaceholdersAside(worktree, way.aside);
+      if (set.failed.length) return { error: placeholderStuckReason(`origin's ${main}`, set.failed) };
       const moved = await moveBranchAt(
         worktree,
         branch,
@@ -305,7 +316,14 @@ export async function mergeMainIntoCard(
         `merge ${main} ${mainSha.slice(0, 7)} into the card branch`,
         () => git(worktree, ['merge', '--ff-only', result]),
       );
-      if (!moved.ok) return { error: `the card branch was not moved: ${moved.reason}` };
+      const notBack = putPlaceholdersBack(worktree, set.aside);
+      if (!moved.ok) {
+        const raw = moved.opFailed ? (moved.opFailed.stderr || moved.opFailed.stdout).trim() : '';
+        return {
+          error: `the card branch was not moved: ${raw ? mergeWriteFailure(raw) : moved.reason}${notBackText(notBack)}`,
+          ...(raw ? { detail: raw } : {}),
+        };
+      }
       if (trustedBefore) await recordTip(worktree, `refs/heads/${branch}`, moved.sha, 'merged');
       return { result: 'merged_into_card', commit: moved.sha, main: mainSha };
     }
@@ -321,29 +339,44 @@ export async function mergeMainIntoCard(
       opts.signOff && env.GIT_AUTHOR_NAME && env.GIT_AUTHOR_EMAIL
         ? addSignOff(message, { name: env.GIT_AUTHOR_NAME, email: env.GIT_AUTHOR_EMAIL })
         : message;
+    // names absent at head and present at the tip: their empty placeholders are taken out of the merge's way
+    const way = await placeholdersInTheWay(worktree, head, mainSha, (args) => gitIn(mr, args));
+    if (way.blocked.length) return { error: placeholderBlockedReason(`origin's ${main}`, way.blocked) };
+    const set = setPlaceholdersAside(worktree, way.aside);
+    if (set.failed.length) return { error: placeholderStuckReason(`origin's ${main}`, set.failed) };
     const again = await git(worktree, ['merge', '--no-ff', '-m', signed, mainSha], { env });
-    if (again.exitCode === 0)
+    if (again.exitCode === 0) {
+      putPlaceholdersBack(worktree, set.aside);
       return {
         result: 'merged_into_card',
         commit: await gitOk(worktree, ['rev-parse', 'HEAD']),
         main: mainSha,
       };
+    }
     const files = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout
       .split('\n')
       .filter(Boolean);
     if (files.length === 0) {
       // Not a content conflict: nothing is left half done.
       await git(worktree, ['merge', '--abort']);
-      return { error: `git merge ${mainSha} failed: ${(again.stderr || again.stdout).trim().slice(0, 300)}` };
+      const notBack = putPlaceholdersBack(worktree, set.aside);
+      const raw = (again.stderr || again.stdout).trim();
+      return {
+        error: `origin's ${main} (${mainSha.slice(0, 7)}) was not merged: ${mergeWriteFailure(raw)}${notBackText(notBack)}`,
+        detail: raw,
+      };
     }
     // path-limited edit: a conflict in a file the session cannot write is never handed to it; the merge is undone and the
     // worktree checked to be exactly as before
     const outOfScope = opts.scopeCheck ? opts.scopeCheck(files) : [];
     if (outOfScope.length) {
       const undone = await undoMerge(worktree, head);
-      if (undone) return { error: `the merge of main could not be undone cleanly: ${undone}` };
+      const notBack = putPlaceholdersBack(worktree, set.aside);
+      if (undone)
+        return { error: `the merge of main could not be undone cleanly: ${undone}${notBackText(notBack)}` };
       return { result: 'aborted_out_of_scope', files, outOfScope, main: mainSha };
     }
+    putPlaceholdersBack(worktree, set.aside);
     return { result: 'conflict_in_card', files, main: mainSha };
   });
 }
@@ -352,7 +385,7 @@ export async function mergeMainIntoCard(
  * `git merge --abort` in the worktree, then checks that nothing of the merge is left: HEAD is `head` again, no MERGE_HEAD, no
  * unmerged file, no change to a tracked file. Null when all holds, else what does not.
  */
-async function undoMerge(worktree: string, head: string): Promise<string | null> {
+export async function undoMerge(worktree: string, head: string): Promise<string | null> {
   const r = await git(worktree, ['merge', '--abort']);
   if (r.exitCode !== 0) return `git merge --abort failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`;
   const now = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
@@ -364,6 +397,42 @@ async function undoMerge(worktree: string, head: string): Promise<string | null>
   if (status) return `the worktree is not clean: ${status.split('\n').slice(0, 5).join(', ')}`;
   return null;
 }
+
+/**
+ * One clean clause for git's failure to write a merge into the work copy (never git's own text, which goes to the runner
+ * log): the untracked files in the way are named, anything else points at the log.
+ */
+export function mergeWriteFailure(gitText: string): string {
+  if (/untracked working tree files would be (overwritten|removed)/.test(gitText)) {
+    const paths = gitText
+      .split('\n')
+      .filter((l) => /^\t/.test(l))
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const named =
+      paths.length > 10 ? `${paths.slice(0, 10).join(', ')} and ${paths.length - 10} more` : paths.join(', ');
+    return `it adds ${named || 'files'}, which ${paths.length === 1 ? 'is an untracked file' : 'are untracked files'} in your work copy: move or commit ${paths.length === 1 ? 'it' : 'them'}, then run the command again`;
+  }
+  return 'git could not write the merge into the work copy (the details are in the runner log)';
+}
+
+/** The clause appended when placeholders could not be put back (none: empty). */
+export const notBackText = (names: string[]): string =>
+  names.length
+    ? `; the placeholder for ${names.map((n) => `\`${n}\``).join(', ')} could not be put back`
+    : '';
+
+/** One line naming the protected names, for a reason. */
+export const protectedNamesText = (names: string[]): string =>
+  `the protected name${names.length > 1 ? 's' : ''} ${names.map((n) => `\`${n}\``).join(', ')}`;
+
+/** The reason when something other than the sandbox's empty placeholder stands at a protected name the merge adds. */
+export const placeholderBlockedReason = (what: string, names: string[]): string =>
+  `${what} adds files under ${protectedNamesText(names)}, where your work copy has something other than the sandbox's empty placeholder; move it away and run the command again`;
+
+/** The reason when the sandbox's empty placeholder at a protected name the merge adds could not be taken away. */
+export const placeholderStuckReason = (what: string, names: string[]): string =>
+  `${what} adds files under ${protectedNamesText(names)}, and the sandbox's empty placeholder there could not be moved out of the way`;
 
 /** Is a merge in progress in the worktree (conflicted or waiting for `git commit`)? */
 export async function mergeInProgress(worktree: string): Promise<boolean> {

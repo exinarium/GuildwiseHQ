@@ -20,4 +20,4 @@ export function atOrAboveFloor(version: string, floor: string = MIN_TRUSTED_RUNN
 
 /** The refusal text for a version below the floor. */
 export const belowFloor = (version: string, what: string): string =>
-  `${what} ${version} is below this runner's floor ${MIN_TRUSTED_RUNNER}: refused (a runner never goes back below the 1.10.0 runner)`;
+  `${what} ${version} is below the lowest version this computer accepts, ${MIN_TRUSTED_RUNNER}: refused (the Guildwise app never goes back below version 1.10.0)`;

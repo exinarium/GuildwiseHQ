@@ -238,7 +238,7 @@ test('Unpair: asks first, then the workstation is gone, its runner stops by itse
   await expect(page.getByTestId('workstation-Polish Box')).toHaveCount(0);
   expect((await (await api.get('/api/workstations')).json()).workstations).toHaveLength(0);
   expect(await exited).toBe(0);
-  expect(readFileSync(`${HOME}.out.log`, 'utf8')).toContain('this workstation was unpaired');
+  expect(readFileSync(`${HOME}.out.log`, 'utf8')).toContain('this computer was unpaired');
 });
 
 test('after Unpair: its DevOps engineers are retired with an audit entry, other agents stay active and are flagged', async () => {

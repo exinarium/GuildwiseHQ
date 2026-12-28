@@ -10,6 +10,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GitHubAfterSignIn } from '../components/github/GitHubAfterSignIn.tsx';
 import { GitHubConnect } from '../components/github/GitHubConnect.tsx';
 import { ConnectDialog } from '../components/integrations/ConnectDialog.tsx';
 import { IntegrationTile } from '../components/integrations/IntegrationTile.tsx';
@@ -481,5 +482,45 @@ describe('Settings > Code hosting', () => {
     const row = await screen.findByTestId(`code-${WS}-github`);
     expect(row).toHaveAttribute('data-state', 'not_connected');
     expect(within(row).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Connect');
+  });
+});
+
+describe('after the sign-in: a refused GitHub access change', () => {
+  it('shows the reason in plain words and keeps the questions open (onDone is not called)', async () => {
+    const CMD = ID(777);
+    workstations = [station(WS, 'Sam’s PC', [conn(access())])];
+    const inner = (globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>).bind(
+      globalThis,
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET';
+        if (method === 'POST' && url.endsWith(`/workstations/${WS}/github-access`)) {
+          calls.push({ method, url });
+          return json({ ok: true, commandId: CMD }, 202);
+        }
+        if (url.endsWith(`/workstations/${WS}/github-access/${CMD}`))
+          return json({ state: 'refused', reason: 'not_connected' });
+        return inner(url, init);
+      }),
+    );
+    const onDone = vi.fn();
+    render(
+      tree(
+        client(),
+        <GitHubAfterSignIn workstationId={WS} workstationName="Sam’s PC" host="github.com" onDone={onDone} />,
+      ),
+    );
+    await userEvent.click(await screen.findByTestId('github-access-save'));
+    const region = screen.getByTestId('github-access-status');
+    await waitFor(() =>
+      expect(region).toHaveTextContent(
+        'GitHub is not connected on Sam’s PC. Connect it again, then try again.',
+      ),
+    );
+    expect(region).not.toHaveTextContent('has not answered');
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.getByTestId('github-access')).toBeInTheDocument();
   });
 });

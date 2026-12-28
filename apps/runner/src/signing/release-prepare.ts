@@ -128,7 +128,9 @@ export async function prepareRelease(o: {
   const head = await o.git(pkgDir, ['rev-parse', 'HEAD']);
   const built = head.exitCode === 0 ? head.stdout.trim() : null;
   if (typeof source === 'string' && built && source !== built)
-    throw new Error(`the package step reports source ${source}, but the runner source is at ${built}`);
+    throw new Error(
+      `the package step reports source ${source}, but the source of the Guildwise app is at ${built}`,
+    );
   return {
     artefactPath,
     manifest,
@@ -185,7 +187,7 @@ async function findRunnerSource(git: PrepareGit, dir: string): Promise<string> {
   if (found.length === 0) throw new Error('the release has no scripts/package-runner.sh: nothing to package');
   if (found.length > 1)
     throw new Error(
-      `several submodules hold a runner (${found.map((f) => relative(dir, f)).join(', ')}): cannot tell which to package`,
+      `several submodules hold the Guildwise app (${found.map((f) => relative(dir, f)).join(', ')}): cannot tell which to package`,
     );
   return found[0] as string;
 }

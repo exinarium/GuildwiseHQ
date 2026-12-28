@@ -209,7 +209,7 @@ describe.each([
       L.readersGroup,
       L.etcDir,
       `Home folder of ${L.user}`,
-      `Runner user ${L.user}`,
+      `App user ${L.user}`,
       L.toolsDir,
       mac ? 'Library/Application Support/Guildwise' : '.config/guildwise',
     ])
@@ -252,7 +252,7 @@ describe.each([
       expect(m.calls).toContainEqual({ cmd: 'userdel', args: [L.user] });
     }
     const text = out(m);
-    expect(text).toContain(`Runner ${L.user} is removed.`);
+    expect(text).toContain(`The Guildwise app ${L.user} is removed.`);
     expect(text).toContain(
       'Still to do: retire primary in Guildwise under Settings > Computers (https://a.example/settings/computers).',
     );
@@ -310,7 +310,7 @@ describe.each([
       [
         'an older installed runner without leave',
         { code: 1, stdout: '', stderr: "error: unknown command 'leave'" },
-        'the runner on this computer could not ask the server (too old or it failed)',
+        'the Guildwise app on this computer could not ask the server (too old or it failed)',
       ],
     ])(
       'two servers, b %s: a is left, b gets the retire-by-hand line, both pairings are forgotten after their leave',
@@ -530,7 +530,7 @@ describe.each([
       expect(state(m)).toEqual(before);
       m.out.length = 0;
       expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
-      expect(out(m)).toContain(`Nothing of runner ${L.user} is left on this computer.`);
+      expect(out(m)).toContain(`Nothing of the Guildwise app ${L.user} is left on this computer.`);
     },
   );
 
@@ -582,7 +582,7 @@ describe.each([
     // the shared top-level tools stay while another runner exists (the desktop app calls them)
     expect(existsSync(join(m.root, '/usr/local/lib/guildwise/guildwise-admin'))).toBe(true);
     expect(existsSync(join(m.root, '/usr/local/lib/guildwise/node/bin/node'))).toBe(true);
-    expect(out(m)).toContain(`The other runner ${O.user}`);
+    expect(out(m)).toContain(`The other app user ${O.user}`);
     // alice's own files stay; only this runner's app link is gone
     const home = person(platform).home;
     expect(readFileSync(join(m.root, home, 'notes.txt'), 'utf8')).toBe('my own notes\n');
@@ -605,11 +605,11 @@ describe.each([
     expect(readFileSync(join(m.root, own), 'utf8')).toContain(`# guildwise-runner-command v1 user=${L.user}`);
     m.out.length = 0;
     expect(await adm(['uninstall', '--dry-run'], m.sys, instance)).toBe(0);
-    expect(out(m)).toContain(`  - Command ${own} (runs the runner as ${L.user})`);
+    expect(out(m)).toContain(`  - Command ${own} (runs the Guildwise app as ${L.user})`);
     expect(out(m)).not.toContain(`Command ${theirs} `);
     m.out.length = 0;
     expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
-    expect(out(m)).toContain(`Removed: Command ${own} (runs the runner as ${L.user})`);
+    expect(out(m)).toContain(`Removed: Command ${own} (runs the Guildwise app as ${L.user})`);
     expect(existsSync(join(m.root, own))).toBe(false);
     expect(readFileSync(join(m.root, theirs), 'utf8')).toBe(theirsText);
   });
@@ -764,7 +764,7 @@ describe.each([
       expect(existsSync(join(m.root, runnerRoot))).toBe(false);
       expect(existsSync(join(m.root, home, '.aom-runner'))).toBe(false);
       if (!mac) expect(out(m)).toContain(`The AppArmor profiles and desktop app link file of ${L.user}`);
-      expect(out(m)).toContain(`The other runner ${L.user}`);
+      expect(out(m)).toContain(`The other app user ${L.user}`);
       // a runner-written label reaches the terminal without its control characters
       expect(out(m)).toContain('bad?[2Jlabel');
       expect(out(m)).not.toContain('\u001b');
@@ -778,7 +778,7 @@ describe('uninstall command line', () => {
     m.sys.execPath = admin.NODE_PATH;
     expect(await admin.main(['uninstall', '--instance', 'uat'], m.sys)).toBe(2);
     expect(await adm(['uninstall', '--dry-run'], m.sys, null)).toBe(0);
-    expect(out(m)).toContain('Nothing of runner guildwise-runner is left on this computer.');
+    expect(out(m)).toContain('Nothing of the Guildwise app guildwise-runner is left on this computer.');
   });
 
   it('--user --data-dir takes only a runner data folder below the home', async () => {

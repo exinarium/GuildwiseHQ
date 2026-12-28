@@ -68,7 +68,7 @@ export interface LegacyResult {
   scanned: ScannedRepo[];
 }
 
-const WINDOWS_DETAIL_TAIL = ' Full steps: docs/RUNNER.md, "Windows: run the runner inside WSL2".';
+const WINDOWS_DETAIL_TAIL = ' Full steps: docs/RUNNER.md (the Windows section).';
 /** Max record detail length (the schema's limit). */
 const MAX_DETAIL = 600;
 const clip = (s: string): string => (s.length > MAX_DETAIL ? `${s.slice(0, MAX_DETAIL - 3)}...` : s);
@@ -144,9 +144,15 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
   let config: RunnerConfig | undefined;
   try {
     config = p.loadConfig(p.paths.config);
-    line(true, 'config', p.paths.config, 'config', 'Runner settings');
+    line(true, 'config', p.paths.config, 'config', 'Guildwise app settings');
   } catch (err) {
-    line(false, 'config', err instanceof Error ? err.message : String(err), 'config', 'Runner settings');
+    line(
+      false,
+      'config',
+      err instanceof Error ? err.message : String(err),
+      'config',
+      'Guildwise app settings',
+    );
   }
   if (config?.uploadScan.enabled) {
     const addr = config.uploadScan.clamd;
@@ -201,7 +207,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
       line(
         'warn',
         'server connection',
-        'The runner is not running, so it is not connected now.',
+        'The Guildwise app is not running, so it is not connected now.',
         'server-connection',
         CONNECTION_TITLE,
         undefined,
@@ -348,23 +354,24 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     const docker = (ok: LegacyOk, detail: string, fixId?: 'set-up-docker') =>
       line(ok, 'docker', detail, 'docker-daemon', 'Docker', fixId);
     const cli = dockerVersion ? ` (${dockerVersion} is installed on this computer.)` : '';
-    if (pol.docker === 'none') docker('off', `Off: this runner does not use Docker.${cli}`);
+    if (pol.docker === 'none')
+      docker('off', `Off: the Guildwise app on this computer does not use Docker.${cli}`);
     else if (pol.docker === 'rootless' && p.uid !== null) {
       const sockPath = `/run/user/${p.uid}/docker.sock`;
       (await p.rootlessDaemon(sockPath))
-        ? docker(true, `the runner's own rootless daemon (${sockPath})${cli}`)
+        ? docker(true, `the Guildwise app's own rootless daemon (${sockPath})${cli}`)
         : docker(
             'warn',
-            `the runner's rootless daemon is not running: as this user run \`systemctl --user start docker\`, or run the installer again`,
+            `the Guildwise app's rootless daemon is not running: as this user run \`systemctl --user start docker\`, or run setup again`,
             'set-up-docker',
           );
     } else if (pol.docker === 'shared')
       docker(
         'warn',
-        `the shared rootless daemon ${pol.sharedDocker?.socket ?? pol.dockerHost ?? '?'} (accepted at install: runners that share it can each control the other's containers)`,
+        `the shared rootless daemon ${pol.sharedDocker?.socket ?? pol.dockerHost ?? '?'} (accepted at install: Guildwise apps that share it can each control the other's containers)`,
       );
     else if (pol.docker === 'host') docker('warn', 'the installed Docker daemon (root-equivalent, accepted)');
-    else docker('off', `Off: this runner does not use Docker.${cli}`);
+    else docker('off', `Off: the Guildwise app on this computer does not use Docker.${cli}`);
     // quiet-approvals Rework 1 (REVIEW S4): DevOps needs its safety box; say plainly when it cannot start here
     if (p.platform === 'linux') {
       const bw = p.probeBwrap();
@@ -422,7 +429,7 @@ export async function evaluateLegacy(p: LegacyProbes): Promise<LegacyResult> {
     line(
       true,
       'sealing key',
-      `${keyId} (the Workstations page shows the same id)`,
+      `${keyId} (the Computers page shows the same id)`,
       'sealing-key',
       'Sealing key',
     );

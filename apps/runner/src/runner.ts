@@ -212,7 +212,7 @@ import {
   LoginAccountRegistry,
   swapMainLoginAccount,
 } from './adapters/login-accounts.ts';
-import { type CopyRuntime, dropSignedOutCopies } from './adapters/login-copies.ts';
+import { type CopyRuntime, dropSignedOutCopies, sweepUnregisteredCopies } from './adapters/login-copies.ts';
 import { buildAdapters } from './adapters/registry.ts';
 import { withWorktreeHeld } from './adapters/sandbox-placeholders.ts';
 import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
@@ -2798,6 +2798,11 @@ export class Runner {
     await this.dropCopies('codex');
     await this.dropCopies('gemini');
     if (!realClaudeBlocked()) await this.dropCopies('claude');
+    // copies of named accounts that were removed (by an earlier process or the terminal) go too; registered ones stay
+    const info = (m: string) => this.log.info(m);
+    sweepUnregisteredCopies('codex', this.paths.agents, (k) => this.codexAccounts.registered(k), info);
+    sweepUnregisteredCopies('gemini', this.paths.agents, (k) => this.geminiAccounts.registered(k), info);
+    sweepUnregisteredCopies('claude', this.paths.agents, (k) => this.claudeAccounts.registered(k), info);
     // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh); the
     // folders a running review benchmark's lease names stay (the sweeps read the leases after listing their folder)
     await sweepReviewRuns(this.paths, this.prReviews.liveRunIds())

@@ -18,7 +18,7 @@ export type InstallPlan =
   | { ok: false; reason: string };
 
 export const allowScriptsHint = (repo: string): string =>
-  `allow scripts for ${repo} on the workstation: \`${cliHint(`repo allow-scripts ${repo}`)}\``;
+  `allow scripts for ${repo} on this computer:\`${cliHint(`repo allow-scripts ${repo}`)}\``;
 
 const withFlags = (args: string[], flags: string[]): string[] => [
   ...args,

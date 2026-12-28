@@ -73,12 +73,13 @@ export function verifyUpdate(i: {
   }
   if (manifest.file !== `aom-runner-${manifest.version}.tgz`)
     return { ok: false, reason: `the manifest names ${manifest.file} for version ${manifest.version}` };
-  if (!atOrAboveFloor(manifest.version)) return { ok: false, reason: belowFloor(manifest.version, 'runner') };
+  if (!atOrAboveFloor(manifest.version))
+    return { ok: false, reason: belowFloor(manifest.version, 'the Guildwise app') };
   // the manifest's own floor may raise ours, never lower it
   if (!atOrAboveFloor(manifest.version, atOrAboveFloor(manifest.floor) ? manifest.floor : MIN_TRUSTED_RUNNER))
     return {
       ok: false,
-      reason: `runner ${manifest.version} is below the floor ${manifest.floor} its manifest names`,
+      reason: `the Guildwise app ${manifest.version} is below the lowest version ${manifest.floor} its manifest names`,
     };
   try {
     compareVersions(manifest.version, i.current);

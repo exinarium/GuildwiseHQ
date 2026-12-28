@@ -401,7 +401,7 @@ describe('decideGroup', () => {
     await a.approvals.tick();
     expect(a.executed).toEqual([]);
     expect(a.refused.sort()).toEqual(
-      [`${e.id}:denied on the workstation`, `${t.id}:denied on the workstation`].sort(),
+      [`${e.id}:denied on the computer`, `${t.id}:denied on the computer`].sort(),
     );
   });
 

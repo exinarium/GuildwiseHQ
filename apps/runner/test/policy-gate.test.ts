@@ -269,7 +269,7 @@ describe('other held commands', () => {
       /^vault\.configure for 7 vaults \(N0, N1, N2, N3, N4 and 2 more\): new online location /,
     );
     expect(sum('provider.key.reseal', { provider: 'anthropic', orgId: 'o-1', targetKeyId: 'k9' })).toBe(
-      'provider.key.reseal for the anthropic key of organization o-1 to runner key k9',
+      "provider.key.reseal for the anthropic key of organization o-1 to the Guildwise app's key k9",
     );
     expect(sum('provider.endpoints.set', { endpoints: ['http://10.0.0.5:11434'] })).toBe(
       'provider.endpoints.set for 1 private endpoint',
@@ -364,7 +364,7 @@ describe('DevOps shifts [rv4-2]', () => {
     const d = gateDevopsShift(set({}), s);
     expect(d).toMatchObject({
       action: 'refuse',
-      reason: expect.stringContaining('DevOps is not granted to this agent on this workstation'),
+      reason: expect.stringContaining('DevOps is not granted to this agent on this computer'),
     });
     if (d.action !== 'refuse') throw new Error('unreachable');
     expect(d.blocked).toMatchObject({ cause: 'grant', missing: 'the DevOps grant for this organisation' });
@@ -458,17 +458,17 @@ describe('release.prepare prompt (R30, review round 2)', () => {
     expect(d).toMatchObject({ action: 'hold', kind: 'release.prepare' });
     if (d.action !== 'hold') return;
     expect(d.summary).toMatch(
-      /package Guildwise 1\.10\.0 for uat: runs github\.com\/acme\/core scripts\/package-runner\.sh outside the sandbox/,
+      /package Guildwise 1\.10\.0 for uat: runs github\.com\/acme\/core scripts\/package-runner\.sh outside the private space/,
     );
     expect(d.detail).toMatch(/repository\s+github\.com\/acme\/core/);
     expect(d.detail).toMatch(/commit\s+c{40}/);
     expect(d.detail).toMatch(
-      /scripts\/package-runner\.sh of commit c{40} of github\.com\/acme\/core on this workstation, outside the sandbox/,
+      /scripts\/package-runner\.sh of commit c{40} of github\.com\/acme\/core on this computer, outside the private space/,
     );
   });
   it('says when the repository is unknown here', () => {
     const d = gateCommand(set({}), 'release.prepare', p);
-    expect(d.action === 'hold' && d.detail).toMatch(/no known clone on this workstation/);
+    expect(d.action === 'hold' && d.detail).toMatch(/no known clone on this computer/);
   });
 });
 
@@ -577,6 +577,8 @@ describe('gate-fixes-1 F3: narrowAccess per Docker route', () => {
       docker: 'proxy',
       access: access(true),
     });
-    expect(d.action === 'hold' && d.detail).toMatch(/docker\s+yes, through the runner's Docker gatekeeper/);
+    expect(d.action === 'hold' && d.detail).toMatch(
+      /docker\s+yes, through the Guildwise app's Docker gatekeeper/,
+    );
   });
 });

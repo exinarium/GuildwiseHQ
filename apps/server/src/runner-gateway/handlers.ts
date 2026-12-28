@@ -1036,6 +1036,10 @@ export class RunnerHandlers {
           msg.error ?? 'the runner refused',
           this.ctx.clock.now(),
         );
+    } else if (cmd?.type === 'github.access') {
+      // Terminal: a refusal by the computer's access rules cannot change on a retry; the page shows its reason.
+      if (msg.ok) await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      else await failCommandFinal(this.ctx.pool, msg.commandId, msg.error ?? 'refused', this.ctx.clock.now());
     } else if (cmd?.type === 'rights.verify') {
       // Terminal. A failed or unreadable answer is kept on the command so the Workstations page can show it.
       const problem = await applyRightsResult(this.ctx, conn.workstationId, msg.ok, msg.result, msg.error);

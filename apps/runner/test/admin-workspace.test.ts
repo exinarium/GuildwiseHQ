@@ -114,7 +114,7 @@ describe('guildwise-admin readers: read-only git fetch from the runner clones [r
     const f = withClones();
     const before = statSync(join(f.root, ALICE.home, 'code')).mode;
     expect(await admin.main(['readers', 'add', 'alice', '--path', '/home/alice/code'], f.sys)).toBe(1);
-    expect(f.err.join('\n')).toContain("only the runner's own clones");
+    expect(f.err.join('\n')).toContain("only the Guildwise app's own clones");
     expect(statSync(join(f.root, ALICE.home, 'code')).mode).toBe(before);
   });
 

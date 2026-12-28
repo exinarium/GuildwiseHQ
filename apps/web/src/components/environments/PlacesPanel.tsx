@@ -195,6 +195,9 @@ export function PlacesPanel({
                     signInWorkstationId={
                       s.workstations.find((w) => w.id === p.workstationId && w.mine)?.id ?? null
                     }
+                    signInWorkstationName={
+                      s.workstations.find((w) => w.id === p.workstationId && w.mine)?.name
+                    }
                   />
                 </Disclosure>
               )}

@@ -402,6 +402,26 @@ export class LoginAccountRegistry {
     return this.byKey.get(MAIN_ACCOUNT) as LoginAccount;
   }
 
+  /** The main login folder as the configuration names it now (read fresh at each call, never kept). */
+  mainFolder(): string {
+    return resolve(this.deps.mainFolder());
+  }
+
+  /**
+   * Is `key` a registered account, from a fresh read of the configuration? Main always is. Undefined when the configuration
+   * cannot be read (then nothing counts as removed).
+   */
+  registered(key: string): boolean | undefined {
+    if (key === MAIN_ACCOUNT) return true;
+    let cfgs: LoginAccountConfig[];
+    try {
+      cfgs = this.deps.accounts();
+    } catch {
+      return undefined;
+    }
+    return cfgs.some((c) => c.key === key);
+  }
+
   infos(): ClaudeAccountInfo[] {
     return this.list().map((a) => a.info());
   }

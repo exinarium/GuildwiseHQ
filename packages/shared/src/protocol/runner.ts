@@ -1693,12 +1693,12 @@ export function shiftLimitSourceOf(value: unknown): ShiftLimitSource | undefined
   const p = ShiftLimitSourceSchema.safeParse(value);
   return p.success ? p.data : undefined;
 }
-/** Plain words for a source, for messages and the Workstations page. */
+/** Plain words for a source, for messages and the Computers page. */
 export const SHIFT_LIMIT_SOURCE_LABEL: Record<ShiftLimitSource, string> = {
-  workstation_setting: 'workstation setting',
+  workstation_setting: 'computer setting',
   platform_cap: 'platform cap',
-  runner_config: 'runner config',
-  local_fallback: 'runner local fallback',
+  runner_config: 'Guildwise app setting',
+  local_fallback: 'Guildwise app fallback',
   pairing_budget: 'shared with other pairings',
 };
 /**
@@ -3178,6 +3178,15 @@ export const ShiftStartSchema = msg('shift.start', {
      * the branch this way without it. What it did is in `shift.started.branchUpdate`.
      */
     updateBranch: z.object({ workingBranch: z.string() }).optional(),
+    /**
+     * `aom git update-branch` in this shift: the builder may bring the card branch up to date with origin's
+     * `workingBranch` during the shift (by the runner, outside the box). Absent (an older server): the command is not
+     * available and the instructions do not name it. Ignored by older runners. `refused`: the command answers with the
+     * reason (`stacked`, `reviewed`, `stage`; any other value is refused too, with a generic message).
+     */
+    updateBranchCommand: z
+      .object({ workingBranch: z.string().max(250), refused: z.string().max(40).optional() })
+      .optional(),
     /** lean team: the commit the owner approved; the runner reports the paths changed since it in `shift.started.approvalDiff`. */
     approvalDiffFrom: z
       .string()

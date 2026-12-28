@@ -440,7 +440,7 @@ export class Approvals {
   private cancelHint(kind: string, id: string): string {
     if (kind !== 'devops.task' && kind !== 'devops.request') return '';
     const deny = localCommand(this.cli, 'deny', [id]);
-    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Workstations page), or run on this computer: ${deny ?? cliHint(`deny ${id}`)}`;
+    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Computers page), or run on this computer: ${deny ?? cliHint(`deny ${id}`)}`;
   }
 
   /**
@@ -583,7 +583,8 @@ export class Approvals {
         })
       : ({
           ok: false,
-          reason: 'this runner does not know its workstation id: approve it on the workstation',
+          reason:
+            "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
         } as const);
     if (!check.ok) return this.passkeyRefused(`${r.kind} ${r.id}`, check.reason);
     this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);
@@ -626,7 +627,7 @@ export class Approvals {
     if (!workstationId)
       return this.passkeyRefused(
         `group ${gid}`,
-        'this runner does not know its workstation id: approve it on the workstation',
+        "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
       );
     const first = members[0]?.passkey;
     const common =
@@ -737,11 +738,11 @@ export class Approvals {
       if (this.running.has(r.id)) continue;
       if (r.state === 'denied') {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'denied on the workstation', { denied: true });
+        this.deps.refuse(r, 'denied on the computer', { denied: true });
         this.deps.log.info(`held ${r.kind} ${r.id} denied on the workstation`);
       } else if (r.state === 'held' && Date.parse(r.expiresAt) <= now) {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'not approved on the workstation within 24 hours');
+        this.deps.refuse(r, 'not approved on the computer within 24 hours');
         this.deps.log.info(`held ${r.kind} ${r.id} expired`);
       } else if (r.state === 'approved') {
         if (this.deps.defer?.(r)) continue;

@@ -205,7 +205,7 @@ class GitHubAppProvider implements AutomatedAppProvider {
         const minutes = Math.max(1, Math.round(Math.abs(this.skewMs) / 60_000));
         throw new AppTokenError(
           'clock_skew',
-          `This workstation's clock is off by about ${minutes} minutes; fix the system time.`,
+          `The clock of this computer is off by about ${minutes} minutes; fix the system time.`,
           { status: 401 },
         );
       }
