@@ -213,3 +213,25 @@ For example, take its id from the existing `desk` query (`SELECT id, title ... s
 | budgets/schedules/mobile pass alone, twice | Tester stage, after Design 1-2 and the budgets spec change (Design 5) |
 | The three pass within the full suite; no new failures | Tester stage |
 | No timeout raised | Design 4: explicitly forbidden |
+
+## Build round 2: why SCH-2 stays queued after the move to Finalize
+
+The per-run tool folder did not change the symptom, so the cause is not (only) the host tool folder.
+
+Code path: `e2e/tests/schedules.spec.ts` `buildAndFinalize` moves the built card from Pre-review to Finalize by hand, so
+the card has a `head_sha` (the build handoff) and no `reviewed_sha`. The BA's `aom finalize` runs
+`baFinalizeEvents` (`apps/server/src/commands/ba-finalize.ts`), which calls `landingCheck`
+(`apps/server/src/commands/verdict-binding.ts`). For a lean workflow with a review verdict, a head with no reviewed commit
+returns `lapsed` with `unreviewed: true` (added in 25a71a01e, 2026-12-23: "refuse unreviewed lean landings"). The BA's
+report is accepted, nothing is merged and the card goes back to be built and reviewed again (`landingLapseEvents`), so its
+status is `queued` again and the spec, which waits for `done` for 120 s, times out with `last: {"status":"queued"}`.
+This is the intended product rule, not a defect: the spec predates it (2020-12-20) and still skips the review.
+
+Not run in a builder shift (no E2E): the tester confirms by reading the card events after the move (a
+"No review approval is recorded for the current commit" thread message).
+
+Suggested spec change (tester): do not force the move to Finalize. After the build, let the reviewer (Ria is hired) approve
+and wait for the card to reach Finalize and `done` by itself, or wait until `reviewed_sha` is set before the move.
+`mobile.spec.ts:85` waits for a blocked card (build question), not for Finalize: its stays-queued symptom is a builder
+shift not starting within 90 s late in a long run; with no host tool folder to hash it is not proven to be fixed.
+No timeout is raised.
