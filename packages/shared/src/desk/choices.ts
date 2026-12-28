@@ -65,7 +65,11 @@ export type DeskRecommended = z.infer<typeof DeskRecommendedSchema>;
 
 export const DeskItemDecisionSchema = z.object({
   choices: z.array(DeskChoiceSchema).min(1),
-  recommended: DeskRecommendedSchema,
+  /**
+   * Null: nobody recommends. The kind has no standing default (a workstation hold), and neither Ada nor the asker
+   * recommended.
+   */
+  recommended: DeskRecommendedSchema.nullable(),
 });
 export type DeskItemDecision = z.infer<typeof DeskItemDecisionSchema>;
 
@@ -116,7 +120,8 @@ export interface DeskDecisionInput {
   holdRelayed?: boolean;
 }
 
-type Built = { choices: DeskChoice[]; recommended: { choiceId: string; reason: string } };
+/** `recommended` null: the kind has no standing recommendation (only Ada or the asker can recommend). */
+type Built = { choices: DeskChoice[]; recommended: { choiceId: string; reason: string } | null };
 
 /** One registry entry: the choices of a kind/subkind and its standing recommendation. */
 export interface DeskChoiceSpec {
@@ -437,7 +442,9 @@ const SPECS: DeskChoiceSpec[] = [
         ),
         c('deny', 'Deny', { via: 'workstation_hold', action: 'deny' }),
       ],
-      recommended: rec('deny', 'Nothing runs until you approve it on the computer.'),
+      // No standing recommendation: the computer decides, and "nothing runs until you approve it" is a fact about the
+      // step, not advice. The Desk says that in its own line.
+      recommended: null,
     }),
   },
   {
@@ -753,8 +760,8 @@ export function deskChoiceMin(kind: string, subkind: string | null): number {
 
 /**
  * The decision of an open item that asks the owner something: its complete choices and the one recommended choice.
- * Precedence: Ada's recommendation, then the asker's, then the registry's standing default. Null for closed items and
- * for items that ask nothing.
+ * Precedence: Ada's recommendation, then the asker's, then the registry's standing default; no recommended choice for a
+ * kind without a standing default. Null for closed items and for items that ask nothing.
  */
 export function deskDecisionFor(input: DeskDecisionInput): DeskItemDecision | null {
   if (input.status !== 'open') return null;
@@ -778,12 +785,14 @@ export function deskDecisionFor(input: DeskDecisionInput): DeskItemDecision | nu
       recommended: { choiceId: asker.id, reason: oneLine(reason), by: 'asker' },
     };
   }
-  const fallback = built.choices.find((ch) => ch.id === built.recommended.choiceId) ?? built.choices[0];
+  if (!built.recommended) return { choices: built.choices, recommended: null };
+  const standing = built.recommended;
+  const fallback = built.choices.find((ch) => ch.id === standing.choiceId) ?? built.choices[0];
   return {
     choices: built.choices,
     recommended: {
       choiceId: (fallback as DeskChoice).id,
-      reason: oneLine(built.recommended.reason) || 'Recommended.',
+      reason: oneLine(standing.reason) || 'Recommended.',
       by: 'rule',
     },
   };
@@ -816,10 +825,11 @@ export function deskStoredChoices(kind: DeskItemKind, subkind: string): DeskStor
   const options = built.choices.flatMap((ch) =>
     ch.effect.via === 'answer' && ch.effect.optionId ? [{ id: ch.effect.optionId, label: ch.label }] : [],
   );
-  if (!options.some((o) => o.id === built.recommended.choiceId)) return null;
+  const recommended = built.recommended;
+  if (!recommended || !options.some((o) => o.id === recommended.choiceId)) return null;
   return {
     options,
-    recommendation: built.recommended.choiceId,
-    recommendationReason: oneLine(built.recommended.reason),
+    recommendation: recommended.choiceId,
+    recommendationReason: oneLine(recommended.reason),
   };
 }
