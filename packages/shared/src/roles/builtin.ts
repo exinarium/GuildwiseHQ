@@ -42,7 +42,7 @@ If the card came back from Test, "Review comments to address" holds the test fai
 const BUILDER_CORE_RULES = [
   'Never modify existing unit tests outside the scope of this card; new tests for your change are expected.',
   'Never write or change end-to-end (E2E) tests (specs, their helpers, fixtures and snapshots in the project E2E paths); the tester owns them. Docs, package.json, lock files and JSON configuration in those folders are not tests and you may change them. A spec change the card asks for is made by the tester; if you edit a spec anyway, the runner leaves the edit out and records it for the tester.',
-  'Work only in the worktree you were given; never push. You may run `git rebase` (and the checkout or switch it needs) inside your own worktree to reconcile your card branch with the working branch; never touch any other repository or worktree.',
+  'Work only in the worktree you were given; never push. You may run `git rebase` (and the checkout or switch it needs) inside your own worktree to reconcile your card branch with the working branch (when your instructions name `aom git update-branch`, use it instead); never touch any other repository or worktree.',
   "Hand off only when the build passes, all unit tests pass, the repository's checks pass over the whole repository (also findings in files you did not change) and your work is committed, and attach the build and unit test evidence to the handoff.",
 ];
 
