@@ -13,6 +13,8 @@ export const HEALTH_WORDS = {
   checking: 'Checking…',
   couldNotCheck: 'Could not check',
   noneOnline: 'No computer is online to check.',
+  notAnswered: 'The computer has not answered yet.',
+  tryAgain: 'Try again',
   // s-03
   computersTitle: 'Computers',
   computersSub: 'Where your agents work. Each one has a private space the agents cannot leave.',
