@@ -21,7 +21,9 @@ describe('installer links to the Computers page', () => {
   }
 
   it('windows: the closing lines open Settings > Computers', () => {
-    expect(scripts.windows).toContain('Open $ServerUrl/settings/computers to see this PC, then hire an agent onto it.');
+    expect(scripts.windows).toContain(
+      'Open $ServerUrl/settings/computers to see this PC, then hire an agent onto it.',
+    );
     expect(scripts.windows).toContain('Open $ServerUrl/settings/computers and meet your office agent.');
     expect(scripts.windows).toContain('Add another computer or a server on $ServerUrl/settings/computers.');
   });
