@@ -26,10 +26,7 @@ const logFile = (home: string) => (home === paths.runnerData ? paths.runnerLog :
 /** A test runner's own policy folder, beside its data dir in E2E_DIR (never ~/.config/aom-runner). */
 export const runnerPolicyDir = (home: string = paths.runnerData): string => `${home}-policy`;
 
-/** A test runner's own tool folder, beside its data dir (never the computer's real one); not created, so nothing to trust. */
-export const runnerToolchainsDir = (home: string = paths.runnerData): string => `${home}-toolchains`;
-
-export function runnerEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+function runnerEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   return {
     ...process.env,
     AOM_RUNNER_MOCK: '1',
@@ -43,8 +40,6 @@ export function runnerEnv(home: string, extra: Record<string, string> = {}): Nod
     // every runner (and its CLI calls) reads and writes its own approval settings. The caller's own value never applies
     // (all runners would share one folder); a spec may still pass another one in `extra`.
     AOM_RUNNER_POLICY_DIR: runnerPolicyDir(home),
-    // and its own tool folder: the computer's real one is not the tests' to guard (trust step, first-time questions).
-    AOM_RUNNER_TOOLCHAINS_ROOT: runnerToolchainsDir(home),
     ...extra,
   };
 }
