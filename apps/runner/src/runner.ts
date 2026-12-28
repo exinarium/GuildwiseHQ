@@ -3568,10 +3568,6 @@ export class Runner {
   }
 
   /**
-   * A credentials file of an account changed (someone signed in from a terminal: `claude-work`, then `/login`) while the
-   * account was `none` or `expired`: probe it at once, so work resumes within a minute instead of after the next 3-minute probe.
-   */
-  /**
    * The agents' private copies of a main sign-in that is gone (`login-copies.ts`): removed under the login's locks, after one
    * more look under them. With a main sign-in there nothing is removed. Never throws.
    */
@@ -3598,6 +3594,10 @@ export class Runner {
     });
   }
 
+  /**
+   * A credentials file of an account changed (someone signed in from a terminal: `claude-work`, then `/login`) while the
+   * account was `none` or `expired`: probe it at once, so work resumes within a minute instead of after the next 3-minute probe.
+   */
   private async probeAccountLogins(): Promise<void> {
     const a = this.adapters.get('claude-code');
     if (!(a instanceof ClaudeCodeAdapter)) return;

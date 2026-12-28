@@ -2412,11 +2412,10 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
         'google_accounts.json': j({ active: 'x' }),
         installation_id: 'id',
       };
-      // a key session leaves the whole login copy alone; a login session keeps the copy it was given
-      if (via === 'key') {
-        kept['oauth_creds.json'] = j({ access_token: 'kept' });
-        kept['gemini-credentials.json'] = 'cipher';
-      }
+      // a login session keeps the copy it was given; a key session with no main login there finds a left-over copy of a
+      // signed-out main login, which goes before the session starts (the other files stay)
+      const leftover = { 'oauth_creds.json': j({ access_token: 'kept' }), 'gemini-credentials.json': 'cipher' };
+      if (via === 'key') for (const [p, text] of Object.entries(leftover)) put(join(g, p), text);
       for (const [p, text] of Object.entries(kept)) put(join(g, p), text);
       mkdirSync(join(g, 'tmp', 'abc', 'chats2'), { recursive: true });
       const login = via === 'login' ? readFileSync(join(g, 'oauth_creds.json'), 'utf8') : undefined;
@@ -2439,6 +2438,7 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
       for (const [p, text] of Object.entries(kept)) expect(readFileSync(join(g, p), 'utf8'), p).toBe(text);
       expect(statSync(join(g, 'tmp', 'abc', 'chats2')).isDirectory()).toBe(true);
       if (login !== undefined) expect(readFileSync(join(g, 'oauth_creds.json'), 'utf8')).toBe(login);
+      else for (const p of Object.keys(leftover)) expect(existsSync(join(g, p)), p).toBe(false);
       const argv = w.fake.calls().at(-1).argv as string[];
       expect(argv[argv.indexOf('--resume') + 1]).toBe(A);
     });
