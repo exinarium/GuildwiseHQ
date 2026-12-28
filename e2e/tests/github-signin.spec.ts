@@ -484,7 +484,10 @@ test('confirm from Settings: both answers are kept, the record is confirmed and 
   await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
   await page.reload();
   await expect(
-    page.getByTestId(`code-${workstationId}-github`).getByTestId('github-access').getByTestId('github-default-owner'),
+    page
+      .getByTestId(`code-${workstationId}-github`)
+      .getByTestId('github-access')
+      .getByTestId('github-default-owner'),
   ).toHaveValue('e2e-org', { timeout: 30_000 });
   await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
   const card = await githubCard();
