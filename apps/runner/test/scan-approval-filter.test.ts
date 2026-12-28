@@ -27,34 +27,51 @@ const approval = (action: string) => ({
   },
 });
 
+type Answer = { status: number; json: Record<string, any> };
+
 /** Runs one DevOps shift (a scan when `scanKind` is set) that posts `action` as an approval; returns the IPC answer. */
 async function postApproval(action: string, scanKind?: string) {
   const warn: string[] = [];
   const log: Logger = { info() {}, warn: (m: string) => void warn.push(m), error() {} };
-  let answer: { status: number; json: Record<string, any> } | undefined;
+  // The agent's post returns only after the server's verdict, which can come after the report reaches the server.
+  // The test waits for this answer, not for the report alone.
+  let answered!: (a: Answer) => void;
+  let failed!: (e: unknown) => void;
+  const answer = new Promise<Answer>((resolve, reject) => {
+    answered = resolve;
+    failed = reject;
+  });
+  answer.catch(() => undefined);
   const adapter = new ScriptedAdapter(async (_i, ctl) => {
-    answer = await ctl.post('/v1/report', approval(action));
-    if (!answer.json.accepted)
-      await ctl.post('/v1/report', {
-        report: {
-          kind: 'outcome',
-          outcomeId: 'devops_done',
-          note: 'done',
-          data: { summary: 'done', commands: [] },
-        },
-      });
+    try {
+      const a = await ctl.post('/v1/report', approval(action));
+      answered(a);
+      if (!a.json.accepted)
+        await ctl.post('/v1/report', {
+          report: {
+            kind: 'outcome',
+            outcomeId: 'devops_done',
+            note: 'done',
+            data: { summary: 'done', commands: [] },
+          },
+        });
+    } catch (e) {
+      failed(e);
+      throw e;
+    }
   });
   h = await startHarness({}, { log, adapters: new Map([['mock', adapter]]) });
   const base = makeDevopsStart({ summary: 'Scan with DevOps' }) as Record<string, any>;
   const msg: Record<string, any> = scanKind ? { ...base, devops: { ...base.devops, scanKind } } : base;
   h.server.send('shift.start', msg);
   await h.server.waitFor('shift.report', (m) => m.shiftId === msg.shiftId, 30_000);
+  const posted = await answer;
   const approvalsSent = h.server
     .of('shift.report')
     .filter((m) => m.shiftId === msg.shiftId)
     .map((m) => (m as unknown as { report: ShiftReport }).report)
     .filter((r) => r.kind === 'outcome' && (r as { outcomeId?: string }).outcomeId === 'devops_approval');
-  return { answer, approvalsSent, warn, msg };
+  return { answer: posted, approvalsSent, warn, msg };
 }
 
 describe('report filter: approvals from a read-only scan', () => {
