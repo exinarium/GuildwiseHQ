@@ -417,7 +417,7 @@ function makePlaceholder(cwd: string, a: PlaceholderAside): void {
 export function setPlaceholdersAside(
   cwd: string,
   names: string[],
-): { aside: PlaceholderAside[]; failed: string[] } {
+): { aside: PlaceholderAside[]; failed: string[]; notBack?: string[] } {
   const aside: PlaceholderAside[] = [];
   for (const name of names) {
     const p = join(cwd, name);
@@ -431,8 +431,8 @@ export function setPlaceholdersAside(
         aside.push({ name, kind: 'dir', mode: st.mode });
       } else throw new Error('not a placeholder');
     } catch {
-      putPlaceholdersBack(cwd, aside);
-      return { aside: [], failed: [name] };
+      const notBack = putPlaceholdersBack(cwd, aside);
+      return { aside: [], failed: [name], ...(notBack.length ? { notBack } : {}) };
     }
   }
   return { aside, failed: [] };

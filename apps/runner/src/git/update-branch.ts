@@ -7,6 +7,7 @@ import {
   setPlaceholdersAside,
   withWorktreeHeld,
 } from '../adapters/sandbox-placeholders.ts';
+import { mergeTreesOverPlaceholders } from './committed-placeholders.ts';
 import { type GitResult, git, hasRemote, moveBranchAt, originAuth } from './git.ts';
 import {
   AppIdentityError,
@@ -26,7 +27,6 @@ import {
   hasCommitIn,
   ingest,
   isAncestorIn,
-  mergeTrees,
   originRefsIn,
   withMergeRepo,
 } from './merge-repo.ts';
@@ -65,6 +65,12 @@ export type BranchUpdateOutcome =
       protectedNames?: string[];
       /** Raw git text for the runner log only; never shown to an agent. */
       detail?: string;
+      /** With `protectedNames`: `blocked` (no placeholder was touched) or `aside` (placeholders were set aside). */
+      placeholders?: 'blocked' | 'aside';
+      /** Placeholders that could not be put back (still missing from the work copy). */
+      notBack?: string[];
+      /** The worktree was not left as before (what is left, for the log and the stop line). */
+      notAsBefore?: string;
     };
 
 export interface BranchUpdateOpts {
@@ -138,8 +144,9 @@ async function mergeWorkingIntoCardUnheld(
     else
       outcome = {
         result: 'failed',
-        reason: (err instanceof Error ? err.message : String(err)).slice(0, 400),
+        reason: `the update stopped on an unexpected error ${SEE_LOG}`,
         from: head,
+        detail: (err instanceof Error ? err.message : String(err)).slice(0, 600),
       };
   }
   if (outcome.result === 'merged') {
@@ -149,20 +156,31 @@ async function mergeWorkingIntoCardUnheld(
   // Postcondition on every other exit: the branch and the worktree are exactly as before. The placeholders go back
   // after the clean-up (git clean may leave an empty folder at a name, which counts as absent).
   const left = await restoreAsBefore(worktree, branch, head, untrackedBefore);
-  const notBack = notBackText(putPlaceholdersBack(worktree, holder.aside));
+  const missing = [
+    ...(outcome.result === 'failed' ? (outcome.notBack ?? []) : []),
+    ...putPlaceholdersBack(worktree, holder.aside),
+  ];
+  const notBack = notBackText(missing);
   if ((left || notBack) && outcome.result !== 'failed')
     return {
       result: 'failed',
       reason: oneLine(`the worktree was not left as before: ${left ?? ''}${notBack}`),
       from: head,
+      ...(missing.length ? { notBack: missing } : {}),
+      ...(left ? { notAsBefore: left } : {}),
     };
   if (outcome.result === 'failed')
     return {
       ...outcome,
       reason: oneLine(`${outcome.reason}${left ? `; ${left}` : ''}${notBack}`).slice(0, 480),
+      ...(missing.length ? { notBack: missing } : {}),
+      ...(left ? { notAsBefore: left } : {}),
     };
   return outcome;
 }
+
+/** The tail of a clean reason whose git text goes to the runner log. */
+const SEE_LOG = '(the details are in the runner log)';
 
 const oneLine = (text: string): string => text.replace(/\s*\n\s*/g, ' ');
 
@@ -199,8 +217,9 @@ async function mergeInPrivate(
       if (fetched.exitCode !== 0)
         return {
           result: 'failed',
-          reason: `origin's ${working} could not be fetched: ${(fetched.stderr || fetched.stdout).trim().slice(0, 300)}`,
+          reason: `origin's ${working} could not be fetched ${SEE_LOG}`,
           from: head,
+          detail: (fetched.stderr || fetched.stdout).trim().slice(0, 600),
         };
     }
     // gate-fixes-2 Rule B: origin's tip from ls-remote, as a sha (never refs/remotes, which an agent session can change);
@@ -219,9 +238,10 @@ async function mergeInPrivate(
     if (!got.ok)
       return {
         result: 'failed',
-        reason: `the card branch could not be read: ${got.reason}`,
+        reason: `the card branch could not be read ${SEE_LOG}`,
         from: head,
         tip,
+        detail: got.reason,
       };
     if (await isAncestorIn(mr, tip, head)) return { result: 'up_to_date', tip, originHead };
     // gate-fixes-4 S4: commits of the card only on the clone's local working branch are never merged in as card content
@@ -234,15 +254,18 @@ async function mergeInPrivate(
     });
     if (local.length)
       return { result: 'failed', reason: localOnlyRefusal(working, local).slice(0, 480), from: head, tip };
-    const tm = await mergeTrees(mr, head, tip);
+    const tm = await mergeTreesOverPlaceholders(mr, head, tip);
     // A conflict: nothing is brought into the card worktree (no merge there, no markers, no new files).
     if (tm.kind === 'conflict') return { result: 'conflict', from: head, tip, files: tm.files };
     if (tm.kind === 'error')
       return {
         result: 'failed',
-        reason: `the merge could not be made: ${tm.message.slice(0, 300)}`,
+        reason: /good GPG signature/.test(tm.message)
+          ? `origin's ${working} (${short(tip)}) does not have a good signature`
+          : `the merge could not be made ${SEE_LOG}`,
         from: head,
         tip,
+        detail: tm.message.slice(0, 600),
       };
     // Resolved before git runs: a selected app that cannot mint throws AppIdentityError and nothing is merged.
     const env = commitEnv(await requireCommitIdentity(worktree, opts.commitAs, opts.postAs));
@@ -259,9 +282,10 @@ async function mergeInPrivate(
     if (back.exitCode !== 0)
       return {
         result: 'failed',
-        reason: `the merge could not be brought back: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
+        reason: `the merge could not be brought back into the clone ${SEE_LOG}`,
         from: head,
         tip,
+        detail: (back.stderr || back.stdout).trim().slice(0, 600),
       };
     // the sandbox's empty placeholders at protected names the merge adds are taken out of git's way (only those)
     const way = await placeholdersInTheWay(worktree, head, result, (args) => gitIn(mr, args));
@@ -272,6 +296,7 @@ async function mergeInPrivate(
         from: head,
         tip,
         protectedNames: way.blocked,
+        placeholders: 'blocked',
       };
     const set = setPlaceholdersAside(worktree, way.aside);
     if (set.failed.length)
@@ -281,6 +306,8 @@ async function mergeInPrivate(
         from: head,
         tip,
         protectedNames: set.failed,
+        placeholders: 'aside',
+        ...(set.notBack?.length ? { notBack: set.notBack } : {}),
       };
     holder.aside = set.aside;
     if (updateBranchSeams.beforeMove) await updateBranchSeams.beforeMove();
@@ -298,7 +325,9 @@ async function mergeInPrivate(
         reason: `the card branch was not moved: ${why.reason}`,
         from: head,
         tip,
-        ...(set.aside.length ? { protectedNames: set.aside.map((x) => x.name) } : {}),
+        ...(set.aside.length
+          ? { protectedNames: set.aside.map((x) => x.name), placeholders: 'aside' as const }
+          : {}),
         ...(why.detail ? { detail: why.detail } : {}),
       };
     }
@@ -407,6 +436,34 @@ const mergeInProgressHint = (merging?: boolean): string => {
   return ` ${steps.charAt(0).toUpperCase()}${steps.slice(1)}.`;
 };
 
+/**
+ * The stop line of an update that collided with protected names, worded for what happened: (a) nothing was touched,
+ * (b) placeholders were set aside and are back, (c) something was left (a placeholder not put back, or a work copy that
+ * is not as before).
+ */
+export function protectedNamesStopLine(
+  r: Extract<BranchUpdateOutcome, { result: 'failed' }>,
+  workingBranch: string,
+): string {
+  const head = `The card branch was not updated with origin's ${workingBranch}${r.tip ? ` (${short(r.tip)})` : ''}: ${r.reason}.`;
+  const from = short(r.from ?? '');
+  const quoted = (names: string[]): string => names.map((n) => `\`${n}\``).join(', ');
+  if (r.placeholders === 'blocked')
+    return `${head} Nothing was changed: the branch is still on ${from} and the work copy is as it was.`;
+  const missing = r.notBack ?? [];
+  if (missing.length || r.notAsBefore) {
+    const parts = [head];
+    if (r.notAsBefore) parts.push('The work copy was not left as before: check `git status` first.');
+    else parts.push(`The branch is still on ${from}.`);
+    if (missing.length)
+      parts.push(
+        `The placeholder for ${quoted(missing)} is missing from the work copy: if a later command fails because it is missing, ask DevOps (\`aom devops\`) to put an empty file back at that name.`,
+      );
+    return parts.join(' ');
+  }
+  return `${head} Nothing was changed: the branch is still on ${from} and the work copy is as it was, with the placeholder for ${quoted(r.protectedNames ?? [])} in place.`;
+}
+
 export async function updateBranchInShift(
   ctx: UpdateBranchCommandContext,
   mode: UpdateBranchMode,
@@ -452,19 +509,19 @@ export async function updateBranchInShift(
   }
   const detail = r.detail ? { logDetail: r.detail } : {};
   if (r.protectedNames?.length)
-    return {
-      reply: {
-        ok: false,
-        error: `The card branch was not updated with origin's ${w}${r.tip ? ` (${short(r.tip)})` : ''}: ${r.reason}. Nothing was changed: the branch is still on ${short(r.from ?? '')} and the work copy is as it was, with the placeholder for ${r.protectedNames.map((n) => `\`${n}\``).join(', ')} in place.`,
-      },
-      ...detail,
-    };
+    return { reply: { ok: false, error: protectedNamesStopLine(r, w) }, ...detail };
   let error = `The card branch was not brought up to date with origin's ${w}: ${r.reason}.`;
   if (/merge is in progress/.test(r.reason)) error += mergeInProgressHint(ctx.merging);
   else if (/rebase is in progress/.test(r.reason)) error += ABORT_UNDOES_IT;
   else if (/uncommitted changes/.test(r.reason)) error += ' Commit your work first.';
   return { reply: { ok: false, error }, ...detail };
 }
+
+/** A note for a placeholder that could not be put back after a merge (none: empty). */
+const missingPlaceholderText = (names?: string[]): string =>
+  names?.length
+    ? ` The placeholder for ${names.map((n) => `\`${n}\``).join(', ')} could not be put back: if a later command fails because it is missing, ask DevOps (\`aom devops\`).`
+    : '';
 
 async function resolveUpdate(ctx: UpdateBranchCommandContext): Promise<UpdateBranchCommandResult> {
   const wt = ctx.worktree;
@@ -510,7 +567,7 @@ async function resolveUpdate(ctx: UpdateBranchCommandContext): Promise<UpdateBra
     return {
       reply: {
         ok: true,
-        message: `Brought the card branch up to date with origin's ${w} (${short(r.main)}): moved from ${short(head)} to ${short(r.commit)}.`,
+        message: `Brought the card branch up to date with origin's ${w} (${short(r.main)}): moved from ${short(head)} to ${short(r.commit)}.${missingPlaceholderText(r.notBack)}`,
       },
       moved: { from: head, to: r.commit, tip: r.main },
     };
@@ -521,7 +578,7 @@ async function resolveUpdate(ctx: UpdateBranchCommandContext): Promise<UpdateBra
   return {
     reply: {
       ok: true,
-      message: `The merge of origin's ${w} (${short(r.main)}) is started and conflicts in: ${listed(r.files)}. Every other file is merged. Fix them (keep both sides' intent), \`git add\` them, \`git commit --no-edit\`, then \`aom git verify-merge\`.${ABORT_UNDOES_IT}`,
+      message: `The merge of origin's ${w} (${short(r.main)}) is started and conflicts in: ${listed(r.files)}. Every other file is merged. Fix them (keep both sides' intent), \`git add\` them, \`git commit --no-edit\`, then \`aom git verify-merge\`.${ABORT_UNDOES_IT}${missingPlaceholderText(r.notBack)}`,
     },
     merging: { from: head, tip: r.main },
   };
