@@ -38,7 +38,7 @@ describe('texts that name the CEO use the configured name', () => {
       data: {},
       ceo_recommendation: { option: null, text: 'Finish anyway' },
     };
-    expect(deskDecisionOf({ ...row, ceo_name: 'Cora' })?.recommended.reason).toBe('Cora recommends this.');
-    expect(deskDecisionOf(row)?.recommended.reason).toBe('Ada recommends this.');
+    expect(deskDecisionOf({ ...row, ceo_name: 'Cora' })?.recommended?.reason).toBe('Cora recommends this.');
+    expect(deskDecisionOf(row)?.recommended?.reason).toBe('Ada recommends this.');
   });
 });

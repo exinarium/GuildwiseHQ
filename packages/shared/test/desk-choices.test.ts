@@ -215,9 +215,9 @@ describe('deskDecisionFor', () => {
     );
     expect(named?.recommended).toEqual({ choiceId: 'approved', reason: 'Cora recommends this.', by: 'ada' });
     const plain = deskDecisionFor(input('approval', 'requirement_gap', { ada: { text: 'Finish anyway' } }));
-    expect(plain?.recommended.reason).toBe('Ada recommends this.');
+    expect(plain?.recommended?.reason).toBe('Ada recommends this.');
     const proposal = deskDecisionFor(input('approval', 'ceo_recommendation', { ceoName: 'Cora', data: {} }));
-    expect(proposal?.recommended.reason).toBe('Cora proposes this; the reason is above.');
+    expect(proposal?.recommended?.reason).toBe('Cora proposes this; the reason is above.');
   });
 
   it("uses the asker's recommendation with its reason", () => {
