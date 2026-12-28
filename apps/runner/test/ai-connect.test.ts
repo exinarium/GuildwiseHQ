@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { IntegrationStatusSchema, sealForRunner } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { OWNER_MARKER } from '../src/adapters/claude-account-provision.ts';
 import { codexMainFolder } from '../src/adapters/codex.ts';
 import { geminiMainFolder } from '../src/adapters/gemini.ts';
 import { CODEX_DEF, GEMINI_DEF, LoginAccountRegistry } from '../src/adapters/login-accounts.ts';
@@ -10,6 +11,7 @@ import { MemoryTokenStore } from '../src/forge/index.ts';
 import {
   codexMainOwnedDir,
   keyEnding,
+  mainSignInOwner,
   signInRoute,
   writeCodexFileStore,
 } from '../src/integrations/ai-connect.ts';
@@ -192,6 +194,60 @@ describe('signInRoute, keyEnding, writeCodexFileStore', () => {
       'cli_auth_credentials_store = "file"\n[profiles.x]\nmodel = "y"\n',
     );
     expect(writeCodexFileStore(d, true)).toBe(false);
+  });
+});
+
+describe('mainSignInOwner: may the page sign the main sign-in out', () => {
+  const world = () => {
+    const d = tmp('aom-owner-');
+    const home = join(d, 'home', 'runner2');
+    const root = join(home, '.aom-runner');
+    mkdirSync(root, { recursive: true });
+    return { d, home, root };
+  };
+  const owner = (
+    w: ReturnType<typeof world>,
+    loginFolder: string,
+    mode: 'dedicated' | 'current' | undefined,
+    accountRoot = loginFolder,
+  ) => mainSignInOwner({ loginFolder, accountRoot, runnerRoot: w.root, home: w.home, mode });
+
+  it('the runner’s own folders: a marker in the folder or its account root, or inside the runner root', () => {
+    const w = world();
+    const marked = join(w.d, 'marked');
+    mkdirSync(marked);
+    writeFileSync(join(marked, OWNER_MARKER), '');
+    expect(owner(w, marked, 'current')).toBe('runner');
+    const markedRoot = join(w.d, 'gemini-home');
+    mkdirSync(join(markedRoot, '.gemini'), { recursive: true });
+    writeFileSync(join(markedRoot, OWNER_MARKER), '');
+    expect(owner(w, join(markedRoot, '.gemini'), 'current', markedRoot)).toBe('runner');
+    mkdirSync(codexMainOwnedDir(w.root), { recursive: true });
+    expect(owner(w, codexMainOwnedDir(w.root), 'current')).toBe('runner');
+    expect(owner(w, codexMainOwnedDir(w.root), undefined)).toBe('runner');
+  });
+
+  it('a separate runner user: inside its own home is its own; a look-alike prefix or a link out of it is not', () => {
+    const w = world();
+    mkdirSync(join(w.home, '.codex'), { recursive: true });
+    expect(owner(w, join(w.home, '.codex'), 'dedicated')).toBe('runner');
+    // /home/run is not inside /home/runner2's home, and /home/runner2x is not either
+    const lookAlike = `${w.home}x`;
+    mkdirSync(join(lookAlike, '.codex'), { recursive: true });
+    expect(owner(w, join(lookAlike, '.codex'), 'dedicated')).toBe('unknown');
+    const outside = join(w.d, 'person', '.codex');
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(w.home, '.codex-link'));
+    expect(owner(w, join(w.home, '.codex-link'), 'dedicated')).toBe('unknown');
+  });
+
+  it('the person’s own user: their folder is theirs; no mode or a folder that does not resolve is unknown', () => {
+    const w = world();
+    const theirs = join(w.d, 'person', '.codex');
+    mkdirSync(theirs, { recursive: true });
+    expect(owner(w, theirs, 'current')).toBe('person');
+    expect(owner(w, theirs, undefined)).toBe('unknown');
+    expect(owner(w, join(w.home, 'missing'), 'dedicated')).toBe('unknown');
   });
 });
 

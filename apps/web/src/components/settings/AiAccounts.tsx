@@ -187,6 +187,7 @@ function LoginRuntimeBody({
               ctx={ctx}
               online={data.online}
               pinned={data.pinnedProjects ?? []}
+              agents={data.mainAccountAgents ?? []}
               focus={openConnect ? { kind: scope, instance: '' } : null}
               openConnect={openConnect}
             />
@@ -195,7 +196,8 @@ function LoginRuntimeBody({
           );
         }}
       </RuntimesBody>
-      {fact.state === 'connected' && (
+      {/* an older runner gives no sign-out answer: the main sign-out stays a terminal step */}
+      {fact.state === 'connected' && !main?.signOut && (
         <p className="text-xs text-subtle" data-testid={`ai-${ctx.workstationId}-${service}-terminal`}>
           {terminalSignOut(service, ctx.workstationName)}
         </p>
