@@ -54,7 +54,10 @@ import {
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
 import { gitCredential } from './forge/git-credential.ts';
-import { AzureDevOpsForge, defaultHost, FileTokenStore, gitConnections } from './forge/index.ts';
+import { fileAccessStore } from './forge/github-access.ts';
+import { AzureDevOpsForge, defaultHost, FileTokenStore, GitHubForge, gitConnections } from './forge/index.ts';
+import { privateGhPaths } from './forge/private-gh.ts';
+import { bindRepoLimit } from './forge/repo-limit.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import {
   STATUS_TOKEN_SETTINGS_LINES,
@@ -138,6 +141,7 @@ import {
   runTerminalLogin,
   terminalOwnsSignIn,
 } from './setup/connect-terminal.ts';
+import { githubAfterSignIn } from './setup/github-choice.ts';
 import { involvementService } from './setup/involvement-service.ts';
 import { writeOffers } from './setup/offers.ts';
 import { devopsOfferService, type SafetyServiceDeps, safetyService } from './setup/safety-service.ts';
@@ -1583,7 +1587,10 @@ async function connectCommand(
     throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
   if (!opts.terminal)
     throw new Error('Add --terminal: the sign-in shows a link and a code in this terminal.');
-  const { env, adapters } = headlessAdapters(pairingPaths(opts));
+  const paths = pairingPaths(opts);
+  const { env, adapters } = headlessAdapters(paths);
+  // GitHub: "already signed in" and the repository list ask the runner's own gh, where the sign-in lives
+  if (target === 'github') bindRepoLimit(fileAccessStore(paths.root), hostname(), privateGhPaths(paths.root));
   const kind = target === 'ai' ? 'claude-code' : 'github';
   const adapter = adapters.get(kind);
   if (!adapter?.begin) throw new Error('This runner cannot sign in to that from the terminal.');
@@ -1611,6 +1618,24 @@ async function connectCommand(
     secret: (q) => terminalPrompter.secret(q),
     ...(Number.isFinite(seconds) && seconds > 0 ? { limitMs: seconds * 1000 } : {}),
     instance,
+    ...(target === 'github'
+      ? {
+          afterSignIn: (fresh: boolean) =>
+            githubAfterSignIn(
+              {
+                dataDir: paths.root,
+                secretsDir: paths.secrets,
+                host: instance,
+                prompter: terminalPrompter,
+                out: (l) => console.log(l),
+                interactive: Boolean(process.stdin.isTTY),
+                listRepos: async () =>
+                  (await new GitHubForge(env.forge, instance).listRepos({})).map((r) => r.fullName),
+              },
+              fresh,
+            ),
+        }
+      : {}),
   });
 }
 

@@ -1,4 +1,4 @@
-import type { IntegrationSessionMsg, IntegrationStatus } from '@aom/shared';
+import { GITHUB_ACCESS_WORDS, type IntegrationSessionMsg, type IntegrationStatus } from '@aom/shared';
 import { type RunnerUserMode, signInRoute } from '../integrations/ai-connect.ts';
 import type { LoginSpawner } from '../integrations/pty.ts';
 import { LoginSession, type LoginSpec } from '../integrations/session.ts';
@@ -51,6 +51,11 @@ export interface TerminalLoginDeps {
    * not printed again and nothing is read here, so two readers never fight over one terminal.
    */
   terminalOwnsInput?: boolean;
+  /**
+   * After a sign-in (`fresh`) or when already signed in: GitHub's questions of where the team may work. A failure is
+   * one line and never changes the exit code (the sign-in itself worked).
+   */
+  afterSignIn?(fresh: boolean): Promise<unknown>;
 }
 
 const signedInDetail = (target: ConnectTarget, st: IntegrationStatus): string =>
@@ -70,6 +75,7 @@ export async function runTerminalLogin(d: TerminalLoginDeps): Promise<number> {
     const st = await d.status();
     if (st.state === 'connected') {
       d.out(`${step} … done (already signed in)`);
+      await after(d, step, false);
       return CONNECT_EXIT.ok;
     }
   } catch {
@@ -85,6 +91,7 @@ export async function runTerminalLogin(d: TerminalLoginDeps): Promise<number> {
     const r = await oneTry(d, step);
     if (r.code === CONNECT_EXIT.ok) {
       d.out(`${step} … done (${r.detail})`);
+      await after(d, step, true);
       return CONNECT_EXIT.ok;
     }
     last = r.code;
@@ -93,6 +100,18 @@ export async function runTerminalLogin(d: TerminalLoginDeps): Promise<number> {
   }
   d.out(later);
   return last;
+}
+
+async function after(d: TerminalLoginDeps, step: string, fresh: boolean): Promise<void> {
+  if (!d.afterSignIn) return;
+  try {
+    await d.afterSignIn(fresh);
+  } catch (err) {
+    const why = (err instanceof Error ? err.message : String(err)).split('\n')[0]?.trim().replace(/\.$/, '');
+    d.out(
+      `${step} … where the team may work is not saved: ${why}. Choose it in ${GITHUB_ACCESS_WORDS.settingsPlace}.`,
+    );
+  }
 }
 
 async function oneTry(d: TerminalLoginDeps, step: string): Promise<{ code: number; detail: string }> {

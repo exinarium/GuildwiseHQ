@@ -311,7 +311,7 @@ export function AddCodespaceForm({ onDone }: { onDone: () => void }) {
                   // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
                   tabIndex={0}
                   data-testid="devcontainer"
-                  className="max-h-48 overflow-auto rounded-control bg-side p-2.5 font-mono text-xs text-side-strong"
+                  className="max-h-48 overflow-auto rounded-control bg-ink p-2.5 font-mono text-xs text-ink-strong"
                 >
                   {dev.data.content}
                 </pre>

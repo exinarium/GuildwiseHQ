@@ -339,6 +339,8 @@ const config = defineConfig({
     },
     // The 2.0 navigation shell on desktop, tablet and phone: needs only the seeded accounts.
     { name: 'navigation-shell', testMatch: 'navigation-shell.spec.ts' },
+    // The menu follows the mode (light menu in light mode, dark in dark): runtime switch, phone drawer, always-dark panels.
+    { name: 'menu-colours', testMatch: 'menu-colours.spec.ts' },
     // The 2.0 Home (empty, day one, phone, scoping): its own user and organization; needs only the seeded accounts.
     { name: 'home', testMatch: 'home.spec.ts', dependencies: ['auth'] },
     // "Start the project" as one tracked job (2.0 B5): its own user, runner and local-folder project.

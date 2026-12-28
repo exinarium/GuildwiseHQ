@@ -39,7 +39,7 @@ Files in this folder: `logo.svg` (mark + wordmark, wordmark in `currentColor`), 
 
 **Small sizes.** The full mark has three gaps, which close up below about 24 px. `favicon.svg` is redrawn for 16 px: one continuous arc, 9/64 stroke, larger node, no hairline border. Use the favicon artwork for any rendering under 24 px.
 
-**Usage.** On the ink sidebar use `logo-dark.svg` (the tile gets a faint white hairline so it does not vanish into the ink). Collapsed rail: `logo-mark.svg` at 32 px. Clear space: the diameter of the node on every side. Never recolour the node, never stretch.
+**Usage.** The sidebar follows the mode, so it uses `Logo variant="auto"`: `logo-hq.svg` (ink letters) on the light menu, `logo-hq-dark.svg` (white letters; the tile gets a faint white hairline so it does not vanish into the ink) on the dark menu. On always-dark ink surfaces use the dark variant. Collapsed rail: `logo-mark.svg` at 32 px. Clear space: the diameter of the node on every side. Never recolour the node, never stretch.
 
 ## Where the name appears (for the builder)
 
