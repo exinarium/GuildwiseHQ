@@ -458,7 +458,11 @@ test('after the sign-in the connection is unconfirmed: the line shows on the row
   // Settings > Code hosting shows it too, with the safe default
   await page.goto('/settings/code');
   await expect(page.getByTestId('github-confirm-line').first()).toHaveText('Choose where the team may work');
-  await expect(page.getByTestId('github-summary-limit')).toContainText('Only repositories Guildwise creates');
+  const row = page.getByTestId(`code-${workstationId}-github`);
+  await expect(row).toHaveAttribute('data-state', 'connected', { timeout: 30_000 });
+  await expect(row.getByTestId('github-access').getByTestId('github-limit-created')).toBeChecked({
+    timeout: 30_000,
+  });
   // nothing was written by looking at it
   expect(record()?.confirmed).not.toBe(true);
   expect(record()?.limit.mode).toBe('created');
@@ -479,9 +483,9 @@ test('confirm from Settings: both answers are kept, the record is confirmed and 
   );
   await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByTestId('github-summary-owner')).toHaveText('Private, in e2e-org', {
-    timeout: 30_000,
-  });
+  await expect(
+    page.getByTestId(`code-${workstationId}-github`).getByTestId('github-access').getByTestId('github-default-owner'),
+  ).toHaveValue('e2e-org', { timeout: 30_000 });
   await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
   const card = await githubCard();
   await expect(card.getByTestId('github-confirm-line')).toHaveCount(0);
