@@ -34,6 +34,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   SHORT_CLI_FEATURE,
   streamId,
+  TOOL_ANSWER_FEATURE,
   TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
@@ -169,6 +170,7 @@ import { applySuiteJobProgress, applySuiteJobResult } from '../commands/suite-jo
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
+import { applyToolAnswer } from '../commands/tool-items.ts';
 import { applyToolRequest, applyToolsReport } from '../commands/tools.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
 import { applyUpdateCheckResult } from '../commands/update-check.ts';
@@ -430,6 +432,11 @@ export class RunnerHandlers {
         return;
       case 'tool.request':
         await applyToolRequest(this.ctx, conn.workstationId, msg);
+        return this.ack(conn, msg);
+      case 'tool.answered':
+        // only the computer that raised the request may answer it; a closed or unknown request is acked and ignored
+        if ((await applyToolAnswer(this.ctx, conn.workstationId, msg)) === 'closed')
+          this.ctx.services.dispatcher.trigger();
         return this.ack(conn, msg);
       case 'tools.report':
         await applyToolsReport(this.ctx, conn.workstationId, msg);
@@ -1632,6 +1639,7 @@ export class RunnerHandlers {
         RELAY_FORGE_HINT_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
         TOOL_POLICY_FEATURE,
+        TOOL_ANSWER_FEATURE,
         SHORT_CLI_FEATURE,
         DISK_GUARD_FEATURE,
       ],
