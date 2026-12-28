@@ -151,9 +151,9 @@ function Request-Restart([string]$Reason) {
   Send-Report $script:CurrentStep 'warn' "Windows must restart: $Reason"
   Write-Host ''
   Write-Host "Windows needs to restart ($Reason)." -ForegroundColor Yellow
-  Write-Host 'After the restart, sign in as usual: this installer opens again by itself (Windows may ask you to allow it) and carries on.'
+  Write-Host 'After the restart, sign in as usual: this setup opens again by itself (Windows may ask you to allow it) and carries on.'
   $answer = Read-Host 'Restart now? (y/N)'
-  if ($answer -match '^(y|yes)$') { Restart-Computer -Force } else { Write-Host 'Restart Windows when you are ready; the installer continues after you sign in.' }
+  if ($answer -match '^(y|yes)$') { Restart-Computer -Force } else { Write-Host 'Restart Windows when you are ready; setup continues after you sign in.' }
   exit 0
 }
 
@@ -264,7 +264,7 @@ function Read-Choice([string[]]$Options) {
 function Show-NeedsYou([string]$Reason) {
   $script:CurrentStep = 'linux-feature'
   $officeLine = 'Start with office work only'
-  if (-not (Test-OfficeAvailable)) { $officeLine = "$officeLine (not available: This server's runner release cannot install office work only yet.)" }
+  if (-not (Test-OfficeAvailable)) { $officeLine = "$officeLine (not available: This server's release of the Guildwise app cannot install office work only yet.)" }
   if ($Reason -eq 'no_admin') {
     $title = 'This PC is managed by someone else.'
     $body = 'Setup needs an administrator once, to turn on one Windows feature. After that, nothing runs as administrator.'
@@ -308,7 +308,7 @@ function Show-NeedsYou([string]$Reason) {
       }
       3 {
         if (-not (Test-OfficeAvailable)) {
-          Write-Host "This server's runner release cannot install office work only yet." -ForegroundColor Yellow
+          Write-Host "This server's release of the Guildwise app cannot install office work only yet." -ForegroundColor Yellow
           continue
         }
         Install-Office $Reason
@@ -365,26 +365,26 @@ function Install-Office([string]$Reason) {
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/runner/releases/manifest.json" -OutFile $manifest -ErrorAction Stop
     Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/runner/releases/manifest.json.minisig" -OutFile $sig -ErrorAction Stop
-  } catch { Stop-Office "Could not fetch the runner release from $ServerUrl." }
+  } catch { Stop-Office "Could not fetch the Guildwise app release from $ServerUrl." }
   if ($ReleasePubkey) {
     $env:GW_PUB = $ReleasePubkey; $env:GW_FILE = $manifest; $env:GW_SIG = $sig
     $verify = 'const fs=require("fs"),c=require("crypto");const f=(m)=>{process.stderr.write(m+"\n");process.exit(1)};const pk=Buffer.from(String(process.env.GW_PUB).trim(),"base64");if(pk.length!==42||pk[0]!==0x45||pk[1]!==0x64)f("not a minisign key");const l=fs.readFileSync(process.env.GW_SIG,"utf8").split(/\r?\n/);const s=Buffer.from(l[1]||"","base64");if(s.length!==74)f("not a minisign signature");const a=s.subarray(0,2).toString("latin1");if(a!=="Ed"&&a!=="ED")f("unknown algorithm");if(!s.subarray(2,10).equals(pk.subarray(2,10)))f("signed by another key");const k=c.createPublicKey({key:Buffer.concat([Buffer.from("302a300506032b6570032100","hex"),pk.subarray(10)]),format:"der",type:"spki"});let m=fs.readFileSync(process.env.GW_FILE);if(a==="ED")m=c.createHash("blake2b512").update(m).digest();if(!c.verify(null,m,k,s.subarray(10)))f("the signature does not match");const t=(l[2]||"").slice(17),g=Buffer.from(l[3]||"","base64");if(g.length!==64||!c.verify(null,Buffer.concat([s.subarray(10),Buffer.from(t,"utf8")]),k,g))f("the trusted comment was changed");'
     & $nodeExe -e $verify 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { Stop-Office 'The runner release signature did not verify. Do not install it; tell your administrator.' }
-  } elseif ($RequireSignedRunners) { Stop-Office 'This server requires signed runners but has no release key.' }
+    if ($LASTEXITCODE -ne 0) { Stop-Office 'The signature of the Guildwise app release did not verify. Do not install it; tell your administrator.' }
+  } elseif ($RequireSignedRunners) { Stop-Office 'This server requires signed releases of the Guildwise app but has no release key.' }
   $m = Get-Content $manifest -Raw | ConvertFrom-Json
-  if ([string]$m.version -notmatch '^\d+\.\d+\.\d+' -or [string]$m.sha256 -notmatch '^[0-9a-f]{64}$' -or [string]$m.file -notmatch '^aom-runner-[0-9A-Za-z.+-]+\.tgz$') { Stop-Office 'The runner release manifest is not valid.' }
+  if ([string]$m.version -notmatch '^\d+\.\d+\.\d+' -or [string]$m.sha256 -notmatch '^[0-9a-f]{64}$' -or [string]$m.file -notmatch '^aom-runner-[0-9A-Za-z.+-]+\.tgz$') { Stop-Office 'The Guildwise app release manifest is not valid.' }
   $tgz = Join-Path $OfficeDir $m.file
   try { Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/runner/releases/$($m.file)" -OutFile $tgz -ErrorAction Stop }
-  catch { Stop-Office "Could not download the runner from $ServerUrl." }
-  if (-not (Test-Sha256 $tgz $m.sha256)) { Stop-Office 'The runner download did not match the checksum in its release manifest.' }
+  catch { Stop-Office "Could not download the Guildwise app from $ServerUrl." }
+  if (-not (Test-Sha256 $tgz $m.sha256)) { Stop-Office 'The Guildwise app download did not match the checksum in its release manifest.' }
   $runnerDir = Join-Path $OfficeDir "runner\$($m.version)"
   New-Item -ItemType Directory -Path $runnerDir -Force | Out-Null
   & tar.exe -xzf $tgz -C $runnerDir 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { Stop-Office 'Could not unpack the runner.' }
+  if ($LASTEXITCODE -ne 0) { Stop-Office 'Could not unpack the Guildwise app.' }
   Remove-Item -Force $tgz -ErrorAction SilentlyContinue
   $cli = Join-Path $runnerDir 'aom-runner\dist\aom-runner.mjs'
-  Write-Good "Runner $($m.version) is ready"
+  Write-Good "Guildwise app $($m.version) is ready"
   # 3. pair in office mode
   $name = if ($DefaultName) { $DefaultName } else { $env:COMPUTERNAME }
   if ($script:AppLinkToken) {
@@ -476,7 +476,7 @@ function Remove-OfficeAutostart {
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
       Where-Object { $_.CommandLine -like "*$OfficeDir*" } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Write-Info 'Office work only on this PC ends: the full runner takes over this workstation.'
+    Write-Info 'Office work only on this PC ends: the full Guildwise app takes over this computer.'
   }
 }
 
@@ -540,7 +540,7 @@ function Get-DefaultDistroName {
 function Assert-NoDockerIntegration([string]$Distro) {
   $problem = Get-DockerIntegrationProblem (Get-DockerDesktopSettingsText) $Distro ((Get-DefaultDistroName) -eq $Distro)
   if ($problem) {
-    Stop-Install "$problem. Its socket is root on the Docker Desktop VM, which mounts your Windows drives, so the runner would not be cut off from Windows." "Open Docker Desktop > Settings > Resources > WSL integration, switch off $Distro (and 'Enable integration with my default WSL distro' while $Distro is your default), choose Apply & restart, then run the command again. For deploys, install Docker Engine inside $Distro instead."
+    Stop-Install "$problem. Its socket is root on the Docker Desktop VM, which mounts your Windows drives, so the Guildwise app would not be cut off from Windows." "Open Docker Desktop > Settings > Resources > WSL integration, switch off $Distro (and 'Enable integration with my default WSL distro' while $Distro is your default), choose Apply & restart, then run the command again. For deploys, install Docker Engine inside $Distro instead."
   }
 }
 
@@ -601,7 +601,7 @@ function Register-KeepAlive([string]$Distro) {
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
   $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-  Register-ScheduledTask -TaskName $RunnerTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Keeps $Distro running so the $AppName runner stays online." -Force -ErrorAction Stop | Out-Null
+  Register-ScheduledTask -TaskName $RunnerTaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Keeps $Distro running so the Guildwise app stays online." -Force -ErrorAction Stop | Out-Null
   # Older installs called this task "WSL Boot". Remove it, but only when it is ours: it starts wsl.exe in a distribution
   # with `--exec sleep infinity`. A task of that name that does something else is left alone.
   $oldTask = Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue
@@ -640,15 +640,15 @@ systemctl is-system-running 2>/dev/null || true
 # The dedicated-distribution path (after step 2b): its own steps, then the end of the install.
 function Install-DedicatedDistro {
   $script:StepTotal = $script:StepNumber + 5
-  Start-Step "Creating the runner's own Linux ($DedicatedDistro)"
+  Start-Step "Building the private space (its own Linux, $DedicatedDistro)"
   if (-not (Get-Distros | Where-Object { $_ -eq $DedicatedDistro })) {
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
     $rootfs = $UbuntuRootfs[$arch]
     $file = Join-Path $WorkDir "ubuntu-24.04-wsl-$arch.rootfs.tar.gz"
     if (-not (Test-Path $file) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower() -ne $rootfs.Sha256) {
-      Write-Info 'Downloading Ubuntu 24.04 for the runner (about 350 MB) ...'
+      Write-Info 'Downloading Ubuntu 24.04 for the private space (about 350 MB) ...'
       try { Invoke-WebRequest -UseBasicParsing -Uri $rootfs.Url -OutFile $file -ErrorAction Stop }
-      catch { Stop-Install "Could not download Ubuntu for the runner: $($_.Exception.Message)" 'Check that this PC can reach cloud-images.ubuntu.com, then run the command again.' }
+      catch { Stop-Install "Could not download Ubuntu for the private space: $($_.Exception.Message)" 'Check that this PC can reach cloud-images.ubuntu.com, then run the command again.' }
     }
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower()
     if ($got -ne $rootfs.Sha256) {
@@ -660,7 +660,7 @@ function Install-DedicatedDistro {
     New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
     $out = (& wsl.exe --import $DedicatedDistro $dir $file --version 2 2>&1 | Out-String) -replace "`0", ''
     if (-not (Get-Distros | Where-Object { $_ -eq $DedicatedDistro })) {
-      Stop-Install (Format-WslFailure "Could not create the $DedicatedDistro distribution." $out) "Run the command again. Help: $VirtHelp"
+      Stop-Install (Format-WslFailure "Could not create the private space ($DedicatedDistro)." $out) "Run the command again. Help: $VirtHelp"
     }
     # Importing the first distribution makes it the default: your own distribution stays the default when there is one.
     if ($before -and $before -ne $DedicatedDistro) { & wsl.exe --set-default $before 2>&1 | Out-Null }
@@ -678,30 +678,30 @@ function Install-DedicatedDistro {
   Register-KeepAlive $DedicatedDistro
   Complete-Step "vmIdleTimeout=-1 is set and the $RunnerTaskName task starts $DedicatedDistro when you sign in"
 
-  Start-Step "Running the Linux installer inside $DedicatedDistro"
+  Start-Step "Running the Linux setup inside $DedicatedDistro"
   $null = Wait-Systemd $DedicatedDistro ''
   # No Windows drives inside: the Linux installer is copied in through the distribution's own share.
   $copied = $false
   foreach ($share in @("\\wsl.localhost\$DedicatedDistro\root", "\\wsl$\$DedicatedDistro\root")) {
     try { Copy-Item -LiteralPath $LinuxScriptPath -Destination (Join-Path $share 'guildwise-install.sh') -Force -ErrorAction Stop; $copied = $true; break } catch { }
   }
-  if (-not $copied) { Stop-Install "Could not copy the Linux installer into $DedicatedDistro." 'Run the command again.' }
-  Write-Info "The next lines come from $DedicatedDistro. It installs the baseline, creates the runner user there (never with sudo) and its own rootless Docker."
+  if (-not $copied) { Stop-Install "Could not copy the Linux setup into $DedicatedDistro." 'Run the command again.' }
+  Write-Info "The next lines come from $DedicatedDistro. It installs the baseline, creates the user of the private space there (never with sudo) and its own rootless Docker."
   $name = if ($DefaultName) { $DefaultName } else { "$env:COMPUTERNAME (WSL2)" }
   $line = "export GUILDWISE_NAME=`"`$(echo $(ConvertTo-Base64Unix $name) | base64 -d)`" GUILDWISE_ALLOW_ROOT=1 GUILDWISE_RUNNER_USER=dedicated GUILDWISE_WSL_DISTRO_NAME=$DedicatedDistro; $(Get-ForwardedExports) exec bash /root/guildwise-install.sh"
   $runB64 = ConvertTo-Base64Unix $line
   & wsl.exe -d $DedicatedDistro -u root --cd '/root' -- bash -c "echo $runB64 | base64 -d | bash"
   $code = $LASTEXITCODE
-  if ($code -ne 0) { Stop-Install "The Linux installer inside $DedicatedDistro finished with problems (exit code $code)." "Read the lines above (they come from $DedicatedDistro), fix what they say, and run the command again." }
+  if ($code -ne 0) { Stop-Install "The Linux setup inside $DedicatedDistro finished with problems (exit code $code)." "Read the lines above (they come from $DedicatedDistro), fix what they say, and run the command again." }
   $r = Invoke-WslBash $DedicatedDistro 'root' (Get-DedicatedWslConfScript -WithUser)
-  if ($r.Text -notmatch 'wsl\.conf written') { Write-Warn "Could not set $DedicatedDistro as the default user of its distribution: $($r.Text)" }
+  if ($r.Text -notmatch 'wsl\.conf written') { Write-Warn "Could not set $DedicatedDistro as the default user of the private space: $($r.Text)" }
   & wsl.exe --terminate $DedicatedDistro 2>&1 | Out-Null
   Start-ScheduledTask -TaskName $RunnerTaskName
   Assert-NoDockerIntegration $DedicatedDistro
-  Complete-Step "The runner is installed in $DedicatedDistro as the user $DedicatedDistro"
+  Complete-Step "The Guildwise app is installed in its private space ($DedicatedDistro) as the user $DedicatedDistro"
 
   Start-Step 'Finishing'
-  Complete-Step "The runner runs in $DedicatedDistro and starts when you sign in to Windows"
+  Complete-Step "The Guildwise app runs in its private space ($DedicatedDistro) and starts when you sign in to Windows"
   if ($script:AppMode) {
     Write-AppEvent @{ type = 'done'; detail = $DedicatedDistro }
     exit 0
@@ -709,8 +709,8 @@ function Install-DedicatedDistro {
   Write-Host ''
   Write-Host "$AppName is ready." -ForegroundColor Green
   Write-Host "  Open $ServerUrl/settings/computers to see this PC, then hire an agent onto it."
-  Write-Host "  The runner works only in its own clones inside $DedicatedDistro; you get its work through git."
-  Write-Host "  The runner has no sudo inside $DedicatedDistro; its Docker is its own rootless engine there (not Docker Desktop)."
+  Write-Host "  The Guildwise app works only in its own clones inside its private space ($DedicatedDistro); you get its work through git."
+  Write-Host "  The Guildwise app has no sudo inside its private space ($DedicatedDistro); its Docker is its own rootless engine there (not Docker Desktop)."
   Write-Host '  Run the same command again any time to upgrade or repair.'
   Wait-Close
   exit 0
@@ -797,7 +797,7 @@ function Invoke-AppContinue {
   & wsl.exe --set-default-version 2 2>&1 | Out-Null
   Complete-Step 'WSL2 is on'
   try { Invoke-WebRequest -UseBasicParsing -Uri $LinuxScriptUrl -OutFile $LinuxScriptPath -ErrorAction Stop }
-  catch { Stop-Install "Could not download the Linux installer from $ServerUrl." 'Check that this PC can open the address in a browser, then try again.' }
+  catch { Stop-Install "Could not download the Linux setup from $ServerUrl." 'Check that this PC can open the address in a browser, then try again.' }
   Install-DedicatedDistro
 }
 
@@ -807,7 +807,7 @@ function Invoke-AppOffice([string]$Reason) {
   if ($Reason -notin @('no_admin', 'virtualization_off', 'linux_feature_failed')) {
     Stop-Office 'The app did not say why office work only was chosen.'
   }
-  if (-not (Test-OfficeAvailable)) { Stop-Office "This server's runner release cannot install office work only yet." }
+  if (-not (Test-OfficeAvailable)) { Stop-Office "This server's release of the Guildwise app cannot install office work only yet." }
   $script:AppLinkToken = ([string][Console]::In.ReadLine()).Trim()
   if ($script:AppLinkToken -notmatch '^gwpl_[A-Za-z0-9_-]{40,64}$') { Stop-Office 'This PC did not connect.' }
   Install-Office $Reason
@@ -864,20 +864,20 @@ if (-not (Test-Admin)) {
 }
 $OriginalProfile = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
 if ($OriginalProfile -and $OriginalProfile -ne $env:USERPROFILE) {
-  Stop-Install "Windows ran the installer as a different user ($env:USERNAME) than the one who started it." 'Run the command again in a PowerShell window you open as your own user, and choose Yes (not another account) when Windows asks for permission. WSL and Ubuntu belong to one Windows user.'
+  Stop-Install "Windows ran setup as a different user ($env:USERNAME) than the one who started it." 'Run the command again in a PowerShell window you open as your own user, and choose Yes (not another account) when Windows asks for permission. WSL and Ubuntu belong to one Windows user.'
 }
 if (-not (Test-Path $SelfPath) -or $MyInvocation.MyCommand.Path -ne $SelfPath) {
   try { Invoke-WebRequest -UseBasicParsing -Uri $ScriptUrl -OutFile $SelfPath } catch { }
 }
 $state = Get-State
 if ($state.rebootRequested) {
-  Write-Host 'Welcome back: carrying on where the installer stopped.' -ForegroundColor Green
+  Write-Host 'Welcome back: carrying on where setup stopped.' -ForegroundColor Green
   $state.rebootRequested = $false
   Save-State $state
   Remove-ItemProperty -Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'GuildwiseHQInstall' -ErrorAction SilentlyContinue
 }
 
-Write-Host "$AppName`: set up this PC as a workstation" -ForegroundColor White
+Write-Host "$AppName`: set up this PC as a computer for your team" -ForegroundColor White
 Write-Host 'Safe to run again at any time: it upgrades or repairs what is already here.' -ForegroundColor DarkGray
 Send-Report 'installer' 'start' 'windows'
 
@@ -889,7 +889,7 @@ Complete-Step "Windows build $build on $env:COMPUTERNAME"
 
 # The Linux installer is fetched now, while the one-time link is fresh, and kept for after a restart.
 try { Invoke-WebRequest -UseBasicParsing -Uri $LinuxScriptUrl -OutFile $LinuxScriptPath }
-catch { if (-not (Test-Path $LinuxScriptPath)) { Stop-Install "Could not download the Linux installer from $ServerUrl." 'Check that this PC can open the address in a browser, then create a new command on the Add a workstation page.' } }
+catch { if (-not (Test-Path $LinuxScriptPath)) { Stop-Install "Could not download the Linux setup from $ServerUrl." 'Check that this PC can open the address in a browser, then create a new command with Add a computer (Settings > Computers).' } }
 
 # ---- 2. WSL2 --------------------------------------------------------------------------------------------------------------
 Start-Step 'Turning on WSL2 (Linux on Windows)'
@@ -907,9 +907,9 @@ if ($virt.State -eq 'off') {
   $script:VirtState = $virt.State
 }
 if ($virt.State -eq 'off') {
-  Stop-Install "Virtualization is off in the BIOS/UEFI of this PC, so WSL2 cannot run. Turn on virtualization (Intel VT-x, AMD-V or SVM) in the BIOS/UEFI settings, restart the PC and run the installer again. ($($virt.Detail))" "How to turn it on: $VirtHelp   If the command has expired by then, create a new one on the Add a workstation page."
+  Stop-Install "Virtualization is off in the BIOS/UEFI of this PC, so WSL2 cannot run. Turn on virtualization (Intel VT-x, AMD-V or SVM) in the BIOS/UEFI settings, restart the PC and run setup again. ($($virt.Detail))" "How to turn it on: $VirtHelp   If the command has expired by then, create a new one on the Add a workstation page."
 } elseif ($virt.State -eq 'maybe-off') {
-  $msg = "Virtualization looks off in the BIOS/UEFI of this PC ($($virt.Detail)). WSL2 needs it: if the installer stops after the restart, turn on Intel VT-x, AMD-V or SVM in the BIOS/UEFI. Help: $VirtHelp"
+  $msg = "Virtualization looks off in the BIOS/UEFI of this PC ($($virt.Detail)). WSL2 needs it: if setup stops after the restart, turn on Intel VT-x, AMD-V or SVM in the BIOS/UEFI. Help: $VirtHelp"
   Write-Warn $msg
   Send-Report $script:CurrentStep 'warn' $msg
 } elseif ($virt.State -eq 'unknown') {
@@ -974,13 +974,13 @@ Remove-OfficeAutostart
 # ---- 2b. an older runner (R21) --------------------------------------------------------------------------------------------
 # The Linux installer decides, with the same rules as on Linux: an existing runner is kept unless this server requires signed
 # runners and it is not one this installer verified, or GUILDWISE_LEGACY=quarantine|remove asks to replace it.
-Start-Step 'Looking for an older runner'
+Start-Step 'Looking for an older Guildwise app'
 $script:LegacyResult = 'none'
 $LegacyDistro = Get-Distros | Where-Object { $_ -like 'Ubuntu*' } | Select-Object -First 1
 if ($LegacyDistro) {
   $legacyUser = (& wsl.exe -d $LegacyDistro -- whoami 2>$null | Out-String).Trim()
   if ($legacyUser -and $legacyUser -ne 'root') {
-    if ($RequireSignedRunners) { Write-Info 'This server accepts only signed runners: a runner in your Ubuntu that this installer did not verify is stopped and quarantined.' }
+    if ($RequireSignedRunners) { Write-Info 'This server accepts only signed releases of the Guildwise app: a Guildwise app in your Ubuntu that this setup did not verify is stopped and quarantined.' }
     $env:GUILDWISE_SCRIPT = $LinuxScriptPath
     $env:WSLENV = 'GUILDWISE_SCRIPT/p:GUILDWISE_LEGACY/u'
     $legacyB64 = ConvertTo-Base64Unix 'exec bash "$GUILDWISE_SCRIPT" --legacy-only'
@@ -988,7 +988,7 @@ if ($LegacyDistro) {
     & wsl.exe -d $LegacyDistro -u $legacyUser --cd '~' -- bash -c "echo $legacyB64 | base64 -d | bash" 2>&1 | Tee-Object -Variable legacyLines | Out-Host
     $legacyCode = $LASTEXITCODE
     $legacyText = ($legacyLines | Out-String) -replace "`0", ''
-    if ($legacyCode -ne 0) { Stop-Install "Could not deal with the older runner in $LegacyDistro (exit code $legacyCode)." 'Read the lines above, fix what they say, and run the command again.' }
+    if ($legacyCode -ne 0) { Stop-Install "Could not deal with the older Guildwise app in $LegacyDistro (exit code $legacyCode)." 'Read the lines above, fix what they say, and run the command again.' }
     if ($legacyText -match 'LEGACY_RESULT=(none|kept|quarantined|removed)') { $script:LegacyResult = $Matches[1] }
   }
 }
@@ -997,25 +997,25 @@ if ($script:LegacyResult -in @('quarantined', 'removed')) {
   foreach ($t in @($RunnerTaskName, $OldTaskName)) {
     $task = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
     if ($task -and (Test-OurKeepAliveTask $task $LegacyDistro)) {
-      try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop; Write-Info "Removed the old runner's task $t." } catch { Write-Info "Could not remove the task ${t}: $($_.Exception.Message)" }
+      try { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction Stop; Write-Info "Removed the task $t of the old Guildwise app." } catch { Write-Info "Could not remove the task ${t}: $($_.Exception.Message)" }
     }
   }
   & wsl.exe --terminate $LegacyDistro 2>&1 | Out-Null
-  Complete-Step "The older runner in $LegacyDistro is stopped and $($script:LegacyResult)"
+  Complete-Step "The older Guildwise app in $LegacyDistro is stopped and $($script:LegacyResult)"
 } elseif ($script:LegacyResult -eq 'kept') {
-  Complete-Step "The runner in $LegacyDistro is kept"
+  Complete-Step "The Guildwise app in $LegacyDistro is kept"
 } else {
-  Complete-Step 'No older runner on this PC'
+  Complete-Step 'No older Guildwise app on this PC'
 }
 
 $WslMode = [string]$env:GUILDWISE_WSL_DISTRO
 if (-not $WslMode) { $WslMode = if ($script:LegacyResult -eq 'kept') { 'default' } else { 'dedicated' } }
 if ($WslMode -notin @('dedicated', 'default')) { Stop-Install "GUILDWISE_WSL_DISTRO is dedicated or default (it is $WslMode)." 'Fix it, then run the command again.' }
 if ($WslMode -eq 'dedicated' -and $script:LegacyResult -eq 'kept') {
-  Stop-Install "A runner is still installed in $LegacyDistro." 'Keep it there: set GUILDWISE_WSL_DISTRO=default. Replace it with the isolated runner: set GUILDWISE_LEGACY=quarantine. Then run the command again.'
+  Stop-Install "The Guildwise app is still installed in $LegacyDistro." 'Keep it there: set GUILDWISE_WSL_DISTRO=default. Replace it with one in a private space: set GUILDWISE_LEGACY=quarantine. Then run the command again.'
 }
 if ($WslMode -eq 'dedicated') { Install-DedicatedDistro }
-Write-Warn 'No isolation from Windows: the runner can start Windows programs and write your Windows profile (you chose your own Ubuntu; the default is a separate guildwise-runner distribution).'
+Write-Warn 'No isolation from Windows: the Guildwise app can start Windows programs and write your Windows profile (you chose your own Ubuntu; the default is a private space of its own, guildwise-runner).'
 Send-Report $script:CurrentStep 'warn' 'default WSL distribution: no isolation from Windows'
 
 # ---- 3. Ubuntu --------------------------------------------------------------------------------------------------------------
@@ -1072,7 +1072,7 @@ if (-not $LinuxUser -or $LinuxUser -eq 'root') {
 }
 
 # ---- 4. systemd inside Ubuntu ---------------------------------------------------------------------------------------------
-Start-Step 'Turning on systemd in Ubuntu (so the runner can start by itself)'
+Start-Step 'Turning on systemd in Ubuntu (so the Guildwise app can start by itself)'
 $wslConf = @"
 set -e
 f=/etc/wsl.conf
@@ -1106,10 +1106,10 @@ Complete-Step "vmIdleTimeout=-1 is set and the $RunnerTaskName task starts Ubunt
 Start-Step 'Starting Ubuntu services'
 $r = Wait-Systemd $Distro $LinuxUser
 if ($r.Text -match 'running|degraded') { Complete-Step 'systemd is running in Ubuntu' }
-else { Write-Warn "systemd did not report ready ($($r.Text)). The installer continues and will tell you if the service could not start."; Send-Report $script:CurrentStep 'warn' $r.Text }
+else { Write-Warn "systemd did not report ready ($($r.Text)). Setup continues and will tell you if the service could not start."; Send-Report $script:CurrentStep 'warn' $r.Text }
 
 # ---- 7. the Linux installer ------------------------------------------------------------------------------------------------
-Start-Step 'Running the Linux installer inside Ubuntu'
+Start-Step 'Running the Linux setup inside Ubuntu'
 Write-Info 'The next lines come from Ubuntu. It may ask for your Ubuntu password to install tools.'
 $env:GUILDWISE_NAME = if ($DefaultName) { $DefaultName } else { "$env:COMPUTERNAME (WSL2)" }
 $env:GUILDWISE_SCRIPT = $LinuxScriptPath
@@ -1138,12 +1138,12 @@ if ($OfficeProof) {
 # ---- 8. summary -------------------------------------------------------------------------------------------------------------
 Start-Step 'Finishing'
 if ($code -eq 0) {
-  Complete-Step 'The runner is installed in Ubuntu and starts when you sign in to Windows'
+  Complete-Step 'The Guildwise app is installed in Ubuntu and starts when you sign in to Windows'
   Write-Host ''
   Write-Host "$AppName is ready." -ForegroundColor Green
   Write-Host "  Open $ServerUrl/settings/computers to see this PC, then hire an agent onto it."
   Write-Host '  Run the same command again any time to upgrade or repair.'
 } else {
-  Stop-Install "The Linux installer inside Ubuntu finished with problems (exit code $code)." 'Read the lines above (they come from Ubuntu), fix what they say, and run the command again.'
+  Stop-Install "The Linux setup inside Ubuntu finished with problems (exit code $code)." 'Read the lines above (they come from Ubuntu), fix what they say, and run the command again.'
 }
 Read-Host 'Press Enter to close this window' | Out-Null

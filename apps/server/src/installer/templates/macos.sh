@@ -15,7 +15,7 @@ brew_shellenv() {
 }
 
 detect_system() {
-  [ "$(uname -s)" = Darwin ] || die "This installer is for macOS. Your system reports $(uname -s)." "Pick your system on the Add a workstation page."
+  [ "$(uname -s)" = Darwin ] || die "This setup is for macOS. Your system reports $(uname -s)." "Pick your system with Add a computer (Settings > Computers)."
   if [ "$(id -u)" -eq 0 ] && [ "${OPT_APP}" != 1 ]; then die "Run this as your normal user, not with sudo." "Open Terminal and run the command again."; fi
   step_ok "macOS $(sw_vers -productVersion 2>/dev/null || echo '?'), $(uname -m), user $(id -un)"
 }
@@ -100,8 +100,8 @@ wait_for_docker_desktop() {
   [ "${OPT_DOCKER}" = none ] && { note "Docker skipped (--docker none)."; return 0; }
   desktop_docker_answers && { good "Docker Desktop is running"; return 0; }
   if ! interactive; then
-    [ "${OPT_DOCKER}" = host ] && die "Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then run the command again." "Or run the installer with --docker none."
-    step_warn "No Docker Desktop: the runner gets no Docker (install it from ${DOCKER_DESKTOP_URL} and run the installer again)."
+    [ "${OPT_DOCKER}" = host ] && die "Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then run the command again." "Or run the setup command with --docker none."
+    step_warn "No Docker Desktop: the Guildwise app gets no Docker (install it from ${DOCKER_DESKTOP_URL} and run setup again)."
     return 0
   fi
   if [ "${OPT_DOCKER}" = host ]; then
@@ -117,7 +117,7 @@ wait_for_docker_desktop() {
   while :; do
     if ! docker_desktop_choice; then
       # OPT_DOCKER stays empty on purpose: setting it to none would make a re-run of a Mac that already chose Docker fail.
-      note "Going on without Docker. The end of the installer says how to add it later."
+      note "Going on without Docker. The end of setup says how to add it later."
       return 0
     fi
     say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
@@ -131,7 +131,7 @@ wait_for_docker_desktop() {
 docker_later_hint() {
   app_install && return 0
   [ "$(policy_value docker 2>/dev/null)" = none ] || return 0
-  warn "The runner has no Docker. To add it later: install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then on the Computers page (${SERVER_URL}/settings/computers) copy a new macOS command and add  -s -- --docker host --accept-root-equivalent  after  bash, so that it reads  | bash -s -- --docker host --accept-root-equivalent . This Mac stays the same workstation."
+  warn "The Guildwise app has no Docker. To add it later: install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then on the Computers page (${SERVER_URL}/settings/computers) copy a new macOS command and add  -s -- --docker host --accept-root-equivalent  after  bash, so that it reads  | bash -s -- --docker host --accept-root-equivalent . This Mac stays the same workstation."
 }
 
 # The browser that makes the PDF copy of a form's answers. Never fatal: the copies stay off until it works.
@@ -169,9 +169,9 @@ stop_dedicated_service() { as_root launchctl bootout "system/$(dedicated_label)"
 
 install_dedicated_service() {
   run_admin service install --runner-root "${RUNNER_ROOT}" ${RUNNER_CA:+--ca-file "${RUNNER_CA}"} --start ||
-    die "guildwise-admin could not install the runner's LaunchDaemon." "Run: sudo ${ADMIN_HINT} service install --runner-root ${RUNNER_ROOT} --start   to see why, then run the command again."
+    die "guildwise-admin could not install the LaunchDaemon of the Guildwise app." "Run: sudo ${ADMIN_HINT} service install --runner-root ${RUNNER_ROOT} --start   to see why, then run the command again."
   as_root launchctl kickstart -k "system/$(dedicated_label)" >/dev/null 2>&1 || true
-  good "The runner starts at boot as ${RUNNER_NAME} (LaunchDaemon $(dedicated_label))"
+  good "The Guildwise app starts at boot as ${RUNNER_NAME} (LaunchDaemon $(dedicated_label))"
   SERVICE_MODE=launchd; record_service_mode launchd
   report "Service" ok "launchd daemon running as ${RUNNER_NAME}"
 }
@@ -214,7 +214,7 @@ PLIST
   launchctl bootout "${domain}/${LABEL}" >/dev/null 2>&1 || true
   launchctl bootstrap "${domain}" "${PLIST}" || die "The launch agent could not be loaded." "Run \`launchctl bootstrap ${domain} ${PLIST}\` to see why, then run the command again."
   launchctl kickstart -k "${domain}/${LABEL}" >/dev/null 2>&1 || true
-  good "The runner starts at login and restarts if it stops (launchd agent ${LABEL})"
+  good "The Guildwise app starts at login and restarts if it stops (launchd agent ${LABEL})"
   SERVICE_MODE=launchd; record_service_mode launchd
   report "Service" ok "launchd agent running"
 }
@@ -223,22 +223,22 @@ main() {
   parse_flags "$@"
   if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
   STEP_TOTAL=19
-  say "${C_BOLD}${APP_NAME}: set up this Mac as a workstation${C_RESET}"
+  say "${C_BOLD}${APP_NAME}: set up this Mac for your team${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "macos"
 
   step "Checking this Mac"; detect_system
   link_preflight
-  step "Looking for an older runner"; handle_legacy; choose_runner_user
+  step "Looking for an older Guildwise app"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once
   step "Xcode Command Line Tools"; install_xcode_clt
   # app mode runs as root, where Homebrew refuses to run: the runner uses the Node of the root-owned tools instead
-  step "Homebrew"; if [ "${OPT_APP}" = 1 ]; then note "Skipped: the runner uses the Node that comes with its own tools."; else install_homebrew; fi
+  step "Homebrew"; if [ "${OPT_APP}" = 1 ]; then note "Skipped: the Guildwise app uses the Node that comes with its own tools."; else install_homebrew; fi
   step "Installing Node 22 and git"; if [ "${OPT_APP}" = 1 ]; then note "Skipped: git comes with the Xcode Command Line Tools."; else install_tools; fi
   step "Checking Docker"; wait_for_docker_desktop
-  step "Downloading the runner"; stage_runner_release
-  step "Runner user"; setup_runner_user
-  step "Installing the runner"; place_runner_release; install_short_command
+  step "Downloading the Guildwise app"; stage_runner_release
+  step "Private space"; setup_runner_user
+  step "Installing the Guildwise app"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
   step "Installing GitHub's sign-in tool"; install_gh
@@ -247,10 +247,10 @@ main() {
   step "Sign in to your AI"; sign_in_to_claude
   step "Connect your code"; connect_code
   step "Setting local permissions"; set_local_permissions; docker_later_hint
-  step "Starting the runner and checking everything"
+  step "Starting the Guildwise app and checking everything"
   install_service
-  if wait_until_connected; then good "The runner is connected to ${SERVER_URL}"; report "Connected" ok "runner connected"; open_approvals_page
-  else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
+  if wait_until_connected; then good "The Guildwise app is connected to ${SERVER_URL}"; report "Connected" ok "Guildwise app connected"; open_approvals_page
+  else step_warn "The Guildwise app has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
   app_finish
