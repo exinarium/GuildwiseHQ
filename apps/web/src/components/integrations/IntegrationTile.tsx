@@ -15,9 +15,20 @@ import {
   useRemoveIntegration,
   useTestIntegration,
 } from '../../api/queries/integrations.ts';
-import { blockReason, daysUntil, type PageCtx, scopeOf, tileId } from '../../lib/integrations.ts';
+import { useWorkstations } from '../../api/queries/workstations.ts';
+import {
+  blockReason,
+  daysUntil,
+  githubAccessLink,
+  githubAccessUnconfirmed,
+  githubConnectionOf,
+  type PageCtx,
+  scopeOf,
+  tileId,
+} from '../../lib/integrations.ts';
 import { copyText, newId } from '../../lib/secure.ts';
 import { formatDateTime } from '../../lib/time.ts';
+import { GitHubConfirmLine } from '../github/GitHubConfirmLine.tsx';
 import { Badge, Button, ConfirmDialog, ErrorBox, useToast } from '../ui.tsx';
 import { ConnectDialog, MethodSteps } from './ConnectDialog.tsx';
 
@@ -31,6 +42,21 @@ const TONE: Record<IntegrationState, 'green' | 'neutral' | 'amber' | 'red'> = {
   unavailable: 'neutral',
   not_needed: 'neutral',
 };
+
+/** The GitHub tile's "Choose where the team may work", linking to Settings > Code hosting (only this tile fetches). */
+function GitHubTileConfirm({ workstationId, host }: { workstationId: string; host: string }) {
+  const ws = useWorkstations();
+  const c = githubConnectionOf(
+    ws.data?.find((w) => w.id === workstationId),
+    host,
+  );
+  if (!githubAccessUnconfirmed(c)) return null;
+  return (
+    <p className="mt-2" data-testid="tile-github-confirm">
+      <GitHubConfirmLine to={githubAccessLink(workstationId)} />
+    </p>
+  );
+}
 
 /** One integration (or one instance of it) with its facts, actions and set-up help. */
 export function IntegrationTile({
@@ -203,6 +229,9 @@ export function IntegrationTile({
           </>
         )}
       </dl>
+      {kind.id === 'github' && connected && (
+        <GitHubTileConfirm workstationId={ctx.workstationId} host={instance} />
+      )}
       {status?.detail && state !== 'connected' && (
         <p className="mt-2 text-sm text-muted" data-testid="tile-detail">
           {status.detail}
