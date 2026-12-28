@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { apiAs, inviteAndAccept } from '../support/api.ts';
+import { addProjectRepo, apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DATABASE_URL, paths, ROOT, runEmail } from '../support/env.ts';
 import { killRunner, pairRunner, runnerConnected, startRunner } from '../support/runner.ts';
@@ -176,13 +176,11 @@ test.beforeAll(async ({ browser }) => {
   const proj = await api.post('/api/projects', { data: { key: 'ADF', name: 'Ada follows DevOps' } });
   expect(proj.status(), await proj.text()).toBe(201);
   projectId = (await proj.json()).project.id as string;
-  repoId = (
-    await q<{ id: string }>(
-      `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, forge_kind)
-       VALUES (gen_random_uuid(),$1,'adf','git@github.com:acme/adf.git','github.com/acme/adf','main','github') RETURNING id`,
-      [projectId],
-    )
-  )[0]!.id;
+  repoId = await addProjectRepo(api, projectId, {
+    name: 'adf',
+    remoteUrl: 'git@github.com:acme/adf.git',
+    workingBranch: 'main',
+  });
 });
 test.afterAll(async () => {
   killRunner('SIGTERM', HOME);

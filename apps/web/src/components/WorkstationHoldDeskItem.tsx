@@ -72,7 +72,11 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
   return (
     <div className="mt-2 flex flex-col gap-3" data-testid="workstation-hold-item">
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
-        <Badge tone="warning">{hold.kind}</Badge>
+        {hold.kindLabel && (
+          <Badge tone="warning" data-testid="hold-kind">
+            {hold.kindLabel}
+          </Badge>
+        )}
         <span data-testid="hold-for">
           {hold.card ? (
             <>
