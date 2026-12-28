@@ -7,13 +7,16 @@ import { cx } from './cx.ts';
 /**
  * The one way a screen shows a wait for a computer or a code host. Always mounted where a wait can happen, so screen
  * readers hear the start and the end once (role=status, polite): the moving mark and `label` while waiting, who has not
- * answered and "Try again" after the time-out, and `answered` (the success text) only once the answer arrived.
+ * answered and "Try again" after the time-out, and `answered` (the success text) only once the answer arrived. An
+ * answer that is a problem (the computer refused or did not take the change) passes `problem`: it shows instead of
+ * `answered`, with "Try again", in the same region.
  */
 export function WaitStatus({
   phase,
   label,
   computer,
   answered,
+  problem,
   onTryAgain,
   className,
   'data-testid': testId,
@@ -22,6 +25,7 @@ export function WaitStatus({
   label: string;
   computer?: string;
   answered?: string | null;
+  problem?: string | null;
   onTryAgain?: () => void;
   className?: string;
   'data-testid'?: string;
@@ -47,7 +51,17 @@ export function WaitStatus({
           )}
         </>
       )}
-      {phase === 'answered' && answered && <span className="text-muted">{answered}</span>}
+      {phase === 'answered' && problem && (
+        <>
+          <span className="text-warning-soft-fg">{problem}</span>
+          {onTryAgain && (
+            <Button size="sm" variant="secondary" onClick={onTryAgain}>
+              {HEALTH_WORDS.tryAgain}
+            </Button>
+          )}
+        </>
+      )}
+      {phase === 'answered' && !problem && answered && <span className="text-muted">{answered}</span>}
     </span>
   );
 }

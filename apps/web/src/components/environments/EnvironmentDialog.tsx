@@ -684,6 +684,7 @@ export function EnvironmentDialog({
                     projectId={projectId}
                     hosting={server ? 'ssh' : 'this_computer'}
                     workstationId={wsId}
+                    workstationName={ws?.name}
                     {...(server && place ? { targetId: place.id } : {})}
                     report={report}
                     suggestedName={placeName}

@@ -28,6 +28,10 @@ const refresh = (qc: ReturnType<typeof useQueryClient>, projectId: string) => {
   void qc.invalidateQueries({ queryKey: ['env-status', projectId] });
 };
 
+const OP_END = new Set(['done', 'failed', 'expired']);
+/** True once an operation reached an end state (answered or expired): the wait for the computer is over. */
+export const isOpEnd = (state?: string | null): boolean => !!state && OP_END.has(state);
+
 /** Follows one operation (a command on the chosen computer) until it is answered or expires. */
 export function useOp(projectId: string, commandId: string | null | undefined) {
   return useQuery({
