@@ -379,6 +379,14 @@ import {
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
+import {
+  type ForeignSource,
+  type GitOperation,
+  halfDoneNote,
+  type SettleResult,
+  settleDidSomething,
+  settleHalfDone,
+} from '../git/half-done.ts';
 import { addSignOff, sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
 import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
@@ -1056,6 +1064,10 @@ const ticketOf = (msg: ShiftStartMsg): string | null => {
   return typeof k === 'string' && TICKET_KEY.test(k.trim()) ? k.trim() : null;
 };
 
+/** The architect's investigate shift resolves a conflicted merge of the main branch: its merge in progress is kept. */
+const keepsMainMerge = (msg: ShiftStartMsg): boolean =>
+  msg.agent.roleKey === 'architect' && msg.brief.shift.stage.startsWith('investigate');
+
 type DockerGate = { upstream: string; instance: string; containerEgress: boolean };
 /** gate-fixes-1 F3: see `ActiveShift.docker`. */
 export type DockerDecision =
@@ -1217,6 +1229,11 @@ interface ActiveShift {
   branchUpdate?: BranchUpdateWire;
   /** `origin/<main>` SHAs merged into the card branch this shift: the guard exempts what those merges brought in. */
   mainShas: string[];
+  /**
+   * What the start of the shift found and settled in a reused worktree (a half-finished rebase or merge, another
+   * branch's files): posted on the card after `shift.accepted` and named in the instructions. In memory only.
+   */
+  startSettle?: Array<{ note: string; keptAt?: string | undefined; operation?: GitOperation | undefined }>;
   /** Shas of the card's base and working branch (local and origin/): merges of them are exempt in the guard. */
   baseTips: string[];
   /** gate-fixes-4 F2: origin's tip of the card's base when the shift started (Rule B), the "Base commit" agents get. */
@@ -2904,6 +2921,27 @@ export class ShiftSupervisor {
           roots: [paths.worktrees],
           auth: this.shiftAuth(msg),
           ledger: this.ledger,
+          // a worktree an earlier shift left mid-rebase (detached) or mid-merge is settled before it is reused; never under
+          // a resumed shift or another shift working there
+          ...(!s.resumed
+            ? {
+                settle: async (path: string, branch: string) => {
+                  if (otherShiftsUse(path, msg.shiftId)) return;
+                  const r = await settleHalfDone(path, {
+                    branch,
+                    sources: [],
+                    keepMerge: keepsMainMerge(msg),
+                    shiftId: msg.shiftId,
+                  });
+                  if (settleDidSomething(r)) {
+                    const note = halfDoneNote(r, { branch, where: 'shift_start', shiftId: msg.shiftId });
+                    this.log.warn(`${msg.brief.card.ref} shift ${msg.shiftId}: ${note.split('\n').join(' ')}`);
+                    this.addProgress(s, 'status', note.split('\n')[0] ?? note);
+                    s.startSettle = [...(s.startSettle ?? []), { note, keptAt: r.keptAt, operation: r.operation }];
+                  }
+                },
+              }
+            : {}),
           // Bring the local working branch up to date with the fetch just made (only the project's own working branch).
           ...(this.deps.syncAfterFetch && msg.worktree.baseBranch === msg.brief.project.workingBranch
             ? {
@@ -2916,6 +2954,16 @@ export class ShiftSupervisor {
               }
             : {}),
         });
+        // a reused worktree: another branch's files a failed rebase or merge left, and any operation still in progress
+        // (the architect's merge of the main branch stays), go before anything else works on it
+        if (!s.resumed && !s.worktree.created) {
+          const settled = await this.settleWorktree(s, 'shift_start');
+          if (settled)
+            s.startSettle = [
+              ...(s.startSettle ?? []),
+              { note: settled.note, keptAt: settled.result.keptAt, operation: settled.result.operation },
+            ];
+        }
         if (msg.prepare.rebase && !s.resumed && !msg.worktree.stack) {
           const from = (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim();
           s.rebased = ['rebased', 'merged'].includes(
@@ -3127,6 +3175,9 @@ export class ShiftSupervisor {
     }
     this.persist(s);
 
+    // what the start settled in the reused worktree (a half-finished rebase or merge, another branch's files): on the card
+    for (const st of s.startSettle ?? []) await this.submit(s, { kind: 'comment', note: st.note });
+
     // A DevOps shift's slow preparation (the conflict's scratch clone, the card worktree snapshot) runs after the
     // accept, before the agent. A resumed or re-check shift sends no accept but needs both all the same.
     if (msg.kind === 'devops' && msg.agent.isDevops && !(await this.prepareDevopsShift(s, plannedClone)))
@@ -3222,6 +3273,9 @@ export class ShiftSupervisor {
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
     if (msg.kind === 'card' && s.worktree && s.baseSha)
       texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
+    for (const st of s.startSettle ?? [])
+      if (st.keptAt)
+        texts.instructions += `\nThe runner ${st.operation ? `aborted a half-finished ${st.operation}` : "restored another branch's files"} left in this worktree; the worktree as it was is kept at \`${st.keptAt}\` (\`git diff HEAD ${st.keptAt}\` shows it).\n`;
     // The skills, playbooks and personas the role lists, as a name-and-description index (`aom skill show <key>` loads one).
     // The project's own skills and subagents (`.agents/skills`, `.claude/skills`, `.claude/agents` of its checkout) join the
     // registry for this project; what changed since the last look is reported so the registry page lists it.
@@ -3961,9 +4015,14 @@ export class ShiftSupervisor {
       await removeSandboxStubs(s.worktree.path).catch(() => []);
 
     if (msg.worktree && s.worktree && msg.agent.permissions.mayCommit) {
+      // A rebase, merge, cherry-pick or revert left half done (or another branch's files a failed one left) goes first:
+      // kept under a set-aside ref, aborted and restored, so neither the discard nor the leftovers commit sees its files.
+      const settled = await this.settleWorktree(s, 'shift_end');
+      if (settled) await this.submit(s, { kind: 'comment', note: settled.note });
       // A guard rejection leaves the agent's out-of-scope edits in the worktree: discard them, never commit them.
       await discardTestArtifacts(s.worktree.path);
-      let holdCommit: string[] = [];
+      // a clean-up that could not finish holds the leftovers commit (nothing of the operation may be committed)
+      let holdCommit: string[] = settled?.result.problems.length ? ['(half-finished git operation)'] : [];
       // (not while a main-branch merge waits for the architect: discarding paths would wreck the merge state)
       if (s.startSha && !(await mergeInProgress(s.worktree.path))) {
         await this.recordBaseTips(s, true);
@@ -3979,7 +4038,7 @@ export class ShiftSupervisor {
             `kept ${r.kept.length} out-of-scope paths of shift ${msg.shiftId} that are not its own changes: ${r.kept.slice(0, 10).join(', ')}`,
           );
         if (r.skipped) {
-          holdCommit = await uncommittedOutOfScope(input);
+          holdCommit = [...holdCommit, ...(await uncommittedOutOfScope(input))];
           const why =
             r.skipped.reason === 'history_unreadable'
               ? `The out-of-scope discard was skipped: the shift's commits could not be read in the runner's private repository (${r.skipped.why ?? 'unknown reason'}). Nothing was reverted.`
@@ -5553,6 +5612,8 @@ export class ShiftSupervisor {
       ticket: ticketOf(s.msg),
       env: s.env,
       signOff: this.signOffOn(s),
+      mergeWaits: keepsMainMerge(s.msg),
+      foreignSources: await this.foreignSourcesOf(s),
     });
     if (r.refused) {
       const f = r.refused;
@@ -5571,6 +5632,55 @@ export class ShiftSupervisor {
       this.log.warn(`could not auto-commit the leftovers of shift ${s.msg.shiftId}`);
     }
     return r;
+  }
+
+  /**
+   * The commits whose files a failed rebase or merge may have left in the worktree: the base, working and main tips
+   * (shift start, origin, local). Session-writable refs are fine for this: a planted ref can only make the session's own
+   * files be set aside (kept recoverable), never let another branch's files in.
+   */
+  private async foreignSourcesOf(s: ActiveShift): Promise<ForeignSource[]> {
+    const wt = s.worktree;
+    if (!wt) return [];
+    const names = [wt.baseBranch, s.msg.brief.project.workingBranch, s.msg.worktree?.mainBranch].filter(
+      (b): b is string => !!b && b !== wt.branchName,
+    );
+    const refs = [...new Set(names)].flatMap((b) => [`refs/heads/${b}`, `refs/remotes/origin/${b}`]);
+    const local: string[] = [];
+    for (const ref of refs) {
+      const r = await git(wt.path, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]);
+      if (r.exitCode === 0 && r.stdout.trim()) local.push(r.stdout.trim());
+    }
+    const tips = await this.originTipsFor(s).catch(() => [] as string[]);
+    const shas = [...new Set([...(s.baseSha ? [s.baseSha] : []), ...tips, ...local])];
+    return shas.map((sha) => ({ sha }));
+  }
+
+  /**
+   * A half-finished rebase, merge, cherry-pick or revert (or another branch's files a failed one left) taken out of the
+   * worktree: kept under a set-aside ref, aborted, restored. Never while another shift works in the worktree. What was
+   * found and done goes to the log and the shift's activity; the card note is returned for the caller to post.
+   */
+  private async settleWorktree(
+    s: ActiveShift,
+    where: 'shift_end' | 'shift_start',
+  ): Promise<{ result: SettleResult; note: string } | null> {
+    const wt = s.worktree;
+    if (!wt || otherShiftsUse(wt.path, s.msg.shiftId)) return null;
+    const result = await settleHalfDone(wt.path, {
+      branch: wt.branchName,
+      sources: await this.foreignSourcesOf(s),
+      keepMerge: keepsMainMerge(s.msg),
+      shiftId: s.msg.shiftId,
+    }).catch((err) => {
+      const r: SettleResult = { aborted: false, setAside: [], problems: [`the clean-up failed: ${String(err)}`] };
+      return r;
+    });
+    if (!settleDidSomething(result)) return null;
+    const note = halfDoneNote(result, { branch: wt.branchName, where, shiftId: s.msg.shiftId });
+    this.log.warn(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${note.split('\n').join(' ')}`);
+    this.addProgress(s, 'status', note.split('\n')[0] ?? note);
+    return { result, note };
   }
 
   /** The guard accepted the runner's own moves of the card branch: one line on the card thread, once per move. */
@@ -6272,7 +6382,7 @@ export class ShiftSupervisor {
       return;
     }
     // A conflict: the architect resolves it in this shift; no one else can.
-    if (msg.agent.roleKey === 'architect' && msg.brief.shift.stage.startsWith('investigate')) {
+    if (keepsMainMerge(msg)) {
       s.mainShas.push(r.main);
       s.syncMain = { result: 'conflict_in_card', files: r.files };
       return;
@@ -6288,8 +6398,9 @@ export class ShiftSupervisor {
   private async resumeMainMerge(s: ActiveShift): Promise<void> {
     const wt = s.worktree?.path;
     if (!wt || !(await mergeInProgress(wt))) return;
+    // only the architect's merge of the main branch is exempt in the guard (an agent's own merge never is)
     const sha = (await git(wt, ['rev-parse', 'MERGE_HEAD'])).stdout.trim();
-    if (sha && !s.mainShas.includes(sha)) s.mainShas.push(sha);
+    if (keepsMainMerge(s.msg) && sha && !s.mainShas.includes(sha)) s.mainShas.push(sha);
     if (s.msg.agent.roleKey === 'architect' && !s.syncMain) {
       const files = (await git(wt, ['diff', '--name-only', '--diff-filter=U'])).stdout
         .split('\n')
