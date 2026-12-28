@@ -6,6 +6,8 @@ export interface PageHelpControl {
   name: string;
   /** One or two sentences: what it does and when to use it. */
   text: string;
+  /** The video (its slug) this entry is about: the entry is shown only while that video is. */
+  video?: string;
 }
 
 /** The "What's on this page" panel of one route. */

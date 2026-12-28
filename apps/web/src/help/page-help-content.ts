@@ -1895,6 +1895,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       {
         name: 'Getting started video',
         text: 'A spoken tutorial of under three minutes, from an empty organization to a team at work, with captions (CC). Each chapter under the video jumps to that part. The same video is the first step of the guided tour.',
+        video: 'getting-started',
       },
       {
         name: 'Finish setting up',
@@ -1926,7 +1927,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Tour replay',
-        text: 'Watch the guided tour again to remember key features. It starts with the getting-started video, then walks through the sidebar.',
+        text: 'Take the guided tour again: it walks through the main menu and the top bar.',
       },
     ],
     article: 'getting-started#page-help',

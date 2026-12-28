@@ -1,6 +1,6 @@
 ---
 title: Getting started
-summary: The training video, signing up or in, the guided tour, the setup page, the sidebar, the command palette and keyboard shortcuts.
+summary: Signing up or in, the guided tour, the setup page, the sidebar, the command palette and keyboard shortcuts.
 keywords: [video, tutorial, training, sign up, login, password, tour, get started, setup hub, setup page, setup, sidebar, command palette, keyboard shortcuts, help panel, ask devops, privacy, terms, legal]
 order: 1
 ---
@@ -25,6 +25,8 @@ On the **Help** page, the **Getting started** video is a spoken tutorial of unde
 8. **Help and shortcuts:** **Help** under Settings, the guided tour, and Ctrl K to jump anywhere.
 
 The captions show everything the voice says and are on by default; use the **CC** button on the player to turn them off. Under the video, each step is a button that jumps to that part.
+
+The same video is the first step of the guided tour: press **Next: take the tour** when you are done, and the video pauses.
 
 ## Videos {#videos}
 
@@ -51,9 +53,9 @@ Every account belongs to an organization. There are no standalone accounts excep
 
 ## The tour {#the-tour}
 
-The first time you sign in, Guildwise HQ starts a guided tour. Its **first step is the getting-started video** described above, right in the tour card, with captions and the chapter buttons; press **Next: take the tour** (or **Skip tour**) when you are done, and the video pauses. If the video is not available the step shows a short text instead. The rest of the tour covers the main pages: the board where your cards live, the desk where you answer questions, intake from external systems, **Ask DevOps** for help with your workstation, and more. The tour takes you to each area, shows you what is there and what you can do.
+The first time you sign in, Guildwise HQ starts a guided tour. It covers the main menu (Home, Desk, Projects, Team), the health line, Settings, search, the page help, **Ask DevOps** and Help. The tour takes you to each area, shows you what is there and what you can do.
 
-You can play the tour again any time: open **Help** (Settings > More pages, or Ctrl K) and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once, and you can watch the video again any time from **Help**. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
+You can play the tour again any time: open **Help** (your account menu, Settings > More pages, or Ctrl K) and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
 
 ## The setup page {#get-started}
 
