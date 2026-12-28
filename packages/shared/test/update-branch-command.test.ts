@@ -12,7 +12,10 @@ describe('prepare.updateBranchCommand on the wire', () => {
       updateBranchCommand: { workingBranch: 'development' },
     });
     expect(
-      prepare.parse({ rebase: true, updateBranchCommand: { workingBranch: 'development', refused: 'stacked' } }),
+      prepare.parse({
+        rebase: true,
+        updateBranchCommand: { workingBranch: 'development', refused: 'stacked' },
+      }),
     ).toMatchObject({ updateBranchCommand: { refused: 'stacked' } });
     expect(prepare.parse({ rebase: false })).toEqual({ rebase: false });
   });
