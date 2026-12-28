@@ -298,6 +298,8 @@ const config = defineConfig({
     { name: 'budgets', testMatch: 'budgets.spec.ts', dependencies: ['agent-projects'] },
     { name: 'org-chart', testMatch: 'org-chart.spec.ts', dependencies: ['budgets'] },
     { name: 'installer', testMatch: 'installer.spec.ts', dependencies: ['org-chart'] },
+    // The setup scripts the desktop app runs speak plain words; their step titles keep the desktop keys.
+    { name: 'plain-words-installer', testMatch: 'plain-words-installer.spec.ts' },
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
     // the desktop app's window against the app API and the app-mode installer (makes its own account)
     { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
