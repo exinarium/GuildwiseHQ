@@ -9,6 +9,8 @@ import {
   type GitSshPayload,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useAnswerWait, useWaitTimeout, type WaitPhase } from '../../lib/useAnswerWait.ts';
 import { get, patch, post } from '../client.ts';
 
 /** "Check again": the workstation re-reads its git logins and reports them (the Workstations list refreshes). */
@@ -44,7 +46,31 @@ export function useRepoPicker(workstationId: string | undefined, provider: Conne
     queryFn: () => get(`/workstations/${workstationId}/git/repos/${requestId}`, ForgeRepoListSchema),
     refetchInterval: (q) => (q.state.data && q.state.data.state !== 'pending' ? false : 1500),
   });
-  return { start, result: poll.data ?? start.data };
+  const result = poll.data ?? start.data;
+  const [clicks, setClicks] = useState(0);
+  const [lastSearch, setLastSearch] = useState<string | undefined>(undefined);
+  const waiting = start.isPending || result?.state === 'pending';
+  // A list that arrives after the time-out still shows: the poll keeps going while the request is pending.
+  const late = useWaitTimeout(waiting ? (requestId ?? `post:${clicks}`) : null);
+  const phase: WaitPhase = waiting ? (late ? 'no_answer' : 'waiting') : result ? 'answered' : 'idle';
+  const ask = (search?: string) => {
+    setClicks((n) => n + 1);
+    setLastSearch(search);
+    start.mutate(search);
+  };
+  return { start, result, phase, ask, retry: () => ask(lastSearch) };
+}
+
+/**
+ * A wait for the workstation's next git report (a "Check again", an SSH action, a GitHub access change): answered when
+ * the report stamp `git.checkedAt` changed since the click. Reads the Workstations list again while it waits.
+ */
+export function useGitReportWait(stamp: string | null | undefined) {
+  const qc = useQueryClient();
+  return useAnswerWait({
+    stamp: stamp ?? null,
+    poll: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
+  });
 }
 
 /** The owner picks (or clears) the git provider of a repository. */

@@ -2,11 +2,15 @@ import {
   GITHUB_LIMIT_LABELS,
   GITHUB_LIMIT_MODES,
   type GitHubAccessFacts,
+  type GitHubAccessPayload,
   type GitHubLimitMode,
 } from '@aom/shared';
-import { useState } from 'react';
-import { useRepoPicker, useSetGitHubAccess } from '../../api/queries/forges.ts';
-import { Button, ErrorBox, useToast } from '../ui.tsx';
+import { useEffect, useRef, useState } from 'react';
+import { useGitReportWait, useRepoPicker, useSetGitHubAccess } from '../../api/queries/forges.ts';
+import { useWorkstations } from '../../api/queries/workstations.ts';
+import { HEALTH_WORDS, WAIT_WORDS } from '../health/words.ts';
+import { Button, ErrorBox } from '../ui.tsx';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { GITHUB_ACCESS_WORDS as G } from './words.ts';
 
 const LIMIT_LINES: Record<GitHubLimitMode, string> = {
@@ -25,6 +29,8 @@ export function GitHubAccessCard({
   access,
   onSkip,
   onSaved,
+  onAnswered,
+  workstationName,
 }: {
   workstationId: string;
   host: string;
@@ -33,14 +39,44 @@ export function GitHubAccessCard({
   onSkip?: () => void;
   /** Called after Finish was accepted (the request went to the computer). */
   onSaved?: () => void;
+  /** Called once the computer reported the access that was sent. */
+  onAnswered?: () => void;
+  /** The computer's name, for "Saved on …" and "… has not answered yet". */
+  workstationName?: string;
 }) {
-  const toast = useToast();
   const set = useSetGitHubAccess();
   const picker = useRepoPicker(workstationId, 'github');
   const [mode, setMode] = useState<GitHubLimitMode>(access.limit.mode);
   const [chosen, setChosen] = useState<string[]>(access.limit.repos);
   const [owner, setOwner] = useState(access.defaultOwner ?? access.owners[0] ?? '');
   const repos = picker.result?.repos ?? [];
+  const stamp = useWorkstations().data?.find((x) => x.id === workstationId)?.git?.checkedAt;
+  const wait = useGitReportWait(stamp);
+  const sentRef = useRef<GitHubAccessPayload['limit'] & { owner?: string }>(null);
+  const computer = workstationName ?? 'the computer';
+  const sent = sentRef.current;
+  const taken =
+    !sent ||
+    (access.limit.mode === sent.mode &&
+      [...access.limit.repos].sort().join('\n') === [...sent.repos].sort().join('\n') &&
+      (sent.owner === undefined || access.defaultOwner === sent.owner));
+  const phase = wait.phase === 'answered' && !taken ? 'idle' : wait.phase;
+  const answeredOk = wait.phase === 'answered' && taken;
+  const onAnsweredRef = useRef(onAnswered);
+  onAnsweredRef.current = onAnswered;
+  useEffect(() => {
+    if (answeredOk) onAnsweredRef.current?.();
+  }, [answeredOk]);
+
+  const finish = () => {
+    const limit = { mode, repos: mode === 'chosen' ? chosen : [] };
+    sentRef.current = { ...limit, ...(owner ? { owner } : {}) };
+    wait.start();
+    set.mutate(
+      { workstationId, host, limit, ...(owner ? { defaultOwner: owner } : {}) },
+      { onSuccess: () => onSaved?.(), onError: wait.cancel },
+    );
+  };
 
   const toggle = (name: string) =>
     setChosen((list) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]));
@@ -65,7 +101,7 @@ export function GitHubAccessCard({
               checked={mode === m}
               onChange={() => {
                 setMode(m);
-                if (m === 'chosen' && !picker.result) picker.start.mutate(undefined);
+                if (m === 'chosen' && !picker.result) picker.ask(undefined);
               }}
               data-testid={`github-limit-${m}`}
             />
@@ -78,7 +114,14 @@ export function GitHubAccessCard({
         ))}
         {mode === 'chosen' && (
           <div className="ml-6 mt-1 max-h-48 overflow-auto" data-testid="github-limit-picker">
-            {picker.result?.state === 'pending' && <p className="text-xs text-subtle">Asking GitHub…</p>}
+            <WaitStatus
+              phase={picker.phase === 'answered' ? 'idle' : picker.phase}
+              label={WAIT_WORDS.asking('GitHub')}
+              {...(workstationName ? { computer: workstationName } : {})}
+              onTryAgain={picker.retry}
+              className="text-xs"
+              data-testid="github-picker-status"
+            />
             {picker.result?.error && <p className="text-xs text-danger">{picker.result.error}</p>}
             {[...new Set([...chosen, ...repos.map((r) => r.fullName)])].map((name) => (
               <label key={name} className="flex items-center gap-2 py-0.5 text-xs">
@@ -118,24 +161,9 @@ export function GitHubAccessCard({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
-          loading={set.isPending}
+          disabled={wait.phase === 'waiting'}
           data-testid="github-access-save"
-          onClick={() =>
-            set.mutate(
-              {
-                workstationId,
-                host,
-                limit: { mode, repos: mode === 'chosen' ? chosen : [] },
-                ...(owner ? { defaultOwner: owner } : {}),
-              },
-              {
-                onSuccess: () => {
-                  toast.success('Asked the workstation; this updates in a moment');
-                  onSaved?.();
-                },
-              },
-            )
-          }
+          onClick={finish}
         >
           Finish
         </Button>
@@ -143,6 +171,22 @@ export function GitHubAccessCard({
           <Button size="sm" variant="ghost" data-testid="github-access-skip" onClick={onSkip}>
             {G.skip}
           </Button>
+        )}
+        <WaitStatus
+          phase={phase}
+          label={WAIT_WORDS.saving}
+          {...(workstationName ? { computer: workstationName } : {})}
+          answered={WAIT_WORDS.savedOn(computer)}
+          onTryAgain={finish}
+          data-testid="github-access-status"
+        />
+        {wait.phase === 'answered' && !taken && (
+          <span className="text-sm text-warning-soft-fg" data-testid="github-access-not-taken">
+            {WAIT_WORDS.notTaken(computer)}{' '}
+            <Button size="sm" variant="secondary" onClick={finish}>
+              {HEALTH_WORDS.tryAgain}
+            </Button>
+          </span>
         )}
       </div>
       <ErrorBox error={set.error} />

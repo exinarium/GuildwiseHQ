@@ -6,7 +6,10 @@ import {
 } from '@aom/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { post } from '../api/client.ts';
-import { Badge, Button, useToast } from './ui.tsx';
+import { useAnswerWait } from '../lib/useAnswerWait.ts';
+import { WAIT_WORDS } from './health/words.ts';
+import { Badge, Button } from './ui.tsx';
+import { WaitStatus } from './ui/WaitStatus.tsx';
 
 /** "Sync now": the runner fetches the working branch and fast-forwards it when that is safe, then reports. */
 export function useSyncNow() {
@@ -111,7 +114,18 @@ export function RepoSyncLine({
   where?: string;
 }) {
   const now = useSyncNow();
-  const toast = useToast();
+  const qc = useQueryClient();
+  const wait = useAnswerWait({
+    stamp: sync?.checkedAt ?? null,
+    poll: () => {
+      void qc.invalidateQueries({ queryKey: ['workstations'] });
+      void qc.invalidateQueries({ queryKey: ['project'] });
+    },
+  });
+  const syncNow = () => {
+    wait.start();
+    now.mutate({ workstationId, repoId }, { onError: wait.cancel });
+  };
   if (!sync) return null;
   const t = syncText(sync);
   if (!t) return null;
@@ -133,20 +147,23 @@ export function RepoSyncLine({
           checked {new Date(sync.checkedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
         </span>
       )}
-      {canSync && canFix && (
-        <Button
-          size="sm"
-          data-testid="sync-now"
-          loading={now.isPending}
-          onClick={() =>
-            now.mutate(
-              { workstationId, repoId },
-              { onSuccess: () => toast.success('Asked the runner to sync') },
-            )
-          }
-        >
-          Sync now
-        </Button>
+      {canSync && (canFix || wait.phase !== 'idle') && (
+        <>
+          {canFix && (
+            <Button size="sm" data-testid="sync-now" disabled={wait.phase === 'waiting'} onClick={syncNow}>
+              Sync now
+            </Button>
+          )}
+          <WaitStatus
+            phase={wait.phase}
+            label={WAIT_WORDS.syncing}
+            {...(where ? { computer: where } : {})}
+            answered={WAIT_WORDS.checkedNow}
+            onTryAgain={syncNow}
+            className="text-xs"
+            data-testid="repo-sync-status"
+          />
+        </>
       )}
     </p>
   );
