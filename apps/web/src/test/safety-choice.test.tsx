@@ -133,6 +133,22 @@ describe('Settings, Computers: the safety settings of a computer', () => {
     expect(posts).toHaveLength(0);
   });
 
+  it('names the profile Balanced or Strict even when an older computer reports it as Standard', async () => {
+    safety = {
+      state: {
+        ...STATE,
+        preset: 'balanced',
+        settings: STATE.settings.map((s) => (s.id === 'profile' ? { ...s, value: 'Standard' } : s)),
+      },
+      request: null,
+    };
+    wrap();
+    const d = await openSheet();
+    const profile = within(d).getAllByRole('row')[0] as HTMLElement;
+    expect(profile).toHaveTextContent('Balanced');
+    expect(profile).not.toHaveTextContent('Standard');
+  });
+
   it('shows the empty state when the computer has not reported its settings', async () => {
     safety = { state: null, request: null };
     wrap();

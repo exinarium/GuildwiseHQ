@@ -290,7 +290,8 @@ function SafetySheet({
                 <td className="py-1">
                   {!s.editable || s.id === 'profile' ? (
                     <span>
-                      {row?.value ?? ''}
+                      {/* the profile is always named by the preset: an older computer still reports "Standard" */}
+                      {s.id === 'profile' ? presetName(state.preset) : (row?.value ?? '')}
                       {!s.editable && (
                         <span className="block text-xs text-muted">{S.readOnly(setupCommand)}</span>
                       )}

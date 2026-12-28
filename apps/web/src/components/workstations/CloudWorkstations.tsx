@@ -37,7 +37,7 @@ export function CloudWorkstations({ canManage }: { canManage: boolean }) {
   return (
     <section aria-labelledby="cloud-heading" className="mb-6" data-testid="cloud-workstations">
       <h2 id="cloud-heading" className="mb-2 flex items-center gap-2 text-lg font-semibold text-fg">
-        <Cloud aria-hidden="true" className="size-5 text-muted" /> Cloud workstations
+        <Cloud aria-hidden="true" className="size-5 text-muted" /> Cloud computers
       </h2>
       {onlyCodespaces && q.data && !q.data.hasDockerCapableWorkstation && (
         <Callout
@@ -46,8 +46,8 @@ export function CloudWorkstations({ canManage }: { canManage: boolean }) {
           data-testid="docker-notice"
           title="Codespaces cannot deploy Docker images"
         >
-          A Codespace cannot run Docker, so deploying Docker images needs a workstation of yours or a VPS. Add
-          one (choose <strong>My computer</strong> or <strong>A VPS</strong> in "Add a workstation") and point
+          A Codespace cannot run Docker, so deploying Docker images needs a computer of yours or a VPS. Add
+          one (choose <strong>My computer</strong> or <strong>A VPS</strong> in "Add a computer") and point
           your deploy targets at it.
         </Callout>
       )}
@@ -134,8 +134,7 @@ function CloudCard({ c, canManage }: { c: CloudWorkstation; canManage: boolean }
         {c.authMode === 'subscription' && (
           <Callout tone="warning" className="mt-3" title="Individual use only">
             A Claude subscription is meant for one person's own use. Many agents working in parallel can hit
-            its limits, and Anthropic's terms apply. An API key is the better fit for a shared cloud
-            workstation.
+            its limits, and Anthropic's terms apply. An API key is the better fit for a shared cloud computer.
           </Callout>
         )}
         {c.provider === 'ssh' && c.state === 'running' && (
@@ -187,8 +186,8 @@ function CloudCard({ c, canManage }: { c: CloudWorkstation; canManage: boolean }
         title={`Remove ${c.name}?`}
         description={
           c.provider === 'ssh'
-            ? 'Guildwise forgets it and unpairs the runner. The server itself keeps running (and costing money) until you cancel it at your VPS company.'
-            : 'Guildwise stops and forgets it and unpairs the runner. Delete the codespace on GitHub too if you no longer want to pay for its disk.'
+            ? 'Guildwise forgets it and unpairs its Guildwise app. The server itself keeps running (and costing money) until you cancel it at your VPS company.'
+            : 'Guildwise stops and forgets it and unpairs its Guildwise app. Delete the codespace on GitHub too if you no longer want to pay for its disk.'
         }
         confirmLabel="Remove"
         onConfirm={() =>

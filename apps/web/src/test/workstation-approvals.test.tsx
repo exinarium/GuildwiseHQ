@@ -285,7 +285,7 @@ describe('Approvals page (R22)', () => {
       }),
     );
     expect((await screen.findByTestId('relay-recipe-1')).textContent).toContain(
-      'The workstation refused the passkey: nonce already used',
+      'The computer refused the passkey: nonce already used',
     );
   });
 
@@ -336,7 +336,7 @@ describe('Approvals page (R22)', () => {
     approvals = held({ online: false, items: [] });
     vi.stubGlobal('PublicKeyCredential', undefined);
     renderPage();
-    expect(await screen.findByText(/This workstation is offline/)).toBeTruthy();
+    expect(await screen.findByText(/This computer is offline/)).toBeTruthy();
     const add = await screen.findByTestId('add-passkey');
     expect((add as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('This browser cannot use passkeys.')).toBeTruthy();

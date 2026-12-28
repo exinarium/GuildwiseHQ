@@ -60,13 +60,13 @@ test('an unsandboxed runtime is warned about on the workstation, the agent card 
   await page.goto('/workstations');
   const station = page.getByTestId('workstation-Sandbox Box');
   await expandWorkstation(station);
-  await expect(station.getByTestId('sandbox-warning')).toContainText('without an OS sandbox');
-  await expect(station.getByTestId('sandbox-warning')).toContainText('runner token');
+  await expect(station.getByTestId('sandbox-warning')).toContainText('without a private space');
+  await expect(station.getByTestId('sandbox-warning')).toContainText('access key');
 
   await page.goto('/agents');
   const card = page.getByTestId('agent-Sal');
   await expect(card.getByTestId('agent-sandbox-warning')).toContainText(
-    'Runs without an OS sandbox on Sandbox Box',
+    'Runs without a private space on Sandbox Box',
   );
   await expect(card.getByTestId('sandbox-docs-link')).toHaveAttribute('href', /RUNNER\.md/);
 

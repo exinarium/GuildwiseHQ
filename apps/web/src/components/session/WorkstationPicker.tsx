@@ -24,15 +24,15 @@ export function WorkstationPicker({
   if (!pending && list.length === 0)
     return (
       <p className="text-sm text-warning" role="status" data-testid="no-workstation">
-        You have no workstation yet. Add a workstation first: a session runs on your own workstation.
+        You have no computer yet. Add a computer first: a session runs on one of your own computers.
       </p>
     );
   return (
     <Select
-      label="Workstation"
+      label="Computer"
       value={valid ? value : first}
       onChange={(e) => onChange(e.target.value)}
-      hint="The session runs on one of your own workstations."
+      hint="The session runs on one of your own computers."
       data-testid="workstation-picker"
     >
       {list.map((w) => (

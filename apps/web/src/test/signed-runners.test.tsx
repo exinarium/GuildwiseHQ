@@ -134,7 +134,7 @@ describe('Reinstall required (R21)', () => {
     await userEvent.click(screen.getByTestId('reinstall-runner'));
     expect(onReinstall).toHaveBeenCalledOnce();
     expect(screen.getByTestId('signed-runners-install-note').textContent).toContain(
-      'Runners from before Guildwise 1.10.0 are refused here.',
+      'Versions of the Guildwise app from before Guildwise 1.10.0 are refused here.',
     );
   });
 

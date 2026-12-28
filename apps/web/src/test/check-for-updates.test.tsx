@@ -70,7 +70,7 @@ describe('check for updates button', () => {
     expect(screen.getByTestId('update-check-button')).toBeDisabled();
     expect(screen.getByTestId('update-check-button').parentElement).toHaveAttribute(
       'title',
-      'This workstation is offline.',
+      'This computer is offline.',
     );
   });
 
@@ -99,7 +99,7 @@ describe('check for updates button', () => {
     expect(screen.getByTestId('update-check-result')).toHaveTextContent('Check failed: no route');
     c.unmount();
     renderIt(ws({}, { state: 'timed_out', requestedAt: at }));
-    expect(screen.getByTestId('update-check-result')).toHaveTextContent('The runner did not answer');
+    expect(screen.getByTestId('update-check-result')).toHaveTextContent('The Guildwise app did not answer');
   });
 
   it('words each outcome', () => {

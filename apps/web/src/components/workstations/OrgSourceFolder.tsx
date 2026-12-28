@@ -29,7 +29,7 @@ export function OrgSourceFolder({ w }: { w: WorkstationDto }) {
       </p>
       {!reported && (
         <p className="mb-2 text-subtle" data-testid="org-folder-unreported">
-          Not reported yet (needs a current runner).
+          Not reported yet (needs a current version of the Guildwise app).
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2" data-testid="org-folder-current">
@@ -73,7 +73,7 @@ export function OrgSourceFolder({ w }: { w: WorkstationDto }) {
       )}
       {refusal && (
         <p role="alert" className="mt-1 text-xs text-danger" data-testid="org-folder-refused">
-          The workstation refused that folder: {refusal}
+          The computer refused that folder: {refusal}
         </p>
       )}
       <form
@@ -85,7 +85,7 @@ export function OrgSourceFolder({ w }: { w: WorkstationDto }) {
       >
         {candidates.length > 0 && (
           <Select
-            label="Folders on this workstation"
+            label="Folders on this computer"
             value=""
             data-testid="org-folder-candidates"
             onChange={(e) => e.target.value && setPath(e.target.value)}
@@ -100,7 +100,7 @@ export function OrgSourceFolder({ w }: { w: WorkstationDto }) {
         )}
         <TextInput
           label="Folder path"
-          hint="A folder inside one of the runner's repository folders (not the folder itself). The workstation checks it."
+          hint="A folder inside one of the Guildwise app's repository folders (not the folder itself). The computer checks it."
           value={path}
           onChange={(e) => setPath(e.target.value)}
           placeholder="/home/me/src/acme"
@@ -112,7 +112,7 @@ export function OrgSourceFolder({ w }: { w: WorkstationDto }) {
           </Button>
           {!w.connected && (
             <span className="text-xs text-subtle">
-              The workstation is offline: it applies this when it is back.
+              The computer is offline: it applies this when it is back.
             </span>
           )}
         </div>

@@ -148,7 +148,7 @@ export function ConnectDialog({
   const submitFields = async () => {
     const key = ctx.page.key;
     if (!key) {
-      setError('This workstation has not announced its encryption key yet. Try again in a moment.');
+      setError('This computer has not announced its encryption key yet. Try again in a moment.');
       return;
     }
     setError(null);
@@ -300,7 +300,7 @@ export function ConnectDialog({
             <MethodSteps method={method} />
             {method.flow === 'local_only' ? (
               <p className="text-sm text-muted" data-testid="local-only">
-                This one is set up on the workstation itself; the steps above show how.
+                This one is set up on the computer itself; the steps above show how.
               </p>
             ) : method.flow === 'fields' ? (
               <form

@@ -166,7 +166,7 @@ describe('Works for', () => {
   it('the Workstations page notes an organization none of your workstations works for', async () => {
     wrap(<Workstations />);
     expect(await screen.findByTestId('not-served-notice')).toHaveTextContent(
-      /None of your workstations works for Initech/,
+      /None of your computers works for Initech/,
     );
   });
 });
