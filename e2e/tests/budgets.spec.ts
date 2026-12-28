@@ -194,8 +194,8 @@ test('100%: the project pauses, the board says so, nothing new starts; raise the
   const desk = await waitFor(
     'the pause desk item',
     () =>
-      q<{ title: string }>(
-        `SELECT title FROM desk_items WHERE subkind='budget_paused' AND status='open' AND title LIKE 'BUD %'`,
+      q<{ id: string; title: string }>(
+        `SELECT id, title FROM desk_items WHERE subkind='budget_paused' AND status='open' AND title LIKE 'BUD %'`,
       ),
     (r) => r.length === 1,
     30_000,
@@ -207,7 +207,8 @@ test('100%: the project pauses, the board says so, nothing new starts; raise the
   expect([waiting?.stage, waiting?.status]).toEqual(['build', 'queued']);
   expect(await spendOf()).toBe(10_500_000);
   // the desk item offers both ways out
-  await page.goto('/desk');
+  // open the budget-paused item itself: other blocking items may sort above it
+  await page.goto(`/desk/${desk[0]?.id}`);
   const item = page.locator('[data-testid^="desk-item-"]').filter({ hasText: 'BUD is paused' });
   await expect(item.getByRole('button', { name: 'Raise budget' })).toBeVisible();
   await expect(item.getByRole('button', { name: 'Override for this month' })).toBeVisible();
