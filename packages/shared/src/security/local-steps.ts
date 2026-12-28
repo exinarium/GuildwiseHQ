@@ -5,7 +5,8 @@
  * (R18): the command is pasted on the machine, where the CLI shows the item and asks again.
  *
  * The grammar is strict on purpose [S3]: an anchored CLI part (an absolute `guildwise-runner` path, optionally behind
- * `sudo -u guildwise-runner[-<instance>] -H ` or `wsl -d <distro> [-u guildwise-runner[-<instance>]] -- `), then a verb from a fixed table whose arguments
+ * `sudo -u guildwise-runner[-<instance>] -H ` or `wsl -d <distro> [-u guildwise-runner[-<instance>]] -- `, or the per-runner short command `guildwise-runner[-<instance>]`
+ * from /usr/local/bin on its own), then a verb from a fixed table whose arguments
  * are typed per verb. No argument may start with `-` (the literal `--agent` of `devops grant` is the only option token).
  * Nothing a shell would interpret (quotes, `;`, `|`, `$`, backticks, redirections) can pass.
  */
@@ -15,12 +16,16 @@ const PATH_RE = /^\/[A-Za-z0-9._/-]*\/guildwise-runner$/;
 const RUNNER_USER_RE = /^guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)?$/;
 const WSL_DISTRO_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
+/** The per-runner short command in /usr/local/bin: the same name as the runner user (`guildwise-runner[-<instance>]`). */
+export const SHORT_CLI_RE = RUNNER_USER_RE;
+
 /**
  * The CLI part of a local command: `[sudo -u <runner user> -H |wsl -d <distro> -- ]<absolute path>/guildwise-runner`,
- * or the bare `guildwise-runner` (the fallback when the path is not known).
+ * or the short command `guildwise-runner[-<instance>]` on its own. After sudo or wsl only an absolute path is accepted:
+ * sudo's `secure_path` never finds the program by its bare name.
  */
 export const LOCAL_CLI_RE =
-  /^(?:(?:sudo -u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? -H )|(?:wsl -d [A-Za-z0-9._-]{1,64} (?:-u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? )?-- ))?(?:\/[A-Za-z0-9._/-]*\/guildwise-runner|guildwise-runner)$/;
+  /^(?:(?:(?:sudo -u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? -H )|(?:wsl -d [A-Za-z0-9._-]{1,64} (?:-u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? )?-- ))?\/[A-Za-z0-9._/-]*\/guildwise-runner|guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)?)$/;
 
 const HELD_ID_RE = /^[a-z0-9]{6,32}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -104,7 +109,8 @@ function splitCli(tokens: readonly string[]): { cli: string; rest: string[] } | 
     else return null;
   } else n = 1;
   const path = tokens[n - 1] ?? '';
-  if (path !== 'guildwise-runner' && !PATH_RE.test(path)) return null;
+  // the short command stands alone; behind sudo or wsl only an absolute path works
+  if (!PATH_RE.test(path) && !(n === 1 && SHORT_CLI_RE.test(path))) return null;
   if (path.split('/').some((s) => s === '..' || s === '.')) return null;
   const cli = tokens.slice(0, n).join(' ');
   if (!LOCAL_CLI_RE.test(cli)) return null;
