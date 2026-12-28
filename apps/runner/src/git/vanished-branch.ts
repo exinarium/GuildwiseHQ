@@ -53,9 +53,17 @@ export async function restoreBranch(
   why: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (!branch) return { ok: false, reason: 'HEAD is not on a branch' };
-  const r = await git(worktree, ['update-ref', '-m', why, `refs/heads/${branch}`, sha, '0'.repeat(sha.length)]);
+  const r = await git(worktree, [
+    'update-ref',
+    '-m',
+    why,
+    `refs/heads/${branch}`,
+    sha,
+    '0'.repeat(sha.length),
+  ]);
   if (r.exitCode === 0) return { ok: true };
   // another process may have put the branch back meanwhile
-  if ((await git(worktree, ['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).exitCode === 0) return { ok: true };
+  if ((await git(worktree, ['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).exitCode === 0)
+    return { ok: true };
   return { ok: false, reason: (r.stderr || r.stdout).trim().slice(0, 300) };
 }

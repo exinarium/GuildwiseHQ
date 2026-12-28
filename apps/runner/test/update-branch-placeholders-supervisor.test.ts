@@ -193,6 +193,8 @@ describe('aom git update-branch over sandbox placeholders', () => {
     expect(error).not.toMatch(RAW_GIT);
     expect(error).toContain('`scripts`');
     expect(error).toContain('was not updated');
+    // no placeholder was involved on this path: none is mentioned
+    expect(error).not.toMatch(/placeholder|in place/);
     expect(seen.head).toBe(seen.before);
     expect(seen.scripts).toBe('notes of mine\n');
   }, 180_000);

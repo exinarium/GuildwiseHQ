@@ -368,7 +368,6 @@ import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } 
 import { isAncestor } from '../git/merged.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { latestTip, liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
-import { restoreBranch, vanishedBranch } from '../git/vanished-branch.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { getRefJournal } from '../git/ref-journal.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
@@ -406,6 +405,7 @@ import {
   type UpdateBranchCommandResult,
   updateBranchInShift,
 } from '../git/update-branch.ts';
+import { restoreBranch, vanishedBranch } from '../git/vanished-branch.ts';
 import {
   VerdictHeadMovedError,
   VerdictHeadUnknownError,
@@ -5667,14 +5667,19 @@ export class ShiftSupervisor {
     const trusted = await this.trustedCardTips(s);
     const gone = await vanishedBranch(wt.path, trusted);
     if (!gone) return false;
-    if (gone.restorable && (await restoreBranch(wt.path, gone.branch, gone.restorable, 'card branch put back')).ok) {
+    if (
+      gone.restorable &&
+      (await restoreBranch(wt.path, gone.branch, gone.restorable, 'card branch put back')).ok
+    ) {
       this.log.warn(
         `${s.msg.brief.card.ref}: the card branch ${gone.branch} was gone from the clone; put back on ${gone.restorable.slice(0, 8)}`,
       );
       return false;
     }
     const f = branchGoneRefusal(gone);
-    this.log.warn(`refused to auto-commit the leftovers of shift ${s.msg.shiftId} (${f.reason}): ${gone.branch}`);
+    this.log.warn(
+      `refused to auto-commit the leftovers of shift ${s.msg.shiftId} (${f.reason}): ${gone.branch}`,
+    );
     const key = `${f.reason}:${f.tree}`;
     if (!s.autoCommitRefusals.has(key)) {
       s.autoCommitRefusals.add(key);
@@ -5700,7 +5705,9 @@ export class ShiftSupervisor {
     });
     if (r.committed && r.restored) {
       const sha7 = r.restored.sha.slice(0, 7);
-      this.log.warn(`${s.msg.brief.card.ref}: the card branch ${r.restored.branch} was gone; put back on ${sha7}`);
+      this.log.warn(
+        `${s.msg.brief.card.ref}: the card branch ${r.restored.branch} was gone; put back on ${sha7}`,
+      );
       await this.submit(s, {
         kind: 'comment',
         note:

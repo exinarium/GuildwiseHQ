@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { autoCommit, autoCommitRefusedNote, describeRefusal } from '../src/shifts/autocommit.ts';
 import { vanishedBranch } from '../src/git/vanished-branch.ts';
+import { autoCommit, autoCommitRefusedNote, describeRefusal } from '../src/shifts/autocommit.ts';
 import { cleanupTmp, sh, tmp } from './helpers.ts';
 
 cleanupTmp();

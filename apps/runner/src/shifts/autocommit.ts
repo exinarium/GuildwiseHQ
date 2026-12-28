@@ -345,7 +345,8 @@ async function commitLeftovers(input: AutoCommitInput, prefix: string[]): Promis
       input.cardBranch?.restore && gone.restorable
         ? await restoreBranch(input.worktree, gone.branch, gone.restorable, 'card branch put back')
         : null;
-    if (back?.ok && gone.restorable) restored = { branch: gone.branch, sha: gone.restorable, hint: gone.hint };
+    if (back?.ok && gone.restorable)
+      restored = { branch: gone.branch, sha: gone.restorable, hint: gone.hint };
     else return { committed: false, refused: branchGoneRefusal(gone) };
   }
   const hasHead =
