@@ -16,6 +16,7 @@ import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { ensureSshKey, sshKeyPathFor } from './connect.ts';
 import type { GitAuth } from './types.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * SSH as an alternative to API tokens (docs/BACKLOG.md item 6).
@@ -202,7 +203,7 @@ export async function checkSsh(
   if (key.keyPath && !existsSync(key.keyPath))
     return {
       state: 'no_key',
-      detail: `The key ${key.keyPath} does not exist. Create it with "guildwise-runner git-connect ${q.provider ?? '<provider>'} --ssh" or choose another key.`,
+      detail: `The key ${key.keyPath} does not exist. Create it with "${cliHint(`git-connect ${q.provider ?? '<provider>'} --ssh`)}" or choose another key.`,
     };
   mkdirSync(dirname(ssh.knownHosts), { recursive: true, mode: 0o700 });
   if (q.repoUrl) {

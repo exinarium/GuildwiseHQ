@@ -12,7 +12,7 @@ import {
   redactUrlPassword,
 } from '@aom/shared';
 import { canonicalJson, deployPinHashes, sha256Hex } from './deploy-pin.ts';
-import { localCommand, runnerCli } from './local-command.ts';
+import { cliHint, localCommand, runnerCli } from './local-command.ts';
 import { type Policy, pinsCommitFor } from './schema.ts';
 import {
   beyondKind,
@@ -97,7 +97,7 @@ export const ALWAYS_HELD: Readonly<Record<string, string>> = {
   'safety.request': 'safety.change',
 };
 
-export const SETUP_PENDING_NOTE = 'setup pending: run `guildwise-runner setup` on the workstation first';
+export const SETUP_PENDING_NOTE = `setup pending: run \`${cliHint('setup')}\` on the workstation first`;
 
 /** "Setup pending" [R20, Q13]: until a local `setup`, unsandboxed paths are held even when a pin or autoSign would run them. */
 export const setupPending = (p: Policy): boolean => !p.setupDone;
@@ -739,7 +739,7 @@ export function gateDevopsShift(
       ...(s.request ? ['', 'request (as received, untrusted):', s.request] : []),
       '',
       policy.devopsRequests === 'ask'
-        ? 'DevOps tasks wait for a local yes (policy.json devopsRequests: "ask"). `guildwise-runner devops requests auto` opts out.'
+        ? `DevOps tasks wait for a local yes (policy.json devopsRequests: "ask"). \`${cliHint('devops requests auto')}\` opts out.`
         : '',
     ]
       .filter((l) => l !== '')
@@ -771,7 +771,7 @@ export function gateHygiene(
       line('shift', s.shiftId),
       line('repositories', s.repos.join(', ')),
       '',
-      'Tick "Tidy the code folders every day" on Approvals on this computer (or `guildwise-runner setup --hygiene run`) to stop asking.',
+      `Tick "Tidy the code folders every day" on Approvals on this computer (or \`${cliHint('setup --hygiene run')}\`) to stop asking.`,
     ].join('\n'),
     commandHash: commandHashOf('devops.hygiene', { orgId: s.orgId, repos: s.repos }),
     ...(pending ? { note: SETUP_PENDING_NOTE } : {}),

@@ -26,6 +26,7 @@ import {
   resolveCommitIdentity,
 } from '../git/identity.ts';
 import { addSignOff } from '../git/sign-off.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * Executes the `repo.create` command (approved repository setup). The server sends it only to the project owner's own
@@ -153,7 +154,7 @@ export class RepoCreator {
     if (!root)
       return {
         ok: false,
-        error: 'this workstation has no repository root: run `guildwise-runner repos add <path>` first',
+        error: `this workstation has no repository root: run \`${cliHint('repos add <path>')}\` first`,
       };
     if (!existsSync(root)) return { ok: false, error: `the repository root ${root} does not exist` };
     const realRoot = realpathSync(root);
@@ -322,7 +323,7 @@ export class RepoCreator {
     if (!root)
       return {
         ok: false,
-        error: 'this workstation has no repository root: run `guildwise-runner repos add <path>` first',
+        error: `this workstation has no repository root: run \`${cliHint('repos add <path>')}\` first`,
       };
     if (!existsSync(root)) return { ok: false, error: `the repository root ${root} does not exist` };
     const realRoot = realpathSync(root);
@@ -350,7 +351,7 @@ export class RepoCreator {
     if (status && status.state !== 'connected')
       return {
         ok: false,
-        error: `this workstation is not connected to ${kind} (${status.detail ?? 'run `guildwise-runner git-connect`'})`,
+        error: `this workstation is not connected to ${kind} (${status.detail ?? `run \`${cliHint('git-connect')}\``})`,
       };
     const repo = p.name.split('/').pop() as string;
     const t = this.targetFor(repo);

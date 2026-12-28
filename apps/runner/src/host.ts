@@ -15,6 +15,7 @@ import { runnerPaths } from './paths.ts';
 import { Runner, type RunnerOptions } from './runner.ts';
 import { clearUnpairedState } from './unpaired.ts';
 import type { UpdateStatus } from './update/updater.ts';
+import { cliHint } from './policy/local-command.ts';
 
 export interface HostOptions {
   root: string;
@@ -79,7 +80,7 @@ export class RunnerHost {
     const index = loadIndex(this.opts.root);
     if (index.pairings.length === 0)
       throw new Error(
-        `No runner config at ${runnerPaths(this.opts.root).config}. Run \`guildwise-runner pair\` first.`,
+        `No runner config at ${runnerPaths(this.opts.root).config}. Run \`${cliHint('pair')}\` first.`,
       );
     this.lastStamp = this.stamp();
     await this.sync();

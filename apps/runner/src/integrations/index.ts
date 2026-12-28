@@ -45,6 +45,7 @@ import {
   type Outcome,
 } from './types.ts';
 import { WhatsappIntegration } from './whatsapp.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 export { AuditLog } from './audit-log.ts';
 export { ReplayCache } from './seen.ts';
@@ -93,7 +94,7 @@ type Entry = Omit<AuditEntry, 'result' | 'detail'>;
 
 const REFUSED = {
   allowWebOff:
-    'Turned off on this workstation. Run `guildwise-runner integrations allow-web on` there to allow it.',
+    `Turned off on this workstation. Run \`${cliHint('integrations allow-web on')}\` there to allow it.`,
   machineScope: (primary: string) =>
     `This sign-in is shared by every pairing on this machine. Connect it from ${primary} or from a terminal on the workstation.`,
 };

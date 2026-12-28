@@ -8,6 +8,7 @@ import {
   type Policy,
   PolicySchema,
 } from '../policy/schema.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** `~/.config/aom-runner/policy.json` of the account the runner runs as (R18-S). */
 export function policyPath(home: string): string {
@@ -36,7 +37,7 @@ export function readPolicy(file: string, sealMarker?: string): Policy {
       keyLost(dirname(file)));
   if (check === 'bad' || check === 'unsealed' || sealedBefore)
     throw new Error(
-      `${file} was changed outside the runner (its seal does not match): check it, then run \`guildwise-runner policy accept\` and setup again`,
+      `${file} was changed outside the runner (its seal does not match): check it, then run \`${cliHint('policy accept')}\` and setup again`,
     );
   const r = PolicySchema.safeParse(body);
   if (!r.success)

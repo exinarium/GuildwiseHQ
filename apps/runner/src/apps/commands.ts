@@ -9,6 +9,7 @@ import {
 import type { AuditEntry } from '../integrations/audit-log.ts';
 import type { AutomatedAppIntegration } from '../integrations/automated-app.ts';
 import { redact } from '../secrets/redact.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** Opens a sealed envelope (AAD rebuilt from the outer fields), claims its ref and registers the values for redaction. */
 export type OpenEnvelope = (
@@ -28,7 +29,7 @@ export interface AppCommandDeps {
 }
 
 const ALLOW_WEB_OFF =
-  'Turned off on this workstation. Run `guildwise-runner integrations allow-web on` there to allow it.';
+  `Turned off on this workstation. Run \`${cliHint('integrations allow-web on')}\` there to allow it.`;
 
 /**
  * The runner's side of Settings > Automated apps: `app.connect` (a sealed key from the organization Owner), `app.test`,

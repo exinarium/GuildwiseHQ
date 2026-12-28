@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { normalizeRemoteUrl, parseRemote, type ReviewerTokenFact } from '@aom/shared';
 import { type ZodType, z } from 'zod';
 import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** A comment-only token for one repository's pull requests. Held on this workstation only. */
 export interface StoredReviewerToken {
@@ -13,7 +14,7 @@ export interface StoredReviewerToken {
 
 export const REVIEWER_TOKENS_UNREADABLE = unreadableMessage(
   'reviewer tokens',
-  'Set the reviewer token again with `guildwise-runner reviewer-token set <remote url>`.',
+  `Set the reviewer token again with \`${cliHint('reviewer-token set')} <remote url>\`.`,
 );
 
 /**

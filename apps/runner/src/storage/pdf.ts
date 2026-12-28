@@ -1,5 +1,6 @@
 import { resolveRunnerBrowser } from '../browser/status.ts';
 import type { RunnerChromiumStatus } from '../toolchain/playwright.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** Why a PDF copy could not be made. The code is all that is ever logged or returned: never the HTML. */
 export type PdfFailure = 'pdf_unavailable' | 'pdf_failed' | 'pdf_timeout';
@@ -46,7 +47,7 @@ export function pdfStatusText(st: PdfStatus): string {
   if (st.ready)
     return `ready (Chrome Headless Shell${st.browserVersion ? ` ${st.browserVersion}` : ''}, shared verified copy in ${st.browsersPath})`;
   if (st.reason === 'missing')
-    return 'missing — run guildwise-runner pdf-renderer install (the runner also installs it on start); PDF copies of form answers stay off until then';
+    return `missing — run ${cliHint('pdf-renderer install')} (the runner also installs it on start); PDF copies of form answers stay off until then`;
   if (st.reason === 'unpinned') return st.detail; // already a full sentence: a Guildwise update is needed
   return `${st.detail}: PDF copies of form answers stay off`;
 }

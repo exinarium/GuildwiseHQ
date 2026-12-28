@@ -502,7 +502,7 @@ import {
 } from './policy/gate.ts';
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
-import { currentCliContext, detectShortCli, localCommand, runnerCli } from './policy/local-command.ts';
+import { cliHint, currentCliContext, detectShortCli, localCommand, runnerCli } from './policy/local-command.ts';
 import { type MaintenanceKind, maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
@@ -1246,7 +1246,7 @@ export class Runner {
     );
     if (opts.config.relay.integrations.some((i) => i.kind === 'whatsapp_cloud'))
       this.log.warn(
-        'relay: a whatsapp_cloud entry in the config is ignored; use `guildwise-runner whatsapp-connect <integration-id>`',
+        `relay: a whatsapp_cloud entry in the config is ignored; use \`${cliHint('whatsapp-connect <integration-id>')}\``,
       );
     this.targetSecrets = new TargetSecrets({
       file: join(this.paths.secrets, 'targets.json'),
@@ -3119,12 +3119,12 @@ export class Runner {
         this.log.info(`pdf renderer: browser ${t.status} (shared copy)`);
       else
         this.log.warn(
-          `pdf renderer: background install failed: ${t?.detail ?? 'no report'} (run \`guildwise-runner pdf-renderer install\` or Check again)`,
+          `pdf renderer: background install failed: ${t?.detail ?? 'no report'} (run \`${cliHint('pdf-renderer install')}\` or Check again)`,
         );
     })().catch(() => {
       if (!abort.signal.aborted)
         this.log.warn(
-          'pdf renderer: background install failed (run `guildwise-runner pdf-renderer install`)',
+          `pdf renderer: background install failed (run \`${cliHint('pdf-renderer install')}\`)`,
         );
     });
     this.pdfRepairRun = { abort, done };

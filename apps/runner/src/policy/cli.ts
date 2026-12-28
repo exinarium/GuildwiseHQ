@@ -50,6 +50,7 @@ import {
   rememberWriteFolders,
   writeFoldersRoom,
 } from './write-folders.ts';
+import { cliHint } from './local-command.ts';
 
 /**
  * The CLI of the local authority (R18-S, R18-D, R22, R30): the only writer of policy.json besides W9's `setup`. Every
@@ -175,15 +176,15 @@ export async function approve(
   const g = findGroup(d, id);
   if (g) return (await approveGroup(d, g, opts))[0] as HeldRecord;
   if (GROUP_ID.test(id) && !d.held.find(id))
-    throw new Error(`no waiting group ${id} (guildwise-runner pending lists them)`);
+    throw new Error(`no waiting group ${id} (${cliHint('pending lists them')})`);
   const r = d.held.find(id);
-  if (!r) throw new Error(`no held item ${id} (guildwise-runner pending lists them)`);
+  if (!r) throw new Error(`no held item ${id} (${cliHint('pending lists them')})`);
   if (r.state !== 'held') throw new Error(`item ${r.id} is already ${r.state}`);
   const policy = d.store.read();
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
     throw new Error(
-      'setup pending: run `guildwise-runner setup` on this workstation before approving anything',
+      `setup pending: run \`${cliHint('setup')}\` on this workstation before approving anything`,
     );
   if (opts.pin && !r.pin) throw new Error(`--pin applies to deploys only, not to ${r.kind}`);
   // p8: "Yes, and always for these folders" only on an item that names write folders, for its own organization and
@@ -275,11 +276,11 @@ export async function approveGroup(
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
     throw new Error(
-      'setup pending: run `guildwise-runner setup` on this workstation before approving anything',
+      `setup pending: run \`${cliHint('setup')}\` on this workstation before approving anything`,
     );
   if (opts.pin || opts.alwaysWrites)
     throw new Error(
-      `--pin and --always-writes apply to one step, not a group: approve the step itself: guildwise-runner approve <itemId> (${g.members.map((m) => m.id).join(', ')})`,
+      `--pin and --always-writes apply to one step, not a group: approve the step itself: ${cliHint('approve <itemId>')} (${g.members.map((m) => m.id).join(', ')})`,
     );
   d.out(groupDetail(g));
   d.out(`group hash: ${g.hash}`);
@@ -347,7 +348,7 @@ export function devopsList(d: PolicyCliDeps): void {
         `  local grant: agent ${g}${o.devopsAgentId && g !== o.devopsAgentId ? ' (not the one the server reports now)' : ''}`,
       );
     else if (o.devopsAgentId)
-      d.out(`  not granted; to grant: guildwise-runner devops grant ${o.orgId} --agent ${o.devopsAgentId}`);
+      d.out(`  not granted; to grant: ${cliHint(`devops grant ${o.orgId} --agent ${o.devopsAgentId}`)}`);
   }
   for (const [org, agent] of Object.entries(granted))
     if (!offers.some((o) => o.orgId === org))
@@ -360,18 +361,18 @@ export function devopsGrant(d: PolicyCliDeps, orgId: string, agentIdArg?: string
     agentIdArg ?? d.offers?.().find((o) => o.orgId.toLowerCase() === orgId.toLowerCase())?.devopsAgentId;
   if (!UUID.test(orgId) || (agentIdArg !== undefined && !UUID.test(agentIdArg)))
     throw new Error(
-      'use: devops grant <organization-id> [--agent <agent-id>] (`guildwise-runner devops list` shows both)',
+      `use: devops grant <organization-id> [--agent <agent-id>] (\`${cliHint('devops list')}\` shows both)`,
     );
   if (!agentId || !UUID.test(agentId))
     throw new Error(
-      `no DevOps engineer is known for organization ${orgId} on this workstation: pass --agent <agent-id> (\`guildwise-runner devops list\` shows the ids)`,
+      `no DevOps engineer is known for organization ${orgId} on this workstation: pass --agent <agent-id> (\`${cliHint('devops list')}\` shows the ids)`,
     );
   const p = d.store.update((p) => grants.devopsGrant(p, orgId, agentId));
   d.out(
     `DevOps agent ${agentId} may now serve organization ${orgId} on this workstation (outside the sandbox).`,
   );
   if (p.devopsRequests === 'ask')
-    d.out('Every DevOps task not started here still waits for `guildwise-runner approve`.');
+    d.out(`Every DevOps task not started here still waits for \`${cliHint('approve')}\`.`);
   return p;
 }
 
@@ -1122,7 +1123,7 @@ function listDir(dir: string): string[] {
 /** `guildwise-runner ceo turn`: opens one CEO owner turn with full power from this machine (R18-S). */
 export function ceoTurn(d: PolicyCliDeps, minutes = 10): string {
   if (!d.store.get().ceo.fullPower)
-    throw new Error('CEO full power is off in policy.json (ceo.fullPower): `guildwise-runner setup` sets it');
+    throw new Error(`CEO full power is off in policy.json (ceo.fullPower): \`${cliHint('setup')}\` sets it`);
   const until = openOwnerTurn(d.store.dir, Math.min(Math.max(minutes, 1), 60), d.now?.());
   d.out(
     `The next CEO owner turn until ${until} runs with full power on this machine; later ones run restricted.`,

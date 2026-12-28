@@ -22,6 +22,7 @@ import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submo
 import { httpsRetryFor } from '../git/submodule-https-retry.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { RemoteAccess } from './remote-access.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** `https://github.com/acme/My-App.git` -> `My-App`; null when nothing safe is left. */
 export function dirNameFromUrl(url: string): string | null {
@@ -208,7 +209,7 @@ export class RepoCloner {
         ok: false,
         state: 'needs_manager',
         error:
-          'this workstation has no repository folder: run `guildwise-runner repos add <path>` and try again',
+          `this workstation has no repository folder: run \`${cliHint('repos add <path>')}\` and try again`,
       };
     mkdirSync(rootDir, { recursive: true });
     const root = realpathSync(rootDir);

@@ -25,6 +25,7 @@ import {
   type IntegrationFailure,
   type Outcome,
 } from './types.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** Hosts the Claude sign-in page may be on. The runner never hands the page a link anywhere else. */
 export const CLAUDE_SIGN_IN_HOSTS = ['claude.com', 'claude.ai', 'anthropic.com'];
@@ -560,7 +561,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (!removed && s.state === 'connected' && s.method !== 'default_login')
       return {
         error:
-          'This credential is in the runner config.json, not in the secrets folder. Remove it there (or run `guildwise-runner auth` again).',
+          `This credential is in the runner config.json, not in the secrets folder. Remove it there (or run \`${cliHint('auth')}\` again).`,
         code: 'unsupported',
         status: s,
       };

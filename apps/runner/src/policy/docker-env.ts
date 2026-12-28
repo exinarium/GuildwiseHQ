@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path';
 import { adminCommand } from '../setup/admin-command.ts';
 import type { Policy } from './schema.ts';
 import { writeFileAtomic } from './store.ts';
+import { cliHint } from './local-command.ts';
 
 /**
  * The runner's Docker (DESIGN deps-without-sudo §3), applied to the runner's own environment in `start()` before
@@ -236,5 +237,5 @@ export function writeDockerChoice(
 /** A notice when the sealed mode differs from the one last accepted; null otherwise. */
 export function dockerChoiceNotice(rec: DockerChoice | null, p: DockerFields): string | null {
   if (!rec || rec.docker === p.docker) return null;
-  return `the Docker choice changed from ${rec.docker} to ${p.docker} since ${rec.by} on ${rec.at}, without a change accepted in setup; check it, then run guildwise-runner setup to confirm it`;
+  return `the Docker choice changed from ${rec.docker} to ${p.docker} since ${rec.by} on ${rec.at}, without a change accepted in setup; check it, then run ${cliHint('setup')} to confirm it`;
 }

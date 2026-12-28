@@ -15,6 +15,7 @@ import {
 import WebSocket from 'ws';
 import { type Logger, nullLogger } from '../log.ts';
 import type { Outbox } from './outbox.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 export interface BackoffOptions {
   baseMs: number;
@@ -117,7 +118,7 @@ export interface ClientEvents {
  */
 /** What the runner says when the server tells it the workstation was unpaired. */
 export const UNPAIRED_MESSAGE =
-  'this workstation was unpaired in the web app: its runner token no longer works. Run `guildwise-runner pair` with a new code to use this machine again.';
+  `this workstation was unpaired in the web app: its runner token no longer works. Run \`${cliHint('pair')}\` with a new code to use this machine again.`;
 
 export class RunnerClient extends EventEmitter<ClientEvents> {
   private ws: WebSocket | null = null;
@@ -486,7 +487,7 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
           ? 'another runner connected for this workstation'
           : code === WS_CLOSE.forbidden && reason === UNPAIRED_CLOSE_REASON
             ? UNPAIRED_MESSAGE
-            : 'the server rejected the runner token (unpaired workstation? run `guildwise-runner pair` again)';
+            : `the server rejected the runner token (unpaired workstation? run \`${cliHint('pair')}\` again)`;
       this.emit('fatal', code, why);
       return;
     }

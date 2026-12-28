@@ -9,6 +9,7 @@ import type { SigningKey } from '../policy/schema.ts';
 import { policyDir, writeFileAtomic } from '../policy/store.ts';
 import { minisigKeyId, verifyMinisign } from '../update/minisign.ts';
 import { insideRoot } from './release-prepare.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * Release signing on the workstation that holds the key (R30, route 1). Only the key's PATH is ever stored
@@ -92,7 +93,7 @@ export async function signArtefact(o: {
     );
   if (!o.interactive && secretKeyKind(key.keyFile) !== 'plain')
     throw new Error(
-      `key ${key.keyId} needs a passphrase: approve it at the keyboard (guildwise-runner approve)`,
+      `key ${key.keyId} needs a passphrase: approve it at the keyboard (${cliHint('approve')})`,
     );
   const work = mkdtempSync(join(tmpdir(), 'aom-sign-'));
   try {

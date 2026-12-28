@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { ClaudeAccountEnsurePayload, ClaudeAccountEnsureResult } from '@aom/shared';
 import { type ClaudeAccountConfig, loadConfig, type RunnerConfig, saveConfig } from '../config.ts';
 import { type ClaudeAccountRegistry, displayDir, expandHome } from './claude-accounts.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * Provisioning an additional Claude account on this workstation (docs/design/claude-accounts.md section 2.3, owner
@@ -276,7 +277,7 @@ export function unregisterAccount(configPath: string, key: string): boolean {
 }
 
 const ownerCommands = (key: string) =>
-  `guildwise-runner accounts add ${key}, then guildwise-runner accounts login ${key}`;
+  `${cliHint(`accounts add ${key}`)}, then ${cliHint(`accounts login ${key}`)}`;
 
 /** Handles `claude.account.ensure`. Never throws for an expected problem: the result says what to do. */
 export async function ensureClaudeAccount(
@@ -322,7 +323,7 @@ export async function ensureClaudeAccount(
       aliasAdded: false,
       ...(aliasConflict ? { aliasConflict } : {}),
       detail:
-        `${shown} already exists and was not created by Guildwise, so it was left alone. Sign in there yourself, or register it on purpose: guildwise-runner accounts add ${key} --config-dir ${shown}`.slice(
+        `${shown} already exists and was not created by Guildwise, so it was left alone. Sign in there yourself, or register it on purpose: ${cliHint(`accounts add ${key} --config-dir ${shown}`)}`.slice(
           0,
           600,
         ),

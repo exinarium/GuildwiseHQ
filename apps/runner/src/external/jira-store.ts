@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { type JiraConfig, JiraConfigSchema } from '../config.ts';
 import { SealedFile, type SealedRead, unreadableMessage } from '../secrets/sealed-file.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * Jira credentials of this workstation (docs/RUNNER.md "Jira on the runner"). `aom-runner jira-connect` writes them to
@@ -13,7 +14,7 @@ export const jiraFile = (secretsDir: string): string => join(secretsDir, 'jira.j
 
 export const JIRA_UNREADABLE = unreadableMessage(
   'Jira credentials',
-  'Connect Jira again (Integrations page or `guildwise-runner jira-connect`).',
+  `Connect Jira again (Integrations page or \`${cliHint('jira-connect')}\`).`,
 );
 
 const legacyJira = (raw: unknown): JiraConfig | undefined => {

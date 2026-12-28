@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { EnvironmentReport, RepoCloneResult } from '@aom/shared';
 import { writeFileAtomic } from '../policy/store.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * What this computer did to prepare the projects since the runner connected: the clones and the environment checks
@@ -204,7 +205,7 @@ export function readinessLines(connected: boolean, r: Readiness, approvalsUrl?: 
   if (!connected)
     out.push({
       tag: 'FAIL',
-      text: 'runner: not connected to the server. Fix: check the network, then run guildwise-runner doctor',
+      text: `runner: not connected to the server. Fix: check the network, then run ${cliHint('doctor')}`,
     });
   for (const c of Object.values(r.clones)) {
     if (c.state === 'failed')

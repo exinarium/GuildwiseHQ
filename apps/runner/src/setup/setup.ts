@@ -7,7 +7,7 @@ import { entryDir, loadIndex } from '../pairings.ts';
 import { daemonSocket, dockerAdminArgs, writeDockerChoice } from '../policy/docker-env.ts';
 import { maintenanceOff, maintenanceOn } from '../policy/grants.ts';
 import { sealMarkerFor } from '../policy/integrity.ts';
-import { hintText, prefixFor } from '../policy/local-command.ts';
+import { cliHint, hintText, prefixFor } from '../policy/local-command.ts';
 import { auditMaintenance, MAINTENANCE_WORDS, maintenanceOnFor } from '../policy/maintenance.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
@@ -151,7 +151,7 @@ const setupHint = (deps: Pick<SetupDeps, 'username' | 'home'>, sub: string): str
 export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<SetupResult> {
   if (deps.uid === 0)
     throw new SetupError(
-      `\`guildwise-runner setup\` refuses to run as root. Run it as the runner user (\`${dedicatedSetupCommand(deps.platform, opts.instance ?? null)}\`); the root steps it needs are printed for \`guildwise-admin\`.`,
+      `\`${cliHint('setup')}\` refuses to run as root. Run it as the runner user (\`${dedicatedSetupCommand(deps.platform, opts.instance ?? null)}\`); the root steps it needs are printed for \`guildwise-admin\`.`,
     );
   // a named instance is the user it runs as (guildwise-runner-<name>); --instance may only confirm it
   const ownInstance = instanceOfUser(deps.username);
@@ -630,7 +630,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   note(`Sign in as ${deps.username} where the runner needs it (logins are never copied from another user):`);
   if (deps.platform === 'darwin' && mode === 'dedicated') {
     note(
-      '  claude setup-token   then: guildwise-runner auth oauth-token   (a daemon user has no login keychain)',
+      `  claude setup-token   then: ${cliHint('auth oauth-token')}   (a daemon user has no login keychain)`,
     );
     note(GITHUB_OPTIONAL);
   } else {

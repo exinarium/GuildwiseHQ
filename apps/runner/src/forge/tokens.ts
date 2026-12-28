@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import type { ConnectableForge } from '@aom/shared';
 import { type ZodType, z } from 'zod';
 import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** A token held on this workstation. `user` is the git username (or the e-mail for Bitbucket Cloud). */
 export interface StoredToken {
@@ -90,7 +91,7 @@ function legacyTokens(raw: unknown): Record<string, StoredToken> | undefined {
 
 export const TOKENS_UNREADABLE = unreadableMessage(
   'git host tokens',
-  'Connect GitLab, Bitbucket or Azure DevOps again (Integrations page or `guildwise-runner git-connect <provider>`).',
+  `Connect GitLab, Bitbucket or Azure DevOps again (Integrations page or \`${cliHint('git-connect <provider>')}\`).`,
 );
 
 export class FileTokenStore implements TokenStore {

@@ -8,7 +8,7 @@ import type { OfficeKeyAnswer, OfficeKeyInput } from '../direct/office-key.ts';
 import type { Logger } from '../log.ts';
 import type { SeenTarget } from '../policy/deploy-targets-seen.ts';
 import type { HeldRecord, HeldStore } from '../policy/held.ts';
-import { localCommand, runnerPrefix } from '../policy/local-command.ts';
+import { cliHint, localCommand, runnerPrefix } from '../policy/local-command.ts';
 import { CHANGED_AFTER_SHOWN } from '../policy/passkey.ts';
 import type { PasskeyStore } from '../policy/passkey-store.ts';
 import { type PolicyStore, policyDir } from '../policy/store.ts';
@@ -441,7 +441,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
         code: rec.code,
         fingerprint: rec.fingerprint,
         command:
-          localCommand(cli, 'approvals pair', [rec.code]) ?? `guildwise-runner approvals pair ${rec.code}`,
+          localCommand(cli, 'approvals pair', [rec.code]) ?? `${cliHint(`approvals pair ${rec.code}`)}`,
         expiresAt: rec.expiresAt,
       });
     } else if (path === '/api/session') {

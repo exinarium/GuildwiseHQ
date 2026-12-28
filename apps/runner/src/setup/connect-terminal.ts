@@ -3,6 +3,7 @@ import { type RunnerUserMode, signInRoute } from '../integrations/ai-connect.ts'
 import type { LoginSpawner } from '../integrations/pty.ts';
 import { LoginSession, type LoginSpec } from '../integrations/session.ts';
 import type { IntegrationFailure } from '../integrations/types.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** What `connect <target> --terminal` signs in to. */
 export type ConnectTarget = 'ai' | 'github';
@@ -65,7 +66,7 @@ const signedInDetail = (target: ConnectTarget, st: IntegrationStatus): string =>
  */
 export async function runTerminalLogin(d: TerminalLoginDeps): Promise<number> {
   const step = CONNECT_STEP[d.target];
-  const later = `${step} … waiting: sign in later with guildwise-runner connect ${d.target} --terminal`;
+  const later = `${step} … waiting: sign in later with ${cliHint(`connect ${d.target} --terminal`)}`;
   try {
     const st = await d.status();
     if (st.state === 'connected') {

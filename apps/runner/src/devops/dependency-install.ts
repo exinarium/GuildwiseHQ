@@ -22,6 +22,7 @@ import { cacheEnv, ensureSharedCaches } from '../sandbox/sandbox.ts';
 import { BREW_BIN_DIRS, type Executor, userBinDirs } from '../toolchain/exec.ts';
 import { pnpmRefusal, pnpmVersionAt, pnpmVulnerable } from '../toolchain/pnpm.ts';
 import { NO_PM_SWITCH } from './install-env.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * A project package install for a card's worktree, run by the DevOps side of the runner (owner 2026-11-21: "Devops is
@@ -818,12 +819,12 @@ export function findPackageManager(
       .map((w): Skip => ({ kind: 'waiting', name: w.name, hash: w.hash }))[0];
   if (waiting?.kind === 'waiting')
     return {
-      refusal: `\`${cmd}\` is in the tool "${waiting.name}" DevOps registered, which waits for your yes on this computer: run \`guildwise-runner toolchain approve ${waiting.hash}\` (it is on the Desk), then ask again`,
+      refusal: `\`${cmd}\` is in the tool "${waiting.name}" DevOps registered, which waits for your yes on this computer: run \`${cliHint(`toolchain approve ${waiting.hash}`)}\` (it is on the Desk), then ask again`,
     };
   const changed = skipped.find((x) => x.kind === 'changed');
   if (changed?.kind === 'changed')
     return {
-      refusal: `\`${cmd}\` in ${changed.dir} changed since it was installed; approve it on this computer (\`guildwise-runner pending\`) or ask DevOps to reinstall it`,
+      refusal: `\`${cmd}\` in ${changed.dir} changed since it was installed; approve it on this computer (\`${cliHint('pending')}\`) or ask DevOps to reinstall it`,
     };
   return null;
 }

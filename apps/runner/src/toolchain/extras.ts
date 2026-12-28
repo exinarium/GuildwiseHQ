@@ -30,9 +30,10 @@ import {
   type UserInstallDeps,
   type UserInstallPlan,
 } from './user-install.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** The command a person runs, as the runner user, to install or update yt-dlp. */
-export const YTDLP_INSTALL_COMMAND = 'guildwise-runner extras install yt-dlp';
+export const YTDLP_INSTALL_COMMAND = `${cliHint('extras install yt-dlp')}`;
 
 export const EXTRAS = ['yt-dlp'] as const;
 export type ExtraId = (typeof EXTRAS)[number];
@@ -252,7 +253,7 @@ export async function keepingToolPin<T extends { ok: boolean }>(
     }
   } else if (r.ok)
     log(
-      `${root} changed before this install: it waits for \`guildwise-runner toolchain trust\` (on the Desk)`,
+      `${root} changed before this install: it waits for \`${cliHint('toolchain trust')}\` (on the Desk)`,
     );
   return r;
 }

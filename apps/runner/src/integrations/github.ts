@@ -23,6 +23,7 @@ import {
   type IntegrationFailure,
   type Outcome,
 } from './types.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,198}$/;
 
@@ -195,7 +196,7 @@ export class GitHubIntegration implements IntegrationAdapter {
       pty: false,
       cwd: this.env.sessionCwd,
       parse: parseGhDeviceWithFailures(host, this.computer()),
-      terminalHint: `guildwise-runner git-connect github --host ${host}`,
+      terminalHint: `${cliHint(`git-connect github --host ${host}`)}`,
       afterExit: restoreKeychain,
       finish: async ({ exitCode }) => {
         if (exitCode !== 0) return { error: ghFailWords('other', this.computer()) };
@@ -245,11 +246,11 @@ export class GitHubIntegration implements IntegrationAdapter {
       pty: false,
       cwd: this.env.sessionCwd,
       parse: parseGhDevice(host),
-      terminalHint: `guildwise-runner git-connect github --host ${host}`,
+      terminalHint: `${cliHint(`git-connect github --host ${host}`)}`,
       finish: async ({ exitCode }) => {
         if (exitCode !== 0)
           return {
-            error: `The GitHub sign-in did not finish. Use the terminal: guildwise-runner git-connect github --host ${host}`,
+            error: `The GitHub sign-in did not finish. Use the terminal: ${cliHint(`git-connect github --host ${host}`)}`,
           };
         await this.env.exec.run(this.gh(), ['auth', 'setup-git', '--hostname', host], { timeoutMs: 30_000 });
         this.env.touchRecheck();

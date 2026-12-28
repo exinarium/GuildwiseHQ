@@ -2,6 +2,7 @@ import { normalizeRemoteUrl, urlHasPassword } from '@aom/shared';
 import type { Policy } from '../policy/schema.ts';
 import type { RepoOffer, SetupOffer } from './offers.ts';
 import { type DockerMode, SetupError, type SetupOptions } from './options.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * The installer's one screen of choices (easy-runner-setup), as a pure model: the items, their safe defaults, the edits,
@@ -158,7 +159,7 @@ export function resolveOrgs(spec: readonly string[], offers: readonly SetupOffer
     const o = hits[0] as SetupOffer;
     if (!o.devopsAgentId)
       throw new SetupError(
-        `${o.orgName} (${o.orgId}) has no DevOps engineer on this workstation yet: hire one, then run setup again (or \`guildwise-runner devops grant ${o.orgId}\`)`,
+        `${o.orgName} (${o.orgId}) has no DevOps engineer on this workstation yet: hire one, then run setup again (or \`${cliHint(`devops grant ${o.orgId}`)}\`)`,
       );
     if (!out.some((x) => x.orgId === o.orgId)) out.push(o);
   }

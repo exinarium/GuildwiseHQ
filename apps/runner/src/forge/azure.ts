@@ -11,6 +11,7 @@ import type {
   OpenChangeInput,
   RemoteRepo,
 } from './types.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 const API = 'api-version=7.1';
 /** Azure DevOps resource id for Entra access tokens (`az account get-access-token --resource`). */
@@ -157,7 +158,7 @@ export class AzureDevOpsForge implements Forge {
     const a = await this.auth(urlOrg);
     if (!a)
       throw new ForgeUnavailableError(
-        'not connected to Azure DevOps: run `guildwise-runner git-connect azure-devops`',
+        `not connected to Azure DevOps: run \`${cliHint('git-connect azure-devops')}\``,
       );
     return jsonCall<T>(this.env.fetch, url, { ...init, headers: { authorization: a.header } });
   }
@@ -172,7 +173,7 @@ export class AzureDevOpsForge implements Forge {
         state: 'not_connected',
         detail:
           this.env.tokens.problem?.() ??
-          'Use a Microsoft Entra service principal (set the AZURE_TENANT_ID, AZURE_CLIENT_ID and client credential variables, or `az login --service-principal`), or run `guildwise-runner git-connect azure-devops --organization <name>` and paste a personal access token (Code: read and write).',
+          `Use a Microsoft Entra service principal (set the AZURE_TENANT_ID, AZURE_CLIENT_ID and client credential variables, or \`az login --service-principal\`), or run \`${cliHint('git-connect azure-devops --organization <name>')}\` and paste a personal access token (Code: read and write).`,
       };
     const org = this.org(a);
     if (!org)
@@ -233,7 +234,7 @@ export class AzureDevOpsForge implements Forge {
     const org = this.org(a);
     if (!org)
       throw new Error(
-        'choose an Azure DevOps organization: `guildwise-runner git-connect azure-devops --organization <name>`',
+        `choose an Azure DevOps organization: \`${cliHint('git-connect azure-devops --organization <name>')}\``,
       );
     const res = await this.call<{ value: AzRepo[] }>(
       `https://${this.host}/${encodeURIComponent(org)}/_apis/git/repositories?${API}`,

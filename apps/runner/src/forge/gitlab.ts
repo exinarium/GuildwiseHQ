@@ -20,6 +20,7 @@ import type {
   OpenChangeInput,
   RemoteRepo,
 } from './types.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 interface GlProject {
   path_with_namespace: string;
@@ -68,7 +69,7 @@ export class GitLabForge implements Forge {
     const t = await this.token();
     if (!t)
       throw new ForgeUnavailableError(
-        `not connected to ${this.host}: run \`guildwise-runner git-connect gitlab\``,
+        `not connected to ${this.host}: run \`${cliHint('git-connect gitlab')}\``,
       );
     return this.api<T>(path, t.token, init);
   }
@@ -83,7 +84,7 @@ export class GitLabForge implements Forge {
         state: 'not_connected',
         detail:
           this.env.tokens.problem?.() ??
-          'Run `guildwise-runner git-connect gitlab` (it runs `glab auth login` or saves a personal access token).',
+          `Run \`${cliHint('git-connect gitlab')}\` (it runs \`glab auth login\` or saves a personal access token).`,
       };
     try {
       const u = await this.api<{ username?: string }>('/user', t.token);
