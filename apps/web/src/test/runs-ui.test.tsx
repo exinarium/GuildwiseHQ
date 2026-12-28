@@ -918,8 +918,12 @@ describe('a stop the runner does not confirm', () => {
         }
       />,
     );
-    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(no stop confirmation from the Guildwise app)');
+    expect(screen.getByTestId('run-stopped')).toHaveTextContent(
+      '(no stop confirmation from the Guildwise app)',
+    );
     expect(screen.getByTestId('run-stopped')).not.toHaveTextContent('the card left Test');
-    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent('no stop confirmation from the Guildwise app');
+    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent(
+      'no stop confirmation from the Guildwise app',
+    );
   });
 });
