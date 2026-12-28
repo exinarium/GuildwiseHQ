@@ -412,7 +412,7 @@ export class Approvals {
     for (const e of groupAuditEntries(gid, state, shown.hash, view?.summary ?? '', out))
       write?.(by === 'passkey' ? { ...e, device: 'passkey' } : e);
     this.deps.log.info(
-      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} ${by === 'passkey' ? 'with a passkey' : 'on the computer'} (${out.length} steps)`,
+      `group ${gid} ${state === 'approved' ? 'approved' : 'refused'} ${by === 'passkey' ? 'with a passkey' : 'on the workstation'} (${out.length} steps)`,
     );
     void this.tick();
     return out;
@@ -749,7 +749,7 @@ export class Approvals {
         this.running.add(r.id);
         this.deps.held.remove(r.id);
         this.deps.log.info(
-          `running ${r.kind} ${r.id}${r.group && r.groupHash ? ` (group ${r.group.id})` : ''}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the computer'}`,
+          `running ${r.kind} ${r.id}${r.group && r.groupHash ? ` (group ${r.group.id})` : ''}, approved ${r.decidedBy === 'passkey' ? 'with a passkey' : 'on the workstation'}`,
         );
         if (r.kind === 'env.ensure' || r.actions?.length)
           for (const a of r.actions ?? [])

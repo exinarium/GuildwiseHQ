@@ -4,6 +4,8 @@ import { SHIFT_LIMIT_SOURCE_LABEL } from '@aom/shared';
 import type { Command } from 'commander';
 import { describe, expect, it, vi } from 'vitest';
 import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
+import { appsList } from '../src/apps/cli.ts';
+import { loadConfig } from '../src/config.ts';
 import { SETUP_PENDING_NOTE } from '../src/policy/gate.ts';
 import { MAINTENANCE_DESCRIPTION } from '../src/policy/maintenance.ts';
 import {
@@ -15,6 +17,8 @@ import {
   waitsOnToolBeyond,
 } from '../src/policy/trust-profile.ts';
 import { involvementQuestionLines, safetyQuestionLines } from '../src/setup/trust.ts';
+import { belowFloor } from '../src/update/floor.ts';
+import { acceptablePin } from '../src/update/verify.ts';
 import { admin, fakeSystem } from './admin/fake-system.ts';
 
 /** Old words a person must not read in the Guildwise app's messages. */
@@ -80,6 +84,14 @@ const PEOPLE_FILES = [
   'src/doctor/checks/disk.ts',
   'src/preflight/fixes.ts',
   'src/health/readiness.ts',
+  'src/apps/cli.ts',
+  'src/apps/commands.ts',
+  'src/apps/access-check.ts',
+  'src/apps/broker.ts',
+  'src/apps/github-app.ts',
+  'src/connection/leave.ts',
+  'src/update/floor.ts',
+  'src/update/verify.ts',
 ];
 
 /** Literals in those files that are not for people, each with its reason. */
@@ -179,6 +191,28 @@ describe('plain words: what the Guildwise app shows people', () => {
       .map((l) => l.replace(/\{ "sandbox": "best_effort"[^}]*\}/, ' ').replace('without sandbox', ' '));
     expect(lines).toHaveLength(7);
     expect(lines.flatMap(oldWordsIn)).toEqual([]);
+  });
+
+  it('the apps list, the missing settings, and the update refusals', async () => {
+    const texts = [
+      ...(await appsList([])),
+      (() => {
+        try {
+          loadConfig(join(import.meta.dirname, 'no-such-dir', 'config.json'));
+          return '';
+        } catch (err) {
+          return (err as Error).message;
+        }
+      })(),
+      belowFloor('1.9.0', 'the Guildwise app'),
+      (acceptablePin('1.0.0') as { reason: string }).reason,
+    ];
+    expect(texts[0]).toBe('No automated apps on this computer.');
+    expect(texts[1]).toMatch(/^No Guildwise app settings at .*config\.json\. Run `.+ pair` first\.$/);
+    expect(texts[2]).toBe(
+      'the Guildwise app 1.9.0 is below the lowest version this computer accepts, 1.10.0: refused (the Guildwise app never goes back below version 1.10.0)',
+    );
+    expect(texts.flatMap(oldWordsIn)).toEqual([]);
   });
 
   it('the usage of the admin tool', async () => {

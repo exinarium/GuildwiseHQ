@@ -602,7 +602,7 @@ async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables,
         stack: 'repository',
         tool: r.name,
         status: 'failed',
-        detail: `no local clone of ${r.name} on this workstation`,
+        detail: `no local clone of ${r.name} on this computer`,
         fix: 'Clone the repository (Project settings, Repositories) and check again.',
       });
       continue;
@@ -1204,7 +1204,7 @@ async function ensureTool(
     return {
       ...base,
       status: 'failed',
-      detail: 'the runner user may not use Docker (permission denied)',
+      detail: "the Guildwise app's user may not use Docker (permission denied)",
       fix: DOCKER_BY_INSTALLER,
     };
   // card 21: the runner's own daemon check failed: say why (no socket, not running, ...), not "system dependency"

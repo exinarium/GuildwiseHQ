@@ -82,11 +82,11 @@ export function leaveServer(opts: {
     ws.on('unexpected-response', (_req, res) => {
       const code = res.statusCode ?? 0;
       if (code === 401 || code === 403)
-        done('refused', `the server rejected the runner token (HTTP ${code})`);
+        done('refused', `the server rejected the token of this computer (HTTP ${code})`);
       else
         done(
           'older_server',
-          `this server does not know workstation.leave (an older version, or a proxy blocks /api/runner/leave; HTTP ${code})`,
+          `this server does not know how a computer leaves (an older version, or a proxy blocks /api/runner/leave; HTTP ${code})`,
         );
     });
     ws.on('error', (err) => done('unreachable', err.message || 'connection failed'));
@@ -99,11 +99,14 @@ export function leaveServer(opts: {
         code === WS_CLOSE.forbidden ||
         code === SIGNED_RUNNER_CLOSE_CODE
       )
-        done('refused', `the server rejected the runner token (${code}${reason ? ` ${reason}` : ''})`);
+        done(
+          'refused',
+          `the server rejected the token of this computer (${code}${reason ? ` ${reason}` : ''})`,
+        );
       else
         done(
           'older_server',
-          `the server closed the connection without an answer (${code}): it may not know workstation.leave`,
+          `the server closed the connection without an answer (${code}): it may not know how a computer leaves`,
         );
     });
   });

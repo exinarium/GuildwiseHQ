@@ -466,7 +466,8 @@ export const RunnerConfigSchema = z.object({
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 
 export function loadConfig(path: string): RunnerConfig {
-  if (!existsSync(path)) throw new Error(`No runner config at ${path}. Run \`${cliHint('pair')}\` first.`);
+  if (!existsSync(path))
+    throw new Error(`No Guildwise app settings at ${path}. Run \`${cliHint('pair')}\` first.`);
   return RunnerConfigSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
 }
 

@@ -889,7 +889,7 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     const denied = await run(async () => ({ ok: false, cause: 'permission denied on /x' }));
     expect(denied).toMatchObject({
       status: 'failed',
-      detail: 'the runner user may not use Docker (permission denied)',
+      detail: "the Guildwise app's user may not use Docker (permission denied)",
     });
     expect(denied?.fix).toContain('set up by the installer: re-run it');
 
