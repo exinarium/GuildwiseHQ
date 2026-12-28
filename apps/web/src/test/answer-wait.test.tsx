@@ -125,6 +125,9 @@ describe('no listed screen has its own spinner', () => {
     'components/RepoSync.tsx',
     'components/integrations/IntegrationTile.tsx',
     'pages/ai-signin/AiSignIn.tsx',
+    'components/integrations/SignInSession.tsx',
+    'components/integrations/ConnectDialog.tsx',
+    'components/settings/CodeHosting.tsx',
   ];
   it.each(files)('%s', (f) => {
     const src = readFileSync(resolve(__dirname, '..', f), 'utf8');

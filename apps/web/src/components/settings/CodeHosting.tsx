@@ -10,7 +10,7 @@ import {
   type WorkstationDto,
 } from '@aom/shared';
 import { useState } from 'react';
-import { useGitSsh } from '../../api/queries/forges.ts';
+import { useGitReportWait, useGitSsh } from '../../api/queries/forges.ts';
 import { useOrgHealth } from '../../api/queries/health.ts';
 import { useIntegrationWorkstations, useWorkstationIntegrations } from '../../api/queries/integrations.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
@@ -26,6 +26,7 @@ import { ageLabel, formatDateTime } from '../../lib/time.ts';
 import { connectionOf, SshPanel } from '../GitConnections.tsx';
 import { GitHubConnect } from '../github/GitHubConnect.tsx';
 import { isOffline } from '../health/lines.ts';
+import { WAIT_WORDS } from '../health/words.ts';
 import { ConnectAnother } from '../integrations/ConnectAnother.tsx';
 import { IntegrationTile } from '../integrations/IntegrationTile.tsx';
 import {
@@ -38,8 +39,8 @@ import {
   EmptyState,
   ErrorBox,
   ListSkeleton,
-  useToast,
 } from '../ui.tsx';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { RunnerCommand } from '../workstations/RunnerCommand.tsx';
 import {
   offlineNote,
@@ -60,11 +61,28 @@ const STATE_TONE = {
 } as const;
 
 function SshBody({ ctx, w }: { ctx: PageCtx; w: WorkstationDto | undefined }) {
-  const toast = useToast();
   const run = useGitSsh();
+  // the answer is the computer's next git report (it sends one after every SSH change)
+  const wait = useGitReportWait(w?.git?.checkedAt);
   const using = sshHostsInUse(w?.git?.connections);
   const [provider, setProvider] = useState<ConnectableForge>(using[0]?.provider ?? 'github');
   const [stopping, setStopping] = useState<{ provider: ConnectableForge; host: string } | null>(null);
+  const [lastStop, setLastStop] = useState<{ provider: ConnectableForge; host: string } | null>(null);
+  const stop = (s: { provider: ConnectableForge; host: string }) => {
+    if (!w) return;
+    setStopping(null);
+    wait.start();
+    run.mutate(
+      {
+        workstationId: w.id,
+        provider: s.provider,
+        ...(s.host ? { host: s.host } : {}),
+        action: 'save',
+        defaultMethod: 'https',
+      },
+      { onError: wait.cancel },
+    );
+  };
   if (!w)
     return (
       <p className="mt-2 text-sm text-muted" data-testid="ssh-terminal-hint">
@@ -99,7 +117,7 @@ function SshBody({ ctx, w }: { ctx: PageCtx; w: WorkstationDto | undefined }) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!ctx.page.runner.connected}
+            disabled={!ctx.page.runner.connected || wait.phase === 'waiting'}
             data-testid={`ssh-stop-${c.provider}`}
             onClick={() => setStopping({ provider: c.provider, host: c.host })}
           >
@@ -116,23 +134,20 @@ function SshBody({ ctx, w }: { ctx: PageCtx; w: WorkstationDto | undefined }) {
           title={stopSshTitle(stopping.host || FORGE_LABELS[stopping.provider])}
           description={stopSshBody(ctx.workstationName, stopping.host || FORGE_LABELS[stopping.provider])}
           confirmLabel={W.stopSsh}
-          pending={run.isPending}
           onConfirm={() => {
-            const s = stopping;
-            setStopping(null);
-            run.mutate(
-              {
-                workstationId: w.id,
-                provider: s.provider,
-                ...(s.host ? { host: s.host } : {}),
-                action: 'save',
-                defaultMethod: 'https',
-              },
-              { onSuccess: () => toast.success('Asked the computer; this updates in a moment') },
-            );
+            setLastStop(stopping);
+            stop(stopping);
           }}
         />
       )}
+      <WaitStatus
+        phase={wait.phase}
+        label={WAIT_WORDS.saving}
+        computer={w.name}
+        answered={WAIT_WORDS.savedOn(w.name)}
+        {...(lastStop ? { onTryAgain: () => stop(lastStop) } : {})}
+        data-testid="ssh-stop-status"
+      />
     </div>
   );
 }

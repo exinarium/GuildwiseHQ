@@ -5,6 +5,7 @@ import {
   computerWaitKey,
   integrationErrorMessage,
   useBeginIntegrationSession,
+  useCancelIntegrationSession,
   useConnectIntegration,
   useInstallRuntime,
   useIntegrationRequest,
@@ -146,11 +147,13 @@ export function AiSignInScreen({
     case 'browser':
       return (
         <Browser
+          key={phase.sessionId}
           workstationId={workstationId}
           data={data}
           provider={phase.provider}
           sessionId={phase.sessionId}
           onState={(state, status, err) => dispatch({ type: 'request', state, status, error: err })}
+          onRetry={() => void startSignIn(phase.provider)}
         />
       );
     case 'key':
@@ -316,12 +319,15 @@ function Browser({
   provider,
   sessionId,
   onState,
+  onRetry,
 }: {
   workstationId: string;
   data: WorkstationIntegrationsResponse;
   provider: ProviderId;
   sessionId: string;
   onState: (state: string, status: IntegrationStatus | null, error: string | null) => void;
+  /** Begins a new sign-in after the stuck one was cancelled. */
+  onRetry: () => void;
 }) {
   const p = PROVIDER_NAMES[provider];
   const req = useIntegrationRequest(workstationId, sessionId);
@@ -331,7 +337,22 @@ function Browser({
   const opened = useRef(false);
   const d = req.data;
   // the time-out only while the computer must act (the person may take minutes on the provider's page)
-  const browserLate = useWaitTimeout(computerWaitKey(sessionId, d?.state ?? 'starting'));
+  // a pasted code is sent to the computer, so the wait for it to take the code is a computer wait too
+  const browserLate = useWaitTimeout(
+    d?.state === 'awaiting_code' && attempt > 0
+      ? `${sessionId}:sent:${attempt}`
+      : computerWaitKey(sessionId, d?.state ?? 'starting'),
+  );
+  const cancel = useCancelIntegrationSession(workstationId, sessionId);
+  // the server refuses a second live sign-in for the same provider, so the stuck one is cancelled first
+  const tryAgain = async () => {
+    try {
+      await cancel.mutateAsync();
+    } catch {
+      // the session may have ended already; the new sign-in is what matters
+    }
+    onRetry();
+  };
   const url = safeUrl(d?.prompt?.url);
   useEffect(() => {
     if (url && !opened.current) {
@@ -387,6 +408,7 @@ function Browser({
         phase={browserLate ? 'no_answer' : 'waiting'}
         label={DRAWN.waitingFor(p)}
         computer={data.workstation.name}
+        onTryAgain={() => void tryAgain()}
         data-testid="ai-browser-status"
       />
     </section>
