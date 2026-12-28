@@ -1,7 +1,8 @@
-import { PREFLIGHT_CAPABILITY } from '@aom/shared';
+import { PREFLIGHT_CAPABILITY, PREFLIGHT_REQUEST_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkStateOf } from '../src/queries/org-health.ts';
 import { uniqueEmail } from './helpers/app.ts';
+import { Browser } from './helpers/browser.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -23,7 +24,10 @@ afterAll(async () => {
 
 async function reset() {
   await q(`DELETE FROM runner_commands`);
-  await q(`UPDATE workstations SET preflight=NULL, preflight_checked_at=NULL, preflight_requested_at=NULL`);
+  await q(
+    `UPDATE workstations SET preflight=NULL, preflight_checked_at=NULL, preflight_requested_at=NULL,
+            preflight_request_id=NULL, preflight_answered_id=NULL`,
+  );
 }
 
 describe('check state', () => {
@@ -33,6 +37,16 @@ describe('check state', () => {
     expect(checkStateOf(t0, null, new Date(t0.getTime() + 30_000))).toBe('checking');
     expect(checkStateOf(t0, null, new Date(t0.getTime() + 3 * 60_000))).toBe('timed_out');
     expect(checkStateOf(t0, new Date(t0.getTime() + 5_000), new Date(t0.getTime() + 10_000))).toBe('idle');
+  });
+
+  it('with a request id, only the report that answers it ends the check', () => {
+    const later = new Date(t0.getTime() + 5_000);
+    const now = new Date(t0.getTime() + 10_000);
+    expect(checkStateOf(t0, later, now, { requestId: 'a', answeredId: null })).toBe('checking');
+    expect(checkStateOf(t0, later, now, { requestId: 'a', answeredId: 'old' })).toBe('checking');
+    expect(checkStateOf(t0, later, now, { requestId: 'a', answeredId: 'a' })).toBe('idle');
+    expect(checkStateOf(t0, later, new Date(t0.getTime() + 3 * 60_000), { requestId: 'a' })).toBe('timed_out');
+    expect(checkStateOf(t0, later, now, { requestId: null })).toBe('idle');
   });
 });
 
@@ -143,6 +157,73 @@ describe('organization health', () => {
     );
     const res = await health(other.cookie);
     expect(res.computers.find((c: any) => c.id === w.workstationId)).toBeUndefined();
+  });
+
+  it('matches a report to its Check again by request id (a runner with preflight-request:1)', async () => {
+    r?.close();
+    await reset();
+    r = await w.connectRunner({ capabilities: [PREFLIGHT_CAPABILITY, PREFLIGHT_REQUEST_CAPABILITY] });
+    await ok<any>(w.t.req('POST', '/api/org/health/check', { cookie: w.owner.cookie }), 202);
+    const cmd = await r.waitFor('command', (f) => f.command === 'preflight.check');
+    const requestId = (cmd as any).payload.requestId;
+    expect(requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect((await mine()).check).toMatchObject({ state: 'checking', requestId });
+    // a re-check after a sign-in (no request id) is stored but does not answer the request
+    r.send('preflight.report', {
+      version: 1,
+      checkedAt: w.t.clock.now().toISOString(),
+      rechecked: ['ai-runtime-sign-in'],
+      checks: [{ id: 'ai-runtime-sign-in', title: 'AI', detail: 'Signed in.', state: 'ok' }],
+    });
+    await until(async () => (await mine())?.preflight !== null, 3000, 'partial stored');
+    expect((await mine()).check.state).toBe('checking');
+    r.send('preflight.report', {
+      version: 1,
+      checkedAt: w.t.clock.now().toISOString(),
+      requestId,
+      checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Ready.', state: 'ok' }],
+    });
+    await until(async () => (await mine())?.check.state === 'idle', 3000, 'answer stored');
+    expect((await mine()).preflight.answersRequestId).toBe(requestId);
+  });
+
+  it('a runner without preflight-request:1 gets an empty preflight.check and the time rule', async () => {
+    r?.close();
+    await reset();
+    r = await w.connectRunner({ capabilities: [PREFLIGHT_CAPABILITY] });
+    await ok<any>(w.t.req('POST', '/api/org/health/check', { cookie: w.owner.cookie }), 202);
+    const cmd = await r.waitFor('command', (f) => f.command === 'preflight.check');
+    expect((cmd as any).payload).toEqual({});
+    expect((await mine()).check.requestId).toBeNull();
+  });
+
+  it('tells the open pages of the organization and the owner about a new report, not another organization', async () => {
+    const other = await w.t.userSession(uniqueEmail('outsider'));
+    await ok(
+      w.t.req('POST', '/api/projects', { cookie: other.cookie, body: { key: 'OUT', name: 'Out' } }),
+      201,
+    );
+    const mineB = await Browser.open(w.baseUrl, w.owner.cookie);
+    const otherB = await Browser.open(w.baseUrl, other.cookie);
+    try {
+      await mineB.hello();
+      await otherB.hello();
+      r!.send('preflight.report', {
+        version: 1,
+        checkedAt: w.t.clock.now().toISOString(),
+        checks: [{ id: 'sandbox', title: 'Sandbox', detail: 'Again.', state: 'ok' }],
+      });
+      await mineB.until(() => mineB.of('preflight.changed').length > 0, 5000);
+      expect(mineB.of('preflight.changed')[0]).toEqual({
+        type: 'preflight.changed',
+        workstationId: w.workstationId,
+      });
+      await otherB.barrier();
+      expect(otherB.of('preflight.changed')).toHaveLength(0);
+    } finally {
+      mineB.close();
+      otherB.close();
+    }
   });
 
   it('needs a signed-in user', async () => {
