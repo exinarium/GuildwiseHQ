@@ -371,6 +371,20 @@ describe('error messages the web shows use the plain words', () => {
     expect([...errors, notServing].filter(hasOldWord)).toEqual([]);
   });
 
+  it('the signing refusals (thrown with a 409 by a deploy and by a server move) name signed releases of the Guildwise app', () => {
+    const code = readFileSync(join(SRC, 'delivery/signing-gate.ts'), 'utf8')
+      .split('\n')
+      .filter((l) => !/^\s*(\/\/|\/?\*)/.test(l))
+      .join('\n');
+    // every literal of the file but the SQL, the module names and the error codes (one word, no space)
+    const texts = [...code.matchAll(/`(?:[^`\\]|\\.)*`|'[^'\n]*'/g)]
+      .map((m) => clean(m[0]))
+      .filter((t) => / /.test(t) && !/^.\s*(SELECT|WHERE|AND|ORDER)\b/.test(t));
+    expect(texts.some((t) => t.includes('takes only a signed release of the Guildwise app'))).toBe(true);
+    expect(texts.some((t) => t.includes('set the same signing key for the Guildwise app on'))).toBe(true);
+    expect(texts.filter(hasOldWord)).toEqual([]);
+  });
+
   /** Every source file of the web-facing modules (the CEO gateway answers agents, so it is not listed). */
   const files = ['commands', 'routes', 'delivery', 'platform-team', 'cloud'].flatMap((d) =>
     (readdirSync(join(SRC, d), { recursive: true }) as string[])
