@@ -704,7 +704,7 @@ describe('the Windows setup screens (fr-04, fr-05, fr-09, fr-10)', () => {
     expect(out).toContain('Show me how on a Dell XPS 15');
     expect(out).toContain(WIN_SETUP_TEXT.virtualization.showMeHowDetail);
     expect(out).toContain('Use an always-on server instead');
-    expect(out).toContain('Skip this PC. Agents work on a server you rent.');
+    expect(out).toContain(OFFICE_TEXT.virtualization.serverDetail);
     expect(out).toContain('I switched it on, check again');
     // nothing was sent: the cut line, no phone promise
     const notSent = html(view('virtualization-off', { virtualization: 'off' }, false));
