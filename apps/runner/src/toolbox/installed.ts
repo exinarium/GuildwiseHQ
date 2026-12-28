@@ -32,6 +32,18 @@ export interface ToolRequestRecord {
   state: 'waiting' | 'approved' | 'declined' | 'installing' | 'installed' | 'failed';
   failure?: { code: 'download_failed' | 'checksum_failed' | 'not_allowed' | 'unsupported'; percent?: number };
   raisedAt: string;
+  /**
+   * The answer given on this computer (a local yes or no, the passkey, or a refusal relayed from the web), kept until it
+   * was handed to the server (`queued`: the outbox then resends it until the server acknowledges it).
+   */
+  answer?: ToolRequestAnswer;
+}
+
+export interface ToolRequestAnswer {
+  decision: 'approved' | 'refused';
+  how: 'local' | 'passkey' | 'web';
+  at: string;
+  queued?: boolean;
 }
 
 interface Doc {
@@ -207,6 +219,21 @@ export class InstalledStore {
     Object.assign(r, patch);
     if (patch.state && patch.state !== 'failed') delete r.failure;
     this.save();
+  }
+
+  /** Keeps the computer's answer to a request (a later call replaces it, e.g. `queued` once handed to the outbox). */
+  setAnswer(requestId: string, answer: ToolRequestAnswer): void {
+    const r = this.request(requestId);
+    if (!r) return;
+    r.answer = { ...answer };
+    this.save();
+  }
+
+  /** The answers given on this computer that were not handed to the server yet. */
+  pendingAnswers(): Array<{ requestId: string; answer: ToolRequestAnswer }> {
+    return this.doc.requests
+      .filter((r) => r.answer && !r.answer.queued)
+      .map((r) => ({ requestId: r.requestId, answer: { ...(r.answer as ToolRequestAnswer) } }));
   }
 
   /** The installed tools plus the installs that are running or failed, as the server shows them (ids only, no paths). */

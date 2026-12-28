@@ -187,6 +187,7 @@ import {
   SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
   signOffFor,
+  TOOL_ANSWER_FEATURE,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
@@ -2072,6 +2073,7 @@ export class Runner {
       if (!this.office) {
         this.reportToolchains(true);
         this.reportTools();
+        this.flushToolAnswers();
       }
       this.reportUpdate();
       if (!this.office) this.runs.reportAll();
@@ -4636,6 +4638,39 @@ export class Runner {
     this.client.send('tools.report', { tools: this.toolStore().report(MAX_TOOLS_REPORTED) });
   }
 
+  /**
+   * `tool.answered`: hands the answers given on this computer to the outbox (which keeps them on disk and resends them
+   * until the server acknowledges them). Only to a server that reads them; an older server learns nothing and the answer
+   * waits on the request record for a server that does.
+   */
+  private flushToolAnswers(): void {
+    if (!this.serverFeatures.has(TOOL_ANSWER_FEATURE)) return;
+    const store = this.toolStore();
+    for (const { requestId, answer } of store.pendingAnswers()) {
+      try {
+        this.client.send('tool.answered', { requestId, decision: answer.decision, how: answer.how });
+        store.setAnswer(requestId, { ...answer, queued: true });
+      } catch (err) {
+        this.log.warn(`could not send the answer to tool request ${requestId}: ${String(err)}`);
+      }
+    }
+  }
+
+  /** Keeps the computer's answer to a tool request and sends it when the server reads it. */
+  private recordToolAnswer(
+    requestId: string,
+    decision: 'approved' | 'refused',
+    how: 'local' | 'passkey' | 'web',
+  ): void {
+    try {
+      this.toolStore().setAnswer(requestId, { decision, how, at: new Date().toISOString() });
+    } catch (err) {
+      this.log.warn(`could not keep the answer to tool request ${requestId}: ${String(err)}`);
+      return;
+    }
+    this.flushToolAnswers();
+  }
+
   /** The tool manager over the one installer of this run; its records live in `tools.json` in the runner's folder. */
   private toolManager(installer: UserInstaller, root: string): ToolManager {
     return new ToolManager({
@@ -4695,11 +4730,26 @@ export class Runner {
     requestId: string,
   ): { ok: boolean; detail?: string } {
     const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
-    if (command === 'tool.decline') return { ok: tm.decline(requestId) !== null };
+    if (command === 'tool.decline') {
+      const ok = tm.decline(requestId) !== null;
+      if (ok) this.withdrawToolHold(requestId);
+      return { ok };
+    }
     const out = tm.accept(requestId, 'relay');
+    if (out.status === 'approved') this.withdrawToolHold(requestId);
     return out.status === 'approved'
       ? { ok: true }
       : { ok: false, detail: out.status === 'failed' ? out.detail : out.status };
+  }
+
+  /** A tool request answered on the Desk no longer waits on this computer (a later local yes would find it answered). */
+  private withdrawToolHold(requestId: string): void {
+    this.approvals.withdraw(
+      (h) =>
+        h.replay.type === 'tool.approve' &&
+        (h.replay.body as { requestId?: string } | undefined)?.requestId === requestId,
+      'answered on the Desk',
+    );
   }
 
   /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */
@@ -6891,6 +6941,9 @@ export class Runner {
         this.opts.toolchainsRoot ?? toolchainsRoot(),
       ).accept(requestId, r.decidedBy === 'passkey' ? 'passkey' : 'local');
       this.log.info(`tool request ${requestId} answered ${r.decidedBy ?? 'locally'}: ${out.status}`);
+      // the Desk item closes with the computer's yes (a request that was no longer waiting sends nothing)
+      if (out.status === 'approved')
+        this.recordToolAnswer(requestId, 'approved', r.decidedBy === 'passkey' ? 'passkey' : 'local');
       return;
     }
     if (r.replay.type === 'ci.secret') {
@@ -6982,9 +7035,13 @@ export class Runner {
     }
     if (r.replay.type === 'tool.approve') {
       const { requestId } = r.replay.body as { requestId: string };
-      this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot()).decline(
-        requestId,
-      );
+      const out = this.toolManager(
+        createUserInstaller(),
+        this.opts.toolchainsRoot ?? toolchainsRoot(),
+      ).decline(requestId);
+      // a no on this computer (or relayed from the web) closes the Desk item; the 24 h expiry and internal withdrawals
+      // send nothing (the server closes the item from what the computer has installed)
+      if (out && opts.denied) this.recordToolAnswer(requestId, 'refused', r.decidedBy === 'web' ? 'web' : 'local');
       return;
     }
     if (r.replay.type === 'shift.start') {
