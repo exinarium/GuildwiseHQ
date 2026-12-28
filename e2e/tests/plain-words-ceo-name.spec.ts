@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q } from '../support/db.ts';
@@ -103,5 +104,44 @@ test('an urgent wake the CEO cannot take: the desk notice and the e-mail use the
     expect(mail.text, o.label).toContain(`Something urgent is waiting for ${o.ceoName}`);
     expect(`${mail.subject}\n${mail.text}`, `${o.label}: e-mail`).not.toMatch(OLD_WORDS);
     if (o.ceoName !== 'Ada') expect(mail.text, o.label).not.toMatch(/\bAda\b/);
+  }
+});
+
+test('a Desk decision the CEO proposes or recommends names the CEO as configured', async () => {
+  type Decision = {
+    choices: { id: string; label: string }[];
+    recommended: { choiceId: string; reason: string } | null;
+  };
+  for (const o of ORGS) {
+    const proposal = randomUUID();
+    const recommended = randomUUID();
+    // a proposal of the CEO without a written reason, and an approval the CEO recommends without a reason
+    await q(
+      `INSERT INTO desk_items (id, org_id, kind, subkind, title, blocking, data, created_at, updated_at)
+       VALUES ($1,$2,'approval','ceo_recommendation','Plain words proposal',true,'{}',now(),now())`,
+      [proposal, o.orgId],
+    );
+    await q(
+      `INSERT INTO desk_items (id, org_id, kind, subkind, title, blocking, data, ceo_recommendation, created_at, updated_at)
+       VALUES ($1,$2,'approval','ceo_recommendation','Plain words recommended',true,'{}',$3,now(),now())`,
+      [recommended, o.orgId, JSON.stringify({ option: 'rejected', text: null })],
+    );
+    const items = (await (await o.api!.get('/api/desk')).json()).items as Array<{
+      id: string;
+      decision?: Decision;
+    }>;
+    const p = items.find((i) => i.id === proposal)?.decision;
+    const r = items.find((i) => i.id === recommended)?.decision;
+    expect(p?.recommended, `${o.label}: proposal`).toEqual(
+      expect.objectContaining({
+        choiceId: 'approved',
+        reason: `${o.ceoName} proposes this; the reason is above.`,
+      }),
+    );
+    expect(r?.recommended, `${o.label}: recommendation`).toEqual(
+      expect.objectContaining({ choiceId: 'rejected', reason: `${o.ceoName} recommends this.` }),
+    );
+    if (o.ceoName !== 'Ada') expect(JSON.stringify([p, r]), o.label).not.toMatch(/\bAda\b/);
+    await q(`UPDATE desk_items SET status='dismissed' WHERE id = ANY($1::uuid[])`, [[proposal, recommended]]);
   }
 });
