@@ -57,7 +57,8 @@ async function raise(over: Record<string, unknown> = {}): Promise<{ requestId: s
   );
   return { requestId, itemId: itemId as string };
 }
-const itemOf = async (id: string) => (await q(`SELECT * FROM desk_items WHERE id=$1`, [id]))[0];
+const itemOf = async (id: string): Promise<Record<string, any>> =>
+  (await q(`SELECT * FROM desk_items WHERE id=$1`, [id]))[0] ?? {};
 const hold = (requestId: string, id = `hold${requestId.slice(0, 8)}`) => ({
   id,
   kind: 'tool.approve',
