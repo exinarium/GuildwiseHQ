@@ -26,6 +26,8 @@ import {
   unregisterAccount,
 } from './adapters/claude-account-provision.ts';
 import { displayDir, expandHome } from './adapters/claude-accounts.ts';
+import { withLock } from './adapters/claude-auth.ts';
+import { removeAccountCopiesLocked } from './adapters/login-copies.ts';
 import { fixPlatformOf, readOsRelease, startAppApiFromLink } from './app-api/link.ts';
 import { pairForApp } from './app-api/pair.ts';
 import {
@@ -1838,11 +1840,25 @@ async function accountsLogin(key: string, opts: { dataDir?: string; pairing?: st
 }
 
 /** `aom-runner accounts remove <key>`: unregisters it; the folder, the alias and any sign-in stay. */
-function accountsRemove(key: string, opts: { dataDir?: string; pairing?: string }): void {
+async function accountsRemove(key: string, opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const paths = pairingPaths(opts);
-  const had = unregisterAccount(paths.config, key);
+  // the account's lock (the one prepare and harvest take), read before the name stops leading to its folder
+  const cfg = loadConfig(paths.config).runtimes['claude-code'].accounts.find((a) => a.key === key);
+  const lock = cfg?.configDir
+    ? join(expandHome(cfg.configDir, homedir()), '.aom-credentials.lock')
+    : undefined;
+  let had = false;
+  let copies = 0;
+  const run = async () => {
+    had = unregisterAccount(paths.config, key);
+    // the agents' copies of the account go in the same step (a running runner's harvest sees the account is gone)
+    if (had) copies = removeAccountCopiesLocked('claude', paths.agents, key);
+  };
+  await (lock ? withLock(lock, run, { createDir: false }) : run());
   console.log(
-    had ? `Account ${key} unregistered (its folder and alias were not touched).` : `No account ${key}.`,
+    had
+      ? `Account ${key} unregistered and ${copies} agent ${copies === 1 ? 'copy' : 'copies'} of its sign-in removed (its folder and alias were not touched).`
+      : `No account ${key}.`,
   );
 }
 

@@ -200,6 +200,15 @@ export function otherShiftsUse(cwd: string, shiftId: string): boolean {
   return !!s && [...s].some((id) => id !== shiftId);
 }
 
+/**
+ * Does a shift or chat other than `shiftId` work in `cwd`? The runner's own git work (`runner:` holders, such as the
+ * hold `ensureWorktree` takes while it prepares the worktree) does not count.
+ */
+export function otherShiftsWork(cwd: string, shiftId: string): boolean {
+  const s = worktreeUsers.get(resolve(cwd));
+  return !!s && [...s].some((id) => id !== shiftId && !id.startsWith('runner:'));
+}
+
 const isDir = (p: string): boolean => {
   try {
     return lstatSync(p).isDirectory();
