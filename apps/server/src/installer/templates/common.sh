@@ -821,7 +821,7 @@ choose_runner_user() {
   else
     note "The runner runs as you ($(id -un)). To give it its own user instead: sudo ${ADMIN} migrate-user (after this install)."
     if root_equivalent_user; then
-      warn "Your user can become root without a password (sudo without a password, or the docker group). A 1.10.0 runner refuses to start as such a user unless you accept it in guildwise-runner setup; the safer choice is --runner-user dedicated."
+      warn "Your user can become root without a password (sudo without a password, or the docker group). A 1.10.0 runner refuses to start as such a user unless you accept it in the runner setup; the safer choice is --runner-user dedicated."
     fi
   fi
   RUNNER_MODE="${mode}"
@@ -1037,6 +1037,14 @@ install_short_command() {
   return 0
 }
 
+# The command a person types for this runner: the short one once install_short_command placed it, else the full form
+# (sudo's secure_path never finds a bare guildwise-runner, so the path is absolute).
+runner_cmd() {
+  if [ -n "${SHORT_COMMAND}" ]; then printf '%s' "${SHORT_COMMAND}"
+  elif [ -n "${RUNNER_AS}" ]; then printf 'sudo -u %s -H %s/guildwise-runner' "${RUNNER_NAME}" "${BIN_DIR}"
+  else printf '%s/guildwise-runner' "${BIN_DIR}"; fi
+}
+
 # The signed-release proof the runner sends at pairing and in hello: the verified manifest and its signature, kept in the
 # runner root. An unsigned release leaves none (an old proof would not match it).
 keep_release_proof() {
@@ -1198,7 +1206,7 @@ add_repo_folders() {
     [ -n "${GUILDWISE_REPO_DIRS:-}" ] && warn "GUILDWISE_REPO_DIRS is ignored for the dedicated user: it works only in its own clones (${own})."
     as_runner mkdir -p "${own}"
     if runner repos add "${own}" >/dev/null 2>&1; then good "The runner clones your repositories into ${own}; you get its work through git (it pushes branches to your remote)"
-    else step_warn "Could not register ${own}. Add it later as ${RUNNER_NAME}: guildwise-runner repos add ${own}"; fi
+    else step_warn "Could not register ${own}. Add it later as ${RUNNER_NAME}: $(runner_cmd) repos add ${own}"; fi
     report "Code folders" ok "${own}"
     return
   fi
@@ -1221,7 +1229,7 @@ add_repo_folders() {
     fi
     runner repos add "${d}" >/dev/null 2>&1 && { good "Watching ${d} for git projects"; added=$((added + 1)); }
   done
-  [ "${added}" -gt 0 ] || step_warn "No code folder added yet. Add one later with: guildwise-runner repos add ~/src"
+  [ "${added}" -gt 0 ] || step_warn "No code folder added yet. Add one later with: $(runner_cmd) repos add ~/src"
   report "Code folders" ok "${dirs}"
 }
 
@@ -1454,7 +1462,7 @@ sign_in_runner_user() {
   # The link and the code stay in this terminal; the install page only hears "signed in" or "not signed in".
   if [ "${GUILDWISE_AI:-}" != api-key ] && connect_supported; then
     if runner connect ai --terminal </dev/tty; then step_ok "Signed in to your AI"
-    else step_warn "Not signed in to your AI yet. Later, as ${RUNNER_NAME}: guildwise-runner connect ai --terminal"; fi
+    else step_warn "Not signed in to your AI yet. Later, as ${RUNNER_NAME}: $(runner_cmd) connect ai --terminal"; fi
     return
   fi
   say ""
@@ -1477,7 +1485,7 @@ sign_in_runner_user() {
         as_runner "${RUNNER_HOME}/.local/bin/claude" setup-token </dev/tty || true
         token="$(ask_secret "Paste the token Claude showed:")" || token=""
         if [ -n "${token}" ] && printf '%s' "${token}" | runner auth oauth-token >/dev/null 2>&1; then step_ok "Signed in to Claude for ${RUNNER_NAME}"
-        else step_warn "Could not save the token. Later: claude setup-token, then guildwise-runner auth oauth-token (as ${RUNNER_NAME})"; fi
+        else step_warn "Could not save the token. Later: claude setup-token, then $(runner_cmd) auth oauth-token (as ${RUNNER_NAME})"; fi
       else
         say "    Claude opens now. Choose \"Claude account with subscription\", finish in the browser, then type /exit."
         as_runner "${RUNNER_HOME}/.local/bin/claude" </dev/tty || true
@@ -1527,7 +1535,7 @@ sign_in_to_claude() {
       if [ -n "${key}" ] && save_api_key "${key}"; then step_ok "API key saved to ${DATA_DIR}/config.json (mode 600)"
       else step_warn "No key saved. Add one later with \`guildwise-runner\` config (authMode api_key) or run \`claude\` to sign in."; fi
       ;;
-    s|S) step_warn "Sign-in skipped. Run \`claude\` any time to sign in; \`guildwise-runner doctor\` shows the state." ;;
+    s|S) step_warn "Sign-in skipped. Run \`claude\` any time to sign in; \`$(runner_cmd) doctor\` shows the state." ;;
     *)
       say "    Claude will open now. Choose \"Claude account with subscription\", finish in the browser,"
       say "    then type /exit to come back here."
@@ -1677,7 +1685,7 @@ apply_root_choices() {
     host)
       # Only a yes given here (the flag, or typed in setup at this keyboard) counts: policy.json alone cannot buy it.
       [ "${OPT_ACCEPT_ROOT_EQ}" = 1 ] || interactive ||
-        die "policy.json asks for the installed Docker, but root-equivalence was not accepted here." "Run the installer with --docker host --accept-root-equivalent, or run guildwise-runner setup on this computer."
+        die "policy.json asks for the installed Docker, but root-equivalence was not accepted here." "Run the installer with --docker host --accept-root-equivalent, or run $(runner_cmd) setup on this computer."
       install_admin_tools
       local mac=()
       [ "$(uname -s)" = Darwin ] && [ -n "${sock}" ] && mac=(--desktop-socket "${sock}")
@@ -1686,8 +1694,8 @@ apply_root_choices() {
       good "Docker for the runner: the installed daemon (root-equivalent, accepted)" ;;
     shared)
       [ "${OPT_ACCEPT_SHARED}" = 1 ] || interactive ||
-        die "policy.json asks for a shared Docker daemon, but it was not accepted here." "Run the installer with --docker shared --docker-socket <path> --accept-shared-daemon, or run guildwise-runner setup on this computer."
-      [ -n "${sock}" ] || die "policy.json names no socket for the shared Docker daemon." "Run guildwise-runner setup again."
+        die "policy.json asks for a shared Docker daemon, but it was not accepted here." "Run the installer with --docker shared --docker-socket <path> --accept-shared-daemon, or run $(runner_cmd) setup on this computer."
+      [ -n "${sock}" ] || die "policy.json names no socket for the shared Docker daemon." "Run $(runner_cmd) setup again."
       # the root-owned docker CLI guildwise-admin asks the daemon with (never one found on PATH)
       install_docker_binaries
       run_admin docker shared --docker-socket "${sock}" --accept-shared-daemon --user "${RUNNER_NAME}" ||
@@ -1728,7 +1736,7 @@ record_shared_docker() {
   local rc=0 manual
   # Never skipped: without the record step the runner refuses to start (no sealed acceptance), so the install stops here
   record_supported ||
-    die "This runner release cannot record the shared Docker daemon in its sealed policy (no \`guildwise-runner policy record-shared-docker\`): the runner would refuse to start." "Install the current runner release (run the installer from your Guildwise server again), or choose another Docker mode (--docker rootless or none)."
+    die "This runner release cannot record the shared Docker daemon in its sealed policy (no policy record-shared-docker command): the runner would refuse to start." "Install the current runner release (run the installer from your Guildwise server again), or choose another Docker mode (--docker rootless or none)."
   if [ "${RUNNER_MODE}" = dedicated ] || [ -n "${RUNNER_AS}" ]; then manual="sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/guildwise-runner policy record-shared-docker"
   else manual="${RUNNER_HOME}/.local/bin/guildwise-runner policy record-shared-docker"; fi
   runner_fresh policy record-shared-docker || rc=$?
@@ -1742,7 +1750,7 @@ record_shared_docker() {
 # root parts then go through guildwise-admin. The installer itself passes on only the flags you gave it.
 set_local_permissions() {
   if ! setup_supported; then
-    step_warn "This runner version has no guildwise-runner setup; local permissions stay as they are."
+    step_warn "This runner version has no setup command; local permissions stay as they are."
     return
   fi
   local explicit=0 args rc=0
@@ -1752,7 +1760,7 @@ set_local_permissions() {
   # An upgrade of a runner kept for your user, with no keyboard and no flags: nothing is decided for you. The runner keeps
   # working (sandboxed work runs; steps outside the sandbox wait for setup).
   if [ "${RUNNER_MODE}" = current ] && [ "${LEGACY_RESULT}" = kept ] && [ "${OPT_YES}" != 1 ] && [ "${explicit}" = 0 ] && ! interactive; then
-    step_warn "Local permissions not changed (no keyboard to ask on). Run \`guildwise-runner setup\` on this computer; until then DevOps, deploys and other steps outside the sandbox wait, and sandboxed work keeps running."
+    step_warn "Local permissions not changed (no keyboard to ask on). Run \`$(runner_cmd) setup\` on this computer; until then DevOps, deploys and other steps outside the sandbox wait, and sandboxed work keeps running."
     return
   fi
   # The dedicated runner from an earlier install must not run while setup writes policy.json and the root choices are
@@ -1792,7 +1800,7 @@ set_local_permissions() {
   else
     runner "${args[@]}" </dev/null || rc=$?
   fi
-  [ "${rc}" = 0 ] || die "guildwise-runner setup did not finish (exit ${rc})." "Run the command again, or run guildwise-runner setup as ${RUNNER_NAME}."
+  [ "${rc}" = 0 ] || die "Runner setup did not finish (exit ${rc})." "Run the command again, or run $(runner_cmd) setup as ${RUNNER_NAME}."
   apply_root_choices
   step_ok "Local permissions set (written and sealed by the runner, as ${RUNNER_NAME}, in ${RUNNER_HOME}/.config/aom-runner/policy.json, readable only by ${RUNNER_NAME})"
 }
@@ -1832,11 +1840,11 @@ connect_code() {
   if [ "${GUILDWISE_SKIP_GITHUB:-}" = 1 ]; then note "Skipped (GUILDWISE_SKIP_GITHUB=1)."; return 0; fi
   if ! connect_supported; then note "Skipped: connect your code under Settings > Code hosting."; return 0; fi
   if ! interactive; then
-    step_warn "No keyboard to ask on. Later: guildwise-runner connect github --terminal"
+    step_warn "No keyboard to ask on. Later: $(runner_cmd) connect github --terminal"
     return 0
   fi
   if runner connect github --terminal </dev/tty; then step_ok "Your code is connected"
-  else step_warn "Your code is not connected yet. Later: guildwise-runner connect github --terminal"; fi
+  else step_warn "Your code is not connected yet. Later: $(runner_cmd) connect github --terminal"; fi
 }
 
 # report_check <id> <state> <title> <fixId> <detail>: one check result for the install page (no secret ever goes in it).
@@ -1892,11 +1900,11 @@ fix_hint() {
   fi
   case "$2" in
     create-approval-passkey) printf 'To do: create your approval passkey on the approvals page of this computer%s.' "${APPROVALS_URL:+ (${APPROVALS_URL})}" ;;
-    trust-approval-passkey) printf 'To do: run guildwise-runner passkey trust' ;;
-    sign-in-ai|install-ai-runtime) printf 'To do: run guildwise-runner connect ai --terminal' ;;
-    connect-code-hosting) printf 'To do: run guildwise-runner connect github --terminal' ;;
+    trust-approval-passkey) printf '%s' "To do: run $(runner_cmd) passkey trust" ;;
+    sign-in-ai|install-ai-runtime) printf '%s' "To do: run $(runner_cmd) connect ai --terminal" ;;
+    connect-code-hosting) printf '%s' "To do: run $(runner_cmd) connect github --terminal" ;;
     add-ssh-key) printf "To do: add this computer's SSH key to your code host, or connect it under Settings > Code hosting." ;;
-    free-disk-space) printf 'To do: free some disk space, then run guildwise-runner doctor' ;;
+    free-disk-space) printf '%s' "To do: free some disk space, then run $(runner_cmd) doctor" ;;
     turn-on-virtualization) printf 'To do: turn on virtualization in the computer firmware settings, then restart' ;;
     upgrade-to-wsl2) printf 'To do: open the Guildwise app and choose Fix' ;;
     *) printf 'To do: see this check on the install page.' ;;
@@ -2031,7 +2039,7 @@ wait_for_projects() {
     0) case "${out}" in *"projects: none"*) PROJECTS_STATE=none ;; *) PROJECTS_STATE=ready ;; esac ;;
     4) PROJECTS_STATE=preparing ;;
     *) PROJECTS_STATE=missing
-       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("guildwise-runner ready ended with exit ${rc}: ${out:-no output}") ;;
+       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("The runner readiness check (ready) ended with exit ${rc}: ${out:-no output}") ;;
   esac
   return 0
 }

@@ -113,6 +113,16 @@ describe.each([
     return { m, file };
   }
 
+  it('runnerCmd shows the short command once it is in place, the full form before', async () => {
+    const { m } = setUp();
+    expect(admin.runnerCmd(m.sys, L, u, 'setup')).toBe(`sudo -u ${u.name} -H ${PROGRAM(u)} setup`);
+    expect(await adm(['command', 'install'], m.sys, instance)).toBe(0);
+    expect(admin.runnerCmd(m.sys, L, u, 'setup')).toBe(`${L.user} setup`);
+    // another runner user on the same computer never gets this runner's command
+    const other = { ...u, name: `${u.name}-x` };
+    expect(admin.runnerCmd(m.sys, L, other, 'setup')).toMatch(/^sudo -u \S+ -H \/\S+\/\.local\/bin\/guildwise-runner setup$/);
+  });
+
   it('creates a missing /usr/local/bin root-owned 0755 and writes the command root-owned 0755', async () => {
     const { m, file } = setUp();
     expect(await adm(['command', 'install'], m.sys, instance)).toBe(0);
