@@ -374,7 +374,7 @@ CURRENT_STEP="Connect your code"`;
     expect(rs).toContain(`report Connect your code|${status}|${detail}|`);
     if (rc !== 0)
       expect(r.stdout).toContain(
-        'listed=Connect your code: guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)',
+        `listed=Connect your code: ${setup.home}/.local/bin/guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)`,
       );
     else expect(r.stdout).not.toContain('listed=Connect');
   });
@@ -383,7 +383,7 @@ CURRENT_STEP="Connect your code"`;
     setup = shHome();
     const r = runSh(setup, `${RUNNER(6)}\nconnect_code`);
     expect(r.stdout).toContain(
-      'Skipped (GitHub did not answer). Later: guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)',
+      `Skipped (GitHub did not answer). Later: ${setup.home}/.local/bin/guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)`,
     );
   });
 
@@ -410,7 +410,7 @@ CURRENT_STEP="Connect your code"`;
     setup = shHome();
     const r = runSh(
       setup,
-      `${RUNNER(5)}\nRUNNER_AS=x; RUNNER_NAME=guildwise-runner; RUNNER_HOME=/home/guildwise-runner\nconnect_code`,
+      `${RUNNER(5)}\nRUNNER_AS=x; RUNNER_NAME=guildwise-runner; RUNNER_HOME=/home/guildwise-runner; BIN_DIR=/home/guildwise-runner/.local/bin\nconnect_code`,
     );
     expect(r.stdout).toContain(
       'Later: sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner connect github --terminal',

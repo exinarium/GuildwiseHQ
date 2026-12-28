@@ -1,4 +1,4 @@
-import { CLAUDE_ACCOUNTS_CAPABILITY, DESK_SUBKIND, runnerCommandText } from '@aom/shared';
+import { CLAUDE_ACCOUNTS_CAPABILITY, DESK_SUBKIND, type RunnerCliInfo, runnerCommandText } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -119,12 +119,16 @@ export async function accountUsageNotices(
 
 type Problem = 'expired' | 'none' | 'old_runner' | 'needs_owner' | 'failed' | 'awaiting_login';
 
-/** The sign-in notice for a project's account: what is wrong and how to fix it, browser first. */
+/**
+ * The sign-in notice for a project's account: what is wrong and how to fix it, browser first. `local` is what the
+ * runner reported about its command, so the commands shown are the ones that work on that computer.
+ */
 export function claudeAccountLoginText(
   workstation: string,
   account: string,
   problem: Problem,
   opts: {
+    local?: RunnerCliInfo | null | undefined;
     configDir?: string | undefined;
     detail?: string | undefined;
     fallback: boolean;
@@ -145,12 +149,12 @@ export function claudeAccountLoginText(
   if (problem === 'needs_owner')
     return {
       title: `Claude account ${account} must be set up on ${workstation}`,
-      body: `The runner on ${workstation} may not change your home folder from the web. On that machine run \`${runnerCommandText(null, `accounts add ${account}`).text}\` and then \`${runnerCommandText(null, `accounts login ${account}`).text}\`. ${effect}`,
+      body: `The runner on ${workstation} may not change your home folder from the web. On that machine run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` and then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
     };
   if (problem === 'failed')
     return {
       title: `Claude account ${account} could not be set up on ${workstation}`,
-      body: `${opts.detail ?? 'The runner could not create the account.'} Run \`${runnerCommandText(null, `accounts add ${account}`).text}\` on ${workstation}, then \`${runnerCommandText(null, `accounts login ${account}`).text}\`. ${effect}`,
+      body: `${opts.detail ?? 'The runner could not create the account.'} Run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` on ${workstation}, then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
     };
   const what = problem === 'expired' ? 'login has expired' : 'has not been signed in yet';
   return {
@@ -201,6 +205,7 @@ export async function syncClaudeAccountNotices(
           problem = ensure.state;
         if (!problem) continue;
         const text = claudeAccountLoginText(w.name, ref.key, problem, {
+          local: ctx.services.runners.get(ws.id)?.local,
           configDir: entry?.configDir ?? ensure?.configDir,
           detail: entry?.detail ?? ensure?.detail,
           fallback: ref.projects.every((p) => p.fallback),
