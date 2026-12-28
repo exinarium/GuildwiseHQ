@@ -31,7 +31,10 @@ import {
 import { copyText, newId } from '../../lib/secure.ts';
 import { serviceLink } from '../../lib/service-home.ts';
 import { formatDateTime } from '../../lib/time.ts';
+import { useAnswerWait } from '../../lib/useAnswerWait.ts';
 import { GitHubConfirmLine } from '../github/GitHubConfirmLine.tsx';
+import { WAIT_WORDS } from '../health/words.ts';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { Badge, Button, ConfirmDialog, ErrorBox, useToast } from '../ui.tsx';
 import { ConnectDialog, MethodSteps } from './ConnectDialog.tsx';
 
@@ -90,6 +93,7 @@ export function IntegrationTile({
   const test = useTestIntegration(ctx.workstationId);
   const remove = useRemoveIntegration(ctx.workstationId);
   const action = useIntegrationRequest(ctx.workstationId, actionId);
+  const wait = useAnswerWait({ done: !!actionId && isRequestTerminal(action.data?.state) });
 
   const state: IntegrationState = status?.state ?? 'not_connected';
   const scope = scopeOf(kind, status);
@@ -122,7 +126,10 @@ export function IntegrationTile({
     const body = { requestId: newId(), kind: kind.id, instance };
     const m = what === 'test' ? test : remove;
     setActionKind(what);
-    m.mutate(body, { onSuccess: (r) => setActionId(r.id) });
+    // clear the old request in the same click: its end state must not end this wait
+    setActionId(null);
+    wait.start();
+    m.mutate(body, { onSuccess: (r) => setActionId(r.id), onError: wait.cancel });
   };
 
   const exp = status?.expiresAt;
@@ -130,7 +137,7 @@ export function IntegrationTile({
   const missing = new Set(status?.missingScopes ?? []);
   const scopes = [...new Set([...(status?.scopes ?? []), ...missing])];
   const heading = title ?? (instance && !isMcp ? `${kind.label} (${instance})` : kind.label);
-  const actionBusy = !!actionId && !isRequestTerminal(action.data?.state);
+  const actionBusy = wait.phase === 'waiting';
   const actionError = test.error ?? remove.error;
 
   const disabledBtn = (
@@ -292,7 +299,14 @@ export function IntegrationTile({
           connected &&
           !isSsh &&
           disabledBtn('Remove', () => setRemoveOpen(true), { variant: 'danger-ghost' })}
-        {actionBusy && <span className="text-xs text-subtle">Checking with {kind.label}...</span>}
+        <WaitStatus
+          phase={wait.phase === 'answered' ? 'idle' : wait.phase}
+          label={actionKind === 'remove' ? WAIT_WORDS.removing : WAIT_WORDS.testing(kind.label)}
+          computer={ctx.workstationName}
+          onTryAgain={() => run(actionKind)}
+          className="text-xs"
+          data-testid="tile-action-status"
+        />
       </div>
       {block && (
         <p className="mt-2 text-xs text-muted" data-testid="tile-blocked">

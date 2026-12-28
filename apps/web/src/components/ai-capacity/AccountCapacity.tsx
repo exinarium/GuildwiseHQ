@@ -9,7 +9,10 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useAiCapacity, useAiPlans, useSetAiPlanChoice } from '../../api/queries/ai-capacity.ts';
 import { settingsLink } from '../../lib/service-home.ts';
+import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
+import { HEALTH_WORDS } from '../health/words.ts';
 import { Button } from '../ui/Button.tsx';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { ErrorBox, Skeleton } from '../ui.tsx';
 import {
   agentsAtOnce,
@@ -85,8 +88,7 @@ export function PlanPicker({
       <div className="flex gap-2">
         <Button
           variant="primary"
-          disabled={!choice}
-          loading={save.isPending}
+          disabled={!choice || save.isPending}
           onClick={() =>
             choice &&
             save.mutate({ scope, account: account.key, planId: choice }, { onSuccess: () => onDone?.() })
@@ -177,6 +179,12 @@ export function AccountCapacity({
   const cap = useAiCapacity({
     refetchInterval: (data) => (data && !data.accounts.some(matches) ? WAITING_POLL_MS : 5000),
   });
+  const [retry, setRetry] = useState(0);
+  const account = cap.data?.accounts.find(matches);
+  // Not reported yet: the computer sends its sign-ins in a moment; after the time-out the block says so.
+  const late = useWaitTimeout(
+    cap.isSuccess && !account ? `${scope}:${accountKey}:${workstationId ?? ''}:${retry}` : null,
+  );
   if (cap.isPending) return <Skeleton className="h-4 w-48" />;
   if (cap.isError)
     return (
@@ -187,9 +195,18 @@ export function AccountCapacity({
         </Button>
       </div>
     );
-  const account = cap.data.accounts.find(matches);
-  // Not reported yet: the computer sends its sign-ins in a moment.
-  if (!account) return <Skeleton className="h-4 w-48" />;
+  if (!account)
+    return (
+      <WaitStatus
+        phase={late ? 'no_answer' : 'waiting'}
+        label={HEALTH_WORDS.checking}
+        onTryAgain={() => {
+          setRetry((n) => n + 1);
+          void cap.refetch();
+        }}
+        data-testid="account-capacity-status"
+      />
+    );
   if (account.agentsAtOnce !== null && account.planId === 'api_key')
     return (
       <div className="flex flex-col gap-1">

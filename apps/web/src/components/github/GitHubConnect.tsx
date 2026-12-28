@@ -2,7 +2,9 @@ import type { GitConnection, WorkstationDto } from '@aom/shared';
 import { useEffect, useState } from 'react';
 import { useRecheckGit } from '../../api/queries/forges.ts';
 import {
+  computerWaitKey,
   integrationErrorMessage,
+  isRequestTerminal,
   useBeginIntegrationSession,
   useCancelIntegrationSession,
   useIntegrationRequest,
@@ -10,6 +12,9 @@ import {
 } from '../../api/queries/integrations.ts';
 import { githubAccessUnconfirmed } from '../../lib/integrations.ts';
 import { copyText, newId } from '../../lib/secure.ts';
+import { useAnswerWait, useWaitTimeout } from '../../lib/useAnswerWait.ts';
+import { WAIT_WORDS } from '../health/words.ts';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { Badge, Button, ErrorBox, useToast } from '../ui.tsx';
 import { GitHubAccessCard } from './GitHubAccessCard.tsx';
 import { GitHubConfirmLine } from './GitHubConfirmLine.tsx';
@@ -146,6 +151,45 @@ export function GitHubConnect({
   const waiting = !!state && WAITING.has(state);
   const failed = !!state && !waiting && !done;
 
+  // the access facts after a sign-in: a wait that starts by itself
+  const [accessRetry, setAccessRetry] = useState(0);
+  const accessLate = useWaitTimeout(done && !c?.access ? `access:${w.id}:${accessRetry}` : null);
+  // the sign-in itself: the time-out only while the computer must act
+  const signInLate = useWaitTimeout(computerWaitKey(sessionId, state));
+  const tryAgainSignIn = async () => {
+    try {
+      await cancel.mutateAsync();
+    } catch {
+      // the session may have ended already; begin a new one either way
+    }
+    await start();
+  };
+  // Disconnect: the remove request this click owns
+  const [removeId, setRemoveId] = useState<string | null>(null);
+  const removeReq = useIntegrationRequest(w.id, removeId);
+  const removeState = removeReq.data?.state;
+  const removeWait = useAnswerWait({ done: !!removeId && isRequestTerminal(removeState) });
+  const removeEnded = removeWait.phase === 'answered';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ask once when the removal ends
+  useEffect(() => {
+    if (removeEnded) recheck.mutate(w.id);
+  }, [removeEnded, w.id]);
+  const disconnect = () => {
+    setRemoveId(null);
+    removeWait.start();
+    remove.mutate(
+      { requestId: newId(), kind: 'github', instance: host },
+      {
+        onSuccess: (r) => {
+          setSessionId(null);
+          setRemoveId(r.id);
+        },
+        onError: removeWait.cancel,
+      },
+    );
+  };
+  const removeFailed = removeEnded && (removeState === 'failed' || removeState === 'expired');
+
   if (connected) {
     const account = req.data?.status?.account ?? c?.account;
     const unconfirmed = githubAccessUnconfirmed(c) && !saved;
@@ -172,7 +216,17 @@ export function GitHubConnect({
         </p>
         {done && !c?.access && asking && (
           <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="github-access-waiting">
-            <p className="text-muted">{G.waiting(w.name)}</p>
+            <p className="text-muted">
+              <WaitStatus
+                phase={accessLate ? 'no_answer' : 'waiting'}
+                label={G.waiting(w.name)}
+                computer={w.name}
+                onTryAgain={() => {
+                  setAccessRetry((n) => n + 1);
+                  recheck.mutate(w.id);
+                }}
+              />
+            </p>
             <Button
               size="sm"
               variant="ghost"
@@ -200,33 +254,34 @@ export function GitHubConnect({
             workstationId={w.id}
             host={host}
             access={c.access}
+            workstationName={w.name}
             {...(done ? { onSkip: () => setAsking(false) } : {})}
             onSaved={() => setSaved(true)}
           />
         )}
-        <div className="mt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
-            disabled={!w.connected}
-            loading={remove.isPending}
+            disabled={!w.connected || removeWait.phase === 'waiting'}
             data-testid="github-disconnect"
-            onClick={() =>
-              remove.mutate(
-                { requestId: newId(), kind: 'github', instance: host },
-                {
-                  onSuccess: () => {
-                    setSessionId(null);
-                    recheck.mutate(w.id);
-                    toast.success('Asked the workstation; this updates in a moment');
-                  },
-                },
-              )
-            }
+            onClick={disconnect}
           >
             Disconnect
           </Button>
+          <WaitStatus
+            phase={removeEnded ? 'idle' : removeWait.phase}
+            label={WAIT_WORDS.signingOut}
+            computer={w.name}
+            onTryAgain={disconnect}
+            data-testid="github-disconnect-status"
+          />
         </div>
+        {removeFailed && (
+          <p className="mt-1 text-xs text-danger" data-testid="github-disconnect-failed">
+            {removeReq.data?.error ?? `${w.name} could not sign out of GitHub.`}
+          </p>
+        )}
         <ErrorBox error={remove.error} />
       </div>
     );
@@ -273,10 +328,21 @@ export function GitHubConnect({
               Open GitHub
             </Button>
           </div>
-        ) : (
-          <p className="mt-1 text-subtle">Preparing the sign-in on {w.name}...</p>
-        )}
-        <p className="mt-3 text-muted">Waiting for GitHub…</p>
+        ) : null}
+        <WaitStatus
+          phase={signInLate ? 'no_answer' : 'waiting'}
+          label={
+            state === 'completing'
+              ? WAIT_WORDS.signingIn
+              : state === 'awaiting_user' || state === 'awaiting_code'
+                ? 'Waiting for GitHub…'
+                : `Preparing the sign-in on ${w.name}…`
+          }
+          computer={w.name}
+          onTryAgain={() => void tryAgainSignIn()}
+          className="mt-3 text-muted"
+          data-testid="github-wait-status"
+        />
         <p className="mt-1 text-xs text-subtle">
           The code goes from GitHub straight to {w.name}. It does not pass through Guildwise.
         </p>
@@ -285,7 +351,7 @@ export function GitHubConnect({
             size="sm"
             variant="ghost"
             data-testid="github-cancel"
-            loading={cancel.isPending}
+            disabled={cancel.isPending}
             onClick={() => cancel.mutate()}
           >
             Cancel
@@ -308,8 +374,7 @@ export function GitHubConnect({
         <div className="mt-2">
           <Button
             size="sm"
-            disabled={!w.connected}
-            loading={begin.isPending}
+            disabled={!w.connected || begin.isPending}
             onClick={start}
             data-testid="github-retry"
           >
@@ -328,8 +393,7 @@ export function GitHubConnect({
       <div className="mt-2">
         <Button
           size="sm"
-          disabled={!w.connected}
-          loading={begin.isPending}
+          disabled={!w.connected || begin.isPending}
           onClick={start}
           data-testid="github-connect"
         >

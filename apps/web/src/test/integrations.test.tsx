@@ -1,6 +1,6 @@
 import { type DeskItemDto, type IntegrationStatus, integrationKind } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,7 @@ import { McpServersPanel } from '../components/McpServersPanel.tsx';
 import { RepoProviderControl } from '../components/RepoProviderControl.tsx';
 import { computersRedirect } from '../lib/computers.ts';
 import { instancesOf, type PageCtx, parseFocus, runnerCanWeb } from '../lib/integrations.ts';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 import { DeskItem } from '../pages/Desk.tsx';
 import { Integrations, IntegrationsIndex } from '../pages/Integrations.tsx';
 
@@ -1034,5 +1035,119 @@ describe('Chooser and deep links', () => {
     expect(screen.getByTestId('jira-open-integrations').getAttribute('href')).toBe(
       `/settings/computers/${WS}/integrations?focus=jira&connect=1`,
     );
+  });
+});
+
+describe('Waiting for the workstation: indicator, answer and time-out', () => {
+  const posts = (end: string) => server.calls.filter((c) => c.method === 'POST' && c.url.endsWith(end));
+  const passTimeOut = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('Test shows the indicator from the click, the result only once the request ended, Try again after the time-out', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    server.page = makePage({ integrations: [status({ kind: 'jira', account: 'Me' })] });
+    page();
+    const tile = await screen.findByTestId('tile-jira');
+    await user.click(within(tile).getByRole('button', { name: 'Test' }));
+    const wait = within(tile).getByTestId('tile-action-status');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent(/Testing with/);
+    expect(within(wait).getByTestId('checking-indicator')).toBeInTheDocument();
+    await waitFor(() => expect(posts('/integrations/test')).toHaveLength(1));
+    expect(within(tile).getByRole('button', { name: 'Test' })).toBeDisabled();
+    expect(within(tile).queryByTestId('tile-action-result')).toBeNull();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    expect(within(tile).queryByTestId('tile-action-result')).toBeNull();
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(posts('/integrations/test')).toHaveLength(2));
+    expect(wait).toHaveTextContent(/Testing with/);
+
+    server.requests.set(
+      ID(901),
+      req(ID(901), { op: 'test', state: 'done', status: status({ kind: 'jira' }) }),
+    );
+    expect(await within(tile).findByTestId('tile-action-result', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(wait).toHaveAttribute('data-phase', 'idle');
+  });
+
+  it('a token connect the workstation does not answer says so; Try again brings back the empty form', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page();
+    const tile = await screen.findByTestId('tile-jira');
+    await user.click(within(tile).getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByTestId('connect-dialog-jira');
+    await user.type(within(dialog).getByLabelText('Jira base URL'), 'https://acme.atlassian.net');
+    await user.type(within(dialog).getByLabelText(/Atlassian e-mail address/), 'me@acme.com');
+    await user.type(within(dialog).getByLabelText('API token'), 'tok');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    const wait = within(dialog).getByTestId('connect-wait-status');
+    await waitFor(() => expect(wait).toHaveTextContent(/Checking with Jira/));
+    expect(within(dialog).getByRole('button', { name: 'Connect' })).toBeDisabled();
+    expect(within(dialog).queryByTestId('connect-result')).toBeNull();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    expect(within(dialog).getByLabelText('API token')).toHaveValue('');
+    expect(within(dialog).getByLabelText('API token')).toBeEnabled();
+    expect(wait).toHaveAttribute('data-phase', 'idle');
+  });
+
+  it('a sign-in stuck while the workstation prepares it times out; Try again cancels it, then begins a new one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page();
+    const tile = await screen.findByTestId('tile-github:github.com');
+    await user.click(within(tile).getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByTestId('connect-dialog-github');
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }));
+    const wait = await screen.findByTestId('sign-in-wait-status');
+    expect(wait).toHaveTextContent('Preparing the sign-in on Desk…');
+    expect(within(wait).getByTestId('checking-indicator')).toBeInTheDocument();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(posts('/integrations/sessions')).toHaveLength(2));
+    const cancelAt = server.calls.findIndex((c) => c.url.endsWith(`/sessions/${ID(900)}/cancel`));
+    const secondAt = server.calls.findLastIndex((c) => c.url.endsWith('/integrations/sessions'));
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(cancelAt).toBeLessThan(secondAt);
+  });
+
+  it('while the person signs in on the provider page there is no time-out', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page();
+    const tile = await screen.findByTestId('tile-github:github.com');
+    await user.click(within(tile).getByRole('button', { name: 'Connect' }));
+    await user.click(
+      within(await screen.findByTestId('connect-dialog-github')).getByRole('button', {
+        name: 'Start sign-in',
+      }),
+    );
+    server.requests.set(
+      ID(900),
+      req(ID(900), {
+        op: 'session',
+        kind: 'github',
+        state: 'awaiting_user',
+        prompt: {
+          url: 'https://github.com/login/device',
+          urlHost: 'github.com',
+          userCode: 'ABCD-1234',
+          inputKind: 'none',
+        },
+      }),
+    );
+    await screen.findByTestId('session-code', {}, { timeout: 4000 });
+    await passTimeOut();
+    const wait = screen.getByTestId('sign-in-wait-status');
+    expect(wait).toHaveAttribute('data-phase', 'idle');
+    expect(wait).not.toHaveTextContent('has not answered');
   });
 });

@@ -7,6 +7,7 @@ import {
   GIT_ACCESS_LABELS,
   type GitAccessMethod,
   type GitConnection,
+  type GitSshPayload,
   SSH_CHECK_LABELS,
   type SshKeyMode,
   sshUploadHelp,
@@ -14,12 +15,15 @@ import {
 } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useGitSsh, useRecheckGit } from '../api/queries/forges.ts';
+import { useGitReportWait, useGitSsh, useRecheckGit } from '../api/queries/forges.ts';
+import { useWorkstations } from '../api/queries/workstations.ts';
 import { focusOf, githubAccessUnconfirmed } from '../lib/integrations.ts';
 import { copyText } from '../lib/secure.ts';
 import { serviceLink } from '../lib/service-home.ts';
 import { GitHubConfirmLine } from './github/GitHubConfirmLine.tsx';
 import { GitHubConnect } from './github/GitHubConnect.tsx';
+import { HEALTH_WORDS, WAIT_WORDS } from './health/words.ts';
+import { WaitStatus } from './ui/WaitStatus.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
 import { runnerCommandHelp, runnerCommandString, useWorkstationCli } from './workstations/RunnerCommand.tsx';
 
@@ -96,6 +100,13 @@ export function ConnectHelper({
 }) {
   const toast = useToast();
   const recheck = useRecheckGit();
+  const ws = useWorkstations().data?.find((x) => x.id === workstationId);
+  const name = ws?.name;
+  const wait = useGitReportWait(ws?.git?.checkedAt);
+  const checkAgain = () => {
+    wait.start();
+    recheck.mutate(workstationId, { onError: wait.cancel });
+  };
   const cw = useWorkstationCli(workstationId);
   const cmd = connectCommand(provider, cw?.localAuthority);
   const help = runnerCommandHelp(cw);
@@ -152,12 +163,19 @@ export function ConnectHelper({
             <li key={s}>{s}</li>
           ))}
         </ol>
-        <Button size="sm" onClick={() => recheck.mutate(workstationId)} loading={recheck.isPending}>
-          Check again
-        </Button>
-        {recheck.isSuccess && (
-          <span className="ml-2 text-xs text-subtle">Asked the workstation; this updates in a moment.</span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={checkAgain} disabled={wait.phase === 'waiting'}>
+            Check again
+          </Button>
+          <WaitStatus
+            phase={wait.phase}
+            label={HEALTH_WORDS.checking}
+            {...(name ? { computer: name } : {})}
+            answered={WAIT_WORDS.checkedNow}
+            onTryAgain={checkAgain}
+            data-testid={`git-check-status-${provider}`}
+          />
+        </div>
       </details>
       <ErrorBox error={recheck.error} />
     </div>
@@ -180,6 +198,24 @@ export function SshPanel({
 }) {
   const toast = useToast();
   const run = useGitSsh();
+  const wait = useGitReportWait(w.git?.checkedAt);
+  const [what, setWhat] = useState<'save' | 'check'>('check');
+  const waiting = wait.phase === 'waiting';
+  const send = (kind: 'save' | 'check', body: GitSshPayload & { workstationId: string }) => {
+    setWhat(kind);
+    wait.start();
+    run.mutate(body, { onError: wait.cancel });
+  };
+  const save = () =>
+    send('save', {
+      ...base,
+      action: key === 'generated' ? 'prepare' : 'save',
+      defaultMethod: method,
+      key,
+      ...(key === 'path' ? { keyPath: keyPath.trim() } : {}),
+    });
+  const checkSsh = () =>
+    send('check', { ...base, action: 'check', ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}) });
   const ssh = c?.ssh;
   const host = c?.host;
   const [method, setMethod] = useState<GitAccessMethod>(ssh?.defaultMethod ?? 'https');
@@ -235,24 +271,7 @@ export function SshPanel({
             onChange={(e) => setKeyPath(e.target.value)}
           />
         )}
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={!w.connected || !keyOk}
-          loading={run.isPending}
-          onClick={() =>
-            run.mutate(
-              {
-                ...base,
-                action: key === 'generated' ? 'prepare' : 'save',
-                defaultMethod: method,
-                key,
-                ...(key === 'path' ? { keyPath: keyPath.trim() } : {}),
-              },
-              { onSuccess: () => toast.success('Asked the workstation; this updates in a moment') },
-            )
-          }
-        >
+        <Button size="sm" variant="primary" disabled={!w.connected || !keyOk || waiting} onClick={save}>
           {key === 'generated' ? 'Save and create key' : 'Save'}
         </Button>
       </div>
@@ -297,19 +316,7 @@ export function SshPanel({
           value={repoUrl}
           onChange={(e) => setRepoUrl(e.target.value)}
         />
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!w.connected}
-          loading={run.isPending}
-          onClick={() =>
-            run.mutate({
-              ...base,
-              action: 'check',
-              ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}),
-            })
-          }
-        >
+        <Button size="sm" variant="secondary" disabled={!w.connected || waiting} onClick={checkSsh}>
           Check SSH
         </Button>
         {check ? (
@@ -334,6 +341,15 @@ export function SshPanel({
         <code className="font-mono">--agent</code>, and <code className="font-mono">--check</code> to test).
         {runnerCommandHelp(w)}
       </p>
+      <WaitStatus
+        phase={wait.phase}
+        label={what === 'save' ? WAIT_WORDS.saving : HEALTH_WORDS.checking}
+        computer={w.name}
+        answered={what === 'save' ? WAIT_WORDS.savedOn(w.name) : WAIT_WORDS.checkedNow}
+        onTryAgain={what === 'save' ? save : checkSsh}
+        className="mt-2"
+        data-testid={`ssh-status-${provider}`}
+      />
       <ErrorBox error={run.error} />
     </div>
   );
