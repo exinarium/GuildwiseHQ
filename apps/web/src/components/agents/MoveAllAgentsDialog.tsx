@@ -1,7 +1,8 @@
-import { MOVE_BLOCK_LABEL, type MoveAllAgentsResponse } from '@aom/shared';
+import { MOVE_BLOCK_LABEL, type MoveAllAgentsResponse, withCeoName } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useBulkMoveTargets, useMoveAllAgents, useMoveAllPreview } from '../../api/queries/agent-move.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Button, Dialog, ErrorBox, Select } from '../ui.tsx';
 
 /** The workstation the agents are moved off: a workstation card, a homes row or an agent's workstation. */
@@ -36,12 +37,13 @@ function BlockedList({
   list: Blocked[];
   onMoveOne?: (agentId: string) => void;
 }) {
+  const ceoName = useCeoName();
   return (
     <Names title={`${title} (${list.length})`} testId={testId}>
       {list.map((a) => (
         <li key={a.agentId}>
           <span className="font-medium">{a.name}</span>
-          <span className="text-subtle"> · {MOVE_BLOCK_LABEL[a.reason]}</span>
+          <span className="text-subtle"> · {withCeoName(MOVE_BLOCK_LABEL[a.reason], ceoName)}</span>
           <span className="block text-subtle">{a.message}</span>
           {onMoveOne && (
             <Button

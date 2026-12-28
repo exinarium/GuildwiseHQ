@@ -335,7 +335,7 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
               return (
                 <TextInput
                   key={k}
-                  label={f.label}
+                  label={withCeoName(f.label, ceoName)}
                   type="number"
                   inputMode="decimal"
                   min={f.min}

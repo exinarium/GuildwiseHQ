@@ -1,7 +1,8 @@
-import { type AgentMayDo, GATE_INFO } from '@aom/shared';
+import { type AgentMayDo, GATE_INFO, withCeoName } from '@aom/shared';
 import { type ReactNode, useState } from 'react';
 import { useMayDo, useSetAgentGate } from '../../api/queries/governance.ts';
 import { money } from '../../lib/money.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Badge, Button, Callout, Dialog, ErrorBox, Skeleton } from '../ui.tsx';
 
 const KEY_TEXT: Record<AgentMayDo['provider']['keySource'], string> = {
@@ -36,6 +37,7 @@ const Chips = ({ items, empty }: { items: string[]; empty: string }) =>
   );
 
 function Gates({ d }: { d: AgentMayDo }) {
+  const ceoName = useCeoName();
   const set = useSetAgentGate(d.agentId);
   return (
     <div className="flex flex-col gap-2">
@@ -74,7 +76,7 @@ function Gates({ d }: { d: AgentMayDo }) {
                   )}
                 </span>
                 <span className="text-muted">{g.description}</span>
-                <span className="text-subtle">{fixed || g.gated ? info.note : ''}</span>
+                <span className="text-subtle">{fixed || g.gated ? withCeoName(info.note, ceoName) : ''}</span>
               </label>
             </li>
           );

@@ -9,7 +9,7 @@ import { RUNNER_COMMAND_HELP, RUNNER_COMMAND_PLACEHOLDER } from '../security/run
  * - `ceiling`: the limit on the workstation's own approvals page.
  */
 export const SWITCH_PLACES = {
-  paths: 'Workstations page > the workstation > DevOps access > "Writable paths outside the agent sandbox"',
+  paths: 'Computers page > the computer > DevOps access > "Writable paths outside the private space of the agents"',
   ceiling:
     'Approvals on this computer > "The most DevOps may get" > "Extra folders a Desk click may give DevOps"',
 } as const;
@@ -19,9 +19,9 @@ export const SWITCH_PLACES = {
  * placeholder form and how to find the command (never a bare program name that would not work).
  */
 export function grantPlace(command: string | null | undefined, orgId: string): string {
-  if (command) return `a one-time step in a terminal on the workstation: \`${command}\``;
-  return `a one-time step in a terminal on the workstation: \`${RUNNER_COMMAND_PLACEHOLDER} devops grant ${orgId}\` (${RUNNER_COMMAND_HELP})`;
+  if (command) return `a one-time step in a terminal on the computer: \`${command}\``;
+  return `a one-time step in a terminal on the computer: \`${RUNNER_COMMAND_PLACEHOLDER} devops grant ${orgId}\` (${RUNNER_COMMAND_HELP})`;
 }
 
 /** The sentence a write refusal (or an "already approved" answer) ends with: both places a folder write depends on. */
-export const WRITE_PLACES_NOTE = `A folder outside the box needs two things: the folder in ${SWITCH_PLACES.paths} (the website), and room for it in ${SWITCH_PLACES.ceiling} (on the workstation).`;
+export const WRITE_PLACES_NOTE = `A folder outside the box needs two things: the folder in ${SWITCH_PLACES.paths} (the website), and room for it in ${SWITCH_PLACES.ceiling} (on the computer).`;

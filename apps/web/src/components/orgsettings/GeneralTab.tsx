@@ -5,6 +5,7 @@ import {
   ORG_MODE_LABEL,
   type OrgDetailResponse,
   type OrgMode,
+  withCeoName,
 } from '@aom/shared';
 import { ArrowRightLeft, LogOut, Share2, ShieldCheck } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
@@ -205,7 +206,7 @@ export function GeneralTab({ org, userId }: { org: OrgDetailResponse; userId: st
           >
             <div className="flex flex-col gap-2 text-sm text-muted" data-testid="diagnostics-consent-text">
               {DIAGNOSTICS_CONSENT_TEXT.map((line) => (
-                <p key={line}>{line}</p>
+                <p key={line}>{withCeoName(line, ceoName)}</p>
               ))}
             </div>
           </ConfirmDialog>

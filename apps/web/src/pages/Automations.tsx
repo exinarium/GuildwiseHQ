@@ -328,7 +328,7 @@ function ScheduleRow({
       <dl className="mt-3 grid gap-x-6 gap-y-3 text-sm text-fg sm:grid-cols-2">
         <div>
           <dt className="text-xs text-subtle">When</dt>
-          <dd data-testid="schedule-when">{describeTrigger(s.trigger)}</dd>
+          <dd data-testid="schedule-when">{describeTrigger(s.trigger, ceoName)}</dd>
           {incoming && s.hookUrl && (
             <dd className="mt-1 font-mono text-xs break-all text-muted" data-testid="hook-url">
               {window.location.origin}

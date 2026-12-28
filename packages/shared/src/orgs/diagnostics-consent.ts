@@ -10,7 +10,7 @@ export const DIAGNOSTICS_CONSENT_VERSION = '2026-10-19-draft';
 export const DIAGNOSTICS_CONSENT_TITLE = 'Share diagnostic data with Guildwise';
 
 export const DIAGNOSTICS_CONSENT_TEXT: readonly string[] = [
-  'When this is on, your CEO may share generic, scrubbed records of problems it notices in your organization (repeated failures, loops, corrections) with Guildwise.',
+  'When this is on, Ada may share generic, scrubbed records of problems Ada notices in your organization (repeated failures, loops, corrections) with Guildwise.',
   'Guildwise uses them to build better features for you, and as research topics for articles on the Guildwise blog.',
   'What leaves: one generic question per topic (no names, no projects, no repositories, no hosts, no people, no code). What never leaves: your cards, chats, files, secrets and customer data.',
   'The Owner is asked before anything is sent: you accept, edit or reject each question.',

@@ -16,7 +16,7 @@ export type OwnerWordCategory = OwnerOnly | 'merge_passkey' | 'access_rights' | 
 /** Words of the categories that are not on the shared owner-only list. */
 export const OWNER_WORD_CATEGORY_LABEL: Record<Exclude<OwnerWordCategory, OwnerOnly>, string> = {
   merge_passkey: 'a merge that needs your passkey',
-  access_rights: 'access and rights for agents, workstations or the platform',
+  access_rights: 'access and rights for agents, computers or the platform',
   unknown: 'could not tell what this changes',
 };
 

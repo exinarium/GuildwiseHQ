@@ -18,7 +18,7 @@ const ID = '3f0c6a4e-1b2d-4c5e-8f90-123456789abc';
 describe('the move-workstation policy class', () => {
   it('is a listed class with a label, a staffing class, and recommended by default', () => {
     expect(ACTION_CLASSES).toContain(CLS);
-    expect(CLASS_LABEL[CLS]).toBe('Move an agent to another workstation');
+    expect(CLASS_LABEL[CLS]).toBe('Move an agent to another computer');
     expect(isStaffingClass(CLS)).toBe(true);
     expect(P.classes[CLS]?.mode).toBe('recommend');
     expect(CEO_ACTIONS).toContain('move-workstation');

@@ -243,7 +243,7 @@ export function baseUrlEndpointProblem(rawUrl: string, entries: readonly string[
   if (literal && isPrivateEndpointHost(host)) {
     const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
     if (!endpointListed(host, port, entries))
-      return `${host}:${port} is on a private network. Add it to this workstation's private endpoints first.`;
+      return `${host}:${port} is on a private network. Add it to this computer's private endpoints first.`;
   }
   return undefined;
 }
@@ -279,8 +279,8 @@ export function orgCredentialEndpointProblem(
   if (endpointListed(host, port, allowList)) return undefined;
   const cls = classifyIp(host);
   if (cls === 'private' || cls === 'loopback' || (!cls && isLoopbackHost(host)))
-    return `${host}:${port} is on this machine or a private network. An organization's endpoint may reach it only when this workstation's owner lists it in the private endpoints.`;
+    return `${host}:${port} is on this machine or a private network. An organization's endpoint may reach it only when this computer's owner lists it in the private endpoints.`;
   if (u.protocol !== 'https:')
-    return `${host}:${port} is plain http. An organization's endpoint must use https unless this workstation's owner lists it in the private endpoints.`;
+    return `${host}:${port} is plain http. An organization's endpoint must use https unless this computer's owner lists it in the private endpoints.`;
   return undefined;
 }

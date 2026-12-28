@@ -55,7 +55,7 @@ describe('docker switch-off reasons', () => {
 describe('the DevOps grant place', () => {
   it('shows the command the runner built', () => {
     const cmd = 'guildwise-runner-uat devops grant org-1 --agent a-1';
-    expect(grantPlace(cmd, 'org-1')).toBe(`a one-time step in a terminal on the workstation: \`${cmd}\``);
+    expect(grantPlace(cmd, 'org-1')).toBe(`a one-time step in a terminal on the computer: \`${cmd}\``);
   });
 
   it('without one, the placeholder and how to find the command, never a bare program name', () => {

@@ -6,6 +6,7 @@ import {
   SCHEDULE_PRESETS,
   type ScheduleDto,
   WEBHOOK_FORMATS,
+  withCeoName,
 } from '@aom/shared';
 import {
   CalendarClock,
@@ -519,6 +520,7 @@ function TriggerFields({
   projects: Array<{ id: string; key: string; name: string }>;
   isOwner: boolean;
 }) {
+  const ceoName = useCeoName();
   const cardFilters = SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.cardFilters;
   if (s.triggerKind === 'manual')
     return <p className="text-sm text-muted">It never runs by itself. Use "Run now" on its card.</p>;
@@ -583,11 +585,11 @@ function TriggerFields({
           label="Event"
           value={s.event}
           onChange={(e) => isEventName(e.target.value) && set({ event: e.target.value })}
-          hint={SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.hint}
+          hint={withCeoName(SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.hint ?? '', ceoName) || undefined}
         >
           {SCHEDULE_EVENT_TRIGGERS.map((e) => (
             <option key={e.id} value={e.id}>
-              {e.label}
+              {withCeoName(e.label, ceoName)}
             </option>
           ))}
         </Select>

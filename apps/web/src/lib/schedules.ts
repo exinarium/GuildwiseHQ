@@ -195,7 +195,7 @@ export const WEBHOOK_FORMAT_LABEL: Record<WebhookFormat, string> = {
   teams: 'Microsoft Teams',
 };
 
-export function describeTrigger(t: ScheduleTrigger): string {
+export function describeTrigger(t: ScheduleTrigger, ceoName: string = DEFAULT_CEO_NAME): string {
   switch (t.kind) {
     case 'cron':
       return `${describeCron(t.cron)} (${t.timezone})`;
@@ -209,7 +209,9 @@ export function describeTrigger(t: ScheduleTrigger): string {
         t.filter?.cardType ? `type ${t.filter.cardType}` : '',
         ...(t.filter?.fieldEquals ?? []).map((f) => `${f.field} = ${String(f.equals)}`),
       ].filter(Boolean);
-      return `When ${(e?.label ?? t.event).toLowerCase()}${where.length ? ` (${where.join(', ')})` : ''}`;
+      // Lower case reads as a clause, but the CEO's name keeps its capital.
+      const what = e ? withCeoName(e.label.toLowerCase().replace(/\bada\b/g, DEFAULT_CEO_NAME), ceoName) : t.event;
+      return `When ${what}${where.length ? ` (${where.join(', ')})` : ''}`;
     }
     case 'issue_labelled':
       return `When a ${t.provider === 'github' ? 'GitHub' : 'Jira'} issue in ${t.query} gets the label "${t.label}"`;

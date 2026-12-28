@@ -61,13 +61,13 @@ export const PLANS = {
   },
   team: {
     name: 'Team',
-    description: 'For a small team with several workstations.',
+    description: 'For a small team with several computers.',
     limits: { maxMembers: 5, maxWorkstations: 3, maxAgents: null, maxProjects: 10 },
     features: allOn(),
   },
   business: {
     name: 'Business',
-    description: 'For a larger team; members, workstations and projects can be added.',
+    description: 'For a larger team; members, computers and projects can be added.',
     limits: { maxMembers: 20, maxWorkstations: 10, maxAgents: null, maxProjects: null },
     features: allOn(),
   },
