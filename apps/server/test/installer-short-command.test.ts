@@ -28,7 +28,7 @@ describe('install_short_command', () => {
     expect(r.log).toBe(
       'as_root /usr/local/lib/guildwise/uat/guildwise-admin --instance uat command install\n',
     );
-    expect(r.stdout).toContain('Command guildwise-runner-uat runs the runner as guildwise-runner-uat');
+    expect(r.stdout).toContain('Command guildwise-runner-uat runs the Guildwise app as guildwise-runner-uat');
     expect(r.stdout).toContain('short=[guildwise-runner-uat] warnings=0');
   });
 
@@ -130,7 +130,7 @@ describe('the installer flow', () => {
     '%s places the short command right after the runner, on every run',
     (file) => {
       const text = readFileSync(join(templates, file), 'utf8');
-      expect(text).toContain('step "Installing the runner"; place_runner_release; install_short_command\n');
+      expect(text).toContain('step "Installing the Guildwise app"; place_runner_release; install_short_command\n');
     },
   );
 

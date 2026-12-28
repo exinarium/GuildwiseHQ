@@ -72,7 +72,7 @@ describe('installer: an older runner, "Only signed runners" off (self-hosted def
     setup = shHome();
     const r = runSh(setup, LEGACY_ONLY, { args: ['--legacy-only'] });
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain('No older runner on this computer');
+    expect(r.stdout).toContain('No older Guildwise app on this computer');
     expect(r.stdout).toContain('LEGACY_RESULT=none');
   });
 
@@ -136,7 +136,7 @@ describe('installer: an older runner on a server that requires signed runners', 
     const r = runSh(setup, LEGACY_ONLY, { args: ['--legacy-only'], params: on });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('LEGACY_RESULT=quarantined');
-    expect(r.stdout).toContain('accepts only signed runners');
+    expect(r.stdout).toContain('accepts only signed releases of the Guildwise app');
     // stopped: the user service is disabled
     expect(r.log).toContain('systemctl --user disable --now aom-runner');
     // nothing left behind, nothing reused
@@ -224,7 +224,7 @@ describe('installer: an older runner on a server that requires signed runners', 
     const stuck = runSh(setup, LEGACY_ONLY, { args: ['--legacy-only'], params: on });
     expect(stuck.status).toBe(1);
     expect(stuck.log).toContain('kill -9 4194301');
-    expect(stuck.stderr).toContain('The old runner is still running');
+    expect(stuck.stderr).toContain('The old Guildwise app is still running');
     // nothing was moved while it ran
     for (const p of paths) expect(existsSync(p), p).toBe(true);
     expect(quarantineDirs(setup.home)).toEqual([]);
@@ -237,7 +237,7 @@ describe('installer: an older runner on a server that requires signed runners', 
     writeFileSync(join(root, '1.9.0/aom-runner/aom-runner'), `#!/bin/sh\ntouch '${marker}'\necho 1.9.0\n`);
     const r = runSh(setup, LEGACY_ONLY, { args: ['--legacy-only'], params: on });
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('runner 1.9.0');
+    expect(r.stdout).toContain('Guildwise app 1.9.0');
     expect(r.stdout).toContain('LEGACY_RESULT=quarantined');
     expect(existsSync(marker)).toBe(false);
   });

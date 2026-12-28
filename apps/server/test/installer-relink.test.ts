@@ -31,7 +31,7 @@ describe('re-running the installer on a paired computer', () => {
       ].join('\n'),
     );
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('Re-linked the same workstation "Desk"');
+    expect(r.stdout).toContain('Re-linked the same computer "Desk"');
     expect(r.log).not.toContain('--new-workstation');
   });
 
@@ -54,7 +54,7 @@ describe('re-running the installer on a paired computer', () => {
       args: ['--yes'],
     });
     expect(typed.status, typed.stderr).toBe(0);
-    expect(typed.stdout).toContain('Paired as a new workstation "Desk"');
+    expect(typed.stdout).toContain('Paired as a new computer "Desk"');
     setup.cleanup();
     setup = shHome();
     const flag = runSh(setup, `parse_flags "$@"; ${REFUSING}\nask_typed_yes() { return 1; }\npair_runner`, {

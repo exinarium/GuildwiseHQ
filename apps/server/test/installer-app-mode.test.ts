@@ -104,7 +104,7 @@ describe('installer --app', () => {
     const r = runSh(
       setup,
       withRunDir(
-        'parse_flags "$@"; report "Checking this computer" start; report "Runner user" ok "made"; report "Pairing with x" fail "bad \\"code\\""',
+        'parse_flags "$@"; report "Checking this computer" start; report "Private space" ok "made"; report "Pairing with x" fail "bad \\"code\\""',
       ),
       { args: ['--app', '--for-user', 'alice', '--progress-file', PROGRESS] },
     );

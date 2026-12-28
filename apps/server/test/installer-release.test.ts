@@ -144,7 +144,7 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     const r = runSh(setup, STAGE, { params: off });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(
-      'The runner release signature did not verify: the signature does not match the file.',
+      'The signature of the Guildwise app release did not verify: the signature does not match the file.',
     );
     expect(r.log).not.toContain('.tgz');
   });
@@ -171,12 +171,12 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     const refused = runSh(setup, STAGE, { params: on });
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain(
-      'This server requires signed runners, but its runner release is not signed.',
+      'This server requires signed releases of the Guildwise app, but its release is not signed.',
     );
     const accepted = runSh(setup, STAGE, { params: off });
     expect(accepted.status, accepted.stderr).toBe(0);
     expect(accepted.stdout).toContain('SIGNED=0 VERSION=1.10.0');
-    expect(accepted.stdout).toContain('"Only signed runners" is off here');
+    expect(accepted.stdout).toContain('this server does not require signed releases');
   });
 
   it('a server without the 1.10.0 paths is refused, and the old download path is never used', () => {
@@ -184,12 +184,12 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     serve(setup.www, { manifest: null, minisig: null });
     const refused = runSh(setup, STAGE, { params: on });
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('offers no runner release manifest');
+    expect(refused.stderr).toContain('offers no release manifest');
     const off2 = runSh(setup, STAGE, {
       params: { ...off, release: { version: '1.10.0', sha256: rel.tgzSha } },
     });
     expect(off2.status).toBe(1);
-    expect(off2.stderr).toContain('offers no 1.10.0 runner release (no release manifest)');
+    expect(off2.stderr).toContain('offers no 1.10.0 release of the Guildwise app (no release manifest)');
     for (const r of [refused, off2]) expect(r.log).not.toContain('/api/runner/release/');
   });
 
@@ -208,11 +208,11 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     const without = runSh(setup, STAGE, { params: on });
     expect(without.status).toBe(1);
     expect(without.stderr).toContain(
-      'Could not fetch the runner release manifest from https://hq.example.com',
+      'Could not fetch the Guildwise app release manifest from https://hq.example.com',
     );
     expect(without.stderr).toContain('the server certificate is not trusted');
     expect(without.stderr).toContain('--ca-file');
-    expect(without.stderr).not.toContain('offers no runner release manifest');
+    expect(without.stderr).not.toContain('offers no release manifest');
   });
 
   it('the offline route (--from-file) uses local files and still checks the signature', () => {
@@ -297,7 +297,7 @@ manifest_get() { echo "https://nodejs.example/n.tgz ${'a'.repeat(64)}"; }
 install_admin_tools`,
     );
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('The runner release has no guildwise-admin.');
+    expect(r.stderr).toContain('The Guildwise app release has no guildwise-admin.');
   });
 
   it('a Node runtime that does not match the signed manifest is refused', () => {
@@ -323,7 +323,7 @@ install_admin_tools`,
       },
     );
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('installed only from a signed runner release');
+    expect(refused.stderr).toContain('installed only from a signed release of the Guildwise app');
     expect(refused.log).not.toContain('as_root');
     const other = runSh(
       setup,
@@ -603,7 +603,7 @@ id() { if [ "$1" = -u ]; then echo 1000; else command id "$@"; fi; }
     const r = runSh(setup, `${SUDO}\nauthorize_once`, { env: { NO_TIMESTAMP: '1' } });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(
-      'sudo keeps no authorization on this computer: run the installer as root (sudo bash <installer>)',
+      'sudo keeps no authorization on this computer: run the setup command as root (sudo bash <installer>)',
     );
   });
 
@@ -826,7 +826,7 @@ parse_flags "$@"; wait_for_docker_desktop; echo "rc=$?"`,
     expect(n.stdout).not.toContain('Go on without Docker');
     const y = runSh(setup, W, { os: 'macos' });
     expect(y.status, y.stderr).toBe(0);
-    expect(y.stdout).toContain('the runner gets no Docker');
+    expect(y.stdout).toContain('the Guildwise app gets no Docker');
     expect(y.stdout).not.toContain('Go on without Docker');
     const h = runSh(setup, W, { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] });
     expect(h.status).toBe(1);

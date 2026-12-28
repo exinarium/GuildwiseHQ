@@ -156,7 +156,7 @@ describe('run_checks in the terminal installer', () => {
     expect(r.log).not.toContain('ask ');
     expect(r.log).not.toContain('run_admin');
     expect(r.stdout).toContain('Sandbox … failed: bubblewrap cannot start.\n');
-    expect(r.stdout).toMatch(/\n {4}To fix it, run this installer again/);
+    expect(r.stdout).toMatch(/\n {4}To fix it, run this setup again/);
   });
 
   it('an administrator fix once guildwise-admin is installed: offers it and runs it through guildwise-admin', () => {
