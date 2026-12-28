@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { apiAs, inviteAndAccept } from '../support/api.ts';
+import { addProjectRepo, apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DATABASE_URL, paths, ROOT, runEmail } from '../support/env.ts';
 import { pairRunner } from '../support/runner.ts';
@@ -199,13 +199,11 @@ test('setup: Ada active, the owner at Check-ins, a paired workstation with its D
   projectId = (await proj.json()).project.id as string;
   expect(projectId).toBeTruthy();
   // the project's repository (a card needs one before it can be specified)
-  repoId = (
-    await q<{ id: string }>(
-      `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, forge_kind)
-       VALUES (gen_random_uuid(),$1,'opl','git@github.com:acme/opl.git','github.com/acme/opl','main','github') RETURNING id`,
-      [projectId],
-    )
-  )[0]!.id;
+  repoId = await addProjectRepo(api, projectId, {
+    name: 'opl',
+    remoteUrl: 'git@github.com:acme/opl.git',
+    workingBranch: 'main',
+  });
 });
 
 test('at Check-ins Ada puts back an idle claim, starts a complete agent draft, sends an environment problem to DevOps, once', async () => {
@@ -379,14 +377,12 @@ test('a submodule pin that lags the latest merge: Ada asks for the pin bump once
   const proj = await api.post('/api/projects', { data: { key: 'OPN', name: 'Operator pins' } });
   expect(proj.status(), await proj.text()).toBe(201);
   const opn = (await proj.json()).project.id as string;
-  const repo = async (name: string) =>
-    (
-      await q<{ id: string }>(
-        `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, forge_kind)
-         VALUES (gen_random_uuid(),$1,$2,$3,$4,'main','github') RETURNING id`,
-        [opn, name, `git@github.com:acme/${name}.git`, `github.com/acme/${name}`],
-      )
-    )[0]!.id;
+  const repo = (name: string) =>
+    addProjectRepo(api, opn, {
+      name,
+      remoteUrl: `git@github.com:acme/${name}.git`,
+      workingBranch: 'main',
+    });
   const deployRepo = await repo('opn-cloud');
   const sources = { core: await repo('opn-core'), api: await repo('opn-api') };
   await q(

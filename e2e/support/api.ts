@@ -43,3 +43,21 @@ export async function inviteAndAccept(
     },
   );
 }
+
+/**
+ * Adds a repository to a project the way the owner does (POST /api/projects/:id/repos, a ProjectRepoAdded event, so a
+ * projection rebuild makes the row again). Returns its id.
+ */
+export async function addProjectRepo(
+  api: APIRequestContext,
+  projectId: string,
+  repo: { name: string; remoteUrl: string; workingBranch?: string },
+): Promise<string> {
+  const res = await api.post(`/api/projects/${projectId}/repos`, { data: repo });
+  expect(res.status(), await res.text()).toBe(201);
+  const r = ((await res.json()).repos as Array<{ id: string; name: string }>).find(
+    (x) => x.name === repo.name,
+  );
+  expect(r, `${repo.name} on the project`).toBeTruthy();
+  return r!.id;
+}

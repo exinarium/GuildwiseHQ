@@ -29,6 +29,7 @@ import {
   SMTP_URL,
 } from './support/env.ts';
 import { requireFreshBuild } from './support/fresh-build.ts';
+import { useRunGitConfig } from './support/git-identity.ts';
 import { deleteMailFor } from './support/mail.ts';
 import { killAllRunners, killFakeServers, removeRunnerPolicyDirs } from './support/runner.ts';
 import { defaultAccounts, seedE2eAccounts } from './support/seed.ts';
@@ -131,6 +132,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env.TMPDIR = tmp;
   process.env.TMP = tmp;
   process.env.TEMP = tmp;
+  // commits need an identity on a computer without a global one: the run's own global git config (never ~/.gitconfig)
+  useRunGitConfig();
 
   await prepareDb();
   console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}, mail tag ${MAIL_TAG}`);
