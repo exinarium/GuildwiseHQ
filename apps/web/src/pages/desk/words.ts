@@ -20,6 +20,12 @@ export const DESK_WORDS = {
   historyEmpty: 'Nothing yet.',
   // not drawn: pending owner confirmation
   noRecommendation: 'Ada has no recommendation for this one.',
+  /** A step that waits for an approval on a computer, when nobody recommends a choice. */
+  holdNoRecommendation: 'Nobody recommends a choice for this step.',
+  holdWhatItDoes: (what: string, card: string | null, computer: string | null): string =>
+    `What it does: ${what}${card ? ` for ${card}` : ''}${computer ? ` on ${computer}` : ''}.`,
+  holdNothingRuns: (computer: string | null): string =>
+    `Nothing runs until you approve it on ${computer ?? 'the computer'}.`,
   previous: 'Previous',
   next: 'Next',
   showMore: 'Show more',

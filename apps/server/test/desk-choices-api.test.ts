@@ -184,9 +184,27 @@ describe('Desk API: choices and a recommendation on every item that asks the own
       data: {},
     };
     const d = deskDecisionOf(row, { passkey: true });
-    expectComplete(d);
     expect(d?.choices.map((c) => c.id)).toEqual(['approve', 'deny']);
     expect(d?.choices[0]?.passkey).toBe(true);
+    // nobody recommends: "nothing runs until you approve it" is a fact about the step, not advice
+    expect(d?.recommended).toBeNull();
+  });
+
+  it("workstation_hold: Ada's recommendation is the one recommended choice", () => {
+    const row = {
+      kind: 'approval',
+      subkind: 'workstation_hold',
+      status: 'open',
+      blocking: true,
+      options: [],
+      data: {},
+      ceo_recommendation: { text: 'Deny', reason: 'The project does not need a browser.' },
+    };
+    expect(deskDecisionOf(row, { passkey: true })?.recommended).toEqual({
+      choiceId: 'deny',
+      reason: 'The project does not need a browser.',
+      by: 'ada',
+    });
   });
 
   it('a plain FYI notice has no decision', async () => {

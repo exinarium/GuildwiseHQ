@@ -42,6 +42,19 @@ const KIND_LABELS: Record<string, string> = {
 };
 export const holdKindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
 
+/**
+ * The runner's summary as a person reads it: the project's name in place of its id (an `env.ensure` summary names the
+ * project by id). The stored summary stays as the runner reported it.
+ */
+export function plainHoldSummary(
+  summary: string,
+  projectId: string | null,
+  projectName: string | null,
+): string {
+  if (!projectId || !projectName) return summary;
+  return summary.split(projectId).join(projectName);
+}
+
 /** The Desk text of a hold: its summary, and for a grouped approval every step it runs and what runs without a yes. */
 export function holdBody(item: Pick<HeldItem, 'summary' | 'group'>): string {
   if (!item.group) return item.summary;
@@ -229,6 +242,13 @@ export async function syncWorkstationHolds(
       if (!orgId) continue; // a workstation that serves no organization has no Desk to show it on
       const rowId = randomUUID();
       const deskItemId = randomUUID();
+      const project = subject.projectId
+        ? await one<{ name: string }>(tx, 'SELECT name FROM projects WHERE id=$1', [subject.projectId])
+        : null;
+      const shown = {
+        ...item,
+        summary: plainHoldSummary(item.summary, subject.projectId, project?.name ?? null),
+      };
       await exec(
         tx,
         `INSERT INTO workstation_holds (id, workstation_id, user_id, org_id, hold_id, kind, summary, command_hash,
@@ -265,7 +285,7 @@ export async function syncWorkstationHolds(
             kind: 'alert',
             subkind: DESK_SUBKIND.workstationHold,
             title: `Waiting for your approval on ${w.name}: ${holdKindLabel(item.kind)}`.slice(0, 200),
-            body: holdBody(item),
+            body: holdBody(shown),
             options: [],
             blocking: false,
             pinned: true,
@@ -431,11 +451,12 @@ export async function holdDtosByDeskItem(
   if (!deskItemIds.length) return out;
   const list = await rows(
     db,
-    `SELECT h.*, w.name AS ws_name, c.ref AS card_ref, c.title AS card_title,
+    `SELECT h.*, w.name AS ws_name, c.ref AS card_ref, c.title AS card_title, p.name AS project_name,
             (SELECT rc.last_error FROM runner_commands rc WHERE rc.id = h.deny_command_id AND rc.status = 'failed') AS deny_error
        FROM workstation_holds h
        JOIN workstations w ON w.id = h.workstation_id
        LEFT JOIN cards c ON c.id = h.card_id
+       LEFT JOIN projects p ON p.id = h.project_id
       WHERE h.desk_item_id = ANY($1::uuid[])`,
     [deskItemIds],
   );
@@ -450,7 +471,8 @@ export async function holdDtosByDeskItem(
       workstationId: r.workstation_id,
       workstationName: r.ws_name,
       kind: r.kind,
-      summary: r.summary,
+      kindLabel: holdKindLabel(r.kind),
+      summary: plainHoldSummary(r.summary, r.project_id ?? null, r.project_name ?? null),
       heldAt: iso(r.held_at) as string,
       expiresAt: iso(r.expires_at) as string,
       online,

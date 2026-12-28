@@ -48,7 +48,8 @@ export function missingChoices(input: AppendInput): string | null {
   if (!decision) return `a ${subkind ?? kind} item that asks the owner needs choices`;
   if (decision.choices.length < deskChoiceMin(kind, subkind))
     return `a ${subkind ?? kind} item needs at least ${deskChoiceMin(kind, subkind)} choices`;
-  if (!decision.choices.some((ch) => ch.id === decision.recommended.choiceId))
+  // A null recommendation only comes from a kind that declares none (a workstation hold); refuse one that does not resolve.
+  if (decision.recommended && !decision.choices.some((ch) => ch.id === decision.recommended?.choiceId))
     return `a ${subkind ?? kind} item needs one recommended choice`;
   return null;
 }
