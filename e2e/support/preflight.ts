@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
 import pg from 'pg';
+import { buildState, installedLockfile, sourceKey } from '../../scripts/build-stamp.mjs';
 import { E2E_DIR, HOSTED_URL, MAILPIT_API, PG_ADMIN_URL, PORT, RESULTS_DIR, ROOT, TLS_PORT } from './env.ts';
 import { declaredServices, TEST_SERVICES_SETTING } from './test-services.ts';
 
@@ -80,6 +81,14 @@ export function buildChecks(opts: { noDocker?: boolean; noHosted?: boolean } = {
             return true;
           }
         });
+        const lock = installedLockfile(ROOT);
+        if (!lock.ok) {
+          return {
+            ok: false,
+            detail: missing.length ? `${lock.line}; missing: ${missing.join(', ')}` : lock.line,
+            fix: 'ask DevOps to run aom devops install pnpm (the lockfile differs from what is installed)',
+          };
+        }
         return {
           ok: missing.length === 0,
           detail: missing.length ? `missing: ${missing.join(', ')}` : 'resolved',
@@ -91,15 +100,19 @@ export function buildChecks(opts: { noDocker?: boolean; noHosted?: boolean } = {
       name: 'build',
       target: 'server, runner, web dist',
       run: async () => {
-        const missing = [
-          'apps/server/dist/main.mjs',
-          'apps/runner/dist/aom-runner.mjs',
-          'apps/web/dist/index.html',
-        ].filter((f) => !existsSync(join(ROOT, f)));
+        const key = sourceKey(ROOT);
+        if (!key) {
+          return {
+            ok: false,
+            detail: 'cannot read the commit under test (no git)',
+            fix: 'run: node scripts/build.mjs',
+          };
+        }
+        const bad = buildState(ROOT, key.key).filter((a) => a.state !== 'current');
         return {
-          ok: missing.length === 0,
-          detail: missing.length ? `missing: ${missing.join(', ')}` : 'built',
-          fix: 'run: pnpm_config_verify_deps_before_run=false pnpm build',
+          ok: bad.length === 0,
+          detail: bad.length ? bad.map((a) => `${a.app} ${a.state}`).join(', ') : 'built',
+          fix: 'run: node scripts/build.mjs',
         };
       },
     },
