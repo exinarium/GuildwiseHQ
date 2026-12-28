@@ -86,6 +86,40 @@ describe('setup view', () => {
     expect(by('connected')).toMatchObject({ state: 'failed', detail: 'server-connection says failed' });
   });
 
+  it('an off (optional) line is never a problem: its step is ok, nothing opens, connected stays true', () => {
+    const all = report(
+      rec('free-disk', 'ok'),
+      rec('node', 'ok'),
+      rec('sandbox', 'ok'),
+      rec('devops-box', 'ok'),
+      rec('approval-passkey', 'ok'),
+      rec('server-connection', 'ok'),
+      rec('claude-cli', 'optional'),
+      rec('docker-daemon', 'optional'),
+      rec('repos', 'optional'),
+      rec('yt-dlp', 'optional', 'install-yt-dlp'),
+    );
+    const v = setupView(all, FIXES, 'darwin');
+    expect(v.steps.every((s) => s.state === 'ok' || s.step === 'safety')).toBe(true);
+    expect(v.steps.some((s) => s.open)).toBe(false);
+    expect(v.moreOpen).toBe(false);
+    expect(v.fixAll).toBe(false);
+    expect(v.connected).toBe(true);
+    const off = [...v.steps.flatMap((s) => s.checks), ...v.more].find((l) => l.id === 'docker-daemon');
+    expect(off).toMatchObject({ state: 'optional', stateLabel: 'off' });
+    expect(off?.button).toBeUndefined();
+  });
+
+  it('a warning line is shown, but is neither failed nor needs you', () => {
+    const v = setupView(report(rec('sealing-key', 'warning'), rec('node', 'ok')), FIXES, 'linux');
+    const all = [...v.steps.flatMap((s) => s.checks), ...v.more];
+    expect(all.find((l) => l.id === 'sealing-key')).toMatchObject({
+      state: 'warning',
+      stateLabel: 'warning',
+    });
+    expect(v.fixAll).toBe(false);
+  });
+
   it('passes the separation step on Linux and macOS, where no check reports it, once the runner answers', () => {
     const all = report(
       rec('free-disk', 'ok'),

@@ -77,9 +77,9 @@ export function backTargetFor(
   if (pathname.startsWith('/chat/') || pathname.startsWith('/ceo-chat')) return '/desk';
   if (pathname.startsWith('/intake/')) return '/intake';
   if (pathname.startsWith('/help/')) return '/help';
+  if (pathname.startsWith('/settings/computers/')) return '/settings/computers';
   if (pathname.startsWith('/settings/')) return '/settings';
   if (pathname.startsWith('/interests/')) return '/interests';
-  if (pathname.startsWith('/workstations/')) return '/workstations';
   return null;
 }
 
@@ -241,7 +241,7 @@ function Shell({ name, live }: { name: string; live: string }) {
           desk: '/desk',
           agents: '/agents',
           projects: '/projects',
-          workstations: '/workstations',
+          workstations: '/settings/computers',
           interests: '/interests',
         }[page],
       ),
@@ -492,6 +492,7 @@ function Shell({ name, live }: { name: string; live: string }) {
             footer,
             moved,
             ...(ada ? { ada } : {}),
+            ...(ceoLive && cs?.agent ? { askCeo: { name: cs.agent.name } } : {}),
             canCreateProject: canManage,
             projects,
             projectKey: project?.key ?? null,

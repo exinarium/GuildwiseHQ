@@ -345,7 +345,10 @@
       "screens": [
         {
           "name": "Workstations",
-          "files": ["apps/web/src/pages/Workstations.tsx", "apps/web/src/components/workstations/**"]
+          "files": [
+            "apps/web/src/pages/settings/SettingsComputers.tsx",
+            "apps/web/src/components/workstations/**"
+          ]
         },
         {
           "name": "Approvals",

@@ -135,6 +135,7 @@ type HostRecord = {
   created: Array<{ fullName: string }>;
   owners?: string[];
   defaultOwner?: string;
+  confirmed?: boolean;
   commitAs?: { name: string; email: string; source: string };
 };
 /** The runner's own record of the GitHub sign-in (`<dataDir>/github-access.json`). */
@@ -176,6 +177,7 @@ function githubConnection(): Record<string, unknown> {
       ...(h.defaultOwner ? { defaultOwner: h.defaultOwner } : {}),
       owners: h.owners ?? [],
       ...(h.commitAs ? { commitAs: h.commitAs } : {}),
+      ...(h.confirmed ? { confirmed: true } : {}),
       connectedVia: 'private',
     },
   };
@@ -445,6 +447,44 @@ test('approve on GitHub: the screen turns connected without a reload; limit, def
   expect(h?.limit.mode).toBe('created');
   expect(h?.commitAs).toEqual({ name: 'Octo E2E', email: NOREPLY, source: 'profile' });
   expect(JSON.stringify(h)).not.toContain(TOKEN);
+});
+
+test('after the sign-in the connection is unconfirmed: the line shows on the row, in Manage and in Settings; Skip sends nothing', async () => {
+  expect(record()?.confirmed).not.toBe(true);
+  const card = await githubCard();
+  // collapsed row: the line is there without opening anything
+  const line = card.getByTestId('github-confirm-line');
+  await expect(line).toHaveText('Choose where the team may work', { timeout: 30_000 });
+  // Settings > Code hosting shows it too, with the safe default
+  await page.goto('/settings/code');
+  await expect(page.getByTestId('github-confirm-line').first()).toHaveText('Choose where the team may work');
+  await expect(page.getByTestId('github-summary-limit')).toContainText('Only repositories Guildwise creates');
+  // nothing was written by looking at it
+  expect(record()?.confirmed).not.toBe(true);
+  expect(record()?.limit.mode).toBe('created');
+});
+
+test('confirm from Settings: both answers are kept, the record is confirmed and the line is gone after a reload', async () => {
+  await page.goto(`/settings/code?github=${workstationId}`);
+  const access = page.getByTestId('github-access');
+  await expect(access).toBeVisible({ timeout: 30_000 });
+  await expect(access.getByTestId('github-limit-created')).toBeChecked();
+  await access.getByTestId('github-default-owner').selectOption('e2e-org');
+  await access.getByTestId('github-access-save').click();
+  await waitFor(
+    'the record is confirmed with both answers',
+    async () => record(),
+    (h) => h?.confirmed === true && h.defaultOwner === 'e2e-org' && h.limit.mode === 'created',
+    30_000,
+  );
+  await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId('github-summary-owner')).toHaveText('Private, in e2e-org', {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
+  const card = await githubCard();
+  await expect(card.getByTestId('github-confirm-line')).toHaveCount(0);
 });
 
 test('the doctor GitHub check is green after sign-in', async () => {

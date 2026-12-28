@@ -37,7 +37,7 @@ export interface AiPlanRow {
 export const AI_PLANS: readonly AiPlanRow[] = [
   { id: 'claude_pro', provider: 'claude', label: 'Claude Pro', defaultAgentsAtOnce: 3 },
   { id: 'claude_max_5x', provider: 'claude', label: 'Claude Max 5x', defaultAgentsAtOnce: 3 },
-  { id: 'claude_max_20x', provider: 'claude', label: 'Claude Max 20x', defaultAgentsAtOnce: 3 },
+  { id: 'claude_max_20x', provider: 'claude', label: 'Ultra (Max 20x)', defaultAgentsAtOnce: 10 },
   { id: 'claude_team', provider: 'claude', label: 'Claude Team', defaultAgentsAtOnce: 3 },
   { id: 'claude_enterprise', provider: 'claude', label: 'Claude Enterprise', defaultAgentsAtOnce: 3 },
   { id: 'chatgpt_plus', provider: 'chatgpt', label: 'ChatGPT Plus', defaultAgentsAtOnce: 2 },
@@ -111,6 +111,9 @@ const CLAUDE_TYPES: Record<string, AiPlanId> = {
   claude_team: 'claude_team',
   enterprise: 'claude_enterprise',
   claude_enterprise: 'claude_enterprise',
+  // Max 20x is called Ultra since October 2026; the id stays.
+  ultra: 'claude_max_20x',
+  claude_ultra: 'claude_max_20x',
 };
 const CHATGPT_TYPES: Record<string, AiPlanId> = {
   plus: 'chatgpt_plus',
@@ -136,7 +139,7 @@ export function planOfAccount(
     return id ? { id } : { candidates: idsOf('chatgpt') };
   }
   if (a.source === 'api_key' || a.planFacts?.apiKey) return { id: 'api_key' };
-  if (tier.includes('max_20x')) return { id: 'claude_max_20x' };
+  if (tier.includes('max_20x') || tier.includes('ultra')) return { id: 'claude_max_20x' };
   if (tier.includes('max_5x')) return { id: 'claude_max_5x' };
   if (type === 'max' || type === 'claude_max') return { candidates: ['claude_max_5x', 'claude_max_20x'] };
   const id = Object.hasOwn(CLAUDE_TYPES, type) ? CLAUDE_TYPES[type] : undefined;
@@ -166,6 +169,80 @@ export const aiPlanNumbers = (rows: readonly AiPlanCapacityRow[]): Record<AiPlan
 export const aiPlanChoiceKey = (workstationId: string, scope: string, key: string): string =>
   `${workstationId}|${scope}|${key}`;
 
+/** The plan-choice target (`scope`, `account`) of an AI integration instance, or null for any other kind. */
+export function aiPlanChoiceTarget(
+  kind: string,
+  instance: string,
+): { scope: AiPlanScope; account: string } | null {
+  if (!(AI_PLAN_SCOPES as readonly string[]).includes(kind)) return null;
+  const account = instance === '' ? 'main' : instance;
+  if (!AccountKeySchema.safeParse(account).success) return null;
+  return { scope: kind as AiPlanScope, account };
+}
+
+/** What identifies the sign-in behind an AI integration (never a token). */
+export interface AiSignInFacts {
+  method?: string;
+  account?: string;
+  savedAt?: string;
+  keyEnding?: string;
+}
+
+/**
+ * The sign-in behind an AI integration changed: a field reported on both sides differs (the account compared without
+ * case). A field only one side reports (an older runner) is not a change, and nothing before is not a change.
+ */
+export function aiSignInChanged(before: AiSignInFacts | undefined, after: AiSignInFacts): boolean {
+  if (!before) return false;
+  const differs = (k: keyof AiSignInFacts, norm: (v: string) => string = (v) => v): boolean => {
+    const b = before[k];
+    const a = after[k];
+    return typeof b === 'string' && typeof a === 'string' && norm(b) !== norm(a);
+  };
+  return (
+    differs('method') ||
+    differs('account', (v) => v.trim().toLowerCase()) ||
+    differs('savedAt') ||
+    differs('keyEnding')
+  );
+}
+
+/**
+ * The accounts whose detected plan changed between two runtimes reports: both reports detect one plan id and the ids
+ * differ. An account that is new, gone, or has rows to choose from on either side is not a change.
+ */
+export function detectedPlanChanges(
+  before: unknown,
+  after: unknown,
+): Array<{ scope: AiPlanScope; account: string }> {
+  if (!Array.isArray(before) || !Array.isArray(after)) return [];
+  const stub = { id: '', name: '', mine: false };
+  const detected = (runtimes: unknown[]): Map<string, AiPlanId> => {
+    const out = new Map<string, AiPlanId>();
+    let inputs: CapacityAccountInput[];
+    try {
+      inputs = capacityInputsOf(stub, runtimes as Parameters<typeof capacityInputsOf>[1]);
+    } catch {
+      return out;
+    }
+    for (const a of inputs) {
+      if (a.scope === 'direct') continue;
+      const of = planOfAccount(a.scope, a);
+      if ('id' in of) out.set(`${a.scope}|${a.key}`, of.id);
+    }
+    return out;
+  };
+  const b = detected(before);
+  const changes: Array<{ scope: AiPlanScope; account: string }> = [];
+  for (const [k, id] of detected(after)) {
+    const was = b.get(k);
+    if (was === undefined || was === id) continue;
+    const i = k.indexOf('|');
+    changes.push({ scope: k.slice(0, i) as AiPlanScope, account: k.slice(i + 1) });
+  }
+  return changes;
+}
+
 export interface CapacityAccountInput {
   workstationId: string;
   workstationName: string;
@@ -194,6 +271,8 @@ export const AiCapacityAccountSchema = z.object({
   agentsAtOnce: z.int().nullable(),
   /** Non-empty only when the user must choose. */
   candidates: z.array(AiPlanIdSchema),
+  /** The rows the owner may pick with Change (a chosen or detected plan); empty when there is nothing to change. */
+  options: z.array(AiPlanIdSchema).default([]),
   usage: z.enum(['ok', 'limited']),
   limitedUntil: z.string().optional(),
 });
@@ -238,20 +317,29 @@ export function aiCapacityOf(input: {
   for (const a of input.accounts) {
     if (!a.usable) continue;
     const of = planOfAccount(a.scope, a);
+    const scopeProvider = a.scope === 'direct' ? null : AI_PLAN_SCOPE_PROVIDER[a.scope];
+    const all: AiPlanId[] =
+      'candidates' in of ? of.candidates : of.id === 'api_key' || !scopeProvider ? [] : idsOf(scopeProvider);
+    // One row (Gemini), an API key or a direct key: nothing to change.
+    const options = all.length >= 2 ? all : [];
+    const ck = aiPlanChoiceKey(a.workstationId, a.scope, a.key);
+    const chosen = Object.hasOwn(input.choices, ck) ? (input.choices[ck] as AiPlanId) : undefined;
     let planId: AiPlanId | null = null;
     let planSource: 'detected' | 'chosen' | null = null;
     let candidates: AiPlanId[] = [];
     if ('id' in of) {
-      planId = of.id;
-      planSource = 'detected';
-    } else {
-      const ck = aiPlanChoiceKey(a.workstationId, a.scope, a.key);
-      const chosen = Object.hasOwn(input.choices, ck) ? input.choices[ck] : undefined;
-      if (chosen && (of.candidates as string[]).includes(chosen)) {
-        planId = chosen as AiPlanId;
+      // A plan chosen with Change beats the detection until the next new sign-in clears it.
+      if (chosen && options.includes(chosen)) {
+        planId = chosen;
         planSource = 'chosen';
-      } else candidates = of.candidates;
-    }
+      } else {
+        planId = of.id;
+        planSource = 'detected';
+      }
+    } else if (chosen && of.candidates.includes(chosen)) {
+      planId = chosen;
+      planSource = 'chosen';
+    } else candidates = of.candidates;
     const seats = planId ? (input.table[planId] ?? null) : null;
     const provider = planId ? aiPlanRow(planId).provider : SCOPE_PROVIDER[a.scope];
     const dedupe =
@@ -273,6 +361,7 @@ export function aiCapacityOf(input: {
         planSource,
         agentsAtOnce: seats,
         candidates,
+        options,
         usage: a.usage,
         ...(a.limitedUntil ? { limitedUntil: a.limitedUntil } : {}),
       });

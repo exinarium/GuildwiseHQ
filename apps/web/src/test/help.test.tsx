@@ -434,3 +434,44 @@ describe('the page help panel and the ? hints', () => {
     );
   });
 });
+
+describe('Help while the version-1 videos are hidden', () => {
+  it('shows no player, no video-only section, no table of contents entry and no search hit for them', async () => {
+    const user = userEvent.setup();
+    wrap(<Help />, '/help/getting-started');
+    await screen.findByTestId('help-article-title');
+    expect(screen.queryByTestId('getting-started-video')).toBeNull();
+    expect(document.querySelector('video')).toBeNull();
+    expect(document.querySelector('[data-testid$="-player"]')).toBeNull();
+    for (const id of ['overview-video', 'training-video', 'videos'])
+      expect(document.getElementById(id)).toBeNull();
+    expect(screen.queryByText(/Watch the video/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'The training video' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Videos' })).toBeNull();
+    // the sections after them are still there, and the tour section no longer promises the video
+    expect(document.getElementById('your-settings')).not.toBeNull();
+    // the heading's own link and its entry in "In this article"
+    expect(screen.getAllByRole('link', { name: 'Your settings' })).toHaveLength(2);
+    expect(document.getElementById('the-tour')?.parentElement?.textContent).not.toMatch(/video/i);
+    expect(screen.getByTestId('help-article-body')).not.toHaveTextContent(/getting-started video/i);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalledWith('/videos/manifest.json', expect.anything());
+
+    await user.type(screen.getByTestId('help-search'), 'training video');
+    const results = await screen.findByTestId('help-results');
+    const hrefs = within(results)
+      .queryAllByTestId('help-result')
+      .map((r) => r.getAttribute('href'));
+    expect(hrefs.some((h) => /#(training-video|overview-video|videos)$/.test(h ?? ''))).toBe(false);
+  });
+
+  it('the Help home has no getting-started video and its page help has no video entry', async () => {
+    wrap(<Help />, '/help');
+    await screen.findByTestId('help-article-list');
+    expect(screen.queryByTestId('getting-started-video')).toBeNull();
+    wrap(<PageHelpPanel open onOpenChange={() => {}} />, '/help');
+    const controls = await screen.findByTestId('page-help-controls');
+    expect(controls).not.toHaveTextContent('Getting started video');
+    expect(controls).toHaveTextContent('Tour replay');
+    expect(controls).not.toHaveTextContent(/video/i);
+  });
+});

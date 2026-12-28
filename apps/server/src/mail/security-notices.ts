@@ -56,10 +56,10 @@ export function newWorkstationMail(opts: {
     paragraphs: [
       `Hello ${opts.name},`,
       `A computer was just linked to your account as the workstation "${opts.workstation.name}". It can run work for the organizations you switch on for it.`,
-      'Not you? Unlink it on the Workstations page and change your password.',
+      'Not you? Unlink it on the Computers page and change your password.',
     ],
     facts,
-    cta: { label: 'Open Workstations', url: `${opts.origin}/workstations` },
+    cta: { label: 'Open Computers', url: `${opts.origin}/settings/computers` },
     origin: opts.origin,
   });
 }

@@ -13,7 +13,7 @@ export function useOrgHealth() {
     queryFn: () => get('/org/health', OrgHealthResponseSchema),
     // every 10 s while a computer is checking, else every minute
     refetchInterval: (q) =>
-      q.state.data?.computers.some((c) => c.check.state === 'checking') ? 10_000 : 60_000,
+      q.state.data?.computers?.some((c) => c.check.state === 'checking') ? 10_000 : 60_000,
   });
 }
 

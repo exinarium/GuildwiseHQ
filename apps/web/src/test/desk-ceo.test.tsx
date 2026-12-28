@@ -317,7 +317,7 @@ describe('the desk: the CEO daily report', () => {
     );
     expect(
       within(rows[1] as HTMLElement).getByRole('link', { name: 'DevOps request 3f2a91c0' }),
-    ).toHaveAttribute('href', `/workstations?devopsRequest=${U(2)}`);
+    ).toHaveAttribute('href', `/settings/computers?devopsRequest=${U(2)}`);
     expect(rows[2]).toHaveTextContent('Left for you');
     expect(within(rows[2] as HTMLElement).getByRole('link', { name: 'Pin notice' })).toHaveAttribute(
       'href',

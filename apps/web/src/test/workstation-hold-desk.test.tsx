@@ -105,11 +105,13 @@ describe('the hold Desk item', () => {
     expect(screen.getByTestId('hold-summary').textContent).toBe('DevOps: install the toolchain');
     const card = within(screen.getByTestId('hold-for')).getByRole('link', { name: 'TOY-4' });
     expect(card.getAttribute('href')).toBe(`/cards/${CARD}`);
-    expect(screen.getByTestId('hold-workstation').getAttribute('href')).toBe(`/workstations?open=${WS}`);
+    expect(screen.getByTestId('hold-workstation').getAttribute('href')).toBe(
+      `/settings/computers?open=${WS}`,
+    );
     expect(screen.getByTestId('hold-age').textContent).toBe('waiting 3 h');
     expect(screen.getByTestId('hold-approve-command-text').textContent).toBe(`${CLI} approve abcdef1234`);
     expect(screen.getByTestId('hold-open-approvals').getAttribute('href')).toBe(
-      `/workstations/${WS}/approvals`,
+      `/settings/computers/${WS}/approvals`,
     );
   });
 
@@ -245,7 +247,7 @@ describe('the Computers badge (holds) on Settings > More pages', () => {
   it('shows the number of holds waiting on the Computers link', async () => {
     panel(3);
     const link = await screen.findByTestId('settings-link-workstations');
-    expect(link).toHaveAttribute('href', '/workstations');
+    expect(link).toHaveAttribute('href', '/settings/computers');
     expect(link).toHaveTextContent(/^Computers/);
     expect((await within(link).findByTestId('workstations-badge')).textContent).toBe('3');
     expect(within(link).getByTestId('workstations-badge')).toHaveAttribute(

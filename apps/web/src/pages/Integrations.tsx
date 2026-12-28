@@ -56,7 +56,7 @@ export function IntegrationsIndex() {
   const only = all.length === 1 ? all[0] : null;
   // A deep link (?focus=) with several workstations goes to the last one used when there is one.
   const target = only ?? (sp.get('focus') ? lastKnown : undefined);
-  if (target) return <Navigate to={`/workstations/${target.id}/integrations${search}`} replace />;
+  if (target) return <Navigate to={`/settings/computers/${target.id}/integrations${search}`} replace />;
   return (
     <>
       <PageHeader
@@ -117,7 +117,7 @@ function ConnectAnother({ ctx, kind }: { ctx: PageCtx; kind: IntegrationKind }) 
   );
 }
 
-/** `/workstations/:id/integrations`: every integration of one workstation, grouped. */
+/** `/settings/computers/:id/integrations`: every integration of one workstation, grouped. */
 export function Integrations() {
   const { id } = useParams();
   const q = useWorkstationIntegrations(id);
@@ -139,7 +139,7 @@ export function Integrations() {
   if (q.error)
     return (
       <>
-        <PageHeader title="Integrations" back={{ to: '/workstations', label: 'Workstations' }} />
+        <PageHeader title="Integrations" back={{ to: '/settings/computers', label: 'Workstations' }} />
         <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       </>
     );
@@ -153,7 +153,7 @@ export function Integrations() {
     <>
       <PageHeader
         title={`Integrations on ${page.workstation.name}`}
-        back={{ to: '/workstations', label: 'Workstations' }}
+        back={{ to: '/settings/computers', label: 'Workstations' }}
         sub={
           <span className="flex flex-wrap items-center gap-3">
             <ConnectionDot

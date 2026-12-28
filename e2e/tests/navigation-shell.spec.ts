@@ -13,7 +13,7 @@ async function signedIn(browser: Browser, viewport: { width: number; height: num
 }
 
 const MOVED_PAGES: { id: string; url: string }[] = [
-  { id: 'workstations', url: '/workstations' },
+  { id: 'workstations', url: '/settings/computers' },
   { id: 'intake', url: '/intake' },
   { id: 'discovery', url: '/discovery' },
   { id: 'boardroom', url: '/boardroom' },
@@ -94,7 +94,7 @@ test('the active entry follows the route: top-level pages, project pages (Projec
   await page.goto('/settings');
   await expectOnly('nav-settings');
   // a page that moved to Settings lights Settings
-  await page.goto('/workstations');
+  await page.goto('/settings/computers');
   await expectOnly('nav-settings');
   await page.goto('/ledger');
   await expectOnly('nav-settings');
@@ -163,7 +163,7 @@ test('the command palette finds the new destinations and the moved pages by thei
     .getByRole('option', { name: /Computers/i })
     .first()
     .click();
-  await expect(page).toHaveURL(/\/workstations/);
+  await expect(page).toHaveURL(/\/settings\/computers/);
   await page.context().close();
 });
 

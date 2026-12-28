@@ -11,6 +11,7 @@ import { PullRequests } from './components/pull-requests/PullRequestsPage.tsx';
 import { RouteError } from './components/RouteError.tsx';
 import { PageSkeleton } from './components/ui.tsx';
 import { ext } from './extension/index.ts';
+import { computersRedirect } from './lib/computers.ts';
 import { RELEASES_PATH } from './lib/paths.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Agents } from './pages/Agents.tsx';
@@ -105,10 +106,10 @@ import { Vaults } from './pages/Vaults.tsx';
 import { WorkflowBuilderPage } from './pages/WorkflowBuilderPage.tsx';
 import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
 import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
-import { Workstations } from './pages/Workstations.tsx';
 
 /**
- * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else gets Home.
+ * `/`: a person who was never shown the setup and whose organization has no project goes to the setup hub once
+ * (the hub's `landOnStart`, kept per person on the server); everyone else gets Home.
  */
 export function RootRedirect({ children }: { children?: ReactNode }) {
   const setup = useSetupChecklist();
@@ -125,6 +126,12 @@ export function RootRedirect({ children }: { children?: ReactNode }) {
 function ToDeliveryReleases() {
   const { search, hash } = useLocation();
   return <Navigate to={{ pathname: RELEASES_PATH, search, hash }} replace />;
+}
+
+/** An old address of the Computers page (`/workstations…`): the same computer and sub-page under Settings > Computers. */
+function ToComputers() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={computersRedirect(pathname, search, hash)} replace />;
 }
 
 function InterestRedirect({ tab }: { tab?: string }) {
@@ -208,10 +215,12 @@ export const routes = [
       { path: '/org/ceo', element: <Ceo /> },
       { path: '/costs', element: <Costs /> },
       { path: '/costs/benchmark', element: <BuilderBenchmark /> },
-      { path: '/workstations', element: <Workstations /> },
-      { path: '/workstations/:id/devops-log', element: <WorkstationDevopsLog /> },
-      { path: '/workstations/:id/integrations', element: <Integrations /> },
-      { path: '/workstations/:id/approvals', element: <WorkstationApprovals /> },
+      // old addresses of the Computers page (bookmarks, e-mails already sent, older desktop apps)
+      { path: '/workstations', element: <ToComputers /> },
+      { path: '/workstations/*', element: <ToComputers /> },
+      { path: '/settings/computers/:id/devops-log', element: <WorkstationDevopsLog /> },
+      { path: '/settings/computers/:id/integrations', element: <Integrations /> },
+      { path: '/settings/computers/:id/approvals', element: <WorkstationApprovals /> },
       { path: '/integrations', element: <IntegrationsIndex /> },
       { path: '/start/ai', element: <AiSignIn /> },
       { path: '/ai/plans', element: <AiPlans /> },

@@ -55,6 +55,8 @@ DOCKER_SOCKET_PATHS=(/var/run/docker.sock /run/docker.sock)
 SIGNED_RUNNER_FLOOR="1.10.0"
 LEGACY_RESULT=none
 QUARANTINE_DIR=""
+# The short command of this runner once it is in place (guildwise-runner[-<name>] in /usr/local/bin): install_short_command.
+SHORT_COMMAND=""
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'; C_RED=$'\033[31m'; C_RESET=$'\033[0m'
@@ -387,7 +389,7 @@ validate_app_flags() {
     bad_flag "--progress-file is 16 to 40 of a-z and 0-9."
   fi
   if [ -n "${OPT_PAIRING_CODE}" ] && ! [[ "${OPT_PAIRING_CODE}" =~ ^[A-Za-z0-9-]{4,20}$ ]]; then
-    bad_flag "--pairing-code is the code from the Workstations page."
+    bad_flag "--pairing-code is the code from the Computers page."
   fi
   if [ -n "${OPT_SERVER}" ] && [ "${OPT_SERVER%/}" != "${SERVER_URL}" ]; then
     bad_flag "--server ${OPT_SERVER} is not the server this installer came from (${SERVER_URL})."
@@ -469,6 +471,7 @@ ROOT_ACTIONS=(
   "install the root-owned tools and the rootless Docker binaries in ${ADMIN_DIR}"
   "create the runner user and its service; remove what 1.10.0 dropped (sudoers rules, a sealed sudo password)"
   "set up the runner's Docker (a subordinate id range, an AppArmor profile where needed, lingering)"
+  "place the runner's short command in /usr/local/bin (owned by root; it runs the runner as its own user)"
 )
 
 # A runner already lives on this computer: the dedicated user, its system service or LaunchDaemon, or files of a runner
@@ -486,7 +489,7 @@ link_preflight() {
   [ "${PAIRING_CODE}" = USED-CODE ] || return 0
   runner_installed_here && return 0
   printf '%s\n' 'This install link has expired or was already used.' >&2
-  printf '%s\n' "Make a new one: ${SERVER_URL}/workstations > Add a workstation, then run the new command." >&2
+  printf '%s\n' "Make a new one: ${SERVER_URL}/settings/computers > Add a computer, then run the new command." >&2
   report "connected" fail "install link already used"
   exit 1
 }
@@ -1018,6 +1021,22 @@ link_runner_commands() {
   as_runner ln -sfn "${RUNNER_ROOT}/current/dist/aom.mjs" "${BIN_DIR}/aom" 2>/dev/null || true
 }
 
+# The root-owned /usr/local/bin/<runner user> command (guildwise-admin command install): one short command per runner that
+# runs it as its own user. Placed on every run (install, repair, update), so an existing installation gets it too. Never
+# fatal: without it the texts show the full form. Not for your own user (its ~/.local/bin is on your PATH) or inside WSL.
+install_short_command() {
+  [ -n "${RUNNER_AS}" ] || return 0
+  [ "${IN_WSL:-0}" = 1 ] && return 0
+  local rc=0
+  run_admin command install >/dev/null 2>&1 || rc=$?
+  case "${rc}" in
+    0) SHORT_COMMAND="${RUNNER_NAME}"; good "Command ${SHORT_COMMAND} runs the runner as ${RUNNER_NAME} (in /usr/local/bin, owned by root)" ;;
+    3) warn "/usr/local/bin/${RUNNER_NAME} is not a Guildwise command and was left as it is; use: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner <command>" ;;
+    *) warn "Could not place the command /usr/local/bin/${RUNNER_NAME} (run: sudo ${ADMIN_HINT} command install   to see why); use: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner <command>" ;;
+  esac
+  return 0
+}
+
 # The signed-release proof the runner sends at pairing and in hello: the verified manifest and its signature, kept in the
 # runner root. An unsigned release leaves none (an old proof would not match it).
 keep_release_proof() {
@@ -1146,7 +1165,7 @@ pair_runner() {
   case "${out}" in
     *relink_refused*)
       warn "$(printf '%s\n' "${out}" | sed -n 's/^relink_refused ([a-z_]*): //p' | head -n1)"
-      warn "A NEW workstation would be created: it gets its own new DevOps engineer with every DevOps switch off, and the DevOps grant on this computer has to be given again. The old workstation stops working on this computer; when you unlink it on the Workstations page, its DevOps engineer is retired."
+      warn "A NEW workstation would be created: it gets its own new DevOps engineer with every DevOps switch off, and the DevOps grant on this computer has to be given again. The old workstation stops working on this computer; when you unlink it on the Computers page, its DevOps engineer is retired."
       # asked even under --yes: only a person at the keyboard (or --new-workstation) may say yes to this
       ask_typed_yes "Create a NEW workstation? Type yes to continue, anything else stops:" || die "Stopped: nothing was changed and this computer keeps its workstation." "To keep it, make the link while signed in to the same account. To create a new workstation anyway, run the command again with --new-workstation."
       if out="$(runner pair --server "${SERVER_URL}" --code "${PAIRING_CODE}" --name "${name}" ${extra[@]+"${extra[@]}"} --new-workstation 2>&1)"; then
@@ -1469,7 +1488,7 @@ sign_in_runner_user() {
 }
 
 sign_in_to_claude() {
-  if app_install; then note "Skipped: sign in from the Guildwise app or the Workstations page later."; return 0; fi
+  if app_install; then note "Skipped: sign in from the Guildwise app or the Computers page later."; return 0; fi
   if [ -n "${RUNNER_AS}" ]; then
     sign_in_runner_user
     return
@@ -1787,8 +1806,17 @@ lines_supported() {
   return 1
 }
 
+# A runner whose doctor prints the optional ("off") and warning states when asked (`--states 2`); an older one only
+# prints the v1 states.
+states_supported() {
+  local h
+  h="$(runner doctor --help 2>/dev/null)" || true
+  case "${h}" in *"--states"*) return 0 ;; esac
+  return 1
+}
+
 # The runner signs in to the AI and the code host itself (`connect <ai|github> --terminal`); an older runner keeps the
-# old Claude sign-in and leaves the code host to the Workstations page.
+# old Claude sign-in and leaves the code host to the Computers page.
 connect_supported() {
   local h
   h="$(runner connect --help 2>/dev/null)" || true
@@ -1830,6 +1858,8 @@ state_word() {
     ok) printf 'done' ;;
     needs_you) printf 'needs you' ;;
     waiting|running) printf 'waiting' ;;
+    optional) printf 'off' ;;
+    warning) printf 'warning' ;;
     *) printf 'failed' ;;
   esac
 }
@@ -1867,6 +1897,8 @@ fix_hint() {
     connect-code-hosting) printf 'To do: run guildwise-runner connect github --terminal' ;;
     add-ssh-key) printf "To do: add this computer's SSH key to your code host, or connect it under Settings > Code hosting." ;;
     free-disk-space) printf 'To do: free some disk space, then run guildwise-runner doctor' ;;
+    turn-on-virtualization) printf 'To do: turn on virtualization in the computer firmware settings, then restart' ;;
+    upgrade-to-wsl2) printf 'To do: open the Guildwise app and choose Fix' ;;
     *) printf 'To do: see this check on the install page.' ;;
   esac
 }
@@ -1877,8 +1909,9 @@ fix_hint() {
 # now, or its real state otherwise. Any other fix is one more line with the command or what to do, and no question.
 # Returns 1 when a check is still failed.
 run_checks() {
-  local out line state id fix runas title detail again before ok=0 records=()
-  out="$(runner doctor --lines 2>/dev/null)" || true
+  local out line state id fix runas title detail again before ok=0 records=() states=()
+  states_supported && states=(--states 2)
+  out="$(runner doctor --lines ${states[@]+"${states[@]}"} 2>/dev/null)" || true
   while IFS= read -r line; do [ -n "${line}" ] && records+=("${line}"); done <<<"${out}"
   for line in ${records[@]+"${records[@]}"}; do
     IFS=$'\t' read -r state id fix runas title detail <<<"${line}"
@@ -1891,6 +1924,17 @@ run_checks() {
         say "${title} … waiting: ${detail}"
         report_check "${id}" waiting "${title}" "${fix}" "${detail}"
         ;;
+      optional)
+        # Off or not set up yet (Docker off, no projects yet): never a problem, no question.
+        say "${title} … off: ${detail}"
+        report_check "${id}" optional "${title}" "${fix}" "${detail}"
+        ;;
+      warning)
+        # A real problem with no fix this run can offer: listed again in the summary, never failed.
+        say "${title} … warning: ${detail}"
+        report_check "${id}" warning "${title}" "${fix}" "${detail}"
+        WARNINGS+=("${title}: ${detail}")
+        ;;
       *)
         [ "${state}" = needs_you ] || state=failed
         say "${title} … $(state_word "${state}"): ${detail}"
@@ -1899,7 +1943,7 @@ run_checks() {
           if fix_runnable "${runas}"; then
             if ask_yn "Fix it now?" y; then
               run_fix "${runas}" "${fix}" || true
-              again="$(runner doctor --lines --only "${id}" 2>/dev/null | head -n 1)" || true
+              again="$(runner doctor --lines ${states[@]+"${states[@]}"} --only "${id}" 2>/dev/null | head -n 1)" || true
               before="${detail}"
               IFS=$'\t' read -r state _ _ _ _ detail <<<"${again}"
               detail="${detail:-${before}}"
@@ -1908,7 +1952,7 @@ run_checks() {
                 report_check "${id}" fixed "${title}" "${fix}" "${detail}"
                 continue
               fi
-              case "${state}" in needs_you|waiting|running) ;; *) state=failed ;; esac
+              case "${state}" in needs_you|waiting|running|optional|warning) ;; *) state=failed ;; esac
               say "${title} … $(state_word "${state}"): ${detail}"
               report_check "${id}" "${state/running/waiting}" "${title}" "${fix}" "${detail}"
             fi
@@ -1966,7 +2010,7 @@ wait_for_projects() {
   PROJECT_PROBLEMS=()
   if ! ready_supported; then
     PROJECTS_STATE=unknown
-    note "This runner version cannot check the projects; the Workstations page shows how they are prepared."
+    note "This runner version cannot check the projects; the Computers page shows how they are prepared."
     return 0
   fi
   note "Waiting for your projects to be cloned and prepared (up to 15 minutes; it carries on by itself after that)."
@@ -2017,7 +2061,7 @@ open_approvals_page() {
   local port url code tries=0
   for _ in $(seq 1 10); do port="$(approvals_port)"; [ -n "${port}" ] && break; sleep 1; done
   if [ -z "${port}" ]; then
-    note "The approvals page is not running yet; the Workstations page links to it once it is."
+    note "The approvals page is not running yet; the Computers page links to it once it is."
     return
   fi
   url="http://127.0.0.1:${port}/"
@@ -2061,7 +2105,7 @@ summary() {
   fi
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = preparing ]; then
     printf '%s%s is installed and still preparing your projects.%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
-    say "  It carries on by itself; follow it on ${SERVER_URL}/workstations (Development environment). You do not need to run the installer again."
+    say "  It carries on by itself; follow it on ${SERVER_URL}/settings/computers (Development environment). You do not need to run the installer again."
     report "summary" "done" "failed: still preparing"
     return
   fi
@@ -2070,10 +2114,14 @@ summary() {
     if [ "${SERVICE_MODE}" = background ]; then
       say "  This computer is connected now, but it will not start again by itself after a restart until systemd is on (see below)."
     else
-      say "  This computer now appears on the Workstations page and will start again by itself after a restart."
+      say "  This computer now appears on the Computers page and will start again by itself after a restart."
     fi
     [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
-    [ -n "${RUNNER_AS}" ] && say "  The runner runs as ${RUNNER_NAME} and works in its own clones; change its permissions with: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner setup"
+    if [ -n "${RUNNER_AS}" ] && [ -n "${SHORT_COMMAND}" ]; then
+      say "  The runner runs as ${RUNNER_NAME} and works in its own clones. Its commands: ${SHORT_COMMAND} <command> (for example: ${SHORT_COMMAND} setup to change its permissions, ${SHORT_COMMAND} approvals passkey add)."
+    elif [ -n "${RUNNER_AS}" ]; then
+      say "  The runner runs as ${RUNNER_NAME} and works in its own clones; change its permissions with: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner setup"
+    fi
     [ -n "${OPT_INSTANCE}" ] && say "  This is runner instance ${OPT_INSTANCE}, paired with ${SERVER_URL}; manage its root part with: sudo ${ADMIN_HINT} <command>"
     [ -n "${QUARANTINE_DIR}" ] && say "  The old runner is in ${QUARANTINE_DIR}; delete it after you have looked at it."
     if [ "${#WARNINGS[@]}" -gt 0 ]; then
@@ -2082,7 +2130,7 @@ summary() {
       local w; for w in "${WARNINGS[@]}"; do say "    - ${w}"; done
     fi
     say ""
-    say "  Next: open ${SERVER_URL}/workstations, then hire an agent onto this workstation."
+    say "  Next: open ${SERVER_URL}/settings/computers, then hire an agent onto this workstation."
     say "  Run this same command again any time to upgrade or repair the installation."
     report "summary" "done" "success"
   else

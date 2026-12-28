@@ -1978,8 +1978,8 @@ export function DevopsSwitchBlock({
       <Link
         to={
           typeof data.workstationId === 'string'
-            ? `/workstations?open=${data.workstationId}`
-            : '/workstations'
+            ? `/settings/computers?open=${data.workstationId}`
+            : '/settings/computers'
         }
         className="text-brand-text underline"
         data-testid="desk-devops-switch-link"

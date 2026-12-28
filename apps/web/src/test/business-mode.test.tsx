@@ -578,7 +578,10 @@ describe('Build something', () => {
     wrap(<BuildSomething project={project} />);
     await userEvent.click(await screen.findByTestId('build-something-open'));
     const steps = await screen.findByTestId('build-steps');
-    expect(within(steps).getByTestId('build-workstation')).toHaveAttribute('href', '/workstations?add=1');
+    expect(within(steps).getByTestId('build-workstation')).toHaveAttribute(
+      'href',
+      '/settings/computers?add=1',
+    );
     expect(within(steps).getByTestId('build-builder')).toHaveAttribute(
       'href',
       `/agents?hire=builder&projectId=${ID(70)}`,

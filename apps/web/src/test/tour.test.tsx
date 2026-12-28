@@ -14,6 +14,10 @@ import { type TourRole, tourSteps } from '../lib/tour.ts';
 import { resetVideoManifest } from '../lib/video-manifest.ts';
 import { Help } from '../pages/Help.tsx';
 import { manifestOf } from './video-fixtures.ts';
+import { markOld, withCurrentVideos } from './video-screens-helper.ts';
+
+// the tour is tested with the getting-started video marked current (its first step); the hidden case has its own tests
+withCurrentVideos();
 
 /** The entries the shell renders (main menu and Settings) plus the health line, as AppShell passes them. */
 const navIdsOf = (canManage: boolean) => [
@@ -49,7 +53,7 @@ describe('the tour steps', () => {
   });
 
   it('has no step about an Ask DevOps button, and every step points at an element the shell has', () => {
-    const shell = new Set(['palette', 'page-help']);
+    const shell = new Set(['palette', 'page-help', 'user-menu']);
     const tours: Array<[TourRole, string[]]> = [
       ['manager', ALL_NAV],
       ['member', MEMBER_NAV],
@@ -71,11 +75,12 @@ describe('the tour steps', () => {
     }
   });
 
-  it('pages that left the main menu have no step of their own; Help is anchored on Settings', () => {
+  it('pages that left the main menu have no step of their own; the Help step points at the account menu that holds Help', () => {
     const steps = tourSteps('manager', new Set(ALL_NAV));
     for (const gone of ['board', 'workstations', 'releases', 'ledger', 'intake', 'ceo'])
       expect(steps.map((s) => s.id)).not.toContain(gone);
-    expect(steps.find((s) => s.id === 'help')?.target).toBe('nav-settings');
+    expect(steps.find((s) => s.id === 'help')?.target).toBe('user-menu');
+    expect(steps.filter((s) => s.target === 'nav-settings').map((s) => s.id)).toEqual(['settings']);
     expect(steps.find((s) => s.id === 'agents')?.title).toBe('Team');
     expect(steps.find((s) => s.id === 'forms')?.title).toBe('Apps & forms');
   });
@@ -173,15 +178,35 @@ describe('the tour steps', () => {
     expect(only).toContain('home');
   });
 
-  it('every step has a title and text, and the health step names the Add a workstation wizard', () => {
+  it('every step has a title and text, and the health step names the Add a computer button', () => {
     for (const role of ['manager', 'member', 'guest', 'platform'] as const)
       for (const s of tourSteps(role, new Set(ALL_NAV))) {
         expect(s.title.length).toBeGreaterThan(2);
         expect(s.body.length).toBeGreaterThan(20);
       }
-    expect(tourSteps('manager', new Set(ALL_NAV)).find((s) => s.id === 'health')?.body).toMatch(
-      /Add a workstation/,
-    );
+    const health = tourSteps('manager', new Set(ALL_NAV)).find((s) => s.id === 'health')?.body;
+    expect(health).toMatch(/Add a computer/);
+    expect(health).not.toMatch(/Add a workstation/);
+  });
+
+  it('the texts describe the 2.0 screens: Home, Settings, Ask DevOps and Help', () => {
+    const by = (id: string) => tourSteps('manager', new Set(ALL_NAV)).find((s) => s.id === id);
+    const home = by('home')?.body ?? '';
+    expect(home).not.toMatch(/board of the project/);
+    expect(home).toMatch(/Desk/);
+    expect(home).toMatch(/current project/);
+    expect(by('settings')?.body).toMatch(/More pages/);
+    expect(by('settings')?.body).toMatch(/Computers, AI accounts/);
+    const ask = by('ask-devops');
+    expect(ask?.target).toBe('ask-devops');
+    expect(ask?.body).not.toMatch(/Ask followed by/);
+    expect(ask?.body).toMatch(/wrench/);
+    const help = by('help');
+    expect(help?.body).toMatch(/account menu/);
+    expect(help?.body).not.toMatch(/Help is under Settings/);
+    // the guest tour shares the same steps
+    const guest = tourSteps('guest', new Set(ALL_NAV));
+    expect(guest.find((s) => s.id === 'help')?.target).toBe('user-menu');
   });
 });
 
@@ -408,7 +433,7 @@ describe('the first-login tour', () => {
     expect(await screen.findByTestId('tour-offer')).toHaveTextContent('Add a workstation');
     await user.click(screen.getByTestId('tour-offer'));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByTestId('where')).toHaveTextContent('/workstations?add=1');
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/computers?add=1');
     expect(puts.at(-1)?.status).toBe('completed');
   });
 
@@ -664,10 +689,10 @@ function AddWindow() {
 }
 
 describe('the first tour opens only on the normal menu', () => {
-  it('does not open on /workstations?add=1 while setup is still the next step; it opens once setup is done', async () => {
+  it('does not open on /settings/computers?add=1 while setup is still the next step; it opens once setup is done', async () => {
     me = makeMe({ status: 'new', step: 0 });
     landOnStart = true;
-    const { qc } = mountAt('/workstations?add=1');
+    const { qc } = mountAt('/settings/computers?add=1');
     await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('new:0'));
     await settled();
     expect(screen.queryByTestId('tour')).toBeNull();
@@ -682,7 +707,7 @@ describe('the first tour opens only on the normal menu', () => {
   it('does not open while a window is open, and opens once it is closed', async () => {
     me = makeMe({ status: 'new', step: 0 });
     const user = userEvent.setup();
-    mountAt('/workstations?add=1', <AddWindow />);
+    mountAt('/settings/computers?add=1', <AddWindow />);
     expect(await screen.findByRole('dialog', { name: 'Add a computer' })).toBeInTheDocument();
     await settled();
     expect(screen.queryByTestId('tour')).toBeNull();
@@ -836,5 +861,87 @@ describe('a reload in the middle of the tour', () => {
       expect(sessionStorage.getItem(TOUR_RUNNING_KEY)).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('while the getting-started video shows the screens before 2.0 (hidden)', () => {
+  beforeEach(() => markOld());
+  /** The tour of `mount()`: video, welcome, home, desk, projects, settings, palette, page help, Ask DevOps, Help, done. */
+  const shownTotal = tourSteps('manager', NAV).length - 1;
+
+  const expectNoVideo = () => {
+    expect(screen.queryByTestId('tour-video')).toBeNull();
+    expect(screen.queryByTestId('getting-started-player')).toBeNull();
+    expect(screen.getByTestId('tour')).not.toHaveTextContent(/video/i);
+  };
+
+  it('opens on Welcome as step 1, with no Back, and keeps the saved step a list index', async () => {
+    me = makeMe({ status: 'new', step: 0 });
+    const user = userEvent.setup();
+    mount();
+    await screen.findByTestId('tour');
+    expect(screen.getByTestId('tour-title')).toHaveTextContent('Welcome to Guildwise HQ');
+    expect(screen.getByTestId('tour-progress')).toHaveTextContent(`Step 1 of ${shownTotal}`);
+    expect(screen.queryByTestId('tour-back')).toBeNull();
+    expectNoVideo();
+    await waitFor(() => expect(puts[0]).toEqual({ status: 'in_progress', step: 1 }));
+    await user.click(screen.getByTestId('tour-next'));
+    expect(screen.getByTestId('tour-title')).toHaveTextContent('Home');
+    expect(screen.getByTestId('tour-progress')).toHaveTextContent(`Step 2 of ${shownTotal}`);
+    expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 });
+    // Back stops at Welcome: the hidden video is passed over
+    await user.click(screen.getByTestId('tour-back'));
+    expect(screen.getByTestId('tour-title')).toHaveTextContent('Welcome');
+    expect(screen.queryByTestId('tour-back')).toBeNull();
+  });
+
+  it('Help starts it again on Welcome', async () => {
+    me = makeMe({ status: 'completed', step: 10 });
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'replay' }));
+    expect(await screen.findByTestId('tour-title')).toHaveTextContent('Welcome to Guildwise HQ');
+    expect(screen.getByTestId('tour-progress')).toHaveTextContent(`Step 1 of ${shownTotal}`);
+    expectNoVideo();
+    await waitFor(() => expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 1 }));
+  });
+
+  it('resumes a saved step at the same step, counted without the video', async () => {
+    me = makeMe({ status: 'dismissed', step: 3 });
+    const user = userEvent.setup();
+    mount();
+    // what Help shows: "You stopped at step 3"
+    await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('dismissed:2'));
+    await user.click(screen.getByRole('button', { name: 'resume' }));
+    const card = await screen.findByTestId('tour');
+    expect(card).toHaveAttribute('data-step', tourSteps('manager', NAV)[3]?.id);
+    expect(screen.getByTestId('tour-progress')).toHaveTextContent(`Step 3 of ${shownTotal}`);
+    expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 3 });
+  });
+
+  it('a saved step on the hidden video resumes on Welcome', async () => {
+    me = makeMe({ status: 'dismissed', step: 0 });
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'resume' }));
+    expect(await screen.findByTestId('tour-title')).toHaveTextContent('Welcome to Guildwise HQ');
+    expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 1 });
+  });
+
+  it('after a reload the continue offer counts the steps the way the card does', async () => {
+    me = makeMe({ status: 'new', step: 0 });
+    const user = userEvent.setup();
+    const first = mountAt('/desk');
+    await screen.findByTestId('tour');
+    await user.click(screen.getByTestId('tour-next'));
+    await waitFor(() => expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 }));
+    first.unmount();
+    mountAt('/desk');
+    const offer = await screen.findByTestId('tour-continue-offer');
+    expect(offer).toHaveTextContent(`You were at step 2 of ${shownTotal}.`);
+    await user.click(screen.getByTestId('tour-continue'));
+    expect(await screen.findByTestId('tour-progress')).toHaveTextContent(`Step 2 of ${shownTotal}`);
+    expect(screen.getByTestId('tour')).toHaveAttribute('data-step', 'home');
+    expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 });
   });
 });

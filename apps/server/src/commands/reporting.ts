@@ -11,6 +11,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { reportingOf } from '../ceo/prefs.ts';
 import { loadCeo } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
+import { one } from '../db/sql.ts';
 import { badRequest, forbidden } from '../errors.ts';
 import { orgScope, userActor, userScope } from './common.ts';
 
@@ -86,6 +87,24 @@ export async function markWhatsNewSeen(
     {
       streamId: streamId.user(user.id),
       event: { type: 'UserWhatsNewSeen', payload: { userId: user.id, entryIds: [...new Set(entryIds)] } },
+      actor: userActor(user.id),
+      scope: userScope(user.id),
+    },
+  ]);
+}
+
+/** The setup hub was shown to the user once; `/` stops sending them to it. Appends nothing when already set. */
+export async function markSetupStartSeen(ctx: Ctx, user: AuthSession['user']): Promise<void> {
+  const r = await one<{ seen: boolean }>(
+    ctx.pool,
+    'SELECT setup_start_seen_at IS NOT NULL AS seen FROM users WHERE id=$1',
+    [user.id],
+  );
+  if (r?.seen) return;
+  await ctx.store.append([
+    {
+      streamId: streamId.user(user.id),
+      event: { type: 'UserSetupStartSeen', payload: { userId: user.id } },
       actor: userActor(user.id),
       scope: userScope(user.id),
     },

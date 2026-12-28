@@ -78,9 +78,12 @@ function realDoctor(): PreflightCheck[] {
   return (JSON.parse(r.stdout) as { checks: PreflightCheck[] }).checks;
 }
 
+/** Lines of the real doctor that depend on how this host is set up, not on the app under test: shown as ok. */
+const HOST_ONLY = new Set(['merge-check', 'pnpm']);
+
 function report(): AppChecks['report'] {
   const checks = realDoctor().map((c) => {
-    if (allOk) return { ...c, state: 'ok' as const };
+    if (allOk || HOST_ONLY.has(c.id)) return { ...c, state: 'ok' as const };
     const b = broken.get(c.id);
     return b ? { ...c, ...b } : c;
   });
@@ -565,7 +568,7 @@ test('the help page has the desktop app section', async () => {
   )?.newPage();
   if (!help) throw new Error('no browser');
   await help.goto(`${BASE_URL}/help/workstations-and-installer`);
-  await expect(help.getByRole('heading', { name: 'The Guildwise app' })).toBeVisible();
+  await expect(help.getByRole('heading', { name: 'The Guildwise app', exact: true })).toBeVisible();
   for (const words of ['Fix all', 'Try again as administrator', 'Set up this computer', 'Pairing code'])
     await expect(help.getByText(words).first()).toBeVisible();
   await help.close();

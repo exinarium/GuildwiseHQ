@@ -5,6 +5,7 @@ import { useMarkWhatsNewSeen } from '../../api/queries/whatsNew.ts';
 import { helpBase } from '../../help/articles.ts';
 import { Markdown } from '../../help/Markdown.tsx';
 import { useOrgTerms } from '../../lib/terms.ts';
+import { publishedVideo } from '../../lib/videos.ts';
 import { entriesFor, unseenFor, type WhatsNewEntry } from '../../whats-new/entries.ts';
 import { useTour } from '../tour/TourContext.tsx';
 import { Button, Dialog } from '../ui.tsx';
@@ -15,6 +16,12 @@ const dateLabel = (d: string): string =>
     month: 'long',
     day: 'numeric',
   });
+
+/**
+ * An entry about a video is offered only while that video is shown (not one of screens the app no longer has). The
+ * entry files stay as they are: the public release notes read them too.
+ */
+const videoShown = (e: WhatsNewEntry): boolean => !e.video || !!publishedVideo(e.video);
 
 /** The list of entries, newest first: title, date, body and a "Learn more" link to the help article. */
 export function WhatsNewDialog({
@@ -79,7 +86,7 @@ export function WhatsNewHost() {
   const me = useMe();
   const tour = useTour();
   const mark = useMarkWhatsNewSeen();
-  const pending = useMemo(() => (me.data ? unseenFor(me.data) : []), [me.data]);
+  const pending = useMemo(() => (me.data ? unseenFor(me.data).filter(videoShown) : []), [me.data]);
   const tourBusy = tour.active || tour.offering || (tour.available && tour.status === 'new');
   const enabled = me.data?.features.whatsNew === true && !tourBusy;
   if (!enabled || pending.length === 0) return null;
@@ -89,5 +96,5 @@ export function WhatsNewHost() {
 /** The whole list for the user, for the Help page ("What's new"), reopened at any time; closing it marks nothing. */
 export function useAllWhatsNew(): WhatsNewEntry[] {
   const me = useMe();
-  return useMemo(() => (me.data ? entriesFor(me.data) : []), [me.data]);
+  return useMemo(() => (me.data ? entriesFor(me.data).filter(videoShown) : []), [me.data]);
 }

@@ -15,6 +15,7 @@ import {
   resolveClaudeCredential,
   SETUP_TOKEN_DAYS,
 } from './claude-store.ts';
+import { claudeNextStep, exitReason, failureMessage } from './login-failure.ts';
 import type { LoginSpec, ParseResult, Transcript } from './session.ts';
 import { findUrl } from './terminal.ts';
 import {
@@ -32,15 +33,74 @@ export const hostAllowed = (host: string, allowed: readonly string[]): boolean =
 
 /** The token `claude setup-token` prints (a year-long OAuth token). */
 export const SETUP_TOKEN_RE = /sk-ant-oat01-[A-Za-z0-9_-]{20,}/g;
+export const SETUP_TOKEN_PREFIX = 'sk-ant-oat01-';
+/** Characters after the prefix in a whole token. Real tokens are longer (about 95); anything shorter was cut. */
+export const SETUP_TOKEN_MIN_BODY = 80;
+const TOKEN_LINE = /^[A-Za-z0-9_-]+$/;
+const MAX_JOINED_LINES = 4;
+const MAX_TOKEN_LENGTH = 300;
+
+/** A whole setup token: the prefix and at least `SETUP_TOKEN_MIN_BODY` token characters, nothing else. */
+export const isWholeSetupToken = (s: string): boolean =>
+  s.startsWith(SETUP_TOKEN_PREFIX) &&
+  s.length - SETUP_TOKEN_PREFIX.length >= SETUP_TOKEN_MIN_BODY &&
+  TOKEN_LINE.test(s.slice(SETUP_TOKEN_PREFIX.length));
+
+const CUT_SHORT = 'Claude printed a token that was cut short, so nothing was saved.';
+
+/**
+ * The setup token in cleaned terminal text, joined across the lines a narrow terminal wrapped it over. The last one
+ * printed counts (the screen is redrawn). `pending`: the token is at the very end of a running CLI's output, so more of
+ * it may still come; `partial`: it ended but is too short to be whole.
+ */
+export function findSetupToken(
+  text: string,
+  ended: boolean,
+): { token: string } | { partial: true } | { pending: true } | undefined {
+  const lines = text.split('\n');
+  let found: { token: string; line: number; rest: string } | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    let at = line.indexOf(SETUP_TOKEN_PREFIX);
+    while (at >= 0) {
+      const body = /^[A-Za-z0-9_-]*/.exec(line.slice(at + SETUP_TOKEN_PREFIX.length))?.[0] ?? '';
+      let token = SETUP_TOKEN_PREFIX + body;
+      const rest = line.slice(at + token.length);
+      let last = i;
+      // the token reached the end of its line: a narrow terminal may have wrapped it onto the next ones
+      if (rest === '')
+        while (
+          last + 1 < lines.length &&
+          last - i < MAX_JOINED_LINES &&
+          TOKEN_LINE.test(lines[last + 1] as string) &&
+          token.length + (lines[last + 1] as string).length <= MAX_TOKEN_LENGTH
+        ) {
+          last += 1;
+          token += lines[last] as string;
+        }
+      found = { token, line: last, rest };
+      at = line.indexOf(SETUP_TOKEN_PREFIX, at + SETUP_TOKEN_PREFIX.length);
+    }
+  }
+  if (!found) return undefined;
+  const after = found.rest + lines.slice(found.line + 1).join('\n');
+  const terminated = ended || /\S/.test(after);
+  if (!terminated) return { pending: true };
+  // "sk-ant-oat01-..." in help text is a placeholder, not a cut token
+  if (found.token === SETUP_TOKEN_PREFIX) return undefined;
+  return isWholeSetupToken(found.token) ? { token: found.token } : { partial: true };
+}
 
 /**
  * Matchers for `claude setup-token` (recorded under apps/runner/test/fixtures/integrations): the Ink screen prints
  * "Browser didn't open? Use the url below", an OSC 8 link, then "Paste code here if prompted >". A wrong code gives
- * "OAuth error: ... Press Enter to retry"; a good one prints the token.
+ * "OAuth error: ... Press Enter to retry"; a good one prints the token, which is taken only once it is whole.
  */
 export function parseSetupToken(t: Transcript): ParseResult {
-  const tokens = [...t.text.matchAll(SETUP_TOKEN_RE)].map((m) => m[0]);
-  if (tokens.length > 0) return { done: true, secrets: [tokens[tokens.length - 1] as string] };
+  const found = findSetupToken(t.text, t.ended === true);
+  if (found && 'token' in found) return { done: true, secrets: [found.token] };
+  if (found && 'partial' in found) return { failed: failureMessage(CUT_SHORT, claudeNextStep()) };
+  if (found && 'pending' in found) return {};
   if (/OAuth error/i.test(t.sinceInput))
     return { failed: 'Anthropic did not accept the code. Start the sign-in again and paste the new code.' };
   const url = findUrl(t.raw, (u) => hostAllowed(u.hostname, CLAUDE_SIGN_IN_HOSTS));
@@ -246,6 +306,11 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (!value) return { error: 'Nothing was entered.', code: 'failed' };
     if (method !== 'api_key' && method !== 'oauth_token')
       return { error: 'This method cannot be connected from here.', code: 'unsupported' };
+    if (method === 'oauth_token' && value.startsWith(SETUP_TOKEN_PREFIX) && !isWholeSetupToken(value))
+      return {
+        error: 'This token is cut short. Copy the whole line `claude setup-token` printed.',
+        code: 'failed',
+      };
     // Check the candidate under a throwaway environment first: nothing is saved when Claude says the credential is bad.
     const env: NodeJS.ProcessEnv = { ...process.env };
     delete env.ANTHROPIC_API_KEY;
@@ -288,9 +353,13 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
 
   /** The interactive method the app starts for the runner's own main sign-in (`ai-connect.ts`). */
   private mainSignInMethod(): 'claude_login' | 'setup_token' {
-    return signInRoute('claude-code', this.env.runnerUserMode?.() ?? 'current').method as
+    return signInRoute('claude-code', this.env.runnerUserMode?.() ?? 'current', this.platform()).method as
       | 'claude_login'
       | 'setup_token';
+  }
+
+  private platform(): NodeJS.Platform {
+    return this.env.platform ?? process.platform;
   }
 
   /** Installs Claude Code for the runner user (`runtime-install.ts`), then reports the new state. */
@@ -317,13 +386,16 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       cwd: this.env.sessionCwd,
       parse: parseSetupToken,
       terminalHint: 'claude setup-token',
-      finish: async ({ secrets }) => {
-        const token = secrets.find((s) => s.startsWith('sk-ant-oat01-'));
-        if (!token)
-          return {
-            error:
-              'The sign-in ended without a token. Use the terminal: run `claude setup-token`, then paste the token under "A token made elsewhere".',
-          };
+      finish: async ({ secrets, exitCode, signal, transcript }) => {
+        // the longest whole token, never the first match: a chunk may have ended in the middle of it
+        const token = secrets.filter(isWholeSetupToken).sort((a, b) => b.length - a.length)[0];
+        if (!token) {
+          const next = claudeNextStep(this.platform());
+          const seen = findSetupToken(transcript.text, true);
+          if (seen && 'partial' in seen) return { error: failureMessage(CUT_SHORT, next) };
+          const why = exitReason({ what: 'claude setup-token', exitCode, signal, text: transcript.raw });
+          return { error: failureMessage(`The sign-in failed: ${why}.`, next) };
+        }
         const cred = { authMode: 'oauth', oauthToken: token, via: 'web', method: 'setup_token' } as const;
         if (instance === '') this.env.claudeStore.save(cred);
         else this.saveAccountToken(instance, cred);
@@ -359,7 +431,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       cwd: this.env.sessionCwd,
       parse: parseClaudeAuthLogin,
       terminalHint: 'claude auth login --claudeai',
-      finish: async () => {
+      finish: async ({ exitCode, signal, transcript }) => {
         const r = await this.env.exec.run(bin, ['auth', 'status', '--json'], { timeoutMs: 15_000, env });
         let loggedIn = false;
         try {
@@ -367,7 +439,15 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
         } catch {
           // not JSON: not signed in
         }
-        if (!loggedIn) return { error: 'Sign-in did not finish. Start it again.' };
+        if (!loggedIn)
+          return {
+            error: failureMessage(
+              exitCode !== 0 || signal
+                ? `Sign-in did not finish: ${exitReason({ what: 'claude auth login', exitCode, signal, text: transcript.raw })}.`
+                : 'Sign-in did not finish.',
+              'Start it again.',
+            ),
+          };
         this.env.log?.info('claude main account: sign-in finished');
         await this.env.claude.afterChange();
         return this.status('');
@@ -428,7 +508,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       cwd: this.env.sessionCwd,
       parse: parseClaudeAuthLogin,
       terminalHint: hint,
-      finish: async () => {
+      finish: async ({ exitCode, signal, transcript }) => {
         const r = await this.env.exec.run(bin, ['auth', 'status', '--json'], {
           timeoutMs: 15_000,
           env: { CLAUDE_CONFIG_DIR: dir, ...NO_TOKEN_ENV },
@@ -444,7 +524,14 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
         }
         if (!loggedIn) {
           log?.warn(`claude account ${key}: sign-in did not finish`, { configDir: dir });
-          return { error: `Sign-in did not finish. Run ${hint} on the workstation.` };
+          return {
+            error: failureMessage(
+              exitCode !== 0 || signal
+                ? `Sign-in did not finish: ${exitReason({ what: 'claude auth login', exitCode, signal, text: transcript.raw })}.`
+                : 'Sign-in did not finish.',
+              `Run ${hint} on the workstation.`,
+            ),
+          };
         }
         log?.info(`claude account ${key}: sign-in finished`, { configDir: dir });
         const acct = registry.get(key);

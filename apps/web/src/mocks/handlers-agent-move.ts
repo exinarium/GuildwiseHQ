@@ -53,6 +53,7 @@ export const agentMoveHandlers = [
           mine: true,
           agentCount: 4,
           runningCount: 1,
+          unlinkedBy: 'uninstall',
         },
       ],
     }),

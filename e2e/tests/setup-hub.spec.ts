@@ -19,6 +19,14 @@ async function signIn(page: Page) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+// /start opens by itself only on the first visit; later sign-ins land on Home, so open the hub on purpose.
+async function signInAndOpenSetup(page: Page) {
+  await signIn(page);
+  await expect(page).not.toHaveURL(/\/login/);
+  await page.goto('/start');
+  await expect(page).toHaveURL(/\/start$/);
+}
+
 test.beforeAll(async () => {
   await inviteAndAccept(await apiAs(ADMIN.email, ADMIN.password), HUB);
 });
@@ -45,11 +53,37 @@ test('a new organization lands on /start: four steps in order, the first one cur
   await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
 });
 
+test('leaving the setup works and it does not come back by itself: logo, Go to Home, reload, a new browser', async ({
+  page,
+  browser,
+}) => {
+  await signInAndOpenSetup(page);
+  // the logo (named Home) leads to the empty Home without a bounce back
+  await page.getByRole('link', { name: 'Home' }).first().click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByTestId('home-empty')).toBeVisible();
+  await expect(page.getByTestId('finish-setup-card')).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId('home-empty')).toBeVisible();
+  await expect(page).not.toHaveURL(/\/start/);
+  // Go to Home is there while setup is open
+  await page.goto('/start');
+  await page.getByTestId('hub-go-home').click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByTestId('home-empty')).toBeVisible();
+  // the flag is stored with the person: a new browser lands on Home too
+  const ctx = await browser.newContext();
+  const p2 = await ctx.newPage();
+  await signIn(p2);
+  await expect(p2.getByTestId('home-empty')).toBeVisible();
+  await expect(p2).not.toHaveURL(/\/start/);
+  await ctx.close();
+});
+
 test('each step links to the screen that completes it', async ({ page }) => {
-  await signIn(page);
-  await expect(page).toHaveURL(/\/start$/);
+  await signInAndOpenSetup(page);
   const hrefs: Record<string, string> = {
-    computer: '/workstations?add=1',
+    computer: '/settings/computers?add=1',
     ai: '/integrations?focus=claude-code',
     code: '/integrations?focus=github',
     project: '/new',
@@ -58,7 +92,7 @@ test('each step links to the screen that completes it', async ({ page }) => {
     await expect(row(page, id)).toHaveAttribute('href', href);
   }
   await row(page, 'computer').click();
-  await expect(page).toHaveURL(/\/workstations\?add=1/);
+  await expect(page).toHaveURL(/\/settings\/computers\?add=1/);
   await expect(page.getByTestId('add-workstation')).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/start$/);
@@ -77,8 +111,7 @@ test('each step links to the screen that completes it', async ({ page }) => {
 
 test('on a phone the project step opens the 2.0 page /new', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page);
-  await expect(page).toHaveURL(/\/start$/);
+  await signInAndOpenSetup(page);
   await row(page, 'project').click();
   await expect(page).toHaveURL(/\/new$/);
   await expect(page.getByRole('link', { name: 'Fill in the form yourself' })).toBeVisible();
@@ -87,8 +120,7 @@ test('on a phone the project step opens the 2.0 page /new', async ({ page }) => 
 test('finishing steps updates the hub without a reload; a reload resumes at the first open step; no credentials in the response', async ({
   page,
 }) => {
-  await signIn(page);
-  await expect(page).toHaveURL(/\/start$/);
+  await signInAndOpenSetup(page);
   // a marker on the window survives only while the page is not reloaded
   await page.evaluate(() => {
     (window as unknown as { __noReload: boolean }).__noReload = true;
@@ -156,15 +188,18 @@ test('finishing steps updates the hub without a reload; a reload resumes at the 
   await page.getByTestId('finish-setup-card').getByRole('link', { name: 'Continue' }).click();
   await expect(page).toHaveURL(/\/start$/);
   await expect(row(page, 'project')).toHaveAttribute('data-current', 'true');
+  // Home stays Home: the empty Home with the card at 3 of 4 and the call to action, no redirect to /start
   await page.goto('/');
-  await expect(page).toHaveURL(/\/start$/);
+  await expect(page).not.toHaveURL(/\/start/);
+  await expect(page.getByTestId('home-empty')).toBeVisible();
+  await expect(page.getByTestId('finish-setup-card')).toContainText('3 of 4 steps done');
+  await expect(page.getByRole('link', { name: 'Start your first project' })).toBeVisible();
 });
 
 test('all four done: the all-done state, no Finish setting up card, no redirect to /start', async ({
   page,
 }) => {
-  await signIn(page);
-  await expect(page).toHaveURL(/\/start$/);
+  await signInAndOpenSetup(page);
   const api = await apiAs(HUB.email, HUB.password);
   const res = await api.post('/api/projects', { data: { key: 'HUB', name: 'Hub project' } });
   expect(res.status(), await res.text()).toBe(201);

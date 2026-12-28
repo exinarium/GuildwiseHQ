@@ -263,7 +263,7 @@ export async function rebuildProjections(
       await exec(tx, `CREATE TEMP TABLE _save_${s.table} ON COMMIT DROP AS SELECT * FROM ${s.table}`);
     await exec(
       tx,
-      'CREATE TEMP TABLE _save_users ON COMMIT DROP AS SELECT id, last_login_at, last_org_id, tour_status, tour_step FROM users',
+      'CREATE TEMP TABLE _save_users ON COMMIT DROP AS SELECT id, last_login_at, last_org_id, tour_status, tour_step, setup_start_seen_at FROM users',
     );
     // Columns of workstations the runner reports (not events), among them the safety settings it last reported (migration 3053).
     await exec(
@@ -313,6 +313,12 @@ export async function rebuildProjections(
       tx,
       `UPDATE users u SET tour_status = s.tour_status, tour_step = s.tour_step FROM _save_users s
         WHERE u.id = s.id AND u.tour_status IS NULL AND s.tour_status IS NOT NULL`,
+    );
+    // Users marked seen by migration 3080 (before it had events) keep that; an event replayed above wins.
+    await exec(
+      tx,
+      `UPDATE users u SET setup_start_seen_at = s.setup_start_seen_at FROM _save_users s
+        WHERE u.id = s.id AND u.setup_start_seen_at IS NULL AND s.setup_start_seen_at IS NOT NULL`,
     );
     await exec(
       tx,

@@ -4,6 +4,7 @@ import {
   isAckedFromRunner,
   isAckedFromServer,
   makeEnvelope,
+  RUNNER_LEAVE_PATH,
   RUNNER_SUBPROTOCOL,
   type RunnerToServerType,
   type ServerToRunner,
@@ -39,6 +40,13 @@ export function backoffDelay(
 
 export function toWsUrl(serverUrl: string): string {
   const u = new URL('/api/runner/ws', serverUrl);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : u.protocol === 'http:' ? 'ws:' : u.protocol;
+  return u.toString();
+}
+
+/** The one-shot leave socket of a server (`RUNNER_LEAVE_PATH`), as a ws(s) URL. */
+export function toLeaveUrl(serverUrl: string): string {
+  const u = new URL(RUNNER_LEAVE_PATH, serverUrl);
   u.protocol = u.protocol === 'https:' ? 'wss:' : u.protocol === 'http:' ? 'ws:' : u.protocol;
   return u.toString();
 }

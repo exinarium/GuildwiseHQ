@@ -85,6 +85,9 @@ describe('Settings > AI accounts (s-05)', () => {
   it('"Add an AI account" opens the AI sign-in page; "Open Computers" still goes to Computers', () => {
     renderIt(<SettingsAi />);
     expect(screen.getByRole('link', { name: 'Add an AI account' })).toHaveAttribute('href', '/start/ai');
-    expect(screen.getByRole('link', { name: 'Open Computers' })).toHaveAttribute('href', '/workstations');
+    expect(screen.getByRole('link', { name: 'Open Computers' })).toHaveAttribute(
+      'href',
+      '/settings/computers',
+    );
   });
 });

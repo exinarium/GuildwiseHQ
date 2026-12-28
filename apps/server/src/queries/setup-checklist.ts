@@ -53,12 +53,13 @@ export async function getSetupChecklist(
   orgId: string,
   role: OrgRole | null,
 ): Promise<SetupChecklist> {
-  const dismissed =
-    (
-      await one<{ d: boolean }>(ctx.pool, 'SELECT setup_checklist_dismissed AS d FROM users WHERE id=$1', [
-        userId,
-      ])
-    )?.d === true;
+  const prefs = await one<{ d: boolean; s: boolean }>(
+    ctx.pool,
+    'SELECT setup_checklist_dismissed AS d, setup_start_seen_at IS NOT NULL AS s FROM users WHERE id=$1',
+    [userId],
+  );
+  const dismissed = prefs?.d === true;
+  const startSeen = prefs?.s === true;
   if (role === null) return { steps: [], doneCount: 0, complete: false, dismissed, hub: null };
   const manager = isOrgManager({ orgRole: role });
   const org = await one<{ plan: string; features: unknown }>(
@@ -142,6 +143,7 @@ export async function getSetupChecklist(
     userId,
     manager,
     business,
+    startSeen,
   });
 
   const checklist = summarize(
@@ -342,7 +344,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
         hint: 'The machine that runs your agents: your own computer, a VPS or a GitHub Codespace. A DevOps engineer for it is hired automatically.',
         done: f.workstation,
         actionable: true,
-        link: f.workstation ? null : '/workstations?add=1',
+        link: f.workstation ? null : '/settings/computers?add=1',
       },
       {
         id: 'team',
@@ -371,7 +373,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
       hint: 'The computer that runs your agents: your own machine or a server you rent.',
       done: f.workstation,
       actionable: true,
-      link: f.workstation ? null : '/workstations?add=1',
+      link: f.workstation ? null : '/settings/computers?add=1',
     },
     {
       id: 'team',

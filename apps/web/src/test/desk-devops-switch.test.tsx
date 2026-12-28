@@ -34,7 +34,7 @@ describe('Desk: a DevOps request waiting for a switch', () => {
     });
     const link = screen.getByTestId('desk-devops-switch-link');
     expect(link.textContent).toBe('Turn on “Install packages and tools” for Studio');
-    expect(link.getAttribute('href')).toBe(`/workstations?open=${WS}`);
+    expect(link.getAttribute('href')).toBe(`/settings/computers?open=${WS}`);
     expect(screen.getByTestId('desk-devops-switch-command-text').textContent).toBe(CMD);
   });
 

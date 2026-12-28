@@ -2,6 +2,7 @@ import {
   checkIdOf,
   type HealthComputer,
   type HealthSection,
+  isQuietState,
   type OrgHealthResponse,
   PREFLIGHT_FIX_IDS,
   type PreflightCheck,
@@ -46,8 +47,8 @@ export function fixFor(fixId: PreflightFixId, computerId: string): HealthFix {
     'add-ssh-key': { label: 'Connect', to: SECTION_PATH.code },
     'sign-in-ai': { label: 'Sign in', to: SECTION_PATH.ai },
     'install-ai-runtime': { label: 'Sign in', to: SECTION_PATH.ai },
-    'create-approval-passkey': { label: 'Fix', to: `/workstations/${computerId}/approvals` },
-    'trust-approval-passkey': { label: 'Fix', to: `/workstations/${computerId}/approvals` },
+    'create-approval-passkey': { label: 'Fix', to: `/settings/computers/${computerId}/approvals` },
+    'trust-approval-passkey': { label: 'Fix', to: `/settings/computers/${computerId}/approvals` },
     'free-disk-space': { label: 'Fix', to: computerAnchor(computerId) },
     'install-wsl2': { label: 'Fix', to: computerAnchor(computerId) },
     'upgrade-to-wsl2': { label: 'Fix', to: computerAnchor(computerId) },
@@ -98,8 +99,9 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
+/** `optional` (off, not set up) is never a problem; a `warning` is shown like a waiting line, never as failing. */
 const toneOf = (state: PreflightCheck['state']): LineTone =>
-  state === 'ok' ? 'ok' : state === 'failed' || state === 'needs_you' ? 'failing' : 'waiting';
+  isQuietState(state) ? 'ok' : state === 'failed' || state === 'needs_you' ? 'failing' : 'waiting';
 
 function since(iso: string, now: number): string {
   const mins = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
@@ -144,7 +146,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       detail: 'No computer connected',
       tone: 'failing',
       section: 'computers',
-      fix: { label: 'Connect', to: '/workstations?add=1' },
+      fix: { label: 'Connect', to: '/settings/computers?add=1' },
     });
   } else {
     const names = online.map((c) => c.name);
@@ -211,7 +213,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
     }
     const bad = worstOf(
       c.preflight.checks
-        .filter((r) => sectionOfRecord(r.id) === 'computers' && r.state !== 'ok')
+        .filter((r) => sectionOfRecord(r.id) === 'computers' && !isQuietState(r.state))
         .map((r) => ({ r })),
     );
     if (!bad) continue;
@@ -256,7 +258,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       );
       return;
     }
-    const bad = worstOf(list.filter((x) => x.r.state !== 'ok'));
+    const bad = worstOf(list.filter((x) => !isQuietState(x.r.state)));
     if (!bad) {
       lines.push({ key, title, detail: okDetail(list), tone: 'ok', section });
       return;
@@ -344,7 +346,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
   // 8. Approval passkey
   const passkeys = recordsOf(reporting, 'devices').filter((x) => checkIdOf(x.r.id) === 'approval-passkey');
   const okKey = passkeys.find((x) => x.r.state === 'ok');
-  const badKey = worstOf(passkeys.filter((x) => x.r.state !== 'ok'));
+  const badKey = worstOf(passkeys.filter((x) => !isQuietState(x.r.state)));
   if (online.length === 0 || passkeys.length === 0)
     lines.push({
       key: 'passkey',
@@ -371,7 +373,10 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       detail: badKey.r.detail,
       tone: toneOf(badKey.r.state),
       section: 'devices',
-      fix: recordFix(badKey.r, badKey.c.id, { label: 'Fix', to: `/workstations/${badKey.c.id}/approvals` }),
+      fix: recordFix(badKey.r, badKey.c.id, {
+        label: 'Fix',
+        to: `/settings/computers/${badKey.c.id}/approvals`,
+      }),
     });
 
   return lines;

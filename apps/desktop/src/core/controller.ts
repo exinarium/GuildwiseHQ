@@ -42,7 +42,7 @@ import {
   withSafety,
 } from './safety-step.ts';
 import type { ServiceState } from './service.ts';
-import { type FixMemory, type SetupView, setupView } from './setup-steps.ts';
+import { type FixMemory, type FixWeb, type SetupView, setupView } from './setup-steps.ts';
 import type { WindowsAdminFix } from './windows-admin.ts';
 import type { WinSetupView } from './windows-flow.ts';
 import type { WinAction, WinAdminOutcome, WinPhase, WinSetupState } from './windows-setup.ts';
@@ -165,6 +165,12 @@ export const LINK_RETRY_MS = 60_000;
 const EMPTY: FixMemory = { results: {}, refused: [], inFlight: [] };
 
 /** The runner refused the app's token (the API client's error carries the HTTP status). */
+/** The first organization that names its server and this computer's id there (older runners name neither). */
+function fixWebOf(status: AppStatus | null): FixWeb | undefined {
+  const org = status?.organizations.find((o) => o.server && o.computerId);
+  return org?.server && org.computerId ? { server: org.server, computerId: org.computerId } : undefined;
+}
+
 const isUnauthorized = (e: unknown): boolean =>
   typeof e === 'object' && e !== null && (e as { status?: unknown }).status === 401;
 
@@ -214,6 +220,7 @@ export class Controller {
       this.d.os,
       next.memory,
       next.status?.organizations[0]?.name,
+      fixWebOf(next.status),
     );
     if (next.install) next.view = installView(next.view, next.install);
     else
@@ -531,6 +538,14 @@ export class Controller {
 
   /** Fix (one line: its record id) or Fix all ('all'): at most ONE system prompt, then re-check. */
   async fix(selection: string | 'all'): Promise<void> {
+    // a fix the person does: Open takes them to its web page, nothing runs here
+    const open = [...this.state.view.steps.flatMap((s) => s.checks), ...this.state.view.more].find(
+      (l) => l.id === selection && l.button === 'open',
+    );
+    if (open?.href) {
+      await Promise.resolve(this.d.openUrl?.(open.href)).catch(() => {});
+      return;
+    }
     const api = this.d.api();
     const checks = this.state.checks;
     if (!api || !checks) return;

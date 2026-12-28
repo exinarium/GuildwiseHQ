@@ -77,12 +77,26 @@ describe('buildSetupHub', () => {
       resumeAt: 'computer',
       landOnStart: true,
     });
-    expect(step(hub, 'computer').link).toBe('/workstations?add=1');
+    expect(step(hub, 'computer').link).toBe('/settings/computers?add=1');
     expect(step(hub, 'ai').link).toBe('/integrations?focus=claude-code');
     expect(step(hub, 'code').link).toBe('/integrations?focus=github');
     expect(step(hub, 'project').link).toBe('/new');
     expect(step(hub, 'devices')).toMatchObject({ optional: true, link: '/settings/devices' });
     expect(SetupHubSchema.parse(hub)).toEqual(hub);
+  });
+
+  it('lands on /start only for a person who was never shown the setup', () => {
+    expect(buildSetupHub(facts(), { ...viewer, startSeen: false }).landOnStart).toBe(true);
+    expect(buildSetupHub(facts(), { ...viewer, startSeen: true }).landOnStart).toBe(false);
+    const project = { project: { name: 'Pawsome Booking', key: 'PAW' }, agentsHired: 0 };
+    expect(buildSetupHub(facts(project), viewer).landOnStart).toBe(false);
+    expect(buildSetupHub(facts(project), { ...viewer, startSeen: true }).landOnStart).toBe(false);
+    const allDone = facts({
+      computers: [computer({ runtimes: [claude], gitConnections: [github] })],
+      ...project,
+    });
+    expect(buildSetupHub(allDone, { ...viewer, startSeen: false }).landOnStart).toBe(false);
+    expect(buildSetupHub(allDone, { ...viewer, startSeen: true }).landOnStart).toBe(false);
   });
 
   it('each required step done in turn moves the resume step on and fills the done values', () => {
@@ -278,7 +292,7 @@ describe('buildSetupHub', () => {
   it('a member cannot start the project: no link, not actionable', () => {
     const hub = buildSetupHub(facts(), { ...viewer, manager: false });
     expect(step(hub, 'project')).toMatchObject({ actionable: false, link: null });
-    expect(step(hub, 'computer')).toMatchObject({ actionable: true, link: '/workstations?add=1' });
+    expect(step(hub, 'computer')).toMatchObject({ actionable: true, link: '/settings/computers?add=1' });
   });
 
   it('the Business view makes the code step optional: three required steps', () => {

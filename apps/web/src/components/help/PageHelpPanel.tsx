@@ -4,6 +4,7 @@ import { Link, useLocation } from 'react-router';
 import { helpBase, helpPath } from '../../help/articles.ts';
 import { pageHelpFor } from '../../help/pageHelp.ts';
 import { useOrgTerms } from '../../lib/terms.ts';
+import { publishedVideo } from '../../lib/videos.ts';
 import { useTour } from '../tour/TourContext.tsx';
 import { Button } from '../ui.tsx';
 import { PageVideo } from './SectionVideo.tsx';
@@ -58,12 +59,14 @@ export function PageHelpPanel({ open, onOpenChange }: { open: boolean; onOpenCha
                   Controls on this page
                 </h3>
                 <dl className="flex flex-col divide-y divide-line" data-testid="page-help-controls">
-                  {help.controls.map((c) => (
-                    <div key={c.name} className="py-2.5 first:pt-0">
-                      <dt className="text-sm font-semibold text-fg">{rw(c.name)}</dt>
-                      <dd className="mt-0.5 text-sm text-muted">{rw(c.text)}</dd>
-                    </div>
-                  ))}
+                  {help.controls
+                    .filter((c) => !c.video || publishedVideo(c.video))
+                    .map((c) => (
+                      <div key={c.name} className="py-2.5 first:pt-0">
+                        <dt className="text-sm font-semibold text-fg">{rw(c.name)}</dt>
+                        <dd className="mt-0.5 text-sm text-muted">{rw(c.text)}</dd>
+                      </div>
+                    ))}
                 </dl>
                 {help.tips && help.tips.length > 0 && (
                   <>

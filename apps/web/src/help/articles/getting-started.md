@@ -1,6 +1,6 @@
 ---
 title: Getting started
-summary: The training video, signing up or in, the guided tour, the setup page, the sidebar, the command palette and keyboard shortcuts.
+summary: Signing up or in, the guided tour, the setup page, the sidebar, the command palette and keyboard shortcuts.
 keywords: [video, tutorial, training, sign up, login, password, tour, get started, setup hub, setup page, setup, sidebar, command palette, keyboard shortcuts, help panel, ask devops, privacy, terms, legal]
 order: 1
 ---
@@ -25,6 +25,8 @@ On the **Help** page, the **Getting started** video is a spoken tutorial of unde
 8. **Help and shortcuts:** **Help** under Settings, the guided tour, and Ctrl K to jump anywhere.
 
 The captions show everything the voice says and are on by default; use the **CC** button on the player to turn them off. Under the video, each step is a button that jumps to that part.
+
+The same video is the first step of the guided tour: press **Next: take the tour** when you are done, and the video pauses.
 
 ## Videos {#videos}
 
@@ -51,9 +53,9 @@ Every account belongs to an organization. There are no standalone accounts excep
 
 ## The tour {#the-tour}
 
-The first time you sign in, Guildwise HQ starts a guided tour. Its **first step is the getting-started video** described above, right in the tour card, with captions and the chapter buttons; press **Next: take the tour** (or **Skip tour**) when you are done, and the video pauses. If the video is not available the step shows a short text instead. The rest of the tour covers the main pages: the board where your cards live, the desk where you answer questions, intake from external systems, and more. The tour takes you to each area, shows you what is there and what you can do.
+The first time you sign in, Guildwise HQ starts a guided tour. It covers the main menu (Home, Desk, Projects, Team), the health line, Settings, search, the page help and Help. The tour takes you to each area, shows you what is there and what you can do.
 
-You can play the tour again any time: open **Help** (Settings > More pages, or Ctrl K) and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once, and you can watch the video again any time from **Help**. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
+You can play the tour again any time: open **Help** (your account menu, Settings > More pages, or Ctrl K) and click **Replay the tour** (or press Ctrl K and choose **Take the tour**). The tour is shown once. If you close it half way it does not come back by itself; **Help** offers to resume it where you stopped. After an update, the [What's new](/help/whats-new) window tells you what changed; it never opens on top of the tour.
 
 ## The setup page {#get-started}
 
@@ -75,7 +77,7 @@ When the four are done the page says **You are set up.** and offers **Go to Home
 The left side of the app holds the main menu. From the top:
 
 - The organization switcher, which lets you change organizations if you belong to several.
-- **Ask Ada or search**: opens the command palette (Ctrl K).
+- **Ask Ada or search**: opens the command palette (Ctrl K), where you can search or ask Ada (Owner).
 - **New project** (Owner and Admin) or **New card** (everyone else).
 - **Home**, **Desk** (questions waiting for you, with their number), **Projects** (every project, with its board, backlog and settings) and **Team** (your agents: hire one at a time, by role).
 - **Business**: **Journeys** and **Apps & forms**.
@@ -92,6 +94,8 @@ On a phone, the bar at the bottom has **Home**, **Projects**, **Ada** (the Owner
 Press **Ctrl K** (Windows, Linux) or **Cmd K** (macOS) anywhere in the app to open the command palette: a search box that finds pages, actions and help topics.
 
 Type what you are looking for: "board", "new card", "contact", or the name of a project, card or agent. It finds every page, also the ones under Settings > More pages, by its new and its old name: "Workstations" finds Computers, "Agents" finds Team and "Forms" finds Apps & forms. Results appear as you type and include actions, pages, projects, cards, agents and desk items. Press Enter to go to the first result, or use the arrow keys to pick one.
+
+As the Owner, once you type something the first result is **Ask Ada: <your text>**. Press Enter (or click it) to open Ada's chat with your text in the message box, ready to send: it is not sent until you send it. To open a search result instead, pick it with the arrow keys or click it.
 
 ## Keyboard shortcuts {#keyboard-shortcuts}
 

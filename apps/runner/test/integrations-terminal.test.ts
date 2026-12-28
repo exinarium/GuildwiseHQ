@@ -38,8 +38,13 @@ describe('terminal transcripts recorded from the real CLIs (claude 2.1.299, gh 2
 
   it('claude setup-token: finds the token the CLI prints, and only a real one', () => {
     const base = fixture('s1.raw.txt');
-    const token = `sk-ant-oat01-${'A1b2C3d4'.repeat(8)}`;
-    const ok = parseSetupToken(tr(`${base}\r\nYour OAuth token (valid for 1 year):\r\n\r\n${token}\r\n`));
+    // a real token is about 95 characters after the prefix; the line after it ends the token
+    const token = `sk-ant-oat01-${'A1b2C3d4'.repeat(12)}`;
+    const ok = parseSetupToken(
+      tr(
+        `${base}\r\nYour OAuth token (valid for 1 year):\r\n\r\n${token}\r\n\r\nStore this token securely.\r\n`,
+      ),
+    );
     expect(ok.done).toBe(true);
     expect(ok.secrets).toEqual([token]);
     // help text with a placeholder is not a token
@@ -91,5 +96,16 @@ describe('terminal helpers', () => {
 
   it('turns cursor-to-column escapes into spaces and strips colours', () => {
     expect(cleanTerminal('Welcome\x1b[9Gto\x1b[12GClaude\x1b[31m!\x1b[0m')).toBe('Welcome to Claude!');
+  });
+
+  it('an Ink line end "\\r\\r\\n" is one line end; a blank line stays blank', () => {
+    expect(cleanTerminal('  a\r\r\n  b\r\r\n\r\r\n  c\r\n')).toBe('a\nb\n\nc\n');
+    expect(cleanTerminal('a\rb\nc')).toBe('a\nb\nc');
+  });
+
+  it('a URL Ink wrapped with "\\r\\r\\n" is joined whole from the text', () => {
+    const url = `https://claude.ai/oauth/authorize?code=true&client_id=${'x'.repeat(60)}&state=abc`;
+    const raw = `  ${url.slice(0, 78)}\r\r\n  ${url.slice(78)}\r\r\n\r\r\n  Paste code here if prompted >`;
+    expect(findUrl(raw)).toBe(url);
   });
 });

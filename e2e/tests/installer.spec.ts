@@ -45,6 +45,10 @@ test('the empty Workstations page offers the guided setup and detects the system
   const wizard = page.getByTestId('add-workstation');
   await expect(wizard).toBeVisible();
   await expect(page.getByTestId('os-linux')).toHaveAttribute('aria-checked', 'true');
+  // nothing is requested (no two-factor question) until the person asks for the command
+  await expect(page.getByTestId('install-command')).toHaveCount(0);
+  await expect(page.getByTestId('get-install-command')).toBeEnabled();
+  await page.getByTestId('get-install-command').click();
   const command = page.getByTestId('install-command');
   await expect(command).toContainText(`curl -fsSL '${BASE_URL}/install/`);
   await expect(command).toContainText('| bash');
@@ -144,6 +148,8 @@ test('progress: waiting, then running, paired, health checks streaming in, done'
 
 test('a failed install shows help; starting over retires the old code', async () => {
   await page.getByTestId('add-workstation-button').click();
+  await page.getByTestId('get-install-command').click();
+  await expect(page.getByTestId('install-command')).toBeVisible();
   const command = (await page.getByTestId('install-command').innerText()).trim();
   const token = tokenOf(command);
   await report(token, {
@@ -178,6 +184,7 @@ test('"A server that is always on" shows the one-line Linux command and keeps th
   await expect(tile).toContainText('A server that is always on');
   await tile.click();
   await expect(tile).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('get-install-command').click();
   const command = page.getByTestId('install-command');
   await expect(command).toContainText(`curl -fsSL '${BASE_URL}/install/`);
   await expect(command).toContainText('| bash');
@@ -227,9 +234,14 @@ test('the computer check list follows the installer live: waiting, passed, faile
   await expect(page.getByTestId('check-approval-passkey')).not.toContainText('Failed');
   await page.screenshot({ path: join(paths.vaults, 'installer-checks.png'), fullPage: true });
 
-  // an invalid check (bad id, unknown state) is rejected and changes nothing
+  // a bad id is rejected and changes nothing
   expect((await reportCheck(token, 'Bad Id!', 'ok', 'x')).status).toBe(400);
-  expect((await reportCheck(token, 'git', 'nonsense', 'x')).status).toBe(400);
+  await expect(page.getByTestId('computer-checks').locator('li')).toHaveCount(3);
+  // a state this server does not know (a newer runner) is accepted and shown as optional, never as a problem
+  expect((await reportCheck(token, 'git', 'nonsense', 'x')).status).toBe(200);
+  await expect(page.getByTestId('check-git')).toHaveAttribute('data-state', 'optional');
+  await expect(page.getByTestId('check-git')).not.toContainText('Failed');
+  await expect(page.getByTestId('check-git')).not.toContainText('Needs you');
   await expect(page.getByTestId('computer-checks').locator('li')).toHaveCount(3);
 });
 
@@ -240,7 +252,7 @@ test('an unknown or used link prints the failed-link lines and installs nothing'
   expect(res.status).toBe(200);
   expect(text.startsWith('#!/usr/bin/env bash')).toBe(true);
   expect(text).toContain('expired or was already used');
-  expect(text).toContain('Add a workstation');
+  expect(text).toContain('/settings/computers > Add a computer');
   expect(text).not.toMatch(/PAIRING_CODE|sudo|useradd/);
   const f = join(scratch, 'failed-link.sh');
   writeFileSync(f, text);

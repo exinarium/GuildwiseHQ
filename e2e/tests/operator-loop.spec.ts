@@ -699,10 +699,10 @@ test('each "What I did" link opens its place: the fix card, the DevOps request t
 
   // the environment entry opens the DevOps request thread on the Workstations page
   block = await open();
-  const devops = block.locator(`a[href="/workstations?devopsRequest=${req!.id}"]`);
+  const devops = block.locator(`a[href="/settings/computers?devopsRequest=${req!.id}"]`);
   await expect(devops).toHaveCount(1);
   await devops.click();
-  await expect(page).toHaveURL(new RegExp(`/workstations\\?devopsRequest=${req!.id}$`));
+  await expect(page).toHaveURL(new RegExp(`/settings/computers\\?devopsRequest=${req!.id}$`));
   const row = page.locator(`#devops-request-${req!.id}`);
   // the link alone must show the request: the owner has never opened this workstation's details (fresh browser context,
   // no remembered rows), so the page itself opens the workstation the request runs on
@@ -721,7 +721,7 @@ test('each "What I did" link opens its place: the fix card, the DevOps request t
     .browser()!
     .newContext({ storageState: await api.storageState(), viewport: { width: 1280, height: 900 } });
   const other = await fresh.newPage();
-  await other.goto(`/workstations?devopsRequest=${randomUUID()}`);
+  await other.goto(`/settings/computers?devopsRequest=${randomUUID()}`);
   await expect(other.getByRole('button', { name: 'Show details of Operator Box' })).toBeVisible();
   await expect(other.getByRole('button', { name: 'Hide details of Operator Box' })).toHaveCount(0);
   await expect(other.locator('[id^="devops-request-"]')).toHaveCount(0);

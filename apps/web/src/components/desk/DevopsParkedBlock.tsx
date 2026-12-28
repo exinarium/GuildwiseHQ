@@ -31,7 +31,7 @@ export function DevopsParkedBlock({ data }: { data: Record<string, unknown> }) {
       )}
       {place === 'workstations_page' && (
         <Link
-          to={workstationId ? `/workstations?open=${workstationId}` : '/workstations'}
+          to={workstationId ? `/settings/computers?open=${workstationId}` : '/settings/computers'}
           className="text-brand-text underline"
           data-testid="desk-devops-parked-link"
         >

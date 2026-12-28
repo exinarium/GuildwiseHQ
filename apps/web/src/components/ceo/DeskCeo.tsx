@@ -262,7 +262,7 @@ const CARD_REF = /^[A-Z][A-Z0-9_]*-\d+$/;
 /** Where an entry of "What I did" leads: the card page, the DevOps request, or the Desk item. */
 export function operatorHref(link: NonNullable<OperatorEntry['link']>): string | null {
   if (link.kind === 'card') return `/cards/${CARD_REF.test(link.label) ? link.label : link.id}`;
-  if (link.kind === 'devops') return `/workstations?devopsRequest=${link.id}`;
+  if (link.kind === 'devops') return `/settings/computers?devopsRequest=${link.id}`;
   if (link.kind === 'desk') return `/desk/${link.id}`;
   return null;
 }
