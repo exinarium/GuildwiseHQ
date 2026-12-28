@@ -70,7 +70,7 @@ export function ProjectLinksTab() {
         <p className="mb-3 text-sm text-muted">
           Tell Guildwise how your projects belong together. The CEO uses these links to decide which project a
           request is for. Only the project and the names you type are kept; what your code suggests stays on
-          your workstation, and the CEO shows it to you in chat.
+          your computer, and the CEO shows it to you in chat.
         </p>
         {links.isPending && <ListSkeleton label="Loading links" rows={2} />}
         {links.data?.length === 0 && (

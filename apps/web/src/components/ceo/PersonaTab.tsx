@@ -88,7 +88,7 @@ export function PersonaTab({ owner }: { owner: boolean }) {
           value={d.ownerTurn.cwd}
           placeholder="Your home directory"
           onChange={(e) => setD({ ...d, ownerTurn: { cwd: e.target.value } })}
-          hint="Your chats with the CEO run as a real Claude Code session on your workstation, from this folder. Leave it empty for your home directory. Changing it starts a new session (the CEO keeps what it learned)."
+          hint="Your chats with the CEO run as a real Claude Code session on your computer, from this folder. Leave it empty for your home directory. Changing it starts a new session (the CEO keeps what it learned)."
         />
       </Panel>
       <Panel title="Models">

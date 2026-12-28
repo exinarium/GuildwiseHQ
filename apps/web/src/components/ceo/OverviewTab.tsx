@@ -82,7 +82,7 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
                 {st.label}
               </Badge>
               <span>
-                on {a.workstationName ?? 'no workstation'} · {a.runtime} · {a.model}
+                on {a.workstationName ?? 'no computer'} · {a.runtime} · {a.model}
               </span>
             </p>
             {s.state === 'offline' && s.offlineReason && (
@@ -109,8 +109,8 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
       {a.workstationId === null && (
         <Callout tone="info" role="status" data-testid="ceo-pair-workstation">
           {owner
-            ? `Add a workstation to talk to ${a.name}: it runs on the Owner's own computer.`
-            : `${a.name} runs on the Owner's own computer and has none yet: the Owner adds a workstation first.`}
+            ? `Add a computer to talk to ${a.name}: it runs on the Owner's own computer.`
+            : `${a.name} runs on the Owner's own computer and has none yet: the Owner adds a computer first.`}
         </Callout>
       )}
 

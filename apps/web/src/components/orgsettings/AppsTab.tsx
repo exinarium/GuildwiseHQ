@@ -42,7 +42,7 @@ export function AppsTab() {
     <div className="space-y-4" data-testid="org-apps">
       <p className="text-sm text-muted">
         Automated apps (a GitHub App) give agents their own bot identity. The private key stays encrypted on
-        the workstations you choose; tokens are minted there and kept in memory only.
+        the computers you choose; tokens are minted there and kept in memory only.
       </p>
       {data.canManage && (
         <Button
@@ -116,7 +116,7 @@ function AppCard({ app, canManage }: { app: OrgAppDto; canManage: boolean }) {
         open={confirm}
         onOpenChange={setConfirm}
         title={`Remove ${app.label}?`}
-        description="The key is deleted on every workstation. Projects that post as this app fall back to their default."
+        description="The key is deleted on every computer. Projects that post as this app fall back to their default."
         confirmLabel="Remove"
         onConfirm={() => remove.mutate(app.id)}
       />
@@ -203,7 +203,7 @@ export function AddAppDialog({ data, onClose }: { data: OrgAppsResponse; onClose
       open
       onOpenChange={(o) => !o && close()}
       title="Add a GitHub App"
-      description="Only the App ID, installation and bot identity reach Guildwise; the key is encrypted in this browser for each workstation."
+      description="Only the App ID, installation and bot identity reach Guildwise; the key is encrypted in this browser for each computer."
     >
       <div className="space-y-3" data-testid="org-app-dialog">
         {error && <Callout tone="danger">{error}</Callout>}
@@ -217,7 +217,7 @@ export function AddAppDialog({ data, onClose }: { data: OrgAppsResponse; onClose
           <Callout tone="danger">
             Nothing was saved.{' '}
             {(req.data?.results ?? []).map((r) => sentence(r.code, r.message)).join(' ') ||
-              'The workstations did not answer in time.'}
+              'The computers did not answer in time.'}
           </Callout>
         ) : null}
         {state === 'needs_choice' && (
@@ -291,7 +291,7 @@ export function AddAppDialog({ data, onClose }: { data: OrgAppsResponse; onClose
           {paste ? 'Choose a file instead' : 'Paste instead'}
         </Button>
         <fieldset className="space-y-1">
-          <legend className="text-sm font-medium">Workstations that may act as the app</legend>
+          <legend className="text-sm font-medium">Computers that may act as the app</legend>
           {(data.targets ?? []).map((t) => (
             <label key={t.id} className="flex min-h-11 items-center gap-2 text-sm">
               <input
@@ -302,12 +302,13 @@ export function AddAppDialog({ data, onClose }: { data: OrgAppsResponse; onClose
                   setPicked(e.target.checked ? [...picked, t.id] : picked.filter((x) => x !== t.id))
                 }
               />
-              {t.name} ({t.ownerName}){!t.supported ? ': update the runner' : t.online ? '' : ': offline'}
+              {t.name} ({t.ownerName})
+              {!t.supported ? ': update the Guildwise app' : t.online ? '' : ': offline'}
             </label>
           ))}
           <p className="text-xs text-muted">
-            Anyone who controls one of these workstations can act as the app. Pick only workstations you trust
-            with that.
+            Anyone who controls one of these computers can act as the app. Pick only computers you trust with
+            that.
           </p>
         </fieldset>
         <TextInput label="GitHub host" value={host} onChange={(e) => setHost(e.target.value.trim())} />
@@ -326,7 +327,7 @@ export function AddAppDialog({ data, onClose }: { data: OrgAppsResponse; onClose
             >
               {state === 'pending'
                 ? 'Checking with GitHub…'
-                : `Encrypt for ${picked.length} workstation(s) and save`}
+                : `Encrypt for ${picked.length} computer(s) and save`}
             </Button>
           )}
         </div>

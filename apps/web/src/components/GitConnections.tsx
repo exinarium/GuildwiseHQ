@@ -115,10 +115,10 @@ export function ConnectHelper({
       className="mt-2 rounded-control border border-line bg-sunken p-3 text-sm"
       data-testid={`connect-${provider}`}
     >
-      <p className="mb-2 font-medium text-fg">Connect {FORGE_LABELS[provider]} on this workstation</p>
+      <p className="mb-2 font-medium text-fg">Connect {FORGE_LABELS[provider]} on this computer</p>
       {ownerName ? (
         <p className="mb-2 text-muted" data-testid={`ask-owner-${provider}`}>
-          Ask {ownerName} to connect {FORGE_LABELS[provider]} on this workstation.
+          Ask {ownerName} to connect {FORGE_LABELS[provider]} on this computer.
         </p>
       ) : (
         <p className="mb-2">
@@ -136,8 +136,8 @@ export function ConnectHelper({
           From a terminal
         </summary>
         <p className="mb-2 text-muted">
-          Run this in a terminal on the workstation. Your login or token stays on that machine; the server
-          only learns whether it is connected. The DevOps engineer can walk you through it in chat.
+          Run this in a terminal on the computer. Your login or token stays on that machine; the server only
+          learns whether it is connected. The DevOps engineer can walk you through it in chat.
         </p>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <code className="rounded bg-surface px-2 py-1 font-mono text-xs break-all">{cmd}</code>
@@ -231,11 +231,11 @@ export function SshPanel({
       className="mt-2 rounded-control border border-line bg-sunken p-3 text-sm"
       data-testid={`ssh-${provider}`}
     >
-      <p className="mb-1 font-medium text-fg">SSH for {FORGE_LABELS[provider]} on this workstation</p>
+      <p className="mb-1 font-medium text-fg">SSH for {FORGE_LABELS[provider]} on this computer</p>
       <p className="mb-3 text-muted">
-        Use an SSH key instead of an API token for clone, fetch and push. The key stays on the workstation.
-        Pull requests, branch rules and the repository list still need the API token or CLI login; without
-        them the branch is pushed and the manager opens the pull request.
+        Use an SSH key instead of an API token for clone, fetch and push. The key stays on the computer. Pull
+        requests, branch rules and the repository list still need the API token or CLI login; without them the
+        branch is pushed and the manager opens the pull request.
       </p>
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs text-subtle">
@@ -258,14 +258,14 @@ export function SshPanel({
             value={key}
             onChange={(e) => setKey(e.target.value as SshKeyMode)}
           >
-            <option value="generated">A key made by the runner</option>
+            <option value="generated">A key made by the Guildwise app</option>
             <option value="path">A key file I already have</option>
             <option value="agent">My ssh-agent / ~/.ssh/config</option>
           </select>
         </label>
         {key === 'path' && (
           <TextInput
-            label="Private key file on the workstation"
+            label="Private key file on the computer"
             hint="Written out in full, like /home/you/.ssh/id_ed25519"
             value={keyPath}
             onChange={(e) => setKeyPath(e.target.value)}
@@ -336,7 +336,7 @@ export function SshPanel({
         </p>
       )}
       <p className="mt-3 text-xs text-subtle">
-        Prefer the terminal? Run <code className="font-mono">{cmd}</code> on the workstation (add{' '}
+        Prefer the terminal? Run <code className="font-mono">{cmd}</code> on the computer (add{' '}
         <code className="font-mono">--key-file &lt;path&gt;</code> or{' '}
         <code className="font-mono">--agent</code>, and <code className="font-mono">--check</code> to test).
         {runnerCommandHelp(w)}

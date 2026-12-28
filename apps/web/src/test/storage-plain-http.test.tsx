@@ -85,7 +85,7 @@ describe('storage settings without crypto.randomUUID', () => {
 
   it('connecting a local folder seals it with a v4 request id', async () => {
     render(wrap(<StorageConnectDialog connection={conn()} open onOpenChange={() => {}} />));
-    await userEvent.type(screen.getByLabelText('Folder on the workstation'), '/srv/clients');
+    await userEvent.type(screen.getByLabelText('Folder on the computer'), '/srv/clients');
     await userEvent.click(screen.getByTestId('storage-seal-connect'));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/connect'))).toBe(true));
     const body = calls.find((c) => c.url.endsWith('/connect'))?.body;

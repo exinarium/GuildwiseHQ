@@ -144,7 +144,7 @@ function AuthorizeDialog({ e, onClose }: { e: LedgerEntryDto; onClose: () => voi
       open
       onOpenChange={(o) => !o && onClose()}
       title="Give the CEO full power for this order"
-      description="When an event clearly falls under this order, the CEO may start a turn that works as you on your workstation, to carry out exactly this order. Every turn is audited and appears in your daily report."
+      description="When an event clearly falls under this order, the CEO may start a turn that works as you on your computer, to carry out exactly this order. Every turn is audited and appears in your daily report."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>

@@ -386,9 +386,7 @@ describe('SSH instead of a token', () => {
     );
     expect(panel).toHaveTextContent('Personal settings, SSH keys');
     expect(within(panel).getByTestId('ssh-detail-bitbucket-cloud')).toHaveTextContent('refused the key');
-    expect(panel).toHaveTextContent(
-      'Run guildwise-runner git-connect bitbucket-cloud --ssh on the workstation',
-    );
+    expect(panel).toHaveTextContent('Run guildwise-runner git-connect bitbucket-cloud --ssh on the computer');
     expect(panel).not.toHaveTextContent('Settings › Computers');
     // The page never offers a field for the private key itself.
     expect(within(panel).queryByLabelText(/passphrase|private key content/i)).toBeNull();
@@ -431,7 +429,7 @@ describe('SSH instead of a token', () => {
     const panel = await screen.findByTestId('ssh-bitbucket-cloud');
     await user.selectOptions(within(panel).getByLabelText('SSH key of Bitbucket Cloud'), 'path');
     await user.type(
-      within(panel).getByLabelText('Private key file on the workstation'),
+      within(panel).getByLabelText('Private key file on the computer'),
       '/home/u/.ssh/id_ed25519',
     );
     await user.click(within(panel).getByRole('button', { name: 'Save' }));
@@ -451,7 +449,7 @@ describe('SSH instead of a token', () => {
     wrap(<RepoAccessControl projectId={ID(2)} repo={repo as never} isOwner />);
     const row = await screen.findByTestId('repo-access-shop');
     await waitFor(() => expect(row).toHaveTextContent('SSH key'));
-    expect(row).toHaveTextContent('workstation default for bitbucket.org');
+    expect(row).toHaveTextContent('computer default for bitbucket.org');
     expect(row).toHaveTextContent('SSH works');
     expect(await screen.findByTestId('repo-access-rest-shop')).toHaveTextContent(
       'the branch is pushed and the manager opens the pull request',

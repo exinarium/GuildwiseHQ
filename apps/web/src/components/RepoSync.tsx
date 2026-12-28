@@ -68,7 +68,7 @@ export function syncText(
     case 'no_remote':
       return { text: `${b}: the clone has no origin remote`, tone: 'neutral' };
     case 'missing_branch':
-      return { text: `${b} has no local branch on this workstation`, tone: 'neutral' };
+      return { text: `${b} has no local branch on this computer`, tone: 'neutral' };
     default:
       return null;
   }

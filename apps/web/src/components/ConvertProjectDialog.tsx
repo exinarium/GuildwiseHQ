@@ -324,7 +324,7 @@ export function ConvertProjectDialog({
               />
               <TextInput
                 label="Branch (optional)"
-                hint="Leave empty and the manager is asked which branch to use once the runner has seen the repository."
+                hint="Leave empty and the manager is asked which branch to use once the Guildwise app has seen the repository."
                 value={branch}
                 onChange={(e) => setBranch(e.target.value)}
                 data-testid="convert-repo-branch"
@@ -364,8 +364,8 @@ export function ConvertProjectDialog({
                 </Button>
               </div>
               <p className="text-xs text-subtle sm:col-span-3">
-                An approval lands on the desk. When you approve it, your runner creates the repository with
-                your GitHub login and the project gets it.
+                An approval lands on the desk. When you approve it, the Guildwise app creates the repository
+                with your GitHub login and the project gets it.
               </p>
             </div>
             {needsRepo && (
