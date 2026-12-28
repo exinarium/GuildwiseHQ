@@ -223,7 +223,7 @@ export class PolicyStore {
     } else {
       if (body.toolchainPins.length > 0)
         throw new Error(
-          'toolchain approvals need a sealed policy: start the runner once, then approve again',
+          'toolchain approvals need a sealed policy: start the Guildwise app once, then approve again',
         );
       const { toolchainPins: _none, ...legacy } = body;
       writeFileAtomic(this.file, `${JSON.stringify(legacy, null, 2)}\n`, POLICY_FILE_MODE);

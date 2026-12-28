@@ -397,7 +397,7 @@ describe('the runner side: setup and the start-up check', () => {
   it("treats the other instance's policy.json as foreign: refused with the refusal on, a warning otherwise", () => {
     const uatPolicy = { runnerUser: { mode: 'dedicated' as const, name: 'guildwise-runner-uat' } };
     expect(foreignPolicyReason(uatPolicy, 'guildwise-runner-prod')).toContain(
-      'belongs to the runner user guildwise-runner-uat, not guildwise-runner-prod',
+      'belongs to the app user guildwise-runner-uat, not guildwise-runner-prod',
     );
     expect(
       decideStartup({
