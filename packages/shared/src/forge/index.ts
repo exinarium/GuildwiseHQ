@@ -263,6 +263,11 @@ export const GitHubAccessFactsSchema = z.object({
     .object({ name: z.string().max(120), email: z.string().max(200), source: z.enum(['profile', 'user']) })
     .optional(),
   connectedVia: z.enum(['private', 'legacy']),
+  /**
+   * The person answered both questions: where the team may work (the limit) and where new repositories go (the default
+   * owner). Optional on purpose: an older computer does not send it, and a missing value reads as not confirmed.
+   */
+  confirmed: z.boolean().optional(),
 });
 export type GitHubAccessFacts = z.infer<typeof GitHubAccessFactsSchema>;
 
