@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The Guildwise desktop app: installs and manages the runner on this computer",
+  "description": "The Guildwise app: sets up this computer for your team and keeps it connected",
   "homepage": "https://guildwisehq.com",
   "author": {
     "name": "Guildwise",

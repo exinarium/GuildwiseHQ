@@ -68,6 +68,7 @@ import {
   roleOf,
   slugName,
 } from './model.ts';
+import { ProbeWaitNotice, probeNoticeShown } from './ProbeWaitNotice.tsx';
 import { useProbeFlow } from './useProbeFlow.ts';
 
 type StepId = 'form' | 'details' | 'review';
@@ -184,7 +185,9 @@ export function EnvironmentDialog({
   const placeName = place?.name ?? vplace?.name ?? 'the place';
   const server = hosting === 'ssh';
 
-  const flow = useProbeFlow(projectId, s.probes);
+  const flow = useProbeFlow(projectId, s.probes, s.workstations);
+  // a look with no answer ends in a notice with Try again: under the found apps, or under Check this address
+  const checkNotice = probeNoticeShown(flow) ? <ProbeWaitNotice flow={flow} testId="check-wait" /> : null;
   // the start steps that build the app are the first guess for how a new version is built
   const plan = useRunPlanOverview(projectId).data?.projectPlan?.plan;
   const buildHint = (plan?.setup ?? [])
@@ -672,6 +675,7 @@ export function EnvironmentDialog({
                 loading={flow.loading}
                 error={flow.error}
                 errorText={probeRow?.error ? probeRow.errorText : null}
+                notice={probeNoticeShown(flow) ? <ProbeWaitNotice flow={flow} /> : null}
                 report={report}
                 selected={choice}
                 onSelect={onSelect}
@@ -837,6 +841,7 @@ export function EnvironmentDialog({
                 })
               }
               checking={flow.loading}
+              checkNotice={checkNotice}
             />
           ) : (
             <DockerDetails
@@ -857,6 +862,7 @@ export function EnvironmentDialog({
                 })
               }
               checking={flow.loading}
+              checkNotice={checkNotice}
             />
           ))}
 

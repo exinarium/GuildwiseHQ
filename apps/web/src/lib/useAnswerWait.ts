@@ -1,7 +1,8 @@
+import { NO_ANSWER_AFTER_MS } from '@aom/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** How long the web waits for a computer's answer before it says it has not answered yet. */
-export const CHECK_ANSWER_TIMEOUT_MS = 60_000;
+/** How long the web waits for a computer's answer before it says it has not answered yet (the server counts the same). */
+export const CHECK_ANSWER_TIMEOUT_MS = NO_ANSWER_AFTER_MS;
 /** How often an open page reads what carries the answer while it waits. */
 export const CHECK_POLL_MS = 2_000;
 

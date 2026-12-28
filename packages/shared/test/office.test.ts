@@ -18,13 +18,11 @@ describe('office work only', () => {
       OFFICE_TEXT.noAdmin.askIt,
       OFFICE_TEXT.noAdmin.askItDetail,
       OFFICE_TEXT.noAdmin.otherComputer,
-      OFFICE_TEXT.noAdmin.otherComputerDetail,
       OFFICE_TEXT.noAdmin.retry,
       OFFICE_TEXT.office.title,
       OFFICE_TEXT.office.detail,
       OFFICE_TEXT.virtualization.title,
       OFFICE_TEXT.virtualization.server,
-      OFFICE_TEXT.virtualization.serverDetail,
       OFFICE_TEXT.virtualization.retry,
       OFFICE_TEXT.virtualization.showMeHowOn('Dell XPS 15'),
       OFFICE_TEXT.key.title,
@@ -33,6 +31,15 @@ describe('office work only', () => {
     ];
     for (const line of drawn) expect(screens).toContain(line);
     expect(screens).toContain(`${OFFICE_TEXT.virtualization.body} We found your model`);
+  });
+
+  it('says "your team" where the boards draw the agents as a group (plain words)', () => {
+    expect(OFFICE_TEXT.noAdmin.otherComputerDetail).toBe(
+      'Your team works there. You still run everything from this PC.',
+    );
+    expect(OFFICE_TEXT.virtualization.serverDetail).toBe(
+      'Skip this PC. Your team works on a server you rent.',
+    );
   });
 
   it('explains a refusal with the reason, the fix and the help link', () => {

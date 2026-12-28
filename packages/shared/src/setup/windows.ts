@@ -37,10 +37,10 @@ export const WIN_SETUP_TEXT = {
   featureNotFinished: 'Windows did not finish turning on the Linux feature.',
   /** undrawn: a runner put in the user's own Ubuntu by the terminal installer before 2.0 */
   olderRunner: (distro: string): string =>
-    `A runner is already set up in ${distro}. Use the terminal installer to move it.`,
+    `An older Guildwise app is already set up in ${distro}. Use the terminal setup to move it.`,
   /** undrawn: the note "Ask my IT person" copies */
   itNote:
-    'Please run the Guildwise setup on this PC once as an administrator. It turns on one Windows feature, the Windows Subsystem for Linux (WSL2) with the Virtual Machine Platform, so the agents can work in their own Linux space, cut off from Windows. After that, nothing runs as administrator.',
+    'Please run the Guildwise setup on this PC once as an administrator. It turns on one Windows feature, the Windows Subsystem for Linux (WSL2) with the Virtual Machine Platform, so your team can work in its own private space in Linux, cut off from Windows. After that, nothing runs as administrator.',
   tryAgain: 'Try again',
 } as const;
 
