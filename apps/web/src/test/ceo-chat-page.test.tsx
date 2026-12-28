@@ -2,8 +2,9 @@ import type { ChatDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { openCeoChat } from '../lib/openCeoChat.ts';
 import { CeoChat } from '../pages/CeoChat.tsx';
 import { initSocket } from '../ws/socket.ts';
 import { ceoStatus, Fail, stubApi, U } from './ceo-fixtures.tsx';
@@ -47,6 +48,30 @@ const mount = (path: string) => {
           <Route path="/ceo-chat/:threadId" element={<CeoChat />} />
         </Routes>
         <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
+
+/** Opens the chat with router state, plus a button that opens the same chat again with a new prefill. */
+function PrefillAgain() {
+  const nav = useNavigate();
+  return (
+    <button type="button" onClick={() => openCeoChat(nav, U(1), { prefill: 'second question' })}>
+      prefill again
+    </button>
+  );
+}
+const mountWith = (entry: { pathname: string; state: unknown }) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/ceo-chat/:threadId" element={<CeoChat />} />
+        </Routes>
+        <PrefillAgain />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -180,6 +205,31 @@ describe('CEO chat page', () => {
     expect(box).toHaveValue('Hello Cora');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(sent).toEqual([{ threadId: U(1), body: 'Hello Cora' }]));
+  });
+
+  it('a prefill from the router state is in the message box, not sent', async () => {
+    const socket = initSocket(new QueryClient());
+    socket.enableMockTransport();
+    socket.start();
+    const send = vi.spyOn(socket, 'sendChat').mockImplementation(() => true);
+    send.mockClear();
+    stubApi('owner', routes() as never);
+    mountWith({ pathname: `/ceo-chat/${U(1)}`, state: { ceoPrefill: 'Größe — 東京, why?' } });
+    const box = await screen.findByLabelText('Message');
+    await waitFor(() => expect(box).toHaveValue('Größe — 東京, why?'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a second prefill for the chat that is already open replaces the box text, without remounting the chat', async () => {
+    stubApi('owner', routes() as never);
+    const user = userEvent.setup();
+    mountWith({ pathname: `/ceo-chat/${U(1)}`, state: { ceoPrefill: 'first question' } });
+    const box = await screen.findByLabelText('Message');
+    await waitFor(() => expect(box).toHaveValue('first question'));
+    await user.click(screen.getByRole('button', { name: 'prefill again' }));
+    await waitFor(() => expect(screen.getByLabelText('Message')).toHaveValue('second question'));
+    expect(screen.getByLabelText('Message')).toBe(box);
   });
 
   it('a status that never loaded still shows only the error', async () => {

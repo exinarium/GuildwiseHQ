@@ -1,6 +1,7 @@
 import type { DesktopLinkSession, DesktopReleaseResponse, InstallerOs } from '@aom/shared';
 import { CircleCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { isStepUpRefused } from '../../api/client.ts';
 import {
   useCreateDesktopLink,
   useDesktopRelease,
@@ -138,7 +139,7 @@ export function DesktopAppDownload({
         {W.download}
       </Button>
       {create.isPending && <Spinner inline label={W.download} />}
-      <ErrorBox error={create.error} onRetry={start} />
+      <ErrorBox error={isStepUpRefused(create.error) ? null : create.error} onRetry={start} />
       {release.data.verified && release.data.sha256 && <Checksum sha256={release.data.sha256} />}
       <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
         {W.otherSystem}

@@ -575,6 +575,7 @@ test('record the overview video', async ({ browser }) => {
     await soft('wizard steps', async () => {
       await click(page, page.getByTestId('where-local'));
       await click(page, page.getByTestId('os-linux'));
+      await click(page, page.getByTestId('get-install-command'));
       await expect(page.getByTestId('install-command')).toBeVisible();
       await pause(2500);
     });

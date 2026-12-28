@@ -20,8 +20,17 @@ export type SignInRoute =
   | { kind: 'claude-code'; method: 'claude_login' | 'setup_token' }
   | { kind: 'codex'; method: 'codex_login' };
 
-export function signInRoute(provider: FoundProvider, mode: RunnerUserMode): SignInRoute {
+/**
+ * On macOS Claude Code keeps its login in the Keychain, and the runner's dedicated user is a daemon user with no login
+ * keychain: `claude_login` can never work there, so a Mac always signs the main account in with a token.
+ */
+export function signInRoute(
+  provider: FoundProvider,
+  mode: RunnerUserMode,
+  platform: NodeJS.Platform = process.platform,
+): SignInRoute {
   if (provider === 'codex') return { kind: 'codex', method: 'codex_login' };
+  if (platform === 'darwin') return { kind: 'claude-code', method: 'setup_token' };
   return { kind: 'claude-code', method: mode === 'dedicated' ? 'claude_login' : 'setup_token' };
 }
 
