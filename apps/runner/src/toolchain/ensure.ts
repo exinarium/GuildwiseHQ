@@ -1268,7 +1268,7 @@ async function ensureTool(
   if (!access.allowInstall && !approvedOffList)
     return needsAccess(
       before.output,
-      `Turn on "Install packages and tools" for this workstation's DevOps engineer (website, Workstations page), then check again.`,
+      `Turn on "Install packages and tools" for this computer's DevOps engineer (website, Computers page), then check again.`,
     );
   if (spec.docker && !access.allowDocker)
     return needsAccess(

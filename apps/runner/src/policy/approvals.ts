@@ -440,7 +440,7 @@ export class Approvals {
   private cancelHint(kind: string, id: string): string {
     if (kind !== 'devops.task' && kind !== 'devops.request') return '';
     const deny = localCommand(this.cli, 'deny', [id]);
-    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Workstations page), or run on this computer: ${deny ?? cliHint(`deny ${id}`)}`;
+    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Computers page), or run on this computer: ${deny ?? cliHint(`deny ${id}`)}`;
   }
 
   /**

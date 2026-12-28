@@ -467,9 +467,11 @@ describe('docker rootless|host|shared|none (deps-without-sudo §3)', () => {
     expect(ask).toBeLessThan(join_);
     expect(f.calls[join_]).toEqual({ cmd: 'usermod', args: ['-aG', 'docker-svc', 'guildwise-runner'] });
     expect(readFileSync(file, 'utf8')).toBe(sealed);
-    expect(f.out.join('\n')).toContain("App users that share a daemon can each control the other's containers");
     expect(f.out.join('\n')).toContain(
-      "Then record it in the sealed policy of the Guildwise app, as guildwise-runner: sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner policy record-shared-docker",
+      "App users that share a daemon can each control the other's containers",
+    );
+    expect(f.out.join('\n')).toContain(
+      'Then record it in the sealed policy of the Guildwise app, as guildwise-runner: sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner policy record-shared-docker',
     );
     // no policy yet: root creates none
     const fresh = sharedMachine({ rootless: true });

@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SHIFT_LIMIT_SOURCE_LABEL } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import type { Command } from 'commander';
+import { describe, expect, it, vi } from 'vitest';
+import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
 import { SETUP_PENDING_NOTE } from '../src/policy/gate.ts';
 import { MAINTENANCE_DESCRIPTION } from '../src/policy/maintenance.ts';
 import {
@@ -13,6 +15,7 @@ import {
   waitsOnToolBeyond,
 } from '../src/policy/trust-profile.ts';
 import { involvementQuestionLines, safetyQuestionLines } from '../src/setup/trust.ts';
+import { admin, fakeSystem } from './admin/fake-system.ts';
 
 /** Old words a person must not read in the Guildwise app's messages. */
 export const OLD_WORDS =
@@ -87,6 +90,46 @@ const ALLOWED: Array<{ text: RegExp; reason: string }> = [
   },
 ];
 
+/** Literals of the admin tool that are not sentences for a person (the files it writes, system names), with the reason. */
+const ADMIN_NOT_PRINTED: Array<{ text: RegExp; reason: string }> = [
+  { text: /^# /, reason: 'comment lines of the files it writes (unit, sudoers, command)' },
+  {
+    text: /^Description=Guildwise runner/,
+    reason: 'the systemd unit name shown by systemctl, a system name',
+  },
+  { text: /^Guildwise runner/, reason: 'the full name of the system account, a stored system value' },
+  { text: /^\$\{|^-|^\(\?/, reason: 'templates of paths and patterns' },
+  {
+    text: /docs\/RUNNER\.md "Uninstalling a runner"/,
+    reason: 'the title of a section of a developer document, shown as it is',
+  },
+];
+
+/** The help text of the program and of every command and sub-command, as `--help` prints it. */
+async function cliHelpTexts(): Promise<string[]> {
+  // importing the program parses process.argv once: let it print the top help quietly and not exit
+  const argv = process.argv;
+  const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+  const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  const errWrite = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  process.argv = ['node', 'aom-runner', '--help'];
+  try {
+    const { buildProgram } = await import('../src/cli.ts');
+    const out: string[] = [];
+    const walk = (c: Command) => {
+      out.push(c.helpInformation());
+      for (const s of c.commands) walk(s);
+    };
+    walk(buildProgram());
+    return out;
+  } finally {
+    process.argv = argv;
+    exit.mockRestore();
+    write.mockRestore();
+    errWrite.mockRestore();
+  }
+}
+
 describe('plain words: the helper', () => {
   it('finds a planted old word, and keeps the names', () => {
     expect(oldWordsIn('Restart the runner')).toEqual(['runner']);
@@ -123,6 +166,41 @@ describe('plain words: what the Guildwise app shows people', () => {
 
   it('the busy label of the shift limit', () => {
     expect(Object.values(SHIFT_LIMIT_SOURCE_LABEL).flatMap(oldWordsIn)).toEqual([]);
+  });
+
+  it('the doctor steps for native Windows (the Claude Code sandbox is the name of a Claude Code feature)', () => {
+    const lines = sandboxDoctorLines({ state: 'unsandboxed', reason: 'native Windows' }, 'win32')
+      .slice(1)
+      .map((l) =>
+        l.detail
+          .replace('the Claude Code sandbox', ' ')
+          .replace('"Windows: run the runner inside WSL2"', ' '),
+      )
+      .map((l) => l.replace(/\{ "sandbox": "best_effort"[^}]*\}/, ' ').replace('without sandbox', ' '));
+    expect(lines).toHaveLength(7);
+    expect(lines.flatMap(oldWordsIn)).toEqual([]);
+  });
+
+  it('the usage of the admin tool', async () => {
+    const f = fakeSystem();
+    expect(await admin.main(['--help'], f.sys)).toBe(0);
+    const usage = f.out.join('\n');
+    expect(usage).toContain('usage: sudo');
+    expect(oldWordsIn(usage)).toEqual([]);
+  });
+
+  it('every sentence the admin tool prints', () => {
+    const hits = sentencesOf('admin/guildwise-admin.cjs')
+      .filter((s) => !ADMIN_NOT_PRINTED.some((a) => a.text.test(s)))
+      .map((s) => ({ s, words: oldWordsIn(s) }))
+      .filter((h) => h.words.length > 0);
+    expect(hits).toEqual([]);
+  });
+
+  it('the --help of every command of the Guildwise app', async () => {
+    const help = (await cliHelpTexts()).join('\n');
+    expect(help).toContain('pair this computer with a server');
+    expect(help.split('\n').filter((l) => oldWordsIn(l).length > 0)).toEqual([]);
   });
 
   it.each(PEOPLE_FILES)('every sentence in %s', (file) => {

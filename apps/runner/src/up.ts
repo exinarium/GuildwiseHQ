@@ -93,7 +93,7 @@ export async function preparePairing(opts: UpOptions): Promise<UpResult> {
       how = 'enroll';
     } else {
       throw new Error(
-        'Not paired yet and no pairing code: set GUILDWISE_PAIR_CODE (a code from the Workstations page) or run inside a Codespace the server created.',
+        'Not paired yet and no pairing code: set GUILDWISE_PAIR_CODE (a code from the Computers page) or run inside a Codespace the server created.',
       );
     }
     addPairing(root, {

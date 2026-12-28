@@ -1306,7 +1306,10 @@ function dockerSet(sys, mode, opts = {}) {
       );
     const group = groupName(sys, st.gid);
     if (!groupsOf(sys, u.name).includes(group)) addToGroup(sys, u.name, group);
-    note(sys, `${u.name} is in the group ${group} of ${real}: the Guildwise app is root-equivalent (accepted).`);
+    note(
+      sys,
+      `${u.name} is in the group ${group} of ${real}: the Guildwise app is root-equivalent (accepted).`,
+    );
     return { mode, socket: real, group };
   }
 
@@ -1347,7 +1350,10 @@ function dockerSet(sys, mode, opts = {}) {
       sys,
       `${u.name} is in the group ${group} of ${real}: it can control every container on that daemon (accepted). App users that share a daemon can each control the other's containers; this typed acceptance records that you chose it.`,
     );
-    note(sys, `Then record it in the sealed policy of the Guildwise app, as ${u.name}: ${recordStepCommand(u, L)}`);
+    note(
+      sys,
+      `Then record it in the sealed policy of the Guildwise app, as ${u.name}: ${recordStepCommand(u, L)}`,
+    );
     return { mode, socket: real, group };
   }
 
@@ -1778,7 +1784,9 @@ function migrateUser(sys, opts = {}) {
   if (L.instance && to.name !== L.user)
     throw new AdminError(`instance ${L.instance} migrates only into ${L.user}`);
   if (from.name === RUNNER_USER || from.name.startsWith(`${RUNNER_USER}-`))
-    throw new AdminError(`${from.name} is an app user: the data of one Guildwise app is never moved into another`);
+    throw new AdminError(
+      `${from.name} is an app user: the data of one Guildwise app is never moved into another`,
+    );
   if (fs.existsSync(P(sys, MIGRATE_MARKER)))
     throw new AdminError(`a migration is waiting for --finish (${MIGRATE_MARKER}); finish it first`);
   const oldData = runnerDataRoot(from, opts.dataDir);
@@ -2219,7 +2227,9 @@ async function apply(sys, o) {
   const accept = o['accept-root-equivalent'] || envFlag(env, 'ACCEPT_ROOT_EQUIVALENT') === '1';
   const acceptShared = o['accept-shared-daemon'] || envFlag(env, 'ACCEPT_SHARED_DAEMON') === '1';
   if (!['dedicated', 'current'].includes(runnerUser || ''))
-    throw new AdminError('--runner-user dedicated|current is required (or --yes for --runner-user dedicated)');
+    throw new AdminError(
+      '--runner-user dedicated|current is required (or --yes for --runner-user dedicated)',
+    );
   if (!['rootless', 'host', 'shared', 'none'].includes(docker))
     throw new AdminError('--docker must be rootless, host, shared or none');
   if (docker === 'host' && !accept) throw new AdminError('--docker host needs --accept-root-equivalent');
