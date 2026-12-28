@@ -8,6 +8,8 @@ import {
   unregisterAccount,
 } from '../adapters/claude-account-provision.ts';
 import { type ClaudeAccount, readProfile } from '../adapters/claude-accounts.ts';
+import { withLock } from '../adapters/claude-auth.ts';
+import { removeAccountCopiesLocked } from '../adapters/login-copies.ts';
 import { cliHint } from '../policy/local-command.ts';
 import { keyEnding, signInRoute } from './ai-connect.ts';
 import {
@@ -548,10 +550,28 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (instance !== '') {
       const have = this.account(instance);
       if (!have) return this.status(instance);
-      if (have.source === 'token') this.tokenStore(instance).remove();
-      // a config-dir account is only unregistered: its folder and alias stay
-      unregisterAccount(this.env.paths.config, instance);
-      this.env.claudeAccounts?.refresh();
+      let copies = 0;
+      const run = async () => {
+        if (have.source === 'token') this.tokenStore(instance).remove();
+        // a config-dir account is only unregistered: its folder and alias stay
+        unregisterAccount(this.env.paths.config, instance);
+        this.env.claudeAccounts?.refresh();
+        // the agents' copies of this account go in the same step, under its lock (no prepare or harvest between)
+        copies = removeAccountCopiesLocked('claude', this.env.paths.agents, instance);
+      };
+      // the lock prepare and harvest take for this account (a token account has none); never creates a gone folder
+      const lock = have.lockFile();
+      try {
+        await (lock ? withLock(lock, run, { createDir: false }) : run());
+      } catch {
+        // an fs error names the path: never passed on
+        return {
+          error: 'The account could not be removed on this computer.',
+          code: 'failed',
+          status: await this.status(instance),
+        };
+      }
+      this.env.log?.info(`claude account ${instance}: removed, ${copies} agent copies removed`);
       await this.env.claude.afterChange(instance);
       return this.status(instance);
     }

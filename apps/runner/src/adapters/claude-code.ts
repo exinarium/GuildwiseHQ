@@ -235,9 +235,12 @@ import { versionAtLeast } from '../toolchain/version.ts';
 import { type AccountCredential, type ClaudeAccount, ClaudeAccountRegistry } from './claude-accounts.ts';
 import {
   type ClaudeAuthMonitor,
+  type HarvestVerdict,
   harvestAgentCredentials,
   isAuthFailureText,
+  type LoginOrigin,
   loginExpiresAt,
+  loginOrigin,
   prepareAgentCredentials,
   probeClaudeLogin,
   REFRESH_WINDOW_MS,
@@ -297,6 +300,7 @@ import {
   type UsageProbeResult,
 } from './claude-usage-limit.ts';
 import {
+  ACCOUNT_REMOVED,
   CROSSED_SIGN_OUT,
   dropSignedOutCopies,
   harvestBlocked,
@@ -960,6 +964,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   /** The accounts (main first). Built here when the runner did not hand one in (unit tests, the CLI). */
   readonly registry: ClaudeAccountRegistry;
+  /** By agent config dir: where the login copied in at prepare came from (for the account check of its harvest). */
+  private readonly loginOrigins = new Map<string, LoginOrigin>();
 
   /** The account a session runs on (`main` when none is named); throws for a key this workstation does not know. */
   private account(key: string | undefined): ClaudeAccount {
@@ -3714,12 +3720,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     harvest = true,
   ): Pick<Parameters<typeof spawnSession>[0], 'authFailure' | 'usageLimit' | 'onExit'> {
     const paths = harvest && account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
-    // the main shared login: a session that ran across a sign-out hands its model login back nowhere (`login-copies.ts`)
-    const gen = signOutGeneration('claude');
+    // the main shared login: a session that ran across a sign-out hands its model login back nowhere (`login-copies.ts`);
+    // a named account removed while the session ran hands back nothing at all, and its copy goes
+    const gen = signOutGeneration('claude', account.key);
     const agentsRoot = this.paths?.agents;
+    const registry = this.registry;
     const guard =
-      account.main && paths && agentsRoot
-        ? () => {
+      paths && account.main && agentsRoot
+        ? (): HarvestVerdict => {
             const why = harvestBlocked('claude', {
               mainFile: paths.canonical,
               agentsRoot,
@@ -3729,7 +3737,21 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             if (why === 'crossed') console.warn(`[claude-code] ${CROSSED_SIGN_OUT}`);
             return why !== undefined;
           }
-        : undefined;
+        : paths && !account.main
+          ? (): HarvestVerdict => {
+              const why = harvestBlocked('claude', {
+                mainFile: paths.canonical,
+                agentsRoot: agentsRoot ?? '',
+                account: account.key,
+                gen,
+                home: configDir,
+                gone: () => registry.registered(account.key) === false,
+              });
+              if (why) console.warn(`[claude-code] ${ACCOUNT_REMOVED}`);
+              return why ? 'all' : false;
+            }
+          : undefined;
+    const home = resolve(configDir);
     return {
       authFailure: (stderr) => parser.authFailure || isAuthFailureText(stderr),
       usageLimit: (stderr) =>
@@ -3741,7 +3763,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         if (usageLimit) account.usage.markLimited(usageLimit.until);
         // a real session that worked proves the limit is gone: resume without waiting for the probe
         else if (code === 0 && parser.usage().outputTokens > 0) account.usage.markOk();
-        if (paths) await harvestAgentCredentials(paths, guard ? { guard } : {});
+        if (paths) {
+          // the account the copy came from at prepare (null: no copy was made, so its account is unknown)
+          const origin = this.loginOrigins.get(home) ?? null;
+          const r = await harvestAgentCredentials(paths, { ...(guard ? { guard } : {}), origin });
+          if (r.account === 'different' || r.account === 'unknown')
+            console.warn(
+              `[claude-code] account ${account.key}: the login of this session is not that of the sign-in now there, which stays`,
+            );
+        }
       },
     };
   }
@@ -3800,19 +3830,22 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       rmSync(dest, { force: true });
       return;
     }
+    const home = resolve(configDir);
+    this.loginOrigins.delete(home);
+    const registry = this.registry;
     try {
       await prepareAgentCredentials(paths, {
         refresh: async () => {
           await this.probeLogin(account.key);
         },
-        ...(account.main
-          ? {
-              onCopied: () => {
-                if (!mainSignedOut('claude', paths.canonical)) noteMainSignedIn('claude');
-                setCopyGeneration(configDir, signOutGeneration('claude'));
-              },
-            }
-          : {}),
+        onCopied: (doc) => {
+          // where this copy came from: its harvest hands a login back only into the same account's sign-in
+          this.loginOrigins.set(home, loginOrigin(doc, paths.profile));
+          if (account.main && !mainSignedOut('claude', paths.canonical)) noteMainSignedIn('claude');
+          setCopyGeneration(configDir, signOutGeneration('claude', account.key));
+        },
+        // a named account removed while this start waited for its lock: no copy is made
+        ...(account.main ? {} : { allowed: () => registry.registered(account.key) !== false }),
       });
     } catch {
       // unreadable or unwritable credentials: the session reports a login that does not work
