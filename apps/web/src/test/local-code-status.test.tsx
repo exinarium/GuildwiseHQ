@@ -63,6 +63,6 @@ describe('code kept on this computer', () => {
   it('sends the person to sign in on the computer that holds the code while waiting for GitHub', () => {
     wrap(repo({ move: { id: `${ID}21`, status: 'waiting_for_host', error: null, targetName: null, at } }));
     const link = screen.getByRole('link', { name: 'Connect GitHub' });
-    expect(link.getAttribute('href')).toContain(`/workstations/${ID}11/integrations`);
+    expect(link.getAttribute('href')).toContain(`/settings/computers/${ID}11/integrations`);
   });
 });

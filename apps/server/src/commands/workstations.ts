@@ -15,6 +15,7 @@ import {
   validateDiskLimitsGb,
   type WorkstationMode,
   type WorkstationModelOverride,
+  type WorkstationUnlinkedBy,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { ceoBindEvents } from '../ceo/provision.ts';
@@ -516,7 +517,7 @@ export async function unlinkWorkstationIn(
   actorUserId: string,
   id: string,
   wsOwnerId: string,
-  by: 'owner' | 'admin' | 'signed_required',
+  by: WorkstationUnlinkedBy,
   /** Who the events name (default: the acting user); the signed-runner sweep at boot acts as the system. */
   actor: Actor = userActor(actorUserId),
 ): Promise<void> {
@@ -586,7 +587,9 @@ export async function unlinkWorkstationIn(
     const why =
       by === 'signed_required'
         ? `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired because it runs an unsigned or outdated runner, so this request cannot run. Reinstall the runner with this server's installer and ask once more.`
-        : `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired${by === 'admin' ? ' by a platform administrator' : ''}, so this request cannot run. Pair the machine again and ask once more.`;
+        : by === 'uninstall'
+          ? `The workstation${wsName ? ` "${wsName}"` : ''} left Guildwise when its runner was uninstalled, so this request cannot run. Pair a computer and ask once more.`
+          : `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired${by === 'admin' ? ' by a platform administrator' : ''}, so this request cannot run. Pair the machine again and ask once more.`;
     const requests = await rows(
       tx,
       `SELECT id, org_id, thread_id, approval FROM devops_requests

@@ -76,7 +76,7 @@ export function WorkstationApprovals() {
         title="Approvals"
         documentTitle={ws ? `Approvals · ${ws.name}` : 'Approvals'}
         sub={ws?.name}
-        back={{ to: '/workstations', label: 'Workstations' }}
+        back={{ to: '/settings/computers', label: 'Workstations' }}
       />
       <Callout className="mb-5" data-testid="approvals-rule">
         The workstation decides what runs on it. A passkey can approve only routine things: a redeploy at a

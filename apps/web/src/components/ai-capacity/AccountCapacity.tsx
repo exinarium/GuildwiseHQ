@@ -145,7 +145,7 @@ export function EstimateNote({ workstationId }: { workstationId: string }) {
     <p data-testid="estimate-note" className="text-xs text-muted">
       {ESTIMATE_NOT_LIMIT}{' '}
       <Link
-        to={`/workstations?open=${workstationId}`}
+        to={`/settings/computers?open=${workstationId}#computer-${workstationId}`}
         className="font-medium text-brand-text hover:underline"
         data-testid="shift-limit-link"
       >

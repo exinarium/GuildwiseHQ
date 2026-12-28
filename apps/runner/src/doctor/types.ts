@@ -1,7 +1,7 @@
 import type { PreflightCheck, PreflightState } from '@aom/shared';
 
-/** The doctor's text line state, as `line()` printed it: `true` ok, `'warn'`, `false` FAIL. */
-export type LegacyOk = boolean | 'warn';
+/** The doctor's text line state, as `line()` printed it: `true` ok, `'warn'`, `'off'` (optional), `false` FAIL. */
+export type LegacyOk = boolean | 'warn' | 'off';
 
 /** One printed doctor line. */
 export interface TextLine {
@@ -16,15 +16,28 @@ export interface Evaluated {
   lines: TextLine[];
 }
 
-export const stateOfLegacy = (ok: LegacyOk): PreflightState =>
-  ok === true ? 'ok' : ok === 'warn' ? 'needs_you' : 'failed';
+/**
+ * The record state of a text line. A warning is "Needs you" only when it carries a fix the person can use; without one
+ * it is a `warning` (shown, never "Needs you"). `'off'` is `optional`: switched off or not set up, never a problem.
+ */
+export const stateOfLegacy = (ok: LegacyOk, fixId?: string): PreflightState => {
+  if (ok === true) return 'ok';
+  if (ok === false) return 'failed';
+  if (ok === 'off') return 'optional';
+  return fixId ? 'needs_you' : 'warning';
+};
 
 /** The text state of a record state: only `failed` prints FAIL (and sets the exit code). */
-export const legacyOkOf = (state: PreflightState): LegacyOk =>
-  state === 'ok' ? true : state === 'failed' ? false : 'warn';
+export const legacyOkOf = (state: PreflightState): LegacyOk => {
+  if (state === 'ok') return true;
+  if (state === 'failed') return false;
+  if (state === 'optional') return 'off';
+  return 'warn';
+};
 
-/** The text prefix of a line, as doctor always printed it. */
-export const prefixOf = (ok: LegacyOk): string => (ok === true ? 'ok  ' : ok === 'warn' ? 'warn' : 'FAIL');
+/** The text prefix of a line, as doctor always printed it; `off ` for an optional line. */
+export const prefixOf = (ok: LegacyOk): string =>
+  ok === true ? 'ok  ' : ok === 'warn' ? 'warn' : ok === 'off' ? 'off ' : 'FAIL';
 
 /** A record of a new check with its one text line. */
 export function single(

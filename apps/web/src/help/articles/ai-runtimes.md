@@ -60,7 +60,7 @@ In a project's settings, **Accounts for other providers** (and **Claude account*
 
 After you sign in, Guildwise shows how many agents your AI plan runs at once (for example **Room for about 3 agents at once**). The number comes from a table per plan that the platform administrator keeps; only the plan name leaves your computer, never a sign-in, token or key. When your computer cannot read the plan, choose it on this screen (**Which Claude plan is this?**). An API key uses the **An API key** row. The same number is on the Team page and the project plan. See [what each plan allows](/ai/plans).
 
-The number is an estimate from your plan, not a limit: Guildwise never stops an agent because of it. What does limit how many agents a computer runs at once is its **Shifts at once** setting on the [Workstations](/workstations) page; the link under the number opens it.
+The number is an estimate from your plan, not a limit: Guildwise never stops an agent because of it. What does limit how many agents a computer runs at once is its **Shifts at once** setting on the [Computers](/settings/computers) page; the link under the number opens it.
 
 To pick another plan, for example after an upgrade, choose **Change** next to the plan name. This works for a plan you chose and for a plan your computer read. When the account gets a new sign-in or token, a plan you chose is asked again: the plan your computer reads is used, or you choose it once more.
 

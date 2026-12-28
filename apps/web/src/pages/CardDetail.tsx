@@ -541,7 +541,7 @@ export function CardDetailView({
           {w.mine ? (
             <>
               <Link
-                to={`/workstations/${w.workstationId}/approvals`}
+                to={`/settings/computers/${w.workstationId}/approvals`}
                 className="font-medium underline"
                 data-testid="card-waiting-approvals-link"
               >

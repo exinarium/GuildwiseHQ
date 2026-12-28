@@ -1,10 +1,12 @@
 import {
   type FixPlatform,
   type FixRunAs,
+  fixCommandOf,
   PREFLIGHT_REPORT_VERSION,
   type PreflightReport,
   PreflightReportSchema,
   resolveFix,
+  v1Report,
 } from '@aom/shared';
 import { redactSecrets } from '../secrets/redact.ts';
 import { AI_SIGN_IN_TITLE, type AiSignInInput, aiSignInCheck } from './checks/ai-sign-in.ts';
@@ -107,22 +109,43 @@ export async function evaluateDoctor(p: DoctorProbes): Promise<Evaluated[]> {
   return uniqueIds([...legacy.evals, ...fresh.filter((e): e is Evaluated => e !== null)]);
 }
 
-/** The text lines, as doctor always printed them. */
-export function renderText(evals: Evaluated[]): string[] {
-  return evals.flatMap((e) => e.lines.map((l) => `${prefixOf(l.ok)}  ${l.name}: ${redactSecrets(l.detail)}`));
-}
-
-/** The report of `doctor --json` and of `preflight.report`: every record, details redacted. */
-export function buildReport(evals: Evaluated[]): PreflightReport {
-  return PreflightReportSchema.parse({
-    version: PREFLIGHT_REPORT_VERSION,
-    checks: evals.map((e) => ({ ...e.record, detail: redactSecrets(e.record.detail) })),
+/**
+ * The text lines, as doctor always printed them. Under a "Needs you" record, one more line with the command or what to
+ * do on this platform (every needs_you record carries a fix).
+ */
+export function renderText(evals: Evaluated[], platform?: FixPlatform): string[] {
+  return evals.flatMap((e) => {
+    const out = e.lines.map((l) => `${prefixOf(l.ok)}  ${l.name}: ${redactSecrets(l.detail)}`);
+    const how =
+      platform && e.record.state === 'needs_you' && e.record.fixId
+        ? fixCommandOf(e.record.fixId, platform)
+        : undefined;
+    if (how) out.push(`      to fix: ${how}`);
+    return out;
   });
 }
 
+/**
+ * Which states a reader knows: 2 all of them, 1 only the v1 states (an older installer script, server or desktop app:
+ * `optional` goes out as ok, `warning` as needs_you).
+ */
+export type StatesVersion = 1 | 2;
+
+/** `--states <n>`: anything but 2 is 1. */
+export const statesOf = (v: string | number | undefined): StatesVersion => (String(v) === '2' ? 2 : 1);
+
+/** The report of `doctor --json` and of `preflight.report`: every record, details redacted. */
+export function buildReport(evals: Evaluated[], states: StatesVersion = 2): PreflightReport {
+  const report = PreflightReportSchema.parse({
+    version: PREFLIGHT_REPORT_VERSION,
+    checks: evals.map((e) => ({ ...e.record, detail: redactSecrets(e.record.detail) })),
+  });
+  return states === 2 ? report : v1Report(report);
+}
+
 /** The one JSON document of `doctor --json`. */
-export function renderJson(evals: Evaluated[]): string {
-  return `${JSON.stringify(buildReport(evals), null, 2)}\n`;
+export function renderJson(evals: Evaluated[], states: StatesVersion = 2): string {
+  return `${JSON.stringify(buildReport(evals, states), null, 2)}\n`;
 }
 
 /** Tabs and line breaks would split a `doctor --lines` record: fold them into one space. */

@@ -178,6 +178,44 @@ describe('git connections reported by the workstation', () => {
     expect(ws.git.connections[1]).toMatchObject({ state: 'unavailable', problem: 'unreachable' });
   });
 
+  it('stores and returns whether the person confirmed the GitHub access answers', async () => {
+    const at = new Date().toISOString();
+    const access = {
+      limit: { mode: 'created', repos: [] },
+      createdCount: 0,
+      owners: ['octo'],
+      connectedVia: 'private',
+    };
+    const report = (extra: Record<string, unknown>) =>
+      r.send('git.report', {
+        connections: [
+          {
+            provider: 'github',
+            host: 'github.com',
+            state: 'connected',
+            account: 'octo',
+            access: { ...access, ...extra },
+            checkedAt: at,
+          },
+        ],
+      });
+
+    report({ confirmed: true, defaultOwner: 'octo' });
+    await settle();
+    expect((await workstation()).git.connections[0].access).toMatchObject({ confirmed: true });
+
+    report({ confirmed: false });
+    await settle();
+    expect((await workstation()).git.connections[0].access).toMatchObject({ confirmed: false });
+
+    // a computer that predates the field: the report is still stored (not dropped), and the flag is absent
+    report({});
+    await settle();
+    const older = (await workstation()).git.connections[0];
+    expect(older).toMatchObject({ provider: 'github', state: 'connected', account: 'octo' });
+    expect(older.access.confirmed).toBeUndefined();
+  });
+
   it('"Check again" queues git.status for the runner', async () => {
     const from = r.received.length;
     await ok(owner('POST', `/api/workstations/${w.workstationId}/git/recheck`));

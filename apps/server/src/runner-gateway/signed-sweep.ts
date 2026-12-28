@@ -239,9 +239,9 @@ export function runnerReinstallMail(opts: {
     body: [
       `Hi ${opts.displayName}, this ${PRODUCT} server now accepts only signed runners from ${SIGNED_RUNNERS_SINCE} on, so it unpaired the workstations below. Their old runner can no longer connect or update itself.`,
       { facts: opts.workstations.map((w) => ['Workstation', w] as [string, string]) },
-      'Open the Workstations page and add the workstation again: the installer stops the old runner, moves its files into a quarantine folder and installs the signed runner. Never reuse the old runner’s files. If you had given the old runner sudo, change your computer password.',
+      'Open the Computers page and add the workstation again: the installer stops the old runner, moves its files into a quarantine folder and installs the signed runner. Never reuse the old runner’s files. If you had given the old runner sudo, change your computer password.',
     ],
-    cta: { label: 'Open the Workstations page', url: `${origin}/workstations` },
+    cta: { label: 'Open the Computers page', url: `${origin}/settings/computers` },
     note: 'You get this once, because a workstation of yours ran an unsigned or outdated runner.',
   });
 }

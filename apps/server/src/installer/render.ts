@@ -202,7 +202,7 @@ export function renderPowerShell(p: WindowsParams): string {
 export function linkFailedLines(origin: string): [string, string] {
   return [
     'This install link has expired or was already used.',
-    `Make a new one: ${origin}/workstations > Add a workstation, then run the new command.`,
+    `Make a new one: ${origin}/settings/computers > Add a computer, then run the new command.`,
   ];
 }
 

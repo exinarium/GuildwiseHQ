@@ -20,7 +20,7 @@ The DevOps engineer handles:
 - Pulling and pushing vault changes.
 - Repository hygiene (see below).
 
-You can ask it directly from anywhere: click **Ask DevOps** in the top bar, choose **Ask DevOps...** in the command palette (Ctrl K), or use the **Ask DevOps** button on a card, on a desk item or on the workstation. The page, project, card or error you were looking at is attached (remove any chip you do not want to share), and the right workstation's engineer is chosen for you when it is obvious. Requests go through your CEO: the dialog says DevOps works through the CEO now, and its button is **Ask** followed by the CEO's name. The CEO delegates to DevOps and tells you the result; you can follow it on the Workstations page. See also [Chat with agents](/help/chat-with-agents).
+You can ask it directly from anywhere: click **Ask DevOps** in the top bar, choose **Ask DevOps...** in the command palette (Ctrl K), or use the **Ask DevOps** button on a card, on a desk item or on the workstation. The page, project, card or error you were looking at is attached (remove any chip you do not want to share), and the right workstation's engineer is chosen for you when it is obvious. Requests go through your CEO: the dialog says DevOps works through the CEO now, and its button is **Ask** followed by the CEO's name. The CEO delegates to DevOps and tells you the result; you can follow it on the Computers page. See also [Chat with agents](/help/chat-with-agents).
 
 **The safety boxes.** Every request and every chat turn of the DevOps engineer starts **inside a safety box** like a builder's, without asking you: it reads your projects, logs and settings and prepares changes, but it cannot use Docker, publish, change your code folders or reach other programs on your computer. When a request needs more, it asks once to work outside that box (`aom devops-outside`), and you get one item to approve on the computer. Your yes covers exactly that job; the very same job sent again runs without asking, anything different goes back into the box. Outside the inner box it still works in an outer box: it never sees the runner, your approvals, its keys or your AI login, and it reaches Docker only through a gatekeeper that touches Guildwise's own containers. The tick boxes in the workstation's panel (install packages and tools, use Docker, write to extra paths) apply only up to the limit you set on the computer ("The most DevOps may get"). In a chat, work that needs to leave the box becomes a DevOps request. Anything it decides is outside its instructions waits for approval on the desk. A plain question from it (which branch, which option) is not an approval: it goes through the normal chain of agents first and reaches your desk only if nobody can answer. On a project that does not require your approval for merges, it resolves merge conflicts in the card's own worktree without asking.
 
@@ -100,7 +100,7 @@ Before the first build work on a new project, the DevOps engineer checks that th
 
 ## Fix with DevOps {#fix}
 
-Next to every item that failed or is missing there is a **Fix** button: a tool of the **Development environment** (missing, failed or needs access), a ticked right on the Workstations page that failed **Verify now**, and a repository under **Repositories** that failed to clone. Click it and the DevOps engineer of that workstation gets a request with the error text, the workstation, the project and the repository, so you do not have to describe the problem yourself.
+Next to every item that failed or is missing there is a **Fix** button: a tool of the **Development environment** (missing, failed or needs access), a ticked right on the Computers page that failed **Verify now**, and a repository under **Repositories** that failed to clone. Click it and the DevOps engineer of that workstation gets a request with the error text, the workstation, the project and the repository, so you do not have to describe the problem yourself.
 
 The status appears next to the item:
 
@@ -108,13 +108,13 @@ The status appears next to the item:
 - **DevOps is working on it**.
 - **Needs your approval on the desk**: the fix is outside what you allowed, or destructive. Approve it on the desk and it continues.
 - **Done**: the check runs again by itself (the environment check, the rights check or the clone). **Check again** runs it by hand.
-- **DevOps could not fix it**: read its answer on the Workstations page, then use **Fix again** or fix it yourself with the "How to fix" text.
+- **DevOps could not fix it**: read its answer on the Computers page, then use **Fix again** or fix it yourself with the "How to fix" text.
 
 Only the project owner sees Fix on the project settings. A fix that needs a password, a token or a system package is never done by the engineer: it tells you what to do.
 
 ## Rights {#rights}
 
-A ticked right is checked on the machine itself. On the Workstations page each ticked right shows **verified** or **failed** with the reason and how to fix it (for Docker: run the installer again so the runner gets its own rootless Docker; for installs: the runner's toolchains folder must be writable). **Verify now** checks again.
+A ticked right is checked on the machine itself. On the Computers page each ticked right shows **verified** or **failed** with the reason and how to fix it (for Docker: run the installer again so the runner gets its own rootless Docker; for installs: the runner's toolchains folder must be writable). **Verify now** checks again.
 
 The DevOps engineer has no sudo (removed in Guildwise 1.10.0). It installs stack tools only in the runner's own home (`~/.local/share/guildwise/toolchains`), each checked against the vendor's checksum. A system package (Ruby, PHP, a library) is your job: the tool check shows the exact command to run. The sealing key id on the page (provider keys and test accounts are sealed with it) matches `guildwise-runner doctor` on the machine.
 
@@ -142,7 +142,7 @@ Agents cannot create repositories themselves: their sandbox has no login for you
 2. The request appears on your desk as **Create repository `<name>`**, with the git host shown.
 3. You review it and click **Create repository** (or **Reject**).
 
-On approval, your runner creates the repository using your own login for that git host (the one saved under Connect on the Workstations page), pushes an initial commit to `main`, clones it on the workstation, and tells the server. The project gains the repository with `main` as the working branch. Agents are then told so they can continue.
+On approval, your runner creates the repository using your own login for that git host (the one saved under Connect on the Computers page), pushes an initial commit to `main`, clones it on the workstation, and tells the server. The project gains the repository with `main` as the working branch. Agents are then told so they can continue.
 
 Only the organization's Owner and Admins can approve. Your workstation must be connected to that git host (for GitHub, `gh` must be installed and logged in). The DevOps engineer can help with the connection: it starts a browser sign-in and shows you the address and code, but it never asks for or types a token; if one is needed it tells you what to run.
 

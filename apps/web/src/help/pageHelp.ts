@@ -28,6 +28,9 @@ export const NO_PAGE_HELP = [
   '/reset-password/:token',
   '/recover-2fa',
   '/pair',
+  // old addresses of the Computers page: redirects
+  '/workstations',
+  '/workstations/*',
 ];
 
 /** Routes that show another route's page (the Help centre's articles and glossary): they use its help. */
@@ -36,7 +39,7 @@ export const PAGE_HELP_ALIAS: Record<string, string> = {
   '/desk/history': '/desk',
   '/journeys/:id': '/journeys',
   '/journeys/instances/:id': '/journeys',
-  '/workstations/:id/integrations': '/integrations',
+  '/settings/computers/:id/integrations': '/integrations',
   '/start/ai': '/integrations',
   '/settings/ai': '/settings',
   '/settings/code': '/settings',

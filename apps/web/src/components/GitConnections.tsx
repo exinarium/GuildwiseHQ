@@ -15,8 +15,9 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useGitSsh, useRecheckGit } from '../api/queries/forges.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf, githubAccessUnconfirmed, integrationsLink } from '../lib/integrations.ts';
 import { copyText } from '../lib/secure.ts';
+import { GitHubConfirmLine } from './github/GitHubConfirmLine.tsx';
 import { GitHubConnect } from './github/GitHubConnect.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
 
@@ -375,6 +376,9 @@ export function GitConnectionsPanel({ w }: { w: WorkstationDto }) {
                   >
                     {c.ssh.defaultMethod === 'ssh' ? 'Default: SSH' : 'Default: token / CLI'}
                   </Badge>
+                )}
+                {p === 'github' && open !== 'github' && githubAccessUnconfirmed(c) && (
+                  <GitHubConfirmLine onClick={() => setOpen('github')} />
                 )}
                 {w.connected && (
                   <Button size="sm" variant="ghost" onClick={() => setSshOpen(sshOpen === p ? null : p)}>

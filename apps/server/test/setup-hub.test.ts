@@ -77,7 +77,7 @@ describe('buildSetupHub', () => {
       resumeAt: 'computer',
       landOnStart: true,
     });
-    expect(step(hub, 'computer').link).toBe('/workstations?add=1');
+    expect(step(hub, 'computer').link).toBe('/settings/computers?add=1');
     expect(step(hub, 'ai').link).toBe('/integrations?focus=claude-code');
     expect(step(hub, 'code').link).toBe('/integrations?focus=github');
     expect(step(hub, 'project').link).toBe('/new');
@@ -292,7 +292,7 @@ describe('buildSetupHub', () => {
   it('a member cannot start the project: no link, not actionable', () => {
     const hub = buildSetupHub(facts(), { ...viewer, manager: false });
     expect(step(hub, 'project')).toMatchObject({ actionable: false, link: null });
-    expect(step(hub, 'computer')).toMatchObject({ actionable: true, link: '/workstations?add=1' });
+    expect(step(hub, 'computer')).toMatchObject({ actionable: true, link: '/settings/computers?add=1' });
   });
 
   it('the Business view makes the code step optional: three required steps', () => {

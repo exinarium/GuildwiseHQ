@@ -163,7 +163,7 @@ describe('command palette', () => {
     await user.type(input, 'workst');
     await waitFor(() => expect(screen.queryByText('Marlowe')).not.toBeInTheDocument());
     await user.keyboard('{Enter}');
-    expect(screen.getByTestId('where')).toHaveTextContent('/workstations');
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/computers');
     expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument();
   });
 
@@ -191,8 +191,8 @@ describe('command palette', () => {
       ['Apps & forms', 'Apps & forms', '/forms'],
       ['Forms', 'Apps & forms', '/forms'],
       ['Journeys', 'Journeys', '/journeys'],
-      ['Computers', 'Computers', '/workstations'],
-      ['Workstations', 'Computers', '/workstations'],
+      ['Computers', 'Computers', '/settings/computers'],
+      ['Workstations', 'Computers', '/settings/computers'],
       ['Ada', 'Ada', '/ceo-chat'],
       ...nav.moved
         .filter((m) => m.id !== 'help')
@@ -217,7 +217,7 @@ describe('command palette', () => {
     const input = await screen.findByRole('combobox');
     await user.type(input, 'workstations');
     await user.click(await screen.findByRole('option', { name: /^Computers/ }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/workstations');
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/computers');
   });
 
   it('New project is an action for Owners and Admins', async () => {

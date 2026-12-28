@@ -183,7 +183,9 @@ const safetyCommands = async () =>
     )
   )[0]?.n ?? 0;
 
-const card = () => page.getByTestId(`computer-${pc.workstationId}`);
+// the owner's own computer is the workstation card (the same card as before the pages were merged); another member's
+// computer keeps `computer-<id>` (see `ocard`)
+const card = () => page.getByTestId(`workstation-${PC}`);
 const presetRow = () => page.getByTestId(`safety-preset-${pc.workstationId}`);
 
 async function openComputers(): Promise<void> {
@@ -407,7 +409,7 @@ test('another person of the organization (an admin) can neither read nor ask for
   await expect(ocard).toBeVisible();
   await expect(ocard.getByRole('link', { name: 'Safety settings' })).toHaveAttribute(
     'href',
-    `/workstations/${pc.workstationId}/approvals`,
+    `/settings/computers/${pc.workstationId}/approvals`,
   );
   await expect(opage.getByTestId(`safety-preset-${pc.workstationId}`)).toHaveCount(0);
   await opage.context().close();

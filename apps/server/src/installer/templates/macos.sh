@@ -131,7 +131,7 @@ wait_for_docker_desktop() {
 docker_later_hint() {
   app_install && return 0
   [ "$(policy_value docker 2>/dev/null)" = none ] || return 0
-  warn "The runner has no Docker. To add it later: install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then on the Workstations page (${SERVER_URL}/workstations) copy a new macOS command and add  -s -- --docker host --accept-root-equivalent  after  bash, so that it reads  | bash -s -- --docker host --accept-root-equivalent . This Mac stays the same workstation."
+  warn "The runner has no Docker. To add it later: install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then on the Computers page (${SERVER_URL}/settings/computers) copy a new macOS command and add  -s -- --docker host --accept-root-equivalent  after  bash, so that it reads  | bash -s -- --docker host --accept-root-equivalent . This Mac stays the same workstation."
 }
 
 # The browser that makes the PDF copy of a form's answers. Never fatal: the copies stay off until it works.
@@ -238,7 +238,7 @@ main() {
   step "Checking Docker"; wait_for_docker_desktop
   step "Downloading the runner"; stage_runner_release
   step "Runner user"; setup_runner_user
-  step "Installing the runner"; place_runner_release
+  step "Installing the runner"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
   step "Installing GitHub's sign-in tool"; install_gh

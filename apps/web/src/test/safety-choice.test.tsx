@@ -272,7 +272,7 @@ describe('Settings > Computers page (board s-03)', () => {
     renderComputers();
     const card = await screen.findByTestId(`computer-${WS}`);
     expect(within(card).getByRole('link', { name: 'Safety settings' }).getAttribute('href')).toBe(
-      `/workstations/${WS}/approvals`,
+      `/settings/computers/${WS}/approvals`,
     );
     expect(within(card).queryByTestId(`safety-preset-${WS}`)).toBeNull();
     expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/safety'))).toBe(false);

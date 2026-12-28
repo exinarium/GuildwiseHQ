@@ -148,7 +148,7 @@ describe('the video registry', () => {
     expect(navIdForPath('/settings')).toBe('settings');
     expect(navIdForPath('/settings/org')).toBe('organization');
     expect(navIdForPath('/settings/vaults')).toBe('vaults');
-    expect(navIdForPath('/workstations/w1/integrations')).toBe('integrations');
+    expect(navIdForPath('/settings/computers/w1/integrations')).toBe('integrations');
     expect(navIdForPath('/help/desk')).toBe('help');
     expect(navIdForPath('/platform/orgs')).toBe('platform');
   });

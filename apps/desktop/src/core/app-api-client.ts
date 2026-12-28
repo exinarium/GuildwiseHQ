@@ -106,7 +106,8 @@ export class AppApiClient {
   }
 
   checks(): Promise<AppChecks> {
-    return this.call('GET', 'checks', AppChecksSchema);
+    // states=2: the runner sends the optional and warning states too (an older runner ignores it and sends v1 states)
+    return this.call('GET', 'checks?states=2', AppChecksSchema);
   }
 
   async fix(

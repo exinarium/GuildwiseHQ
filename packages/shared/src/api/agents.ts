@@ -3,6 +3,7 @@ import { AvatarStyleSchema } from '../avatars/index.ts';
 import { PackPersonaRefSchema } from '../capabilities/pack-team.ts';
 import { PackProvenanceSchema } from '../capabilities/provenance.ts';
 import { AgentChangesSchema } from '../events/agent.ts';
+import { WorkstationUnlinkedBySchema } from '../events/workstation.ts';
 import { RuntimeInfoSchema, SandboxStateSchema } from '../protocol/runner.ts';
 import { AgentPermissionsSchema, Seniority } from '../roles/schema.ts';
 import { IsoTime } from './common.ts';
@@ -221,6 +222,8 @@ export const AgentHomeSchema = z.object({
   /** Non-retired agents of the organization on it, the built-in DevOps engineer and CEO excluded. */
   agentCount: z.number().int(),
   runningCount: z.number().int(),
+  /** Unlinked workstations: who unlinked it (the last `WorkstationUnlinked.by`); null for active ones or when unknown. */
+  unlinkedBy: WorkstationUnlinkedBySchema.nullable().optional(),
 });
 export type AgentHome = z.infer<typeof AgentHomeSchema>;
 export const AgentHomesResponseSchema = z.object({ workstations: z.array(AgentHomeSchema) });
