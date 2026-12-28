@@ -10,7 +10,7 @@ import {
   useWakeCloud,
 } from '../../api/queries/cloud.ts';
 import { Badge, Button, Callout, ConfirmDialog, Dialog, Panel, Select, TextInput, useToast } from '../ui.tsx';
-import { anyRunnerCommand } from './RunnerCommand.tsx';
+import { runnerCommandHelp, runnerCommandString, useWorkstationCli } from './RunnerCommand.tsx';
 
 const STATE_LABEL: Record<
   CloudWorkstation['state'],
@@ -65,6 +65,7 @@ function CloudCard({ c, canManage }: { c: CloudWorkstation; canManage: boolean }
   const wake = useWakeCloud();
   const stop = useStopCloud();
   const remove = useRemoveCloud();
+  const paired = useWorkstationCli(c.workstationId);
   const [confirm, setConfirm] = useState(false);
   const [edit, setEdit] = useState(false);
   const s = STATE_LABEL[c.state];
@@ -142,10 +143,11 @@ function CloudCard({ c, canManage }: { c: CloudWorkstation; canManage: boolean }
             Last step: sign in to Claude on the server. Connect with SSH and run{' '}
             <code className="rounded bg-sunken px-1">
               {c.authMode === 'api_key'
-                ? `read -rs K; printf %s "$K" | ${anyRunnerCommand('auth api-key')}`
+                ? `read -rs K; printf %s "$K" | ${runnerCommandString(paired, 'auth api-key')}`
                 : 'claude'}
             </code>
-            . Guildwise never sees it. A VPS is always on; start and stop it at your VPS company.
+            . Guildwise never sees it.{c.authMode === 'api_key' ? runnerCommandHelp(paired) : ''} A VPS is
+            always on; start and stop it at your VPS company.
           </p>
         )}
         {canManage && (

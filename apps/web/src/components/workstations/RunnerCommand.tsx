@@ -1,7 +1,27 @@
-import { RUNNER_COMMAND_HELP, type RunnerCliInfo, runnerCommandText } from '@aom/shared';
+import { RUNNER_COMMAND_HELP, type RunnerCliInfo, runnerCliPrefix, runnerCommandText } from '@aom/shared';
+import { useWorkstations } from '../../api/queries/workstations.ts';
 
 /** What a workstation reported about its runner command (`WorkstationDto.localAuthority`). */
-type RunnerCliSource = { localAuthority?: RunnerCliInfo | null | undefined } | null | undefined;
+export type RunnerCliSource = { localAuthority?: RunnerCliInfo | null | undefined } | null | undefined;
+
+/** The workstation with this id from the workstation list (what it reported), or null while unknown. */
+export function useWorkstationCli(id: string | null | undefined): RunnerCliSource {
+  const list = useWorkstations({ enabled: Boolean(id) });
+  return (id && list.data?.find((w) => w.id === id)) || null;
+}
+
+/**
+ * On a page that is not about one workstation (project panels): the only workstation when there is exactly one, so its
+ * own command shows; with none or several the placeholder form shows (never the command of another computer).
+ */
+export function useSoleWorkstationCli(enabled = true): RunnerCliSource {
+  const list = useWorkstations({ enabled });
+  return list.data?.length === 1 ? (list.data[0] ?? null) : null;
+}
+
+/** The help sentence to add after a plain-text command when that workstation's command is not known, else ''. */
+export const runnerCommandHelp = (w: RunnerCliSource): string =>
+  runnerCliPrefix(w?.localAuthority) ? '' : ` ${RUNNER_COMMAND_HELP}`;
 
 /**
  * The runner command of that workstation as plain text: its short command (`guildwise-runner-uat passkey trust`), else

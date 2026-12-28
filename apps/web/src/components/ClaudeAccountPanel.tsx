@@ -8,10 +8,15 @@ import {
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useClaudeAccount, useSetClaudeAccount } from '../api/queries/projects.ts';
+import { useWorkstations } from '../api/queries/workstations.ts';
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
 import { formatUntil } from './UsageLimitBanner.tsx';
 import { Badge, Button, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
-import { anyRunnerCommand } from './workstations/RunnerCommand.tsx';
+import {
+  type RunnerCliSource,
+  runnerCommandHelp,
+  runnerCommandString,
+} from './workstations/RunnerCommand.tsx';
 
 const MAIN = '';
 const NEW = '__new__';
@@ -24,6 +29,8 @@ const minRunner = INTEGRATION_KINDS.find((k) => k.id === 'claude-code')?.minRunn
 export function stationStatus(
   w: Station,
   key: string,
+  /** That workstation from the workstation list (what it reported), for its own runner command. */
+  cli: RunnerCliSource = null,
 ): { tone: 'ok' | 'warn' | 'bad'; text: string; signIn?: boolean } {
   if (!w.supportsAccounts)
     return { tone: 'bad', text: `Runner too old: update it to ${minRunner} or later to use this account.` };
@@ -49,12 +56,12 @@ export function stationStatus(
     case 'needs_owner':
       return {
         tone: 'bad',
-        text: `Needs setup on the machine: run "${anyRunnerCommand(`accounts add ${key}`)}" and then "${anyRunnerCommand(`accounts login ${key}`)}".`,
+        text: `Needs setup on the machine: run "${runnerCommandString(cli, `accounts add ${key}`)}" and then "${runnerCommandString(cli, `accounts login ${key}`)}".${runnerCommandHelp(cli)}`,
       };
     case 'failed':
       return {
         tone: 'bad',
-        text: `Could not be set up. Run "${anyRunnerCommand(`accounts add ${key}`)}" on the machine.`,
+        text: `Could not be set up. Run "${runnerCommandString(cli, `accounts add ${key}`)}" on the machine.${runnerCommandHelp(cli)}`,
       };
     case 'awaiting_login':
       return {
@@ -97,6 +104,7 @@ export function ClaudeAccountPanel({
 }) {
   const view = useClaudeAccount(projectId);
   const set = useSetClaudeAccount(projectId);
+  const all = useWorkstations();
   const current = project.claudeAccount ?? { key: null, fallbackToMain: false };
   const [choice, setChoice] = useState<string>(current.key ?? MAIN);
   const [newKey, setNewKey] = useState('');
@@ -211,7 +219,11 @@ export function ClaudeAccountPanel({
           )}
           <ul className="flex flex-col gap-1.5">
             {(view.data.workstations ?? []).map((w) => {
-              const st = stationStatus(w, current.key as string);
+              const st = stationStatus(
+                w,
+                current.key as string,
+                all.data?.find((x) => x.id === w.workstationId) ?? null,
+              );
               return (
                 <li
                   key={w.workstationId}

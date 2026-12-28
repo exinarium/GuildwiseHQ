@@ -7,7 +7,13 @@ import {
   useUploadSignature,
 } from '../../api/queries/release-signing.ts';
 import { Button, ErrorBox, Spinner } from '../ui.tsx';
-import { anyRunnerCommand } from '../workstations/RunnerCommand.tsx';
+import {
+  type RunnerCliSource,
+  RunnerCommand,
+  runnerCommandHelp,
+  runnerCommandString,
+  useSoleWorkstationCli,
+} from '../workstations/RunnerCommand.tsx';
 
 /** A target that takes only a signed runner and has no signature for this release yet (the Release button waits for it). */
 export const waitsForSignature = (t: ReleaseSigningTarget) => !!t.signing?.required && t.state !== 'signed';
@@ -15,7 +21,7 @@ export const waitsForSignature = (t: ReleaseSigningTarget) => !!t.signing?.requi
 const short = (sha: string | null) => (sha ? `${sha.slice(0, 12)}…` : '');
 
 /** The one-line state of a target's runner, in the words of R30. */
-export function runnerLine(t: ReleaseSigningTarget): string {
+export function runnerLine(t: ReleaseSigningTarget, w: RunnerCliSource = null): string {
   switch (t.state) {
     case 'not_required':
       return 'Runner: not required';
@@ -30,7 +36,7 @@ export function runnerLine(t: ReleaseSigningTarget): string {
     case 'prepare_failed':
       return `Runner: waiting for signature. Packaging failed${t.error ? `: ${t.error}` : ''}.`;
     case 'signing':
-      return `Runner: waiting for signature. Approve it on the workstation that holds the key: ${anyRunnerCommand('approve')}.`;
+      return `Runner: waiting for signature. Approve it on the workstation that holds the key: ${runnerCommandString(w, 'approve')}.${runnerCommandHelp(w)}`;
     case 'sign_failed':
       return `Runner: waiting for signature. Not signed on the workstation${t.error ? `: ${t.error}` : ''}.`;
     default:
@@ -92,6 +98,7 @@ function TargetSigning({
   const upload = useUploadSignature(projectId);
   const fileId = useId();
   const tid = `release-signing-${t.targetName}`;
+  const w = useSoleWorkstationCli();
   const canPrepare = !!commit && ['not_prepared', 'prepare_failed'].includes(t.state);
   const canSign = !!releaseId && ['waiting_signature', 'sign_failed'].includes(t.state);
   const tone =
@@ -107,7 +114,7 @@ function TargetSigning({
         {version ? <span className="text-muted"> · {version}</span> : null}
       </p>
       <p className={`text-sm ${tone}`} data-testid={`${tid}-state`}>
-        {(t.state === 'preparing' || t.state === 'signing') && <Spinner inline label="" />} {runnerLine(t)}
+        {(t.state === 'preparing' || t.state === 'signing') && <Spinner inline label="" />} {runnerLine(t, w)}
       </p>
       {canPrepare && (
         <div>
@@ -162,7 +169,7 @@ function TargetSigning({
               Sign on the workstation
             </Button>
             <span className="ml-2 text-xs text-muted">
-              then approve it there with {anyRunnerCommand('approve')}
+              then approve it there with <RunnerCommand w={w} sub="approve" />
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">

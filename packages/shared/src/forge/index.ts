@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { normalizeRemoteUrl } from '../ids.ts';
+import { type RunnerCliInfo, runnerCommandText } from '../security/runner-command.ts';
 
 /**
  * Git hosts ("forges"). The provider is chosen per project repository: detected from the remote URL, with a manual
@@ -509,7 +510,16 @@ export function defaultHost(provider: ConnectableForge): string {
         : 'dev.azure.com';
 }
 
-/** The command a user runs on the workstation to connect a provider. */
-export function connectCommand(provider: ConnectableForge): string {
-  return `guildwise-runner git-connect ${provider}${provider === 'azure-devops' ? ' --organization <your-organization>' : ''}`;
+/**
+ * The command a user runs on the workstation to connect a provider, with the runner command of that workstation
+ * (`runner`, what it reported), or the placeholder form when it is not known.
+ */
+export function connectCommand(
+  provider: ConnectableForge,
+  runner?: RunnerCliInfo | null | undefined,
+): string {
+  return runnerCommandText(
+    runner,
+    `git-connect ${provider}${provider === 'azure-devops' ? ' --organization <your-organization>' : ''}`,
+  ).text;
 }

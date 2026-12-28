@@ -45,7 +45,7 @@ export function JiraStatusLine({ w }: { w: WorkstationDto }) {
         <p className="mt-2 text-subtle">
           {s?.state === 'refused' && s.detail ? `${s.detail}. ` : ''}
           Agents read the files attached to a Jira ticket through this runner. On the workstation run{' '}
-          <RunnerCommand w={null} sub="jira-connect" />; the API token stays there.
+          <RunnerCommand w={w} sub="jira-connect" />; the API token stays there.
         </p>
       )}
     </div>

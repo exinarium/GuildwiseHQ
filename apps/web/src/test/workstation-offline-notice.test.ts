@@ -13,9 +13,23 @@ describe('offlineNotice', () => {
   });
 
   it('names how long and what to do, in plain words', () => {
-    expect(offlineNotice({ connected: false, lastSeenAt: ago(12 * 60_000) }, now)).toMatch(
-      /^Not connected for 12 minutes\..*guildwise-runner doctor/,
+    // the computer's own command (here: the short command of a named runner)
+    expect(
+      offlineNotice(
+        {
+          connected: false,
+          lastSeenAt: ago(12 * 60_000),
+          localAuthority: { shortCli: 'guildwise-runner-uat' },
+        },
+        now,
+      ),
+    ).toMatch(
+      /^Not connected for 12 minutes\..*run `guildwise-runner-uat doctor` to see why; restarting the computer also restarts the runner\.$/,
     );
+    // not known (an older runner): the placeholder and the help, never a bare program name
+    const unknown = offlineNotice({ connected: false, lastSeenAt: ago(12 * 60_000) }, now) ?? '';
+    expect(unknown).toContain('run `<runner command> doctor` to see why');
+    expect(unknown).toContain('Settings › Computers shows the exact command of each computer.');
     expect(offlineNotice({ connected: false, lastSeenAt: ago(18 * 3_600_000) }, now)).toMatch(
       /^Not connected for 18 hours\./,
     );

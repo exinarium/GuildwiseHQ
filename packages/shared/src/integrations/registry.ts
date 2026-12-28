@@ -1,4 +1,5 @@
 import { ACCOUNT_KEY_RE } from '../claude/accounts.ts';
+import { type RunnerCliInfo, runnerCommandText } from '../security/runner-command.ts';
 import { INTEGRATION_INSTANCE_RE, type IntegrationKindId, type IntegrationScope } from './schema.ts';
 
 /**
@@ -64,7 +65,10 @@ export interface IntegrationKind {
   test: { label: string; what: string };
   /** Human text: where the credential is kept on the workstation. */
   storage: string;
-  /** The headless equivalent. `{instance}` is replaced by the instance. */
+  /**
+   * The headless equivalent. `{instance}` is replaced by the instance. A `guildwise-runner ` prefix is a template:
+   * integrationCli() replaces it with the runner command of the workstation.
+   */
   cli: string;
   /** The runner version that supports web connect for this kind (shown in the "update your runner" banner). */
   minRunner: string;
@@ -732,13 +736,25 @@ export function validIntegrationInstance(kind: IntegrationKind, instance: string
   return INTEGRATION_INSTANCE_RE.test(instance);
 }
 
-/** The CLI line of a kind with the instance filled in. */
-export function integrationCli(kind: IntegrationKind, instance: string): string {
+const RUNNER_TEMPLATE = 'guildwise-runner ';
+
+/**
+ * The CLI line of a kind with the instance filled in. A runner command is built for that workstation (`runner`, what it
+ * reported in `localAuthority`/`hello.local`): its own command, or the placeholder form when it is not known.
+ */
+export function integrationCli(
+  kind: IntegrationKind,
+  instance: string,
+  runner?: RunnerCliInfo | null | undefined,
+): string {
   const provider = instance.includes('@') ? (instance.split('@')[0] as string) : instance;
-  return kind.cli
+  const line = kind.cli
     .replace('{instance}', instance || '')
     .replace('{provider}', provider)
     .trim();
+  return line.startsWith(RUNNER_TEMPLATE)
+    ? runnerCommandText(runner, line.slice(RUNNER_TEMPLATE.length)).text
+    : line;
 }
 
 /**
