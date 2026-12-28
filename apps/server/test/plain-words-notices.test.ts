@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAIN_ACCOUNT, ORG_ACCOUNT, SETUP_SCAN_CAPABILITY } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { orderEligibility } from '../src/ceo/orders.ts';
 import { claudeAccountLoginText, claudeAccountUsageText } from '../src/commands/claude-account-notices.ts';
 import { blockedText } from '../src/commands/devops.ts';
 import { overloadedAlertBody, overloadedAlertTitle } from '../src/commands/handoff-checks.ts';
@@ -371,18 +372,67 @@ describe('error messages the web shows use the plain words', () => {
     expect([...errors, notServing].filter(hasOldWord)).toEqual([]);
   });
 
-  it('the signing refusals (thrown with a 409 by a deploy and by a server move) name signed releases of the Guildwise app', () => {
-    const code = readFileSync(join(SRC, 'delivery/signing-gate.ts'), 'utf8')
+  /**
+   * Every literal of a source file but its comments, the SQL, the module names and the error codes (one word, no
+   * space): for texts that reach the web through a variable, which the error scan cannot follow.
+   */
+  const sentenceLiterals = (file: string) => {
+    const code = readFileSync(join(SRC, file), 'utf8')
       .split('\n')
       .filter((l) => !/^\s*(\/\/|\/?\*)/.test(l))
       .join('\n');
-    // every literal of the file but the SQL, the module names and the error codes (one word, no space)
-    const texts = [...code.matchAll(/`(?:[^`\\]|\\.)*`|'[^'\n]*'/g)]
+    return [...code.matchAll(/`(?:[^`\\]|\\.)*`|'[^'\n]*'/g)]
       .map((m) => clean(m[0]))
-      .filter((t) => / /.test(t) && !/^.\s*(SELECT|WHERE|AND|ORDER)\b/.test(t));
+      .filter((t) => / /.test(t) && !/^.\s*(SELECT|WHERE|AND|ORDER|INSERT|UPDATE|WITH)\b/.test(t));
+  };
+
+  it('the signing refusals (thrown with a 409 by a deploy and by a server move) name signed releases of the Guildwise app', () => {
+    const texts = sentenceLiterals('delivery/signing-gate.ts');
     expect(texts.some((t) => t.includes('takes only a signed release of the Guildwise app'))).toBe(true);
     expect(texts.some((t) => t.includes('set the same signing key for the Guildwise app on'))).toBe(true);
     expect(texts.filter(hasOldWord)).toEqual([]);
+  });
+
+  it('the commit read reasons of the CI gate (thrown as commit_unresolved with a 409) name the Guildwise app', () => {
+    const texts = sentenceLiterals('delivery/ci-gate.ts');
+    expect(texts).toContain("'the Guildwise app must be updated to read the submodules of this version'");
+    expect(texts.filter(hasOldWord)).toEqual([]);
+  });
+
+  it('the release proposal refusals (thrown as conflict(code, text)) name the computer and the Guildwise app', () => {
+    const texts = sentenceLiterals('release/manual.ts');
+    expect(texts).toContain(
+      "'The computer that has this repository needs a newer Guildwise app. Update the Guildwise app on it and try again.'",
+    );
+    expect(texts).toContain(
+      "'No computer has this repository yet. Wait for the clone to finish, then try again.'",
+    );
+    expect(texts.filter(hasOldWord)).toEqual([]);
+  });
+
+  it('an order the CEO created is refused (409 not_eligible) with the configured CEO name', async () => {
+    const db = (name: string | null) => ({
+      query: async (sql: string) => ({
+        rows: /FROM events/.test(sql)
+          ? [{ '?column?': 1 }]
+          : /ceo_settings/.test(sql) && name
+            ? [{ name }]
+            : [],
+      }),
+    });
+    const entry = {
+      id: 'e1',
+      org_id: 'o1',
+      scope: 'standing_order',
+      created_by_kind: 'user',
+      created_by_id: 'u1',
+    };
+    const named = await orderEligibility(db('Grace') as never, entry, 'u1');
+    expect(named).toMatchObject({ eligible: false });
+    expect(named.reason).toBe('Grace created this order: approve it on the desk first, then mark it');
+    const unnamed = await orderEligibility(db(null) as never, entry, 'u1');
+    expect(unnamed.reason).toMatch(/^Ada created this order/);
+    expect(hasOldWord(named.reason ?? '')).toBe(false);
   });
 
   /** Every source file of the web-facing modules (the CEO gateway answers agents, so it is not listed). */

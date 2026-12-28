@@ -63,7 +63,7 @@ export async function orderEligibility(db: Queryable, entry: Row, ownerId: strin
     if (!caused) return { eligible: true, reason: null, escalated };
     return {
       eligible: false,
-      reason: 'the CEO created this order: approve it on the desk first, then mark it',
+      reason: `${await ceoName(db, entry.org_id)} created this order: approve it on the desk first, then mark it`,
       escalated,
     };
   }
