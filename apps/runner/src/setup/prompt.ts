@@ -5,11 +5,12 @@ export interface Prompter {
   confirm(question: string, defaultYes: boolean): Promise<boolean>;
   choose<T extends string>(question: string, choices: readonly T[], defaultChoice: T): Promise<T>;
   text(question: string, defaultText?: string): Promise<string>;
-  /** A secret typed without echo (the current user's sudo password). */
-  secret(question: string): Promise<string>;
+  /** A secret typed without echo (the current user's sudo password). An abort closes the prompt and answers ''. */
+  secret(question: string, signal?: AbortSignal): Promise<string>;
 }
 
-function ask(question: string, mute = false): Promise<string> {
+function ask(question: string, mute = false, signal?: AbortSignal): Promise<string> {
+  if (signal?.aborted) return Promise.resolve('');
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
   if (mute) {
     // biome-ignore lint/suspicious/noExplicitAny: readline's private writer, the usual way to hide typed input
@@ -18,13 +19,20 @@ function ask(question: string, mute = false): Promise<string> {
       if (s.includes(question)) process.stdout.write(s);
     };
   }
-  return new Promise<string>((resolve) =>
-    rl.question(question, (a) => {
+  return new Promise<string>((resolve) => {
+    let settled = false;
+    const finish = (a: string): void => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
       rl.close();
       if (mute) process.stdout.write('\n');
       resolve(a);
-    }),
-  );
+    };
+    const onAbort = (): void => finish('');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    rl.question(question, (a) => finish(a));
+  });
 }
 
 export const terminalPrompter: Prompter = {
@@ -45,5 +53,5 @@ export const terminalPrompter: Prompter = {
     const a = (await ask(`${question}${defaultText ? ` (default ${defaultText})` : ''} `)).trim();
     return a === '' ? defaultText : a;
   },
-  secret: (question) => ask(`${question} `, true),
+  secret: (question, signal) => ask(`${question} `, true, signal),
 };

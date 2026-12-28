@@ -71,15 +71,17 @@ json_escape() {
   printf '%s' "$1" | tr -d '\000-\010\013\014\016-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'BEGIN { ORS = "\\n" } { print }' | sed -e 's/\\n$//'
 }
 
-# report <step> <status: start|ok|warn|fail|info|done> [detail]: tells the Add a workstation page how far we are.
+# report <step> <status: start|ok|warn|fail|info|done|waiting|skipped|off> [detail] [limitSeconds]: tells the Add a
+# workstation page how far we are. limitSeconds (the longest a wait lasts) goes along only with waiting.
 report() {
   app_report "$@"
   [ -n "${SESSION_TOKEN}" ] || return 0
   have curl || return 0
-  local detail="${3:-}"
+  local detail="${3:-}" limit=""
   detail="${detail:0:400}"
+  if [ "$2" = waiting ] && [[ "${4:-}" =~ ^[1-9][0-9]{0,4}$ ]] && [ "${4}" -le 86400 ]; then limit=",\"limitSeconds\":${4}"; fi
   server_curl -fsS -m 6 -X POST -H 'content-type: application/json' \
-    --data "{\"step\":\"$(json_escape "$1")\",\"status\":\"$2\",\"detail\":\"$(json_escape "${detail}")\"}" \
+    --data "{\"step\":\"$(json_escape "$1")\",\"status\":\"$2\",\"detail\":\"$(json_escape "${detail}")\"${limit}}" \
     "${SERVER_URL}/install/${SESSION_TOKEN}/progress" >/dev/null 2>&1 || true
 }
 
@@ -117,6 +119,117 @@ die() {
 
 # ---- questions. Without a keyboard (or with GUILDWISE_YES=1) the default answer is used. ---------------------------------
 interactive() { [ "${GUILDWISE_YES:-}" != 1 ] && [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; }
+
+# ---- waits: what it waits for, the longest it waits, and the key that skips it ----------------------------------------
+# A skip (S) and a time limit both end the wait and the installer goes on; the summary lists the step with how to finish
+# it. Ctrl+C still stops the whole installation.
+SKIPPED=()
+WAIT_RESULT=""
+WAIT_RC=0
+
+# human_secs 30 -> "30 seconds"; 60 -> "1 minute"; 300 -> "5 minutes"
+human_secs() {
+  local n="$1"
+  if [ "${n}" -ge 60 ] && [ $((n % 60)) = 0 ]; then
+    n=$((n / 60))
+    if [ "${n}" = 1 ]; then printf '1 minute'; else printf '%s minutes' "${n}"; fi
+  elif [ "${n}" = 1 ]; then printf '1 second'
+  else printf '%s seconds' "${n}"; fi
+}
+
+# read_skip_key: 0 when S was pressed within about one second. Without a keyboard it only waits the second. Ctrl+C stays
+# a signal (no raw mode). Tests replace it, like wait_enter and read_answer.
+read_skip_key() {
+  local k=""
+  if interactive; then
+    read -r -s -n 1 -t 1 k </dev/tty 2>/dev/null || true
+    case "${k}" in s|S) return 0 ;; esac
+    return 1
+  fi
+  sleep 1
+  return 1
+}
+
+# wait_line <what> <seconds>: the line every wait starts with, and the `waiting` report.
+wait_line() {
+  say "    Waiting for $1 (at most $(human_secs "$2")). Press S to skip."
+  report "${CURRENT_STEP:-installer}" waiting "$1" "$2"
+}
+
+# step_skipped <why> <how to finish later>: a step (or part of one) that did not happen; the installer goes on.
+step_skipped() {
+  printf '    %s[-]%s  %s\n' "${C_YELLOW}" "${C_RESET}" "Skipped ($1). Later: $2"
+  SKIPPED+=("${CURRENT_STEP:-installer}: $2")
+  report "${CURRENT_STEP:-installer}" skipped "$1"
+}
+
+# step_off <why>: a step the person switched off with a flag or a setting.
+step_off() { note "Off: $1"; report "${CURRENT_STEP:-installer}" off "$1"; }
+
+# wait_until <what> <seconds> <later> <check...>: runs the check about once a second until it passes (0), S is pressed
+# (1, WAIT_RESULT=skipped) or the time runs out (1, WAIT_RESULT=timeout). Counts both the rounds and SECONDS, so a
+# stubbed sleep cannot make it endless and a slow check cannot make it longer than the limit. With <later> set, a skip or
+# a time-out is listed in the summary.
+wait_until() {
+  local what="$1" limit="$2" later="$3" wait_n=0 wait_end
+  wait_end=$((SECONDS + limit))
+  shift 3
+  wait_line "${what}" "${limit}"
+  while [ "${wait_n}" -lt "${limit}" ] && [ "${SECONDS}" -lt "${wait_end}" ]; do
+    if "$@"; then WAIT_RESULT="done"; return 0; fi
+    if read_skip_key; then
+      WAIT_RESULT=skipped
+      [ -z "${later}" ] || step_skipped "you pressed S" "${later}"
+      return 1
+    fi
+    wait_n=$((wait_n + 1))
+  done
+  if "$@"; then WAIT_RESULT="done"; return 0; fi
+  WAIT_RESULT=timeout
+  [ -z "${later}" ] || step_skipped "nothing came within $(human_secs "${limit}")" "${later}"
+  return 1
+}
+
+# wait_required <what> <seconds> <check...>: a wait the install cannot go on without (the old runner stopping, the Mac
+# Command Line Tools). It names what, the limit, that it cannot be skipped and that Ctrl+C stops the install; there is no
+# skip key. 0 when the check passed, 1 when the time ran out (the caller stops the install with how to finish it).
+wait_required() {
+  local what="$1" limit="$2" wait_n=0 wait_end
+  wait_end=$((SECONDS + limit))
+  shift 2
+  say "    Waiting for ${what} (at most $(human_secs "${limit}")). This step cannot be skipped; Ctrl+C stops the install."
+  report "${CURRENT_STEP:-installer}" waiting "${what}" "${limit}"
+  while [ "${wait_n}" -lt "${limit}" ] && [ "${SECONDS}" -lt "${wait_end}" ]; do
+    if "$@"; then WAIT_RESULT="done"; return 0; fi
+    sleep 1
+    wait_n=$((wait_n + 1))
+  done
+  if "$@"; then WAIT_RESULT="done"; return 0; fi
+  WAIT_RESULT=timeout
+  return 1
+}
+
+# wait_program <what> <seconds> <outfile> <command...>: runs a program that waits by itself in the background and stops
+# it on S or at the limit. Its output goes to <outfile>, its exit code to WAIT_RC (0 when it was stopped).
+wait_program() {
+  local what="$1" limit="$2" outfile="$3" wait_pid wait_n=0 wait_end
+  wait_end=$((SECONDS + limit))
+  shift 3
+  WAIT_RC=0
+  wait_line "${what}" "${limit}"
+  "$@" >"${outfile}" 2>&1 &
+  wait_pid=$!
+  while kill -0 "${wait_pid}" 2>/dev/null; do
+    if read_skip_key; then WAIT_RESULT=skipped; kill "${wait_pid}" 2>/dev/null || true; wait "${wait_pid}" 2>/dev/null || true; return 1; fi
+    wait_n=$((wait_n + 1))
+    if [ "${wait_n}" -ge "${limit}" ] || [ "${SECONDS}" -ge "${wait_end}" ]; then
+      WAIT_RESULT=timeout; kill "${wait_pid}" 2>/dev/null || true; wait "${wait_pid}" 2>/dev/null || true; return 1
+    fi
+  done
+  wait "${wait_pid}" || WAIT_RC=$?
+  WAIT_RESULT="done"
+  return 0
+}
 
 # ask_yn <question> <default y|n> [env override name]; returns 0 for yes
 ask_yn() {
@@ -433,7 +546,7 @@ app_step_key() {
 app_report() {
   [ -n "${APP_PROGRESS}" ] || return 0
   local status="$2"
-  case "${status}" in fail) status=failed ;; start) status=running ;; esac
+  case "${status}" in fail) status=failed ;; start|waiting) status=running ;; skipped|off) status=ok ;; esac
   printf '{"step":"%s","status":"%s","detail":"%s"}\n' "$(json_escape "$(app_step_key "$1")")" "$(json_escape "${status}")" \
     "$(json_escape "${3:-}")" >>"${APP_PROGRESS}" 2>/dev/null || true
 }
@@ -695,25 +808,26 @@ existing_install_trusted() {
   ! version_newer "${SIGNED_RUNNER_FLOOR}" "${v}"
 }
 
+no_legacy_pids() { [ -z "$(legacy_pids)" ]; }
+
 # Stops the old runner (service first, then any process left). The installer never goes on while one still runs.
 stop_legacy_runner() {
   stop_legacy_services
-  local pids i
+  local pids
   pids="$(legacy_pids)"
   [ -n "${pids}" ] || return 0
   note "Stopping the old runner (process $(printf '%s' "${pids}" | tr '\n' ' ')) ..."
   # shellcheck disable=SC2086 # one process id per word
   kill ${pids} 2>/dev/null || true
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    pids="$(legacy_pids)"
-    [ -n "${pids}" ] || return 0
-    [ "${i}" = 10 ] || sleep 1
-  done
+  # The install cannot go on while the old runner runs: no skip key, and the check below stops the install if it still runs.
+  wait_required "the old runner to stop" 10 no_legacy_pids && return 0
+  pids="$(legacy_pids)"
+  [ -n "${pids}" ] || return 0
   # shellcheck disable=SC2086
   kill -9 ${pids} 2>/dev/null || true
   sleep 1
   pids="$(legacy_pids)"
-  [ -z "${pids}" ] || die "The old runner is still running (process $(printf '%s' "${pids}" | tr '\n' ' '))." "Stop it yourself (or restart the computer), then run the command again. The installer does not go on while it runs."
+  [ -z "${pids}" ] || die "The old runner is still running (process $(printf '%s' "${pids}" | tr '\n' ' ')) after 10 seconds; the install cannot go on while it runs." "Stop the old runner yourself (or restart the computer), then run the installer again."
 }
 
 # write_quarantine_manifest <out file> <paths...>: every file and link with its size and sha256.
@@ -1443,7 +1557,8 @@ choose_ai_provider() {
 sign_in_runner_user() {
   detect_ai_signins
   if [ "${GUILDWISE_SKIP_CLAUDE:-}" = 1 ]; then
-    step_warn "Skipped the Claude sign-in (GUILDWISE_SKIP_CLAUDE=1). Agents cannot run until ${RUNNER_NAME} signs in."
+    warn "Skipped the Claude sign-in (GUILDWISE_SKIP_CLAUDE=1). Agents cannot run until ${RUNNER_NAME} signs in."
+    report "${CURRENT_STEP}" off "GUILDWISE_SKIP_CLAUDE=1"
     return
   fi
   if claude_signed_in; then
@@ -1452,14 +1567,13 @@ sign_in_runner_user() {
   fi
   if choose_ai_provider; then return; fi
   if ! interactive; then
-    step_warn "No keyboard to ask on. Sign in later as ${RUNNER_NAME}: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude"
+    step_skipped "no keyboard" "sign in as ${RUNNER_NAME}: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude"
     return
   fi
   # a runner that signs in itself: a link to open in any browser and the code it shows pasted back, nothing else asked.
   # The link and the code stay in this terminal; the install page only hears "signed in" or "not signed in".
   if [ "${GUILDWISE_AI:-}" != api-key ] && connect_supported; then
-    if runner connect ai --terminal </dev/tty; then step_ok "Signed in to your AI"
-    else step_warn "Not signed in to your AI yet. Later, as ${RUNNER_NAME}: guildwise-runner connect ai --terminal"; fi
+    connect_step ai "you to sign in to your AI in a browser" "$(connect_later ai) (or on the Computers page)" "Signed in to your AI"
     return
   fi
   say ""
@@ -1474,7 +1588,7 @@ sign_in_runner_user() {
       key="$(ask_secret "Paste the API key (it is stored only on this computer, readable only by ${RUNNER_NAME}):")" || key=""
       if [ -n "${key}" ] && printf '%s' "${key}" | runner auth api-key >/dev/null 2>&1; then step_ok "API key saved for ${RUNNER_NAME}"
       else step_warn "No key saved. Later: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/guildwise-runner auth api-key"; fi ;;
-    s|S) step_warn "Sign-in skipped. Later: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude" ;;
+    s|S) step_skipped "you chose s" "sign in as ${RUNNER_NAME}: sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/claude" ;;
     *)
       if [ "$(uname -s)" = Darwin ]; then
         # a daemon user has no login keychain: a subscription token, typed once and stored in the runner's config
@@ -1499,7 +1613,8 @@ sign_in_to_claude() {
     return
   fi
   if [ "${GUILDWISE_SKIP_CLAUDE:-}" = 1 ]; then
-    step_warn "Skipped the Claude sign-in (GUILDWISE_SKIP_CLAUDE=1). Agents cannot run until you sign in."
+    warn "Skipped the Claude sign-in (GUILDWISE_SKIP_CLAUDE=1). Agents cannot run until you sign in."
+    report "${CURRENT_STEP}" off "GUILDWISE_SKIP_CLAUDE=1"
     return
   fi
   if claude_signed_in; then
@@ -1520,7 +1635,7 @@ sign_in_to_claude() {
   say "         Best if your company gives you a key instead of a subscription."
   say ""
   if ! interactive; then
-    step_warn "No keyboard to ask on. Sign in later: run \`claude\` and follow the prompts (or see the Add a workstation page)."
+    step_skipped "no keyboard" "run \`claude\` and follow the prompts (or see the Add a workstation page)"
     return
   fi
   local choice
@@ -1532,7 +1647,7 @@ sign_in_to_claude() {
       if [ -n "${key}" ] && save_api_key "${key}"; then step_ok "API key saved to ${DATA_DIR}/config.json (mode 600)"
       else step_warn "No key saved. Add one later with \`guildwise-runner\` config (authMode api_key) or run \`claude\` to sign in."; fi
       ;;
-    s|S) step_warn "Sign-in skipped. Run \`claude\` any time to sign in; \`guildwise-runner doctor\` shows the state." ;;
+    s|S) step_skipped "you chose s" "run \`claude\` any time to sign in; \`guildwise-runner doctor\` shows the state" ;;
     *)
       say "    Claude will open now. Choose \"Claude account with subscription\", finish in the browser,"
       say "    then type /exit to come back here."
@@ -1641,14 +1756,14 @@ install_docker_binaries() {
 
 # setup_runner_docker (as the runner): Docker's own rootless set-up tool, as a systemd user service with lingering.
 setup_runner_docker() {
-  local uid sock dir="${ADMIN_DIR}/docker" i
+  local uid sock dir="${ADMIN_DIR}/docker"
   uid="$(as_runner id -u)" || die "Could not read the runner's user id." "Run the command again."
   sock="/run/user/${uid}/docker.sock"
   local envs=(env XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" PATH="${dir}:/usr/local/bin:/usr/bin:/bin" DOCKER_CLI_PLUGIN_EXTRA_DIRS="${dir}/cli-plugins")
   if as_runner "${envs[@]}" docker -H "unix://${sock}" info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q rootless; then
     good "The runner's own rootless Docker is running (${sock})"; return 0
   fi
-  for i in $(seq 1 10); do as_runner test -S "/run/user/${uid}/bus" && break; sleep 1; done
+  wait_until "the runner's user session to start" 10 "" as_runner test -S "/run/user/${uid}/bus" || true
   # ports order: published ports bind to 127.0.0.1 by default (the default bridge only)
   # shellcheck disable=SC2016 # the runner's own shell expands $HOME
   as_runner sh -c 'mkdir -p "$HOME/.config/docker" && { [ -f "$HOME/.config/docker/daemon.json" ] || printf "%s\n" "{\"ip\":\"127.0.0.1\"}" >"$HOME/.config/docker/daemon.json"; }' ||
@@ -1678,7 +1793,8 @@ apply_root_choices() {
       install_docker_binaries
       run_admin docker rootless --user "${RUNNER_NAME}" ||
         die "guildwise-admin could not prepare rootless Docker for ${RUNNER_NAME}." "Run: sudo ${ADMIN_HINT} docker rootless --user ${RUNNER_NAME}   to see why."
-      setup_runner_docker ;;
+      setup_runner_docker
+      report "Docker" ok "rootless" ;;
     host)
       # Only a yes given here (the flag, or typed in setup at this keyboard) counts: policy.json alone cannot buy it.
       [ "${OPT_ACCEPT_ROOT_EQ}" = 1 ] || interactive ||
@@ -1688,7 +1804,8 @@ apply_root_choices() {
       [ "$(uname -s)" = Darwin ] && [ -n "${sock}" ] && mac=(--desktop-socket "${sock}")
       run_admin docker host --accept-root-equivalent ${mac[@]+"${mac[@]}"} --user "${RUNNER_NAME}" ||
         die "guildwise-admin could not give ${RUNNER_NAME} the installed Docker." "Run: sudo ${ADMIN_HINT} docker host --accept-root-equivalent --user ${RUNNER_NAME}   to see why."
-      good "Docker for the runner: the installed daemon (root-equivalent, accepted)" ;;
+      good "Docker for the runner: the installed daemon (root-equivalent, accepted)"
+      report "Docker" ok "host" ;;
     shared)
       [ "${OPT_ACCEPT_SHARED}" = 1 ] || interactive ||
         die "policy.json asks for a shared Docker daemon, but it was not accepted here." "Run the installer with --docker shared --docker-socket <path> --accept-shared-daemon, or run guildwise-runner setup on this computer."
@@ -1698,12 +1815,14 @@ apply_root_choices() {
       run_admin docker shared --docker-socket "${sock}" --accept-shared-daemon --user "${RUNNER_NAME}" ||
         die "guildwise-admin could not give ${RUNNER_NAME} the shared Docker daemon." "Run: sudo ${ADMIN_HINT} docker shared --docker-socket ${sock} --accept-shared-daemon --user ${RUNNER_NAME}   to see why."
       record_shared_docker
-      good "Docker for the runner: the shared rootless daemon at ${sock} (accepted; runners that share it can each control the other's containers)" ;;
+      good "Docker for the runner: the shared rootless daemon at ${sock} (accepted; runners that share it can each control the other's containers)"
+      report "Docker" ok "shared" ;;
     *)
       if [ "${RUNNER_MODE}" = dedicated ]; then
         run_admin docker none --user "${RUNNER_NAME}" || die "guildwise-admin could not remove the runner's Docker access." "Run: sudo ${ADMIN_HINT} docker none --user ${RUNNER_NAME}"
       fi
-      good "Docker for the runner: none" ;;
+      good "Docker for the runner: none"
+      if [ "${OPT_DOCKER}" = none ]; then report "Docker" off "--docker none"; else report "Docker" off "chosen in setup"; fi ;;
   esac
 }
 
@@ -1829,19 +1948,66 @@ connect_supported() {
   return 1
 }
 
+# The runner has the time limits and the skip key for the sign-ins (`connect --code-timeout`). Captured whole.
+connect_waits_supported() {
+  local h
+  h="$(runner connect --help 2>/dev/null)" || true
+  case "${h}" in *"--code-timeout"*) return 0 ;; esac
+  return 1
+}
+
+# The command that finishes a sign-in later (the runner's own account for a dedicated runner).
+connect_later() {
+  if [ -n "${RUNNER_AS}" ]; then printf 'sudo -u %s -H %s/.local/bin/guildwise-runner connect %s --terminal' "${RUNNER_NAME}" "${RUNNER_HOME}" "$1"
+  else printf 'guildwise-runner connect %s --terminal' "$1"; fi
+}
+
+# The runner's sign-in at the keyboard (tests replace it).
+connect_runner() { runner connect "$@" </dev/tty; }
+
+# connect_step <ai|github> <what it waits for> <how to finish later> <done text>: one sign-in by the runner. The runner
+# prints each wait with its limit and the S key; its exit code says how it ended. Skips and time limits go on; Ctrl+C
+# (exit 130 from the runner's raw mode) stops the install as before.
+connect_step() {
+  local target="$1" what="$2" later="$3" done_text="$4" rc=0
+  if connect_waits_supported; then
+    report "${CURRENT_STEP}" waiting "${what}"
+    connect_runner "${target}" --terminal || rc=$?
+  else
+    # an older runner release: no skip key; a short total limit instead of its 10 minutes
+    say "    Waiting for ${what} (at most 3 minutes). This runner version has no skip key: it goes on by itself after that."
+    report "${CURRENT_STEP}" waiting "${what}" 180
+    connect_runner "${target}" --terminal --timeout 180 || rc=$?
+  fi
+  case "${rc}" in
+    0) step_ok "${done_text}" ;;
+    5) step_skipped "you pressed S" "${later}" ;;
+    3) step_skipped "nothing came within the time limit" "${later}" ;;
+    6) if [ "${target}" = github ]; then step_skipped "GitHub did not answer" "${later}"
+       else step_skipped "the sign-in did not start" "${later}"; fi ;;
+    130) say ""; exit 130 ;;
+    *) printf '    %s[!]%s  %s\n' "${C_YELLOW}" "${C_RESET}" "Not done. Later: ${later}"
+       SKIPPED+=("${CURRENT_STEP}: ${later}")
+       report "${CURRENT_STEP}" fail "not signed in" ;;
+  esac
+  return 0
+}
+
 # connect_code: GitHub by a device code approved in any browser. Only with a keyboard and a runner that has `connect`;
 # otherwise the old way (Settings > Code hosting, or `guildwise-runner git-connect github`). The code never leaves this
 # terminal.
 connect_code() {
   if app_install; then note "Skipped: connect your code from the Guildwise app later."; return 0; fi
-  if [ "${GUILDWISE_SKIP_GITHUB:-}" = 1 ]; then note "Skipped (GUILDWISE_SKIP_GITHUB=1)."; return 0; fi
+  if [ "${GUILDWISE_SKIP_GITHUB:-}" = 1 ]; then note "Skipped (GUILDWISE_SKIP_GITHUB=1)."; report "${CURRENT_STEP}" off "GUILDWISE_SKIP_GITHUB=1"; return 0; fi
   if ! connect_supported; then note "Skipped: connect your code under Settings > Code hosting."; return 0; fi
+  local later
+  later="$(connect_later github) (or in the app under Settings > Code hosting)"
   if ! interactive; then
-    step_warn "No keyboard to ask on. Later: guildwise-runner connect github --terminal"
+    step_skipped "no keyboard" "${later}"
     return 0
   fi
-  if runner connect github --terminal </dev/tty; then step_ok "Your code is connected"
-  else step_warn "Your code is not connected yet. Later: guildwise-runner connect github --terminal"; fi
+  connect_step github "GitHub's sign-in code, then your approval in a browser" "${later}" "Your code is connected"
+  return 0
 }
 
 # report_check <id> <state> <title> <fixId> <detail>: one check result for the install page (no secret ever goes in it).
@@ -2018,8 +2184,17 @@ wait_for_projects() {
     note "This runner version cannot check the projects; the Computers page shows how they are prepared."
     return 0
   fi
-  note "Waiting for your projects to be cloned and prepared (up to 15 minutes; it carries on by itself after that)."
-  out="$(runner ready --wait 900 2>&1)" || rc=$?
+  local tmp
+  tmp="$(mktemp)"
+  if ! wait_program "your projects to be cloned and prepared (it carries on by itself after that)" 900 "${tmp}" runner ready --wait 900; then
+    rm -f "${tmp}"
+    PROJECTS_STATE=preparing
+    if [ "${WAIT_RESULT}" = skipped ]; then report "Preparing your projects" skipped "you pressed S; it carries on by itself"
+    else report "Preparing your projects" skipped "not ready within 15 minutes; it carries on by itself"; fi
+    return 0
+  fi
+  out="$(cat "${tmp}")"; rc="${WAIT_RC}"
+  rm -f "${tmp}"
   printf '%s\n' "${out}" | sed 's/^/    /'
   while IFS= read -r line; do
     case "${line}" in
@@ -2041,13 +2216,9 @@ wait_for_projects() {
   return 0
 }
 
-wait_until_connected() {
-  for _ in $(seq 1 20); do
-    runner status 2>/dev/null | grep -q ', connected' && return 0
-    sleep 1
-  done
-  return 1
-}
+runner_connected() { runner status 2>/dev/null | grep -q ', connected'; }
+
+wait_until_connected() { wait_until "the runner to connect to ${SERVER_URL}" 30 "" runner_connected; }
 
 # ---- approvals on this computer (easy-runner-setup) ---------------------------------------------------------------------
 # The runner's local approvals page: a plain link (no secret in it). Each browser is paired once: the page shows a code,
@@ -2057,6 +2228,8 @@ approvals_port() {
   p="$(as_runner cat "${RUNNER_HOME}/.config/aom-runner/window/port" 2>/dev/null || true)"
   [[ "${p}" =~ ^[0-9]{4,5}$ ]] && printf '%s' "${p}"
 }
+
+approvals_port_ready() { [ -n "$(approvals_port)" ]; }
 
 # The CLI asks "Pair this browser with <instance>?" on the terminal (it refuses without one).
 pair_browser() { runner approvals pair "$1" </dev/tty; }
@@ -2128,7 +2301,8 @@ pair_installer_browser() {
 open_approvals_page() {
   [ "${OPT_APP}" = 1 ] && return 0
   local port url code input tries=0 opened=0
-  for _ in $(seq 1 10); do port="$(approvals_port)"; [ -n "${port}" ] && break; sleep 1; done
+  wait_until "the approvals page on this computer to start" 10 "" approvals_port_ready || true
+  port="$(approvals_port)"
   if [ -z "${port}" ]; then
     note "The approvals page is not running yet; the Computers page links to it once it is."
     return
@@ -2155,6 +2329,13 @@ open_approvals_page() {
   done
 }
 
+# The steps that were skipped (S, a time limit, no keyboard) and how to finish each one later.
+skipped_list() {
+  [ "${#SKIPPED[@]}" -gt 0 ] || return 0
+  say "  Not finished yet; you can finish each one later:"
+  local s; for s in "${SKIPPED[@]}"; do say "    - ${s}"; done
+}
+
 summary() {
   say ""
   # an install the app started: the app shows the checks, fixes them and connects this computer
@@ -2167,6 +2348,7 @@ summary() {
   # the projects' own state (Linux "Preparing your projects"): Ready only when the doctor and every project are ok
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = missing ]; then
     printf '%s%s is installed, but these are still missing:%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    skipped_list
     local m; for m in "${PROJECT_PROBLEMS[@]}"; do say "    - ${m}"; done
     say "  Fix each as its line says. This computer carries on by itself once they are fixed; you do not need to run the installer again."
     [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
@@ -2176,12 +2358,14 @@ summary() {
   fi
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = preparing ]; then
     printf '%s%s is installed and still preparing your projects.%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    skipped_list
     say "  It carries on by itself; follow it on ${SERVER_URL}/settings/computers (Development environment). You do not need to run the installer again."
     report "summary" "done" "failed: still preparing"
     return
   fi
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ]; then
     printf '%s%s is ready.%s\n' "${C_GREEN}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    skipped_list
     if [ "${SERVICE_MODE}" = background ]; then
       say "  This computer is connected now, but it will not start again by itself after a restart until systemd is on (see below)."
     else
@@ -2206,6 +2390,7 @@ summary() {
     report "summary" "done" "success"
   else
     printf '%s%s is installed, but some checks failed.%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
+    skipped_list
     say "  Read the lines marked FAIL above, fix them, and run the command again."
     help_footer
     report "summary" "done" "finished with failed checks"
