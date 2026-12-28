@@ -1,6 +1,15 @@
 import type { InstallerOs, InstallerSession, InstallerStatus, InstallerStep } from '@aom/shared';
-import { CircleAlert, CircleCheck, CircleDashed, Download, LifeBuoy } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleSlash,
+  Download,
+  Hourglass,
+  LifeBuoy,
+  SkipForward,
+} from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { isStepUpRefused } from '../../api/client.ts';
 import { useCreateInstaller, useInstallerStatus } from '../../api/queries/workstations.ts';
@@ -13,6 +22,7 @@ import {
   OS_OPTIONS,
   whatItDoes,
 } from '../../lib/installer-guide.ts';
+import { installerView, nowLine, type StepRow, type StepRowState } from '../../lib/installer-progress.ts';
 import { copyText } from '../../lib/secure.ts';
 import { ComputerChecklist } from '../setup/ComputerChecklist.tsx';
 import {
@@ -370,23 +380,6 @@ function CommandBox({ session }: { session: InstallerSession }) {
 
 const STAGES = ['started', 'paired', 'checks', 'done'] as const;
 
-/** How many stages are complete for a state (a failed run keeps what it reached). */
-function stagesDone(status: InstallerStatus | undefined): number {
-  if (!status) return 0;
-  switch (status.state) {
-    case 'waiting':
-    case 'expired':
-      return 0;
-    case 'running':
-      return status.workstationId ? 2 : 1;
-    case 'paired':
-    case 'checking':
-      return 2;
-    case 'done':
-      return status.result === 'failed' ? (status.workstationId ? 2 : 1) : 4;
-  }
-}
-
 function Progress({
   session,
   status,
@@ -397,22 +390,34 @@ function Progress({
   onClose: () => void;
 }) {
   const state = status?.state ?? 'waiting';
-  const complete = stagesDone(status);
   const failed = status?.result === 'failed';
+  const succeeded = state === 'done' && !failed;
   const lastFail: InstallerStep | undefined = status?.steps.filter((s) => s.status === 'fail').at(-1);
   // office work only shows its own connected and failed states
   const office = ['setting-up', 'key', 'failed', 'connected'].includes(officeView(status).kind);
+  const view = installerView(status);
+  const started = state !== 'waiting' && state !== 'expired';
+  const running = state === 'running' || state === 'paired' || state === 'checking';
+  // Only "started" (before the command runs) and "checks" (once the check lines come in) ever spin: the step the
+  // installer is at is shown below, from what it reported, never guessed from the overall state.
+  const stage = {
+    started: { done: started, current: state === 'waiting' },
+    paired: {
+      done: Boolean(status?.workstationId) || state === 'paired' || state === 'checking' || succeeded,
+      current: false,
+    },
+    checks: { done: view.checks === 'done', current: view.checks === 'current' && !failed },
+    done: { done: succeeded, current: false },
+  };
   return (
     <div className="flex flex-col gap-3" data-testid="install-progress" data-state={state}>
       <ol className="flex flex-col gap-1.5" aria-label="Progress">
-        {STAGES.map((id, i) => {
-          const done = i < complete;
-          const current = i === complete && state !== 'expired' && !failed && state !== 'done';
+        {STAGES.map((id) => {
+          const { done, current } = stage[id];
           const label = {
-            started:
-              complete > 0
-                ? 'The installer is running on your computer'
-                : 'Waiting for you to run the command',
+            started: started
+              ? 'The installer is running on your computer'
+              : 'Waiting for you to run the command',
             paired: status?.workstationName
               ? `Paired as ${status.workstationName}`
               : 'Paired with your account',
@@ -442,6 +447,9 @@ function Progress({
           );
         })}
       </ol>
+
+      {running && view.current && <InstallNow row={view.current} />}
+      {view.rows.length > 0 && <TerminalSteps rows={view.rows} current={view.current} />}
 
       {status?.checks && status.checks.length > 0 && <ComputerChecklist checks={status.checks} />}
 
@@ -501,6 +509,80 @@ function Progress({
       )}
       <span className="sr-only">{session.id}</span>
     </div>
+  );
+}
+
+/** What the terminal is doing right now: waiting for the person, or working on a step. */
+function InstallNow({ row }: { row: StepRow }) {
+  const { headline, detail } = nowLine(row);
+  return (
+    <Callout
+      tone={row.state === 'waiting' ? 'warning' : 'info'}
+      role="status"
+      data-testid="install-now"
+      data-state={row.state}
+      title={headline}
+    >
+      {detail && <p>{detail}</p>}
+    </Callout>
+  );
+}
+
+const ROW_ICON: Record<StepRowState, ReactNode> = {
+  done: <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />,
+  busy: null,
+  waiting: <Hourglass aria-hidden="true" className="size-4 shrink-0 text-warning" />,
+  skipped: <SkipForward aria-hidden="true" className="size-4 shrink-0 text-warning" />,
+  off: <CircleSlash aria-hidden="true" className="size-4 shrink-0 text-subtle" />,
+  warn: <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-warning" />,
+  failed: <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-danger" />,
+};
+
+const ROW_BADGE: Partial<Record<StepRowState, ReactNode>> = {
+  skipped: <Badge tone="amber">Skipped</Badge>,
+  off: <Badge tone="neutral">Off</Badge>,
+  failed: <Badge tone="red">Failed</Badge>,
+};
+
+/** The steps the installer reported in this run, in its order, with the one it is at marked. */
+function TerminalSteps({ rows, current }: { rows: StepRow[]; current: StepRow | null }) {
+  return (
+    <ol
+      aria-label="Steps on your computer"
+      data-testid="terminal-steps"
+      className="flex flex-col gap-1 rounded-card border border-line bg-surface p-3 text-sm"
+    >
+      {rows.map((r) => {
+        const isCurrent = r === current;
+        const showDetail = r.detail && r.state !== 'done' && r.state !== 'busy';
+        return (
+          <li
+            key={r.name}
+            data-testid="terminal-step"
+            data-step={r.name}
+            data-state={r.state}
+            aria-current={isCurrent ? 'step' : undefined}
+            className={cx(
+              'flex items-start gap-2',
+              r.state === 'done' ? 'text-muted' : isCurrent ? 'font-medium text-fg' : 'text-fg',
+            )}
+          >
+            <span className="mt-0.5 inline-flex">
+              {r.state === 'busy' ? <Spinner inline label={r.name} /> : ROW_ICON[r.state]}
+            </span>
+            {r.state !== 'busy' && (
+              <span className="min-w-0">
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {r.name}
+                  {ROW_BADGE[r.state]}
+                </span>
+                {showDetail && <span className="block break-words font-normal text-muted">{r.detail}</span>}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
