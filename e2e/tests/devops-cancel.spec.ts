@@ -627,7 +627,7 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   ).toHaveLength(1);
   expect(
     (await threadBodies(await requestThread(b))).some((t) =>
-      t.includes('(on the workstation with guildwise-runner deny)'),
+      t.includes('(on the workstation with its runner command (deny))'),
     ),
   ).toBe(true);
   expect((await actionsOf(api, b)).retry).toBe(true);

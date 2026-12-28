@@ -12,6 +12,7 @@ import {
   runDockerOffText,
 } from '@aom/shared';
 import picomatch from 'picomatch';
+import { cliHint } from '../policy/local-command.ts';
 import { redactSecrets } from '../secrets/redact.ts';
 import { stripAnsi } from './attribute.ts';
 import { dockerfileInputs, pathMatches } from './dockerfile-inputs.ts';
@@ -342,7 +343,7 @@ export async function runImageBuilds(i: ImageRunInput): Promise<PostMergeImageRe
   const base = { failing: [], outputTail: null, sizeBytes: null, command: null, environment: null };
   if (!access.allowed) {
     if (direct.length === 0) return [];
-    const reason = `images are not built: ${runDockerOffText(access.off)}`.slice(0, 500);
+    const reason = `images are not built: ${runDockerOffText(access.off, cliHint)}`.slice(0, 500);
     return direct.map((im) => ({ ...base, name: im.name, outcome: 'skipped', reason, durationMs: 0 }));
   }
   // a compose image is resolved to its Dockerfile source; its build section's inputs decide whether it is touched

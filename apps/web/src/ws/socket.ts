@@ -181,6 +181,10 @@ export class LiveSocket {
       case 'run.changed':
         void this.qc.invalidateQueries({ queryKey: ['runs'] });
         break;
+      case 'preflight.changed':
+        // a computer sent a new check report: Settings Overview, Computers and Code hosting refetch it
+        void this.qc.invalidateQueries({ queryKey: ['org-health'] });
+        break;
       case 'run.log':
         for (const cb of this.runWatchers.get(msg.envId) ?? [])
           cb(msg.service, msg.lines, msg.history === true);

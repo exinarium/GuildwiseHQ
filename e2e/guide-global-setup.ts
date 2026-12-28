@@ -23,6 +23,7 @@ import {
   paths,
   SMTP_URL,
 } from './support/env.ts';
+import { requireFreshBuild } from './support/fresh-build.ts';
 import { SUPER_DEMO } from './support/guide.ts';
 import { deleteMailFor } from './support/mail.ts';
 import { killAllRunners, removeRunnerPolicyDirs } from './support/runner.ts';
@@ -91,6 +92,7 @@ async function waitHealthy(timeoutMs = 30_000): Promise<void> {
 }
 
 export default async function globalSetup(): Promise<(() => Promise<void>) | undefined> {
+  requireFreshBuild();
   const keep = process.env.AOM_GUIDE_KEEP === '1';
   if ((keep || process.env.AOM_GUIDE_REUSE === '1') && !(DB_PINNED && PORT_PINNED))
     throw new Error('AOM_GUIDE_KEEP/AOM_GUIDE_REUSE need a pinned stack: set AOM_E2E_DB and AOM_E2E_PORT');

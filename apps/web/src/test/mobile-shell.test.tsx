@@ -4,6 +4,7 @@ import { act, render, renderHook, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { AppShell, backTargetFor } from '../components/shell/AppShell.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
@@ -98,7 +99,7 @@ function Where() {
   return <p data-testid="where">{l.pathname}</p>;
 }
 
-function mount(path = '/projects') {
+function mount(path = '/projects', page: React.ReactNode = <p data-testid="page">page</p>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
@@ -107,7 +108,7 @@ function mount(path = '/projects') {
           <Where />
           <Routes>
             <Route element={<AppShell name="Olive" live="open" />}>
-              <Route path="*" element={<p data-testid="page">page</p>} />
+              <Route path="*" element={page} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -142,6 +143,23 @@ describe('the app shell on a desktop', () => {
     expect(screen.queryByTestId('app-scroll')).not.toBeInTheDocument();
     expect(document.documentElement.dataset.appFrame).toBeUndefined();
     expect(screen.getByRole('main').parentElement).toHaveClass('min-h-dvh');
+  });
+
+  it('has no Ask DevOps button in the top bar', async () => {
+    setViewport(false);
+    mount();
+    expect(await screen.findByTestId('palette-button')).toBeInTheDocument();
+    expect(screen.queryByTestId('ask-devops-button')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-tour="ask-devops"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Ask DevOps/ })).not.toBeInTheDocument();
+  });
+
+  it('an Ask DevOps button on a page still opens its dialog through the shell', async () => {
+    setViewport(false);
+    const user = userEvent.setup();
+    mount('/desk', <AskDevOpsButton />);
+    await user.click(await screen.findByRole('button', { name: /Ask DevOps/ }));
+    expect(await screen.findByRole('dialog', { name: 'Ask DevOps' })).toBeInTheDocument();
   });
 });
 
@@ -226,6 +244,18 @@ describe('the app shell on a phone', () => {
     await user.click(within(menu).getByRole('link', { name: 'Team' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/team');
     expect(screen.queryByRole('dialog', { name: 'Main menu' })).not.toBeInTheDocument();
+  });
+
+  it('has no Ask DevOps button in the top bar or the menu', async () => {
+    const user = userEvent.setup();
+    mount();
+    const bar = await screen.findByTestId('mobile-topbar');
+    expect(within(bar).queryByRole('button', { name: /Ask DevOps/ })).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('mobile-menu'));
+    const menu = await screen.findByRole('dialog', { name: 'Main menu' });
+    expect(within(menu).queryByRole('button', { name: /Ask DevOps/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ask-devops-button')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-tour="ask-devops"]')).toBeNull();
   });
 
   it('has no Releases tab; the Desk count stays on the Desk tab', async () => {

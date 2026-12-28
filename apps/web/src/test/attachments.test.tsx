@@ -196,8 +196,9 @@ describe('files on the New card form', () => {
 });
 
 describe('Jira on the Workstations page', () => {
+  const FULL = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
   const ws = (jira: WorkstationDto['jira'], connected = true) =>
-    ({ connected, jira }) as unknown as WorkstationDto;
+    ({ connected, jira, localAuthority: { cli: FULL, shortCli: null } }) as unknown as WorkstationDto;
   it('says connected (with the account), not connected (with the command) or refused (with the reason)', () => {
     const { unmount } = wrap(
       <JiraStatusLine
@@ -214,7 +215,8 @@ describe('Jira on the Workstations page', () => {
 
     const none = wrap(<JiraStatusLine w={ws({ status: { state: 'not_connected' }, checkedAt: null })} />);
     expect(screen.getByText('Not connected')).toBeTruthy();
-    expect(screen.getByText('guildwise-runner jira-connect')).toBeTruthy();
+    expect(screen.getByText(`${FULL} jira-connect`)).toBeTruthy();
+    expect(screen.queryByTestId('runner-command-help')).toBeNull();
     none.unmount();
 
     wrap(

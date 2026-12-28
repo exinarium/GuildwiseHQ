@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type RunDockerOff, runDockerAccess, runDockerLine, runDockerOffText } from '@aom/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runnerPaths } from '../src/paths.ts';
 import { ensurePolicyKey, readPolicyKey, seal } from '../src/policy/integrity.ts';
+import { cliHint, resetCliHint } from '../src/policy/local-command.ts';
 import { DEFAULT_POLICY, PolicySchema } from '../src/policy/schema.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { localRunDockerOff } from '../src/runs/docker-local.ts';
@@ -126,6 +127,9 @@ afterEach(async () => {
 });
 
 describe('a `docker compose up` step through the run manager', () => {
+  // the places to change a switch name this runner's own command (a named runner with its short command here)
+  beforeEach(() => resetCliHint('guildwise-runner-uat'));
+  afterEach(() => resetCliHint());
   const combos: Array<{ name: string; project: boolean; local: RunDockerOff[]; want: string[] }> = [
     { name: 'both on', project: true, local: [], want: [] },
     { name: 'project off', project: false, local: [], want: ['project'] },
@@ -158,18 +162,20 @@ describe('a `docker compose up` step through the run manager', () => {
       }
       expect(r.ok).toBe(false);
       expect(r.error).toContain('this command uses Docker');
-      expect(r.error).toContain(runDockerOffText(c.want as RunDockerOff[]));
+      expect(r.error).toContain(runDockerOffText(c.want as RunDockerOff[], cliHint));
       expect(r.error).not.toMatch(/Run & test/);
       if (c.want.includes('project'))
         expect(r.error).toContain(
           'Environments > Your app > Notes for DevOps (technical details) > "Branch code may use Docker"',
         );
       expect(info).toContain('Docker: not allowed');
-      expect(info).toContain(runDockerOffText(c.want as RunDockerOff[]));
+      expect(info).toContain(runDockerOffText(c.want as RunDockerOff[], cliHint));
       expect(last?.docker).toEqual({ allowed: false, off: c.want });
       // only the switches that are off are named
       if (!c.want.includes('project')) expect(r.error).not.toContain('Branch code may use Docker');
       if (!c.want.includes('ceiling')) expect(r.error).not.toContain('--ceiling-docker');
+      else expect(r.error).toContain('`guildwise-runner-uat setup --ceiling-docker on`');
+      expect(r.error).not.toMatch(/`guildwise-runner setup/);
     });
 
   it('without a local check wired in, Docker is closed', async () => {

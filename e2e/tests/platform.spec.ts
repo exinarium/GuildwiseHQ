@@ -162,11 +162,14 @@ test('an invitee starts an organization with the Business view as default: deliv
   );
   expect(created?.payload.mode).toBe('business');
 
-  // no Releases entry (Settings > More pages); Ask for technical help stays; direct URLs show a gentle note, not "not available"
+  // no Releases entry (Settings > More pages); the top bar has no Ask button, the palette keeps Ask for technical help; direct URLs show a gentle note, not "not available"
   await op.goto('/settings/more');
   await expect(op.getByTestId('more-pages')).toBeVisible();
   await expect(op.getByTestId('settings-link-releases')).toHaveCount(0);
-  await expect(op.getByTestId('ask-devops-button')).toBeVisible();
+  await expect(op.getByTestId('ask-devops-button')).toHaveCount(0);
+  await op.keyboard.press('Control+k');
+  await expect(op.getByTestId('command-palette').getByText('Ask for technical help...')).toBeVisible();
+  await op.keyboard.press('Escape');
   for (const url of ['/delivery/releases', '/deploys']) {
     await op.goto(url);
     await expect(op.getByTestId('not-available-business')).toContainText(

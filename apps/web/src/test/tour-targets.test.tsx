@@ -166,14 +166,14 @@ describe('every tour step points at an element of the 2.0 shell', () => {
     expect(item).toHaveTextContent('Help');
   });
 
-  it('the Ask DevOps step lights the wrench button with that name', async () => {
+  it('the top bar has no Ask DevOps button for the tour to light', async () => {
     me = makeMe('owner');
     renderAppShell();
-    await waitFor(() => expect(target('ask-devops')).not.toBeNull());
-    expect(target('ask-devops')).toHaveAccessibleName('Ask DevOps');
+    await waitFor(() => expect(target('palette')).not.toBeNull());
+    expect(target('ask-devops')).toBeNull();
   });
 
-  it('on a phone the sidebar steps are in the drawer; search and Ask DevOps are absent and get skipped', async () => {
+  it('on a phone the sidebar steps are in the drawer; search is absent and gets skipped', async () => {
     setViewport(false);
     me = makeMe('owner');
     renderAppShell();

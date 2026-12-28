@@ -48,6 +48,7 @@ import {
   isGeminiAuthFailureText,
 } from '../src/adapters/gemini-stream-parser.ts';
 import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
+import { GEMINI_DEF, LoginAccountRegistry } from '../src/adapters/login-accounts.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
@@ -627,12 +628,13 @@ async function world(
       instructionsMarkdown?: string;
       readDirs?: string[];
       scopedVaults?: Array<{ dir: string; keep: string }>;
+      prompt?: string;
     } = {},
   ) => {
     const s = await adapter.start({
       shiftId: 's1',
       ...('orgId' in over ? (over.orgId ? { orgId: over.orgId } : {}) : opts.key ? { orgId: ORG } : {}),
-      prompt: 'do the card',
+      prompt: over.prompt ?? 'do the card',
       instructionsMarkdown: over.instructionsMarkdown ?? '',
       cwd,
       sandbox: sb,
@@ -1041,6 +1043,83 @@ describe('the Gemini adapter (fake binary)', () => {
     expect((await w.adapter.capabilities()).auth).toBe('expired');
     writeFileSync(w.loginFile, j({ access_token: 'b', expiry_date: 42 }));
     expect((await w.adapter.capabilities()).auth).toBe('ok');
+  });
+
+  describe('the main sign-in is signed out while a shift runs', () => {
+    const AUTH_FAIL = [
+      j({
+        type: 'result',
+        status: 'error',
+        error: { message: 'invalid_grant: Token has been expired or revoked' },
+        stats: {},
+      }),
+    ];
+    const withAccounts = (w: Awaited<ReturnType<typeof world>>) => {
+      const accounts = new LoginAccountRegistry({
+        def: GEMINI_DEF,
+        home: w.ownerHome,
+        accounts: () => [],
+        mainFolder: () => join(w.ownerHome, '.gemini'),
+      });
+      (w.adapter as unknown as { host: { accounts?: LoginAccountRegistry } }).host.accounts = accounts;
+      return accounts;
+    };
+    /** A session that runs until released; the owner is signed out (all sign-in files) meanwhile. */
+    const signOutDuring = async (w: Awaited<ReturnType<typeof world>>, mode: FakeMode) => {
+      const release = join(w.t, 'release');
+      w.fake.set({ ...mode, waitFile: release });
+      const run = w.start({ prompt: 'WAIT do the card' });
+      for (let i = 0; i < 300 && w.fake.calls().length === 0; i++)
+        await new Promise((r) => setTimeout(r, 20));
+      expect(w.fake.calls()).toHaveLength(1);
+      for (const n of ['oauth_creds.json', 'gemini-credentials.json', 'google_accounts.json'])
+        rmSync(join(w.ownerHome, '.gemini', n), { force: true });
+      writeFileSync(release, '');
+      return run;
+    };
+
+    it('ends normally on its private copy, and its refreshed copy never brings the sign-in back', async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      const { ev } = await signOutDuring(w, {
+        lines: REAL_LINES,
+        refreshTo: j({ access_token: 'refreshed', refresh_token: 'r', expiry_date: Date.now() + 3_600_000 }),
+      });
+      expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      expect(readdirSync(join(w.ownerHome, '.gemini')).filter((n) => n.endsWith('.json'))).toEqual([]);
+      // the next shift takes the existing not-signed-in path at once, it does not wait
+      await expect(w.start()).rejects.toThrow(/sign/i);
+    });
+
+    it('a login failure after the sign-out counts as not signed in, not as an expired login', async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      const accounts = withAccounts(w);
+      expect(accounts.main.auth.state).toBe('ok');
+      const { ev } = await signOutDuring(w, { lines: AUTH_FAIL, exit: 1 });
+      expect(ev.at(-1)).toMatchObject({ kind: 'exit', authFailed: true });
+      expect(accounts.main.auth.state).toBe('none');
+    });
+
+    it('a login failure with the sign-in still there is still an expired login', async () => {
+      const w = await world({
+        login: j({ access_token: 'a', expiry_date: 1 }),
+        mode: { lines: AUTH_FAIL, exit: 1 },
+      });
+      const accounts = withAccounts(w);
+      await w.start();
+      expect(accounts.main.auth.state).toBe('expired');
+    });
+
+    it('preparing a session without the owner’s sign-in removes the agent’s old copy', async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      await w.start();
+      const mine = join(geminiHomeOf(w.sb), '.gemini', 'oauth_creds.json');
+      expect(existsSync(mine)).toBe(true);
+      rmSync(w.loginFile);
+      await (w.adapter as unknown as { prepareLogin: (h: string) => Promise<void> }).prepareLogin(
+        geminiHomeOf(w.sb),
+      );
+      expect(existsSync(mine)).toBe(false);
+    });
   });
 
   it('turns a quota message into a usage limit with its reset time', async () => {

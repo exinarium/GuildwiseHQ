@@ -20,6 +20,7 @@ import {
   useStopRun,
 } from '../../api/queries/runs.ts';
 import { Badge, Button, ConfirmDialog, ErrorBox, Panel, useToast } from '../ui.tsx';
+import { runnerCommandString, useWorkstationCli } from '../workstations/RunnerCommand.tsx';
 import { RunLogs } from './RunLogs.tsx';
 import { useRunKeepAlive } from './useRunKeepAlive.ts';
 
@@ -110,6 +111,9 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
   const toast = useToast();
   const [logs, setLogs] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  // the run's workstation's own runner command, for the Docker line's "change it in" places
+  const ws = useWorkstationCli(env.workstationId);
+  const dockerLine = runDockerLine(env.docker, (sub) => runnerCommandString(ws, sub));
   const live = isLiveRunState(env.state);
   const remote =
     typeof location !== 'undefined' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -404,12 +408,12 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
           ))}
         </ul>
 
-        {runDockerLine(env.docker) && (
+        {dockerLine && (
           <p
             className={env.docker?.allowed ? 'text-xs text-muted' : 'text-xs text-warning'}
             data-testid="run-docker"
           >
-            {runDockerLine(env.docker)}
+            {dockerLine}
           </p>
         )}
 

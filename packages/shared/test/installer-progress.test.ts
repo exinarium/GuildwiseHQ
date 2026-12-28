@@ -36,3 +36,40 @@ describe('installer progress: needs_you with a reason', () => {
     expect(s.reason).toBe('virtualization_off');
   });
 });
+
+describe('installer progress: waiting, skipped and off', () => {
+  it('accepts the new states; limitSeconds is a whole number of seconds, at most a day', () => {
+    for (const status of ['waiting', 'skipped', 'off'] as const)
+      expect(InstallerProgressRequestSchema.safeParse({ step: 'Connect your code', status }).success).toBe(
+        true,
+      );
+    const r = InstallerProgressRequestSchema.parse({
+      step: 'Connect your code',
+      status: 'waiting',
+      detail: "GitHub's sign-in code",
+      limitSeconds: 30,
+    });
+    expect(r.limitSeconds).toBe(30);
+    for (const limitSeconds of [0, 1.5, -1, 86_401])
+      expect(
+        InstallerProgressRequestSchema.safeParse({ step: 'X', status: 'waiting', limitSeconds }).success,
+      ).toBe(false);
+  });
+
+  it('older reports still parse; the stored step carries the limit', () => {
+    for (const status of ['start', 'ok', 'warn', 'fail', 'info', 'done', 'needs_you'] as const)
+      expect(InstallerProgressRequestSchema.safeParse({ step: 'X', status }).success).toBe(true);
+    const s = InstallerStepSchema.parse({
+      step: 'Connect your code',
+      status: 'waiting',
+      detail: '',
+      limitSeconds: 300,
+      at: '2026-12-27T10:00:00.000Z',
+    });
+    expect(s.limitSeconds).toBe(300);
+    expect(
+      InstallerStepSchema.parse({ step: 'Checking Docker', status: 'off', detail: '--docker none', at: s.at })
+        .status,
+    ).toBe('off');
+  });
+});
