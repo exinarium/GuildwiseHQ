@@ -479,7 +479,9 @@ test('confirm from Settings: both answers are kept, the record is confirmed and 
   );
   await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
   await page.reload();
-  await expect(page.getByTestId('github-summary-owner')).toHaveText('Private, in e2e-org', { timeout: 30_000 });
+  await expect(page.getByTestId('github-summary-owner')).toHaveText('Private, in e2e-org', {
+    timeout: 30_000,
+  });
   await expect(page.getByTestId('github-confirm-line')).toHaveCount(0);
   const card = await githubCard();
   await expect(card.getByTestId('github-confirm-line')).toHaveCount(0);
