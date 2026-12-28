@@ -128,7 +128,7 @@ export async function setRunnerPin(
     const ws = await one(ctx.pool, `SELECT id, name FROM workstations WHERE id=$1 AND status='active'`, [
       req.workstationId,
     ]);
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     if (!(await isPlatformWorkstation(ctx.pool, team, req.workstationId)))
       throw new HttpError(
         403,

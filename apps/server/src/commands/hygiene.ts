@@ -185,7 +185,7 @@ export async function requestHygiene(
   const ws = await one(tx, `SELECT name FROM workstations WHERE id=$1 AND status='active'`, [
     input.workstationId,
   ]);
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const spec = await hygieneSpecFor(tx, input.workstationId, input.trigger);
   if (spec.repos.length === 0) return null;
   const { requestId } = await createDevOpsRequestIn(ctx, tx, {
@@ -215,7 +215,7 @@ export async function runHygieneNow(
       `SELECT w.user_id, ${HAS_DEVOPS} AS has_devops FROM workstations w WHERE w.id=$1 AND w.status='active'`,
       [workstationId],
     );
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     if (!ws.has_devops) throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
     const res = await requestHygiene(ctx, tx, {
       workstationId,
@@ -243,7 +243,7 @@ export async function setHygieneInterval(
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [
       workstationId,
     ]);
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     await ctx.store.append(
       [
         {

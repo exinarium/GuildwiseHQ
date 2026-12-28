@@ -178,7 +178,7 @@ export async function createMyPack(
       `SELECT id, name FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
       [req.workstationId, user.id],
     );
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     const ok = (await packWorkstations(tx, orgId)).find((w) => w.id === ws.id);
     if (!ok?.authoring)
       throw badRequest('runner_too_old', 'update the runner on that workstation to author capabilities');

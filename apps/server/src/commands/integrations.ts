@@ -70,7 +70,7 @@ async function ownWorkstation(ctx: Ctx, userId: string, workstationId: string): 
       WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, userId],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   return w;
 }
 

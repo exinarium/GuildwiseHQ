@@ -24,7 +24,7 @@ import { unlinkWorkstationIn } from './workstations.ts';
 const RETIRED_NOTE = 'The DevOps engineer was retired; the request failed.';
 
 const ref = (a: Row): RetireAgentRef => ({ id: a.id, name: a.name, roleKey: a.role_key });
-const notKnown = () => notFound('workstation not found in this organization', 'workstation_not_found');
+const notKnown = () => notFound('computer not found in this organization', 'workstation_not_found');
 
 /**
  * Who is in a shift right now on the workstation or among its agents (any status of the shift but `ended`). Other
@@ -71,7 +71,7 @@ async function agentsOn(db: Queryable, workstationId: string, lock: boolean): Pr
 /** What retiring would do, without writing anything. */
 export async function retirePreview(ctx: Ctx, who: Who, workstationId: string): Promise<RetirePreview> {
   if (!isOrgManager({ orgRole: who.role }))
-    throw forbidden('only the organization Owner and Admins can retire a workstation');
+    throw forbidden('only the organization Owner and Admins can retire a computer');
   const src = await loadSourceWorkstation(ctx.pool, who.orgId, workstationId);
   if (!src) throw notKnown();
   const ws = await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [workstationId]);
@@ -118,7 +118,7 @@ export async function retireWorkstation(
   req: RetireWorkstationRequest,
 ): Promise<RetireWorkstationResponse> {
   if (!isOrgManager({ orgRole: who.role }))
-    throw forbidden('only the organization Owner and Admins can retire a workstation');
+    throw forbidden('only the organization Owner and Admins can retire a computer');
   return withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, 'SELECT * FROM workstations WHERE id=$1 FOR UPDATE', [workstationId]);
     const src = ws ? await loadSourceWorkstation(tx, who.orgId, workstationId) : undefined;
@@ -163,7 +163,7 @@ export async function retireWorkstation(
       throw new HttpError(
         400,
         'handover_required',
-        'choose what happens to its agents: move them to another workstation or mark them as needing a new home',
+        'choose what happens to its agents: move them to another computer or mark them as needing a new home',
       );
     const handover: 'move' | 'needs_rehome' | 'none' =
       toHandOver.length > 0 ? (req.handover ?? 'none') : 'none';
@@ -211,7 +211,7 @@ export async function retireWorkstation(
       );
       if (!target || !target.in_org) throw notKnown();
       if (target.id === workstationId)
-        throw conflict('same_workstation', 'pick another workstation than the one you are retiring');
+        throw conflict('same_workstation', 'pick another computer than the one you are retiring');
       const failed: Array<{ id: string; name: string; code: string; message: string }> = [];
       const collect = (a: Row, e: unknown) => {
         if (!(e instanceof HttpError)) throw e;

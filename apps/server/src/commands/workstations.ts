@@ -382,7 +382,7 @@ async function relinkTarget(
 export async function renameWorkstation(ctx: Ctx, user: AuthSession['user'], id: string, name: string) {
   await withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [id]);
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     await ctx.store.append(
       [
         {
@@ -410,7 +410,7 @@ export async function setShiftLimit(
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [id]);
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     await ctx.store.append(
       [
         {
@@ -460,7 +460,7 @@ export async function setDiskLimits(
   const problem = validateDiskLimitsGb(warnGb ?? DEFAULT_DISK_WARN_GB, stopGb ?? DEFAULT_DISK_STOP_GB);
   await withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [id]);
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     if (problem) throw badRequest('invalid_disk_limits', problem);
     await ctx.store.append(
       [
@@ -497,7 +497,7 @@ export async function setDiskLimits(
 export async function unlinkWorkstation(ctx: Ctx, user: AuthSession['user'], id: string) {
   await withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, 'SELECT user_id, status FROM workstations WHERE id=$1', [id]);
-    if (!ws || !canUnlinkWorkstation(user, ws.user_id)) throw notFound('workstation not found');
+    if (!ws || !canUnlinkWorkstation(user, ws.user_id)) throw notFound('computer not found');
     if (ws.status === 'unlinked') throw conflict('already_unlinked', 'workstation is already unlinked');
     await unlinkWorkstationIn(ctx, tx, user.id, id, ws.user_id, ws.user_id === user.id ? 'owner' : 'admin');
   });
@@ -506,7 +506,7 @@ export async function unlinkWorkstation(ctx: Ctx, user: AuthSession['user'], id:
 /** What unpairing would leave without a computer (read-only; the same permission as unpairing). */
 export async function unlinkImpact(ctx: Ctx, user: AuthSession['user'], id: string) {
   const ws = await one(ctx.pool, 'SELECT user_id, status FROM workstations WHERE id=$1', [id]);
-  if (!ws || !canUnlinkWorkstation(user, ws.user_id)) throw notFound('workstation not found');
+  if (!ws || !canUnlinkWorkstation(user, ws.user_id)) throw notFound('computer not found');
   return placesOfComputer(ctx.pool, id);
 }
 
@@ -722,7 +722,7 @@ export async function setModelOverride(
       `SELECT user_id, mode, runtimes FROM workstations WHERE id=$1 AND status='active'`,
       [id],
     );
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     if (override) {
       if (ws.mode === 'office')
         throw new HttpError(

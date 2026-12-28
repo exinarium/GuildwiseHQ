@@ -29,7 +29,7 @@ import { orgToolPolicy, runnerHasToolManager } from './tools.ts';
 
 /** The rights check of a runner that never connected (it announces its key when it does): it has not started yet. */
 export const RUNNER_NOT_STARTED =
-  'This runner has not started yet: it has never connected to the server. Start it on the machine (the installer prints why it did not), then press Verify now.';
+  'This Guildwise app has not started yet: it has never connected to the server. Start it on the computer (setup prints why it did not), then press Verify now.';
 
 /**
  * What the DevOps engineer does on a workstation when a project changes (docs/RUNNER.md "Repository setup, toolchain
@@ -625,10 +625,7 @@ export async function queueInitialCommit(
     [DESK_SUBKIND.repoEmpty, project.id, repoId, workstationId],
   );
   if (!item)
-    throw conflict(
-      'not_empty',
-      'this repository is not reported empty on that workstation (check again first)',
-    );
+    throw conflict('not_empty', 'this repository is not reported empty on that computer (check again first)');
   const branch = String(repo.working_branch || item.data?.branch || 'main');
   const commitAs = CommitAsSchema.safeParse(project.commit_as ?? null);
   await enqueueRunnerCommand(tx, workstationId, 'repo.initial_commit', {
@@ -968,14 +965,14 @@ export async function verifyRightsNow(
     `SELECT id, devops_access, last_seen_at FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   // A runner that never announced its key is older than the rights check, or has never connected (it announces the key
   // when it does): say so instead of queueing into the void.
   if (!(await one(ctx.pool, 'SELECT 1 FROM workstation_keys WHERE workstation_id=$1', [workstationId])))
     throw ws.last_seen_at
       ? conflict(
           'runner_outdated',
-          'This workstation runner is too old to check rights. Update the runner on the machine, then try again.',
+          'The Guildwise app on this computer is too old to check rights. Update it on that computer, then try again.',
         )
       : conflict('runner_not_started', RUNNER_NOT_STARTED);
   // An earlier check that never got an answer is replaced by this one.
@@ -1001,14 +998,14 @@ export async function sudoKeyOf(ctx: Ctx, user: AuthSession['user'], workstation
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const k = await one(ctx.pool, 'SELECT key_id, public_key FROM workstation_keys WHERE workstation_id=$1', [
     workstationId,
   ]);
   if (!k)
     throw conflict(
       'no_sudo_key',
-      'this runner has not announced a key yet: connect it (a runner of this version or newer) and try again',
+      'this Guildwise app has not announced a key yet: connect it (this version of the Guildwise app or newer) and try again',
     );
   const caps = await one(
     ctx.pool,

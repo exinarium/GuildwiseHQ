@@ -117,7 +117,7 @@ export async function acceptServingIds(
   );
   // Every requested id must be an active workstation of the user; a simulated one keeps its own rule and is skipped.
   if (requested && list.length !== new Set(requested).size)
-    throw notFound('workstation not found', 'workstation_not_found');
+    throw notFound('computer not found', 'workstation_not_found');
   return list.filter((w) => !w.simulation_org_id).map((w) => w.id);
 }
 
@@ -211,7 +211,7 @@ export async function setWorkstationServing(
       `SELECT id, user_id, simulation_org_id FROM workstations WHERE id=$1 AND status='active' FOR UPDATE`,
       [workstationId],
     );
-    if (!ws || ws.user_id !== user.id || ws.simulation_org_id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id || ws.simulation_org_id) throw notFound('computer not found');
     const org = await one(tx, 'SELECT id, simulation, status FROM organizations WHERE id=$1', [orgId]);
     const current = await servingOn(tx, workstationId, orgId);
     if (!org || org.simulation) throw notFound('organization not found', 'org_not_found');
@@ -248,7 +248,7 @@ export async function setWorkstationServing(
     if (running)
       throw conflict(
         'org_shift_running',
-        'an agent of this organization is working on this workstation: wait until its shift ends or stop it, then switch it off',
+        'an agent of this organization is working on this computer: wait until its shift ends or stop it, then switch it off',
       );
     // Release-readiness O1: the organization's run environments still live on this workstation stop with it (manual,
     // test and DevOps ones alike); restarting them here is refused while it is off (restartRun).

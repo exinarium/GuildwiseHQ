@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { MAIN_ACCOUNT, ORG_ACCOUNT } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { claudeAccountLoginText, claudeAccountUsageText } from '../src/commands/claude-account-notices.ts';
@@ -103,6 +105,26 @@ describe('desk notices use the plain words', () => {
     );
     expect(words(providerAccountUsageText('laptop', 'codex', 'work', '14:00 UTC', projects))).not.toMatch(
       OLD_WORDS,
+    );
+  });
+});
+
+describe('error messages the web shows use the plain words', () => {
+  const SRC = join(import.meta.dirname, '../src');
+  /** Every source file of the web-facing modules (the CEO gateway answers agents, so it is not listed). */
+  const files = ['commands', 'routes', 'delivery', 'platform-team', 'cloud'].flatMap((d) =>
+    (readdirSync(join(SRC, d), { recursive: true }) as string[])
+      .filter((f) => f.endsWith('.ts'))
+      .map((f) => join(d, f)),
+  );
+
+  it('a missing computer is "computer not found"; the error code stays workstation_not_found', () => {
+    const old = files.filter((f) =>
+      /notFound\('workstation not found/.test(readFileSync(join(SRC, f), 'utf8')),
+    );
+    expect(old).toEqual([]);
+    expect(readFileSync(join(SRC, 'commands/workstation-retire.ts'), 'utf8')).toContain(
+      "notFound('computer not found in this organization', 'workstation_not_found')",
     );
   });
 });

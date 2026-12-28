@@ -36,7 +36,7 @@ async function ownWorkstation(ctx: Ctx, user: AuthSession['user'], workstationId
     `SELECT name, user_id FROM workstations WHERE id=$1 AND status='active'`,
     [workstationId],
   );
-  if (!w || w.user_id !== user.id) throw notFound('workstation not found');
+  if (!w || w.user_id !== user.id) throw notFound('computer not found');
   return w;
 }
 

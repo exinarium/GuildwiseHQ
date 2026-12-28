@@ -121,7 +121,7 @@ export async function setDeploySecret(
     ]);
     if (!ws) {
       await assertNoRemovedPlaceOn(tx, project.id, workstationId);
-      throw notFound('workstation not found');
+      throw notFound('computer not found');
     }
     const rec = await one(tx, 'SELECT parsed, approved_parsed FROM delivery_recipes WHERE project_id=$1', [
       project.id,

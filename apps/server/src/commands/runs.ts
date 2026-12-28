@@ -578,9 +578,9 @@ export async function startRunIn(
     `SELECT id, user_id, name, connected FROM workstations WHERE id=$1 AND status='active'`,
     [wsId],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const manager = isOrgManager({ orgRole: await orgRoleOf(tx, user.id, project.org_id) });
-  if (ws.user_id !== user.id && !manager) throw notFound('workstation not found');
+  if (ws.user_id !== user.id && !manager) throw notFound('computer not found');
   // R9 (audit F4): a branch runs only on a workstation whose user switched this organization on ("Works for").
   if (!(await workstationServesOrg(tx, ws.id, project.org_id)))
     throw conflict(

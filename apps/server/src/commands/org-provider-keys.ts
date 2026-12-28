@@ -105,7 +105,7 @@ type Target = Awaited<ReturnType<typeof targetWorkstations>>[number];
 
 async function targetOf(db: Queryable, orgId: string, workstationId: string): Promise<Target> {
   const t = (await targetWorkstations(db, orgId)).find((x) => x.id === workstationId);
-  if (!t) throw notFound('workstation not found in this organization');
+  if (!t) throw notFound('computer not found in this organization');
   return t;
 }
 
@@ -331,7 +331,7 @@ export async function setOrgProviderKey(
     const wanted = new Set<string>();
     for (const s of req.shares) {
       const t = targets.find((x) => x.id === s.workstationId);
-      if (!t) throw notFound('workstation not found in this organization');
+      if (!t) throw notFound('computer not found in this organization');
       assertSealableTo(t, s.keyId);
       if (wanted.has(s.workstationId))
         throw badRequest('duplicate_workstation', 'a workstation appears twice');

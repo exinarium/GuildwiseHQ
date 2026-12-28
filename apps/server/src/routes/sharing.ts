@@ -142,7 +142,7 @@ export function sharingRoutes(ctx: Ctx) {
     app.get('/api/workstations/:id/move-targets', { schema: { params: IdParamsSchema } }, async (req) => {
       const a = await requireOrg(ctx, req);
       if (!(await loadSourceWorkstation(ctx.pool, a.orgId, req.params.id)))
-        throw notFound('workstation not found in this organization', 'workstation_not_found');
+        throw notFound('computer not found in this organization', 'workstation_not_found');
       if (!isOrgManager({ orgRole: a.role })) {
         const own = await one(
           ctx.pool,

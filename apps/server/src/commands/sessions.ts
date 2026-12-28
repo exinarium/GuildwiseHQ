@@ -169,7 +169,7 @@ export async function assertWorkstation(
     workstationId,
   ]);
   if (!w || !(await orgRoleOf(db, w.user_id, orgId)))
-    throw badRequest('unknown_workstation', 'workstation not found');
+    throw badRequest('unknown_workstation', 'computer not found');
   const viaAgent = !!who?.agentWorkstationIds?.includes(workstationId);
   if (who && w.user_id !== who.actorId && w.user_id !== who.creatorId && !viaAgent)
     throw new HttpError(403, 'workstation_not_yours', 'choose one of your own workstations for this session');

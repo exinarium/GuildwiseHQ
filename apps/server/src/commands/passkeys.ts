@@ -90,7 +90,7 @@ async function ownWorkstation(db: Queryable, userId: string, id: string): Promis
     `SELECT name, user_id FROM workstations WHERE id=$1 AND status='active'`,
     [id],
   );
-  if (!w || w.user_id !== userId) throw notFound('workstation not found');
+  if (!w || w.user_id !== userId) throw notFound('computer not found');
   return w;
 }
 
@@ -425,7 +425,7 @@ export async function relayPasskeyApproval(
       'This workstation is offline. Approve when its runner is connected.',
     );
   const item = held.items.find((i) => i.id === itemId);
-  if (!item) throw notFound('This item is no longer held by the workstation.', 'held_item_not_found');
+  if (!item) throw notFound('This item is no longer held by the computer.', 'held_item_not_found');
   if (!isPasskeyKind(item.kind) || !item.passkey)
     throw conflict(
       'passkey_not_allowed',

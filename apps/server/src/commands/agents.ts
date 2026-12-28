@@ -420,7 +420,7 @@ export async function hireAgentIn(
     `SELECT id, user_id, simulation_org_id, mode, runtimes FROM workstations WHERE id=$1 AND status='active' AND (user_id=$2 OR simulation_org_id=$3)`,
     [req.workstationId, user.id, org.id],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   let orgId = org.id;
   let role: Awaited<ReturnType<typeof projectRole>> = null;
   // The agent belongs to the organization of the project it is hired for, or of the first project it is allowed on

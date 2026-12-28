@@ -502,7 +502,7 @@ export async function createDevOpsRequestIn(
   const ws = await one(tx, `SELECT id, user_id FROM workstations WHERE id=$1 AND status='active'`, [
     input.workstationId,
   ]);
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const agent = await devopsAgentOn(tx, input.workstationId, input.orgId ?? null, {
     strict: input.strictOrg === true,
   });
@@ -586,7 +586,7 @@ async function assertContextVisible(
       c.workstationId,
       userId,
     ]);
-    if (!w) throw notFound('workstation not found');
+    if (!w) throw notFound('computer not found');
   }
   if (c.projectId) await loadVisibleProject(tx, userId, c.projectId, { allowInterest: true });
   if (c.cardId) await loadVisibleCard(tx, userId, c.cardId);
@@ -631,7 +631,7 @@ export async function createDevOpsRequest(
         [req.workstationId, user.id, req.context?.projectId ?? null],
       );
       if (lost) throw conflict(COMPUTER_REMOVED, computerRemovedMessage(lost.name));
-      throw notFound('workstation not found');
+      throw notFound('computer not found');
     }
     const card = req.cardId ? (await loadVisibleCard(tx, user.id, req.cardId)).card : undefined;
     await assertContextVisible(tx, user.id, req.context);
@@ -846,7 +846,7 @@ export async function patchDevOpsAccess(
       `SELECT user_id, devops_access FROM workstations WHERE id=$1 AND status='active'`,
       [workstationId],
     );
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     // 1.10.0: the runner has no root path any more (no sudo grant, no stored sudo password).
     if (patch.sudo === true)
       throw badRequest(
