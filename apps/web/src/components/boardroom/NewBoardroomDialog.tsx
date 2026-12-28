@@ -428,9 +428,9 @@ export function NewBoardroomDialog({
             </ul>
           </div>
           {agentList.length > 0 && (
-            <div className="flex flex-col gap-1" role="group" aria-label="Your agents">
+            <div className="flex flex-col gap-1" role="group" aria-label="Your team">
               <p className="text-xs font-medium text-subtle">
-                Your agents (they speak with their own role and memory)
+                Your team (each speaks with its own role and memory)
               </p>
               <ul className="grid gap-1 sm:grid-cols-2">
                 {agentList.map((a) => {

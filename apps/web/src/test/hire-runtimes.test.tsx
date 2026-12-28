@@ -215,7 +215,7 @@ describe('HireDialog on every runtime', () => {
         await user.selectOptions(select, rt);
         expect(screen.queryByTestId('hire-runtime-problem')).toBeNull();
         const warning = await screen.findByTestId('hire-sandbox-warning');
-        expect(warning).toHaveTextContent('Runs without an OS sandbox on Desk');
+        expect(warning).toHaveTextContent('Runs without a private space on Desk');
         // another runtime that has its sandbox: no warning
         const other = RUNTIMES.find((r) => r !== rt) as Runtime;
         await user.selectOptions(select, other);
@@ -271,7 +271,7 @@ describe('HireDialog, from a pack, on every runtime', () => {
       // the unsandboxed one: the warning names the workstation
       await user.selectOptions(select, rt);
       const warning = await screen.findByTestId('pack-hire-sandbox-warning');
-      expect(warning).toHaveTextContent('Runs without an OS sandbox on Desk');
+      expect(warning).toHaveTextContent('Runs without a private space on Desk');
       // without the confirmation the hire is held back
       await user.click(within(form).getByRole('button', { name: 'Hire' }));
       expect(await within(form).findByText(/Confirm that you accept hiring/)).toBeInTheDocument();

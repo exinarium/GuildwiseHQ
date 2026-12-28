@@ -16,10 +16,10 @@ export function ReinstallRequired({ onReinstall }: { onReinstall: () => void }) 
     <div className="mb-4" data-testid="reinstall-required">
       <Callout tone="warning" role="status" title="Reinstall required">
         <p>
-          This server now accepts only signed runners from {status.data?.since} on, so it unpaired{' '}
-          {list.length === 1 ? 'this workstation' : 'these workstations'}. The old runner can no longer
-          connect or update itself. Add the computer again: the installer removes the old runner, and you
-          never reuse its files. If you had given the old runner sudo, change your computer password.
+          From {status.data?.since}, this server accepts only signed releases of the Guildwise app, so it
+          unpaired {list.length === 1 ? 'this computer' : 'these computers'}. The old version can no longer
+          connect or update itself. Add the computer again: the new install removes the old version, and you
+          never reuse its files. If you had given the old version sudo, change your computer password.
         </p>
         <ul className="mt-2 flex flex-col gap-1">
           {list.map((w) => (
@@ -35,7 +35,7 @@ export function ReinstallRequired({ onReinstall }: { onReinstall: () => void }) 
             onClick={onReinstall}
             data-testid="reinstall-runner"
           >
-            Reinstall the runner
+            Reinstall the Guildwise app
           </Button>
         </div>
       </Callout>
@@ -49,8 +49,8 @@ export function SignedRunnersInstallNote() {
   if (!status.data?.requireSignedRunners) return null;
   return (
     <Callout tone="info" role="note" data-testid="signed-runners-install-note">
-      Runners from before {status.data.since} are refused here. This installer removes an old runner from your
-      machine; never reuse its files.
+      Versions of the Guildwise app from before {status.data.since} are refused here. This install removes an
+      old version from your computer; never reuse its files.
     </Callout>
   );
 }

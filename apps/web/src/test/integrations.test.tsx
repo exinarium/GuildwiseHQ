@@ -570,7 +570,9 @@ describe('Integrations page: disabled reasons', () => {
     });
     server.workstations = [knownWorkstation()];
     page();
-    expect(await screen.findByTestId('old-runner-banner')).toHaveTextContent('Update to runner >= 0.1.11');
+    expect(await screen.findByTestId('old-runner-banner')).toHaveTextContent(
+      'Update the Guildwise app to 0.1.11 or newer',
+    );
     const tile = screen.getByTestId('tile-jira');
     expect(within(tile).getByRole('button', { name: 'Replace' })).toBeDisabled();
     await waitFor(() =>
@@ -588,7 +590,7 @@ describe('Integrations page: disabled reasons', () => {
     const first = page();
     await waitFor(() =>
       expect(screen.getByTestId('web-off-banner')).toHaveTextContent(
-        `Turned off on this workstation (${FULL} integrations allow-web on)`,
+        `Turned off on this computer (${FULL} integrations allow-web on)`,
       ),
     );
     expect(within(screen.getByTestId('tile-jira')).getByRole('button', { name: 'Connect' })).toBeDisabled();

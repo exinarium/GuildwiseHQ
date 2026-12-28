@@ -171,11 +171,11 @@ test('record the workstations video', async ({ browser }) => {
   await narrate('c5-a', async () => {
     await laptop.scrollIntoViewIfNeeded();
     await click(page, laptop.getByRole('button', { name: "Retire Alex's laptop", exact: true }));
-    const form = page.getByRole('form', { name: 'Retire workstation' });
+    const form = page.getByRole('form', { name: 'Retire computer' });
     await expect(form).toBeVisible();
     await expect(form.getByTestId('retire-agents')).toContainText('Max');
     await pause(2500);
-    await click(page, form.getByRole('radio', { name: /Move its agents to another workstation/ }));
+    await click(page, form.getByRole('radio', { name: /Move its agents to another computer/ }));
     await expect(form.getByLabel('Move to', { exact: true })).toBeVisible();
     await pause(2500);
     await click(page, form.getByRole('button', { name: 'Cancel' }));

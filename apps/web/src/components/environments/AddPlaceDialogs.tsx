@@ -1,12 +1,13 @@
 import type { SetupStateDto } from '@aom/shared';
 import { Server } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useSetupState } from '../../api/queries/deploy-setup.ts';
 import { useAddDeployTarget } from '../../api/queries/phases.ts';
 import { type ConnectedServer, ConnectServer } from '../delivery/connect/ConnectServer.tsx';
 import { Badge, Button, Callout, Dialog, ErrorBox, Spinner, TextInput } from '../ui.tsx';
 import { CONNECTION_TEXT, nativeAppsFromReport, stacksFromReport } from './answers.ts';
 import { checkedPlaces } from './FoundApps.tsx';
+import { ProbeWaitNotice } from './ProbeWaitNotice.tsx';
 import { useProbeFlow } from './useProbeFlow.ts';
 
 /**
@@ -28,9 +29,14 @@ export function AddServerDialog({
   const live = useSetupState(projectId, true);
   const s = live.data ?? state;
   const usable = s.workstations.filter((w) => w.canProbe);
-  const wsId = usable.find((w) => w.mine && w.connected)?.id ?? usable[0]?.id ?? '';
+  // an own computer that is not connected is still asked, so the dialog says at once that it is not connected
+  const wsId =
+    usable.find((w) => w.mine && w.connected)?.id ??
+    usable[0]?.id ??
+    s.workstations.find((w) => w.mine && !w.connected)?.id ??
+    '';
   const ws = s.workstations.find((w) => w.id === wsId);
-  const flow = useProbeFlow(projectId, s.probes);
+  const flow = useProbeFlow(projectId, s.probes, s.workstations);
   const add = useAddDeployTarget(projectId);
   const [connecting, setConnecting] = useState<null | {
     name?: string;
@@ -38,7 +44,7 @@ export function AddServerDialog({
     user?: string;
     port?: number;
   }>(null);
-  const [added, setAdded] = useState<{ id: string; alias: string } | null>(null);
+  const [added, setAdded] = useState<{ id: string; alias: string; workstationId: string } | null>(null);
   const asked = useRef(false);
   useEffect(() => {
     if (wsId && !asked.current) {
@@ -61,7 +67,7 @@ export function AddServerDialog({
         notes: '',
         production: false,
       });
-      setAdded({ id: t.id, alias });
+      setAdded({ id: t.id, alias, workstationId: wsId });
       flow.ask({ scope: 'ssh_target', workstationId: wsId, host: alias });
     } catch {
       // shown below
@@ -69,7 +75,7 @@ export function AddServerDialog({
   };
   const connected = (c: ConnectedServer) => {
     setConnecting(null);
-    setAdded({ id: c.targetId, alias: c.alias });
+    setAdded({ id: c.targetId, alias: c.alias, workstationId: c.workstationId });
     flow.ask({ scope: 'ssh_target', workstationId: c.workstationId, host: c.alias });
   };
 
@@ -100,9 +106,10 @@ export function AddServerDialog({
                 data-testid="probe-waiting"
               >
                 <Spinner inline label="Looking" />
-                Looking at the servers {ws?.name ?? 'this computer'} can sign in to...
+                Looking at the servers {flow.computerName ?? ws?.name ?? 'this computer'} can sign in to...
               </div>
             )}
+            <ProbeWaitNotice flow={flow} />
             {hostsProbe?.error && (
               <Callout tone="warning" title="Could not list the servers" data-testid="probe-error">
                 {hostsProbe.errorText}
@@ -192,13 +199,15 @@ export function AddServerDialog({
           <ServerLook
             projectId={projectId}
             s={s}
-            wsId={wsId}
+            wsId={added.workstationId}
             alias={added.alias}
             loading={flow.loading}
+            notice={<ProbeWaitNotice flow={flow} testId="server-look-wait" />}
+            error={flow.error}
             onLookIn={(dir) =>
               flow.ask({
                 scope: 'ssh_target',
-                workstationId: wsId,
+                workstationId: added.workstationId,
                 host: added.alias,
                 hints: { dirs: [dir], composeFiles: [`${dir}/docker-compose.yml`, `${dir}/compose.yaml`] },
               })
@@ -217,6 +226,8 @@ function ServerLook({
   wsId,
   alias,
   loading,
+  notice,
+  error,
   onLookIn,
   onDone,
 }: {
@@ -225,6 +236,9 @@ function ServerLook({
   wsId: string;
   alias: string;
   loading: boolean;
+  /** The look got no answer from the computer, with Try again. */
+  notice: ReactNode;
+  error: unknown;
   onLookIn: (dir: string) => void;
   onDone: () => void;
 }) {
@@ -242,12 +256,14 @@ function ServerLook({
       <Callout tone="success" title={`${alias} is now one of your places`}>
         It can be chosen for any environment of this project.
       </Callout>
-      {(loading || !probe) && (
+      {loading && (
         <div className="flex items-center gap-2 text-sm text-muted" role="status">
           <Spinner inline label="Looking" />
           Looking at {alias}. Nothing is changed.
         </div>
       )}
+      {notice}
+      <ErrorBox error={error} />
       {probe?.error && !loading && (
         <Callout tone="warning" title="Could not look at the server" data-testid="server-error">
           {probe.errorText}

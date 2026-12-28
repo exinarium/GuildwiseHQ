@@ -2,6 +2,7 @@ import type { FixResult, PreflightCheck, ResolvedFix } from '@aom/shared';
 import type { Command, Elevated } from './elevate.ts';
 import { splitWindowsAdmin, type WindowsAdminFix } from './windows-admin.ts';
 import type { WinAdminOutcome } from './windows-setup.ts';
+import { WORDS } from './words.ts';
 
 export interface FixPlan {
   /** Run together behind ONE system prompt. */
@@ -121,7 +122,7 @@ export async function runPlan(plan: FixPlan, deps: FixDeps): Promise<FixOutcome>
     try {
       results.push(...(await deps.runnerFix(plan.runner)));
     } catch {
-      results.push(...plan.runner.map((id) => ({ id, ok: false, detail: 'The runner did not answer.' })));
+      results.push(...plan.runner.map((id) => ({ id, ok: false, detail: WORDS.runnerNoAnswer })));
     }
   }
   return { results, refused };

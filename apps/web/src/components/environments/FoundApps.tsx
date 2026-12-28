@@ -35,6 +35,7 @@ export function FoundApps({
   loading,
   error,
   errorText,
+  notice,
   report,
   selected,
   onSelect,
@@ -51,6 +52,8 @@ export function FoundApps({
   error?: unknown;
   /** The look itself failed (Docker missing, the server did not answer). */
   errorText?: string | null | undefined;
+  /** The look got no answer (the computer is not connected or did not answer in time), with Try again. */
+  notice?: ReactNode;
   report: ProbeReport | null;
   selected: StartChoice | null;
   onSelect: (c: StartChoice) => void;
@@ -79,8 +82,9 @@ export function FoundApps({
           Looking on {placeName}. Nothing is changed.
         </div>
       )}
+      {notice}
       <ErrorBox error={error} />
-      {!loading && errorText && (
+      {!loading && !notice && errorText && (
         <Callout
           tone="warning"
           title={`Could not look at ${placeName}`}

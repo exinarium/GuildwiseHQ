@@ -77,7 +77,8 @@ describe('NoClaudeSetup', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
+        if ((init?.method ?? 'GET') !== 'GET')
+          calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
         return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
       }),
     );
@@ -95,6 +96,14 @@ describe('NoClaudeSetup', () => {
       override: { backend: 'gateway', model: 'qwen3-coder' },
       allowUnreported: true,
     });
+  });
+
+  it('asks which AI the team should use', async () => {
+    wrap(<NoClaudeSetup w={ws('none')} canEdit />);
+    await userEvent.click(screen.getByTestId('no-claude-open'));
+    const dialog = screen.getByTestId('no-claude-dialog');
+    expect(dialog).toHaveTextContent('Which AI should your team use?');
+    expect(dialog).not.toHaveTextContent(/your agents/);
   });
 
   it('an API-key provider needs the key', async () => {

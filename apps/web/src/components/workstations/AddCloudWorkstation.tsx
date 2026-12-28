@@ -17,7 +17,7 @@ import { Button, Callout, ErrorBox, Select, TextArea, TextInput, useToast } from
 function AuthChoice({ value, onChange }: { value: CloudAuthMode; onChange: (v: CloudAuthMode) => void }) {
   return (
     <fieldset className="flex flex-col gap-2" data-testid="cloud-auth">
-      <legend className="text-sm font-medium text-fg">How do the agents sign in to Claude?</legend>
+      <legend className="text-sm font-medium text-fg">How does your team sign in to Claude?</legend>
       <label className="flex items-start gap-2 text-sm text-fg">
         <input
           type="radio"
@@ -26,8 +26,8 @@ function AuthChoice({ value, onChange }: { value: CloudAuthMode; onChange: (v: C
           onChange={() => onChange('api_key')}
         />
         <span>
-          <strong>With my own Anthropic API key</strong> (recommended). You pay for what the agents use. The
-          key stays on that machine; Guildwise never receives it.
+          <strong>With my own Anthropic API key</strong> (recommended). You pay for what your team uses. The
+          key stays on that computer; Guildwise never receives it.
         </span>
       </label>
       <label className="flex items-start gap-2 text-sm text-fg">
@@ -98,11 +98,12 @@ export function AddVpsForm({ onDone }: { onDone: () => void }) {
     <div className="flex flex-col gap-4" data-testid="add-vps">
       <p className="text-sm text-muted">
         Any Linux server you can reach with SSH works (Ubuntu or Debian is easiest). Guildwise logs in once,
-        installs the runner and pairs it. The password or key is used for that one login and is not stored.
+        installs the Guildwise app and pairs it. The password or key is used for that one login and is not
+        stored.
       </p>
       {taken && (
         <Callout tone="warning">
-          This organization already has a cloud workstation. An organization gets one by default; remove the
+          This organization already has a cloud computer. An organization gets one by default; remove the
           existing one first.
         </Callout>
       )}
@@ -226,11 +227,11 @@ export function AddCodespaceForm({ onDone }: { onDone: () => void }) {
     <div className="flex flex-col gap-4" data-testid="add-codespace">
       <Callout tone="info">
         You pay GitHub for a Codespace, not Guildwise. It works for repositories on GitHub and sleeps when
-        idle. It cannot run Docker, so you still need a workstation or a VPS to deploy Docker images.
+        idle. It cannot run Docker, so you still need a computer of yours or a VPS to deploy Docker images.
       </Callout>
       {taken && (
         <Callout tone="warning">
-          This organization already has a cloud workstation. Remove the existing one first.
+          This organization already has a cloud computer. Remove the existing one first.
         </Callout>
       )}
       <section className="flex flex-col gap-2">
@@ -294,7 +295,7 @@ export function AddCodespaceForm({ onDone }: { onDone: () => void }) {
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-semibold text-fg">3. Add this file to the repository</h3>
             <p className="text-sm text-muted">
-              It tells the Codespace to install the Guildwise runner and pair itself. It holds no password or
+              It tells the Codespace to install the Guildwise app and pair itself. It holds no password or
               key. Commit it, then continue.
             </p>
             <TextInput
@@ -330,7 +331,7 @@ export function AddCodespaceForm({ onDone }: { onDone: () => void }) {
             )}
             <p className="text-sm text-muted">
               Add your Anthropic API key as a Codespaces secret named <code>ANTHROPIC_API_KEY</code> (GitHub,
-              Settings, Codespaces, Secrets) so the agents can sign in.
+              Settings, Codespaces, Secrets) so your team can sign in.
             </p>
           </section>
           <AuthChoice value={auth} onChange={setAuth} />

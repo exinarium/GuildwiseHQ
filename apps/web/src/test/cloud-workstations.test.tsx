@@ -109,7 +109,7 @@ describe('cloud workstations', () => {
     cloud = [dto()];
     hasDocker = false;
     wrap();
-    expect(await screen.findByTestId('docker-notice')).toHaveTextContent('workstation of yours or a VPS');
+    expect(await screen.findByTestId('docker-notice')).toHaveTextContent('computer of yours or a VPS');
   });
 
   it('shows the sign-in step for a VPS and no wake or stop buttons', async () => {
