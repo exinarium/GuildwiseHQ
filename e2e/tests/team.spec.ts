@@ -226,7 +226,10 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
   // Change: pick another plan, then cancel leaves it as it is
   await page.goto(`/workstations/${workstationId}/integrations`);
   await expect(page.getByTestId('estimate-note').first()).toBeVisible();
-  await expect(page.getByTestId('shift-limit-link').first()).toHaveAttribute('href', /\/settings\/computers\?open=/);
+  await expect(page.getByTestId('shift-limit-link').first()).toHaveAttribute(
+    'href',
+    /\/settings\/computers\?open=/,
+  );
   await page.getByTestId('change-plan').first().click();
   await page
     .getByTestId('plan-picker')
