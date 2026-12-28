@@ -8,12 +8,14 @@ import {
 } from '@aom/shared';
 import { ArrowLeft, Check, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useConnect, useCreateKey, useOp, useStartHostKey } from '../../../api/queries/deploy-connect.ts';
+import { isOpEnd, useConnect, useCreateKey, useOp, useStartHostKey } from '../../../api/queries/deploy-connect.ts';
 import { useSetupState } from '../../../api/queries/deploy-setup.ts';
 import { usePatchDeployTarget } from '../../../api/queries/phases.ts';
 import { canSealHere, newId } from '../../../lib/secure.ts';
 import { SecureContextNotice } from '../../SecureContextNotice.tsx';
-import { Badge, Button, Callout, ErrorBox, Select, Spinner, TextArea, TextInput } from '../../ui.tsx';
+import { useAnswerWait } from '../../../lib/useAnswerWait.ts';
+import { WaitStatus } from '../../ui/WaitStatus.tsx';
+import { Badge, Button, Callout, ErrorBox, Select, Skeleton, TextArea, TextInput } from '../../ui.tsx';
 import { CopyButton } from './CopyButton.tsx';
 import { KeysList } from './KeysList.tsx';
 
@@ -97,7 +99,6 @@ export function ConnectServer({
   const [connectOp, setConnectOp] = useState<string | null>(null);
   const [created, setCreated] = useState<{ targetId: string; alias: string } | null>(null);
   const [keyRef] = useState(() => newId());
-  const [waitedLong, setWaitedLong] = useState(false);
 
   const chosen =
     wsId ||
@@ -113,6 +114,10 @@ export function ConnectServer({
   const scan = useOp(projectId, scanId);
   const keyResult = useOp(projectId, keyOp);
   const result = useOp(projectId, connectOp);
+  // one wait per request; each starts at the click and ends when its operation reached an end state
+  const scanWait = useAnswerWait({ done: !!scanId && isOpEnd(scan.data?.state) });
+  const keyWait = useAnswerWait({ done: !!keyOp && isOpEnd(keyResult.data?.state) });
+  const connWait = useAnswerWait({ done: !!connectOp && isOpEnd(result.data?.state) });
 
   const portNum = Number(port);
   const validWhere =
@@ -136,22 +141,22 @@ export function ConnectServer({
     keyResult.data?.state === 'done'
       ? (keyResult.data.result as { publicKey?: string })?.publicKey
       : undefined;
+  const askKey = () => {
+    setKeyOp(null);
+    keyWait.start();
+    createKey.mutate(
+      { workstationId: chosen, ...(target ? { targetId: target.id } : { keyRef }) },
+      { onSuccess: (r) => setKeyOp(r.commandId), onError: keyWait.cancel },
+    );
+  };
+  const askKeyRef = useRef(askKey);
+  askKeyRef.current = askKey;
   const askedKey = useRef(false);
   useEffect(() => {
     if (step !== 'how' || method !== 'panel' || askedKey.current || !chosen) return;
     askedKey.current = true;
-    createKey.mutate(
-      { workstationId: chosen, ...(target ? { targetId: target.id } : { keyRef }) },
-      { onSuccess: (r) => setKeyOp(r.commandId) },
-    );
-  }, [step, method, chosen, target, keyRef, createKey]);
-
-  // a long wait gets a sentence
-  useEffect(() => {
-    if (step !== 'working' && step !== 'fingerprint') return setWaitedLong(false);
-    const t = setTimeout(() => setWaitedLong(true), 45_000);
-    return () => clearTimeout(t);
-  }, [step]);
+    askKeyRef.current();
+  }, [step, method, chosen]);
 
   // the connection test answers
   const finished = result.data && result.data.state !== 'pending' ? result.data : null;
@@ -173,11 +178,13 @@ export function ConnectServer({
   }, [done, target, chosen, patchTarget]);
 
   const begin = () => {
+    setScanId(null);
     setFp(null);
     setFpCheck(null);
+    scanWait.start();
     startScan.mutate(
       { workstationId: chosen, address: address.trim(), port: portNum },
-      { onSuccess: (r) => setScanId(r.commandId) },
+      { onSuccess: (r) => setScanId(r.commandId), onError: scanWait.cancel },
     );
     setStep('fingerprint');
   };
@@ -202,6 +209,8 @@ export function ConnectServer({
             newTarget: { name: name.trim(), production },
             alias: suggestAlias(name.trim()),
           };
+    setConnectOp(null);
+    connWait.start();
     connect.mutate(
       {
         ...common,
@@ -213,6 +222,7 @@ export function ConnectServer({
             : {}),
       } as never,
       {
+        onError: connWait.cancel,
         onSuccess: (r) => {
           // the secret is not kept a moment longer than the request
           setPassword('');
@@ -226,7 +236,7 @@ export function ConnectServer({
     );
   };
 
-  if (state.isPending) return <Spinner label="Loading" />;
+  if (state.isPending) return <Skeleton className="h-40 w-full" />;
   if (mine.length === 0)
     return (
       <Callout tone="warning" title="No computer of yours can do this yet" data-testid="connect-no-computer">
@@ -245,6 +255,35 @@ export function ConnectServer({
   // a password or key file is sealed in the browser, which needs a secure context
   const cannotSeal = method !== 'panel' && !canSealHere();
   const otherKeys = (target?.keys ?? []).filter((k) => k.state === 'active' && k.workstationId !== chosen);
+
+  // Try again after the time-out of the connect: a hosting panel sends it again (no secret; the new one replaces the
+  // pending one). A password or key file was dropped on purpose: back to the form to type it once more.
+  const connAgain = () => {
+    if (method === 'panel') return send();
+    connWait.cancel();
+    setStep('how');
+  };
+  // the one status region of the three waits (they never run at the same time): the wait of the current step
+  const connecting = connWait.phase === 'waiting' || connWait.phase === 'no_answer';
+  const active =
+    step === 'fingerprint'
+      ? { w: scanWait, label: `Asking ${address} for its fingerprint from ${ws?.name}…`, again: begin, hide: !!fp }
+      : step === 'working' || (step === 'how' && connecting)
+        ? {
+            w: connWait,
+            label: method === 'panel' ? 'Testing the connection…' : `${ws?.name} is connecting and testing…`,
+            again: connAgain,
+            hide: false,
+          }
+        : step === 'how' && method === 'panel'
+          ? {
+              w: keyWait,
+              label: `${ws?.name} is making a key for this server…`,
+              again: askKey,
+              hide: !!publicKey,
+            }
+          : null;
+  const activePhase = !active || active.hide || active.w.phase === 'answered' ? 'idle' : active.w.phase;
 
   return (
     <div className="flex flex-col gap-4" data-testid="connect-server" data-step={step}>
@@ -268,6 +307,14 @@ export function ConnectServer({
           </h3>
         )}
       </div>
+
+      <WaitStatus
+        phase={activePhase}
+        label={active?.label ?? ''}
+        {...(ws?.name ? { computer: ws.name } : {})}
+        {...(active ? { onTryAgain: active.again } : {})}
+        data-testid="connect-wait-status"
+      />
 
       {step === 'where' && (
         <section className="flex flex-col gap-3" data-testid="connect-where">
@@ -366,8 +413,7 @@ export function ConnectServer({
             <Button
               variant="primary"
               className="flex-1 sm:flex-none"
-              disabled={!validWhere || startScan.isPending || ws?.connected === false}
-              loading={startScan.isPending}
+              disabled={!validWhere || scanWait.phase === 'waiting' || ws?.connected === false}
               onClick={begin}
               data-testid="connect-continue"
             >
@@ -384,15 +430,6 @@ export function ConnectServer({
 
       {step === 'fingerprint' && (
         <section className="flex flex-col gap-3" data-testid="connect-fingerprint">
-          {!fp && scan.data?.state !== 'failed' && scan.data?.state !== 'expired' && (
-            <div className="flex items-center gap-2 text-sm text-muted" role="status">
-              <Spinner inline label="Asking" />
-              Asking {address} for its fingerprint from {ws?.name}...
-            </div>
-          )}
-          {waitedLong && !fp && (
-            <p className="text-sm text-warning">Still waiting for {ws?.name}. Is Guildwise running on it?</p>
-          )}
           {(scan.data?.state === 'failed' || scan.data?.state === 'expired') && (
             <Callout tone="danger" title="Could not reach the server" data-testid="connect-scan-error">
               {scan.data.errorText}
@@ -536,12 +573,6 @@ export function ConnectServer({
           )}
           {method === 'panel' && (
             <>
-              {!publicKey && (
-                <div className="flex items-center gap-2 text-sm text-muted" role="status">
-                  <Spinner inline label="Making the key" />
-                  {ws?.name} is making a key for this server...
-                </div>
-              )}
               <ErrorBox error={createKey.error} />
               {keyResult.data && keyResult.data.state !== 'pending' && !publicKey && (
                 <p className="text-sm text-danger">
@@ -594,8 +625,9 @@ export function ConnectServer({
             <Button
               variant="primary"
               className="flex-1 sm:flex-none"
-              disabled={needsSecret || cannotSeal || (method === 'panel' && !publicKey) || connect.isPending}
-              loading={connect.isPending}
+              disabled={
+                needsSecret || cannotSeal || (method === 'panel' && !publicKey) || connWait.phase === 'waiting'
+              }
               onClick={send}
               data-testid="connect-go"
             >
@@ -608,15 +640,6 @@ export function ConnectServer({
 
       {step === 'working' && (
         <section className="flex flex-col gap-3" data-testid="connect-working">
-          <div className="flex items-center gap-2 text-sm text-muted" role="status">
-            <Spinner inline label="Connecting" />
-            {method === 'panel' ? 'Testing the connection...' : `${ws?.name} is connecting and testing...`}
-          </div>
-          {waitedLong && (
-            <p className="text-sm text-warning">
-              This takes longer than usual. Is {ws?.name} running Guildwise?
-            </p>
-          )}
           {result.data?.state === 'expired' && (
             <Callout tone="danger" title="Nothing happened">
               {result.data.errorText}
@@ -646,6 +669,7 @@ export function ConnectServer({
                 targetId={target.id}
                 keys={otherKeys}
                 signInWorkstationId={chosen}
+                signInWorkstationName={ws?.name}
               />
             </div>
           )}

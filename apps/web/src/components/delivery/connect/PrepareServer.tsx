@@ -8,8 +8,16 @@ import {
 } from '@aom/shared';
 import { Eye, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useOp, usePrepare } from '../../../api/queries/deploy-connect.ts';
-import { Badge, Button, Callout, ErrorBox, Spinner, TextInput } from '../../ui.tsx';
+import { isOpEnd, useOp, usePrepare } from '../../../api/queries/deploy-connect.ts';
+import { useAnswerWait } from '../../../lib/useAnswerWait.ts';
+import { WaitStatus } from '../../ui/WaitStatus.tsx';
+import { Badge, Button, Callout, ErrorBox, TextInput } from '../../ui.tsx';
+
+/**
+ * A real "Set it up" installs software and can take minutes, and a second run must not be queued behind the first: it
+ * waits this long before it says the computer has not answered, and offers no Try again (the buttons are the way).
+ */
+export const PREPARE_ANSWER_TIMEOUT_MS = 10 * 60_000;
 
 const OUTCOME = {
   done: { text: 'Done', tone: 'green' },
@@ -42,6 +50,7 @@ export function PrepareServer({
   fixed,
   title,
   intro,
+  workstationName,
 }: {
   projectId: string;
   hosting: 'ssh' | 'this_computer';
@@ -61,6 +70,8 @@ export function PrepareServer({
   /** Replace the heading and the first sentence (a move sets up HTTPS for its own address). */
   title?: string;
   intro?: string;
+  /** The computer's name, for "… has not answered yet". */
+  workstationName?: string | undefined;
 }) {
   const server = hosting === 'ssh';
   const base = slug(suggestedName);
@@ -72,6 +83,10 @@ export function PrepareServer({
   const [wasDry, setWasDry] = useState(false);
   const prepare = usePrepare(projectId);
   const op = useOp(projectId, opId);
+  const prepWait = useAnswerWait({
+    done: !!opId && isOpEnd(op.data?.state),
+    ...(wasDry ? {} : { timeoutMs: PREPARE_ANSWER_TIMEOUT_MS }),
+  });
 
   const inputs: PrepareInputs = useMemo(
     () => ({
@@ -98,6 +113,8 @@ export function PrepareServer({
   const finished = op.data && op.data.state !== 'pending';
   const run = (dryRun: boolean) => {
     setWasDry(dryRun);
+    setOpId(null);
+    prepWait.start();
     prepare.mutate(
       {
         workstationId,
@@ -109,7 +126,7 @@ export function PrepareServer({
         dryRun,
         confirmed: true,
       },
-      { onSuccess: (r) => setOpId(r.commandId) },
+      { onSuccess: (r) => setOpId(r.commandId), onError: prepWait.cancel },
     );
   };
   const succeeded = finished && op.data?.ok && !wasDry;
@@ -225,18 +242,15 @@ export function PrepareServer({
           </ul>
         </Callout>
       )}
-      {opId && op.data?.state === 'pending' && (
-        <div
-          className="flex items-center gap-2 text-sm text-muted"
-          role="status"
-          data-testid="prepare-working"
-        >
-          <Spinner inline label="Working" />
-          {wasDry
-            ? 'Trying it without changing anything...'
-            : 'Setting it up (installing can take a few minutes)...'}
-        </div>
-      )}
+      <WaitStatus
+        phase={prepWait.phase === 'answered' ? 'idle' : prepWait.phase}
+        label={
+          wasDry ? 'Trying it without changing anything…' : 'Setting it up (installing can take a few minutes)…'
+        }
+        {...(workstationName ? { computer: workstationName } : {})}
+        {...(wasDry ? { onTryAgain: () => run(true) } : {})}
+        data-testid="prepare-working"
+      />
       {finished && (
         <div data-testid="prepare-result" className="flex flex-col gap-2">
           <ul className="flex flex-col gap-1">
@@ -267,7 +281,7 @@ export function PrepareServer({
       <div className="flex flex-col gap-2 sm:flex-row">
         <Button
           onClick={() => run(true)}
-          disabled={!ready || prepare.isPending || op.data?.state === 'pending'}
+          disabled={!ready || prepWait.phase === 'waiting'}
           data-testid="prepare-dry"
         >
           <Eye aria-hidden="true" className="size-4" />
@@ -276,8 +290,7 @@ export function PrepareServer({
         <Button
           variant="primary"
           onClick={() => run(false)}
-          disabled={!ready || prepare.isPending || op.data?.state === 'pending'}
-          loading={prepare.isPending}
+          disabled={!ready || prepWait.phase === 'waiting'}
           data-testid="prepare-run"
         >
           <Wrench aria-hidden="true" className="size-4" />
