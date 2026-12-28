@@ -37,16 +37,18 @@ const nextCommand = (type: string, from = 0) =>
     });
 const ask = async (body: unknown) => {
   const from = r.received.length;
-  const started = await ok<any>(owner('POST', `/api/workstations/${w.workstationId}/github-access`, body), 202);
+  const started = await ok<any>(
+    owner('POST', `/api/workstations/${w.workstationId}/github-access`, body),
+    202,
+  );
   const cmd = await nextCommand('github.access', from);
   return { started, cmd };
 };
 const status = (commandId: string) =>
   owner('GET', `/api/workstations/${w.workstationId}/github-access/${commandId}`);
 const commandRow = async (id: string) =>
-  (
-    await w.t.app.ctx.pool.query('SELECT status, attempts FROM runner_commands WHERE id=$1', [id])
-  ).rows[0] as { status: string; attempts: number };
+  (await w.t.app.ctx.pool.query('SELECT status, attempts FROM runner_commands WHERE id=$1', [id]))
+    .rows[0] as { status: string; attempts: number };
 
 describe('the status of a GitHub access change', () => {
   it('the change returns the id of its command, which stays pending until the computer answers', async () => {
@@ -91,7 +93,10 @@ describe('the status of a GitHub access change', () => {
   it('an unknown id, the id of another command and a visitor without a session are not answered', async () => {
     expect((await status('00000000-0000-4000-8000-000000000000')).status).toBe(404);
     const from = r.received.length;
-    await ok<any>(owner('POST', `/api/workstations/${w.workstationId}/git/repos`, { provider: 'github' }), 202);
+    await ok<any>(
+      owner('POST', `/api/workstations/${w.workstationId}/git/repos`, { provider: 'github' }),
+      202,
+    );
     const other = await nextCommand('forge.repos', from);
     expect((await status(other.commandId)).status).toBe(404);
     const { started } = await ask({ defaultOwner: 'acme' });

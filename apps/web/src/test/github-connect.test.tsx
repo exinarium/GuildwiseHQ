@@ -337,7 +337,8 @@ describe('GitHubAccessCard: the status of the change', () => {
     await userEvent.click(screen.getByTestId('github-access-save'));
   };
   const statusReads = () => calls.filter((c) => c.url.endsWith(`/github-access/${CMD}`)).length;
-  const posts = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith(`/workstations/${WS}/github-access`));
+  const posts = () =>
+    calls.filter((c) => c.method === 'POST' && c.url.endsWith(`/workstations/${WS}/github-access`));
 
   it('a refusal shows its reason in plain words at once, never the time-out, and Try again sends again', async () => {
     status.body = { state: 'refused', reason: 'unknown_owner' };
@@ -345,7 +346,9 @@ describe('GitHubAccessCard: the status of the change', () => {
     await finish();
     const region = screen.getByTestId('github-access-status');
     await waitFor(() =>
-      expect(region).toHaveTextContent('Sam’s PC cannot create repositories in that account. Choose another one.'),
+      expect(region).toHaveTextContent(
+        'Sam’s PC cannot create repositories in that account. Choose another one.',
+      ),
     );
     expect(region).not.toHaveTextContent('has not answered');
     expect(region).not.toHaveTextContent('Saved on');

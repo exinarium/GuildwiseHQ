@@ -85,7 +85,8 @@ export function useGitHubAccessStatus(workstationId: string, commandId: string |
   return useQuery({
     enabled: !!commandId,
     queryKey: ['github-access-status', workstationId, commandId],
-    queryFn: () => get(`/workstations/${workstationId}/github-access/${commandId}`, GitHubAccessStatusDtoSchema),
+    queryFn: () =>
+      get(`/workstations/${workstationId}/github-access/${commandId}`, GitHubAccessStatusDtoSchema),
     retry: false,
     refetchInterval: (q) =>
       q.state.error || (q.state.data && q.state.data.state !== 'pending') ? false : CHECK_POLL_MS,

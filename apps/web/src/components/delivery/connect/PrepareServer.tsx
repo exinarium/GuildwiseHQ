@@ -245,7 +245,9 @@ export function PrepareServer({
       <WaitStatus
         phase={prepWait.phase === 'answered' ? 'idle' : prepWait.phase}
         label={
-          wasDry ? 'Trying it without changing anything…' : 'Setting it up (installing can take a few minutes)…'
+          wasDry
+            ? 'Trying it without changing anything…'
+            : 'Setting it up (installing can take a few minutes)…'
         }
         {...(workstationName ? { computer: workstationName } : {})}
         {...(wasDry ? { onTryAgain: () => run(true) } : {})}

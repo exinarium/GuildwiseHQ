@@ -40,9 +40,9 @@ describe('GitHub access answers', () => {
     expect(GitHubAccessStatusDtoSchema.parse({ state: 'refused', reason: 'unknown_owner' }).reason).toBe(
       'unknown_owner',
     );
-    expect(GitHubAccessStatusDtoSchema.safeParse({ state: 'refused', reason: 'boom at line 3' }).success).toBe(
-      false,
-    );
+    expect(
+      GitHubAccessStatusDtoSchema.safeParse({ state: 'refused', reason: 'boom at line 3' }).success,
+    ).toBe(false);
     expect(GitHubAccessStatusDtoSchema.parse({ state: 'pending', reason: null }).state).toBe('pending');
   });
 });

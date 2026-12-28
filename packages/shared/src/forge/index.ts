@@ -301,7 +301,13 @@ export const GitHubAccessPayloadSchema = z.object({
 export type GitHubAccessPayload = z.infer<typeof GitHubAccessPayloadSchema>;
 
 /** Why a computer did not take a GitHub access change (a stable code for the runner's sentence). */
-export const GITHUB_ACCESS_REFUSALS = ['not_connected', 'unknown_owner', 'unreadable', 'unsupported', 'other'] as const;
+export const GITHUB_ACCESS_REFUSALS = [
+  'not_connected',
+  'unknown_owner',
+  'unreadable',
+  'unsupported',
+  'other',
+] as const;
 export type GitHubAccessRefusal = (typeof GITHUB_ACCESS_REFUSALS)[number];
 
 const REFUSAL_FRAGMENTS: [string, GitHubAccessRefusal][] = [

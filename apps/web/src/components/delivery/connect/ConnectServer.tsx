@@ -8,12 +8,18 @@ import {
 } from '@aom/shared';
 import { ArrowLeft, Check, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isOpEnd, useConnect, useCreateKey, useOp, useStartHostKey } from '../../../api/queries/deploy-connect.ts';
+import {
+  isOpEnd,
+  useConnect,
+  useCreateKey,
+  useOp,
+  useStartHostKey,
+} from '../../../api/queries/deploy-connect.ts';
 import { useSetupState } from '../../../api/queries/deploy-setup.ts';
 import { usePatchDeployTarget } from '../../../api/queries/phases.ts';
 import { canSealHere, newId } from '../../../lib/secure.ts';
-import { SecureContextNotice } from '../../SecureContextNotice.tsx';
 import { useAnswerWait } from '../../../lib/useAnswerWait.ts';
+import { SecureContextNotice } from '../../SecureContextNotice.tsx';
 import { WaitStatus } from '../../ui/WaitStatus.tsx';
 import { Badge, Button, Callout, ErrorBox, Select, Skeleton, TextArea, TextInput } from '../../ui.tsx';
 import { CopyButton } from './CopyButton.tsx';
@@ -267,7 +273,12 @@ export function ConnectServer({
   const connecting = connWait.phase === 'waiting' || connWait.phase === 'no_answer';
   const active =
     step === 'fingerprint'
-      ? { w: scanWait, label: `Asking ${address} for its fingerprint from ${ws?.name}…`, again: begin, hide: !!fp }
+      ? {
+          w: scanWait,
+          label: `Asking ${address} for its fingerprint from ${ws?.name}…`,
+          again: begin,
+          hide: !!fp,
+        }
       : step === 'working' || (step === 'how' && connecting)
         ? {
             w: connWait,
@@ -626,7 +637,10 @@ export function ConnectServer({
               variant="primary"
               className="flex-1 sm:flex-none"
               disabled={
-                needsSecret || cannotSeal || (method === 'panel' && !publicKey) || connWait.phase === 'waiting'
+                needsSecret ||
+                cannotSeal ||
+                (method === 'panel' && !publicKey) ||
+                connWait.phase === 'waiting'
               }
               onClick={send}
               data-testid="connect-go"

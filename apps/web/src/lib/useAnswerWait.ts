@@ -53,7 +53,10 @@ export function useAnswerWait(opts: {
   const pollRef = useRef(opts.poll);
   pollRef.current = opts.poll;
 
-  const late = useWaitTimeout(phase === 'waiting' ? `run:${run}` : null, opts.timeoutMs ?? CHECK_ANSWER_TIMEOUT_MS);
+  const late = useWaitTimeout(
+    phase === 'waiting' ? `run:${run}` : null,
+    opts.timeoutMs ?? CHECK_ANSWER_TIMEOUT_MS,
+  );
   useEffect(() => {
     if (late) setPhase((p) => (p === 'waiting' ? 'no_answer' : p));
   }, [late]);

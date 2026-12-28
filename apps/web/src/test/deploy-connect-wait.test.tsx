@@ -7,10 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AddDedicatedKey } from '../components/delivery/connect/AddDedicatedKey.tsx';
 import { ConnectServer } from '../components/delivery/connect/ConnectServer.tsx';
 import { KeysList } from '../components/delivery/connect/KeysList.tsx';
-import {
-  PREPARE_ANSWER_TIMEOUT_MS,
-  PrepareServer,
-} from '../components/delivery/connect/PrepareServer.tsx';
+import { PREPARE_ANSWER_TIMEOUT_MS, PrepareServer } from '../components/delivery/connect/PrepareServer.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 
@@ -194,7 +191,8 @@ describe('KeysList waits with the shared status', () => {
   };
 
   it('removing waits in the region; no answer says so and Try again removes the same key again', async () => {
-    routes[`POST ${base}/delivery/targets/${TARGET}/revoke-key`] = () => json({ commandId: 'rev1', workstationId: WS2 }, 202);
+    routes[`POST ${base}/delivery/targets/${TARGET}/revoke-key`] = () =>
+      json({ commandId: 'rev1', workstationId: WS2 }, 202);
     op('rev1');
     screenOf();
     const region = screen.getByTestId('key-remove-status');
@@ -210,7 +208,8 @@ describe('KeysList waits with the shared status', () => {
   });
 
   it('an answer shows the result, and a refusal its reason', async () => {
-    routes[`POST ${base}/delivery/targets/${TARGET}/revoke-key`] = () => json({ commandId: 'rev2', workstationId: WS2 }, 202);
+    routes[`POST ${base}/delivery/targets/${TARGET}/revoke-key`] = () =>
+      json({ commandId: 'rev2', workstationId: WS2 }, 202);
     const o = op('rev2');
     screenOf();
     await remove();
@@ -221,13 +220,16 @@ describe('KeysList waits with the shared status', () => {
   });
 
   it('a refusal shows its reason, not the time-out', async () => {
-    routes[`POST ${base}/delivery/targets/${TARGET}/revoke-key`] = () => json({ commandId: 'rev3', workstationId: WS2 }, 202);
+    routes[`POST ${base}/delivery/targets/${TARGET}/revoke-key`] = () =>
+      json({ commandId: 'rev3', workstationId: WS2 }, 202);
     const o = op('rev3');
     screenOf();
     await remove();
     Object.assign(o, { state: 'failed', ok: false, errorText: 'The server refused the sign-in.' });
     await later(1500);
-    expect(await screen.findByTestId('key-remove-result')).toHaveTextContent('The server refused the sign-in.');
+    expect(await screen.findByTestId('key-remove-result')).toHaveTextContent(
+      'The server refused the sign-in.',
+    );
     await later(CHECK_ANSWER_TIMEOUT_MS);
     expect(screen.getByTestId('key-remove-status')).not.toHaveTextContent('has not answered');
   });
