@@ -1,5 +1,5 @@
 ### Workstations and the installer
-What a workstation is, the Add a workstation wizard, installing by hand, Claude sign-in, Windows and connecting git hosts.
+What a workstation is, the Add a workstation wizard, installing by hand, Claude sign-in, Windows and where to connect code hosts.
 - What is a workstation: A workstation is your own machine: a laptop, desktop or server. It holds your git repositories and is where agents run their work. You can have one workstation or many. Each agent is assigned to one workstation and only that one.
 - Add a workstation: First choose where your agents should run: My computer (below), A VPS (SSH) or GitHub Codespaces. The last two are explained in Cloud workstations.
 - Claude sign-in: The installer asks how agents should use Claude:

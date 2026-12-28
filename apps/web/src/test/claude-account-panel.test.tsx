@@ -180,7 +180,7 @@ describe('Claude account panel (project settings)', () => {
     const server = rows.find((r) => r.textContent?.startsWith('Server')) as HTMLElement;
     expect(within(server).getByTestId('claude-account-signin')).toHaveAttribute(
       'href',
-      '/settings/computers/0192f3a0-0000-7000-8000-0000000000c3/integrations?focus=claude-code%3Awork&connect=1',
+      '/settings/ai?computer=0192f3a0-0000-7000-8000-0000000000c3&service=claude-code%3Awork&connect=1',
     );
   });
 

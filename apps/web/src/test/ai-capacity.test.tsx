@@ -160,7 +160,7 @@ describe('RunOutCard and ChoosePlanLink', () => {
     wrap(<ChoosePlanLink />);
     expect(await screen.findByRole('link', { name: 'Choose your plan' })).toHaveAttribute(
       'href',
-      '/integrations',
+      '/settings/ai',
     );
   });
 });
