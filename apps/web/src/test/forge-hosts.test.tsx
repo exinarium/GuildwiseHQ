@@ -375,7 +375,7 @@ describe('SSH instead of a token', () => {
     expect(status).toHaveTextContent('Saving…');
     expect(status).not.toHaveTextContent(/Saved on/);
     expect(within(panel).getByRole('button', { name: 'Check SSH' })).toBeDisabled();
-    gitState = { ...gitState, checkedAt: '2026-12-28T10:00:00.000Z' };
+    gitState = { ...(gitState as object), checkedAt: '2026-12-28T10:00:00.000Z' } as typeof gitState;
     await waitFor(() => expect(status).toHaveTextContent(/Saved on/), { timeout: 5000 });
     calls.length = 0;
     await user.type(
