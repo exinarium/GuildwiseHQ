@@ -193,7 +193,7 @@ export function EnvironmentPanel({
                   <pre
                     // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
                     tabIndex={0}
-                    className="mt-1 max-h-60 overflow-auto rounded bg-side p-2 text-xs text-side-strong"
+                    className="mt-1 max-h-60 overflow-auto rounded bg-ink p-2 text-xs text-ink-strong"
                   >
                     {e.report.logTail.join('\n')}
                   </pre>
