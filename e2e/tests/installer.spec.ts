@@ -166,6 +166,37 @@ test('a failed install shows help; starting over retires the old code', async ()
   writeFileSync(join(scratch, 'ok'), '1');
 });
 
+test('the wizard follows the terminal: waiting on Connect your code, Skipped, Docker Off; Health checks never busy early', async () => {
+  await page.goto('/workstations');
+  await page.getByTestId('add-workstation-button').click();
+  await page.getByTestId('get-install-command').click();
+  await expect(page.getByTestId('install-command')).toBeVisible();
+  const token = tokenOf((await page.getByTestId('install-command').innerText()).trim());
+  const progress = page.getByTestId('install-progress');
+  const stepState = (name: string) => page.locator(`[data-testid="terminal-step"][data-step="${name}"]`);
+
+  await report(token, { step: 'installer', status: 'start', detail: 'linux' });
+  await report(token, { step: 'Pairing with Box', status: 'start' });
+  await report(token, { step: 'Pairing with Box', status: 'ok', detail: 'Paired as "Box"' });
+  await report(token, { step: 'Paired', status: 'ok', detail: 'Box' });
+  await report(token, { step: 'Setting local permissions', status: 'start' });
+  await report(token, { step: 'Setting local permissions', status: 'ok' });
+  await report(token, { step: 'Docker', status: 'off', detail: 'switched off with --docker none' });
+  await report(token, { step: 'Connect your code', status: 'waiting', detail: 'the GitHub code' });
+
+  await expect(progress).toHaveAttribute('data-state', 'paired');
+  const now = page.getByTestId('install-now');
+  await expect(now).toContainText('Your terminal is waiting for you: connect your code');
+  await expect(stepState('Connect your code')).toHaveAttribute('data-state', /waiting/);
+  await expect(stepState('Docker')).toContainText('Off');
+  // the bug: pairing finished, yet Health checks spun
+  await expect(page.getByTestId('stage-checks')).not.toHaveAttribute('aria-current', 'step');
+
+  await report(token, { step: 'Connect your code', status: 'skipped', detail: 'skipped' });
+  await expect(stepState('Connect your code')).toContainText('Skipped');
+  await expect(page.getByTestId('terminal-steps').locator('[aria-current="step"]')).toHaveCount(0);
+});
+
 // ---- the terminal route (always-on server): one command, the live computer check list, the failed-link script ----
 
 const reportCheck = (token: string, id: string, state: string, title: string, detail = '', fixId?: string) =>
