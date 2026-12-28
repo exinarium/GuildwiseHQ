@@ -106,7 +106,7 @@ describe('the hold of a planned environment preparation', () => {
     expect(h.decision.commandHash).toBe(commandHashOf('env.ensure', { ...p, requestId: undefined }));
     expect(h.decision.commandHash).toBe(base.commandHash);
     // Strict labels stay plain
-    expect(h.actions.some((a) => a.label.includes('Standard'))).toBe(false);
+    expect(h.actions.some((a) => a.label.includes('Balanced'))).toBe(false);
   });
 
   it('Strict with the download tick: checksum downloads run on the yes without being in the set', () => {
@@ -134,12 +134,12 @@ describe('the hold of a planned environment preparation', () => {
     // no checksum-verified tool in the held actions; deps are always held; only the outside folder
     expect(h.actions.map((a) => a.kind)).toEqual(['tool.install', 'deps.install', 'path.write']);
     expect(h.actions[0]?.fields.tool).toBe('foo');
-    expect(h.actions[0]?.label).toContain('not part of the Standard profile');
-    expect(h.actions[1]?.label).toContain('a dependency install: not part of the Standard profile');
+    expect(h.actions[0]?.label).toContain('not covered by Balanced');
+    expect(h.actions[1]?.label).toContain('a dependency install: not covered by Balanced');
     expect(h.actions[2]).toMatchObject({ fields: { path: '/opt/foo' } });
-    expect(h.actions[2]?.label).toContain('outside the runner code folder');
-    expect(h.ranWithout).toContain(`${NODE.label}, already ran (inside the Standard profile)`);
-    expect(h.ranWithout).toContain(`${PNPM.label}, already ran (inside the Standard profile)`);
+    expect(h.actions[2]?.label).toContain("outside the Guildwise app's code folder");
+    expect(h.ranWithout).toContain(`${NODE.label}, already ran (covered by Balanced)`);
+    expect(h.ranWithout).toContain(`${PNPM.label}, already ran (covered by Balanced)`);
     // labels are not hashed: the action a yes covers is the same exact step
     expect(h.actions[1]?.hash).toBe(DEPS.hash);
     expect(h.decision.commandHash).toBe(base.commandHash);
@@ -158,7 +158,7 @@ describe('the hold of a planned environment preparation', () => {
     });
     expect(h.actions.map((a) => a.kind)).toEqual(['tool.install', 'path.write']);
     expect(h.ranWithout).toContain(
-      `${DEPS.label} (inside the Standard profile: this repository was accepted at setup)`,
+      `${DEPS.label} (covered by Balanced: this repository was accepted at setup)`,
     );
     // another repository's step is still held
     const other = act('deps.install', 'install dependencies of Other (pnpm install)', {

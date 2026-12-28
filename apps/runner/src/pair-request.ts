@@ -98,7 +98,7 @@ export async function pairCredential(
 
 /** What a new workstation means, in the words the installer and the CLI show before asking. */
 export const NEW_WORKSTATION_CONSEQUENCES =
-  "A NEW workstation is created: it gets its own new DevOps engineer with every DevOps switch off, and this computer's DevOps grant has to be given again. The old workstation stops working on this computer; when you unlink it on the Workstations page its DevOps engineer is retired.";
+  "A NEW computer is added in Guildwise: it gets its own new DevOps engineer with every DevOps switch off, and this computer's DevOps grant has to be given again. The old computer entry stops working on this computer; when you unlink it on the Computers page its DevOps engineer is retired.";
 
 export interface PairInput {
   root: string;
@@ -226,7 +226,7 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
     }
     if (err.code === 'relink_refused')
       throw new RelinkRefusedError(
-        err.message ?? "the server did not re-link this computer's workstation",
+        err.message ?? 'the server did not re-link this computer',
         err.details?.reason ?? 'unknown',
         err.details?.workstationName,
       );
@@ -243,7 +243,7 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
       throw new PairingLinkRefusedError(r.success ? r.data : 'unknown');
     }
     if (err.code === 'signed_runner_required')
-      throw new SignedRunnerRequiredError(err.message ?? 'this server accepts only signed runners');
+      throw new SignedRunnerRequiredError(err.message ?? 'this server accepts only a signed Guildwise app');
   }
   if (!res.ok) throw new Error(`pairing failed (HTTP ${res.status}): ${text.slice(0, 300)}`);
   const paired = RunnerPairResponseSchema.parse(JSON.parse(text));

@@ -209,7 +209,7 @@ function dockerText(p: Policy): string {
     case 'rootless':
       return 'Its own private Docker';
     case 'shared':
-      return 'A private Docker shared with another runner on this computer';
+      return 'A private Docker shared with another Guildwise app on this computer';
     case 'host':
       return 'The Docker already on this computer (full control of this computer)';
     default:
@@ -422,12 +422,12 @@ export function buildState(
       readOnly: [
         { label: 'Docker for your apps', value: dockerText(p), command: cmd(ctx, 'setup') },
         {
-          label: 'Accepts that the runner has full control of this computer',
+          label: 'Accepts that the Guildwise app has full control of this computer',
           value: p.acceptRootEquivalent ? 'Yes' : 'No',
           command: cmd(ctx, 'setup'),
         },
         {
-          label: 'Unsigned runner updates accepted from',
+          label: 'Unsigned updates of the Guildwise app accepted from',
           value: p.allowUnsignedUpdatesFrom.join(', ') || 'Nobody (safe)',
           command: cmd(ctx, 'updates allow-unsigned|disallow-unsigned <server>'),
         },
@@ -455,7 +455,7 @@ export function buildState(
           command: cmd(ctx, 'policy'),
         },
         {
-          label: 'The account the runner uses',
+          label: 'The account the Guildwise app uses',
           value: p.runnerUser ? `${p.runnerUser.name} (${p.runnerUser.mode})` : st.runnerUser,
           command: cmd(ctx, 'setup'),
         },

@@ -625,7 +625,7 @@ describe('approvals passkey CLI', () => {
   it('add needs the page to have a port, and is refused in an agent session', async () => {
     const e = await makeEnv({ dir: undefined });
     const d = { dir: join(e.dir, 'nowhere'), instance: 'uat', out: () => {} };
-    await expect(approvalsPasskeyAdd(d, {})).rejects.toThrow(/Start the runner/);
+    await expect(approvalsPasskeyAdd(d, {})).rejects.toThrow(/Start the Guildwise app/);
     const prev = process.env.AOM_SHIFT_TOKEN;
     process.env.AOM_SHIFT_TOKEN = 'x';
     try {
@@ -677,6 +677,8 @@ describe('approvals passkey CLI', () => {
       state: 'failed',
       reason: 'expired',
     });
-    expect(() => startPasskeyRegistration(join(e.dir, 'nowhere'), 'x', now)).toThrow(/Start the runner/);
+    expect(() => startPasskeyRegistration(join(e.dir, 'nowhere'), 'x', now)).toThrow(
+      /Start the Guildwise app/,
+    );
   });
 });

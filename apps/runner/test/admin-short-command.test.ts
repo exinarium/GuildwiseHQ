@@ -139,7 +139,7 @@ describe.each([
       [0, 0],
       [0, 0],
     ]);
-    expect(m.out.join('\n')).toContain(`Wrote ${cmd} (runs the runner as ${L.user}).`);
+    expect(m.out.join('\n')).toContain(`Wrote ${cmd} (runs the Guildwise app as ${L.user}).`);
     expect(m.out.join('\n')).toContain('Created /usr/local/bin/');
   });
 
@@ -227,7 +227,7 @@ describe.each([
     mkdirSync(join(m.root, '/usr/local/bin'), { recursive: true });
     chmodSync(join(m.root, '/usr/local/bin'), 0o777);
     expect(await adm(['command', 'install'], m.sys, instance)).toBe(1);
-    expect(m.err.join('\n')).toContain('the runner user could write /usr/local/bin');
+    expect(m.err.join('\n')).toContain('the app user could write /usr/local/bin');
     expect(() => lstatSync(file)).toThrow();
   });
 
@@ -241,7 +241,7 @@ describe.each([
       return st;
     };
     expect(await adm(['command', 'install'], m.sys, instance)).toBe(1);
-    expect(m.err.join('\n')).toContain('the runner user could write /usr/local');
+    expect(m.err.join('\n')).toContain('the app user could write /usr/local');
     expect(() => lstatSync(file)).toThrow();
   });
 
@@ -305,7 +305,7 @@ describe.each([
     mkdirSync(join(m.root, '/usr/local/bin'), { recursive: true });
     chmodSync(join(m.root, '/usr/local/bin'), 0o777);
     expect(await adm(['apply', '--yes', '--ca-file', '/ca.pem'], m.sys, instance)).toBe(0);
-    expect(m.out.join('\n')).toContain('No short command: the runner user could write /usr/local/bin');
+    expect(m.out.join('\n')).toContain('No short command: the app user could write /usr/local/bin');
     expect(() => lstatSync(join(m.root, cmd))).toThrow();
   });
 

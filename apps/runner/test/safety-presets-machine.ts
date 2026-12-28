@@ -80,7 +80,7 @@ export function typed(sentence: string): Prompter {
       return def;
     },
     async text(q, def = '') {
-      if (/Standard profile/.test(q) || /Press Enter to go on/.test(q)) return sentence;
+      if (/Type "I accept/.test(q) || /Press Enter to go on/.test(q)) return sentence;
       if (/Press Enter to accept/.test(q)) return '';
       return def;
     },

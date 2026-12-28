@@ -254,10 +254,12 @@ export function parseSetupOptions(raw: RawSetupFlags, env: NodeJS.ProcessEnv = p
     ...(distro !== undefined ? { wslDistroName: distro } : {}),
   };
   if (opts.docker === 'host' && !opts.acceptRootEquivalent)
-    throw new SetupError('--docker host makes the runner root-equivalent: it needs --accept-root-equivalent');
+    throw new SetupError(
+      '--docker host makes the Guildwise app root-equivalent: it needs --accept-root-equivalent',
+    );
   if (opts.docker === 'shared' && !opts.acceptSharedDaemon)
     throw new SetupError(
-      '--docker shared lets the runner control every container on that daemon: it needs --accept-shared-daemon',
+      '--docker shared lets the Guildwise app control every container on that daemon: it needs --accept-shared-daemon',
     );
   if (
     opts.dockerSocket !== undefined &&

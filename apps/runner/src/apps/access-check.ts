@@ -55,7 +55,7 @@ export async function checkAppAccess(
       repos: p.repos.map((r) => ({ repoId: r.repoId, state: 'error', code, detail })),
     });
   const stored = p.instance ? broker.store.get(p.instance) : undefined;
-  if (!stored) return allError('installation_not_found', 'This app is not connected on this workstation.');
+  if (!stored) return allError('installation_not_found', 'This app is not connected on this computer.');
   if (!stored.refs.some((r) => r.integrationId === p.integrationId))
     return allError('app_mismatch', APP_ERROR_TEXT.app_mismatch);
 
@@ -114,7 +114,7 @@ async function scopedMint(
 ): Promise<unknown> {
   const stored = broker.store.get(instance);
   if (!stored)
-    throw new AppTokenError('installation_not_found', 'This app is not connected on this workstation.');
+    throw new AppTokenError('installation_not_found', 'This app is not connected on this computer.');
   if (!stored.refs.some((r) => r.integrationId === integrationId))
     throw new AppTokenError('app_mismatch', APP_ERROR_TEXT.app_mismatch);
   // GitHub scopes an installation token by repository name (without the owner).

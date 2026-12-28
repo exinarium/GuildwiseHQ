@@ -150,7 +150,7 @@ export function resolveOrgs(spec: readonly string[], offers: readonly SetupOffer
       : offers.filter((o) => o.orgName.toLowerCase() === s.toLowerCase());
     if (hits.length === 0)
       throw new SetupError(
-        `organization ${JSON.stringify(s)} is not one the server offers for this workstation (names: ${offers.map((o) => o.orgName).join(', ') || 'none'})`,
+        `organization ${JSON.stringify(s)} is not one the server offers for this computer (names: ${offers.map((o) => o.orgName).join(', ') || 'none'})`,
       );
     if (hits.length > 1)
       throw new SetupError(
@@ -159,7 +159,7 @@ export function resolveOrgs(spec: readonly string[], offers: readonly SetupOffer
     const o = hits[0] as SetupOffer;
     if (!o.devopsAgentId)
       throw new SetupError(
-        `${o.orgName} (${o.orgId}) has no DevOps engineer on this workstation yet: hire one, then run setup again (or \`${cliHint(`devops grant ${o.orgId}`)}\`)`,
+        `${o.orgName} (${o.orgId}) has no DevOps engineer on this computer yet: hire one, then run setup again (or \`${cliHint(`devops grant ${o.orgId}`)}\`)`,
       );
     if (!out.some((x) => x.orgId === o.orgId)) out.push(o);
   }
@@ -186,7 +186,7 @@ export function resolveRepos(spec: readonly string[], offers: readonly RepoOffer
     );
     if (!hit)
       throw new SetupError(
-        `--allow-scripts ${JSON.stringify(s)} is not a repository of a project this workstation works for`,
+        `--allow-scripts ${JSON.stringify(s)} is not a repository of a project this computer works for`,
       );
     return safeNormalize(hit.url) ?? hit.url;
   });
@@ -432,7 +432,7 @@ export function applyEdit(c: Choices, key: string, value: boolean | string): Cho
   const next: Choices = structuredClone(c);
   const org = next.orgs.find((o) => o.key === key);
   if (org) {
-    if (!org.agentId) throw new SetupError(`${org.orgName} has no DevOps helper on this workstation yet`);
+    if (!org.agentId) throw new SetupError(`${org.orgName} has no DevOps helper on this computer yet`);
     org.allow = value === true;
     // set by hand: no longer the Standard preset
     if (next.standardPreset) next.standardPreset.orgs = next.standardPreset.orgs.filter((k) => k !== key);
