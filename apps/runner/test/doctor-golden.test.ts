@@ -223,7 +223,7 @@ describe('doctor text output (golden)', () => {
       'warn         : In Ubuntu: sudo apt update && sudo apt install -y git gh bubblewrap socat curl',
       'warn         : Install Node 22 (nvm install 22) and Claude Code (npm i -g @anthropic-ai/claude-code), then clone repos under ~/ (not /mnt/c)',
       'warn         : Install and pair the runner inside Ubuntu (guildwise-runner pair ...), then run it as a systemd user service',
-      'warn         : Full steps: docs/RUNNER.md (the Windows section)',
+      'warn         : Full steps: docs/RUNNER.md, "Windows: run the runner inside WSL2"',
       'warn         : Opt-in without sandbox (not recommended): runtimes["claude-code"] { "sandbox": "best_effort", "allowUnsandboxed": true } in config.json',
       'ok    docker: Docker version 27.0.1',
       'ok    pinned fetch: gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)',
