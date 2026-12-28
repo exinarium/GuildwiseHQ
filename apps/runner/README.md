@@ -94,6 +94,9 @@ aom review changes --reason <r>[,<r>] --score <1-5> --risk low|medium|high --ris
 aom test pass --evidence "<text>"|--evidence-file <path> [--command "<cmd>"]...
 aom test fail --title "<bug>" --note "<text>" [--evidence "<text>"]
 aom outcome <id> --note "<text>" [--data-file <json>]   generic form
+aom git update-branch [--resolve | --abort]         builder: the runner brings the card branch up to date with origin's
+                                                    working branch outside the sandbox (prints the old and new commit;
+                                                    a conflict changes nothing). Use it instead of git rebase or git merge
 aom question ...                                    501 until M2 (exit code 2)
 aom fetch-pinned --url <https file> (--sig <.asc|.sig|.minisig URL> [--key <k>] | --checksums <SHA256SUMS URL> [--name <n>] [--checksums-sig <URL>]) [--out <path>] [--json] [--max-size <MiB>] [--timeout <s>]
                                                     builder and DevOps: download an upstream file outside the sandbox, check it against the

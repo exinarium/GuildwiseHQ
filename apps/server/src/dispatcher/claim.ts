@@ -77,6 +77,11 @@ export interface ClaimResult {
    * the box): see `ShiftStart.prepare.updateBranch`. Absent: the branch is not moved.
    */
   updateBranch?: { workingBranch: string };
+  /**
+   * `aom git update-branch` during the shift: see `ShiftStart.prepare.updateBranchCommand`. `refused`: the command is
+   * refused with that reason. Absent (a read-only checkout, no worktree): the command is not offered.
+   */
+  updateBranchCommand?: { workingBranch: string; refused?: 'stacked' | 'reviewed' | 'stage' };
   maxShiftMinutes: number;
   /** The Claude account the shift runs on; absent = main (docs/design/claude-accounts.md). */
   accountKey?: string;
@@ -421,6 +426,21 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       !keepsReviewed
         ? { workingBranch: worktree.baseBranch }
         : undefined;
+    // The builder's in-shift `aom git update-branch`: the same rules as the update above, except the pre-shift rebase
+    // (a build whose rebase ran may still update during the shift). A refusal travels with its reason.
+    const updateBranchCommand: ClaimResult['updateBranchCommand'] =
+      worktree !== null && !worktree.readOnly
+        ? {
+            workingBranch: worktree.baseBranch,
+            ...(worktree.stack || card.worktree_card_id
+              ? { refused: 'stacked' as const }
+              : keepsReviewed
+                ? { refused: 'reviewed' as const }
+                : card.stage !== 'build'
+                  ? { refused: 'stage' as const }
+                  : {}),
+          }
+        : undefined;
     return {
       cardId: card.id,
       agentId: a.id,
@@ -433,6 +453,7 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       rebase,
       ...(syncMain ? { syncMain } : {}),
       ...(updateBranch ? { updateBranch } : {}),
+      ...(updateBranchCommand ? { updateBranchCommand } : {}),
       maxShiftMinutes: stage?.maxShiftMinutes ?? 60,
       ...(accountKey ? { accountKey } : {}),
     };
