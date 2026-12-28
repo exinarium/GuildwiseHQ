@@ -9,8 +9,9 @@ import {
   integrationKind,
   type WorkstationDto,
 } from '@aom/shared';
-import { useState } from 'react';
-import { useGitSsh } from '../../api/queries/forges.ts';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { useGitReportWait, useGitSsh } from '../../api/queries/forges.ts';
 import { useOrgHealth } from '../../api/queries/health.ts';
 import { useIntegrationWorkstations, useWorkstationIntegrations } from '../../api/queries/integrations.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
@@ -21,13 +22,17 @@ import {
   codeHostFacts,
   sshHostsInUse,
 } from '../../lib/code-hosting.ts';
-import { instancesOf, type PageCtx, runnerCanWeb } from '../../lib/integrations.ts';
+import { instancesOf, type PageCtx, parseFocus, runnerCanWeb } from '../../lib/integrations.ts';
+import { settingsTarget } from '../../lib/service-home.ts';
 import { ageLabel, formatDateTime } from '../../lib/time.ts';
+import { deepLinkMode, useDeepLinkOpen } from '../../lib/useDeepLinkOpen.ts';
 import { connectionOf, SshPanel } from '../GitConnections.tsx';
 import { GitHubConnect } from '../github/GitHubConnect.tsx';
 import { isOffline } from '../health/lines.ts';
+import { WAIT_WORDS } from '../health/words.ts';
 import { ConnectAnother } from '../integrations/ConnectAnother.tsx';
 import { IntegrationTile } from '../integrations/IntegrationTile.tsx';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import {
   Badge,
   Button,
@@ -38,7 +43,6 @@ import {
   EmptyState,
   ErrorBox,
   ListSkeleton,
-  useToast,
 } from '../ui.tsx';
 import { RunnerCommand } from '../workstations/RunnerCommand.tsx';
 import {
@@ -60,11 +64,28 @@ const STATE_TONE = {
 } as const;
 
 function SshBody({ ctx, w }: { ctx: PageCtx; w: WorkstationDto | undefined }) {
-  const toast = useToast();
   const run = useGitSsh();
+  // the answer is the computer's next git report (it sends one after every SSH change)
+  const wait = useGitReportWait(w?.git?.checkedAt);
   const using = sshHostsInUse(w?.git?.connections);
   const [provider, setProvider] = useState<ConnectableForge>(using[0]?.provider ?? 'github');
   const [stopping, setStopping] = useState<{ provider: ConnectableForge; host: string } | null>(null);
+  const [lastStop, setLastStop] = useState<{ provider: ConnectableForge; host: string } | null>(null);
+  const stop = (s: { provider: ConnectableForge; host: string }) => {
+    if (!w) return;
+    setStopping(null);
+    wait.start();
+    run.mutate(
+      {
+        workstationId: w.id,
+        provider: s.provider,
+        ...(s.host ? { host: s.host } : {}),
+        action: 'save',
+        defaultMethod: 'https',
+      },
+      { onError: wait.cancel },
+    );
+  };
   if (!w)
     return (
       <p className="mt-2 text-sm text-muted" data-testid="ssh-terminal-hint">
@@ -99,7 +120,7 @@ function SshBody({ ctx, w }: { ctx: PageCtx; w: WorkstationDto | undefined }) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!ctx.page.runner.connected}
+            disabled={!ctx.page.runner.connected || wait.phase === 'waiting'}
             data-testid={`ssh-stop-${c.provider}`}
             onClick={() => setStopping({ provider: c.provider, host: c.host })}
           >
@@ -116,23 +137,20 @@ function SshBody({ ctx, w }: { ctx: PageCtx; w: WorkstationDto | undefined }) {
           title={stopSshTitle(stopping.host || FORGE_LABELS[stopping.provider])}
           description={stopSshBody(ctx.workstationName, stopping.host || FORGE_LABELS[stopping.provider])}
           confirmLabel={W.stopSsh}
-          pending={run.isPending}
           onConfirm={() => {
-            const s = stopping;
-            setStopping(null);
-            run.mutate(
-              {
-                workstationId: w.id,
-                provider: s.provider,
-                ...(s.host ? { host: s.host } : {}),
-                action: 'save',
-                defaultMethod: 'https',
-              },
-              { onSuccess: () => toast.success('Asked the computer; this updates in a moment') },
-            );
+            setLastStop(stopping);
+            stop(stopping);
           }}
         />
       )}
+      <WaitStatus
+        phase={wait.phase}
+        label={WAIT_WORDS.saving}
+        computer={w.name}
+        answered={WAIT_WORDS.savedOn(w.name)}
+        {...(lastStop ? { onTryAgain: () => stop(lastStop) } : {})}
+        data-testid="ssh-stop-status"
+      />
     </div>
   );
 }
@@ -141,12 +159,19 @@ function ForgeTiles({
   ctx,
   kind,
   openConnect,
+  focusInstance = '',
 }: {
   ctx: PageCtx;
   kind: IntegrationKind;
   openConnect: boolean;
+  /** The host a deep link named; '' is the first tile. */
+  focusInstance?: string;
 }) {
   const rows = instancesOf(kind, ctx.page.integrations);
+  const at = Math.max(
+    0,
+    rows.findIndex((r) => r.instance === focusInstance),
+  );
   return (
     <div className="mt-2 flex flex-col gap-2">
       {rows.map((r, i) => (
@@ -156,7 +181,8 @@ function ForgeTiles({
           kind={kind}
           instance={r.instance}
           status={'kind' in r ? r : undefined}
-          openConnect={openConnect && i === 0}
+          highlight={!!focusInstance && i === at}
+          openConnect={openConnect && i === at}
         />
       ))}
       {typeof kind.instances === 'object' && runnerCanWeb(ctx.page, kind) && (
@@ -173,11 +199,15 @@ function RowBody({
   ctx,
   w,
   fromConnect,
+  focusInstance,
+  focusAccess,
 }: {
   host: CodeHost;
   ctx: PageCtx;
   w: WorkstationDto | undefined;
   fromConnect: boolean;
+  focusInstance: string;
+  focusAccess: boolean;
 }) {
   if (host === 'ssh') return <SshBody ctx={ctx} w={w} />;
   const kind = integrationKind(host);
@@ -187,6 +217,7 @@ function RowBody({
         <GitHubConnect
           w={{ id: ctx.workstationId, name: ctx.workstationName, connected: ctx.page.runner.connected }}
           c={connectionOf(w, 'github')}
+          focusAccess={focusAccess}
         />
         {kind && (
           <details className="mt-2" data-testid="github-other-ways">
@@ -198,15 +229,42 @@ function RowBody({
         )}
       </>
     );
-  return kind ? <ForgeTiles ctx={ctx} kind={kind} openConnect={fromConnect} /> : null;
+  return kind ? (
+    <ForgeTiles ctx={ctx} kind={kind} openConnect={fromConnect} focusInstance={focusInstance} />
+  ) : null;
 }
 
-function CodeHostRow({ fact, ctx, w }: { fact: CodeHostFact; ctx: PageCtx; w: WorkstationDto | undefined }) {
-  // GitHub opens by itself when connected: the account, the access card and Disconnect are the drawn content
-  const [open, setOpen] = useState<'connect' | 'manage' | null>(
-    fact.host === 'github' && fact.state === 'connected' ? 'manage' : null,
-  );
+/** What a deep link asks of one own computer. */
+interface RowTarget {
+  host: CodeHost | null;
+  instance: string;
+  connect: boolean;
+  access: boolean;
+}
+
+function CodeHostRow({
+  fact,
+  ctx,
+  w,
+  target = null,
+  ready = true,
+  quiet = false,
+}: {
+  fact: CodeHostFact;
+  ctx: PageCtx;
+  w: WorkstationDto | undefined;
+  /** Set when a deep link names this row. */
+  target?: RowTarget | null;
+  /** The row's state is loaded (until then a deep link waits before choosing Connect or Manage). */
+  ready?: boolean;
+  /** A deep link targets another row or computer: do not open by itself. */
+  quiet?: boolean;
+}) {
   const idle = fact.state === 'not_connected' || fact.state === 'unknown';
+  // GitHub opens by itself when connected: the account, the access card and Disconnect are the drawn content
+  const [open, setOpen] = useDeepLinkOpen(!!target, deepLinkMode(!!target?.connect, idle, ready), () =>
+    !quiet && fact.host === 'github' && fact.state === 'connected' ? 'manage' : null,
+  );
   return (
     <li
       className="rounded-card border border-line bg-surface p-3"
@@ -238,7 +296,16 @@ function CodeHostRow({ fact, ctx, w }: { fact: CodeHostFact; ctx: PageCtx; w: Wo
         </Button>
       </div>
       {fact.detail && fact.state !== 'connected' && <p className="mt-1 text-xs text-subtle">{fact.detail}</p>}
-      {open && <RowBody host={fact.host} ctx={ctx} w={w} fromConnect={open === 'connect'} />}
+      {open && (
+        <RowBody
+          host={fact.host}
+          ctx={ctx}
+          w={w}
+          fromConnect={open === 'connect'}
+          focusInstance={target?.instance ?? ''}
+          focusAccess={!!target?.access}
+        />
+      )}
     </li>
   );
 }
@@ -246,12 +313,27 @@ function CodeHostRow({ fact, ctx, w }: { fact: CodeHostFact; ctx: PageCtx; w: Wo
 function OwnComputer({
   summary,
   w,
+  target = null,
+  ready = true,
+  quiet = false,
 }: {
   summary: { id: string; name: string; connected: boolean; lastSeenAt: string | null };
   w: WorkstationDto | undefined;
+  /** Set on the computer a deep link targets. */
+  target?: RowTarget | null;
+  /** The computer's git connections are loaded. */
+  ready?: boolean;
+  /** A deep link targets another computer. */
+  quiet?: boolean;
 }) {
   const q = useWorkstationIntegrations(summary.id);
   const page = q.data;
+  const loaded = !!page;
+  const isTarget = !!target;
+  useEffect(() => {
+    if (isTarget && loaded)
+      document.getElementById(`code-computer-${summary.id}`)?.scrollIntoView?.({ block: 'start' });
+  }, [isTarget, loaded, summary.id]);
   const online = page ? page.runner.connected : summary.connected;
   const old = !!page && (page.legacy || page.runner.integrationsVersion === null);
   const ctx: PageCtx | null = page
@@ -300,7 +382,15 @@ function OwnComputer({
           </div>
           <ul className="flex flex-col gap-2">
             {CODE_HOSTS.map((h) => (
-              <CodeHostRow key={h} fact={facts[h]} ctx={ctx} w={w} />
+              <CodeHostRow
+                key={h}
+                fact={facts[h]}
+                ctx={ctx}
+                w={w}
+                target={target?.host === h ? target : null}
+                ready={ready}
+                quiet={quiet || (!!target?.host && target.host !== h)}
+              />
             ))}
           </ul>
         </>
@@ -365,6 +455,8 @@ export function CodeHosting() {
   const own = useIntegrationWorkstations();
   const ws = useWorkstations();
   const health = useOrgHealth();
+  const [sp] = useSearchParams();
+  const asked = settingsTarget(sp);
   if (own.isPending && health.isPending) return <ListSkeleton rows={3} />;
   if (own.error && health.error)
     return (
@@ -381,6 +473,20 @@ export function CodeHosting() {
   const mine = own.data?.workstations ?? [];
   const mineIds = new Set(mine.map((m) => m.id));
   const others = (health.data?.computers ?? []).filter((c) => !c.mine && !mineIds.has(c.id));
+  // A deep link opens one own computer's row; an id that is not an own computer opens nothing
+  const targetId =
+    asked.computer && mineIds.has(asked.computer)
+      ? asked.computer
+      : !asked.computer && (asked.service || asked.connect) && mine.length === 1
+        ? (mine[0]?.id ?? null)
+        : null;
+  const focus = parseFocus(asked.service);
+  const host = (CODE_HOSTS as readonly string[]).includes(focus?.kind ?? '')
+    ? (focus?.kind as CodeHost)
+    : null;
+  const target: RowTarget | null = targetId
+    ? { host, instance: focus?.instance ?? '', connect: asked.connect, access: asked.access }
+    : null;
   if (own.data && health.data && mine.length === 0 && others.length === 0)
     return (
       <EmptyState
@@ -398,7 +504,16 @@ export function CodeHosting() {
         ) : own.isPending ? (
           <ListSkeleton rows={2} />
         ) : (
-          mine.map((m) => <OwnComputer key={m.id} summary={m} w={ws.data?.find((x) => x.id === m.id)} />)
+          mine.map((m) => (
+            <OwnComputer
+              key={m.id}
+              summary={m}
+              w={ws.data?.find((x) => x.id === m.id)}
+              target={m.id === targetId ? target : null}
+              ready={!ws.isPending}
+              quiet={!!targetId && m.id !== targetId}
+            />
+          ))
         )}
       </section>
       {(others.length > 0 || health.error) && (

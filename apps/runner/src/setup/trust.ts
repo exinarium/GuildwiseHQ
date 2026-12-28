@@ -8,7 +8,7 @@ import {
   type SafetyPreset,
 } from '@aom/shared';
 import { ceilingRootRefusal, type NeverListContext } from '../box/folder-check.ts';
-import { STANDARD_ACCEPT_PHRASE } from '../policy/trust-profile.ts';
+import { isStandardAcceptance, STANDARD_ACCEPT_PHRASE } from '../policy/trust-profile.ts';
 import {
   acceptStandard,
   type Choices,
@@ -27,12 +27,12 @@ import type { Prompter } from './prompt.ts';
 
 /** The lines of the block (pure, for the tests and the screen's edit of item 0). */
 export function standardBlock(c: Choices, codeFolderNote: string[] = []): string[] {
-  const folders = c.codeFolders.length ? c.codeFolders.join(', ') : "the runner's code folder";
+  const folders = c.codeFolders.length ? c.codeFolders.join(', ') : "the Guildwise app's code folder";
   const helpers = c.orgs.filter((o) => o.agentId && !o.notOffered);
   const newRepos = c.trustProfile === 'standard' ? reposNotAllowed(c) : c.repos;
   const out = ['How much may DevOps do on this computer without asking you?', ''];
   if (c.trustProfile === 'standard') {
-    out.push(' Standard (accepted before).');
+    out.push(' Balanced (accepted before).');
     if (newRepos.length) {
       out.push('   Repositories added since; their dependency installs still ask:');
       for (const r of newRepos) out.push(`       ${r.name} (${r.id})`);
@@ -42,11 +42,11 @@ export function standardBlock(c: Choices, codeFolderNote: string[] = []): string
     } else out.push('   Nothing new to accept. Press Enter to keep it.');
     return out;
   }
-  out.push(' Standard: without asking you each time, DevOps may');
+  out.push(' Balanced: without asking you each time, DevOps may');
   out.push(
-    "   - download the tools your projects need, only with a published checksum, into the runner's own folder",
+    "   - download the tools your projects need, only with a published checksum, into the Guildwise app's own folder",
   );
-  out.push(`   - clone and write in new folders inside ${folders} (the runner's code folder)`);
+  out.push(`   - clone and write in new folders inside ${folders} (the Guildwise app's code folder)`);
   if (newRepos.length) {
     out.push(
       '   - install the dependencies of these repositories, without their install scripts unless line 5 allows them:',
@@ -60,8 +60,8 @@ export function standardBlock(c: Choices, codeFolderNote: string[] = []): string
       out.push(
         `   It also lets the DevOps helper${o.agentName ? ` "${o.agentName}"` : ''} of ${o.orgName} (you are ${o.role}) work on this computer.`,
       );
-  else out.push('   No DevOps helper is offered for this workstation yet.');
-  out.push('   It turns on "Install packages and tools" for this workstation.');
+  else out.push('   No DevOps helper is offered for this computer yet.');
+  out.push('   It turns on "Install packages and tools" for this computer.');
   out.push(
     '   Everything else still asks you: deploys, recipe changes, release packaging and signing, secrets, writes outside',
   );
@@ -86,17 +86,17 @@ export async function askTrustProfile(
   const prompt =
     c.trustProfile === 'standard'
       ? `Type "${STANDARD_ACCEPT_PHRASE}" or press Enter:`
-      : `Type "${STANDARD_ACCEPT_PHRASE}" to choose Standard, or press Enter for Strict:`;
+      : `Type "${STANDARD_ACCEPT_PHRASE}" to choose Balanced, or press Enter for Strict:`;
   const typed = (await p.text(prompt)).trim();
-  if (typed === STANDARD_ACCEPT_PHRASE) {
+  if (isStandardAcceptance(typed)) {
     say(
       c.trustProfile === 'standard'
-        ? 'Standard: the new repositories were added.'
-        : 'Standard: accepted at this keyboard.',
+        ? 'Balanced: the new repositories were added.'
+        : 'Balanced: accepted at this keyboard.',
     );
     return acceptStandard(c);
   }
-  say(c.trustProfile === 'standard' ? 'Standard: kept as it was.' : 'Strict: everything asks, as before.');
+  say(c.trustProfile === 'standard' ? 'Balanced: kept as it was.' : 'Strict: everything asks, as before.');
   return c;
 }
 
@@ -163,7 +163,7 @@ export async function askInvolvementLevel(
 /** Item 0 on the screen: the sentence again under Strict; keep or narrow under Standard. */
 export async function editTrustProfile(c: Choices, p: Prompter, say: (l: string) => void): Promise<Choices> {
   if (c.trustProfile === 'strict') return askTrustProfile(c, p, say);
-  const a = await p.choose('1) keep Standard  2) Strict: ask for everything', ['1', '2'] as const, '1');
+  const a = await p.choose('1) keep Balanced  2) Strict: ask for everything', ['1', '2'] as const, '1');
   if (a !== '2') return c;
   const reset = standardPresetRows(c);
   const next = chooseStrict(c);

@@ -44,7 +44,7 @@ export function legacyDockerNote(policyFile: string): string | null {
   try {
     const raw = JSON.parse(readFileSync(policyFile, 'utf8')) as { docker?: unknown };
     return raw.docker === 'narrow'
-      ? `narrow mode was removed: run ${cliHint('setup')} (the runner has no Docker until then)`
+      ? `narrow mode was removed: run ${cliHint('setup')} (the Guildwise app has no Docker until then)`
       : null;
   } catch {
     return null;

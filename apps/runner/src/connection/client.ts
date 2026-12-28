@@ -117,7 +117,7 @@ export interface ClientEvents {
  * reconnect with jittered backoff (docs/ARCHITECTURE.md section 11.2).
  */
 /** What the runner says when the server tells it the workstation was unpaired. */
-export const UNPAIRED_MESSAGE = `this workstation was unpaired in the web app: its runner token no longer works. Run \`${cliHint('pair')}\` with a new code to use this machine again.`;
+export const UNPAIRED_MESSAGE = `this computer was unpaired in the web app: its token no longer works. Run \`${cliHint('pair')}\` with a new code to use this computer again.`;
 
 export class RunnerClient extends EventEmitter<ClientEvents> {
   private ws: WebSocket | null = null;

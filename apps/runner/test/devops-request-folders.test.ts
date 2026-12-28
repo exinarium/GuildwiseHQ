@@ -242,7 +242,7 @@ describe('GWP-158: the disk check for a scratch clone', () => {
   it('refuses with free and needed space and the way out; passes with room or when it cannot measure', () => {
     const msg = scratchCloneSpaceProblem('/data/devops/r', 2 * GB, { free: () => 1.5 * GB });
     expect(msg).toBe(
-      'disk_full: a scratch clone for this conflict needs about 3.0 GB in /data/devops/r (the repository, about 2.0 GB, plus a 1.0 GB margin), but only 1.5 GB is free. Free disk space on this workstation, then try the request again. DevOps requests that do not resolve a conflict still run.',
+      'disk_full: a scratch clone for this conflict needs about 3.0 GB in /data/devops/r (the repository, about 2.0 GB, plus a 1.0 GB margin), but only 1.5 GB is free. Free disk space on this computer, then try the request again. DevOps requests that do not resolve a conflict still run.',
     );
     expect(scratchCloneSpaceProblem('/d', 2 * GB, { free: () => 3 * GB })).toBeNull();
     expect(scratchCloneSpaceProblem('/d', null, { free: () => 0.5 * GB })).toMatch(/size unknown/);

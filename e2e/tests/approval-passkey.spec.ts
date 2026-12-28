@@ -154,12 +154,37 @@ const passkeyStep = () =>
     .locator('li.step')
     .filter({ has: appWindow.locator('.title', { hasText: 'Create your approval passkey' }) });
 
-/** The link the app opened last, opened in the person's browser. */
+/** A new tab in the person's browser, with this computer's platform authenticator (a virtual one is per tab). */
+async function openUserTab(): Promise<Page> {
+  const tab = await userContext.newPage();
+  const cdp = await userContext.newCDPSession(tab);
+  await cdp.send('WebAuthn.enable');
+  // the person's first touch is cancelled (user verification fails), as when they close the Windows Hello prompt
+  const a = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: false,
+      automaticPresenceSimulation: true,
+    },
+  });
+  authenticatorId = a.authenticatorId;
+  (tab as unknown as { __cdp: typeof cdp }).__cdp = cdp;
+  return tab;
+}
+
+/** The link the app opened last, opened as the default browser opens it: in a new tab, which loads the page. */
 async function openLastLink(): Promise<string> {
   await expect.poll(() => opened.length, { message: 'the app opened the runner link' }).toBeGreaterThan(0);
   const url = opened.at(-1) as string;
   expect(url).toMatch(new RegExp(`^http://localhost:${port}/#passkey-new=[A-Za-z0-9_-]+$`));
-  await user.goto(url);
+  const tab = await openUserTab();
+  await tab.goto(url);
+  const previous = user;
+  user = tab;
+  await previous.close();
   return url;
 }
 
@@ -260,22 +285,7 @@ test.beforeAll(async ({ browser: b }) => {
   await openDesktopWindow(appWindow);
 
   userContext = await browser.newContext();
-  user = await userContext.newPage();
-  const cdp = await userContext.newCDPSession(user);
-  await cdp.send('WebAuthn.enable');
-  // the person's first touch is cancelled (user verification fails), as when they close the Windows Hello prompt
-  const a = await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: false,
-      automaticPresenceSimulation: true,
-    },
-  });
-  authenticatorId = a.authenticatorId;
-  (user as unknown as { __cdp: typeof cdp }).__cdp = cdp;
+  user = await openUserTab();
 });
 
 test.afterAll(async () => {
@@ -322,11 +332,12 @@ test('cancelled OS prompt: the page and the app show the failed state with a ret
 });
 
 test('retry: creating the passkey succeeds, the app shows it created, and the runner lists it (and doctor counts it)', async () => {
-  await cdpOf().send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
   const before = opened.length;
   await passkeyStep().getByRole('button', { name: 'Try again' }).click();
   await expect.poll(() => opened.length).toBe(before + 1);
   await openLastLink();
+  await expect.poll(() => new URL(user.url()).hash).toBe('');
+  await cdpOf().send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
   await user.getByRole('button', { name: 'Create approval passkey' }).click();
   await expect(user.getByText('Approval passkey created. You can close this tab.')).toBeVisible();
 

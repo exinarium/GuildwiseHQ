@@ -8,7 +8,7 @@ import {
   getBuiltinRole,
   IpcRpcRequestSchema,
   isTerminalReport,
-  JIRA_SKILL_MD,
+  jiraSkillMd,
   NotImplementedError,
   outcomeDataSchema,
   parseExternalRef,
@@ -18,6 +18,7 @@ import {
   renderQuestionPrompt,
   ServerToRunnerSchema,
   ShiftReportSchema,
+  unknownRunnerHint,
 } from '../src/index.ts';
 import { agentSpec, buildBrief, env, U } from './fixtures.ts';
 
@@ -88,7 +89,7 @@ describe('external references', () => {
   });
 
   it('ships a provider neutral Jira skill and a typed post stub error', () => {
-    expect(JIRA_SKILL_MD).toMatch(/read-only/);
+    expect(jiraSkillMd(unknownRunnerHint)).toMatch(/read-only/);
     expect(new NotImplementedError('postApproved').message).toMatch(/not implemented/);
   });
 });

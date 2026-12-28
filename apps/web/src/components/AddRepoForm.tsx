@@ -18,6 +18,8 @@ import { useAddRepo } from '../api/queries/projects.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { ConnectHelper, ConnectionBadge, connectionOf } from './GitConnections.tsx';
+import { WAIT_WORDS } from './health/words.ts';
+import { WaitStatus } from './ui/WaitStatus.tsx';
 import { Button, ErrorBox, Select, TextInput, useToast } from './ui.tsx';
 import { isOfficeOnly, isOfficeRefusalError, OfficeRefusalNotice } from './workstations/OfficeOnly.tsx';
 
@@ -290,12 +292,20 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
                 <Button
                   type="button"
                   size="sm"
-                  loading={picker.start.isPending || picker.result?.state === 'pending'}
-                  onClick={() => picker.start.mutate(search)}
+                  disabled={picker.phase === 'waiting'}
+                  onClick={() => picker.ask(search)}
                 >
                   List repositories
                 </Button>
               </div>
+              <WaitStatus
+                phase={picker.phase === 'answered' ? 'idle' : picker.phase}
+                label={WAIT_WORDS.asking(FORGE_LABELS[pickProvider])}
+                computer={ws.name}
+                onTryAgain={picker.retry}
+                className="mt-2"
+                data-testid="repo-picker-status"
+              />
               <p className="mt-2 text-xs text-subtle">
                 Listed by {ws.name} with its {FORGE_LABELS[pickProvider]} login.
               </p>
@@ -341,7 +351,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
         label="Access"
         value={accessMethod}
         onChange={(e) => setAccessMethod(e.target.value as 'default' | 'https' | 'ssh')}
-        hint="How the workstation reaches the repository. SSH needs a key set up under Workstations, Git hosts; pull requests still need the API token or CLI login."
+        hint="How the workstation reaches the repository. SSH needs a key set up under Settings, Code hosting; pull requests still need the API token or CLI login."
       >
         <option value="default">Workstation default</option>
         <option value="https">{GIT_ACCESS_LABELS.https}</option>
@@ -374,8 +384,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
         type="submit"
         variant="primary"
         className="justify-self-start sm:col-span-3"
-        loading={addRepo.isPending}
-        disabled={officeOnly}
+        disabled={officeOnly || addRepo.isPending}
       >
         Add repository
       </Button>

@@ -108,13 +108,13 @@ The agent reported work outside the scope of its role. Check:
 
 ## Git host says "Token refused" {#token-refused}
 
-The badge on the Computers page shows **Token refused** for a git host where you expected to be connected.
+**Settings, Code hosting** shows **Needs attention** for a git host where you expected to be connected.
 
-On the **Git hosts** panel, hover over the badge to see the HTTP status and the likely missing scope. Run the connect command shown in the **Connect** helper, usually with different credentials or a token with broader permissions. For Bitbucket, the documented token needs **repository** and **pull request** read/write scopes; if you only have the repository scope, git access still works but pull requests are unavailable.
+On **Settings, Code hosting**, open the host's row to see the HTTP status and the likely missing scope. Run the connect command shown in the **Connect** helper, usually with different credentials or a token with broader permissions. For Bitbucket, the documented token needs **repository** and **pull request** read/write scopes; if you only have the repository scope, git access still works but pull requests are unavailable.
 
 ## SSH says "refused the key", "host key changed" or "not reachable" {#ssh-problems}
 
-On **Workstations**, open the workstation, click **SSH** on the git host and press **Check SSH**. The state tells you what to do:
+On **Settings, Code hosting**, open the computer's **SSH** row and press **Check SSH**. The state tells you what to do:
 
 - **The host refused the key**: the public key is not on your account at the host. Copy the public key shown there and add it (GitHub *Settings, SSH and GPG keys*; GitLab *User settings, SSH keys*; Bitbucket *Personal settings, SSH keys*; Azure DevOps *User settings, SSH public keys*), then check again. With a key file of your own, make sure the path is the private key and that it has no passphrase (the runner cannot type one; use **my ssh-agent** for a protected key).
 - **No key yet**: the key file does not exist on the workstation. Click **Save and create key**, or fix the path.

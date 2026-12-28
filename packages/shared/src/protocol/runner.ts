@@ -1693,12 +1693,12 @@ export function shiftLimitSourceOf(value: unknown): ShiftLimitSource | undefined
   const p = ShiftLimitSourceSchema.safeParse(value);
   return p.success ? p.data : undefined;
 }
-/** Plain words for a source, for messages and the Workstations page. */
+/** Plain words for a source, for messages and the Computers page. */
 export const SHIFT_LIMIT_SOURCE_LABEL: Record<ShiftLimitSource, string> = {
-  workstation_setting: 'workstation setting',
+  workstation_setting: 'computer setting',
   platform_cap: 'platform cap',
-  runner_config: 'runner config',
-  local_fallback: 'runner local fallback',
+  runner_config: 'Guildwise app setting',
+  local_fallback: 'Guildwise app fallback',
   pairing_budget: 'shared with other pairings',
 };
 /**
@@ -2632,6 +2632,20 @@ export const ApprovalDiffSchema = z.object({
   error: z.string().max(500).optional(),
 });
 export type ApprovalDiffWire = z.infer<typeof ApprovalDiffSchema>;
+/**
+ * What bringing the card branch up to date with origin's working branch did before the shift: `merged` (`from` -> `to`,
+ * `tip` merged), `up_to_date` (the branch already contains `tip`), `conflict` (the merge conflicts in `files`; the branch
+ * stayed at `from`), `skipped` / `failed` (`reason`; the branch was not moved).
+ */
+export const BranchUpdateWireSchema = z.object({
+  result: z.enum(['merged', 'up_to_date', 'conflict', 'skipped', 'failed']),
+  from: z.string().min(7).max(64).optional(),
+  to: z.string().min(7).max(64).optional(),
+  tip: z.string().min(7).max(64).optional(),
+  files: z.array(z.string().max(500)).max(200).optional(),
+  reason: z.string().max(500).optional(),
+});
+export type BranchUpdateWire = z.infer<typeof BranchUpdateWireSchema>;
 export const ShiftStartedSchema = msg('shift.started', {
   shiftId: z.uuid(),
   runtimeSessionId: z.string().optional(),
@@ -2675,6 +2689,8 @@ export const ShiftStartedSchema = msg('shift.started', {
       files: z.array(z.string()).optional(),
     })
     .optional(),
+  /** What the update of `prepare.updateBranch` did (absent: not asked, or an older runner). */
+  branchUpdate: BranchUpdateWireSchema.optional(),
   /**
    * Additive (1.7.0): the runner prepared the card worktree it just created (submodules at their pinned commits, the
    * project's dependencies installed in the run-step sandbox). Absent: nothing was prepared (a reused worktree, an older runner).
@@ -3156,6 +3172,21 @@ export const ShiftStartSchema = msg('shift.start', {
      * working branch and pushes it (falling back to the card branch on a conflict or a protected working branch).
      */
     syncMain: z.object({ mainBranch: z.string().optional(), workingBranch: z.string() }).optional(),
+    /**
+     * Before a build shift the runner may bring the card branch up to date with origin's `workingBranch`: a merge, made
+     * outside the box, only when the branch does not contain origin's tip. Ignored by older runners; a runner never moves
+     * the branch this way without it. What it did is in `shift.started.branchUpdate`.
+     */
+    updateBranch: z.object({ workingBranch: z.string() }).optional(),
+    /**
+     * `aom git update-branch` in this shift: the builder may bring the card branch up to date with origin's
+     * `workingBranch` during the shift (by the runner, outside the box). Absent (an older server): the command is not
+     * available and the instructions do not name it. Ignored by older runners. `refused`: the command answers with the
+     * reason (`stacked`, `reviewed`, `stage`; any other value is refused too, with a generic message).
+     */
+    updateBranchCommand: z
+      .object({ workingBranch: z.string().max(250), refused: z.string().max(40).optional() })
+      .optional(),
     /** lean team: the commit the owner approved; the runner reports the paths changed since it in `shift.started.approvalDiff`. */
     approvalDiffFrom: z
       .string()

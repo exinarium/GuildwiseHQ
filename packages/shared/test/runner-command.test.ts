@@ -4,8 +4,10 @@ import {
   RUNNER_COMMAND_HELP,
   RUNNER_COMMAND_PLACEHOLDER,
   runnerCliPrefix,
+  runnerCommandHint,
   runnerCommandText,
   SHORT_CLI_RE,
+  unknownRunnerHint,
 } from '../src/security/index.ts';
 
 const FULL = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
@@ -76,5 +78,30 @@ describe('hello.local.shortCli', () => {
       expect(SHORT_CLI_RE.test(n), n).toBe(true);
     for (const n of ['guildwise-runner-', 'root', 'guildwise-runner-Uat'])
       expect(SHORT_CLI_RE.test(n), n).toBe(false);
+  });
+});
+
+describe('runnerCommandHint', () => {
+  it('is the command of that computer when it is known', () => {
+    expect(runnerCommandHint({ cli: FULL_UAT, shortCli: 'guildwise-runner-uat' }, 'doctor')).toBe(
+      'guildwise-runner-uat doctor',
+    );
+    expect(runnerCommandHint({ cli: FULL_UAT }, 'passkey trust')).toBe(`${FULL_UAT} passkey trust`);
+  });
+
+  it('is the placeholder with the help line when it is not', () => {
+    expect(runnerCommandHint(null, 'doctor')).toBe(
+      `${RUNNER_COMMAND_PLACEHOLDER} doctor (${RUNNER_COMMAND_HELP})`,
+    );
+    expect(runnerCommandHint({ cli: 'guildwise-runner' }, 'doctor')).toBe(
+      `${RUNNER_COMMAND_PLACEHOLDER} doctor (${RUNNER_COMMAND_HELP})`,
+    );
+    expect(unknownRunnerHint('jira-connect')).toBe(
+      `${RUNNER_COMMAND_PLACEHOLDER} jira-connect (${RUNNER_COMMAND_HELP})`,
+    );
+  });
+
+  it('refuses subcommand words a shell would interpret', () => {
+    expect(() => runnerCommandHint(null, 'doctor; rm -rf /')).toThrow();
   });
 });

@@ -11,8 +11,8 @@ Day-to-day problems: offline workstations, missing handoffs, vault conflicts, mi
 - Main branch merge was skipped or conflicted: When your repository has a main branch and a different working branch, the runner tries to merge the latest main into the working branch before a card's work starts (on by default).
 - A workflow variant is waiting for approval: You submitted a project variant (custom steps added to Code or another workflow for one project) and it is waiting on your desk.
 - An agent says the work is out of scope: The agent reported work outside the scope of its role. Check:
-- Git host says "Token refused": The badge on the Computers page shows Token refused for a git host where you expected to be connected.
-- SSH says "refused the key", "host key changed" or "not reachable": On Workstations, open the workstation, click SSH on the git host and press Check SSH. The state tells you what to do:
+- Git host says "Token refused": Settings, Code hosting shows Needs attention for a git host where you expected to be connected.
+- SSH says "refused the key", "host key changed" or "not reachable": On Settings, Code hosting, open the computer's SSH row and press Check SSH. The state tells you what to do:
 - Runner update rolled back: The runner tried to update to a new version but rolled back automatically because the new version did not connect within a few minutes. The label on the runner shows Update rolled back.
 - Working branch could not be created or pushed: A card shows Last attempt failed: working branch 'X' could not be created or pushed or names a reason like "protected repository".
 - An agent says it cannot read a repository: In a chat or on a card, the agent says it cannot find or read a code repository (for example to compare two or look up how something is used elsewhere).

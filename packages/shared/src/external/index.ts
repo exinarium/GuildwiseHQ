@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ExternalSystem } from '../events/intake.ts';
 import { OutboundKind } from '../events/outbound.ts';
 import { type TrackerApp, TrackerAppSchema } from '../repo/post-as.ts';
+import type { RunnerCommandFor } from '../security/runner-command.ts';
 
 /**
  * External systems (docs/SPEC.md "External systems boundary"; docs/ARCHITECTURE.md section 16.5). Company systems such as
@@ -105,20 +106,23 @@ export interface ExternalAdapter {
 
 /**
  * The provider-neutral Jira skill (vault `skills/jira.md`, also embedded in the BA's intake instructions): how the BA
- * reads a Jira ticket with whatever Jira tool the agent's runtime offers (an MCP server, a CLI, the REST API).
+ * reads a Jira ticket with whatever Jira tool the agent's runtime offers (an MCP server, a CLI, the REST API). `cmd`
+ * builds the workstation's own runner command.
  */
 export const JIRA_SKILL_PATH = 'skills/jira.md';
-export const JIRA_SKILL_MD = `# Skill: read a Jira ticket
+export function jiraSkillMd(cmd: RunnerCommandFor): string {
+  return `# Skill: read a Jira ticket
 
 Use this to read one Jira ticket during intake. It is read-only: never create, edit, comment on or transition a ticket. Your shell has no network, so you read through the workstation's own Jira connection.
 
 1. Read the ticket: \`aom source read --ref <KEY>\` prints the fields (summary, type, status, priority, labels, components, reporter), the description, the comments and the links (blocks, is blocked by, relates to, the parent epic). Attachments: \`aom source attachments <KEY>\` lists them and \`aom source attachment <KEY> --all\` downloads them into your scratch directory.
-2. If the runner says Jira is not connected, ask the manager to run this workstation's runner command with \`jira-connect\` (Settings › Computers in the app shows that command). Do not ask for credentials. Only if that cannot be done, fall back to the Atlassian MCP server when your runtime offers one.
+2. If the runner says Jira is not connected, ask the manager to run \`${cmd('jira-connect')}\` on this workstation. Do not ask for credentials. Only if that cannot be done, fall back to the Atlassian MCP server when your runtime offers one.
 3. Linked issues and the parent epic feed the dependency graph: read them with the same command.
 4. Note the Jira project key (the part before the dash). It usually identifies the Guildwise HQ project.
 5. If the ticket cannot be read (no connection, no access), say so plainly in the conversation; never invent ticket content.
 6. Store the ticket key in the card's \`externalRef\` field. Quote the ticket in the card's context; do not paste secrets.
 `;
+}
 
 export * from './leak-check.ts';
 

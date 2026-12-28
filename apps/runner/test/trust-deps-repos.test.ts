@@ -145,10 +145,10 @@ describe('heldEnvEnsure per-repository line', () => {
       repoOf,
     );
     if (d.action !== 'hold') throw new Error('expected a hold');
-    expect(d.summary).toContain(`beyond Standard: ${depsBeyond('b')}`.slice(0, 100));
+    expect(d.summary).toContain(`beyond Balanced: ${depsBeyond('b')}`.slice(0, 100));
     expect(d.detail).toContain(`  - ${depsBeyond('b')}`);
     expect(d.detail).toContain(
-      '  - node 9 is a dependency install or a tool without a checksum: not part of the Standard profile',
+      '  - node 9 is a dependency install or a tool without a checksum: not covered by Balanced',
     );
   });
 
@@ -156,7 +156,7 @@ describe('heldEnvEnsure per-repository line', () => {
     const d = heldEnvEnsure(set({ trustProfile: 'standard' }), env(), left, repoOf);
     if (d.action !== 'hold') throw new Error('expected a hold');
     expect(d.detail).toContain(
-      '  - pnpm install (b) is a dependency install or a tool without a checksum: not part of the Standard profile',
+      '  - pnpm install (b) is a dependency install or a tool without a checksum: not covered by Balanced',
     );
     expect(d.detail).not.toContain(depsBeyond('b'));
   });
@@ -172,7 +172,7 @@ describe('heldEnvEnsure per-repository line', () => {
     );
     if (d.action !== 'hold') throw new Error('expected a hold');
     expect(d.detail).toContain('waiting on the deferred tool pnpm');
-    expect(d.detail).not.toContain('added after the Standard profile was accepted');
+    expect(d.detail).not.toContain('added after Balanced was accepted');
   });
 
   it('Strict: summary, detail and commandHash are unchanged by the lookup', () => {

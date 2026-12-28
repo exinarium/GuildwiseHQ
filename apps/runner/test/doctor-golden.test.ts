@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { evaluateDoctor, exitCodeOf, renderText } from '../src/doctor/run.ts';
 import type { PairingEntry } from '../src/pairings.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import type { Policy } from '../src/policy/schema.ts';
 import { GiB, stubConfig, stubProbes } from './doctor-stub.ts';
+
+// the commands in the lines name the short command of the computer, whoever runs the tests
+beforeEach(() => resetCliHint('guildwise-runner'));
+afterEach(() => resetCliHint());
 
 /**
  * The doctor's text before preflight records, for fixed stubbed computers. The legacy lines are written out from the strings
@@ -21,14 +26,14 @@ describe('doctor text output (golden)', () => {
       'ok    sandbox: enforced (bubblewrap and socat found)',
       'ok    pinned fetch: gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)',
       'ok    yt-dlp: 2025.01.01 (/t/yt-dlp)',
-      "ok    docker: the runner's own rootless daemon (/run/user/1000/docker.sock) (Docker version 27.0.1 is installed on this computer.)",
+      "ok    docker: the Guildwise app's own rootless daemon (/run/user/1000/docker.sock) (Docker version 27.0.1 is installed on this computer.)",
       'ok    devops box: bubblewrap 0.9.0 (the DevOps safety box can start)',
-      'ok    sealing key: K1234 (the Workstations page shows the same id)',
+      'ok    sealing key: K1234 (the Computers page shows the same id)',
       'ok    repos: 1 found under 1 root(s)',
       'ok    server reachable: https://gw.example.com /api/health -> HTTP 200',
     ];
     const fresh = [
-      "ok    disk space: 50.0 GB free on the drive that holds the runner's data.",
+      "ok    disk space: 50.0 GB free on the drive that holds the Guildwise app's data.",
       'ok    code hosting: GitHub connected as octo.',
       'ok    AI account: Claude signed in.',
       'ok    approval passkey: Created on this computer.',
@@ -64,11 +69,11 @@ describe('doctor text output (golden)', () => {
       'ok    sandbox: enforced (sandbox-exec found)',
       'off   pinned fetch: gpg is not installed: pinned downloads signed with OpenPGP (aom fetch-pinned) are refused; minisign-signed downloads still work. To turn it on: brew install gnupg',
       'ok    yt-dlp: 2025.01.01 (/t/yt-dlp)',
-      'off   docker: Off: this runner does not use Docker.',
-      'ok    sealing key: K1234 (the Workstations page shows the same id)',
+      'off   docker: Off: the Guildwise app on this computer does not use Docker.',
+      'ok    sealing key: K1234 (the Computers page shows the same id)',
       'off   repos: No projects yet: repositories are cloned here when this computer works on a project.',
       'ok    server reachable: https://gw.example.com /api/health -> HTTP 200',
-      "ok    disk space: 50.0 GB free on the drive that holds the runner's data.",
+      "ok    disk space: 50.0 GB free on the drive that holds the Guildwise app's data.",
       expect.stringMatching(/^ok {4}code hosting: /),
     ]);
     const states = evals.map((e) => e.record.state);
@@ -160,7 +165,7 @@ describe('doctor text output (golden)', () => {
       'FAIL  clamd: clamd not reachable at 127.0.0.1:3310',
       'ok    PDF renderer: ready (Chrome Headless Shell, shared verified copy in /b)',
       'ok    PDF renderer: /data/browsers is no longer used and can be removed',
-      'warn  server connection: The runner is not running, so it is not connected now.',
+      'warn  server connection: The Guildwise app is not running, so it is not connected now.',
       'off   claude: `claude` not found (only needed for the claude-code runtime)',
       'warn  sandbox: unsandboxed (allowUnsandboxed is on)',
       `ok    test service: web postgres 127.0.0.1:5433 (build, review and test shifts; as of ${at})`,
@@ -172,7 +177,7 @@ describe('doctor text output (golden)', () => {
       'off   pinned fetch: gpg is not installed: pinned downloads signed with OpenPGP (aom fetch-pinned) are refused; minisign-signed downloads still work. To turn it on: install gnupg with your package manager',
       'off   yt-dlp: not installed: guildwise-runner extras install yt-dlp',
       'ok    yt-dlp (not used): /usr/bin/yt-dlp',
-      "warn  docker: the shared rootless daemon /run/docker-shared.sock (accepted at install: runners that share it can each control the other's containers)",
+      "warn  docker: the shared rootless daemon /run/docker-shared.sock (accepted at install: Guildwise apps that share it can each control the other's containers)",
       'warn  devops box: DevOps cannot work on this computer yet: bwrap missing',
       'warn  docker: a Guildwise server stack runs on this daemon',
       'warn  sealing key: no key file',
@@ -184,7 +189,7 @@ describe('doctor text output (golden)', () => {
       'ok    server (Beta): https://beta.example.com /api/health -> HTTP 200',
     ];
     const fresh = [
-      "warn  disk space: 5.0 GB free on the drive that holds the runner's data. Free some space; projects need about 10 GB.",
+      "warn  disk space: 5.0 GB free on the drive that holds the Guildwise app's data. Free some space; projects need about 10 GB.",
       'warn  code hosting: No code hosting is connected yet.',
       'warn  AI account: Claude is not signed in.',
       'warn  approval passkey: No approval passkey yet. Create one to approve held items on this computer.',
@@ -218,21 +223,21 @@ describe('doctor text output (golden)', () => {
       'ok    server connection: connected',
       'ok    claude: 2.1.0 (Claude Code)',
       'warn  sandbox: unsandboxed (native Windows)',
-      'warn  windows: Recommended: run the runner inside WSL2, where the Claude Code sandbox works.',
+      'warn  windows: Recommended: run the Guildwise app inside WSL2, where the Claude Code sandbox works.',
       'warn         : In an admin PowerShell: wsl --install -d Ubuntu   (then reboot and create the Linux user)',
       'warn         : In Ubuntu: sudo apt update && sudo apt install -y git gh bubblewrap socat curl',
       'warn         : Install Node 22 (nvm install 22) and Claude Code (npm i -g @anthropic-ai/claude-code), then clone repos under ~/ (not /mnt/c)',
-      'warn         : Install and pair the runner inside Ubuntu (guildwise-runner pair ...), then run it as a systemd user service',
+      'warn         : Install and pair the Guildwise app inside Ubuntu (guildwise-runner pair ...), then run it as a systemd user service',
       'warn         : Full steps: docs/RUNNER.md, "Windows: run the runner inside WSL2"',
       'warn         : Opt-in without sandbox (not recommended): runtimes["claude-code"] { "sandbox": "best_effort", "allowUnsandboxed": true } in config.json',
       'ok    docker: Docker version 27.0.1',
       'ok    pinned fetch: gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)',
       'ok    yt-dlp: 2025.01.01 (/t/yt-dlp)',
-      'ok    sealing key: K1234 (the Workstations page shows the same id)',
+      'ok    sealing key: K1234 (the Computers page shows the same id)',
       'warn  server reachable: Not paired with an organization yet.',
     ];
     const fresh = [
-      "ok    disk space: 50.0 GB free on the drive that holds the runner's data.",
+      "ok    disk space: 50.0 GB free on the drive that holds the Guildwise app's data.",
       'ok    code hosting: GitHub connected as octo.',
       'ok    AI account: Claude signed in.',
       'ok    approval passkey: Created on this computer.',

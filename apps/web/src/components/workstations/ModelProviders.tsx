@@ -11,6 +11,7 @@ import {
   type WorkstationDto,
 } from '@aom/shared';
 import { useState } from 'react';
+import { useAiRuntimes } from '../../api/queries/ai-runtimes.ts';
 import {
   useRemoveProviderKey,
   useSetPrivateEndpoints,
@@ -26,6 +27,8 @@ import {
   secretOf,
 } from '../providers/CredentialFields.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
+import { SetupLivesIn } from '../settings/SetupLivesIn.tsx';
+import { aiSetupFacts } from '../settings/setup-facts.ts';
 import { Badge, Button, Callout, ErrorBox, TextInput, useToast } from '../ui.tsx';
 import { LocalEndpoints } from './LocalEndpoints.tsx';
 import { NoClaudeSetup } from './NoClaudeSetup.tsx';
@@ -107,6 +110,17 @@ const parseModels = (text: string): string[] => [
 export function ModelProviders({ w, canEdit }: { w: WorkstationDto; canEdit: boolean }) {
   const supported = supportsDirect(w.runtimes);
   const reported = providersOf(w.runtimes);
+  // The owner sets keys, backends and sign-ins on Settings > AI accounts; here they see where, and how it stands.
+  if (canEdit)
+    return (
+      <div className="mt-4 border-t border-line pt-3" data-testid="model-providers">
+        <p className="mb-1 text-xs font-medium text-subtle">Model providers (direct API)</p>
+        <AiAccountsStatus w={w} />
+        {supported && <PrivateEndpoints w={w} canEdit={canEdit} />}
+        {supported && <LocalEndpoints w={w} canEdit={canEdit} />}
+        {supported && <WorkstationModelSwitch w={w} backends={backendsOf(w.runtimes)} canEdit={canEdit} />}
+      </div>
+    );
   return (
     <div className="mt-4 border-t border-line pt-3" data-testid="model-providers">
       <p className="mb-1 text-xs font-medium text-subtle">Model providers (direct API)</p>
@@ -144,6 +158,20 @@ export function ModelProviders({ w, canEdit }: { w: WorkstationDto; canEdit: boo
       {supported && supportsBackends(w.runtimes) && <NoClaudeSetup w={w} canEdit={canEdit} />}
       {supported && <WorkstationModelSwitch w={w} backends={backendsOf(w.runtimes)} canEdit={canEdit} />}
       {supported && <BackendsSection w={w} canEdit={canEdit} />}
+    </div>
+  );
+}
+
+/** The computer's AI sign-ins and model keys in one line, with the way to Settings > AI accounts. */
+function AiAccountsStatus({ w }: { w: WorkstationDto }) {
+  const ai = useAiRuntimes(w.id);
+  return (
+    <div className="mt-1">
+      <SetupLivesIn
+        home="ai"
+        workstationId={w.id}
+        facts={ai.data ? aiSetupFacts(undefined, ai.data.tiles) : undefined}
+      />
     </div>
   );
 }

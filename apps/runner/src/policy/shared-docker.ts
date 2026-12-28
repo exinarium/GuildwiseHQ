@@ -78,11 +78,11 @@ export async function recordSharedDocker(
   if (f.gid === 0) throw new Error(`${real} belongs to group root: refused`);
   if (!f.group)
     throw new Error(
-      `this runner user is not in the group of ${real}: run the guildwise-admin docker shared step first (in your own account: log out and in again)`,
+      `this app user is not in the group of ${real}: run the guildwise-admin docker shared step first (in your own account: log out and in again)`,
     );
   if (f.group === 'docker')
     throw new Error(`${real} belongs to the docker group (root-equivalent): use docker host, refused`);
-  if (!f.writable) throw new Error(`${real} is not writable by this runner user: refused`);
+  if (!f.writable) throw new Error(`${real} is not writable by this app user: refused`);
   if (f.rootless !== true)
     throw new Error(
       `the daemon at ${real} does not report rootless (asked through a root-owned docker CLI): refused`,

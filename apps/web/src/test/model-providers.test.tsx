@@ -117,119 +117,35 @@ vi.mock('@aom/shared', async (orig) => ({
   sealProviderKey: async (_k: string, text: string) => `h2.sealed(${text.length})`,
 }));
 
-describe('model providers settings', () => {
-  it('shows configured and unconfigured providers with their models and the data note', () => {
+describe('model providers on the computer card', () => {
+  it('the owner sees the AI accounts status with a link, and no key, backend or no-Claude setup here', async () => {
     wrap(<ModelProviders w={ws({}, [openai])} canEdit />);
+    const block = screen.getByTestId('setup-lives-in-ai');
+    expect(within(block).getByTestId('setup-lives-in-ai-link')).toHaveAttribute(
+      'href',
+      `/settings/ai?computer=${WS}`,
+    );
+    for (const gone of ['provider-openai', 'provider-edit-openai', 'claude-backends', 'no-claude-callout'])
+      expect(screen.queryByTestId(gone)).toBeNull();
+    // the status comes from the computer's AI runtimes, the same read AI accounts makes
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === `/api/workstations/${WS}/ai-runtimes`)).toBe(true),
+    );
+  });
+
+  it('someone who does not own the computer keeps the read-only list, with no status block', () => {
+    wrap(
+      <ModelProviders
+        w={ws({}, [openai, { ...google, problem: 'The key was refused (401)' }])}
+        canEdit={false}
+      />,
+    );
     expect(within(screen.getByTestId('provider-openai')).getByText('Configured')).toBeInTheDocument();
     expect(screen.getByTestId('provider-models-openai')).toHaveTextContent('GPT-5 mini, GPT-5');
-    expect(within(screen.getByTestId('provider-google')).getByText('Not configured')).toBeInTheDocument();
-    expect(screen.getAllByText(/Guildwise never sees the key/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/encrypted in your browser for the Guildwise app/)).toBeInTheDocument();
-  });
-
-  it('shows a provider problem', () => {
-    wrap(<ModelProviders w={ws({}, [{ ...openai, problem: 'The key was refused (401)' }])} canEdit />);
     expect(screen.getByRole('alert')).toHaveTextContent('The key was refused (401)');
-  });
-
-  it('seals the key in the browser: the request has ciphertext and never the plaintext', async () => {
-    const user = userEvent.setup();
-    wrap(<ModelProviders w={ws({}, [])} canEdit />);
-    await user.click(screen.getByTestId('provider-edit-openai'));
-    expect(screen.getByTestId('provider-key-openai')).toHaveAttribute('type', 'password');
-    expect(screen.getByTestId('provider-save-openai')).toBeDisabled();
-    await user.type(screen.getByTestId('provider-key-openai'), 'sk-secret-123');
-    await user.type(screen.getByTestId('provider-models-input-openai'), 'gpt-9, gpt-9-mini');
-    await user.click(screen.getByTestId('provider-save-openai'));
-    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy());
-    const put = calls.find((c) => c.method === 'PUT') as Call;
-    expect(put.url).toBe(`/api/workstations/${WS}/providers/openai`);
-    // Q73: the key's version travels with it (seconds since the epoch), so a replay of an older blob is refused by the runner
-    expect(put.body).toEqual({
-      keyId: 'k1',
-      ciphertext: 'h2.sealed(13)',
-      generation: expect.any(Number),
-      models: ['gpt-9', 'gpt-9-mini'],
-    });
-    expect((put.body as { generation: number }).generation).toBeGreaterThan(1_700_000_000);
-    expect(JSON.stringify(calls)).not.toContain('sk-secret-123');
-  });
-
-  it('an OpenAI-compatible endpoint needs a base URL and may be keyless', async () => {
-    const user = userEvent.setup();
-    wrap(<ModelProviders w={ws({}, [])} canEdit />);
-    await user.click(screen.getByTestId('provider-edit-openai-compatible'));
-    const save = screen.getByTestId('provider-save-openai-compatible');
-    expect(save).toBeDisabled();
-    await user.type(screen.getByTestId('provider-url-openai-compatible'), 'localhost:11434');
-    expect(save).toBeDisabled();
-    await user.clear(screen.getByTestId('provider-url-openai-compatible'));
-    await user.type(screen.getByTestId('provider-url-openai-compatible'), 'http://localhost:11434/v1');
-    expect(save).toBeEnabled();
-    await user.click(save);
-    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy());
-    expect((calls.find((c) => c.method === 'PUT') as Call).body).toEqual({
-      keyId: 'k1',
-      baseUrl: 'http://localhost:11434/v1',
-      models: [],
-    });
-  });
-
-  it('seals a long credential (a service-account JSON) the same way, without a length limit', async () => {
-    const user = userEvent.setup();
-    wrap(<ModelProviders w={ws({}, [])} canEdit />);
-    await user.click(screen.getByTestId('provider-edit-google'));
-    const sa = JSON.stringify({ type: 'service_account', private_key: 'x'.repeat(2500) });
-    await user.click(screen.getByTestId('provider-key-google'));
-    await user.paste(sa);
-    await user.click(screen.getByTestId('provider-save-google'));
-    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy());
-    expect((calls.find((c) => c.method === 'PUT') as Call).body.ciphertext).toBe(`h2.sealed(${sa.length})`);
-    expect(JSON.stringify(calls)).not.toContain('service_account');
-  });
-
-  it('warns about a plain http:// endpoint away from this machine, not about https or localhost', async () => {
-    const user = userEvent.setup();
-    wrap(<ModelProviders w={ws({}, [])} canEdit />);
-    await user.click(screen.getByTestId('provider-edit-openai-compatible'));
-    const url = screen.getByTestId('provider-url-openai-compatible');
-    await user.type(url, 'http://llm.internal:8000/v1');
-    expect(screen.getByTestId('provider-http-warning')).toHaveTextContent('unencrypted');
-    await user.clear(url);
-    await user.type(url, 'http://localhost:11434/v1');
-    expect(screen.queryByTestId('provider-http-warning')).toBeNull();
-    await user.clear(url);
-    await user.type(url, 'https://openrouter.ai/api/v1');
-    expect(screen.queryByTestId('provider-http-warning')).toBeNull();
-  });
-
-  it('removes a provider', async () => {
-    const user = userEvent.setup();
-    wrap(<ModelProviders w={ws({}, [openai])} canEdit />);
-    await user.click(screen.getByTestId('provider-remove-openai'));
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.method === 'DELETE' && c.url === `/api/workstations/${WS}/providers/openai`),
-      ).toBe(true),
-    );
-    expect(screen.queryByTestId('provider-remove-google')).toBeNull();
-  });
-
-  it('is disabled while the workstation is offline and tells an old runner to update', () => {
-    const { unmount } = wrap(<ModelProviders w={ws({ connected: false }, [openai])} canEdit />);
-    expect(screen.getByTestId('provider-edit-openai')).toBeDisabled();
-    expect(screen.getByTestId('provider-remove-openai')).toBeDisabled();
-    expect(screen.getAllByText(/offline/).length).toBeGreaterThan(0);
-    unmount();
-    wrap(<ModelProviders w={ws()} canEdit />);
-    expect(screen.getByTestId('providers-update-runner')).toHaveTextContent('Update the Guildwise app');
-    expect(screen.queryByTestId('provider-openai')).toBeNull();
-  });
-
-  it('shows no edit buttons to someone who does not own the workstation', () => {
-    wrap(<ModelProviders w={ws({}, [openai])} canEdit={false} />);
     expect(screen.queryByTestId('provider-edit-openai')).toBeNull();
     expect(screen.queryByTestId('provider-remove-openai')).toBeNull();
+    expect(screen.queryByTestId('setup-lives-in-ai')).toBeNull();
   });
 });
 

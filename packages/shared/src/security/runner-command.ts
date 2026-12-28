@@ -46,3 +46,18 @@ export function runnerCommandText(
     ? { text: `${prefix} ${sub}`, known: true }
     : { text: `${RUNNER_COMMAND_PLACEHOLDER} ${sub}`, known: false };
 }
+
+/**
+ * Builds the runner command of a computer for a subcommand: `cliHint` in the runner, the workstation's reported command
+ * on the web. Every shared text that tells someone to run the runner program takes one from its caller.
+ */
+export type RunnerCommandFor = (sub: string) => string;
+
+/** Plain text (CLI output, refusals, agent prompts): the command of that computer, or the placeholder with the help line. */
+export function runnerCommandHint(info: RunnerCliInfo | null | undefined, sub: string): string {
+  const t = runnerCommandText(info, sub);
+  return t.known ? t.text : `${t.text} (${RUNNER_COMMAND_HELP})`;
+}
+
+/** Where nothing says which computer: the placeholder with the help line. */
+export const unknownRunnerHint: RunnerCommandFor = (sub) => runnerCommandHint(null, sub);

@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useSetProjectMcpServers } from '../api/queries/mcp.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf } from '../lib/integrations.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { Badge, Button, Callout, ErrorBox, Panel, Select } from './ui.tsx';
 
 const TRANSPORT: Record<string, string> = { stdio: 'runs on the workstation', http: 'remote', sse: 'remote' };
@@ -104,7 +105,7 @@ export function McpServersPanel({
                       const w = mine.find((m) => m.name === ws);
                       return w ? (
                         <Link
-                          to={integrationsLink(w.id, focusOf('mcp', name))}
+                          to={serviceLink(w.id, focusOf('mcp', name))}
                           className="font-medium underline"
                           data-testid={`mcp-sign-in-link-${name}`}
                         >
