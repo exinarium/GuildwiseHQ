@@ -104,7 +104,7 @@ const gitPathExists = async (worktree: string, name: string): Promise<boolean> =
   return existsSync(resolve(worktree, r.stdout.trim()));
 };
 
-const rebaseInProgress = async (worktree: string): Promise<boolean> =>
+export const rebaseInProgress = async (worktree: string): Promise<boolean> =>
   (await gitPathExists(worktree, 'rebase-merge')) || (await gitPathExists(worktree, 'rebase-apply'));
 
 const mergeInProgress = async (worktree: string): Promise<boolean> =>
@@ -203,7 +203,7 @@ export const rebaseSeams: { beforeBringBack: null | (() => Promise<void>) } = { 
  * over instead. So the rebase path asks first, and answers with git's own text. Null: clean. A held `index.lock` makes
  * the refresh fail quietly; it surfaces at the move as before.
  */
-async function dirtyTreeText(worktree: string): Promise<string | null> {
+export async function dirtyTreeText(worktree: string): Promise<string | null> {
   await git(worktree, ['update-index', '-q', '--refresh']);
   const unstaged = (await git(worktree, ['diff-files', '--quiet', '--ignore-submodules'])).exitCode !== 0;
   const staged =

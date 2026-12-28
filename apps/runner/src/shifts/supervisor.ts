@@ -23,7 +23,9 @@ import {
   type BriefAttachment,
   type BrokerClone,
   BuildHandoffDataSchema,
+  type BranchUpdateWire,
   baseCommitNote,
+  branchUpdateNote,
   buildEvidenceProblem,
   busiestLine,
   CHECKS_BUDGET_MS,
@@ -116,6 +118,7 @@ import {
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
 import {
   dropWorktreeHolder,
+  heldByShift,
   holdWorktree,
   otherShiftsUse,
   removeSandboxStubs,
@@ -356,6 +359,7 @@ import { isAncestor } from '../git/merged.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
+import { type BranchUpdateOutcome, mergeWorkingIntoCard } from '../git/update-branch.ts';
 import { getRefJournal } from '../git/ref-journal.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
@@ -1209,6 +1213,8 @@ interface ActiveShift {
    * from `syncMain`, which goes on the wire as it is (its `result` is then `skipped_conflict`).
    */
   syncMainOutOfScope?: string[];
+  /** What bringing the card branch up to date with origin's working branch did (`prepare.updateBranch`). */
+  branchUpdate?: BranchUpdateWire;
   /** `origin/<main>` SHAs merged into the card branch this shift: the guard exempts what those merges brought in. */
   mainShas: string[];
   /** Shas of the card's base and working branch (local and origin/): merges of them are exempt in the guard. */
@@ -2929,6 +2935,41 @@ export class ShiftSupervisor {
           );
           if (s.rebased)
             preShift.moved = { from, to: (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim() };
+        } else if (msg.prepare.updateBranch && !s.resumed && !msg.worktree.stack) {
+          // Bring the card branch up to date with origin's working branch (a merge, outside the box): only when the
+          // server asked, never while another shift works in the worktree or the previous one may still be ending.
+          const path = s.worktree.path;
+          const skip =
+            waited === 'timeout'
+              ? 'the previous shift of the card was still ending'
+              : heldByShift(path)
+                ? 'another shift works in this worktree'
+                : repairHolds(path)
+                  ? 'a repair is running in this worktree'
+                  : null;
+          if (skip) s.branchUpdate = { result: 'skipped', reason: skip };
+          else {
+            const r = await mergeWorkingIntoCard(path, {
+              workingBranch: msg.prepare.updateBranch.workingBranch,
+              commitAs: msg.commitAs ?? null,
+              postAs: boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
+              ...(msg.postAs && this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
+              signOff: this.signOffOn(s),
+            });
+            s.branchUpdate = branchUpdateWire(r);
+            if (r.result === 'merged' || r.result === 'up_to_date') {
+              preShift.base = r.tip;
+              preShift.originHead = r.originHead;
+            }
+            if (r.result === 'merged') {
+              s.rebased = true;
+              preShift.moved = { from: r.from, to: r.to };
+            }
+            if (r.result === 'conflict' || r.result === 'failed')
+              this.log.warn(
+                `${msg.brief.card.ref}: the card branch was not brought up to date with origin's ${msg.prepare.updateBranch.workingBranch}: ${r.result === 'conflict' ? `conflict in ${r.files.slice(0, 10).join(', ')}` : r.reason}`,
+              );
+          }
         }
         if (sync && s.worktree.created) await this.finishMainSync(s, sync);
         else await this.resumeMainMerge(s);
@@ -2999,7 +3040,9 @@ export class ShiftSupervisor {
         this.addProgress(
           s,
           'status',
-          `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
+          s.branchUpdate?.result === 'merged'
+            ? `the runner merged origin's ${s.worktree.baseBranch}${base} into the card branch: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`
+            : `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
         );
       }
       // GWP-358 gap 4: a read-only shift's repository is pinned from the clone the runner owns before anything is read
@@ -3306,6 +3349,10 @@ export class ShiftSupervisor {
     }
     if (s.syncMain && msg.kind === 'card')
       texts.prompt += `\n${mainSyncNote(s.syncMain, s.syncMainOutOfScope)}\n`;
+    if (s.branchUpdate && msg.kind === 'card' && s.worktree) {
+      const note = branchUpdateNote(s.branchUpdate, s.worktree.baseBranch);
+      if (note) texts.prompt += `\n${note}\n`;
+    }
     // lean team: the tester runs the E2E specs of the areas the card touches, not the whole suite.
     if (msg.kind === 'card' && msg.brief.e2e) {
       const areas = await e2eAreasSection(msg.brief, s.worktree?.path ?? null).catch(() => undefined);
@@ -3759,6 +3806,7 @@ export class ShiftSupervisor {
         ...(s.worktree?.createdBranch ? { branchCreated: s.worktree.createdBranch } : {}),
         ...(s.originBranches ? { originBranches: s.originBranches } : {}),
         ...(s.syncMain ? { syncMain: s.syncMain } : {}),
+        ...(s.branchUpdate ? { branchUpdate: s.branchUpdate } : {}),
         ...(s.worktreePrep
           ? {
               worktreePrep: {
@@ -9538,6 +9586,25 @@ function architectFields(data: InvestigationData): Partial<InvestigationData> {
 }
 
 /** The note the architect's prompt gets about the merge of the latest main branch. */
+/** `shift.started.branchUpdate` of an update outcome (within the wire's limits). */
+export function branchUpdateWire(r: BranchUpdateOutcome): BranchUpdateWire {
+  switch (r.result) {
+    case 'up_to_date':
+      return { result: 'up_to_date', tip: r.tip };
+    case 'merged':
+      return { result: 'merged', from: r.from, to: r.to, tip: r.tip };
+    case 'conflict':
+      return { result: 'conflict', from: r.from, tip: r.tip, files: r.files.slice(0, 200).map((f) => f.slice(0, 500)) };
+    default:
+      return {
+        result: 'failed',
+        reason: r.reason.slice(0, 500),
+        ...(r.from ? { from: r.from } : {}),
+        ...(r.tip ? { tip: r.tip } : {}),
+      };
+  }
+}
+
 export function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>, outOfScope?: string[]): string {
   switch (sync.result) {
     case 'conflict_in_card':
