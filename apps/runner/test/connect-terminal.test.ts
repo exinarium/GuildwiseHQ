@@ -251,6 +251,46 @@ describe('connect --terminal', () => {
     expect(await run).toBe(CONNECT_EXIT.skipped);
   });
 
+  it('after an approved sign-in the S watch is stopped before the GitHub questions are asked', async () => {
+    const f = fakeProcess();
+    const w = fakeWatch();
+    let stopsWhenAsked = -1;
+    const afterSignIn = vi.fn(async () => {
+      stopsWhenAsked = w.stops.length;
+    });
+    const d = deps({
+      begin: async () => deviceSpec(async () => signedIn('sam-k')),
+      spawn: () => f.proc,
+      watchSkip: w.make,
+      afterSignIn,
+    });
+    const run = runTerminalLogin(d);
+    await vi.waitFor(() => expect(w.started()).toBe(1));
+    f.print('code: AAAA-BBBB\n');
+    await tick();
+    f.exit(0);
+    expect(await run).toBe(CONNECT_EXIT.ok);
+    expect(afterSignIn).toHaveBeenCalledWith(true);
+    expect(stopsWhenAsked).toBeGreaterThan(0);
+  });
+
+  it('a skip or a time limit never asks the GitHub questions', async () => {
+    const f = fakeProcess();
+    const w = fakeWatch();
+    const afterSignIn = vi.fn(async () => undefined);
+    const d = deps({
+      begin: async () => deviceSpec(async () => signedIn('x')),
+      spawn: () => f.proc,
+      watchSkip: w.make,
+      afterSignIn,
+    });
+    const run = runTerminalLogin(d);
+    await vi.waitFor(() => expect(w.started()).toBe(1));
+    w.press();
+    expect(await run).toBe(CONNECT_EXIT.skipped);
+    expect(afterSignIn).not.toHaveBeenCalled();
+  });
+
   it('already signed in: done, nothing asked, nothing started', async () => {
     const begin = vi.fn();
     const d = deps({ status: async () => signedIn('sam-k'), begin });
