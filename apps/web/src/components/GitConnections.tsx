@@ -21,12 +21,7 @@ import { serviceLink } from '../lib/service-home.ts';
 import { GitHubConfirmLine } from './github/GitHubConfirmLine.tsx';
 import { GitHubConnect } from './github/GitHubConnect.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
-import {
-  RunnerCommand,
-  runnerCommandHelp,
-  runnerCommandString,
-  useWorkstationCli,
-} from './workstations/RunnerCommand.tsx';
+import { runnerCommandHelp, runnerCommandString, useWorkstationCli } from './workstations/RunnerCommand.tsx';
 
 /**
  * The host's own "add an SSH key" page. GitHub's new-key page takes no key in its address, so the key is copied first
