@@ -81,8 +81,8 @@ export function WorkstationApprovals() {
         back={{ to: '/settings/computers', label: 'Computers' }}
       />
       <Callout className="mb-5" data-testid="approvals-rule">
-        The computer decides what runs on it. A passkey can approve only routine things: a redeploy at a
-        new commit, a recipe change, internet for test services, an environment check that only installs
+        The computer decides what runs on it. A passkey can approve only routine things: a redeploy at a new
+        commit, a recipe change, internet for test services, an environment check that only installs
         checksum-verified tools or script-free dependencies, and a group made only of these. It works only
         after you trust it on that computer with <RunnerCommand w={ws} sub="passkey trust" />, and each
         approval is bound to that computer and that exact request. Everything else needs{' '}
@@ -222,8 +222,8 @@ function HeldRow({
       {item.group && <GroupSteps actions={item.group.actions} ranWithout={item.group.ranWithout} />}
       {requestCode(item.requestHash) && (
         <p className="text-xs text-muted" data-testid={`request-code-${item.id}`}>
-          Request code <code>{requestCode(item.requestHash)}</code>: the computer's own Approvals page
-          shows the same code for this request.
+          Request code <code>{requestCode(item.requestHash)}</code>: the computer's own Approvals page shows
+          the same code for this request.
         </p>
       )}
       {item.passkeyApprovable ? (
@@ -365,8 +365,8 @@ function PasskeysPanel({
           )}
           {added && (
             <Callout tone="success" role="status" data-testid="passkey-added">
-              Added. The computer does not trust it yet: run <RunnerCommand w={ws} sub="passkey trust" />{' '}
-              on the computer and trust the passkey whose id starts with{' '}
+              Added. The computer does not trust it yet: run <RunnerCommand w={ws} sub="passkey trust" /> on
+              the computer and trust the passkey whose id starts with{' '}
               <code>{shortId(added.credentialId)}</code>.
             </Callout>
           )}

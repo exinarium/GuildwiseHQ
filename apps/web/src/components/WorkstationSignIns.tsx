@@ -24,8 +24,8 @@ export function WorkstationSignIns({ w }: { w: WorkstationDto }) {
           Claude login expired: agents on {w.name} are paused and waiting. On that machine run{' '}
           <code className="font-mono text-xs">claude</code>, then{' '}
           <code className="font-mono text-xs">/login</code> (or{' '}
-          <code className="font-mono text-xs">claude setup-token</code>, see the help of the Guildwise app). Work resumes by
-          itself once it works.{' '}
+          <code className="font-mono text-xs">claude setup-token</code>, see the help of the Guildwise app).
+          Work resumes by itself once it works.{' '}
           <Link
             to={integrationsLink(w.id, 'claude-code', { connect: true })}
             className="font-medium underline"

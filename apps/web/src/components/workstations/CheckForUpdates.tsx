@@ -3,7 +3,8 @@ import { errorMessage } from '../../api/client.ts';
 import { useCheckForUpdates } from '../../api/queries/workstations.ts';
 import { Button } from '../ui.tsx';
 
-export const OLD_RUNNER_HINT = 'Guildwise app 0.1.34 or newer needed. It checks for updates by itself once a day.';
+export const OLD_RUNNER_HINT =
+  'Guildwise app 0.1.34 or newer needed. It checks for updates by itself once a day.';
 
 /** What the runner answered, in one line. `current` is the version the runner runs now. */
 export function updateCheckText(r: RunnerUpdateCheckResult, current: string | null): string {

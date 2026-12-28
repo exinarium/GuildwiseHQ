@@ -16,7 +16,7 @@ describe('ComputerChecklist', () => {
   it('shows the empty, waiting state before the installer reports a check', () => {
     render(<ComputerChecklist checks={[]} />);
     expect(screen.getByTestId('computer-checks-empty')).toHaveTextContent(
-      'Waiting for the installer to check this computer.',
+      'Waiting for the Guildwise app to check this computer.',
     );
   });
 

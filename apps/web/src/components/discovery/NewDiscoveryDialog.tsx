@@ -25,7 +25,6 @@ import {
 } from '../../lib/discovery.ts';
 import { TIME_LIMIT_PRESETS } from '../../lib/session.ts';
 import { ModelSelect, toChoice, unionExtras, unionProviders } from '../ModelSelect.tsx';
-import { useCeoName } from '../ceo/useCeoName.ts';
 import { WorkstationPicker } from '../session/WorkstationPicker.tsx';
 import { Button, Dialog, ErrorBox, Select, TextArea, TextInput } from '../ui.tsx';
 
@@ -41,7 +40,7 @@ export function NewDiscoveryDialog({
   const create = useCreateDiscovery();
   const projects = useProjects();
   const ceo = useCeoStatus(open);
-  const ceoName = useCeoName(open);
+  const ceoName = ceo.data?.agent?.name ?? 'your CEO';
   const workstations = useWorkstations({ enabled: open });
   const wsList = workstations.data ?? [];
   const runtimes = [

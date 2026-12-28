@@ -98,7 +98,8 @@ export function AddVpsForm({ onDone }: { onDone: () => void }) {
     <div className="flex flex-col gap-4" data-testid="add-vps">
       <p className="text-sm text-muted">
         Any Linux server you can reach with SSH works (Ubuntu or Debian is easiest). Guildwise logs in once,
-        installs the Guildwise app and pairs it. The password or key is used for that one login and is not stored.
+        installs the Guildwise app and pairs it. The password or key is used for that one login and is not
+        stored.
       </p>
       {taken && (
         <Callout tone="warning">

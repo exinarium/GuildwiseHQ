@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useSetProviderKey } from '../../api/queries/providers.ts';
 import { useSetModelOverride } from '../../api/queries/workstations.ts';
 import { canSealHere } from '../../lib/secure.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import {
   type CredentialDraft,
   CredentialFields,
@@ -11,7 +12,6 @@ import {
   parseModelIds,
   secretOf,
 } from '../providers/CredentialFields.tsx';
-import { useCeoName } from '../ceo/useCeoName.ts';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
 import { Button, Callout, ErrorBox, useToast } from '../ui.tsx';
 

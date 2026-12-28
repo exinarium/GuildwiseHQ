@@ -61,13 +61,13 @@ export function WorkstationModelSwitch({
       {current ? (
         <div className="flex flex-col gap-2">
           <p className="text-sm" data-testid="ws-model-switch-on">
-            Every agent on this computer runs on <strong>{overrideLabel(current)}</strong>. Each agent's
-            own model is kept and comes back when you turn this off.
+            Every agent on this computer runs on <strong>{overrideLabel(current)}</strong>. Each agent's own
+            model is kept and comes back when you turn this off.
           </p>
           {!reported && (
             <Callout tone="warning">
-              {backendDef(current.backend)?.label ?? current.backend} is not set up on this computer:
-              shifts fail until it is (they never fall back to Claude).
+              {backendDef(current.backend)?.label ?? current.backend} is not set up on this computer: shifts
+              fail until it is (they never fall back to Claude).
             </Callout>
           )}
           {canEdit && (
@@ -86,9 +86,9 @@ export function WorkstationModelSwitch({
         <div className="flex flex-col gap-2">
           <p className="text-sm text-muted">
             Off: each agent runs on its own model. Turned on, every shift on this computer, {ceoName}'s and
-            DevOps' included, runs on the backend you choose. {ceoName} runs restricted on it; DevOps works
-            on a gateway, on Bedrock or on Vertex AI. A card raised to a model this computer can run still
-            runs on it. Use it for a team with no Claude account, such as a local model server.
+            DevOps' included, runs on the backend you choose. {ceoName} runs restricted on it; DevOps works on
+            a gateway, on Bedrock or on Vertex AI. A card raised to a model this computer can run still runs
+            on it. Use it for a team with no Claude account, such as a local model server.
           </p>
           {usable.length === 0 ? (
             <p className="text-sm text-muted" data-testid="ws-model-switch-none">

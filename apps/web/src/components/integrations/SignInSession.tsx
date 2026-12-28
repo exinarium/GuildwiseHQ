@@ -184,9 +184,8 @@ export function SignInSession({
             {isRedirect && (
               <p className="text-subtle" data-testid="mcp-hint">
                 After you sign in, the provider sends you to a localhost address. If this browser is not on
-                the computer that page shows an error such as &ldquo;This site can&rsquo;t be
-                reached&rdquo;. That is expected: copy the whole address from the address bar and paste it
-                here.
+                the computer that page shows an error such as &ldquo;This site can&rsquo;t be reached&rdquo;.
+                That is expected: copy the whole address from the address bar and paste it here.
               </p>
             )}
             {state === 'awaiting_code' && (

@@ -172,8 +172,8 @@ export function ShiftLimit({ w }: { w: WorkstationDto }) {
       )}
       {s.supported === false && wanted !== null && (
         <p role="status" className="text-xs text-warning" data-testid="shift-limit-old-runner">
-          This version of the Guildwise app is too old to use the setting: it keeps its own value ({s.runnerLimit ?? 'default'})
-          until you update it.
+          This version of the Guildwise app is too old to use the setting: it keeps its own value (
+          {s.runnerLimit ?? 'default'}) until you update it.
         </p>
       )}
     </form>

@@ -141,8 +141,8 @@ export function Integrations() {
         <KeyLine keyId={page.key?.keyId ?? null} name={page.workstation.name} w={cliW} />
         {old && (
           <Callout tone="warning" data-testid="old-runner-banner">
-            Update the Guildwise app to {minRunner} or newer to connect from here; until then run the command shown under
-            &ldquo;From a terminal&rdquo; on each tile. The states below are read-only.
+            Update the Guildwise app to {minRunner} or newer to connect from here; until then run the command
+            shown under &ldquo;From a terminal&rdquo; on each tile. The states below are read-only.
           </Callout>
         )}
         {!old && page.runner.policy && !page.runner.policy.allowWeb && (

@@ -145,7 +145,8 @@ export const UNINSTALL_WORDS = {
     `Run it in PowerShell on ${name}, signed in as the Windows user who set up Guildwise:`,
   dryRun: 'To only see the list first:',
   copy: 'Copy',
-  passwordUnix: 'It asks for your administrator password. Agents and the Guildwise app’s private space cannot start it.',
+  passwordUnix:
+    'It asks for your administrator password. Agents and the Guildwise app’s private space cannot start it.',
   passwordWindows:
     'It runs as the administrator (root) inside Guildwise’s own Linux. Agents and the Guildwise app’s private space cannot start it.',
   listsFirst:

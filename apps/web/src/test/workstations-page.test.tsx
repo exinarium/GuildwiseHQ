@@ -93,9 +93,9 @@ describe('Workstations page', () => {
   it('shows the runner build next to the version, and the version alone when there is none', async () => {
     wrap();
     const desk = await screen.findByTestId('workstation-Desk');
-    expect(desk).toHaveTextContent('runner 1.0.0 (build a1b2c3d4)');
+    expect(desk).toHaveTextContent('Guildwise app 1.0.0 (build a1b2c3d4)');
     expect(within(screen.getByTestId('workstation-Laptop')).queryByText(/build/)).toBeNull();
-    expect(screen.getByTestId('workstation-Laptop')).toHaveTextContent('runner 1.0.0');
+    expect(screen.getByTestId('workstation-Laptop')).toHaveTextContent('Guildwise app 1.0.0');
   });
 
   it('is collapsed by default, expands per row and remembers it per user', async () => {
@@ -153,7 +153,7 @@ describe('Workstations page', () => {
     await user.click(within(desk).getByRole('button', { name: 'Unpair Desk' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Unpair Desk?');
-    expect(dialog).toHaveTextContent('runner token stops working');
+    expect(dialog).toHaveTextContent('access key stops working');
     expect(dialog).toHaveTextContent('DevOps requests waiting for it fail');
     expect(within(dialog).getByTestId('unpair-uninstall-note')).toHaveTextContent(
       'does not remove Guildwise from the computer',

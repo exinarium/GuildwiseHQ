@@ -539,7 +539,8 @@ export function AiTile({
       )}
       {tile.runnerTooOld && (
         <p className="mt-2 text-sm text-muted">
-          This version of the Guildwise app does not keep accounts for {tile.label} yet. Update it to 0.1.58 or later.
+          This version of the Guildwise app does not keep accounts for {tile.label} yet. Update it to 0.1.58
+          or later.
         </p>
       )}
       {tile.kind === 'runtime' && tile.installed === true && tile.note && (
@@ -594,8 +595,8 @@ export function AiTile({
       )}
       {def?.kind === 'key' && (
         <p className="mt-2 text-xs text-subtle">
-          Calls go from this computer straight to the provider. A named account is this computer’s own key
-          and is not capped.
+          Calls go from this computer straight to the provider. A named account is this computer’s own key and
+          is not capped.
         </p>
       )}
     </article>

@@ -111,8 +111,8 @@ export function NotServedNotice({ workstations }: { workstations: WorkstationDto
       data-testid="not-served-notice"
       title={`Not working for ${org.name} yet`}
     >
-      None of your computers works for {org.name}. Switch it on under Works for on a computer below to let
-      its agents and DevOps engineer work there.
+      None of your computers works for {org.name}. Switch it on under Works for on a computer below to let its
+      agents and DevOps engineer work there.
     </Callout>
   );
 }

@@ -204,7 +204,7 @@ describe('Integrations > AI runtime: the tiles', () => {
     tiles = defaultTiles(['claude-accounts:1']);
     page();
     const codex = await tile('codex');
-    expect(codex.getByTestId('ai-old-runner-codex')).toHaveTextContent('Runner too old');
+    expect(codex.getByTestId('ai-old-runner-codex')).toHaveTextContent('Guildwise app too old');
     expect(codex.getByTestId('ai-signin-codex-main')).toBeDisabled();
     expect(codex.queryByTestId('ai-add-codex')).toBeNull();
     const openai = await tile('openai');

@@ -112,8 +112,8 @@ export function ModelProviders({ w, canEdit }: { w: WorkstationDto; canEdit: boo
       <p className="mb-1 text-xs font-medium text-subtle">Model providers (direct API)</p>
       {!supported ? (
         <p className="text-sm text-muted" data-testid="providers-update-runner">
-          Update the Guildwise app to use direct API models (OpenAI, Gemini, Anthropic API and OpenAI-compatible
-          endpoints).
+          Update the Guildwise app to use direct API models (OpenAI, Gemini, Anthropic API and
+          OpenAI-compatible endpoints).
         </p>
       ) : (
         <>
@@ -123,8 +123,8 @@ export function ModelProviders({ w, canEdit }: { w: WorkstationDto; canEdit: boo
             These models talk in Discovery, the Boardroom and chat. They have no shell or file tools: for card
             work the same keys serve the Gemini CLI and opencode runtimes, and Claude Code can use Bedrock,
             Vertex AI or a gateway (below). An Owner or Admin can also share an organization-wide key with
-            this computer (Settings, AI accounts, Model keys); a key you add here overrides it and is not subject
-            to the organization's monthly cap.
+            this computer (Settings, AI accounts, Model keys); a key you add here overrides it and is not
+            subject to the organization's monthly cap.
           </Callout>
           <ul className="mt-2 flex flex-col gap-2">
             {DIRECT_PROVIDERS.map((def) => (
@@ -174,9 +174,9 @@ function PrivateEndpoints({ w, canEdit }: { w: WorkstationDto; canEdit: boolean 
     <div className="mt-3" data-testid="private-endpoints">
       <p className="mb-1 text-xs font-medium text-subtle">Private endpoints (off by default)</p>
       <p className="text-sm text-muted">
-        Agents on this computer and its direct models can only reach the public internet and this computer.
-        To let them reach a model server on your network (a LAN Ollama or LM Studio), list its exact address
-        and port, for example <code>192.168.1.12:11434</code>. No wildcards or ranges; cloud metadata and
+        Agents on this computer and its direct models can only reach the public internet and this computer. To
+        let them reach a model server on your network (a LAN Ollama or LM Studio), list its exact address and
+        port, for example <code>192.168.1.12:11434</code>. No wildcards or ranges; cloud metadata and
         link-local addresses can never be listed.
       </p>
       {list.length === 0 ? (
@@ -249,9 +249,9 @@ function BackendsSection({ w, canEdit }: { w: WorkstationDto; canEdit: boolean }
     <div className="mt-4" data-testid="claude-backends">
       <p className="mb-1 text-xs font-medium text-subtle">Claude Code on another backend</p>
       <p className="mb-2 text-xs text-muted">
-        Agents keep Claude Code's tools and their private space; only the model comes from your cloud account or gateway.
-        Pick such a model when you hire an agent or change its model. The credentials are encrypted for this
-        runner and put into that agent's process only.
+        Agents keep Claude Code's tools and their private space; only the model comes from your cloud account
+        or gateway. Pick such a model when you hire an agent or change its model. The credentials are
+        encrypted for this runner and put into that agent's process only.
       </p>
       <ul className="flex flex-col gap-2">
         {BACKENDS.map((def) => (

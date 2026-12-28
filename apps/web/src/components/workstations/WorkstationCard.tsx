@@ -371,7 +371,7 @@ export function WorkstationCard({
                   title={
                     admin
                       ? undefined
-                      : 'Change the limit below, or set maxConcurrentShifts in the Guildwise app\'s config.json'
+                      : "Change the limit below, or set maxConcurrentShifts in the Guildwise app's config.json"
                   }
                 >
                   {w.shifts
@@ -466,7 +466,10 @@ export function WorkstationCard({
           <li>Its access key stops working: the Guildwise app there stops and says it was unpaired.</li>
           <li>Cards claimed there go back to the queue and its running shifts stop.</li>
           <li>DevOps requests waiting for it fail with that reason.</li>
-          <li>Its agents wait until you give them a new home. To use this computer again, pair it with a new code.</li>
+          <li>
+            Its agents wait until you give them a new home. To use this computer again, pair it with a new
+            code.
+          </li>
           <li data-testid="unpair-uninstall-note">
             {UNINSTALL_WORDS.dialogNote}{' '}
             <Link

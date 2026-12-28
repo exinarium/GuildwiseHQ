@@ -4,7 +4,8 @@ import { type RoleForRuntimeCheck, type RuntimeInfo, writeLimitPlacement } from 
 export const SANDBOX_DOCS_URL =
   'https://github.com/exinarium/GuildwiseHQ/blob/main/docs/RUNNER.md#windows-run-the-runner-inside-wsl2';
 
-const CONSEQUENCE = 'an agent could read any file your user can read, including the access key of the Guildwise app.';
+const CONSEQUENCE =
+  'an agent could read any file your user can read, including the access key of the Guildwise app.';
 
 /** What to do about it, by the cause the runner reported (platform, config `off`, missing tools, test override). */
 export function sandboxAdvice(reason?: string | null): string {

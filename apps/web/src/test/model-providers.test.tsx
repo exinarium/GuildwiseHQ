@@ -124,7 +124,7 @@ describe('model providers settings', () => {
     expect(screen.getByTestId('provider-models-openai')).toHaveTextContent('GPT-5 mini, GPT-5');
     expect(within(screen.getByTestId('provider-google')).getByText('Not configured')).toBeInTheDocument();
     expect(screen.getAllByText(/Guildwise never sees the key/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/encrypted in your browser for the runner/)).toBeInTheDocument();
+    expect(screen.getByText(/encrypted in your browser for the Guildwise app/)).toBeInTheDocument();
   });
 
   it('shows a provider problem', () => {
@@ -222,7 +222,7 @@ describe('model providers settings', () => {
     expect(screen.getAllByText(/offline/).length).toBeGreaterThan(0);
     unmount();
     wrap(<ModelProviders w={ws()} canEdit />);
-    expect(screen.getByTestId('providers-update-runner')).toHaveTextContent('Update the runner');
+    expect(screen.getByTestId('providers-update-runner')).toHaveTextContent('Update the Guildwise app');
     expect(screen.queryByTestId('provider-openai')).toBeNull();
   });
 
