@@ -138,13 +138,17 @@ test('the command palette finds the new destinations and the moved pages by thei
 }) => {
   const page = await signedIn(browser, { width: 1280, height: 800 });
   await page.goto('/desk');
+  // the shortcut is listened for by the shell, which mounts once the session is loaded
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
   // The desk has its own Sort select once it holds items: address the search field inside the palette.
   const search = page.getByTestId('command-palette').getByRole('combobox');
   const find = async (query: string, option: string) => {
     await page.keyboard.press('Control+k');
+    await expect(page.getByTestId('command-palette')).toBeVisible();
     await search.fill(query);
     await expect(page.getByRole('option', { name: new RegExp(option, 'i') }).first(), query).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('command-palette')).toBeHidden();
   };
   await find('Home', 'Home');
   await find('Team', 'Team');
@@ -158,6 +162,7 @@ test('the command palette finds the new destinations and the moved pages by thei
   await find('Settings', 'Settings');
   // choosing one goes there
   await page.keyboard.press('Control+k');
+  await expect(page.getByTestId('command-palette')).toBeVisible();
   await search.fill('Workstations');
   await page
     .getByRole('option', { name: /Computers/i })
