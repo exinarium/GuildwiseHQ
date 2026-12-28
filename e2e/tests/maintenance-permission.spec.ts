@@ -76,7 +76,7 @@ test('org Settings DevOps tab shows the computer On, read-only, with a link to i
   await expect(row.getByRole('switch')).toHaveCount(0);
   await expect(row.getByRole('checkbox')).toHaveCount(0);
   await row.getByTestId('maintenance-devops-log').click();
-  await expect(page).toHaveURL(new RegExp(`/workstations/${wsId}/devops-log`));
+  await expect(page).toHaveURL(new RegExp(`/settings/computers/${wsId}/devops-log`));
 });
 
 test('the row turns Off when the computer reports it off', async () => {

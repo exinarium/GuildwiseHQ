@@ -127,7 +127,7 @@ describe('Approve with passkey', () => {
     expect(await screen.findByText('Needs your passkey')).toBeTruthy();
     expect(screen.getByText(PASSKEY_WORDS.emptyText)).toBeTruthy();
     const link = await screen.findByRole('link', { name: 'Add a passkey' });
-    await waitFor(() => expect(link.getAttribute('href')).toBe('/workstations/w1/approvals'));
+    await waitFor(() => expect(link.getAttribute('href')).toBe('/settings/computers/w1/approvals'));
     expect(screen.queryByRole('button', { name: 'Approve with passkey' })).toBeNull();
   });
 

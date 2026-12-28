@@ -102,8 +102,8 @@ describe('the navigation model', () => {
     ['/settings', 'settings'],
     ['/settings/org', 'settings'],
     ['/settings/vaults', 'settings'],
-    ['/workstations', 'settings'],
-    ['/workstations/x/integrations', 'settings'],
+    ['/settings/computers', 'settings'],
+    ['/settings/computers/x/integrations', 'settings'],
     ['/metrics', 'settings'],
     ['/help', 'settings'],
     ['/delivery/releases', 'settings'],
@@ -116,8 +116,8 @@ describe('the navigation model', () => {
   });
 
   it('still maps every former sidebar page to its own section (videos)', () => {
-    expect(navIdForPath('/workstations')).toBe('workstations');
-    expect(navIdForPath('/workstations/x/integrations')).toBe('integrations');
+    expect(navIdForPath('/settings/computers')).toBe('workstations');
+    expect(navIdForPath('/settings/computers/x/integrations')).toBe('integrations');
     expect(navIdForPath('/p/X/backlog')).toBe('backlog');
     expect(navIdForPath('/p/X/board')).toBe('board');
     expect(navIdForPath('/settings/vaults')).toBe('vaults');
@@ -244,7 +244,7 @@ describe('the sidebar', () => {
 
   it('highlights Settings on a page that moved there, and Projects on a project page', () => {
     stub(done, []);
-    const v = sidebar({ path: '/workstations' });
+    const v = sidebar({ path: '/settings/computers' });
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
     v.unmount();
     sidebar({ path: '/p/P/backlog' });

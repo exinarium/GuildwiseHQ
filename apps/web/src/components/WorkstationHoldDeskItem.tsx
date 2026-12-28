@@ -58,7 +58,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
   const live2: ApprovalItemDto | undefined = approvals.data?.items.find((i) => i.id === hold.holdId);
   const support = passkeySupport(passkeys.data?.origin);
   const canApprove = live && hold.passkeyKind && !!live2?.passkeyApprovable && !support;
-  const approvalsPage = `/workstations/${hold.workstationId}/approvals`;
+  const approvalsPage = `/settings/computers/${hold.workstationId}/approvals`;
   const sent = !!hold.denyRequestedAt;
   // the hold's own request, and every DevOps request waiting in a grouped hold: each gets its own Cancel
   const requestIds = [
@@ -90,7 +90,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
         <span>
           on{' '}
           <Link
-            to={`/workstations?open=${hold.workstationId}`}
+            to={`/settings/computers?open=${hold.workstationId}`}
             className="font-medium text-brand-text underline"
             data-testid="hold-workstation"
           >

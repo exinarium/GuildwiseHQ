@@ -1,4 +1,10 @@
-import { AI_PLAN_PROVIDER_WORDS, type AiCapacityAccount, type AiPlanId, aiPlanRow } from '@aom/shared';
+import {
+  AI_PLAN_PROVIDER_WORDS,
+  AI_PLAN_SCOPE_PROVIDER,
+  type AiCapacityAccount,
+  type AiPlanId,
+  aiPlanRow,
+} from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useAiCapacity, useAiPlans, useSetAiPlanChoice } from '../../api/queries/ai-capacity.ts';
@@ -7,7 +13,12 @@ import { ErrorBox, Skeleton } from '../ui.tsx';
 import {
   agentsAtOnce,
   BASED_ON_PLAN,
+  CANCEL,
+  CHANGE,
   CHOOSE_YOUR_PLAN,
+  changePlanLabel,
+  changeText,
+  ESTIMATE_NOT_LIMIT,
   LOAD_FAILED,
   pickText,
   pickTitle,
@@ -16,17 +27,32 @@ import {
   RUN_OUT_WAIT_TEXT,
   roomFor,
   SAVE,
+  SHIFT_LIMIT_LINK,
   TRY_AGAIN,
 } from './words.ts';
 
 const providerName = (a: AiCapacityAccount): string =>
-  AI_PLAN_PROVIDER_WORDS[a.candidates[0] ? aiPlanRow(a.candidates[0]).provider : 'claude'].name;
+  AI_PLAN_PROVIDER_WORDS[a.scope === 'direct' ? 'api_key' : AI_PLAN_SCOPE_PROVIDER[a.scope]].name;
 
-/** The plan picker: shown when the computer cannot read the plan of one of the viewer's accounts. */
-export function PlanPicker({ account }: { account: AiCapacityAccount }) {
+/**
+ * The plan picker: shown when the computer cannot read the plan of one of the viewer's accounts, or opened by Change
+ * (with `onCancel`) over a chosen or read plan, starting at the current plan.
+ */
+export function PlanPicker({
+  account,
+  initial,
+  onDone,
+  onCancel,
+}: {
+  account: AiCapacityAccount;
+  initial?: AiPlanId | null;
+  onDone?: () => void;
+  onCancel?: () => void;
+}) {
   const plans = useAiPlans();
   const save = useSetAiPlanChoice(account.workstationId);
-  const [choice, setChoice] = useState<AiPlanId | null>(null);
+  const [choice, setChoice] = useState<AiPlanId | null>(initial ?? null);
+  const rows = account.options.length > 0 ? account.options : account.candidates;
   const numberOf = (id: AiPlanId) =>
     plans.data?.find((p) => p.id === id)?.agentsAtOnce ?? aiPlanRow(id).defaultAgentsAtOnce;
   if (account.scope === 'direct') return null;
@@ -37,8 +63,10 @@ export function PlanPicker({ account }: { account: AiCapacityAccount }) {
       data-testid="plan-picker"
     >
       <legend className="font-semibold text-fg">{pickTitle(providerName(account))}</legend>
-      <p className="text-muted">{pickText(account.email ?? account.key)}</p>
-      {account.candidates.map((id) => (
+      <p className="text-muted">
+        {onCancel ? changeText(account.email ?? account.key) : pickText(account.email ?? account.key)}
+      </p>
+      {rows.map((id) => (
         <label key={id} className="flex items-center gap-2">
           <input
             type="radio"
@@ -53,30 +81,78 @@ export function PlanPicker({ account }: { account: AiCapacityAccount }) {
         </label>
       ))}
       <ErrorBox error={save.error} />
-      <div>
+      <div className="flex gap-2">
         <Button
           variant="primary"
           disabled={!choice}
           loading={save.isPending}
-          onClick={() => choice && save.mutate({ scope, account: account.key, planId: choice })}
+          onClick={() =>
+            choice &&
+            save.mutate({ scope, account: account.key, planId: choice }, { onSuccess: () => onDone?.() })
+          }
         >
           {SAVE}
         </Button>
+        {onCancel && (
+          <Button variant="secondary" onClick={onCancel}>
+            {CANCEL}
+          </Button>
+        )}
       </div>
     </fieldset>
   );
 }
 
-/** One account's number: known, API key, or the picker. */
+/** One account's number with Change (known, API key), or the picker. */
 export function AccountPlanLine({ account }: { account: AiCapacityAccount }) {
-  if (account.agentsAtOnce !== null && account.planLabel)
+  const [editing, setEditing] = useState(false);
+  if (account.agentsAtOnce !== null && account.planLabel) {
+    if (editing)
+      return (
+        <PlanPicker
+          account={account}
+          initial={account.planId}
+          onDone={() => setEditing(false)}
+          onCancel={() => setEditing(false)}
+        />
+      );
     return (
-      <p className="text-sm text-muted" data-testid="account-plan-line">
-        {account.planLabel} · {agentsAtOnce(account.agentsAtOnce)}
-      </p>
+      <div className="flex items-center gap-2">
+        <p className="text-sm text-muted" data-testid="account-plan-line">
+          {account.planLabel} · {agentsAtOnce(account.agentsAtOnce)}
+        </p>
+        {account.options.length > 0 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="change-plan"
+            aria-label={changePlanLabel(account.email ?? account.key)}
+            onClick={() => setEditing(true)}
+          >
+            {CHANGE}
+          </Button>
+        )}
+      </div>
     );
+  }
   if (account.candidates.length > 0) return <PlanPicker account={account} />;
   return null;
+}
+
+/** The number is an estimate, not a limit: the link opens the computer's "Shifts at once" setting. */
+export function EstimateNote({ workstationId }: { workstationId: string }) {
+  return (
+    <p data-testid="estimate-note" className="text-xs text-muted">
+      {ESTIMATE_NOT_LIMIT}{' '}
+      <Link
+        to={`/settings/computers?open=${workstationId}#computer-${workstationId}`}
+        className="font-medium text-brand-text hover:underline"
+        data-testid="shift-limit-link"
+      >
+        {SHIFT_LIMIT_LINK}
+      </Link>
+    </p>
+  );
 }
 
 /** While the computer has not reported the account yet, ask again soon so the waiting state ends by itself. */
@@ -115,15 +191,23 @@ export function AccountCapacity({
   if (!account) return <Skeleton className="h-4 w-48" />;
   if (account.agentsAtOnce !== null && account.planId === 'api_key')
     return (
-      <p data-testid="account-capacity" className="text-sm">
-        {account.planLabel} · {agentsAtOnce(account.agentsAtOnce)}
-      </p>
+      <div className="flex flex-col gap-1">
+        <p data-testid="account-capacity" className="text-sm">
+          {account.planLabel} · {agentsAtOnce(account.agentsAtOnce)}
+        </p>
+        <EstimateNote workstationId={account.workstationId} />
+      </div>
     );
   if (account.agentsAtOnce !== null)
     return (
-      <div data-testid="account-capacity" className="rounded-control border border-line p-3">
+      <div
+        data-testid="account-capacity"
+        className="flex flex-col gap-1 rounded-control border border-line p-3"
+      >
         <p className="font-semibold">{roomFor(account.agentsAtOnce)}</p>
+        <AccountPlanLine account={account} />
         <p className="text-sm text-muted">{BASED_ON_PLAN}</p>
+        <EstimateNote workstationId={account.workstationId} />
       </div>
     );
   return <PlanPicker account={account} />;
@@ -180,6 +264,7 @@ export function ComputerPlans({
           <AccountPlanLine account={a} />
         </div>
       ))}
+      {mine.some((a) => a.agentsAtOnce !== null) && <EstimateNote workstationId={workstationId} />}
     </div>
   );
 }

@@ -14,6 +14,8 @@ export interface WhatsNewEntry {
   help?: string;
   /** The release (`1.2.0`) this entry belongs to, when it is pinned to one: used by the public release page, not by the popup. */
   release?: string;
+  /** The video (its slug) the entry is about: the app offers the entry only while that video is shown. */
+  video?: string;
   blocks: Block[];
   /** Plain body, for tests. */
   body: string;
@@ -21,7 +23,7 @@ export interface WhatsNewEntry {
 
 const AUDIENCES: readonly Audience[] = ['all', 'owner', 'admin', 'superadmin'];
 
-/** Reads one entry file: a small frontmatter (title, date, audience, help, release) and a markdown body. */
+/** Reads one entry file: a small frontmatter (title, date, audience, help, release, video) and a markdown body. */
 export function parseEntry(id: string, src: string): WhatsNewEntry {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(src);
   const raw: Record<string, string> = {};
@@ -44,6 +46,7 @@ export function parseEntry(id: string, src: string): WhatsNewEntry {
     audience,
     ...(raw.help?.startsWith('/help/') ? { help: raw.help } : {}),
     ...(raw.release && /^\d+\.\d+\.\d+$/.test(raw.release) ? { release: raw.release } : {}),
+    ...(raw.video && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(raw.video) ? { video: raw.video } : {}),
     blocks: parseBlocks(body),
     body,
   };

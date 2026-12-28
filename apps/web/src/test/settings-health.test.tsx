@@ -64,6 +64,30 @@ describe('buildHealthLines', () => {
     expect(lines[5]?.detail).toBe('Created on Studio');
   });
 
+  it('counts off (optional) records as nothing to do, and a warning as a waiting line, never failing', () => {
+    const off = (id: string, title: string, detail: string) => ({
+      id,
+      title,
+      detail,
+      state: 'optional' as const,
+    });
+    const quiet = computer();
+    quiet.preflight?.checks.splice(
+      3,
+      1,
+      off('docker-daemon', 'Docker', 'Off: this runner does not use Docker.'),
+      off('repos', 'Repositories', 'No projects yet.'),
+      off('pinned-fetch', 'Pinned downloads', 'gpg is not installed.'),
+    );
+    const lines = buildHealthLines(data([quiet]), NOW);
+    expect(lines.every((l) => l.tone === 'ok' && !l.fix)).toBe(true);
+    const warned = computer();
+    warned.preflight?.checks.push({ id: 'sealing-key', title: 'Sealing key', detail: 'x', state: 'warning' });
+    const tones = buildHealthLines(data([warned]), NOW).map((l) => l.tone);
+    expect(tones).toContain('waiting');
+    expect(tones).not.toContain('failing');
+  });
+
   it('gives a failing line exactly one fix (s-02)', () => {
     const c = computer();
     c.preflight?.checks.splice(2, 1, {
@@ -152,7 +176,7 @@ describe('buildHealthLines', () => {
 
   it('maps every fix and phrases the waiting work', () => {
     expect(fixFor('free-disk-space', U(1)).to).toBe(`/settings/computers#computer-${U(1)}`);
-    expect(fixFor('create-approval-passkey', U(1)).to).toBe(`/workstations/${U(1)}/approvals`);
+    expect(fixFor('create-approval-passkey', U(1)).to).toBe(`/settings/computers/${U(1)}/approvals`);
     expect(fixFor('userns-bwrap', U(1))).toEqual({
       label: 'Fix',
       to: `/settings/computers#computer-${U(1)}`,
@@ -184,6 +208,11 @@ beforeEach(() => {
         headers: { 'content-type': 'application/json' },
       });
     }
+    if (u.endsWith('/api/workstations'))
+      return new Response(JSON.stringify({ workstations: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     if (u.includes('/move-targets'))
       return new Response(JSON.stringify({ workstations: [] }), {
         status: 200,
@@ -264,7 +293,7 @@ describe('Settings > Computers', () => {
     const empty = await screen.findByTestId('computers-empty');
     expect(empty).toHaveTextContent('No computer yet');
     expect(empty).toHaveTextContent('Agents need one to work on.');
-    expect(within(empty).getByRole('link', { name: 'Connect this computer' })).toBeInTheDocument();
+    expect(within(empty).getByRole('button', { name: 'Connect this computer' })).toBeInTheDocument();
   });
 
   it('shows an offline computer with since when, its waiting work and Try to reconnect', async () => {

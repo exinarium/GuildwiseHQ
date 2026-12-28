@@ -39,7 +39,7 @@ export function MaintenanceComputers({
               </Badge>
               {c.ownedByMe ? (
                 <Link
-                  to={`/workstations/${c.workstationId}/devops-log`}
+                  to={`/settings/computers/${c.workstationId}/devops-log`}
                   className="text-xs text-accent underline"
                   data-testid="maintenance-devops-log"
                 >

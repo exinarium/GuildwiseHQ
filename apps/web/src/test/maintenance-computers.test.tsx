@@ -41,7 +41,7 @@ describe('MaintenanceComputers (org Settings, DevOps log tab)', () => {
     ]);
     const [mine, theirs] = screen.getAllByTestId('maintenance-computer') as [HTMLElement, HTMLElement];
     expect(within(mine).getByRole('link', { name: MAINTENANCE_WORDS.webLog }).getAttribute('href')).toBe(
-      `/workstations/${U(1)}/devops-log`,
+      `/settings/computers/${U(1)}/devops-log`,
     );
     expect(within(theirs).queryByRole('link')).toBeNull();
     expect(within(theirs).getByText(MAINTENANCE_WORDS.webNotOwner)).toBeTruthy();

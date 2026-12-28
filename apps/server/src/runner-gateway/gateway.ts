@@ -1,6 +1,6 @@
 import {
   type EventOf,
-  RUNNER_TOKEN_PREFIX,
+  RUNNER_LEAVE_PATH,
   type RunnerToServer,
   RunnerToServerSchema,
   type ServerToRunnerOf,
@@ -23,15 +23,15 @@ import { failPlanDraftsOffline } from '../commands/project-plan.ts';
 import { failInspectionsOfWorkstation } from '../commands/repo-inspections.ts';
 import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
-import { sha256Hex } from '../crypto.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { queueCiRecheck, queueMergeTrigger } from '../delivery/triggers.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { releaseDelegatesOf } from '../sessions/delegate.ts';
 import { enqueueRunnerCommand } from './commands-queue.ts';
 import { RunnerHandlers } from './handlers.ts';
+import { handleLeaveSocket } from './leave.ts';
+import { lookupRunner } from './lookup.ts';
 import type { RunnerConn } from './registry.ts';
-import { promoteRotatedToken } from './rotation.ts';
 import { platformShiftCap } from './shift-limit.ts';
 import { checkHelloRelease } from './signed-sweep.ts';
 
@@ -55,6 +55,10 @@ export class RunnerGateway {
   register(app: FastifyInstance): void {
     app.get('/api/runner/ws', { websocket: true }, (socket, req) =>
       this.onConnection(socket, req.headers.authorization),
+    );
+    // The one-shot leave socket (uninstall): never registered, never given work.
+    app.get(RUNNER_LEAVE_PATH, { websocket: true }, (socket, req) =>
+      handleLeaveSocket(this.ctx, socket, req.headers.authorization),
     );
     this.unsubscribe = this.ctx.store.subscribe((e) => this.onEvent(e));
   }
@@ -132,6 +136,12 @@ export class RunnerGateway {
         if (refused) return;
         try {
           if (parsed.data.type === 'hello') {
+            // A leave hello belongs on the leave socket only: it never starts a working runner (no write, no sweep).
+            if (parsed.data.purpose === 'leave') {
+              refused = true;
+              socket.close(WS_CLOSE.forbidden, 'leave hello on the runner socket');
+              return;
+            }
             const check = await checkHelloRelease(ctx, c.workstationId, parsed.data);
             if (!check.allowed) {
               refused = true;
@@ -401,33 +411,12 @@ export class RunnerGateway {
     authorization: string | undefined,
   ): Promise<RunnerConn | null> {
     const { ctx } = this;
-    const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];
-    if (!token || !token.startsWith(RUNNER_TOKEN_PREFIX)) {
-      socket.close(WS_CLOSE.unauthorized, 'unauthorized');
+    const found = await lookupRunner(ctx, authorization);
+    if (!found.ok) {
+      socket.close(found.code, found.reason);
       return null;
     }
-    const ws =
-      (await one(ctx.pool, 'SELECT id, user_id, status FROM workstations WHERE token_hash=$1', [
-        sha256Hex(token),
-      ])) ?? (await promoteRotatedToken(ctx, token));
-    if (!ws) {
-      // While "Only signed runners" is on, an unknown token is an old runner of a replaced install (R21): it gets the
-      // unpaired close, so it stops cleanly instead of retrying.
-      if (await securitySetting(ctx, 'requireSignedRunners'))
-        socket.close(SIGNED_RUNNER_CLOSE_CODE, UNPAIRED_CLOSE_REASON);
-      else socket.close(WS_CLOSE.unauthorized, 'unauthorized');
-      return null;
-    }
-    if (ws.status !== 'active') {
-      socket.close(WS_CLOSE.forbidden, UNPAIRED_CLOSE_REASON);
-      return null;
-    }
-    // A deactivated account keeps no runner access (also covers workstations that predate the cut-off on deactivation).
-    const owner = await one(ctx.pool, 'SELECT status FROM users WHERE id=$1', [ws.user_id]);
-    if (owner?.status !== 'active') {
-      socket.close(WS_CLOSE.forbidden, 'account deactivated');
-      return null;
-    }
+    const { ws } = found;
     const conn: RunnerConn = {
       socket,
       workstationId: ws.id,

@@ -159,6 +159,7 @@ test('record the getting-started video', async ({ browser }) => {
     await expect(page.getByTestId('install-steps')).toBeVisible();
     await page.getByTestId('install-steps').scrollIntoViewIfNeeded();
     await pause(2500);
+    await click(page, page.getByTestId('get-install-command'));
     await page.getByTestId('install-progress').scrollIntoViewIfNeeded();
     await pause(2500);
     await page.keyboard.press('Escape');

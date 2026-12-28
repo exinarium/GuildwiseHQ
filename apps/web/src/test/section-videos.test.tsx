@@ -11,7 +11,10 @@ import { ARTICLES, articleBySlug } from '../help/articles.ts';
 import { Markdown } from '../help/Markdown.tsx';
 import { resetVideoManifest } from '../lib/video-manifest.ts';
 import {
+  CURRENT_SCREENS,
   GETTING_STARTED_SLUG,
+  hiddenHelpSections,
+  isHiddenHelpRef,
   navIdForPath,
   publishedVideo,
   SECTION_VIDEOS,
@@ -20,6 +23,11 @@ import {
   videosForArticle,
 } from '../lib/videos.ts';
 import { serveVideos } from './video-fixtures.ts';
+import { markCurrent, markOld, withCurrentVideos } from './video-screens-helper.ts';
+
+// the paths of a shown video are tested with every video marked current; "version-1 recordings" below tests the
+// registry as it is (every recording shows the screens before 2.0, so none is shown)
+withCurrentVideos();
 
 /** The media service lists and serves the chapters JSON of the given slugs; every other URL answers with the HTML fallback page. */
 const serve = (...slugs: string[]) => serveVideos({ listed: slugs });
@@ -140,7 +148,7 @@ describe('the video registry', () => {
     expect(navIdForPath('/settings')).toBe('settings');
     expect(navIdForPath('/settings/org')).toBe('organization');
     expect(navIdForPath('/settings/vaults')).toBe('vaults');
-    expect(navIdForPath('/workstations/w1/integrations')).toBe('integrations');
+    expect(navIdForPath('/settings/computers/w1/integrations')).toBe('integrations');
     expect(navIdForPath('/help/desk')).toBe('help');
     expect(navIdForPath('/platform/orgs')).toBe('platform');
   });
@@ -356,5 +364,74 @@ describe('a video in a tour card', () => {
     // TourVideo tells the card from an effect, which React runs in a later task than the commit that findBy saw
     // (the update comes from the fetch chain, outside act): wait for the effect instead of assuming it already ran.
     await waitFor(() => expect(shown).toHaveBeenLastCalledWith(true));
+  });
+});
+
+describe('version-1 recordings', () => {
+  // the registry as it ships: every recording shows the screens before the 2.0 navigation
+  beforeEach(() => markOld());
+
+  it('every video records the screens it shows, and no recording of older screens is shown', () => {
+    for (const [slug, e] of Object.entries(SECTION_VIDEOS)) {
+      expect(e.screens, slug).toBeLessThan(CURRENT_SCREENS);
+      expect(publishedVideo(slug), slug).toBeUndefined();
+      if (e.nav) expect(videoForNav(e.nav), slug).toBeUndefined();
+      const [article] = e.help.split('#');
+      expect(videosForArticle(article as string), slug).toEqual([]);
+      for (const p of e.paths ?? []) expect(videoForPath(p), slug).toBeUndefined();
+    }
+    expect(videoForPath('/desk')).toBeUndefined();
+    expect(videoForPath('/settings/providers')).toBeUndefined();
+  });
+
+  it('marking a recording current shows it again, and only that one', () => {
+    markCurrent('desk');
+    expect(publishedVideo('desk')?.title).toBe('Your Desk');
+    expect(videoForNav('desk')?.slug).toBe('desk');
+    expect(videosForArticle('desk').map((v) => [v.slug, v.anchor])).toEqual([['desk', 'desk-items']]);
+    expect(videoForPath('/desk')?.slug).toBe('desk');
+    expect(videoForNav('board')).toBeUndefined();
+    // a current recording whose files are not there yet stays hidden
+    unpublish('desk');
+    expect(publishedVideo('desk')).toBeUndefined();
+  });
+
+  it('hides the Help sections that only talk about videos while none of their videos is shown', () => {
+    expect([...hiddenHelpSections('getting-started')].sort()).toEqual([
+      'overview-video',
+      'training-video',
+      'videos',
+    ]);
+    expect(hiddenHelpSections('desk').size).toBe(0);
+    expect(isHiddenHelpRef('/help/getting-started#training-video')).toBe(true);
+    expect(isHiddenHelpRef('getting-started#videos')).toBe(true);
+    expect(isHiddenHelpRef('/help/getting-started#the-tour')).toBe(false);
+    expect(isHiddenHelpRef('/help/getting-started')).toBe(false);
+    markCurrent(GETTING_STARTED_SLUG);
+    expect(hiddenHelpSections('getting-started').has('training-video')).toBe(false);
+    markCurrent('desk');
+    expect(hiddenHelpSections('getting-started').has('videos')).toBe(false);
+    expect(hiddenHelpSections('getting-started').has('overview-video')).toBe(true);
+  });
+
+  it('the tour card and the page help show no player, button or request for a hidden recording', async () => {
+    const fetchMock = serve(...Object.keys(SECTION_VIDEOS));
+    const tour = render(<TourVideo slug="desk" onShown={() => {}} />);
+    await Promise.resolve();
+    expect(tour.container).toBeEmptyDOMElement();
+    tour.unmount();
+    const page = render(<PageVideo pathname="/desk" />);
+    await Promise.resolve();
+    expect(page.container).toBeEmptyDOMElement();
+    expect(screen.queryByRole('button', { name: 'Watch the video' })).toBeNull();
+    page.unmount();
+    const help = render(
+      <MemoryRouter>
+        <SectionVideo slug="desk" />
+      </MemoryRouter>,
+    );
+    await Promise.resolve();
+    expect(help.container).toBeEmptyDOMElement();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

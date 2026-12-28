@@ -39,6 +39,7 @@ async function openWindowsWizard(): Promise<string> {
   const add = page.getByTestId('add-workstation-empty').or(page.getByTestId('add-workstation-button'));
   await add.first().click();
   await page.getByTestId('os-windows').click();
+  await page.getByTestId('get-install-command').click();
   await expect(page.getByTestId('install-command')).toContainText("irm '");
   return tokenOf((await page.getByTestId('install-command').innerText()).trim());
 }

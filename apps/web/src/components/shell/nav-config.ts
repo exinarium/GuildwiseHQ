@@ -74,8 +74,8 @@ export const MOVED_GROUP_LABEL: Record<MovedGroup, string> = {
 
 /** Project pages with an entry of their own: the Board entry is not highlighted on them. */
 const OWN_ENTRY = /\/(backlog|environments|research)\/?$/;
-/** A computer's Integrations page: under /workstations, but the Integrations entry is highlighted. */
-const WORKSTATION_INTEGRATIONS = /^\/workstations\/[^/]+\/integrations/;
+/** A computer's Integrations page: under /settings/computers, but the Integrations entry is highlighted. */
+const WORKSTATION_INTEGRATIONS = /^\/settings\/computers\/[^/]+\/integrations/;
 
 export interface NavOptions {
   projectKey: string | null;
@@ -176,13 +176,14 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
     {
       id: 'workstations',
       label: 'Computers',
-      to: '/workstations',
+      to: '/settings/computers',
       icon: Server,
       aliases: ['Workstations'],
       group: 'organization',
       // a computer's Integrations page belongs to the Integrations entry
       match: (p) =>
-        (p === '/workstations' || p.startsWith('/workstations/')) && !WORKSTATION_INTEGRATIONS.test(p),
+        (p === '/settings/computers' || p.startsWith('/settings/computers/')) &&
+        !WORKSTATION_INTEGRATIONS.test(p),
     },
     {
       id: 'org-chart',

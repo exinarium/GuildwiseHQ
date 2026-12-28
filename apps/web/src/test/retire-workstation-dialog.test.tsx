@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { RetireWorkstationDialog } from '../components/workstations/RetireWorkstationDialog.tsx';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const USER = ID(1);
@@ -290,10 +290,47 @@ describe('removed workstations with agents (Workstations page)', () => {
     expect(screen.queryByTestId('stranded-workstations')).not.toBeNull();
   });
 
+  it('shows why the workstation was unlinked: left on uninstall', async () => {
+    role = 'owner';
+    const orig = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      url.split('?')[0] === '/api/agents/workstations'
+        ? json({
+            workstations: [
+              {
+                id: WS,
+                name: 'My workstation',
+                status: 'unlinked',
+                connected: false,
+                ownerName: 'Olga',
+                mine: true,
+                agentCount: 2,
+                runningCount: 0,
+                unlinkedBy: 'uninstall',
+              },
+            ],
+          })
+        : orig(url, init),
+    );
+    wrap(<Workstations />);
+    const section = await screen.findByTestId('stranded-workstations');
+    expect(section).toHaveTextContent('Left Guildwise when its runner was uninstalled');
+    // the hand-over stays as after an Unpair
+    await userEvent.click(screen.getByRole('button', { name: 'Hand over agents of My workstation' }));
+    expect(await screen.findByText('Retire My workstation?')).toBeVisible();
+  });
+
+  it('shows no reason line when the reason is not known', async () => {
+    role = 'owner';
+    wrap(<Workstations />);
+    await screen.findByTestId('stranded-workstations');
+    expect(screen.queryByTestId('stranded-reason')).toBeNull();
+  });
+
   it('a member sees no section', async () => {
     role = 'member';
     wrap(<Workstations />);
-    await screen.findByText('Workstations');
+    await screen.findByText('Computers');
     await waitFor(() => expect(screen.queryByTestId('stranded-workstations')).toBeNull());
     expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith('/api/agents/workstations'))).toBe(false);
   });

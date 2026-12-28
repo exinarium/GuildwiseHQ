@@ -56,7 +56,7 @@ export function AiSignIn() {
         <span className="font-semibold">Guildwise</span>
         <Button
           variant="secondary"
-          onClick={() => navigate(wsId ? `/workstations/${wsId}/integrations` : '/')}
+          onClick={() => navigate(wsId ? `/settings/computers/${wsId}/integrations` : '/')}
         >
           {DRAWN.saveAndClose}
         </Button>
@@ -450,7 +450,7 @@ function KeyDialog({
           <input type="radio" checked={provider === 'chatgpt'} onChange={() => setProvider('chatgpt')} />
           {UNDRAWN.keyFor.chatgpt}
         </label>
-        <Link to={`/workstations/${workstationId}/integrations`} className="underline">
+        <Link to={`/settings/computers/${workstationId}/integrations`} className="underline">
           {UNDRAWN.keyFor.other}
         </Link>
       </fieldset>

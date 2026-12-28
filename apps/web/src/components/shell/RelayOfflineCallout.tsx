@@ -29,8 +29,8 @@ export function RelayOfflineCallout({ notice }: { notice: RelayOfflineNotice }) 
       <p>
         The provider keeps the messages and sends them again. {notice.retryText} Start the runner on your
         workstation to receive them.{' '}
-        <Link to="/workstations" className="font-medium underline" data-testid="relay-offline-link">
-          Open Workstations
+        <Link to="/settings/computers" className="font-medium underline" data-testid="relay-offline-link">
+          Open Computers
         </Link>
       </p>
     </Callout>

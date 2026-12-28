@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { CONNECTABLE_FORGES } from '@aom/shared';
 import { execa } from 'execa';
 import { sandboxState } from '../adapters/claude-policy.ts';
+import { readOsRelease } from '../app-api/link.ts';
 import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { declaredPorts, readShmContainers, shmSockets } from '../box/test-service-shm.ts';
@@ -121,6 +122,7 @@ export function realDoctorProbes(o: {
       return readShmContainers(sockets, declaredPorts(recorded), 2000);
     },
     pgpFound: () => !!PgpTool.discover(),
+    osRelease: () => readOsRelease(),
     ytDlpLines: () => ytDlpDoctorLines(),
     pnpmLines: () => pnpmDoctorLines(toolchainsRoot()),
     policy: () => new PolicyStore().get(),

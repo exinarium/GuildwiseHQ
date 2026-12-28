@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OFFLINE_NOTICE_MS, offlineNotice } from '../pages/Workstations.tsx';
+import { OFFLINE_NOTICE_MS, offlineNotice } from '../lib/workstations.ts';
 
 /** UAT 1.10.0 finding 4: a runner that stayed offline all day showed only a grey dot. */
 describe('offlineNotice', () => {

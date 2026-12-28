@@ -534,7 +534,7 @@ export function EnvironmentDialog({
       <div className="flex flex-col gap-4" data-testid="environment-dialog">
         {runnerOld && step !== 'form' && (
           <Callout tone="warning" title="This computer needs an update first" data-testid="runner-outdated">
-            {runnerOld} Update it on the Workstations page, or choose another way.
+            {runnerOld} Update it on the Computers page, or choose another way.
           </Callout>
         )}
         <p className="text-xs text-subtle" role="status" aria-live="polite" data-testid="wizard-step">
@@ -640,7 +640,7 @@ export function EnvironmentDialog({
                   Add a server
                 </Button>
                 <Link
-                  to="/workstations"
+                  to="/settings/computers"
                   className="inline-flex min-h-8 items-center rounded-control border border-control px-3 text-sm font-medium hover:bg-sunken"
                 >
                   <Plus aria-hidden="true" className="mr-1 size-4" />

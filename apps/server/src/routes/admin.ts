@@ -11,7 +11,7 @@ export function adminRoutes(_ctx: Ctx) {
     fastify.all('/api/admin/*', async (req, reply) => {
       const url = req.url.split('?')[0] ?? '';
       const to = url.startsWith('/api/admin/workstations')
-        ? '/workstations'
+        ? '/settings/computers'
         : url.includes('invit')
           ? '/settings/org'
           : '/platform';

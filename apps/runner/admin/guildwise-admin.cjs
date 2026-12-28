@@ -10,6 +10,8 @@
  *
  *   guildwise-admin user create                     the dedicated `guildwise-runner` user (Linux useradd, macOS dscl)
  *   guildwise-admin service install|remove          the system unit / LaunchDaemon that runs the runner as that user
+ *   guildwise-admin command install|remove          the root-owned /usr/local/bin/<runner user> command (runs the runner as
+ *                                                   its user); exit 3: a file of that name that is not ours was left alone
  *   guildwise-admin docker rootless|host|shared|none  the runner's Docker (own rootless daemon by default)
  *   guildwise-admin cleanup-legacy                  remove what 1.10.0 dropped: sudoers, sealed sudo, deploy-compose
  *   guildwise-admin readers add|remove <user>       read-only `git fetch` access to the runner's own clones
@@ -863,6 +865,187 @@ function pairingDirs(sys, u, dataRoot) {
     dirs.push(e.dir === '.' ? dataRoot : path.posix.join(dataRoot, e.dir));
   }
   return dirs.length > 0 ? [...new Set(dirs)] : [dataRoot];
+}
+
+// ----------------------------------------------------------------------------------------------- short command
+
+/** One short command per runner: `/usr/local/bin/<runner user>`, on the default PATH of Linux and macOS. */
+const SHORT_COMMAND_DIR = '/usr/local/bin';
+/** `# guildwise-runner-command v<n> user=<user>`: the line that marks our command (the runner's check reads it too). */
+const SHORT_COMMAND_MARKER_RE = /^# guildwise-runner-command v[0-9]+ user=([a-z_][a-z0-9_-]{0,31})$/m;
+const SHORT_COMMAND_HEAD = 4096;
+
+function shortCommandPath(L) {
+  return `${SHORT_COMMAND_DIR}/${L.user}`;
+}
+
+/** The program the short command runs: the runner's own `~/.local/bin/guildwise-runner` link. */
+function shortCommandProgram(u) {
+  return checkSafeAbs(path.posix.join(u.home, '.local/bin/guildwise-runner'), 'the runner program');
+}
+
+/**
+ * The short command: a fixed shell wrapper that names its user and program literally and reads nothing else. Called as
+ * the runner user it runs the program directly; anyone else goes through sudo, as the full command of before did.
+ */
+function shortCommandText(user, program) {
+  checkUserName(user);
+  checkSafeAbs(program, 'the runner program');
+  return [
+    '#!/bin/sh',
+    `# guildwise-runner-command v1 user=${user}`,
+    `# Runs the Guildwise runner of this computer as ${user}. Written by guildwise-admin, owned by root and read-only;`,
+    '# the installer keeps it up to date and guildwise-admin uninstall removes it.',
+    `if [ "$(/usr/bin/id -un)" = '${user}' ]; then`,
+    `  exec '${program}' "$@"`,
+    'fi',
+    `exec /usr/bin/sudo -u '${user}' -H -- '${program}' "$@"`,
+    '',
+  ].join('\n');
+}
+
+/** The first bytes of a regular file, never through a link; '' when it cannot be read. */
+function readHead(sys, abs) {
+  let fd;
+  try {
+    fd = fs.openSync(P(sys, abs), fs.constants.O_RDONLY | noFollow());
+    const buf = Buffer.alloc(SHORT_COMMAND_HEAD);
+    const n = fs.readSync(fd, buf, 0, SHORT_COMMAND_HEAD, 0);
+    return buf.subarray(0, n).toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/** The user the marker line of a regular file at `abs` names; null for a link, a folder or a file without the marker. */
+function markerUser(sys, abs) {
+  const st = lstatOf(sys, abs);
+  if (!st || !st.isFile()) return null;
+  const m = SHORT_COMMAND_MARKER_RE.exec(readHead(sys, abs));
+  return m ? m[1] : null;
+}
+
+/** Our command of this runner: a regular file, owned by root, named after L.user, whose marker names L.user. */
+function isOurCommand(sys, L) {
+  const abs = shortCommandPath(L);
+  const st = lstatOf(sys, abs);
+  return Boolean(
+    st && st.isFile() && (st.uid === 0 || isTestOwner(sys, st.uid)) && markerUser(sys, abs) === L.user,
+  );
+}
+
+/** The uids and gids of every runner user on this computer (the folders of the command must not be theirs to write). */
+function runnerIds(sys, u) {
+  const uids = new Set([u.uid]);
+  const gids = new Set([u.gid]);
+  for (const n of listUserNames(sys)) {
+    if (!isRunnerUserName(n)) continue;
+    const o = n === u.name ? u : lookupUser(sys, n);
+    if (o) uids.add(o.uid);
+  }
+  const r = sys.run('id', ['-G', u.name]);
+  if (r.code === 0) for (const g of r.stdout.trim().split(/\s+/)) if (/^[0-9]+$/.test(g)) gids.add(Number(g));
+  return { uids, gids };
+}
+
+/**
+ * The folders up to /usr/local/bin: a missing one is created root-owned 0755 (a fresh Apple Silicon Mac has none); an
+ * existing one is never changed (Homebrew may own it on an Intel Mac), only checked: a runner user must not be able to
+ * write it, or it could replace the command in the administrator's PATH.
+ */
+function ensureCommandDir(sys, u) {
+  const dirs = ['/usr', '/usr/local', SHORT_COMMAND_DIR];
+  const lstat = sys.lstat || ((p) => fs.lstatSync(p, { throwIfNoEntry: false }));
+  for (const d of dirs) {
+    if (lstat(P(sys, d))) continue;
+    if (sys.dryRun) {
+      note(sys, `would create ${d}/ (owner root, mode 755)`);
+      continue;
+    }
+    fs.mkdirSync(P(sys, d), { mode: 0o755 });
+    const fd = fs.openSync(P(sys, d), fs.constants.O_RDONLY | (fs.constants.O_DIRECTORY || 0) | noFollow());
+    try {
+      sys.fchown(fd, 0, 0);
+      fs.fchmodSync(fd, 0o755);
+    } finally {
+      fs.closeSync(fd);
+    }
+    note(sys, `Created ${d}/ (owner root, mode 755).`);
+  }
+  const ids = runnerIds(sys, u);
+  for (const d of dirs) {
+    const st = lstat(P(sys, d));
+    if (!st) continue; // a dry run: it would be created as above
+    const writable =
+      st.isSymbolicLink() ||
+      !st.isDirectory() ||
+      ids.uids.has(st.uid) ||
+      (st.mode & 0o002) !== 0 ||
+      ((st.mode & 0o020) !== 0 && ids.gids.has(st.gid));
+    if (writable)
+      throw new AdminError(
+        `the runner user could write ${d} (or it is not a plain folder): the command ${shortCommandPath({ user: u.name })} is not placed`,
+      );
+  }
+}
+
+/**
+ * `command install`: the root-owned /usr/local/bin/<runner user> command. Placed when missing, restored when changed,
+ * left alone when it is current. A file of that name that is not ours is never touched: exit 3.
+ */
+function commandInstall(sys, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  const abs = shortCommandPath(L);
+  if (isWsl(sys)) {
+    note(sys, `No ${abs} inside WSL: Windows runs the runner through wsl.exe.`);
+    return 0;
+  }
+  const u = lookupUser(sys, L.user);
+  if (!u) {
+    if (sys.dryRun) {
+      note(sys, `would write ${abs} (mode 755) once the user ${L.user} exists`);
+      return 0;
+    }
+    throw new AdminError(`user ${L.user} does not exist: run \`${adminHint(L, ['user', 'create'])}\` first`);
+  }
+  const want = shortCommandText(u.name, shortCommandProgram(u));
+  ensureCommandDir(sys, u);
+  const st = lstatOf(sys, abs);
+  if (st) {
+    if (markerUser(sys, abs) !== L.user) {
+      if (sys.dryRun) note(sys, `would leave ${abs} (not ours)`);
+      sys.err(`guildwise-admin: ${abs} is not a Guildwise command: left as it is`);
+      return 3;
+    }
+    if (
+      (st.uid === 0 || isTestOwner(sys, st.uid)) &&
+      (st.mode & 0o7777) === 0o755 &&
+      readHead(sys, abs) === want
+    ) {
+      note(sys, `${abs} is in place (unchanged).`);
+      return 0;
+    }
+  }
+  writeRootFile(sys, abs, want, 0o755);
+  if (!sys.dryRun) note(sys, `Wrote ${abs} (runs the runner as ${u.name}).`);
+  return 0;
+}
+
+/** `command remove`: removes the command of this runner, only when it is ours. */
+function commandRemove(sys, opts = {}) {
+  const L = opts.L || DEFAULT_LAYOUT;
+  const abs = shortCommandPath(L);
+  if (isOurCommand(sys, L)) {
+    if (sys.dryRun) note(sys, `would remove ${abs}`);
+    else {
+      removeRootPath(sys, abs);
+      note(sys, `Removed ${abs}.`);
+    }
+  } else if (lstatOf(sys, abs)) note(sys, `${abs} is not a Guildwise command of ${L.user}: left as it is.`);
+  else note(sys, `${abs} is not there.`);
+  return 0;
 }
 
 // ----------------------------------------------------------------------------------------------- docker
@@ -1908,6 +2091,16 @@ function verifyInstall(sys, opts = {}) {
     !fs.existsSync(P(sys, L.mergeCheckUnit))
   )
     problems.push(`${L.mergeCheckUnit} is missing (run \`${adminHint(L, ['fix', 'merge-check-unit'])}\`)`);
+  // the short command (missing is fine: an older install or WSL); ours must stay root's and read-only
+  const cmd = shortCommandPath(L);
+  const cmdSt = lstatOf(sys, cmd);
+  if (cmdSt && markerUser(sys, cmd) === L.user) {
+    if (cmdSt.uid !== rootUid) problems.push(`${cmd} is not owned by root (run the installer again)`);
+    if (cmdSt.mode & 0o022)
+      problems.push(
+        `${cmd} is writable by group or others (mode ${(cmdSt.mode & 0o777).toString(8)}; run the installer again)`,
+      );
+  }
   if (u) {
     const pathVars = [sys.env.PATH || '', ...securePaths(sys)];
     for (const v of pathVars)
@@ -2037,6 +2230,14 @@ async function apply(sys, o) {
       mergeCheckCpu: o['merge-check-cpu'],
       mergeCheckMemory: o['merge-check-memory'],
     });
+    // never fatal: a file of that name that is not ours stays as it is (commandInstall said so), and a folder the runner
+    // could write gets no command; the full command still works in both cases
+    try {
+      commandInstall(sys, { L });
+    } catch (e) {
+      if (!(e instanceof AdminError)) throw e;
+      note(sys, `No short command: ${e.message}`);
+    }
   } else {
     user = o.user || sys.env.SUDO_USER;
     if (!user) throw new AdminError('with --runner-user current, name the user: --user <name>');
@@ -2793,14 +2994,34 @@ function uninstallPlan(sys, L, ctx) {
       () => serviceRemove(sys, { L }),
     );
 
+  // only this runner's own command: another runner's, or a file of that name that is not ours, stays (staysList)
+  if (!person) {
+    const cmd = shortCommandPath(L);
+    add(
+      'command',
+      `Command ${cmd} (runs the runner as ${L.user})`,
+      () => isOurCommand(sys, L),
+      () => {
+        if (isOurCommand(sys, L)) removeRootPath(sys, cmd);
+      },
+    );
+  }
+
   add(
     'pairings',
-    `Pairings with servers, forgotten on this computer (${ctx.servers.map((s) => `${s.label} on ${s.serverUrl}`).join(', ') || 'none'})`,
+    `Pairings with servers: each server is told this computer leaves, then the pairing is forgotten on this computer (${ctx.servers.map((s) => `${s.label} on ${s.serverUrl}`).join(', ') || 'none'})`,
     () =>
       Boolean(u && exists(u.home) && exists(path.posix.join(ctx.dataRoot, 'pairings.json'))) &&
       ctx.servers.length > 0,
     () => {
       for (const s of ctx.servers) {
+        // First tell the server that this computer leaves (Guildwise unlinks it): the token and the signed release it
+        // needs are still here. One server failing never stops the others.
+        try {
+          leaveServerAs(sys, u, ctx, s);
+        } catch (e) {
+          note(sys, retireByHandLine(s, `the leave failed: ${printable(e && e.message ? e.message : e)}`));
+        }
         const c = asRunner(sys, u, ['unpair', s.id, ...(ctx.dataDir ? ['--data-dir', ctx.dataRoot] : [])]);
         const r = sys.run(c.cmd, c.args, { timeoutMs: 60000 });
         note(
@@ -3069,6 +3290,8 @@ function staysList(sys, L, ctx) {
   if (ctx.mode === 'current')
     stays.push(`The user ${ctx.user.name}, their home folder, groups and subordinate ids.`);
   for (const o of ctx.others) stays.push(`The other runner ${o}, its service and its files.`);
+  if (ctx.mode !== 'current' && lstatOf(sys, shortCommandPath(L)) && !isOurCommand(sys, L))
+    stays.push(`${shortCommandPath(L)}: not a Guildwise command, left as it is.`);
   if (ctx.others.length && !L.instance)
     stays.push(`The shared tools in ${ADMIN_DIR} (guildwise-admin, node): another runner still uses them.`);
   if (sharesDedicated(L, ctx))
@@ -3103,11 +3326,63 @@ function checkUninstallDataDir(sys, u, dataRoot) {
     );
 }
 
+/** The Computers page of a server, where Retire is (Settings > Computers). */
+function computersPage(serverUrl) {
+  return `${String(serverUrl).replace(/\/+$/, '')}/settings/computers`;
+}
+
 function retireLines(servers) {
   return servers.map(
     (s) =>
-      `Guildwise is not told: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page) after this.`,
+      `Guildwise is told that ${s.label} leaves ${s.serverUrl}. If that server cannot be told, retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}) by hand after this.`,
   );
+}
+
+const LEAVE_OUTCOMES = new Set(['left', 'already_unlinked', 'refused', 'older_server', 'unreachable']);
+
+/** What `guildwise-runner leave --json` printed (its last stdout line), read as data; null when it is not that. */
+function parseLeaveResult(stdout) {
+  const last = String(stdout || '')
+    .trim()
+    .split('\n')
+    .pop();
+  try {
+    const r = JSON.parse(last || '');
+    if (!r || typeof r !== 'object' || !LEAVE_OUTCOMES.has(r.outcome)) return null;
+    return { outcome: r.outcome, detail: printable(typeof r.detail === 'string' ? r.detail : '') };
+  } catch {
+    return null;
+  }
+}
+
+function retireByHandLine(s, detail) {
+  return `Could not tell ${s.serverUrl} that ${s.label} leaves (${detail}): retire it in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}) by hand.`;
+}
+
+/**
+ * Runs the runner's own `leave <pairing> --json` as the runner user (or the person): the server unlinks the computer.
+ * Bounded: the runner gives up after 15 s, the process after 45 s. Records a server that unlinked it in `ctx.left`.
+ */
+function leaveServerAs(sys, u, ctx, s) {
+  const c = asRunner(sys, u, ['leave', s.id, '--json', ...(ctx.dataDir ? ['--data-dir', ctx.dataRoot] : [])]);
+  const r = sys.run(c.cmd, c.args, { timeoutMs: 45000 });
+  const res = parseLeaveResult(r.stdout) || {
+    outcome: 'not_told',
+    detail: 'the runner on this computer could not ask the server (too old or it failed)',
+  };
+  if (res.outcome === 'left' || res.outcome === 'already_unlinked') {
+    ctx.left.add(s.id);
+    if (ctx.saveRecord) ctx.saveRecord();
+  }
+  note(
+    sys,
+    res.outcome === 'left'
+      ? `Guildwise ${s.serverUrl} unlinked ${s.label}.`
+      : res.outcome === 'already_unlinked'
+        ? `${s.label} was already unlinked on ${s.serverUrl}.`
+        : retireByHandLine(s, res.detail),
+  );
+  return res;
 }
 
 /**
@@ -3154,9 +3429,15 @@ async function uninstall(sys, opts = {}) {
     servers: homeThere ? readServers(sys, u, dataRoot) : [],
     operator: homeThere ? readOperator(sys, u, dataRoot) : null,
     others: otherRunners(sys, L, mode === 'current' ? null : L.user),
+    /** Ids of the servers that unlinked this computer (the leave), kept in the progress record across a rerun. */
+    left: new Set(),
+    saveRecord: null,
   };
   if (record && record.user === name) {
     if (!ctx.servers.length && Array.isArray(record.servers)) ctx.servers = readServersFrom(record.servers);
+    if (Array.isArray(record.left))
+      for (const id of record.left)
+        if (typeof id === 'string' && ctx.servers.some((s) => s.id === id)) ctx.left.add(id);
     if (!ctx.operator && typeof record.operator === 'string' && USER_RE.test(record.operator))
       ctx.operator = record.operator;
   }
@@ -3206,25 +3487,33 @@ async function uninstall(sys, opts = {}) {
       return 1;
     }
   }
-  if (u)
-    writeRootFile(
-      sys,
-      recordPath,
-      `${JSON.stringify({
-        version: 1,
-        user: name,
-        uid: u.uid,
-        gid: u.gid,
-        home: u.home,
-        mode,
-        servers: ctx.servers,
-        operator: ctx.operator,
-        startedAt: (record && record.startedAt) || sys.now().toISOString(),
-      })}\n`,
-      0o600,
-    );
+  const startedAt = (record && record.startedAt) || sys.now().toISOString();
+  if (u) {
+    ctx.saveRecord = () =>
+      writeRootFile(
+        sys,
+        recordPath,
+        `${JSON.stringify({
+          version: 1,
+          user: name,
+          uid: u.uid,
+          gid: u.gid,
+          home: u.home,
+          mode,
+          servers: ctx.servers,
+          left: [...ctx.left],
+          operator: ctx.operator,
+          startedAt,
+        })}\n`,
+        0o600,
+      );
+    ctx.saveRecord();
+  }
   for (const i of items) {
-    if (i.key === 'tools') removeRootPath(sys, recordPath);
+    if (i.key === 'tools') {
+      removeRootPath(sys, recordPath);
+      ctx.saveRecord = null;
+    }
     if (!i.present()) {
       note(sys, `Already gone: ${i.label}`);
       continue;
@@ -3236,7 +3525,12 @@ async function uninstall(sys, opts = {}) {
   removeIfEmpty(sys, STATE_DIR);
   note(sys, `Runner ${name} is removed.`);
   for (const s of ctx.servers)
-    note(sys, `Still to do: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page).`);
+    note(
+      sys,
+      ctx.left.has(s.id)
+        ? `${s.label} is unlinked on ${s.serverUrl}.`
+        : `Still to do: retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}).`,
+    );
   note(sys, 'Stayed on this computer:');
   for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);
   note(
@@ -3259,6 +3553,8 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   user create
   service install [--runner-root <dir>] [--ca-file <pem>] [--start]
                   [--merge-check-cpu <n>%] [--merge-check-memory <n>G] | service remove
+  command install | command remove   (/usr/local/bin/<runner user>: runs the runner as its user; exit 3: a file of
+                                      that name that is not a Guildwise command was left as it is)
   docker rootless|none [--user <name>]
   docker host --accept-root-equivalent [--desktop-socket /Users/<u>/.docker/run/docker.sock (macOS)]
   docker shared --docker-socket <path> --accept-shared-daemon
@@ -3357,6 +3653,8 @@ async function main(argv, sys = realSystem()) {
         mergeCheckMemory: o['merge-check-memory'],
       });
     else if (cmd === 'service' && sub === 'remove') serviceRemove(sys, { L });
+    else if (cmd === 'command' && sub === 'install') return commandInstall(sys, { L });
+    else if (cmd === 'command' && sub === 'remove') return commandRemove(sys, { L });
     else if (cmd === 'service' && ['start', 'stop', 'restart'].includes(sub)) {
       const progress = openProgress(sys, o['progress-file']);
       progress({ step: 'service', status: 'running', detail: sub });
@@ -3451,6 +3749,9 @@ module.exports = {
   mergeCheckTotals,
   PROGRESS_DIR,
   bwrapProfileText,
+  SHORT_COMMAND_DIR,
+  SHORT_COMMAND_MARKER_RE,
+  shortCommandText,
 };
 
 if (require.main === module) {

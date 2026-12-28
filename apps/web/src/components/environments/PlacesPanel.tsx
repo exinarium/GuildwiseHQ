@@ -216,7 +216,7 @@ export function PlacesPanel({
             Add a server
           </Button>
           <a
-            href="/workstations"
+            href="/settings/computers"
             className="inline-flex h-9 items-center justify-center gap-1 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken [@media(pointer:coarse)]:h-11"
             data-testid="places-add-computer"
           >

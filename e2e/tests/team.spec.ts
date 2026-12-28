@@ -215,13 +215,35 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
   await page.goto(`/workstations/${workstationId}/integrations`);
   const picker = page.getByTestId('plan-picker');
   await expect(picker).toContainText('Which Claude plan is this?');
-  await picker.getByRole('radio', { name: /Claude Max 20x/ }).check();
+  await picker.getByRole('radio', { name: /Ultra \(Max 20x\)/ }).check();
   await picker.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByTestId('account-plan-line').first()).toContainText(
-    'Claude Max 20x · 3 agents at once',
+    'Ultra (Max 20x) · 10 agents at once',
   );
   await page.goto('/team');
-  await expect(page.getByTestId('team-capacity')).toContainText('of 3 seats busy');
+  await expect(page.getByTestId('team-capacity')).toContainText('of 10 seats busy');
+
+  // Change: pick another plan, then cancel leaves it as it is
+  await page.goto(`/workstations/${workstationId}/integrations`);
+  await expect(page.getByTestId('estimate-note').first()).toBeVisible();
+  await expect(page.getByTestId('shift-limit-link').first()).toHaveAttribute(
+    'href',
+    /\/settings\/computers\?open=/,
+  );
+  await page.getByTestId('change-plan').first().click();
+  await page
+    .getByTestId('plan-picker')
+    .getByRole('radio', { name: /Claude Max 5x/ })
+    .check();
+  await page.getByTestId('plan-picker').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByTestId('account-plan-line').first()).toContainText(
+    'Claude Max 5x · 3 agents at once',
+  );
+  await page.getByTestId('change-plan').first().click();
+  await page.getByTestId('plan-picker').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByTestId('account-plan-line').first()).toContainText(
+    'Claude Max 5x · 3 agents at once',
+  );
 
   // an API key sign-in reads as the API key row
   await setRuntimes([acct({ source: 'api_key', plan: undefined, planFacts: { apiKey: true } })]);

@@ -6,7 +6,7 @@ import {
   slugOfInfoUrl,
   versionedUrl,
 } from '../../lib/video-manifest.ts';
-import { GETTING_STARTED_SLUG, videoInfoUrl } from '../../lib/videos.ts';
+import { GETTING_STARTED_SLUG, publishedVideo, videoInfoUrl } from '../../lib/videos.ts';
 
 /** What the harness of `e2e/video/*.spec.ts` writes next to every video (seconds from the start). */
 export interface VideoInfo {
@@ -152,7 +152,8 @@ export function VideoPlayer({
  * the same).
  */
 export function GettingStartedVideo() {
-  const info = useVideoInfo();
+  // a recording of screens the app no longer has is not shown (and not even requested)
+  const info = useVideoInfo(publishedVideo(GETTING_STARTED_SLUG) ? VIDEO_INFO_URL : null);
   const [broken, setBroken] = useState(false);
   if (info === null || info === 'none' || broken) return null;
   return (

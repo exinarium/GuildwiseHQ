@@ -41,3 +41,12 @@ export const RESET = 'Reset to default';
 export const WHOLE_NUMBER = 'Enter a whole number from 1 to 50.';
 export const DEFAULT_COL = 'Default';
 export const PROVIDER_COL = 'Provider';
+/** Change: pick another plan for an account whose plan was chosen or read. */
+export const CHANGE = 'Change';
+export const changePlanLabel = (who: string) => `Change the plan of ${who}`;
+export const CANCEL = 'Cancel';
+export const changeText = (who: string) =>
+  `Choose the plan of ${who}. The number follows the plan you choose.`;
+/** The number is an estimate; the computer's "Shifts at once" setting is the limit. */
+export const ESTIMATE_NOT_LIMIT = 'This number is an estimate from your plan, not a limit.';
+export const SHIFT_LIMIT_LINK = 'Set how many agents this computer runs at once';

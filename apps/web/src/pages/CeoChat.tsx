@@ -33,7 +33,8 @@ export function CeoChat() {
   const standing = useCeoChat();
   const startNew = useStartCeoChat();
   const chats = useChats();
-  const prefill = (useLocation().state as CeoChatLocationState | null)?.ceoPrefill;
+  const location = useLocation();
+  const prefill = (location.state as CeoChatLocationState | null)?.ceoPrefill;
   const [standingId, setStandingId] = useState<string | null>(null);
   const [history, setHistory] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -161,7 +162,11 @@ export function CeoChat() {
               </button>
             </p>
           )}
-          <ChatPanel key={threadId} threadId={threadId} {...(prefill ? { initialDraft: prefill } : {})} />
+          <ChatPanel
+            key={threadId}
+            threadId={threadId}
+            {...(prefill ? { initialDraft: prefill, initialDraftKey: location.key } : {})}
+          />
         </div>
       </div>
 

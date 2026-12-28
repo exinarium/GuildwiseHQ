@@ -286,7 +286,7 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-error')).not.toHaveTextContent('DevOps gave up');
     expect(screen.getByTestId('run-devops-link')).toHaveAttribute(
       'href',
-      `/workstations?devopsRequest=${ID(60)}`,
+      `/settings/computers?devopsRequest=${ID(60)}`,
     );
     expect(screen.queryByTestId('run-stop')).toBeNull();
     await user.click(screen.getByTestId('run-retry'));
