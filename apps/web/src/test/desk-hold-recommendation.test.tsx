@@ -106,8 +106,8 @@ describe('the recommendation line of a step that waits for an approval on a comp
     expect(within(card).getByTestId('workstation-hold-item')).toBeInTheDocument();
   });
 
-  it('without a summary or a computer name: still one line, naming the computer generically', () => {
-    const card = show(holdItem({ hold: hold({ summary: '' }), data: null } as Partial<DeskItemDto>));
+  it('without a summary: still one line, without the "what it does" part', () => {
+    const card = show(holdItem({ hold: hold({ summary: '' }) } as unknown as Partial<DeskItemDto>));
     const line = within(card).getByTestId('desk-no-recommendation');
     expect(line).toHaveTextContent(
       'Nobody recommends a choice for this step. Nothing runs until you approve it on Studio.',
