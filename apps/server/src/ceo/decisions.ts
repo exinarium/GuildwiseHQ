@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { ceoName } from '../push/ceo-name.ts';
 import {
   CEO_DECISION_SUBKIND,
   type CompensationResult,
@@ -22,6 +21,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { DESK_VISIBLE, IS_CEO_DECISION_SQL, UNREVIEWED_CEO_DECISION_SQL } from '../queries/desk.ts';
 import { carrierProject } from './carrier.ts';
 import { acceptCompensation } from './compensation.ts';

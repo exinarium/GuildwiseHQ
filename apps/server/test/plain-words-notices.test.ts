@@ -88,7 +88,8 @@ const MESSAGE_ARG: Record<string, number> = {
  * Not in OLD_WORDS: the CEO named as a person, Agents as a page and a hard-coded CEO name (the role CEO stays). The
  * settings page is still labelled "Ada" in the web, so "Settings > Ada" names that label, not the CEO.
  */
-const CEO_AND_TEAM = /\b(the|your|The|Your) CEO\b|\bCEO agent\b|\b(under|on|in|the) Agents\b|(?<!Settings > )\bAda\b/;
+const CEO_AND_TEAM =
+  /\b(the|your|The|Your) CEO\b|\bCEO agent\b|\b(under|on|in|the) Agents\b|(?<!Settings > )\bAda\b/;
 const hasOldWord = (t: string) => OLD_WORDS.test(t) || CEO_AND_TEAM.test(t);
 /** Names a person types or reads as they are: a program, a user or folder name, a flag and a file name. */
 const NAMES = /[\w.]*-runner[\w.-]*|\brunner-[\w-]+|--[\w-]+|\b[\w-]+\.(tgz|sh|ps1|json|md)\b/g;

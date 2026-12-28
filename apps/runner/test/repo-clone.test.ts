@@ -32,7 +32,7 @@ function setup() {
       run: async (p) => {
         created.push(p);
         return createResult
-          ? { ok: false, error: 'gh is not installed on this workstation' }
+          ? { ok: false, error: 'gh is not installed on this computer' }
           : { ok: true, remoteUrl: 'x', localPath: join(root, 'made') };
       },
     },
