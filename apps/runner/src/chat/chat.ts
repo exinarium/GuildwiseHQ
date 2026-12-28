@@ -89,6 +89,7 @@ import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import type { RestartAfterReply } from '../restart-after-reply.ts';
 import {
@@ -1648,6 +1649,7 @@ export class ChatManager {
       {
         jiraSkill: await this.jiraSkill(msg),
         readFolders: folders,
+        runnerCommand: cliHint,
         // gate-fixes-2 F7b: a work mention is told it may change the card's folder, not "scratch only"
         ...(work && wt ? { work: { folder: wt } } : {}),
         ...(chatVaults.length

@@ -20,7 +20,7 @@ import { whoOf } from '../auth/org-context.ts';
 import { requireStepUp } from '../auth/step-up.ts';
 import { readRepoList, requestGitRecheck, requestRepoList } from '../commands/forges.ts';
 import { requestOrgFolder } from '../commands/org-folders.ts';
-import { requestGitHubAccess, requestGitSsh } from '../commands/repo-access.ts';
+import { readGitHubAccess, requestGitHubAccess, requestGitSsh } from '../commands/repo-access.ts';
 import { requestRepoSync } from '../commands/repo-sync.ts';
 import { requestToolchainRemove } from '../commands/toolchains.ts';
 import { requestUpdateCheck } from '../commands/update-check.ts';
@@ -212,9 +212,19 @@ export function workstationRoutes(ctx: Ctx) {
       { schema: { params: IdParamsSchema, body: GitHubAccessPayloadSchema } },
       async (req, reply) => {
         const s = await requireUser(ctx, req);
-        await requestGitHubAccess(ctx, s.user, req.params.id, req.body);
+        const commandId = await requestGitHubAccess(ctx, s.user, req.params.id, req.body);
         reply.code(202);
-        return { ok: true };
+        return { ok: true, commandId };
+      },
+    );
+
+    /** Where one GitHub access change is (pending, done, refused with a reason code, expired). */
+    app.get(
+      '/api/workstations/:id/github-access/:commandId',
+      { schema: { params: z.object({ id: z.uuid(), commandId: z.uuid() }) } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return readGitHubAccess(ctx, s.user, req.params.id, req.params.commandId);
       },
     );
 

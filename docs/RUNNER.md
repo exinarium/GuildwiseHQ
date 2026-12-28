@@ -1640,6 +1640,7 @@ aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host 
 aom git status [<provider>] | aom git connect <provider> [--host <h>]   # DevOps only: check or start this workstation's git host login
 aom git fetch|push --repo <dir> [<refspec>...]   # DevOps: the runner runs fetch or push in a registered clone (also for a git server on this computer or network)
 aom git fetch | merge-main | verify-merge   # architect only (investigate stages): the runner fetches origin, merges the latest main, checks a conflict resolution (`aom git push` is refused: agents never push)
+aom git update-branch [--resolve | --abort]   # builder (build stage): the runner brings the card branch up to date with origin's working branch outside the sandbox; use it instead of git rebase or git merge
 aom design --report <path> --summary "<text>" [--tests-only]   # architect: hand the designed card to build (outcome handoff); --tests-only: the Build stage goes to the tester
 aom design|design revise ... --size <n> --path "<folder or file>"... [--risk low|medium|high] [--seam "<title>: <folder>, <folder>"...]   # architect: size estimate in the project unit, paths touched, declared risk (only raises), split seams (2-8, needed when over budget)
 aom risk large --reason "<why>"                       # planner, architect: mark the card large (BA also small)
@@ -4296,7 +4297,32 @@ The architect (built-in role `architect`, claims every `investigate*` stage) is 
   tracked tree, a merge or rebase in progress, commits only on the local working branch or a missing identity leave the
   branch as it is (`failed`, the reason is in the shift text). After a move the shift text says from which commit to
   which, and the "Base commit" is the merged tip. The result is reported in `shift.started.branchUpdate` (the server
-  posts a card message on a conflict). Older runners ignore the field; a runner never does this without it.
+  posts a card message on a conflict). Older runners ignore the field; a runner never does this without it. During the
+  shift the builder can do the same with `aom git update-branch` (below).
+- **`aom git update-branch [--resolve | --abort]`** (rpc `git.update_branch`, `git/update-branch.ts`
+  `updateBranchInShift`, `prepare.updateBranchCommand`). The builder's one command to bring the card branch up to date
+  with origin's working branch during a shift; the builder uses it instead of `git rebase` or `git merge`, which fail in
+  the box on read-only folders (`scripts/`, `package.json`, the other `SANDBOX_STUB_NAMES`) and leave half-done files.
+  Every git step runs in the runner process, outside the box.
+  - Default: `mergeWorkingIntoCard`, the same function as the build-start update (reflog `(aom git update-branch)`).
+    Already up to date: it says so and makes no commit. Moved: it prints the old and the new commit. A conflict changes
+    nothing (no merge in progress, no files of the working branch left) and lists the files, with `--resolve` as the next
+    step, or, when a file is one the box cannot write, says the conflict cannot be resolved in this shift. Uncommitted
+    tracked changes or a merge or rebase in progress refuse it (commit first; `--abort`).
+  - `--resolve`: `mergeMainIntoCard` with the working branch as main: the runner writes every file that merges cleanly and
+    leaves only the conflicted ones for the builder (`git add`, `git commit --no-edit`, then `aom git verify-merge`, which
+    serves this merge too). A conflict in a file the box cannot write undoes the merge (`aborted_out_of_scope`).
+  - `--abort`: undoes a merge or rebase in progress and checks nothing of it is left; untracked files are never removed.
+  - On a move the runner advances the shift's base (`baseSha`, the main SHAs the guard exempts, the base tips), so what
+    the working branch brought in (an E2E spec, for instance) never counts as the builder's change. The state
+    (`ActiveShift.inShiftUpdate`) is persisted with the shift.
+  - The server decides at claim (`claim.ts` `updateBranchCommand`): offered for a card worktree that is not read-only;
+    `refused` is `stacked` (built on another card's branch, or in another card's worktree), `reviewed` (a classic card
+    after its review verdict: the reviewed commit is the one that lands) or `stage` (not the build stage). The runner
+    answers a refusal, an absent offer (an older server) or a role that may not commit and edit with a clear message.
+  - The shift instructions name the command (`updateBranchCommandNote`) only when it is offered and allowed, and the
+    build-start conflict note then says `aom git update-branch --resolve` instead of a merge in the box. An older runner
+    drops the unknown `prepare` key and its instructions stay as they were.
 - **Reports.** `aom design` / `aom investigate` send the outcome with `InvestigationData`. The runner commits leftovers,
   then checks the report: in the repository it must be a file inside the worktree (no symlink out), committed, and free of
   obvious secrets (`scanReportForSecrets`); the commit is attached. For the vault location the file is read from the

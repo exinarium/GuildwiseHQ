@@ -1373,6 +1373,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
       rebase: claim.rebase,
       ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
       ...(claim.updateBranch ? { updateBranch: claim.updateBranch } : {}),
+      ...(claim.updateBranchCommand ? { updateBranchCommand: claim.updateBranchCommand } : {}),
       ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
       ...(verdictDiffFrom.length ? { verdictDiffFrom } : {}),
     },

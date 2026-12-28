@@ -1,11 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  InstallerProgressRequestSchema,
-  PREFLIGHT_FIX_HINTS,
-  PREFLIGHT_FIXES,
-  type PreflightFixId,
-} from '@aom/shared';
+import { fixHintOf, InstallerProgressRequestSchema, PREFLIGHT_FIXES, runnerCommandText } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSh, type ShSetup, shHome } from './helpers/installer-sh.ts';
 
@@ -215,6 +210,7 @@ describe('fix_hint in the terminal installer', () => {
   const plain = (s: string) => s.replace(/^To do: /, '').replace(/\.$/, '');
 
   it('prints the same command or sentence as the shared fix table for every manual fix', () => {
+    const short = (sub: string) => runnerCommandText({ shortCli: 'guildwise-runner' }, sub).text;
     const manual = Object.values(PREFLIGHT_FIXES)
       .filter((f) => f.runAs === 'manual')
       .map((f) => f.id);
@@ -222,7 +218,7 @@ describe('fix_hint in the terminal installer', () => {
     setup = shHome();
     const r = runSh(
       setup,
-      // with the short command in place the installer's command is the one of the shared table
+      // with the short command in place the installer's command is the one the shared table builds for it
       `unset APPROVALS_URL\nSHORT_COMMAND=guildwise-runner\nfor id in ${manual.join(' ')}; do fix_hint manual "$id"; echo; done`,
     );
     const out = r.stdout.split('\n');
@@ -230,7 +226,7 @@ describe('fix_hint in the terminal installer', () => {
       const line = out[i] ?? '';
       expect(line, id).toMatch(/^To do: /);
       expect(line, id).not.toContain('see this check on the install page');
-      expect(plain(line), id).toBe(plain(PREFLIGHT_FIX_HINTS[id as PreflightFixId]));
+      expect(plain(line), id).toBe(plain(fixHintOf(id, short) ?? ''));
     });
   });
 

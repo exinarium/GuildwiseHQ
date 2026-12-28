@@ -1,4 +1,11 @@
-import { type GitAccessMethod, type GitHubAccessPayload, type GitSshPayload, streamId } from '@aom/shared';
+import {
+  type GitAccessMethod,
+  type GitHubAccessPayload,
+  type GitHubAccessStatusDto,
+  type GitSshPayload,
+  githubAccessRefusal,
+  streamId,
+} from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
@@ -92,25 +99,51 @@ export async function requestGitSsh(
 
 /**
  * GWP-247: where the team may work on GitHub and the default owner, changed on the computer that holds the sign-in
- * (`github.access`). Nothing is stored here; the answer is the next `git.report` (facts only, never a token).
+ * (`github.access`). Nothing is stored here; the answer is the next `git.report` (facts only, never a token). Returns
+ * the command id, so the page can read a refusal (`readGitHubAccess`).
  */
 export async function requestGitHubAccess(
   ctx: Ctx,
   user: AuthSession['user'],
   workstationId: string,
   body: GitHubAccessPayload,
-): Promise<void> {
+): Promise<string> {
   const w = await one(
     ctx.pool,
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
   if (!w) throw notFound('computer not found');
-  await enqueueRunnerCommand(
+  const commandId = await enqueueRunnerCommand(
     ctx.pool,
     workstationId,
     'github.access',
     body as unknown as Record<string, unknown>,
   );
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
+  return commandId;
+}
+
+/**
+ * Where one GitHub access change is: still waiting, taken, refused (with a stable reason code, never the runner's own
+ * text) or expired. Only the owner of the computer can read it; another user's computer or another command is not found.
+ */
+export async function readGitHubAccess(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  workstationId: string,
+  commandId: string,
+): Promise<GitHubAccessStatusDto> {
+  const r = await one(
+    ctx.pool,
+    `SELECT c.status, c.last_error, c.expires_at FROM runner_commands c
+       JOIN workstations w ON w.id = c.workstation_id
+      WHERE c.id=$1 AND c.workstation_id=$2 AND c.type='github.access' AND w.user_id=$3`,
+    [commandId, workstationId, user.id],
+  );
+  if (!r) throw notFound('request not found');
+  if (r.status === 'done') return { state: 'done', reason: null };
+  if (r.status === 'failed') return { state: 'refused', reason: githubAccessRefusal(r.last_error) };
+  if (r.expires_at && +new Date(r.expires_at) < +ctx.clock.now()) return { state: 'expired', reason: null };
+  return { state: 'pending', reason: null };
 }
