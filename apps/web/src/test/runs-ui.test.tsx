@@ -719,6 +719,8 @@ describe('run and test settings', () => {
     const user = userEvent.setup();
     wrap(<RunSettingsTechnical projectId={PROJECT} canEdit />);
     await screen.findByTestId('run-instructions');
+    // the service rows render after the instructions: wait for them under load
+    await waitFor(() => expect(screen.getAllByLabelText('Ports').length).toBeGreaterThan(1));
     const ports = screen.getAllByLabelText('Ports')[1] as HTMLElement;
     await user.clear(ports);
     await user.type(ports, 'nonsense');

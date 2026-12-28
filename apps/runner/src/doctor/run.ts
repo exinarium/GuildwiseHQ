@@ -67,11 +67,65 @@ const timedOut = (id: string, title: string, lineName: string, ms: number) => ()
     `${title} did not answer within ${Math.round(ms / 1000)} seconds; check again.`,
   );
 
+/** A check the runner runs again alone, after a sign-in or access change. */
+export type RecheckPart = 'ai-sign-in' | 'git-host';
+/** The one record each part gives. */
+export const PART_RECORD_ID = {
+  'ai-sign-in': 'ai-runtime-sign-in',
+  'git-host': 'git-host-sign-in',
+} as const satisfies Record<RecheckPart, string>;
+
+const scaled = (p: NewCheckProbes) => (ms: number) => Math.max(1, Math.round(ms * (p.timeoutScale ?? 1)));
+
+/** The code host check (one record, `git-host-sign-in`) for the clones' remotes. */
+export function gitHostPart(p: NewCheckProbes, remotes: string[]): Promise<Evaluated> {
+  const t = scaled(p);
+  return withTimeout(
+    async () =>
+      gitHostCheck({
+        connections: await p.gitConnections(),
+        remotes,
+        liveSsh: p.liveSsh,
+        ...(p.github ? { github: p.github } : {}),
+      }),
+    t(GIT_HOST_TIMEOUT_MS),
+    timedOut(PART_RECORD_ID['git-host'], GIT_HOST_TITLE, 'code hosting', t(GIT_HOST_TIMEOUT_MS)),
+  );
+}
+
+/** The AI sign-in check (one record, `ai-runtime-sign-in`). */
+export function aiSignInPart(p: NewCheckProbes): Promise<Evaluated> {
+  const t = scaled(p);
+  return withTimeout(
+    () => aiSignInCheck(p.ai),
+    t(AI_SIGN_IN_TIMEOUT_MS),
+    timedOut(PART_RECORD_ID['ai-sign-in'], AI_SIGN_IN_TITLE, 'AI account', t(AI_SIGN_IN_TIMEOUT_MS)),
+  );
+}
+
+/**
+ * One check alone (after a sign-in or access change): the same probes and timeouts as the full run. The code host
+ * check scans the same clones as the full run, for their remotes.
+ */
+export async function evaluateDoctorPart(p: DoctorProbes, part: RecheckPart): Promise<Evaluated> {
+  if (part === 'ai-sign-in') return aiSignInPart(p);
+  let roots: string[] = [];
+  try {
+    roots = p.loadConfig(p.paths.config).repoRoots;
+  } catch {
+    // No settings: the full run reports that; this check then sees no clones.
+  }
+  const scanned = roots.length ? await p.scanAllRepos(roots) : [];
+  return gitHostPart(
+    p,
+    scanned.map((r) => r.remoteUrl).filter((u): u is string => !!u),
+  );
+}
+
 /** Every check, in the printed order: the existing lines first, then the new checks. */
 export async function evaluateDoctor(p: DoctorProbes): Promise<Evaluated[]> {
   const legacy = await evaluateLegacy(p);
-  const scale = p.timeoutScale ?? 1;
-  const t = (ms: number) => Math.max(1, Math.round(ms * scale));
+  const t = scaled(p);
   const remotes = legacy.scanned.map((r) => r.remoteUrl).filter((u): u is string => !!u);
   const fresh = await Promise.all([
     withTimeout(
@@ -79,22 +133,8 @@ export async function evaluateDoctor(p: DoctorProbes): Promise<Evaluated[]> {
       t(DISK_TIMEOUT_MS),
       timedOut('free-disk', FREE_DISK_TITLE, 'disk space', t(DISK_TIMEOUT_MS)),
     ),
-    withTimeout(
-      async () =>
-        gitHostCheck({
-          connections: await p.gitConnections(),
-          remotes,
-          liveSsh: p.liveSsh,
-          ...(p.github ? { github: p.github } : {}),
-        }),
-      t(GIT_HOST_TIMEOUT_MS),
-      timedOut('git-host-sign-in', GIT_HOST_TITLE, 'code hosting', t(GIT_HOST_TIMEOUT_MS)),
-    ),
-    withTimeout(
-      () => aiSignInCheck(p.ai),
-      t(AI_SIGN_IN_TIMEOUT_MS),
-      timedOut('ai-runtime-sign-in', AI_SIGN_IN_TITLE, 'AI account', t(AI_SIGN_IN_TIMEOUT_MS)),
-    ),
+    gitHostPart(p, remotes),
+    aiSignInPart(p),
     withTimeout(
       () => passkeyCheck(p.passkey),
       t(PASSKEY_TIMEOUT_MS),

@@ -1,4 +1,4 @@
-import type { HealthComputer, OrgHealthResponse } from '@aom/shared';
+import type { HealthComputer, OrgHealthResponse, PreflightCheck } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -7,6 +7,7 @@ import { buildHealthLines, fixFor, offlineSpan, whatWaits } from '../components/
 import { reconnectStep, SettingsComputers } from '../pages/settings/SettingsComputers.tsx';
 import { SETTINGS_NAV, SettingsLayout } from '../pages/settings/SettingsLayout.tsx';
 import { SettingsOverview } from '../pages/settings/SettingsOverview.tsx';
+import { LiveSocket } from '../ws/socket.ts';
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const NOW = Date.parse('2026-12-16T12:00:00.000Z');
@@ -224,8 +225,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderAt(path: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+function renderAt(
+  path: string,
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[path]}>
@@ -414,5 +417,67 @@ describe('Settings > Computers', () => {
     await waitFor(() =>
       expect(screen.getByTestId(`offline-${U(1)}`)).not.toHaveTextContent('Dana work here.'),
     );
+  });
+});
+
+describe('a new check report reaches the open page by itself', () => {
+  const withAi = (ai: PreflightCheck) =>
+    computer({
+      preflight: {
+        checkedAt: iso(0),
+        checks: [ok('sandbox', 'Sandbox'), ai, ok('git-host-sign-in', 'Code hosting', 'GitHub connected.')],
+      },
+    });
+  const signedOut = () =>
+    withAi({
+      id: 'ai-runtime-sign-in',
+      title: 'Claude Code',
+      detail: 'Not signed in.',
+      state: 'needs_you',
+      fixId: 'sign-in-ai',
+    });
+  const signedIn = () => withAi(ok('ai-runtime-sign-in', 'Claude Code', 'Signed in.'));
+  const live = () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return { qc, socket: new LiveSocket(qc) };
+  };
+
+  it('Overview: the AI line turns green after preflight.changed, with no reload', async () => {
+    reply = data([signedOut()]);
+    const { qc, socket } = live();
+    renderAt('/settings', qc);
+    await waitFor(() => expect(screen.getByTestId('health-line-ai')).toHaveTextContent('Not signed in'));
+    reply = data([signedIn()]);
+    socket.handle({ type: 'preflight.changed', workstationId: U(1) });
+    await waitFor(() =>
+      expect(screen.getByTestId('health-line-ai')).toHaveTextContent('Claude Code signed in'),
+    );
+  });
+
+  it('Computers: the page takes the new report after preflight.changed, with no reload', async () => {
+    reply = data([signedOut()]);
+    const { qc, socket } = live();
+    renderAt('/settings/computers', qc);
+    await waitFor(() =>
+      expect(
+        qc.getQueryData<OrgHealthResponse>(['org-health'])?.computers[0]?.preflight?.checks[1]?.state,
+      ).toBe('needs_you'),
+    );
+    reply = data([signedIn()]);
+    socket.handle({ type: 'preflight.changed', workstationId: U(1) });
+    await waitFor(() =>
+      expect(
+        qc.getQueryData<OrgHealthResponse>(['org-health'])?.computers[0]?.preflight?.checks[1]?.state,
+      ).toBe('ok'),
+    );
+  });
+
+  it('preflight.changed refetches only the health report', () => {
+    const { qc, socket } = live();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    socket.handle({ type: 'preflight.changed', workstationId: U(1) });
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: unknown[] }).queryKey)).toEqual([['org-health']]);
   });
 });
