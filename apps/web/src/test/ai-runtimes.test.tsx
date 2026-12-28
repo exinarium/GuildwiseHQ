@@ -145,7 +145,12 @@ function Tiles() {
   const q = useWorkstationIntegrations(WS);
   const d = useAiRuntimes(WS);
   if (!q.data || !d.data) return null;
-  const ctx: PageCtx = { workstationId: WS, workstationName: q.data.workstation.name, page: q.data };
+  const ctx: PageCtx = {
+    workstationId: WS,
+    workstationName: q.data.workstation.name,
+    page: q.data,
+    runner: null,
+  };
   const focus = parseFocus(sp.get('focus'));
   const connect = sp.get('connect') === '1';
   return (

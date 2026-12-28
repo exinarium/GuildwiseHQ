@@ -220,7 +220,12 @@ const wrap = (el: React.ReactElement, path = '/') =>
 function SettingsTiles({ tileFocus }: { tileFocus?: string }) {
   const q = useWorkstationIntegrations(WS);
   if (!q.data) return null;
-  const ctx: PageCtx = { workstationId: WS, workstationName: q.data.workstation.name, page: q.data };
+  const ctx: PageCtx = {
+    workstationId: WS,
+    workstationName: q.data.workstation.name,
+    page: q.data,
+    runner: null,
+  };
   const f = parseFocus(tileFocus ?? null);
   return (
     <div>

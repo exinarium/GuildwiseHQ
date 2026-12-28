@@ -161,8 +161,10 @@ describe('Computers page: code hosts', () => {
     const user = userEvent.setup();
     wrap(<ConnectHelper provider="azure-devops" workstationId={station(gitState).id} />);
     const helper = await screen.findByTestId('connect-azure-devops');
-    expect(within(helper).getByText(/git-connect azure-devops/).textContent).toBe(
-      'guildwise-runner git-connect azure-devops --organization <your-organization>',
+    await waitFor(() =>
+      expect(within(helper).getByText(/git-connect azure-devops/).textContent).toBe(
+        'guildwise-runner git-connect azure-devops --organization <your-organization>',
+      ),
     );
     expect(helper).toHaveTextContent('2026-12-01');
     expect(within(helper).queryByLabelText(/token|password/i)).toBeNull();
