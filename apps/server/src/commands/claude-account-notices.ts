@@ -139,7 +139,7 @@ export function claudeAccountLoginText(
   const effect = `Tickets of ${opts.projects.length === 1 ? 'project' : 'projects'} ${opts.projects.join(', ')} ${
     opts.fallback ? 'run on the main account meanwhile.' : 'are paused (not failed) until it works.'
   }`;
-  const browser = `Sign in from the browser: open the Integrations page of ${workstation} (link claude-code:${account}), choose "Sign in with your Claude subscription", open the link and paste the code back.`;
+  const browser = `Sign in from the browser: open Settings, AI accounts, ${workstation}, Claude (account ${account}), choose "Sign in with your Claude subscription", open the link and paste the code back.`;
   const terminal = `Or in a terminal on ${workstation}: \`claude-gw-${account}\` and then \`/login\` (the same as \`CLAUDE_CONFIG_DIR=${dir} claude auth login\`).`;
   if (problem === 'old_runner')
     return {

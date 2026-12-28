@@ -1543,10 +1543,10 @@ choose_ai_provider() {
         token="$(ask_secret "Its key, if it needs one (press Enter for none):")" || token="" ;;
       *) return 1 ;;
     esac
-    [ -n "${url}" ] || { step_warn "No URL given: the agents stay on Claude. Set another provider later under Computers > Model providers."; return 1; }
+    [ -n "${url}" ] || { step_warn "No URL given: the agents stay on Claude. Set another provider later under Settings > AI accounts > Model keys."; return 1; }
   fi
   if ! backend_supported; then
-    step_warn "Your Guildwise app is too old for this choice; set it up under Computers > Model providers after the install"
+    step_warn "Your Guildwise app is too old for this choice; set it up under Settings > AI accounts > Model keys after the install"
     return 0
   fi
   [ -n "${model}" ] || model="$(pick_gateway_model "${url}" "${token}")"

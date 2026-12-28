@@ -1208,7 +1208,7 @@ const expandHome = (p: string, home: string): string => (p.startsWith('~') ? joi
 
 /** GWP-570: why a Gemini login does not run on macOS. */
 export const MAC_GEMINI_LOGIN_REASON =
-  "On macOS the Gemini CLI runs only with a Google Gemini key: its Google sign-in cannot be kept from the agent's commands in the macOS sandbox. Add a Google Gemini key under Model providers.";
+  "On macOS the Gemini CLI runs only with a Google Gemini key: its Google sign-in cannot be kept from the agent's commands in the macOS sandbox. Add a Google Gemini key under Settings > AI accounts > Model keys.";
 
 export interface GeminiHost {
   platform?: NodeJS.Platform;
@@ -1363,8 +1363,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       reason: this.macKeyOnly()
         ? MAC_GEMINI_LOGIN_REASON
         : mode === 'api_key'
-          ? 'Gemini has no API key on this workstation: add a Google Gemini key under Model providers'
-          : 'Gemini is not signed in on this workstation: run `GEMINI_FORCE_FILE_STORAGE=true gemini` as the runner user and sign in with Google (or add a Google Gemini key under Model providers)',
+          ? 'Gemini has no API key on this workstation: add a Google Gemini key under Settings > AI accounts > Model keys'
+          : 'Gemini is not signed in on this workstation: run `GEMINI_FORCE_FILE_STORAGE=true gemini` as the runner user and sign in with Google (or add a Google Gemini key under Settings > AI accounts > Model keys)',
     };
   }
 
@@ -1514,7 +1514,7 @@ export class GeminiAdapter implements RuntimeAdapter {
     if (policies) return policies;
     if (!agent) return null;
     if (!this.devopsKey(agent.orgId, agent.account))
-      return 'the Gemini CLI has no Google Gemini key on this workstation for DevOps: add one under Workstations > Model providers (the safety box never holds a Google login or a key)';
+      return 'the Gemini CLI has no Google Gemini key on this workstation for DevOps: add one under Settings > AI accounts > Model keys (the safety box never holds a Google login or a key)';
     // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
     const why = modelRouteProblem(this.devopsModelRoute(agent));
     if (why) return `the Gemini CLI cannot be carried by the runner's audited model route for DevOps: ${why}`;

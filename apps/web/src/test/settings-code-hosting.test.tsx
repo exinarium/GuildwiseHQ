@@ -10,6 +10,7 @@ import { SettingsCode } from '../pages/settings/SettingsSections.tsx';
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const WS = ID(10);
 const OTHER = ID(20);
+const WS2 = ID(11);
 const NOW = new Date().toISOString();
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -104,7 +105,11 @@ const health = (over: Partial<HealthComputer> = {}): HealthComputer => ({
   ...over,
 });
 
+/** Holds back the computers list (and so their git connections) until released. */
+let holdWs: Promise<void> | null = null;
+
 beforeEach(() => {
+  holdWs = null;
   srv = { own: [summary()], ws: [wsDto([])], page: makePage(), health: [], calls: [] };
   vi.stubGlobal(
     'fetch',
@@ -119,9 +124,14 @@ beforeEach(() => {
       if (url === '/api/auth/me') return json({ user: { id: ID(1) }, features: {} });
       if (url === '/api/integrations/workstations')
         return srv.own === 'fail' ? json({ error: 'boom' }, 500) : json({ workstations: srv.own });
-      if (url === '/api/workstations') return json({ workstations: srv.ws });
+      if (url === '/api/workstations') {
+        if (holdWs) await holdWs;
+        return json({ workstations: srv.ws });
+      }
       if (url === `/api/workstations/${WS}/integrations`)
         return srv.page === 'fail' ? json({ error: 'boom' }, 500) : json(srv.page);
+      if (url === `/api/workstations/${WS2}/integrations`)
+        return json({ ...makePage([gh()]), workstation: { id: WS2, name: 'Second' } });
       if (url === '/api/org/health')
         return srv.health === 'fail'
           ? json({ error: 'boom' }, 500)
@@ -132,11 +142,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderIt() {
+function renderIt(path = '/settings/code') {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/settings/code']}>
+        <MemoryRouter initialEntries={[path]}>
           <SettingsCode />
         </MemoryRouter>
       </ToastProvider>
@@ -145,6 +155,90 @@ function renderIt() {
 }
 const row = (host: string) => screen.findByTestId(`code-${WS}-${host}`);
 const posts = () => srv.calls.filter((c) => c.method === 'POST');
+
+describe('Settings > Code hosting: deep links from the old setup places', () => {
+  it('?computer&service=gitlab&connect=1 opens the GitLab row of that computer with the Connect dialog', async () => {
+    renderIt(`/settings/code?computer=${WS}&service=gitlab&connect=1`);
+    const r = await row('gitlab');
+    expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).toHaveTextContent('Hide');
+    expect(await screen.findByTestId('connect-dialog-gitlab')).toBeInTheDocument();
+    expect(
+      within(await row('bitbucket-cloud')).getByTestId(`code-${WS}-bitbucket-cloud-toggle`),
+    ).not.toHaveTextContent('Hide');
+  });
+
+  it('a link to a connected host waits for its state and opens Manage, never the Connect dialog', async () => {
+    let release = () => {};
+    holdWs = new Promise<void>((r) => {
+      release = r;
+    });
+    srv.ws = [
+      wsDto([
+        { provider: 'gitlab', host: 'gitlab.com', state: 'connected', account: 'octo', checkedAt: NOW },
+      ]),
+    ];
+    renderIt(`/settings/code?computer=${WS}&service=gitlab`);
+    const r = await row('gitlab');
+    // the integrations are in, the git connections not yet: the row waits
+    expect(r).toHaveAttribute('data-state', 'not_connected');
+    expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).not.toHaveTextContent('Hide');
+    expect(screen.queryByTestId('connect-dialog-gitlab')).toBeNull();
+    release();
+    await waitFor(() => expect(r).toHaveAttribute('data-state', 'connected'));
+    await waitFor(() => expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).toHaveTextContent('Hide'));
+    expect(screen.queryByTestId('connect-dialog-gitlab')).toBeNull();
+  });
+
+  it('a link to a host not set up opens Connect once its state is known', async () => {
+    let release = () => {};
+    holdWs = new Promise<void>((r) => {
+      release = r;
+    });
+    renderIt(`/settings/code?computer=${WS}&service=gitlab`);
+    const r = await row('gitlab');
+    expect(screen.queryByTestId('connect-dialog-gitlab')).toBeNull();
+    release();
+    expect(await screen.findByTestId('connect-dialog-gitlab')).toBeInTheDocument();
+    expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).toHaveTextContent('Hide');
+  });
+
+  it('?service=github with one own computer opens its GitHub row', async () => {
+    renderIt('/settings/code?service=github');
+    const r = await row('github');
+    expect(within(r).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Hide');
+  });
+
+  it('an id that is not an own computer opens nothing and makes no request for it', async () => {
+    srv.page = makePage([gh()]);
+    srv.ws = [wsDto([ghConn])];
+    renderIt(`/settings/code?computer=${OTHER}&service=gitlab&connect=1`);
+    const r = await row('gitlab');
+    expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).not.toHaveTextContent('Hide');
+    expect(screen.queryByTestId('connect-dialog-gitlab')).toBeNull();
+    expect(srv.calls.some((c) => c.url.includes(OTHER))).toBe(false);
+  });
+
+  it('?github=<id> with two own computers scrolls to that one and opens only its GitHub questions', async () => {
+    const before = Element.prototype.scrollIntoView;
+    const spy = vi.fn();
+    Element.prototype.scrollIntoView = spy;
+    srv.own = [summary(), summary({ id: WS2, name: 'Second' })];
+    srv.page = makePage([gh()]);
+    srv.ws = [wsDto([ghConn]), { ...wsDto([ghConn]), id: WS2, name: 'Second' }];
+    renderIt(`/settings/code?github=${WS}`);
+    const mine = await row('github');
+    await waitFor(() =>
+      expect(within(mine).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Hide'),
+    );
+    expect(await within(mine).findByTestId('github-access')).toBeInTheDocument();
+    const other = await screen.findByTestId(`code-${WS2}-github`);
+    await waitFor(() => expect(other).toHaveAttribute('data-state', 'connected'));
+    expect(within(other).getByTestId(`code-${WS2}-github-toggle`)).not.toHaveTextContent('Hide');
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.contexts.some((el) => (el as Element).id === `code-computer-${WS}`)).toBe(true);
+    Element.prototype.scrollIntoView = before;
+  });
+});
 
 describe('Settings > Code hosting: states', () => {
   it('shows GitHub as connected with the account and the access card, without visiting another page', async () => {

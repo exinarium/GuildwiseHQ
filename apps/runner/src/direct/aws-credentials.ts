@@ -182,7 +182,7 @@ export function classifyAwsCliFailure(
   if (e.includes('invalid choice') || (e.includes('export-credentials') && e.includes('usage')))
     return 'the AWS CLI is older than 2.9 and cannot export credentials: update it';
   if (e.includes('could not be found') && e.includes('profile'))
-    return `the profile is not in the runner user's AWS config (~/.aws/config): add it with \`aws configure sso --profile ${profile}\` or fix the name under Model providers`;
+    return `the profile is not in the runner user's AWS config (~/.aws/config): add it with \`aws configure sso --profile ${profile}\` or fix the name under Settings > AI accounts > Model keys`;
   if (
     e.includes('unauthorizedssotokenerror') ||
     e.includes('token has expired') ||
@@ -276,7 +276,7 @@ export function classifyStsFailure(status: number, body: string): string {
   if (code === 'AccessDenied')
     return "AWS refused AssumeRole: check the role's trust policy (and external id) and that the access key may call sts:AssumeRole on it";
   if (code === 'InvalidClientTokenId' || code === 'SignatureDoesNotMatch')
-    return 'AWS STS refused the stored access key: enter a valid key under Model providers';
+    return 'AWS STS refused the stored access key: enter a valid key under Settings > AI accounts > Model keys';
   if (code.startsWith('ExpiredToken'))
     return 'the stored session token of the base key has expired: enter a long-lived key or a fresh session token';
   return `AWS STS refused the request (status ${status})`;

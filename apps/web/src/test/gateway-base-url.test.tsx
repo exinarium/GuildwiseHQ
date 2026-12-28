@@ -126,27 +126,6 @@ describe('a gateway base URL ending in /v1', () => {
     );
   });
 
-  it('on a workstation: shows the note, keeps Save enabled and seals the URL without /v1', async () => {
-    const user = userEvent.setup();
-    wrap(<ModelProviders w={ws} canEdit />);
-    await user.click(screen.getByTestId('backend-edit-gateway'));
-    expect(screen.getByText('Gateway key (optional)')).toBeInTheDocument();
-    expect(screen.getByText(/leave empty for a server that needs none/)).toBeInTheDocument();
-    await user.type(screen.getByTestId('backend-field-gateway-baseUrl'), 'http://localhost:8080');
-    expect(screen.queryByTestId('backend-gateway-v1-note')).toBeNull();
-    await user.type(screen.getByTestId('backend-field-gateway-baseUrl'), '/v1');
-    expect(screen.getByTestId('backend-gateway-v1-note')).toHaveTextContent(
-      'Claude Code adds /v1/messages itself, so /v1 was removed. Saved as http://localhost:8080',
-    );
-    await user.type(screen.getByTestId('backend-models-gateway'), 'qwen3-coder');
-    expect(screen.getByTestId('backend-save-gateway')).toBeEnabled();
-    await user.click(screen.getByTestId('backend-save-gateway'));
-    await waitFor(() => expect(puts().length).toBe(1));
-    expect(JSON.parse(sealed[0]?.text ?? '{}')).toEqual({ baseUrl: 'http://localhost:8080' });
-    expect(sealed[0]?.endpoint).toBe('http://localhost:8080');
-    expect(puts()[0]?.body.baseUrl).toBe('http://localhost:8080');
-  });
-
   it('for the organization: shows the note and sends the URL without /v1', async () => {
     const user = userEvent.setup();
     wrap(<OrgProviders />);

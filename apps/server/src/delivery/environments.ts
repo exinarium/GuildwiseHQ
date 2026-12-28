@@ -31,6 +31,7 @@ import { loadVisibleProject, visibleProjectIds } from '../authz/scope.ts';
 import { projectScope, userActor } from '../commands/common.ts';
 import { targetInUse } from '../commands/deploy-targets.ts';
 import { listProposalDtos } from '../commands/setup-proposals.ts';
+import { holdsForCommands } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -773,7 +774,50 @@ export async function environmentsStatus(
   return buildStatus(ctx, project, {
     canRunCi: await viewerCanRunCi(ctx.pool, user.id, project),
     canSeeLogs: role === 'owner' || role === 'admin',
+    userId: user.id,
   });
+}
+
+/**
+ * A queued or running run (a try included) whose `deploy.exec` its computer holds for an approval: the card says so
+ * instead of "An update is running now". Computer details only for that computer's owner.
+ */
+async function addComputerWaits(
+  ctx: Ctx,
+  viewerId: string | null,
+  runs: Row[],
+  out: EnvironmentStatusDto[],
+): Promise<void> {
+  const open = runs.filter((r) => r.status === 'queued' || r.status === 'running');
+  if (!open.length) return;
+  const cmds = await rows<{ id: string; run_id: string; sent_at: Date | null; created_at: Date }>(
+    ctx.pool,
+    `SELECT id::text AS id, payload->>'runId' AS run_id, sent_at, created_at FROM runner_commands
+      WHERE type='deploy.exec' AND payload->>'runId' = ANY($1::text[]) ORDER BY created_at DESC`,
+    [open.map((r) => String(r.id))],
+  );
+  if (!cmds.length) return;
+  const holds = await holdsForCommands(
+    ctx.pool,
+    ctx.services.runners,
+    viewerId,
+    cmds.map((c) => c.id),
+  );
+  for (const e of out) {
+    if (e.computerWait) continue;
+    for (const r of open.filter((x) => x.env === e.env)) {
+      const cmd = cmds.find((c) => c.run_id === String(r.id) && holds.get(c.id)?.open);
+      const hold = cmd ? holds.get(cmd.id) : undefined;
+      if (!cmd || !hold) continue;
+      e.computerWait = {
+        state: 'held',
+        since: (cmd.sent_at ?? cmd.created_at).toISOString(),
+        computer: hold.computer,
+        what: r.dry_run ? 'try' : r.trigger === 'rollback' ? 'rollback' : 'update',
+      };
+      break;
+    }
+  }
 }
 
 /** The newest dry run per target of each environment, newest first (any version of the recipe). */
@@ -791,7 +835,7 @@ async function latestDryRuns(db: Queryable, projectId: string): Promise<Row[]> {
 export async function buildStatus(
   ctx: Ctx,
   project: Row,
-  viewer: { canRunCi: boolean; canSeeLogs?: boolean } = { canRunCi: false },
+  viewer: { canRunCi: boolean; canSeeLogs?: boolean; userId?: string } = { canRunCi: false },
 ): Promise<EnvironmentsStatusResponse> {
   const projectId = project.id as string;
   const now = ctx.clock.now();
@@ -1105,6 +1149,7 @@ export async function buildStatus(
       ...(handWritten ? { handWritten: true, dryRunRequired, dryRuns } : {}),
     });
   }
+  await addComputerWaits(ctx, viewer.userId ?? null, runs, out);
   return {
     environments: out,
     openQuestions: q.total,

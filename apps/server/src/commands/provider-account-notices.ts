@@ -107,7 +107,7 @@ export function providerAccountLoginText(
         ? 'organization key'
         : `account ${account}`;
   const effect = projects.length > 0 ? ` ${effectOf(projects)}` : '';
-  const where = `Integrations page of ${workstation}, AI runtime`;
+  const where = `Settings, AI accounts page (${workstation})`;
   if (problem === 'old_runner')
     return {
       title: `Update the Guildwise app on ${workstation} to use ${label} ${who}`,

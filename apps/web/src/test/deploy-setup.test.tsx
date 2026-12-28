@@ -4,6 +4,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setupPollMs } from '../api/queries/deploy-setup.ts';
 import { adaptStatus } from '../api/queries/environments.ts';
 import { AdvancedSetup } from '../components/delivery/setup/AdvancedSetup.tsx';
 import { AnswerFields, blockingQuestions, questionKind } from '../components/environments/AnswerFields.tsx';
@@ -1225,8 +1226,95 @@ describe('answer fields', () => {
   });
 });
 
+describe('a save the computer refused or let run out', () => {
+  it.each(['refused', 'expired'] as const)(
+    '%s: the page and the environment card say so, and Save again sends the draft as a new save',
+    async (waitState) => {
+      const user = userEvent.setup();
+      serveProject();
+      const saved = savedState();
+      // the refused save changed the Test site: the draft still differs from what is saved
+      const draftSetup = {
+        ...saved.current.setup,
+        environments: saved.current.setup.environments.map((e: { name: string; app: object }) =>
+          e.name === 'uat' ? { ...e, app: { ...e.app, appUrl: 'http://localhost:9090' } } : e,
+        ),
+      };
+      serve(
+        savedState({
+          draft: { setup: draftSetup, customScripts: {}, proposalId: null, updatedAt: at },
+          publish: {
+            setupHash: 'x',
+            commandId: ID(88),
+            status: 'failed',
+            error: 'Nothing was written.',
+            at,
+            wait: {
+              state: waitState,
+              since: at,
+              computer: {
+                workstationId: WS,
+                name: 'Office PC',
+                online: true,
+                holdId: 'k7m2q9x4',
+                reason: null,
+                approveCommand: null,
+                deskItemId: null,
+                expiresAt: at,
+              },
+            },
+          },
+        }),
+      );
+      routes[`POST /api/projects/${PROJECT}/delivery/setup/preview`] = () =>
+        json({
+          ok: true,
+          issues: [],
+          hash: 'h'.repeat(64),
+          files: [],
+          keep: [],
+          lint: [],
+          changes: [],
+          differsFromCurrent: true,
+          needsDryRun: [],
+        });
+      routes[`POST /api/projects/${PROJECT}/delivery/setup/publish`] = () =>
+        json({ commandId: ID(89), hash: 'h'.repeat(64) }, 202);
+      mountPage();
+      const page = await screen.findByTestId('setup-publish-wait');
+      expect(page).toHaveAttribute('data-state', waitState);
+      expect(screen.queryByTestId('setup-publish-failed')).toBeNull();
+      const card = await screen.findByTestId('env-card-uat');
+      const line = within(card).getByTestId(`env-save-${waitState}-uat`);
+      expect(line).toHaveTextContent(
+        waitState === 'refused' ? 'refused on Office PC' : 'ran out after 24 hours',
+      );
+      await user.click(within(line).getByTestId(`env-save-${waitState}-uat-save-again`));
+      await waitFor(() =>
+        expect(
+          calls.find((x) => x.method === 'POST' && x.url.endsWith('/setup/publish'))?.body,
+        ).toMatchObject({
+          setupHash: 'h'.repeat(64),
+          onlyEnv: 'uat',
+        }),
+      );
+      expect(calls.some((x) => x.url.endsWith('/setup/preview'))).toBe(true);
+    },
+  );
+});
+
+describe('the poll of the setup state', () => {
+  it('reads every 10 s while the computer holds the save, every 3 s while it is on its way, else not', () => {
+    const pub = (wait: unknown, status = 'pending') => ({ publish: { status, wait } }) as any;
+    expect(setupPollMs(pub({ state: 'held' }))).toBe(10_000);
+    expect(setupPollMs(pub({ state: 'sending' }))).toBe(3000);
+    expect(setupPollMs(pub(null))).toBe(3000);
+    expect(setupPollMs(pub({ state: 'refused' }, 'failed'))).toBe(false);
+  });
+});
+
 describe('the Add environment dialog', () => {
-  const setupFlow = (over: { places?: boolean } = {}) => {
+  const setupFlow = (over: { places?: boolean; firstPublish?: (commandId: string) => unknown } = {}) => {
     let probes: unknown[] = [];
     let publish: unknown = null;
     let created = false;
@@ -1280,10 +1368,155 @@ describe('the Add environment dialog', () => {
       });
     };
     routes[`POST /api/projects/${PROJECT}/delivery/setup/publish`] = () => {
-      publish = { setupHash: 'x', commandId: ID(88), status: 'written', error: null, at };
+      publish = over.firstPublish?.(ID(88)) ?? {
+        setupHash: 'x',
+        commandId: ID(88),
+        status: 'written',
+        error: null,
+        at,
+      };
       return json({ commandId: ID(88), hash: 'x' }, 202);
     };
+    return {
+      /** What the computer did with the save since (the page reads it on its next poll). */
+      setPublish: (p: unknown) => {
+        publish = p;
+      },
+    };
   };
+
+  const heldWait = (reason: 'setup' | null = null) => ({
+    state: 'held',
+    since: at,
+    computer: {
+      workstationId: WS,
+      name: 'Office PC',
+      online: true,
+      holdId: 'k7m2q9x4',
+      reason,
+      approveCommand: 'guildwise-runner approve k7m2q9x4',
+      deskItemId: ID(99),
+      expiresAt: at,
+    },
+  });
+  const reachReview = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByTestId('setup-add'));
+    await user.click(screen.getByTestId('place-choice-Office PC'));
+    await user.click(await screen.findByTestId('stack-choice', undefined, { timeout: 6000 }));
+    await user.click(screen.getByTestId('env-next'));
+    await user.click(await screen.findByTestId('env-to-review'));
+    const save = await screen.findByTestId('review-save');
+    await waitFor(() => expect(save).toBeEnabled());
+    return save;
+  };
+
+  it('a held save says so instead of spinning; the dialog can be closed; after the approval it shows as saved without a reload', async () => {
+    const user = userEvent.setup();
+    const flow = setupFlow({
+      places: true,
+      firstPublish: (commandId) => ({
+        setupHash: 'x',
+        commandId,
+        status: 'pending',
+        error: null,
+        at,
+        wait: heldWait(),
+      }),
+    });
+    mountPage();
+    await user.click(await reachReview(user));
+    const notice = await screen.findByTestId('env-save-wait');
+    expect(notice).toHaveAttribute('data-state', 'held');
+    expect(notice).toHaveTextContent('Waiting for your approval on Office PC');
+    expect(notice).toHaveTextContent('approve k7m2q9x4');
+    expect(within(notice).getByTestId('env-save-wait-approve-command-copy')).toBeInTheDocument();
+    expect(within(notice).getByTestId('env-save-wait-desk')).toHaveAttribute(
+      'href',
+      `/desk#desk-item-${ID(99)}`,
+    );
+    expect(notice).toHaveTextContent('You can close this window');
+    // plain words: "computer" (the command itself is the runner's program name)
+    expect(notice.textContent?.replace(/guildwise-runner/g, '')).not.toMatch(/workstation|runner/i);
+    const save = screen.getByTestId('review-save');
+    expect(save).toBeDisabled();
+    expect(save).not.toHaveAttribute('aria-busy');
+    expect(screen.getByTestId('review-save-reason')).toHaveTextContent(
+      'Save is off while Office PC waits for an approval.',
+    );
+    // closed while it waits: the page keeps telling it
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('env-review')).toBeNull());
+    expect(await screen.findByTestId('setup-publish-wait')).toHaveAttribute('data-state', 'held');
+    expect(screen.queryByTestId('setup-publish-pending')).toBeNull();
+    // approved on the computer and written: the next read shows it, no reload
+    flow.setPublish({ setupHash: 'x', commandId: ID(88), status: 'written', error: null, at, wait: null });
+    await waitFor(() => expect(screen.queryByTestId('setup-publish-wait')).toBeNull(), { timeout: 12_000 });
+  }, 30_000);
+
+  it('held because the first-time questions on the computer are open: the reason and the setup command', async () => {
+    const user = userEvent.setup();
+    setupFlow({
+      places: true,
+      firstPublish: (commandId) => ({
+        setupHash: 'x',
+        commandId,
+        status: 'pending',
+        error: null,
+        at,
+        wait: heldWait('setup'),
+      }),
+    });
+    mountPage();
+    await user.click(await reachReview(user));
+    const notice = await screen.findByTestId('env-save-wait');
+    expect(within(notice).getByTestId('env-save-wait-reason')).toHaveTextContent(
+      'First finish the first-time questions on Office PC',
+    );
+    expect(within(notice).getByTestId('env-save-wait-setup-command')).toHaveTextContent('setup');
+    expect(notice).toHaveTextContent('Then approve it on Office PC');
+  }, 30_000);
+
+  it.each([
+    ['refused', 'The save was refused on Office PC. Nothing was written.'],
+    ['expired', 'The approval on Office PC ran out after 24 hours. Nothing was written.'],
+    ['not_connected', 'Office PC is not connected, so nothing was written.'],
+    ['no_answer', 'Office PC has not answered for a minute.'],
+  ])(
+    '%s: the dialog says so in plain words and Save works again (a new save)',
+    async (waitState, text) => {
+      const user = userEvent.setup();
+      let n = 0;
+      setupFlow({
+        places: true,
+        firstPublish: (commandId) =>
+          n++ === 0
+            ? {
+                setupHash: 'x',
+                commandId,
+                status: waitState === 'refused' || waitState === 'expired' ? 'failed' : 'pending',
+                error: waitState === 'refused' || waitState === 'expired' ? 'Nothing was written.' : null,
+                at,
+                wait: {
+                  state: waitState,
+                  since: at,
+                  computer: { ...heldWait().computer, holdId: null, approveCommand: null, deskItemId: null },
+                },
+              }
+            : null,
+      });
+      mountPage();
+      await user.click(await reachReview(user));
+      const notice = await screen.findByTestId('env-save-wait');
+      expect(notice).toHaveAttribute('data-state', waitState);
+      expect(notice).toHaveTextContent(text);
+      expect(screen.queryByTestId('review-failed')).toBeNull();
+      const save = screen.getByTestId('review-save');
+      await waitFor(() => expect(save).toBeEnabled());
+      await user.click(within(notice).getByTestId('env-save-wait-save-again'));
+      await waitFor(() => expect(calls.filter((x) => x.url.endsWith('/setup/publish'))).toHaveLength(2));
+    },
+    30_000,
+  );
 
   it('a computer becomes a place once, when the steps are checked: adopt the running stack, review what is not touched, save the previewed version', async () => {
     const user = userEvent.setup();

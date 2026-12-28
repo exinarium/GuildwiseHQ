@@ -208,6 +208,11 @@ export const LOCAL_STEP_TEXT: Readonly<Record<LocalStepKind | 'held', string>> =
     'This lets the DevOps helpers install the tools your projects need, in the Guildwise app’s own folder. It turns on “Install packages and tools” for this computer.',
 };
 
+/** The reason a runner gives when a held command was refused on the computer (the server recognises it). */
+export const HELD_DENIED_REASON = 'denied on the computer';
+/** The reason a runner gives when a held command was not approved in time (the server recognises it). */
+export const HELD_EXPIRED_REASON = 'not approved on the computer within 24 hours';
+
 /** The section of the local approvals page that sets the most DevOps may get (the only place that changes it). */
 export const CEILING_SECTION = 'Approvals on this computer > The most DevOps may get';
 

@@ -10,8 +10,10 @@ const config = loadConfig();
 const pool = createPool(config.databaseUrl, 2);
 try {
   const store = new PgEventStore(pool, buildProjectors(), createClock());
-  const { events } = await rebuildProjections(pool, store);
+  const { events, restore } = await rebuildProjections(pool, store);
   console.log(`replayed ${events} events`);
+  for (const r of restore)
+    console.log(`restored ${r.table}: ${r.overwritten} replayed rows overwritten, ${r.pruned} pruned`);
 } catch (e) {
   console.error((e as Error).message);
   process.exitCode = 1;

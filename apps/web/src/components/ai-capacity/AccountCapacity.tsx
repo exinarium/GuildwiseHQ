@@ -8,6 +8,7 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useAiCapacity, useAiPlans, useSetAiPlanChoice } from '../../api/queries/ai-capacity.ts';
+import { settingsLink } from '../../lib/service-home.ts';
 import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
 import { HEALTH_WORDS } from '../health/words.ts';
 import { Button } from '../ui/Button.tsx';
@@ -251,7 +252,7 @@ export function ChoosePlanLink() {
   if (!cap.data?.accounts?.some((a) => a.candidates.length > 0)) return null;
   return (
     <Link
-      to="/integrations"
+      to={settingsLink('ai')}
       className="font-medium text-brand-text hover:underline"
       data-testid="choose-plan"
     >

@@ -13,7 +13,8 @@ import {
   useWorkstationRepos,
 } from '../../api/queries/repo-inspections.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
-import { Button, ErrorBox, Spinner, TextInput } from '../../components/ui.tsx';
+import { Button, ButtonLink, ErrorBox, Spinner, TextInput } from '../../components/ui.tsx';
+import { settingsLink } from '../../lib/service-home.ts';
 import * as B from './bring-in-words.ts';
 import { AdaAvatar } from './NewProject.tsx';
 import { W_THIS_COMPUTER } from './words.ts';
@@ -198,6 +199,14 @@ function Reading({
           <Button variant="ghost" onClick={onBack} data-testid="bring-failed-back">
             {B.B_BACK}
           </Button>
+          {(i.failure === 'no_access' || i.failure === 'outside_limit') && (
+            <ButtonLink
+              to={settingsLink('code', { computer: i.workstationId })}
+              data-testid="bring-open-code-hosting"
+            >
+              {B.B_OPEN_CODE_HOSTING}
+            </ButtonLink>
+          )}
           <Button variant="primary" onClick={onRetry} data-testid="bring-retry">
             {B.B_TRY_AGAIN}
           </Button>
