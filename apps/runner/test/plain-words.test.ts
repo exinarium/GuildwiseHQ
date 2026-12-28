@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SHIFT_LIMIT_SOURCE_LABEL } from '@aom/shared';
 import type { Command } from 'commander';
@@ -6,6 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
 import { appsList } from '../src/apps/cli.ts';
 import { loadConfig } from '../src/config.ts';
+import { UNPAIRED_MESSAGE } from '../src/connection/client.ts';
+import { RunnerHost } from '../src/host.ts';
 import { SETUP_PENDING_NOTE } from '../src/policy/gate.ts';
 import { MAINTENANCE_DESCRIPTION } from '../src/policy/maintenance.ts';
 import {
@@ -92,6 +95,8 @@ const PEOPLE_FILES = [
   'src/connection/leave.ts',
   'src/update/floor.ts',
   'src/update/verify.ts',
+  'src/update/apply.ts',
+  'src/connection/rotate.ts',
 ];
 
 /** Literals in those files that are not for people, each with its reason. */
@@ -213,6 +218,19 @@ describe('plain words: what the Guildwise app shows people', () => {
       'the Guildwise app 1.9.0 is below the lowest version this computer accepts, 1.10.0: refused (the Guildwise app never goes back below version 1.10.0)',
     );
     expect(texts.flatMap(oldWordsIn)).toEqual([]);
+  });
+
+  it('the unpaired message and the start without any pairing', async () => {
+    expect(UNPAIRED_MESSAGE).toMatch(
+      /^this computer was unpaired in the web app: its token no longer works\. Run `.+ pair` with a new code to use this computer again\.$/,
+    );
+    const root = mkdtempSync(join(tmpdir(), 'plain-words-host-'));
+    const start = await new RunnerHost({ root } as ConstructorParameters<typeof RunnerHost>[0])
+      .start()
+      .then(() => '')
+      .catch((err: Error) => err.message);
+    expect(start).toMatch(/^No Guildwise app settings at .*config\.json\. Run `.+ pair` first\.$/);
+    expect([UNPAIRED_MESSAGE, start].flatMap(oldWordsIn)).toEqual([]);
   });
 
   it('the usage of the admin tool', async () => {
