@@ -4,6 +4,7 @@ import {
   DependencyKind,
   ORDER_SUBJECT_HOURS,
   ORDER_TURNS_PER_DAY,
+  runnerCommandText,
 } from '@aom/shared';
 import { z } from 'zod';
 import { orgOwnerId } from '../auth/org-context.ts';
@@ -345,7 +346,7 @@ const invokeOrder: ActionDef<z.infer<typeof InvokeOrderP>> = {
     if (!(await workstationFullPower(env.ctx.pool, ws.id)))
       return {
         ...base,
-        refuse: `full power is off on ${ws.name} (\`guildwise-runner ceo full-power on\`): act in restricted mode and ask the owner`,
+        refuse: `full power is off on ${ws.name} (\`${runnerCommandText(env.ctx.services.runners.get(ws.id)?.local, 'ceo full-power on').text}\`): act in restricted mode and ask the owner`,
       };
     return {
       ...eventBase,

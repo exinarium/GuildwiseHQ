@@ -10,6 +10,8 @@ import {
   McpServerInfoSchema,
   mcpSignInInstruction,
   streamId,
+  type RunnerCliInfo,
+  runnerCommandText,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
@@ -413,17 +415,17 @@ export async function syncLocalStepNotices(
 export const windowErrorText = (
   workstation: string,
   error: string,
-  cli: string | null,
+  local: RunnerCliInfo | null | undefined,
 ): { title: string; body: string } => ({
   title: `Approvals page could not start on ${workstation}`,
-  body: `Approvals page could not start on ${workstation}: ${error}. Stop that program, or run \`${cli ?? 'guildwise-runner'} approvals port <new port>\` on that computer and pair your browser again. The copy-paste commands keep working.`,
+  body: `Approvals page could not start on ${workstation}: ${error}. Stop that program, or run \`${runnerCommandText(local, 'approvals port <new port>').text}\` on that computer and pair your browser again. The copy-paste commands keep working.`,
 });
 
 /** After hello: raise the "Approvals page could not start" notice, or close it when the page runs again. */
 export async function syncWindowErrorNotice(
   ctx: Ctx,
   ws: WsRef,
-  local: { cli: string; windowError?: string | undefined } | undefined,
+  local: (RunnerCliInfo & { windowError?: string | undefined }) | undefined,
 ): Promise<void> {
   const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
   if (!w) return;
@@ -440,7 +442,7 @@ export async function syncWindowErrorNotice(
             {
               key,
               subkind: DESK_SUBKIND.workstationWindowError,
-              ...windowErrorText(w.name, local.windowError, local.cli),
+              ...windowErrorText(w.name, local.windowError, local),
               orgIds: await agentOrgs(tx, ws.id),
             },
           ]

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { DEVOPS_FIX_PLACE, localCommandOk, type RunnerToServerOf, streamId } from '@aom/shared';
+import { DEVOPS_FIX_PLACE, localCommandOk, type RunnerToServerOf, runnerCommandText, streamId } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -91,10 +91,10 @@ function fixText(block: DevopsBlock, ws: string): string {
   if (block.cause === 'grant')
     return block.command
       ? `run \`${block.command}\` once in a terminal on ${ws}`
-      : `grant DevOps for this organisation once in a terminal on ${ws} (\`guildwise-runner devops grant\`)`;
+      : `grant DevOps for this organisation once in a terminal on ${ws} (\`${runnerCommandText(null, 'devops grant').text}\`)`;
   return block.command
     ? `fix it on ${ws}, then run \`${block.command}\``
-    : `fix it on ${ws}, then run \`guildwise-runner setup\``;
+    : `fix it on ${ws}, then run \`${runnerCommandText(null, 'setup').text}\``;
 }
 
 export function parkedText(
