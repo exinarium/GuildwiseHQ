@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IsoTime } from '../api/common.ts';
+import { ComputerWaitDtoSchema } from '../api/workstation-holds.ts';
 import { CiHoldRepoSchema } from '../events/delivery.ts';
 import { EnvCiManualDtoSchema } from './ci-manual.ts';
 import { EnvNameSchema } from './gate.ts';
@@ -230,6 +231,13 @@ export const EnvironmentStatusDtoSchema = z.object({
   dryRunRequired: z.boolean().optional(),
   /** The newest dry run per target of this environment (any version), newest first (hand-written recipes only). */
   dryRuns: z.array(EnvDryRunDtoSchema).optional(),
+  /**
+   * A run of this environment that its computer holds for an approval (`held`) or just approved (`writing`); the card
+   * says so instead of "An update is running now". Computer details only for that computer's owner. Older servers: absent.
+   */
+  computerWait: ComputerWaitDtoSchema.extend({ what: z.enum(['update', 'try', 'rollback']) })
+    .nullable()
+    .optional(),
 });
 export type EnvironmentStatusDto = z.infer<typeof EnvironmentStatusDtoSchema>;
 

@@ -4,7 +4,7 @@ import { Cloud, Plus, ScanSearch } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useDelivery, useInspectRecipe, useSetDeliveryMode } from '../api/queries/delivery.ts';
-import { useSetupState, useStartDeployScan } from '../api/queries/deploy-setup.ts';
+import { useSaveAgain, useSetupState, useStartDeployScan } from '../api/queries/deploy-setup.ts';
 import {
   useEnvStatus,
   usePlacesApi,
@@ -14,6 +14,7 @@ import {
 import { useProjects } from '../api/queries/projects.ts';
 import { useRecipeFiles } from '../api/queries/recipe-review.ts';
 import { useRunPlanOverview, useStartScan } from '../api/queries/run-plan.ts';
+import { ComputerWaitNotice } from '../components/ComputerWaitNotice.tsx';
 import { CiChecksBlock } from '../components/delivery/CiChecksBlock.tsx';
 import { AdvancedSetup } from '../components/delivery/setup/AdvancedSetup.tsx';
 import { AddServerDialog } from '../components/environments/AddPlaceDialogs.tsx';
@@ -96,6 +97,7 @@ function EnvironmentsBody({
   const run = useRunPlanOverview(projectId);
   const scanDeploy = useStartDeployScan(projectId);
   const scanRun = useStartScan(projectId);
+  const saveAgain = useSaveAgain(projectId);
   const inspect = useInspectRecipe(projectId);
   const toast = useToast();
   const setMode = useSetDeliveryMode(projectId);
@@ -167,6 +169,10 @@ function EnvironmentsBody({
   const statusOf = (name: string) => status.data?.find((x) => x.env === name);
   const noneCan = s.workstations.length > 0 && s.workstations.every((w) => !w.canProbe);
   const dirty = !!s.draft?.setup && JSON.stringify(s.draft.setup) !== JSON.stringify(s.current.setup);
+  // a save the computer holds, cannot take or refused: the notice says what to do (instead of a bare spinner)
+  const publishWaitShown =
+    !!s.publish?.wait &&
+    ['held', 'not_connected', 'no_answer', 'refused', 'expired'].includes(s.publish.wait.state);
   const questions = s.proposal?.proposal.questions ?? [];
   const blocking = blockingQuestions(questions);
   const empty = items.length === 0 && !s.current.custom;
@@ -398,7 +404,19 @@ function EnvironmentsBody({
           in the project yet.
         </Callout>
       )}
-      {s.publish?.status === 'failed' && (
+      {s.publish?.wait && publishWaitShown && (
+        <ComputerWaitNotice
+          wait={s.publish.wait}
+          testId="setup-publish-wait"
+          onSaveAgain={
+            s.canEdit && s.draft && s.publish.wait.state !== 'held'
+              ? () => void saveAgain.run(s.draft?.setup).catch(() => undefined)
+              : undefined
+          }
+          saveAgainBusy={saveAgain.isPending}
+        />
+      )}
+      {s.publish?.status === 'failed' && !publishWaitShown && (
         <Callout
           tone="danger"
           title="The last save did not work"
@@ -408,7 +426,7 @@ function EnvironmentsBody({
           {s.publish.error}
         </Callout>
       )}
-      {s.publish?.status === 'pending' && (
+      {s.publish?.status === 'pending' && !publishWaitShown && (
         <Callout
           tone="info"
           title="Saving to the project's files"

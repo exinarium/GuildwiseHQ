@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { expireWorkstationHolds, syncWorkstationHolds } from '../src/commands/workstation-holds.ts';
+import {
+  expireWorkstationHolds,
+  holdsForCommands,
+  maySeeComputerHolds,
+  syncWorkstationHolds,
+  waitComputer,
+} from '../src/commands/workstation-holds.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -339,5 +345,58 @@ describe('expiry', () => {
     expect(await expireWorkstationHolds(ctx())).toBe(1);
     expect(await openRows()).toHaveLength(0);
     expect(await deskItems()).toHaveLength(0);
+  });
+});
+
+describe('the hold of a command, for a page that waits on it', () => {
+  it('only the owner of the computer gets its details; anyone else gets the state and no computer', async () => {
+    const commandId = randomUUID();
+    await syncWorkstationHolds(ctx(), ws(), [item('hold000017', { kind: 'recipe.write', commandId })]);
+    const runners = ctx().services.runners;
+    const mine = (await holdsForCommands(ctx().pool, runners, w.owner.id, [commandId])).get(commandId);
+    expect(mine).toMatchObject({
+      open: true,
+      closeReason: null,
+      computer: {
+        workstationId: w.workstationId,
+        holdId: 'hold000017',
+        approveCommand: `${CLI} approve hold000017`,
+      },
+    });
+    expect(mine?.computer?.name).toBeTruthy();
+    expect(mine?.computer?.deskItemId).toBe((await openRows())[0]?.desk_item_id);
+    const other = (await holdsForCommands(ctx().pool, runners, randomUUID(), [commandId])).get(commandId);
+    expect(other).toEqual({ open: true, closeReason: null, closedAt: null, computer: null });
+    const nobody = (await holdsForCommands(ctx().pool, runners, null, [commandId])).get(commandId);
+    expect(nobody?.computer).toBeNull();
+    expect(await waitComputer(ctx().pool, runners, randomUUID(), w.workstationId)).toBeNull();
+    expect((await waitComputer(ctx().pool, runners, w.owner.id, w.workstationId))?.workstationId).toBe(
+      w.workstationId,
+    );
+  });
+
+  it('a hold refused from the Desk or run out is reported with its close reason', async () => {
+    const denied = randomUUID();
+    const expired = randomUUID();
+    await syncWorkstationHolds(ctx(), ws(), [
+      item('hold000018', { kind: 'recipe.write', commandId: denied }),
+      item('hold000019', { kind: 'recipe.write', commandId: expired }),
+    ]);
+    await q(`UPDATE workstation_holds SET deny_requested_at=now() WHERE hold_id='hold000018'`);
+    await q(
+      `UPDATE workstation_holds SET expires_at = now() - interval '1 minute' WHERE hold_id='hold000019'`,
+    );
+    await expireWorkstationHolds(ctx());
+    await syncWorkstationHolds(ctx(), ws(), []);
+    const got = await holdsForCommands(ctx().pool, ctx().services.runners, w.owner.id, [denied, expired]);
+    expect(got.get(denied)).toMatchObject({ open: false, closeReason: 'denied_from_desk' });
+    expect(got.get(expired)).toMatchObject({ open: false, closeReason: 'expired' });
+    expect(typeof got.get(denied)?.closedAt).toBe('string');
+  });
+
+  it('maySeeComputerHolds is the owner rule', () => {
+    expect(maySeeComputerHolds('a', 'a')).toBe(true);
+    expect(maySeeComputerHolds('a', 'b')).toBe(false);
+    expect(maySeeComputerHolds(null, 'a')).toBe(false);
   });
 });
