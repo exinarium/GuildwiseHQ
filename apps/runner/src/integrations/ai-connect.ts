@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { OWNER_MARKER } from '../adapters/claude-account-provision.ts';
 import type { FoundProvider } from './ai-found.ts';
@@ -37,7 +37,8 @@ export function signInRoute(
 /** The runner-owned folder of the main Codex login in `current` mode. */
 export const codexMainOwnedDir = (runnerRoot: string): string => join(runnerRoot, 'accounts', 'codex-main');
 
-const isUnder = (p: string, root: string): boolean => {
+/** `p` is `root` or inside it (a whole-segment test: `/home/run` is not inside `/home/runner2`). */
+export const isUnder = (p: string, root: string): boolean => {
   const a = resolve(p);
   const b = resolve(root);
   return a === b || a.startsWith(b.endsWith(sep) ? b : `${b}${sep}`);
@@ -46,6 +47,49 @@ const isUnder = (p: string, root: string): boolean => {
 /** A folder the runner may write a login into: it carries the owner marker, or it is inside the runner's own root. */
 export function runnerOwned(folder: string, runnerRoot: string): boolean {
   return existsSync(join(folder, OWNER_MARKER)) || isUnder(folder, runnerRoot);
+}
+
+export type MainSignInOwner = 'runner' | 'person' | 'unknown';
+
+/**
+ * Whose is the main sign-in kept in `loginFolder` (Codex: the CODEX_HOME; Gemini: the `.gemini` folder)? `runner`: a folder
+ * the runner made (owner marker in it or in its account root, or inside the runner root), or, with a separate runner user, a
+ * folder inside that user's own home. `person`: the runner is the person's own user and the folder is theirs. Anything else,
+ * or anything that cannot be resolved, is `unknown` (treated like `person`: never removed). Paths are compared after
+ * resolving links, so a link cannot lead a removal out of the runner's folders.
+ */
+export function mainSignInOwner(i: {
+  loginFolder: string;
+  accountRoot: string;
+  runnerRoot: string;
+  home: string;
+  mode: RunnerUserMode | undefined;
+}): MainSignInOwner {
+  let folder: string;
+  try {
+    folder = realpathSync(i.loginFolder);
+  } catch {
+    return 'unknown';
+  }
+  const real = (p: string): string | undefined => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return undefined;
+    }
+  };
+  const root = real(i.runnerRoot);
+  if (root && isUnder(folder, root)) return 'runner';
+  if (existsSync(join(folder, OWNER_MARKER))) return 'runner';
+  const accountRoot = real(i.accountRoot);
+  if (accountRoot && isUnder(folder, accountRoot) && existsSync(join(accountRoot, OWNER_MARKER)))
+    return 'runner';
+  if (i.mode === 'dedicated') {
+    const home = real(i.home);
+    return home && isUnder(folder, home) ? 'runner' : 'unknown';
+  }
+  if (i.mode === 'current') return 'person';
+  return 'unknown';
 }
 
 /** Creates the runner-owned main Codex folder (0700, marker). Idempotent. */
