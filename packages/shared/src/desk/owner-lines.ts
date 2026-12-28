@@ -105,11 +105,12 @@ export function whatLine(i: DeskChatItemFacts): string {
   return `${deskChatRef(i)} ${label}: "${i.title.replace(/\s+/g, ' ').slice(0, 140)}"`;
 }
 
-/** Ada's advice: the recommended choice and its reason. */
+/** Ada's advice: the recommended choice and its reason. A standing fact is said as a plain sentence, never as advice. */
 export function adviceLine(decision: DeskItemDecision | null | undefined): string {
   const rec = decision?.recommended;
   const choice = rec ? decision?.choices.find((c) => c.id === rec.choiceId) : undefined;
   if (!rec || !choice) return DESK_CHAT_WORDS.noAdvice;
+  if (rec.fact) return `${DESK_CHAT_WORDS.noAdvice} ${rec.reason.replace(/\s+/g, ' ').slice(0, 160)}`;
   return `Ada advises: ${choice.label}${rec.reason ? ` (${rec.reason.replace(/\s+/g, ' ').slice(0, 160)})` : ''}.`;
 }
 
