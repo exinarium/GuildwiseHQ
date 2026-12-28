@@ -212,7 +212,10 @@ describe('triageGate', () => {
       state: 'suggested',
       why: 'your setting keeps this from Cora',
     });
-    expect(g({ classMode: () => 'never' }).why).toBe('your setting keeps this from Ada');
+    expect(g({ classMode: () => 'never' })).toEqual({
+      state: 'suggested',
+      why: 'your setting keeps this from Ada',
+    });
   });
   it('acts at the other levels', () => {
     expect(g().state).toBe('act');

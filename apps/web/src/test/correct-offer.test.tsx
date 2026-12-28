@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CorrectDialog as DeskCorrectDialog } from '../components/ceo/CeoDecisions.tsx';
-import { CorrectButton } from '../components/ceo/CorrectDialog.tsx';
+import { CorrectButton, type CorrectTarget } from '../components/ceo/CorrectDialog.tsx';
 import { deskItem, stubApi, U, wrap } from './ceo-fixtures.tsx';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,7 +32,7 @@ const corrections = (compensation: unknown) =>
     }),
   ] as [string, () => unknown];
 
-async function open(target = { actionId: U(41), label: 'Merge TOY-1' }) {
+async function open(target: CorrectTarget = { actionId: U(41), label: 'Merge TOY-1' }) {
   wrap(<CorrectButton target={target} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Correct' }));
@@ -87,7 +87,7 @@ describe('Correct this: the way back for a decision that cannot be undone', () =
       involvementDecisionId: U(42),
       irreversible: true,
       ceoName: 'Cora',
-    } as Parameters<typeof CorrectButton>[0]['target']);
+    });
     expect(within(dialog).getByTestId('correct-cant-undo')).toHaveTextContent(
       "This can't be undone. Tell Cora what you would have done; Cora will do that next time.",
     );
