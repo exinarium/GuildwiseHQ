@@ -59,7 +59,7 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
   await expect(page.getByTestId('palette-button')).toBeVisible();
   await page.waitForTimeout(1500);
   await expect(page.getByTestId('tour')).toHaveCount(0);
-  await page.goto('/workstations?add=1');
+  await page.goto('/settings/computers?add=1');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.waitForTimeout(1500);
   await expect(page.getByTestId('tour')).toHaveCount(0);
@@ -147,9 +147,17 @@ test('Help replays the tour, which walks the whole new navigation and ends by of
     if (title === 'Help centre') {
       // the Help step lights the account menu (which holds Help), not Settings
       await expect(page.locator('[data-tour="user-menu"]')).toBeVisible();
-      const lit = await page.getByTestId('tour-spotlight').boundingBox();
-      const menu = await page.locator('[data-tour="user-menu"]').boundingBox();
-      expect(lit && menu && lit.x <= menu.x && lit.y <= menu.y && lit.width >= menu.width).toBeTruthy();
+      // the spotlight moves to the menu with a transition: poll until it has settled around it
+      await expect
+        .poll(
+          async () => {
+            const lit = await page.getByTestId('tour-spotlight').boundingBox();
+            const menu = await page.locator('[data-tour="user-menu"]').boundingBox();
+            return !!(lit && menu && lit.x <= menu.x && lit.y <= menu.y && lit.width >= menu.width);
+          },
+          { timeout: 5000 },
+        )
+        .toBe(true);
     }
     if (await page.getByTestId('tour-offer').count()) break;
     await page.getByTestId('tour-next').click();
@@ -171,7 +179,7 @@ test('Help replays the tour, which walks the whole new navigation and ends by of
     expect(seen, title).toContain(title);
   await expect(page.getByTestId('tour-offer')).toHaveText('Add a workstation');
   await page.getByTestId('tour-offer').click();
-  await expect(page).toHaveURL(/\/workstations\?add=1/);
+  await expect(page).toHaveURL(/\/settings\/computers\?add=1/);
   await expect(page.getByRole('dialog')).toContainText(/workstation/i);
   await expect.poll(async () => (await tourRow())?.tour_status).toBe('completed');
   await page.context().close();
@@ -312,13 +320,13 @@ test('a reload in the middle of the tour offers to continue at the same step; St
   await page.context().close();
 });
 
-test('with setup done the tour waits for the add window on /workstations?add=1 and starts once it is closed', async ({
+test('with setup done the tour waits for the add window on /settings/computers?add=1 and starts once it is closed', async ({
   browser,
 }) => {
   await finishSetup();
   await setTour('new');
   const page = await signedIn(browser);
-  await page.goto('/workstations?add=1');
+  await page.goto('/settings/computers?add=1');
   const dialog = page.getByRole('dialog').first();
   await expect(dialog).toBeVisible();
   await page.waitForTimeout(1500);

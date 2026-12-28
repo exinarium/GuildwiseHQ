@@ -247,7 +247,7 @@ test('an unknown or used link prints the failed-link lines and installs nothing'
   expect(res.status).toBe(200);
   expect(text.startsWith('#!/usr/bin/env bash')).toBe(true);
   expect(text).toContain('expired or was already used');
-  expect(text).toContain('Add a workstation');
+  expect(text).toContain('/settings/computers > Add a computer');
   expect(text).not.toMatch(/PAIRING_CODE|sudo|useradd/);
   const f = join(scratch, 'failed-link.sh');
   writeFileSync(f, text);

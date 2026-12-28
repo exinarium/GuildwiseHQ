@@ -244,7 +244,7 @@ const PAGES = [
   '/org-chart',
   '/org/ceo',
   '/costs',
-  '/workstations',
+  '/settings/computers',
   '/integrations',
   '/settings',
   '/settings/computers',

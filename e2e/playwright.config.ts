@@ -306,6 +306,8 @@ const config = defineConfig({
     // pairing by the desktop app's download link (one-time token, 30 minutes, the code as the fallback)
     { name: 'desktop-link', testMatch: 'desktop-link.spec.ts', dependencies: ['auth'] },
     { name: 'computers-uninstall', testMatch: 'computers-uninstall.spec.ts', dependencies: ['auth'] },
+    // the old /workstations addresses land on the one Computers page, keeping the query, hash and computer id
+    { name: 'computers-redirect', testMatch: 'computers-redirect.spec.ts', dependencies: ['auth'] },
     // signed desktop releases and the app's own update: a second server with a release signed by the test-only key
     { name: 'desktop-release', testMatch: 'desktop-release.spec.ts' },
     // Journeys (designer, instances, handoffs, the shared record): its own user, organization and project.
