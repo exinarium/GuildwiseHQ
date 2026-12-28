@@ -59,7 +59,7 @@ export const DISK_USAGE_LABEL: Record<DiskUsageCategory, string> = {
   agent_folders: 'agent folders',
   caches: 'caches',
   docker: 'Docker',
-  other_runner_data: 'other runner data',
+  other_runner_data: 'other data of the Guildwise app',
 };
 
 export const DiskBreakdownItemSchema = z.object({

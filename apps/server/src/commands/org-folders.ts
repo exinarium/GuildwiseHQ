@@ -73,7 +73,7 @@ export async function requestOrgFolder(
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   const orgId = body.orgId.toLowerCase();
   const m = await one(
     ctx.pool,

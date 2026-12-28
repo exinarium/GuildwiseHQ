@@ -46,12 +46,12 @@ export function rebaseErrorText(stage: string, baseBranch: string, f: RebaseFail
   ];
   if (f.fileLessConflict)
     lines.push(
-      'The runner reported a conflict but git listed no conflicting files, so this is not a code conflict.',
+      'The Guildwise app reported a conflict but git listed no conflicting files, so this is not a code conflict.',
     );
   const said = e?.stderr?.trim() || usefulDetail(f.detail);
   lines.push(said ? `Git said: ${said}` : 'Git gave no message.');
   lines.push(
-    "This is a problem on the workstation, not in the card's code: the card was not sent back to Rework.",
+    "This is a problem on the computer, not in the card's code: the card was not sent back to Rework.",
   );
   return lines.join('\n');
 }

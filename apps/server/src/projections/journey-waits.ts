@@ -82,7 +82,7 @@ export const journeyWaitProjectors: Record<string, Projector> = {
 
   JourneyWaitOfflinePending: async (tx, e) => {
     const p = ev<'JourneyWaitOfflinePending'>(e).payload;
-    await note(tx, p.waitId, p.attemptedAt, 'offline_pending', 'Documents pending, runner offline');
+    await note(tx, p.waitId, p.attemptedAt, 'offline_pending', 'Documents pending, computer offline');
   },
 
   JourneyWaitTimedOut: async (tx, e) => {

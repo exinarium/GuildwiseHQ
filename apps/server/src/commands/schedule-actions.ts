@@ -495,7 +495,7 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
     const ws = await one(tx, `SELECT id FROM workstations WHERE id=$1 AND status='active'`, [
       action.workstationId,
     ]);
-    if (!ws) throw conflict('workstation_gone', 'the workstation of this schedule is gone');
+    if (!ws) throw conflict('workstation_gone', 'the computer of this schedule is gone');
     const wsId = action.workstationId;
     const deliver = async () => {
       ctx.services.dispatcher.trigger();
@@ -511,7 +511,7 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
         return {
           ...base,
           status: 'ok',
-          summary: 'Nothing to tidy: the workstation holds no project repository',
+          summary: 'Nothing to tidy: the computer holds no project repository',
         };
       return {
         ...base,
@@ -596,7 +596,7 @@ export async function executeAction(ctx: Ctx, tx: Tx, s: Row, spec: RunSpec): Pr
     return {
       ...base,
       status: 'pending',
-      summary: `Polling ${action.integration === 'github' ? 'GitHub' : 'Jira'} on the workstation`,
+      summary: `Polling ${action.integration === 'github' ? 'GitHub' : 'Jira'} on the computer`,
       after: [async () => ctx.services.gateway.deliverPending(wsId)],
     };
   }

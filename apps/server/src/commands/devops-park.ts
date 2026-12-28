@@ -151,7 +151,7 @@ export async function parkOnRejection(
   runnerPushesState: boolean,
 ): Promise<{ first: boolean; text: string }> {
   const w = await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
-  const wsName = w?.name ?? 'this workstation';
+  const wsName = w?.name ?? 'this computer';
   let active = await one(tx, `SELECT * FROM devops_parks WHERE ${parkKeySql} FOR UPDATE`, [
     ws.id,
     block.orgId,
@@ -279,7 +279,7 @@ export async function resumePark(
     wsName ??
     (await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [park.workstation_id]))
       ?.name ??
-    'the workstation';
+    'the computer';
   const queued = await one<{ n: string }>(
     tx,
     `SELECT count(*)::text AS n FROM devops_requests

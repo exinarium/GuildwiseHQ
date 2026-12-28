@@ -1,4 +1,4 @@
-import { type CompensationResult, DECIDED_FOR_YOU } from '@aom/shared';
+import { type CompensationResult, DECIDED_FOR_YOU, withCeoName } from '@aom/shared';
 import { useState } from 'react';
 import { useCorrectCeo, useCorrectionOffer } from '../../api/queries/ceo-chat.ts';
 import { Button, Callout, Dialog, ErrorBox, TextArea } from '../ui.tsx';
@@ -20,6 +20,8 @@ export interface CorrectTarget {
   irreversible?: boolean;
   /** "Do this instead": other answers the decision could have taken. */
   instead?: { label: string; action: string; params: Record<string, unknown> }[];
+  /** The CEO's configured name, for the words that name the CEO (Ada when not given). */
+  ceoName?: string;
 }
 
 /**
@@ -111,7 +113,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         <div className="flex flex-col gap-3">
           {(target.irreversible || offer) && (
             <p className="text-sm text-muted" data-testid="correct-cant-undo">
-              {DECIDED_FOR_YOU.cantUndoLead}
+              {withCeoName(DECIDED_FOR_YOU.cantUndoLead, target.ceoName ?? '')}
             </p>
           )}
           <TextArea
@@ -123,7 +125,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
           />
           {target.involvementDecisionId && text.trim().length >= 3 && (
             <p className="text-sm text-muted" data-testid="correct-will-remember">
-              {DECIDED_FOR_YOU.willRemember}
+              {withCeoName(DECIDED_FOR_YOU.willRemember, target.ceoName ?? '')}
               {text.trim()}
             </p>
           )}

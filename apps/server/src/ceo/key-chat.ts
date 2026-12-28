@@ -19,6 +19,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { keysetPage, keysetTime } from '../public-api/keyset.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { loadCeo } from './state.ts';
 import { enqueueWake } from './wakes.ts';
 
@@ -402,7 +403,7 @@ export async function settleKeyBatch(
             messageId: randomUUID(),
             authorKind: 'system',
             kind: 'chat',
-            body: `Ada could not answer ${n === 1 ? 'a message' : `${n} messages`} from this key after ${KEY_MESSAGE_MAX_ATTEMPTS} attempts and will not try ${them} again. The key can send ${them} again.`,
+            body: `${await ceoName(tx, orgId)} could not answer ${n === 1 ? 'a message' : `${n} messages`} from this key after ${KEY_MESSAGE_MAX_ATTEMPTS} attempts and will not try ${them} again. The key can send ${them} again.`,
             data: { keyMessagesFailed: data },
           },
         },

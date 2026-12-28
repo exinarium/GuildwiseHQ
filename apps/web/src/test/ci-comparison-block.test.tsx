@@ -21,14 +21,15 @@ const comparison = {
 };
 
 describe('CiComparisonBlock', () => {
-  it('shows the counts, the sources and the Sandbox only list with a link to the CI job', () => {
+  it('shows the counts, the sources and the Only on the computer list with a link to the CI job', () => {
     render(<CiComparisonBlock comparison={comparison} testId="ci" />);
     const block = within(screen.getByTestId('ci'));
     expect(block.getByText('Filed: 2')).toBeTruthy();
-    expect(block.getByText('Sandbox only: 1')).toBeTruthy();
+    expect(block.getByText('Only on the computer: 1')).toBeTruthy();
     expect(block.getByText('Not filed for other reasons: 1')).toBeTruthy();
     expect(block.getByText(/GitHub Actions: result/)).toBeTruthy();
-    expect(block.getByText('Sandbox only (1)')).toBeTruthy();
+    expect(block.getByText('Only on the computer (1)')).toBeTruthy();
+    expect(block.queryByText(/Sandbox only/)).toBeNull();
     expect(block.getByRole('link', { name: 'CI / Server tests' }).getAttribute('href')).toBe(
       'https://github.com/o/r/actions/runs/1/job/2',
     );

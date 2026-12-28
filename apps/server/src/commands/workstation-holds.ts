@@ -612,21 +612,21 @@ export async function relayHeldDeny(
     `SELECT name, user_id FROM workstations WHERE id=$1 AND status='active'`,
     [workstationId],
   );
-  if (!w || w.user_id !== user.id) throw notFound('workstation not found');
+  if (!w || w.user_id !== user.id) throw notFound('computer not found');
   const held = heldItemsOf(ctx.services.runners, workstationId);
   if (!held.online)
     throw conflict(
       'workstation_offline',
-      'This workstation is offline. Refuse it when its runner is connected.',
+      'This computer is offline. Refuse it when its Guildwise app is connected.',
     );
   const item = held.items.find((i) => i.id === holdId);
-  if (!item) throw notFound('This item is no longer held by the workstation.', 'held_item_not_found');
+  if (!item) throw notFound('This item is no longer held by the computer.', 'held_item_not_found');
   const conn = ctx.services.runners.get(workstationId);
   if (!conn?.relaysHeldDeny) {
     const cmd = item.command ? heldDenyCommand(`held:${item.id}`, item.command) : null;
     throw conflict(
       'deny_not_supported',
-      `This runner is too old to refuse from the web.${cmd ? ` On ${w.name} run: ${cmd}` : ''}`,
+      `This Guildwise app is too old to refuse from the web.${cmd ? ` On ${w.name} run: ${cmd}` : ''}`,
     );
   }
   const commandId = await enqueueRunnerCommand(

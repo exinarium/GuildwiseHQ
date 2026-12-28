@@ -300,6 +300,8 @@ export interface TriageGateInput {
   ownersOwn: boolean;
   ownerCorrected: boolean;
   ownerKept: boolean;
+  /** The CEO's configured name, for the reasons the owner reads (Ada when not given). */
+  ceoName?: string | undefined;
 }
 
 /** Whether Ada may act on a verdict. The order of the rules is the spec. */
@@ -312,7 +314,8 @@ export function triageGate(i: TriageGateInput): TriageOutcome {
   if (i.ownersOwn && closing) return { state: 'with_owner', why: "yours: I don't park or drop your items" };
   if (i.ownerCorrected) return { state: 'with_owner', why: 'you undid my last action on it' };
   const mode = i.classMode(i.verdict === 'release_now' ? 'card.create_via_ba' : 'backlog.manage');
-  if (mode === 'never') return { state: 'suggested', why: 'your setting keeps this from Ada' };
+  if (mode === 'never')
+    return { state: 'suggested', why: `your setting keeps this from ${i.ceoName?.trim() || 'Ada'}` };
   if (mode === 'recommend') return { state: 'with_owner', why: 'your setting asks you first' };
   return { state: 'act' };
 }

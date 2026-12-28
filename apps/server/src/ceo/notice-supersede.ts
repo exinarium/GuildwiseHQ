@@ -2,6 +2,7 @@ import { isDevopsRequestTerminal, streamId } from '@aom/shared';
 import { orgScope, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
+import { ceoName } from '../push/ceo-name.ts';
 
 /**
  * p3 (card 3, DESIGN B2): CEO notices that something later superseded close by themselves, so the owner's Desk and the
@@ -62,7 +63,9 @@ export async function closeEpisodeNotice(
     `SELECT id FROM desk_items WHERE org_id=$1 AND subject_key=$2 AND status='open' AND subkind='ceo_notice'`,
     [orgId, `ceo_notice:urgent:${episode}`],
   );
-  const why = episode === 'offline' ? 'your CEO is running again' : 'your CEO started a shift again';
+  if (!open.length) return;
+  const name = await ceoName(ctx.pool, orgId);
+  const why = episode === 'offline' ? `${name} is running again` : `${name} started a shift again`;
   for (const o of open) await closeNoticeItem(ctx, orgId, o.id, why);
 }
 

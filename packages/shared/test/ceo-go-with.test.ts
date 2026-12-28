@@ -88,6 +88,30 @@ describe('the Decided for you words and links', () => {
     expect(chipText(entry({ basis: 'level' }))).toBe('Your level: hands-off');
     expect(chipText(entry({ basis: 'policy' }))).toBeNull();
   });
+  it('names the CEO by the configured name in the chips, Ada by default', () => {
+    expect(chipText(entry({ basis: 'switch' }), 'Cora')).toBe('Your switch: Cora decides');
+    expect(chipText(entry({ basis: 'handover' }), 'Cora')).toBe('Handed to Cora');
+    expect(chipText({ ...entry({ basis: 'handover' }), handedAt: '2026-12-03T10:00:00Z' }, 'Cora')).toBe(
+      'Handed to Cora on 3 Dec',
+    );
+    expect(chipText(entry({ basis: 'switch' }))).toBe('Your switch: Ada decides');
+    expect(chipText(entry({ basis: 'handover' }), '  ')).toBe('Handed to Ada');
+  });
+  it('the correction words name the CEO and need no pronoun', () => {
+    expect(withCeoName(DECIDED_FOR_YOU.cantUndoLead, 'Cora')).toBe(
+      "This can't be undone. Tell Cora what you would have done; Cora will do that next time.",
+    );
+    expect(DECIDED_FOR_YOU.cantUndoLead).not.toMatch(/\bshe\b/);
+    expect(withCeoName(DECIDED_FOR_YOU.willRemember, 'Cora')).toBe('Cora will remember: ');
+  });
+  it('the Markdown section puts the configured name in the chips', () => {
+    const md = renderDecidedMarkdown(
+      { decided: [entry({ basis: 'switch' })], handled: { entries: [], more: 0, moreWhat: '' } },
+      'Cora',
+    ).join('\n');
+    expect(md).toContain('[Your switch: Cora decides]');
+    expect(md).not.toContain('Ada');
+  });
   it('links to the change', () => {
     expect(
       changeHref({

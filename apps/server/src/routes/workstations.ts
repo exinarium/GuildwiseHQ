@@ -46,7 +46,7 @@ export function workstationRoutes(ctx: Ctx) {
 
     const own = async (userId: string, id: string) => {
       const [w] = await workstationDtos(ctx, 'w.id = $1 AND w.user_id = $2', [id, userId]);
-      if (!w) throw notFound('workstation not found');
+      if (!w) throw notFound('computer not found');
       return w;
     };
 

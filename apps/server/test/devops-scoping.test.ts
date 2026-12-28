@@ -322,7 +322,7 @@ describe('R18-S: the states the runner decides locally', () => {
   const localAuthority = async () =>
     (await get('/api/workstations')).workstations.find((x: any) => x.id === w.workstationId)?.localAuthority;
   /** easy-runner-setup: no commands and no approvals page from a runner that reports none. */
-  const NO_LOCAL = { steps: [], cli: null, windowPort: null, windowError: null };
+  const NO_LOCAL = { steps: [], cli: null, shortCli: null, windowPort: null, windowError: null };
   const helloWith = (extra: Record<string, unknown>) =>
     ({
       runnerVersion: '0.0.0-test',
@@ -401,5 +401,14 @@ describe('R18-S: the states the runner decides locally', () => {
       (await q('SELECT startup_refused FROM workstations WHERE id=$1', [w.workstationId]))[0]
         ?.startup_refused,
     ).toBeNull();
+  });
+
+  it('passes on both commands the runner reports: the full form and the short one', async () => {
+    r.close();
+    r = await FakeRunner.connect(w.baseUrl, w.runnerToken);
+    const cli = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
+    r.send('hello', helloWith({ local: { cli, shortCli: 'guildwise-runner' } }));
+    await r.waitFor('welcome');
+    expect(await localAuthority()).toMatchObject({ cli, shortCli: 'guildwise-runner' });
   });
 });

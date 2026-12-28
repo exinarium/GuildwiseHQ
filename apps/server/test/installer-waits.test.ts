@@ -183,7 +183,7 @@ describe('every wait prints what, the limit and the skip key', () => {
     [
       'the runner connecting (W5)',
       'runner() { return 1; }\nwait_until_connected',
-      'the runner to connect to https://hq.example.com',
+      'the Guildwise app to connect to https://hq.example.com',
       30,
     ],
     [
@@ -218,12 +218,12 @@ stop_legacy_runner; echo "rc=$? result=$WAIT_RESULT"`,
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(
-      'Waiting for the old runner to stop (at most 10 seconds). This step cannot be skipped; Ctrl+C stops the install.',
+      'Waiting for the old Guildwise app to stop (at most 10 seconds). This step cannot be skipped; Ctrl+C stops the install.',
     );
     expect(r.stdout).not.toContain('Press S');
     expect(r.stdout).toContain('rc=0 result=done');
     expect(r.log).not.toContain('asked for S');
-    expect(reports(r.log)).toEqual(['report Old runner|waiting|the old runner to stop|10']);
+    expect(reports(r.log)).toEqual(['report Old runner|waiting|the old Guildwise app to stop|10']);
   });
 
   it('the old runner stopping (W9): at the limit the install stops with how to finish, reported as failed', () => {
@@ -239,16 +239,16 @@ stop_legacy_runner; echo AFTER`,
     expect(r.stdout).not.toContain('AFTER');
     expect(r.stdout).toContain('This step cannot be skipped; Ctrl+C stops the install.');
     expect(r.stderr).toContain(
-      'The old runner is still running (process 4242) after 10 seconds; the install cannot go on while it runs.',
+      'The old Guildwise app is still running (process 4242) after 10 seconds; setup cannot go on while it runs.',
     );
     expect(r.stderr).toContain(
-      'Stop the old runner yourself (or restart the computer), then run the installer again.',
+      'Stop the old Guildwise app yourself (or restart the computer), then run the command again.',
     );
     expect(r.log).not.toContain('asked for S');
     const sent = reports(r.log);
-    expect(sent[0]).toBe('report Old runner|waiting|the old runner to stop|10');
+    expect(sent[0]).toBe('report Old runner|waiting|the old Guildwise app to stop|10');
     expect(sent).toContainEqual(
-      expect.stringMatching(/^report Old runner\|fail\|The old runner is still running/),
+      expect.stringMatching(/^report Old runner\|fail\|The old Guildwise app is still running/),
     );
     expect(sent.some((l) => l.includes('|skipped|'))).toBe(false);
   });
@@ -296,7 +296,7 @@ install_xcode_clt; echo AFTER`,
       'The Xcode Command Line Tools are not installed yet (waited 30 minutes); the install cannot go on without them.',
     );
     expect(r.stderr).toContain(
-      'Finish the Command Line Tools install (or run `xcode-select --install`), then run the installer again.',
+      'Finish the Command Line Tools install (or run `xcode-select --install`), then run the command again.',
     );
     expect(r.log).not.toContain('asked for S');
     const sent = reports(r.log);
@@ -374,7 +374,7 @@ CURRENT_STEP="Connect your code"`;
     expect(rs).toContain(`report Connect your code|${status}|${detail}|`);
     if (rc !== 0)
       expect(r.stdout).toContain(
-        'listed=Connect your code: guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)',
+        `listed=Connect your code: ${setup.home}/.local/bin/guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)`,
       );
     else expect(r.stdout).not.toContain('listed=Connect');
   });
@@ -383,7 +383,7 @@ CURRENT_STEP="Connect your code"`;
     setup = shHome();
     const r = runSh(setup, `${RUNNER(6)}\nconnect_code`);
     expect(r.stdout).toContain(
-      'Skipped (GitHub did not answer). Later: guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)',
+      `Skipped (GitHub did not answer). Later: ${setup.home}/.local/bin/guildwise-runner connect github --terminal (or in the app under Settings > Code hosting)`,
     );
   });
 
@@ -399,7 +399,7 @@ CURRENT_STEP="Connect your code"`;
     const r = runSh(setup, `${RUNNER(0, '--terminal')}\nconnect_code`);
     expect(r.log).toContain('connect_runner github --terminal --timeout 180');
     expect(r.stdout).toContain(
-      "Waiting for GitHub's sign-in code, then your approval in a browser (at most 3 minutes). This runner version has no skip key",
+      "Waiting for GitHub's sign-in code, then your approval in a browser (at most 3 minutes). This version of the Guildwise app has no skip key",
     );
     expect(reports(r.log)).toContain(
       "report Connect your code|waiting|GitHub's sign-in code, then your approval in a browser|180",
@@ -410,7 +410,7 @@ CURRENT_STEP="Connect your code"`;
     setup = shHome();
     const r = runSh(
       setup,
-      `${RUNNER(5)}\nRUNNER_AS=x; RUNNER_NAME=guildwise-runner; RUNNER_HOME=/home/guildwise-runner\nconnect_code`,
+      `${RUNNER(5)}\nRUNNER_AS=x; RUNNER_NAME=guildwise-runner; RUNNER_HOME=/home/guildwise-runner; BIN_DIR=/home/guildwise-runner/.local/bin\nconnect_code`,
     );
     expect(r.stdout).toContain(
       'Later: sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner connect github --terminal',

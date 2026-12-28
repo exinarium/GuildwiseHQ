@@ -252,6 +252,7 @@ describe('merge check lanes: a lost workstation', () => {
     const items = await pauseItems();
     expect(items).toHaveLength(1);
     expect(items[0].data.mergeCheck.cause).toBe('no_workstation');
+    expect(items[0].title).toMatch(/^The merge check of .+ waits for a computer$/);
     expect(items[0].body).toContain(x.ref);
     expect(items[0].body).toContain('Laptop');
     expect(items[0].body).toContain(MERGE_CHECK_CAPABILITY);
@@ -298,6 +299,7 @@ describe('merge check lanes: a lost workstation', () => {
     expect(lane).toMatchObject({ paused: true, pause_cause: 'no_workstation' });
     const items = await pauseItems();
     expect(items).toHaveLength(1);
+    expect(items[0].title).toMatch(/waits for a computer$/);
     expect(items[0].body).toContain(card.ref);
     expect(items[0].body).toContain(MERGE_CHECK_CAPABILITY);
     expect(await q(`SELECT 1 FROM runner_commands WHERE type='mergecheck.run'`)).toHaveLength(1);
@@ -386,7 +388,7 @@ describe('merge check lanes: a lost workstation', () => {
     const [entry] = await q('SELECT status, note FROM merge_check_entries WHERE card_id=$1', [card.id]);
     expect(entry).toMatchObject({
       status: 'withdrawn',
-      note: "the card's workstation was removed: its branch is gone",
+      note: "the card's computer was removed: its branch is gone",
     });
     const [failed] = await q(
       `SELECT payload FROM events WHERE type='FinalizeFailed' AND payload->>'cardId'=$1`,

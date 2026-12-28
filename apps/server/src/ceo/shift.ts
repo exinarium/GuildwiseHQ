@@ -10,8 +10,8 @@ type EndOutcome = 'reported' | 'no_report' | 'stopped' | 'crashed' | 'timeout' |
 
 /** What is written down when nothing better is known: a CEO shift never ends without a reason on its batch. */
 const DEFAULT_ERROR: Record<string, string> = {
-  rejected: 'the runner did not take the shift',
-  lost: 'the runner stopped reporting the shift (lost connection)',
+  rejected: 'the Guildwise app did not take the shift',
+  lost: 'the Guildwise app stopped reporting the shift (lost connection)',
   crashed: 'the agent process crashed',
   timeout: 'the shift ran out of time',
   no_report: 'the agent finished without handing in its report',

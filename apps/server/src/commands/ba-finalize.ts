@@ -214,8 +214,8 @@ export async function baFinalizeEvents(
       card,
       action,
       { requestedBy: agent.id, actor, by },
-      (waiver) =>
-        `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver)}` : ''}: ${input.note}`,
+      (waiver, name) =>
+        `Finalize (${action}) requested by ${by}${waiver ? ` and ${waiverText(waiver, name)}` : ''}: ${input.note}`,
       { expectedSha: check.expectedSha, now: input.now },
     );
   } catch (err) {

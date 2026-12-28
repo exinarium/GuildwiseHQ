@@ -332,7 +332,7 @@ const repair: ActionDef<RepairP> = {
     });
     await env.ctx.services.gateway.deliverPending(d.ws);
     return {
-      message: `Repair ${p.action} sent to the workstation (DevOps ${REPAIR_GROUND_WORDS[d.ground.ground]}: ${d.ground.why}). You are woken with its result.`,
+      message: `Repair ${p.action} sent to the computer (DevOps ${REPAIR_GROUND_WORDS[d.ground.ground]}: ${d.ground.why}). You are woken with its result.`,
       result: { repairRef, ground: d.ground.ground, why: d.ground.why },
     };
   },

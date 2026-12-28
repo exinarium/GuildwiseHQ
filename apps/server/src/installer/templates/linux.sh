@@ -10,8 +10,8 @@ FALLBACK_LAUNCHER=""
 [ -n "${WSL_DISTRO_NAME:-}" ] && IN_WSL=1
 
 detect_system() {
-  [ "$(uname -s)" = Linux ] || die "This installer is for Linux. Your system reports $(uname -s)." "Pick your system on the Add a workstation page."
-  case "$(uname -m)" in x86_64|aarch64|arm64) ;; *) die "Unsupported processor type: $(uname -m)." "The runner supports 64-bit Intel/AMD and ARM computers." ;; esac
+  [ "$(uname -s)" = Linux ] || die "This setup is for Linux. Your system reports $(uname -s)." "Pick your system with Add a computer (Settings > Computers)."
+  case "$(uname -m)" in x86_64|aarch64|arm64) ;; *) die "Unsupported processor type: $(uname -m)." "The Guildwise app supports 64-bit Intel/AMD and ARM computers." ;; esac
   if [ "$(id -u)" -eq 0 ] && [ "${GUILDWISE_ALLOW_ROOT:-}" != 1 ] && [ "${OPT_APP}" != 1 ]; then
     die "Run this as your normal user, not as root (agents should never run with full system rights)." "Open a normal terminal (no sudo in front) and run the command again."
   fi
@@ -30,7 +30,7 @@ detect_system() {
 }
 
 pkg_install() {
-  [ -n "${PKG}" ] || die "This Linux uses a package manager the installer does not know (apt, dnf and pacman are supported)." "Install these yourself: $*, then run the command again."
+  [ -n "${PKG}" ] || die "This Linux uses a package manager this setup does not know (apt, dnf and pacman are supported)." "Install these yourself: $*, then run the command again."
   if [ -z "${SUDO}" ] && [ "$(id -u)" -ne 0 ]; then
     die "Administrator rights are needed to install: $*" "Ask an administrator to install them, or install sudo, then run the command again."
   fi
@@ -70,7 +70,7 @@ build_git_from_source() {
 # The runner needs git 2.40 (worktrees). Ubuntu 22.04 and Debian 12 ship older ones.
 ensure_modern_git() {
   git_new_enough && return 0
-  note "git $(git --version | sed 's/git version //') is older than the 2.40 the runner needs; installing a newer one ..."
+  note "git $(git --version | sed 's/git version //') is older than the 2.40 the Guildwise app needs; installing a newer one ..."
   if [ "${PKG}" = apt ]; then
     local id
     # shellcheck source=/dev/null
@@ -84,7 +84,7 @@ ensure_modern_git() {
     git_new_enough || build_git_from_source || true
   fi
   hash -r
-  git_new_enough || die "git $(git --version | sed 's/git version //') is too old and a newer one could not be installed (the runner needs 2.40 or newer)." "Install a newer git from your distribution or from https://git-scm.com/downloads/linux, then run the command again."
+  git_new_enough || die "git $(git --version | sed 's/git version //') is too old and a newer one could not be installed (the Guildwise app needs 2.40 or newer)." "Install a newer git from your distribution or from https://git-scm.com/downloads/linux, then run the command again."
 }
 
 # ---- the baseline (DESIGN deps-without-sudo §1): installed once, as root, in the one authorization ---------------------
@@ -140,7 +140,7 @@ baseline_missing() {
 
 install_baseline() {
   [ -n "${PKG}" ] || {
-    [ "${OPT_SKIP_BASELINE}" = 1 ] || die "This Linux uses a package manager the installer does not know (apt, dnf and pacman are supported)." "Install the baseline yourself (see the install guide) and run the command again with --skip-baseline."
+    [ "${OPT_SKIP_BASELINE}" = 1 ] || die "This Linux uses a package manager this setup does not know (apt, dnf and pacman are supported)." "Install the baseline yourself (see the install guide) and run the command again with --skip-baseline."
   }
   local group missing all=()
   for group in core playwright fonts docker; do
@@ -299,7 +299,7 @@ user_home() { getent passwd "$1" 2>/dev/null | cut -d: -f6; }
 # The dedicated user runs as a system service, so it needs systemd (a container or WSL without systemd cannot).
 dedicated_supported() {
   { [ -d /run/systemd/system ] && have systemctl; } ||
-    die "The dedicated runner user needs systemd, which is not running here." "Use --runner-user current on this computer (or turn systemd on), then run the command again."
+    die "The private space needs systemd, which is not running here." "Use --runner-user current on this computer (or turn systemd on), then run the command again."
 }
 
 # Stops an old runner of your user: its systemd user service (any process left is stopped by the caller).
@@ -331,16 +331,16 @@ install_service() {
     systemctl --user enable aom-runner >/dev/null 2>&1
     systemctl --user restart aom-runner || die "The service could not be started." "Run \`systemctl --user status aom-runner\` to see why, then run the command again."
     good "Service enabled and started (systemd user service \"aom-runner\")"
-    if enable_linger; then good "Lingering is on: the runner keeps running when you log out and starts at boot"
-    else step_warn "Could not turn on lingering. Run \`sudo loginctl enable-linger $(id -un)\` so the runner survives logging out."; fi
+    if enable_linger; then good "Lingering is on: the Guildwise app keeps running when you log out and starts at boot"
+    else step_warn "Could not turn on lingering. Run \`sudo loginctl enable-linger $(id -un)\` so the Guildwise app survives logging out."; fi
     SERVICE_MODE=systemd; record_service_mode systemd
     report "Service" ok "systemd user service running"
   else
     write_fallback_launcher
     if [ "${IN_WSL}" = 1 ]; then
-      step_warn "systemd is not running in this WSL distribution, so the runner was started in the background only. Enable systemd=true in /etc/wsl.conf, run \`wsl --shutdown\` in Windows, and run the command again."
+      step_warn "systemd is not running in this Linux inside WSL2, so the Guildwise app was started in the background only. Enable systemd=true in /etc/wsl.conf, run \`wsl --shutdown\` in Windows, and run the command again."
     else
-      step_warn "systemd is not running here, so no service was installed. The service file is ready in ~/.config/systemd/user; the runner was started in the background."
+      step_warn "systemd is not running here, so no service was installed. The service file is ready in ~/.config/systemd/user; the Guildwise app was started in the background."
     fi
     "${FALLBACK_LAUNCHER}"
     SERVICE_MODE=background; record_service_mode background
@@ -352,19 +352,19 @@ main() {
   parse_flags "$@"
   if [ "${OPT_LEGACY_ONLY}" = 1 ]; then legacy_only; return 0; fi
   STEP_TOTAL=18
-  say "${C_BOLD}${APP_NAME}: set up this computer as a workstation${C_RESET}"
+  say "${C_BOLD}${APP_NAME}: set up this computer for your team${C_RESET}"
   say "${C_DIM}Safe to run again at any time: it upgrades or repairs what is already here.${C_RESET}"
   report "installer" start "linux"
 
   step "Checking this computer"; detect_system
   link_preflight
-  step "Looking for an older runner"; handle_legacy; choose_runner_user
+  step "Looking for an older Guildwise app"; handle_legacy; choose_runner_user
   step "Administrator rights (once)"; authorize_once; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
   step "Installing the baseline"; install_baseline
   step "Installing Node 22"; install_node
-  step "Downloading the runner"; stage_runner_release
-  step "Runner user"; setup_runner_user
-  step "Installing the runner"; place_runner_release; install_short_command
+  step "Downloading the Guildwise app"; stage_runner_release
+  step "Private space"; setup_runner_user
+  step "Installing the Guildwise app"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
   step "Choosing your code folder"; add_repo_folders
@@ -373,10 +373,10 @@ main() {
   step "Installing the PDF renderer"; install_pdf_renderer
   step "Sign in to your AI"; sign_in_to_claude
   step "Connect your code"; connect_code
-  step "Starting the runner and checking everything"
+  step "Starting the Guildwise app and checking everything"
   install_service
-  if wait_until_connected; then good "The runner is connected to ${SERVER_URL}"; report "Connected" ok "runner connected"; open_approvals_page
-  else step_warn "The runner has not connected yet. Give it a minute; the checks below say more."; fi
+  if wait_until_connected; then good "The Guildwise app is connected to ${SERVER_URL}"; report "Connected" ok "Guildwise app connected"; open_approvals_page
+  else step_warn "The Guildwise app has not connected yet. Give it a minute; the checks below say more."; fi
   DOCTOR_FAILED=0
   run_doctor || DOCTOR_FAILED=1
   app_finish

@@ -19,7 +19,7 @@ export type SetSignOffRequest = z.infer<typeof SetSignOffRequestSchema>;
 export const SIGN_OFF_CAPABILITY = 'sign-off:1';
 
 export const SIGN_OFF_RUNNER_TOO_OLD_MESSAGE =
-  'This repository signs off its commits, and the runner on the workstation that would do it is too old to add the sign-off. Update the runner and try again; nothing was committed or pushed without it.';
+  'This repository signs off its commits, and the Guildwise app on the computer that would do it is too old to add the sign-off. Update the Guildwise app and try again; nothing was committed or pushed without it.';
 
 /** Per repository: the override, the value in effect and whether the clone asks for a sign-off (the hint). */
 export const SignOffRepoRowSchema = z.object({

@@ -178,7 +178,7 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
     expect(r.stdout).toContain(
       '- project website: Docker is not available to the runner. Fix: run the installer again',
     );
-    expect(r.stdout).toContain('you do not need to run the installer again');
+    expect(r.stdout).toContain('you do not need to run setup again');
     expect(r.stdout).toContain('state=missing');
     expect(r.log).toContain('report doctor:project website|fail|Docker is not available');
     expect(r.log).toMatch(/report summary\|done\|failed: still missing: project website: Docker/);
@@ -212,7 +212,7 @@ describe('one-command installer: Preparing your projects (A12.4)', () => {
   it("an older runner without `ready`: a note and today's summary", () => {
     setup = shHome();
     const r = run({ OLD_RUNNER: '1', READY_OUT: '', READY_RC: '0' });
-    expect(r.stdout).toContain('This runner version cannot check the projects');
+    expect(r.stdout).toContain('This version of the Guildwise app cannot check the projects');
     expect(r.log).not.toContain('runner ready --wait');
     expect(r.stdout).toContain('is ready.');
     expect(r.stdout).toContain('state=unknown');

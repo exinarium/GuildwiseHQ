@@ -58,7 +58,7 @@ async function ownWorkstation(
     id,
     user.id,
   ]);
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   void ctx;
 }
 
@@ -261,7 +261,7 @@ export async function workstationProviders(
     `SELECT id, connected FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const caps = await one(
     ctx.pool,
     'SELECT $2 = ANY(capabilities) AS ok FROM workstation_capabilities WHERE workstation_id=$1',
@@ -426,7 +426,7 @@ export async function workstationAiRuntimes(
     `SELECT id, runtimes, runner_version FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const caps = await one(
     ctx.pool,
     'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',

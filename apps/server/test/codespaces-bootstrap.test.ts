@@ -85,7 +85,7 @@ describe('the codespace bootstrap', () => {
   it('installs the signed release from the new paths and keeps the proof beside it', async () => {
     const dir = releaseDir();
     const { r, home, target } = await runBootstrap(dir);
-    expect(r.stdout).toContain('runner started');
+    expect(r.stdout).toContain('the Guildwise app started');
     expect(r.status).toBe(0);
     expect(readFileSync(join(target, 'manifest.json'), 'utf8')).toBe(
       readFileSync(join(dir, 'manifest.json'), 'utf8'),

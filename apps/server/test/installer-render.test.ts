@@ -191,7 +191,7 @@ describe('rendered scripts', () => {
     // only the 'off' branch stops, with the BIOS text at the start of the message the web app sees
     expect(step2).toContain('Stop-Install "Virtualization is off in the BIOS/UEFI');
     expect(step2).toContain('Intel VT-x, AMD-V or SVM');
-    expect(step2).toContain('restart the PC and run the installer again');
+    expect(step2).toContain('restart the PC and run setup again');
     expect(ps).toContain('install-troubleshooting#windows-virtualization');
     expect(step2).toContain('$VirtHelp');
     const checkBlock = step2.slice(at, step2.indexOf('$wsl = Get-WslReadiness'));

@@ -1569,7 +1569,7 @@ export function publicFormRoutes(
                         subkind: DESK_SUBKIND.formPdfMissing,
                         title: `PDF copy missing: ${def.settings.title}`,
                         body: [
-                          "The answers were saved as JSON and HTML, but the PDF copy could not be made on the firm's workstation.",
+                          "The answers were saved as JSON and HTML, but the PDF copy could not be made on the firm's computer.",
                           `Open the HTML copy (${html.path}) and print it if you need a PDF.`,
                           ...(ref ? [`Client reference: ${ref}`] : []),
                           `Submission ${sid.slice(0, 8)}`,

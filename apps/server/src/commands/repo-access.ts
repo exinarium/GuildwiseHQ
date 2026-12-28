@@ -92,7 +92,7 @@ export async function requestGitSsh(
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   await enqueueRunnerCommand(ctx.pool, workstationId, 'git.ssh', body as unknown as Record<string, unknown>);
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
 }
@@ -113,7 +113,7 @@ export async function requestGitHubAccess(
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   const commandId = await enqueueRunnerCommand(
     ctx.pool,
     workstationId,

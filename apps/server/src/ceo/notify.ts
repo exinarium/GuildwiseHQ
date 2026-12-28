@@ -7,6 +7,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { ceoNotifyMail } from '../mail/ceo.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { closeNoticeItem } from './notice-supersede.ts';
 import { loadCeo } from './state.ts';
 
@@ -152,8 +153,7 @@ export async function notifyOwner(
       input.kind !== 'urgent' &&
       inQuietHours(ceo.settings.quietHours, localMinutes(ctx.clock.now(), u?.timezone));
     if (!recent && !quiet && u?.email) {
-      const name =
-        (await one(ctx.pool, 'SELECT name FROM agents WHERE id=$1', [ceo.agentId]))?.name ?? 'Your CEO';
+      const name = await ceoName(ctx.pool, orgId);
       try {
         await ctx.mailer.send({
           ...ceoNotifyMail({

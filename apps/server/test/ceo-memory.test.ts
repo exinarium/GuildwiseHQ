@@ -241,9 +241,15 @@ describe('the organization budget', () => {
     await w.t.app.ctx.services.dispatcher.run();
     await r.barrier();
     expect(r.received.slice(before).filter((f: any) => f.type === 'shift.start')).toHaveLength(0);
-    expect(
-      await q(`SELECT 1 FROM desk_items WHERE subkind='ceo_notice' AND title LIKE '%minimal mode%'`),
-    ).toHaveLength(1);
+    const minimal = await q(
+      `SELECT title, body FROM desk_items WHERE subkind='ceo_notice' AND title LIKE '%minimal mode%'`,
+    );
+    expect(minimal).toHaveLength(1);
+    // the notices name the CEO by its configured name, not "the CEO"
+    const name = (await q(`SELECT name FROM agents WHERE role_key='ceo'`))[0]?.name;
+    expect(minimal[0]?.title).toBe(`The organization budget is used up: ${name} is in minimal mode`);
+    expect(minimal[0]?.body).toContain(`${name} now only writes the daily report`);
+    expect(minimal[0]?.body).not.toMatch(/the CEO now/i);
     await ok(owner('PUT', '/api/ceo/settings', { orgBudgetMonthlyMicros: 0 }));
   });
 });

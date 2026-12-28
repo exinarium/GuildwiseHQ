@@ -183,9 +183,7 @@ describe('what Ada reads: the snapshot devops section and the result brief (desi
     expect(s).toContain('ground=none: follow DevOps, a repair is refused');
     await q(`UPDATE agents SET paused_at=now() WHERE is_devops`);
     s = await snap();
-    expect(s).toContain(
-      'ground=offline (no DevOps engineer is available on the workstation): repair allowed',
-    );
+    expect(s).toContain('ground=offline (no DevOps engineer is available on the computer): repair allowed');
     await ada('devops-close', { request: id, outcome: 'not_needed', note: 'not needed any more' });
     expect(await snap()).not.toContain(`request=${id}`);
   });

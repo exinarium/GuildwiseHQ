@@ -151,7 +151,7 @@ describe('release.publish on the server', () => {
     await workstation([RELEASE_SHIP_CAPABILITY]);
     await committed();
     expect(await publishCmds()).toHaveLength(0);
-    expect((await ship()).step_message).toContain('up-to-date runner');
+    expect((await ship()).step_message).toContain('up-to-date Guildwise app');
   });
 
   it('a waiting answer records the reason and no event or desk item', async () => {

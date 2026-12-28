@@ -201,7 +201,7 @@ export async function allowPlanOnWorkstation(
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [
       workstationId,
     ]);
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     if (ws.user_id !== user.id) throw forbidden('only the owner of a computer can allow steps to run on it');
     const plan = await one(
       tx,
@@ -267,7 +267,7 @@ export async function saveRunPlan(
           WHERE w.id=$1 AND w.status='active'`,
         [workstationId, projectId],
       );
-      if (!ws) throw notFound('workstation not found');
+      if (!ws) throw notFound('computer not found');
       // steps for one computer are that computer's owner's call
       if (ws.user_id !== user.id) throw forbidden('only the owner of a computer can save steps for it');
     }

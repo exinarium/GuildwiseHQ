@@ -199,14 +199,14 @@ async function followConflictRequests(ctx: Ctx, ceo: CeoState, now: Date): Promi
         verdict.outcome === 'fixed'
           ? firstLine && firstLine.length >= 3
             ? firstLine
-            : 'DevOps resolved the conflict and the runner applied it.'
+            : 'DevOps resolved the conflict and the Guildwise app applied it.'
           : `Cancelled${r.cancelled_by_name ? `: ${String(r.cancelled_by_name).slice(0, 200)}` : '.'}`;
       out.push(
         close(
           verdict.outcome,
           note,
           verdict.outcome === 'fixed'
-            ? 'The runner applied the conflict resolution and the card moved on: closed as fixed.'
+            ? 'The Guildwise app applied the conflict resolution and the card moved on: closed as fixed.'
             : 'The conflict request was cancelled and the card moved on: closed as not needed.',
         ),
       );

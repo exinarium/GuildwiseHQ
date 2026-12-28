@@ -1283,7 +1283,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   const parts: string[] = [];
   if (queued.length)
     parts.push(
-      `${env.name} on ${queued.map((q) => q.target).join(', ')} was released${trial ? ' as a trial' : ''}${dryRuns ? ' (dry run)' : ''}: the workstation runs the recipe, outside any model.`,
+      `${env.name} on ${queued.map((q) => q.target).join(', ')} was released${trial ? ' as a trial' : ''}${dryRuns ? ' (dry run)' : ''}: the computer runs the recipe step by step, and no AI model takes part.`,
     );
   if (waiting.length) {
     const who = waiting[0]?.waitingFor === 'ceo' ? 'the CEO' : 'the Owner or an Admin';
@@ -1622,7 +1622,7 @@ export async function applyDeployResult(
       subkind: 'deploy_secret',
       subjectKey: `deploy_secret:${run.project_id}:${r.refused}`,
       title: `${project?.key}: ${run.env} needs the secret ${r.refused.slice('missing_secret:'.length)}`,
-      body: `The deploy was refused because the workstation does not hold ${r.refused.slice('missing_secret:'.length)}. Set it in Project settings, Delivery (the value is encrypted in your browser for the runner and never reaches Guildwise).`,
+      body: `The deploy was refused because the computer does not hold ${r.refused.slice('missing_secret:'.length)}. Set it in Project settings, Delivery (the value is encrypted in your browser for the Guildwise app and never reaches the Guildwise server).`,
     }).catch(() => undefined);
   // A changed or removed own deploy script: nothing ran, and an after-merge test site would fail on every merge unseen.
   const ownRefusal =

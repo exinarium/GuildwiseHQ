@@ -7,6 +7,7 @@ import { ciBlockedKey } from '../delivery/ci-gate.ts';
 import { createCiFixCardIn } from '../delivery/ci-manual.ts';
 import { envRepo } from '../delivery/runs.ts';
 import { requestSubmodulePin } from '../delivery/submodule-pin.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { appendLocked, ceoBy, itemScope, refuse, truncate } from './actions.ts';
 import type { ActionDef } from './types.ts';
 
@@ -71,7 +72,7 @@ const ciFixCard: ActionDef<z.infer<typeof CiFixP>> = {
               payload: {
                 deskItemId: alert.id,
                 resolution: 'acknowledged',
-                note: `Fix card ${refs} filed by Ada`,
+                note: `Fix card ${refs} filed by ${await ceoName(env.ctx.pool, env.orgId)}`,
                 by: ceoBy(env),
               },
             },
@@ -159,6 +160,7 @@ const pinBump: ActionDef<z.infer<typeof PinP>> = {
       trigger: 'after_merge',
     });
     if (sent === 'sent') {
+      const name = await ceoName(env.ctx.pool, env.orgId);
       await appendLocked(
         env,
         [
@@ -169,7 +171,7 @@ const pinBump: ActionDef<z.infer<typeof PinP>> = {
               payload: {
                 deskItemId: item.id,
                 resolution: 'acknowledged',
-                note: 'Ada asked the workstation to move the pin',
+                note: `${name} asked the computer to move the pin`,
                 by: ceoBy(env),
               },
             },
@@ -179,13 +181,13 @@ const pinBump: ActionDef<z.infer<typeof PinP>> = {
         ],
         item.id,
       );
-      return { message: 'Asked the workstation to move the pin.', result: { sent: true } };
+      return { message: 'Asked the computer to move the pin.', result: { sent: true } };
     }
     return {
       message:
         sent === 'skipped'
           ? 'Nothing merged to pin: nothing was asked.'
-          : 'No workstation can move the pin: the notice stays with its reason.',
+          : 'No computer can move the pin: the notice stays with its reason.',
       result: { sent: false, outcome: sent },
     };
   },

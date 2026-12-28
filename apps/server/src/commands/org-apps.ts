@@ -204,7 +204,7 @@ async function checkShares(db: Queryable, orgId: string, shares: OrgAppShare[]):
   const seen = new Set<string>();
   for (const s of shares) {
     const t = targets.find((x) => x.id === s.workstationId);
-    if (!t) throw notFound('workstation not found in this organization');
+    if (!t) throw notFound('computer not found in this organization');
     if (!t.supported)
       throw unprocessable('runner_too_old', `update the runner on ${t.name} to add automated apps to it`);
     if (!t.key_id || t.key_id !== s.keyId || s.envelope.keyId !== t.key_id)

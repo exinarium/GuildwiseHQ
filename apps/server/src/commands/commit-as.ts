@@ -69,7 +69,7 @@ export async function identityFields(
 
 /** Why a command is not sent: an older runner ignores `postAs` and would commit under the owner's identity. */
 export const POST_AS_RUNNER_TOO_OLD_MESSAGE =
-  'This project posts as an app, and the runner on the workstation that would do it is too old to use the app. Update the runner and try again; nothing was committed or pushed under another identity.';
+  'This project posts as an app, and the Guildwise app on the computer that would do it is too old to use the app. Update the Guildwise app and try again; nothing was committed or pushed under another identity.';
 
 async function hasCapability(
   db: Queryable,
@@ -198,11 +198,11 @@ export async function withCommitAs<T extends { brief: { project: { id: string } 
 
 /** Why a DevOps request is not dispatched: its workstation holds app repositories its runner cannot honour. */
 export const DEVOPS_POST_AS_RUNNER_TOO_OLD = (projects: string[]): string =>
-  `${projects.join(', ')} ${projects.length === 1 ? 'posts' : 'post'} as an app, and the runner on this workstation is too old to do DevOps work as the app. Update the runner; nothing was done under another identity.`;
+  `${projects.join(', ')} ${projects.length === 1 ? 'posts' : 'post'} as an app, and the Guildwise app on this computer is too old to do DevOps work as the app. Update the Guildwise app; nothing was done under another identity.`;
 
 /** Why a DevOps request is not dispatched: more repositories than one plan holds. */
 export const DEVOPS_POST_AS_TOO_MANY =
-  'This workstation holds more than 200 project repositories; the DevOps plan cannot name them all, so nothing was done under another identity.';
+  'This computer holds more than 200 project repositories; the DevOps plan cannot name them all, so nothing was done under another identity.';
 
 /**
  * The post-as plan of a DevOps shift: the union of the plans of every project with a repository on the workstation (a
