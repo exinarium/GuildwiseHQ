@@ -4284,6 +4284,19 @@ The architect (built-in role `architect`, claims every `investigate*` stage) is 
   card branch is cut normally and takes the merge inside its worktree: clean, or a conflict left for the architect, or
   aborted (`skipped_conflict`) when the shift is not the architect's. The result is reported in `shift.started.syncMain`.
   Never on reuse, never for a resumed shift; an absent `mainBranch` is resolved from `origin/HEAD`.
+- **Bring the card branch up to date before a build** (`git/update-branch.ts` `mergeWorkingIntoCard`,
+  `prepare.updateBranch`). The server asks for it on build claims (a first build on a branch the design cut earlier, a
+  rework, a branch left in the clone); never for a stacked card, a card in another card's worktree, a read-only
+  checkout, a classic card after its review verdict, or when the pre-shift rebase runs. The runner skips it for a
+  resumed shift, when another shift works in the worktree, a repair holds it, or the previous shift of the card was
+  still ending. It runs outside the box: origin's tip (ls-remote, Rule B) is merged into the card head in the private
+  merge repository, with the commit-as identity and sign-off, and the branch moves by compare-and-swap. A branch that
+  already contains the tip is left alone. A conflict touches nothing in the worktree (no merge in progress, no markers,
+  no files); the shift still starts and its text lists the files and asks the builder to resolve them first. A dirty
+  tracked tree, a merge or rebase in progress, commits only on the local working branch or a missing identity leave the
+  branch as it is (`failed`, the reason is in the shift text). After a move the shift text says from which commit to
+  which, and the "Base commit" is the merged tip. The result is reported in `shift.started.branchUpdate` (the server
+  posts a card message on a conflict). Older runners ignore the field; a runner never does this without it.
 - **Reports.** `aom design` / `aom investigate` send the outcome with `InvestigationData`. The runner commits leftovers,
   then checks the report: in the repository it must be a file inside the worktree (no symlink out), committed, and free of
   obvious secrets (`scanReportForSecrets`); the commit is attached. For the vault location the file is read from the

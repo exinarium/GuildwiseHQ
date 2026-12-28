@@ -212,6 +212,7 @@ import {
   LoginAccountRegistry,
   swapMainLoginAccount,
 } from './adapters/login-accounts.ts';
+import { type CopyRuntime, dropSignedOutCopies } from './adapters/login-copies.ts';
 import { buildAdapters } from './adapters/registry.ts';
 import { withWorktreeHeld } from './adapters/sandbox-placeholders.ts';
 import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
@@ -1320,6 +1321,13 @@ export class Runner {
       stateFile: join(this.paths.root, 'gemini-accounts-state.json'),
       accounts: () => this.freshConfig().runtimes.gemini?.accounts ?? [],
       mainFolder: () => geminiMainFolder(this.freshConfig().runtimes.gemini, homedir()),
+    });
+    // the main sign-in gone at a check (a terminal sign-out, a deleted file): the agents' copies of it go at once
+    this.codexAccounts.onChange((a) => {
+      if (a.main && a.auth.state === 'none') void this.dropCopies('codex');
+    });
+    this.geminiAccounts.onChange((a) => {
+      if (a.main && a.auth.state === 'none') void this.dropCopies('gemini');
     });
     // every owner-chosen account folder joins the one secret list (deny lists, Mac profiles, DevOps guard)
     setOwnerSignInDirs(() => [
@@ -2786,6 +2794,10 @@ export class Runner {
         ).catch((err) => this.log.warn(`push records: seeding failed: ${String(err)}`));
       }
     }
+    // copies of a main sign-in an earlier process saw signed out (or a crash left) go before any session starts
+    await this.dropCopies('codex');
+    await this.dropCopies('gemini');
+    if (!realClaudeBlocked()) await this.dropCopies('claude');
     // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh); the
     // folders a running review benchmark's lease names stay (the sweeps read the leases after listing their folder)
     await sweepReviewRuns(this.paths, this.prReviews.liveRunIds())
@@ -3556,6 +3568,33 @@ export class Runner {
   }
 
   /**
+   * The agents' private copies of a main sign-in that is gone (`login-copies.ts`): removed under the login's locks, after one
+   * more look under them. With a main sign-in there nothing is removed. Never throws.
+   */
+  async dropCopies(runtime: CopyRuntime): Promise<number> {
+    let mainFile: string | undefined;
+    let locks: string[];
+    if (runtime === 'claude') {
+      const main = this.claudeAccounts.main;
+      if (!main?.usesSharedLogin()) return 0;
+      mainFile = main.canonicalFile();
+      locks = [join(this.paths.root, 'claude-credentials.lock')];
+    } else {
+      const reg = runtime === 'codex' ? this.codexAccounts : this.geminiAccounts;
+      const folder = reg.main.folder;
+      mainFile = runtime === 'codex' ? join(folder, 'auth.json') : folder;
+      locks = reg.def.lockFiles(folder);
+    }
+    if (!mainFile) return 0;
+    return dropSignedOutCopies(runtime, {
+      mainFile,
+      locks,
+      agentsRoot: this.paths.agents,
+      log: (m) => this.log.info(m),
+    });
+  }
+
+  /**
    * A credentials file of an account changed (someone signed in from a terminal: `claude-work`, then `/login`) while the
    * account was `none` or `expired`: probe it at once, so work resumes within a minute instead of after the next 3-minute probe.
    */
@@ -3563,7 +3602,11 @@ export class Runner {
     const a = this.adapters.get('claude-code');
     if (!(a instanceof ClaudeCodeAdapter)) return;
     // main signed in or out (a credentials file, a token or an apiKeyHelper came or went): reported with the next runtimes report
-    if (!realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
+    if (!realClaudeBlocked()) {
+      this.claudeAccounts.refreshMainPresence();
+      // the main login signed out in a terminal: the agents' copies of it go now
+      await this.dropCopies('claude');
+    }
     for (const account of this.claudeAccounts.poll()) {
       this.lastAuthProbe.set(account.key, Date.now());
       await a.probeLogin(account.key);

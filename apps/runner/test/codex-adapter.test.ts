@@ -638,6 +638,43 @@ describe('codex adapter: a shift on a fake codex binary', () => {
       expect(accounts.main.auth.state).toBe('expired');
     });
 
+    it('a session busy during the sign-out leaves no copy behind, and signing in again works at once', async () => {
+      const r = rig();
+      const release = join(r.root, 'release');
+      r.fake.setMode({
+        lines: OK_LINES,
+        waitFile: release,
+        authTo: j({ tokens: { access_token: 'refreshed' }, last_refresh: '2026-06-01T00:00:00Z' }),
+      });
+      await signOutDuring(r, release);
+      const mine = join(codexHomeOf(r.sandbox), 'auth.json');
+      expect(existsSync(mine)).toBe(false);
+      expect(existsSync(r.login)).toBe(false);
+      // signed in again: the next shift gets a copy of the new sign-in
+      const fresh = j({ tokens: { access_token: 'new-login' }, last_refresh: '2026-07-01T00:00:00Z' });
+      writeFileSync(r.login, fresh);
+      r.fake.setMode({ lines: OK_LINES });
+      const events = await drain(await r.adapter.start(shiftInput(r)));
+      expect(events.at(-1)).toEqual({ kind: 'exit', code: 0 });
+      expect(readFileSync(mine, 'utf8')).toBe(fresh);
+    });
+
+    it('a terminal sign-out removes every agent’s copy before the not-signed-in refusal', async () => {
+      const r = rig();
+      await drain(await r.adapter.start(shiftInput(r)));
+      const other = join(r.root, 'agents', 'ag2', 'codex');
+      mkdirSync(other, { recursive: true });
+      writeFileSync(join(other, 'auth.json'), readFileSync(r.login));
+      const named = join(r.root, 'agents', 'ag2', 'codex-acct-k');
+      mkdirSync(named, { recursive: true });
+      writeFileSync(join(named, 'auth.json'), readFileSync(r.login));
+      rmSync(r.login);
+      await expect(r.adapter.start(shiftInput(r))).rejects.toThrow(/not signed in/);
+      expect(existsSync(join(codexHomeOf(r.sandbox), 'auth.json'))).toBe(false);
+      expect(existsSync(join(other, 'auth.json'))).toBe(false);
+      expect(existsSync(join(named, 'auth.json'))).toBe(true);
+    });
+
     it('preparing a session without the owner’s sign-in removes the agent’s old copy', async () => {
       const r = rig();
       await drain(await r.adapter.start(shiftInput(r)));

@@ -1109,6 +1109,43 @@ describe('the Gemini adapter (fake binary)', () => {
       expect(accounts.main.auth.state).toBe('expired');
     });
 
+    it('a session busy during the sign-out leaves no copy behind, and signing in again works at once', async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      const { ev } = await signOutDuring(w, {
+        lines: REAL_LINES,
+        refreshTo: j({ access_token: 'refreshed', refresh_token: 'r', expiry_date: Date.now() + 3_600_000 }),
+      });
+      expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      const dir = join(geminiHomeOf(w.sb), '.gemini');
+      expect(existsSync(join(dir, 'oauth_creds.json'))).toBe(false);
+      expect(existsSync(join(dir, 'gemini-credentials.json'))).toBe(false);
+      // signed in again: the next shift gets a copy of the new sign-in
+      const fresh = j({ access_token: 'new-login', expiry_date: 2 });
+      writeFileSync(w.loginFile, fresh);
+      w.fake.set({ lines: REAL_LINES });
+      const again = await w.start();
+      expect(again.ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      expect(readFileSync(join(dir, 'oauth_creds.json'), 'utf8')).toBe(fresh);
+    });
+
+    it('a terminal sign-out removes every agent’s copy before the not-signed-in refusal', async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      await w.start();
+      const mine = join(geminiHomeOf(w.sb), '.gemini', 'oauth_creds.json');
+      const agents = dirname(dirname(geminiHomeOf(w.sb)));
+      const other = join(agents, 'ag-other', 'gemini', '.gemini');
+      mkdirSync(other, { recursive: true });
+      writeFileSync(join(other, 'gemini-credentials.json'), readFileSync(w.loginFile));
+      const named = join(agents, 'ag-other', 'gemini-acct-k', '.gemini');
+      mkdirSync(named, { recursive: true });
+      writeFileSync(join(named, 'oauth_creds.json'), readFileSync(w.loginFile));
+      rmSync(w.loginFile);
+      await expect(w.start()).rejects.toThrow(/sign/i);
+      expect(existsSync(mine)).toBe(false);
+      expect(existsSync(join(other, 'gemini-credentials.json'))).toBe(false);
+      expect(existsSync(join(named, 'oauth_creds.json'))).toBe(true);
+    });
+
     it('preparing a session without the owner’s sign-in removes the agent’s old copy', async () => {
       const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
       await w.start();
@@ -2375,11 +2412,13 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
         'google_accounts.json': j({ active: 'x' }),
         installation_id: 'id',
       };
-      // a key session leaves the whole login copy alone; a login session keeps the copy it was given
-      if (via === 'key') {
-        kept['oauth_creds.json'] = j({ access_token: 'kept' });
-        kept['gemini-credentials.json'] = 'cipher';
-      }
+      // a login session keeps the copy it was given; a key session with no main login there finds a left-over copy of a
+      // signed-out main login, which goes before the session starts (the other files stay)
+      const leftover = {
+        'oauth_creds.json': j({ access_token: 'kept' }),
+        'gemini-credentials.json': 'cipher',
+      };
+      if (via === 'key') for (const [p, text] of Object.entries(leftover)) put(join(g, p), text);
       for (const [p, text] of Object.entries(kept)) put(join(g, p), text);
       mkdirSync(join(g, 'tmp', 'abc', 'chats2'), { recursive: true });
       const login = via === 'login' ? readFileSync(join(g, 'oauth_creds.json'), 'utf8') : undefined;
@@ -2402,6 +2441,7 @@ describe('GWP-710: a session leaves nothing in its home or the repository that t
       for (const [p, text] of Object.entries(kept)) expect(readFileSync(join(g, p), 'utf8'), p).toBe(text);
       expect(statSync(join(g, 'tmp', 'abc', 'chats2')).isDirectory()).toBe(true);
       if (login !== undefined) expect(readFileSync(join(g, 'oauth_creds.json'), 'utf8')).toBe(login);
+      else for (const p of Object.keys(leftover)) expect(existsSync(join(g, p)), p).toBe(false);
       const argv = w.fake.calls().at(-1).argv as string[];
       expect(argv[argv.indexOf('--resume') + 1]).toBe(A);
     });
