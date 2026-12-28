@@ -196,7 +196,7 @@ test('AI plan capacity: a known plan shows its number on the Team page and the A
   await setRuntimes([acct()]);
   await page.goto('/team');
   await expect(page.getByTestId('team-capacity')).toContainText('of 3 seats busy');
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   await expect(page.getByTestId('account-plan-line').first()).toContainText(
     'Claude Max 5x · 3 agents at once',
   );
@@ -212,7 +212,7 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
     page.getByTestId('team-capacity').getByRole('link', { name: 'Choose your plan' }),
   ).toBeVisible();
 
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   const picker = page.getByTestId('plan-picker');
   await expect(picker).toContainText('Which Claude plan is this?');
   await picker.getByRole('radio', { name: /Ultra \(Max 20x\)/ }).check();
@@ -224,7 +224,7 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
   await expect(page.getByTestId('team-capacity')).toContainText('of 10 seats busy');
 
   // Change: pick another plan, then cancel leaves it as it is
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   await expect(page.getByTestId('estimate-note').first()).toBeVisible();
   await expect(page.getByTestId('shift-limit-link').first()).toHaveAttribute(
     'href',
@@ -247,7 +247,7 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
 
   // an API key sign-in reads as the API key row
   await setRuntimes([acct({ source: 'api_key', plan: undefined, planFacts: { apiKey: true } })]);
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   await expect(page.getByTestId('account-plan-line').first()).toContainText('An API key · 4 agents at once');
   await page.goto('/team');
   await expect(page.getByTestId('team-capacity')).toContainText('of 4 seats busy');
