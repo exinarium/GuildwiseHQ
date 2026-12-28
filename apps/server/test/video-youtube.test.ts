@@ -2048,7 +2048,8 @@ describe('scheduling: slots, render timing, destinations', () => {
     const taken = await sched(c.id, { slotAt: first.slotAt });
     expect([taken.status, taken.body.error.code]).toEqual([409, 'slot_taken']);
     const soon = list.slots.find(
-      (x: { at: string }) => Date.parse(x.at) < t.clock.now().getTime() + 3 * H && Date.parse(x.at) > t.clock.now().getTime(),
+      (x: { at: string }) =>
+        Date.parse(x.at) < t.clock.now().getTime() + 3 * H && Date.parse(x.at) > t.clock.now().getTime(),
     );
     if (soon) expect((await sched(c.id, { slotAt: soon.at })).body.error.code).toBe('slot_too_soon');
     const view = await slots('long');
