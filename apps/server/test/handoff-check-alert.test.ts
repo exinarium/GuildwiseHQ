@@ -103,8 +103,8 @@ describe('GWP-744: the machine load in the alerts and the card note', () => {
     expect(body).toContain(
       'It was retried once after waiting 3 minutes for the load to drop and timed out again.',
     );
-    expect(body).toContain('an environment problem on the workstation, not a failing check');
-    expect(overloadedAlertTitle('devbox')).toBe('Workstation "devbox" was overloaded during handoff checks');
+    expect(body).toContain('an environment problem on the computer, not a failing check');
+    expect(overloadedAlertTitle('devbox')).toBe('Computer "devbox" was overloaded during handoff checks');
   });
 
   it('an accepted handoff whose check passed on its retry after an overloaded timeout gets a card note', () => {

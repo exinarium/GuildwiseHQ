@@ -423,7 +423,7 @@ export async function workingBranchQuestionEvents(
       ? `Keep ${current} as the working branch of ${where}${q.because ? ` for ${q.because}` : ''}, or use another branch?`
       : `Which branch is the working branch of ${where}?`;
   const doing = q.missing
-    ? `The runner could not start ${q.missing.cardRef}: working branch '${q.missing.base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}. ${q.missing.createFailed ? `The runner tried to create it from the default branch and could not: ${q.missing.createFailed}. ` : 'The runner could not tell which branch to create it from. '}Cards on this repository are retried with a growing pause until the branch is set.`
+    ? `The Guildwise app could not start ${q.missing.cardRef}: working branch '${q.missing.base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}. ${q.missing.createFailed ? `The Guildwise app tried to create it from the default branch and could not: ${q.missing.createFailed}. ` : 'The Guildwise app could not tell which branch to create it from. '}Cards on this repository are retried with a growing pause until the branch is set.`
     : current
       ? `Confirming the working branch of ${where}${q.because ? ` because of ${q.because}` : ''}. Hygiene commits and pushes unsaved work to this branch and agents merge their cards into it.${q.reason === 'phase' ? ' A branch you name here applies to this phase only; the repository keeps its default and uses it again when the phase is done.' : ''}`
       : `Repository hygiene found no confirmed working branch for ${where}, so it did not commit or push anything. ${
@@ -728,7 +728,7 @@ export async function hygieneReportEvents(
     const deskItemId = randomUUID();
     const stored =
       sw.branch || sw.stash
-        ? `Unsaved edits in ${spec1.name} (${sw.files.length} file${sw.files.length === 1 ? '' : 's'}) were stored safely on that workstation ${sw.stash ? `in a git stash (git stash list: '${sw.stash}')` : `on the branch ${sw.branch}${sw.pushed ? ' and uploaded' : ''}`}. Nothing was changed in your files and nothing reached the working branch.`
+        ? `Unsaved edits in ${spec1.name} (${sw.files.length} file${sw.files.length === 1 ? '' : 's'}) were stored safely on that computer ${sw.stash ? `in a git stash (git stash list: '${sw.stash}')` : `on the branch ${sw.branch}${sw.pushed ? ' and uploaded' : ''}`}. Nothing was changed in your files and nothing reached the working branch.`
         : `Unsaved edits in ${spec1.name} were left alone.`;
     const skipped = sw.skipped.length
       ? ` ${sw.skipped.length} file${sw.skipped.length === 1 ? ' that looks' : 's that look'} like a password or key (${sw.skipped.slice(0, 5).join(', ')}) ${sw.skipped.length === 1 ? 'was' : 'were'} not copied.`
@@ -778,7 +778,7 @@ export async function hygieneReportEvents(
       if (!card) continue;
       const where = [
         c.origin ? 'origin' : '',
-        c.local ? 'this workstation' : '',
+        c.local ? 'this computer' : '',
         c.worktree ? 'its worktree' : '',
       ]
         .filter(Boolean)
@@ -1102,7 +1102,7 @@ export async function leftoverContainersDeskEvents(
     return `- ${f.name} — ${f.image} — ${days} days old — ${f.state || 'unknown state'} — ${f.ports.join(', ') || 'no ports'} — ${WHY_TEXT[f.why]} (${f.detail})${labels ? ` — ${labels}` : ''}`;
   });
   const title =
-    `${findings.length} leftover container${findings.length === 1 ? '' : 's'} on a workstation`.slice(0, 280);
+    `${findings.length} leftover container${findings.length === 1 ? '' : 's'} on a computer`.slice(0, 280);
   const body = `${lines.join('\n')}\n\nHygiene never removes a container without a DevOps request label. Remove one with \`docker rm -f <name>\` if you do not need it.`;
   if (open) {
     const prev = (

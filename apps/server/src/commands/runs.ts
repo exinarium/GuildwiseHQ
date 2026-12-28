@@ -1765,7 +1765,7 @@ export async function resendStuckStopsOnReconnect(ctx: Ctx, workstationId: strin
 
 /** The Desk alert (and the card and request notes) for an environment the server ended after an unconfirmed stop. */
 async function raiseStopTimeoutAlert(ctx: Ctx, tx: Tx, r: Row): Promise<void> {
-  const ws = String(r.workstation_name ?? 'its workstation');
+  const ws = String(r.workstation_name ?? 'its computer');
   const isTest = r.purpose === 'test' && r.card_id;
   const names = (r.repo_names ?? {}) as Record<string, string>;
   const branches = ((r.sources ?? []) as Array<{ repoId: string; branch: string }>)
@@ -1781,7 +1781,7 @@ async function raiseStopTimeoutAlert(ctx: Ctx, tx: Tx, r: Row): Promise<void> {
   const body = [
     `The server asked ${ws} to stop it at ${since} UTC, asked again ${n} min later and got no answer.`,
     `It marked the environment failed (${RUN_STOP_TIMEOUT_REASON})${isTest ? ` and freed its test slot, so the next test deploy of ${r.card_ref} can start` : ''}.`,
-    `The runner on ${ws} may still hold processes or ports of it: check that the runner is connected and restart it if it is stuck.`,
+    `The Guildwise app on ${ws} may still hold processes or ports of it: check that the Guildwise app is connected and restart it if it is stuck.`,
   ].join(' ');
   const scope = projectScope(r.org_id, r.project_id);
   await raiseOrCoalesce(

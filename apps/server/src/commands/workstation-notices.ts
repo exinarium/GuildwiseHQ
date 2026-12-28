@@ -490,7 +490,7 @@ export async function syncBrokenCloneNotices(ctx: Ctx, ws: WsRef, hits: BrokenCl
 
 Cards of ${projectNames} that need ${repoNames} cannot start on ${w.name} until the clone works again.
 
-How to fix it on ${w.name}: if the .git folder holds empty files left by an interrupted command (for example commondir, MERGE_HEAD, config.lock, or files named *.claude-sandbox-quarantine-*), move the empty ones aside. \`find ${localPath}/.git -maxdepth 1 -type f -empty\` lists them. Never delete a file that is not empty. If git still fails, clone the repository again. This notice closes by itself once the Guildwise app finds the clone healthy again (it re-checks every 10 minutes, and at every start).`;
+How to fix it on ${w.name}: if the .git folder holds empty files left by an interrupted command (for example commondir, MERGE_HEAD, config.lock, or files named \`*.claude-sandbox-quarantine-*\`), move the empty ones aside. \`find ${localPath}/.git -maxdepth 1 -type f -empty\` lists them. Never delete a file that is not empty. If git still fails, clone the repository again. This notice closes by itself once the Guildwise app finds the clone healthy again (it re-checks every 10 minutes, and at every start).`;
     wanted.push({
       key: `broken_clone:${ws.id}:${createHash('sha256').update(localPath).digest('hex').slice(0, 16)}`,
       subkind: DESK_SUBKIND.brokenClone,

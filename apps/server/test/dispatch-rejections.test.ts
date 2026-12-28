@@ -201,7 +201,7 @@ describe('a shift refused for an expired sign-in or a missing runtime', () => {
     const rows = await q(`SELECT rejection_code FROM shifts WHERE card_id=$1`, [card.id]);
     expect(rows).toHaveLength(4);
     for (const s of rows) expect(s.rejection_code).toBe('auth_expired');
-    expect((await said(card.id, 'login on this workstation has expired')).length).toBeGreaterThan(0);
+    expect((await said(card.id, 'login on this computer has expired')).length).toBeGreaterThan(0);
     expect(await items()).toHaveLength(0);
     expect(await q(`SELECT 1 FROM desk_items WHERE subkind='platform_bug'`)).toHaveLength(0);
   });

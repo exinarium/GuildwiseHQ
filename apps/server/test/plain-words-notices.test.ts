@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import { MAIN_ACCOUNT, ORG_ACCOUNT } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { claudeAccountLoginText, claudeAccountUsageText } from '../src/commands/claude-account-notices.ts';
+import { blockedText } from '../src/commands/devops.ts';
+import { overloadedAlertBody, overloadedAlertTitle } from '../src/commands/handoff-checks.ts';
+import { assignmentBody } from '../src/commands/pack-holders.ts';
 import {
   type ProviderAccountProblem,
   providerAccountLoginText,
@@ -142,19 +145,56 @@ describe('every desk and push notice the server raises uses the plain words', ()
   /** Kept as they are: an end-to-end test looks for this exact title. */
   const KEPT = ['waits for a workstation`'];
 
-  /** The literal text of each `title:` / `body:` property, without interpolations and the commands it shows. */
+  /** How far the brackets of a piece of code are open (strings included: their brackets come in pairs too). */
+  const depth = (code: string) => (code.match(/[([{]/g) ?? []).length - (code.match(/[)\]}]/g) ?? []).length;
+  /**
+   * A value that starts on `line` and goes on over the next lines (an array, a ternary, a concatenation): read up to
+   * the line where its brackets are closed and it ends (a comma, a semicolon or the closing bracket of its object).
+   */
+  const valueFrom = (lines: string[], i: number, first: string): string => {
+    let value = first;
+    for (let j = i + 1; j < lines.length && j < i + 80; j++) {
+      const d = depth(value);
+      if (d <= 0 && /[,;]\s*$/.test(value)) break;
+      if (d < 0) break;
+      value += `\n${lines[j]}`;
+    }
+    return value;
+  };
+  /** The body of the function `name` declared in this file (a `function` or an arrow function), or ''. */
+  const helperBody = (lines: string[], name: string): string => {
+    const start = lines.findIndex((l) =>
+      new RegExp(`^(export )?(async )?(function ${name}\\b|const ${name}\\b.*=)`).test(l),
+    );
+    if (start < 0) return '';
+    let body = lines[start] ?? '';
+    for (let j = start + 1; j < lines.length && j < start + 120; j++) {
+      if (/^[}\])]/.test(lines[j] ?? '') || (/[;}]\s*$/.test(body) && depth(body) <= 0)) break;
+      body += `\n${lines[j]}`;
+    }
+    return body;
+  };
+  /**
+   * The literal text of each `title` / `body` / `doing` of a notice (a property or the variable it is made from), and of
+   * the local `...Text`, `...Title` and `...Body` helpers they call, without interpolations and the commands they show.
+   */
   const literals = (src: string): string[] => {
     const lines = src.split('\n');
     const out: string[] = [];
+    const helpers = new Set<string>();
     lines.forEach((line, i) => {
-      const m = /^\s*(title|body):\s*(.*)$/.exec(line);
+      const m = /^\s*(?:(?:const|let)\s+)?(title|body|doing)\s*(?::\s*\w+(?:\[\])?\s*)?[:=]\s*(.*)$/.exec(
+        line,
+      );
       if (!m) return;
-      // a value that starts on the next lines (a ternary or a concatenation) is read up to its end
-      let value = m[2] ?? '';
-      for (let j = i + 1; j < lines.length && !/,\s*$/.test(value); j++) value += `\n${lines[j]}`;
-      if (!/[`'"]/.test(value)) return;
-      out.push(value);
+      const value = valueFrom(lines, i, m[2] ?? '');
+      for (const h of value.matchAll(/\b([a-z]\w*(?:Text|Title|Body))\(/g)) if (h[1]) helpers.add(h[1]);
+      if (/[`'"]/.test(value)) out.push(value);
     });
+    for (const h of helpers) {
+      const body = helperBody(lines, h);
+      if (body) out.push(body);
+    }
     return out;
   };
   const clean = (v: string) => {
@@ -191,5 +231,70 @@ describe('every desk and push notice the server raises uses the plain words', ()
     const [title, body] = literals(src).map(clean);
     expect(title).toMatch(OLD_WORDS);
     expect(body).not.toMatch(OLD_WORDS);
+  });
+
+  it('the scan reads every line of a body array and the helpers a notice is made with', () => {
+    const src = [
+      'const offerText = (name: string) =>',
+      '  `${name} wants to put a pack on your workstation.`;',
+      'function doingText(x: string): string {',
+      "  return x ? 'The runner could not start it.' : 'Nothing to do.';",
+      '}',
+      '      body: [',
+      "        'First line is fine.',",
+      "        'The second line names the runner.',",
+      "      ].join('\\n'),",
+      '      title: offerText(pack.name),',
+      '  const doing = doingText(q);',
+    ].join('\n');
+    const found = literals(src)
+      .map(clean)
+      .filter((v) => OLD_WORDS.test(v));
+    expect(found.some((v) => v.includes('The second line names the runner.'))).toBe(true);
+    expect(found.some((v) => v.includes('on your workstation'))).toBe(true);
+    expect(found.some((v) => v.includes('The runner could not start it.'))).toBe(true);
+  });
+});
+
+describe('the notices made by helpers use the plain words', () => {
+  it('a DevOps request blocked by a switch names the computer and the Guildwise app', () => {
+    const ask = { command: 'docker run --rm alpine true', alwaysOffered: true };
+    const texts = [
+      blockedText('allowDocker', 'laptop', 'Anvil', null, { ...ask, onceOffered: false }),
+      blockedText('allowInstall', 'laptop', 'Anvil', 'apt-get install jq', ask),
+      blockedText('allowInstall', 'laptop', 'Anvil', 'apt-get install jq', { ...ask, alwaysOffered: false }),
+      blockedText('allowedPaths', 'laptop', 'Anvil', null, { ...ask, grantFolder: '/srv/data' }),
+      blockedText('allowInstall', 'laptop', 'Anvil', 'apt-get install jq'),
+      blockedText('allowDocker', 'laptop', 'Anvil', null),
+    ];
+    for (const t of texts)
+      expect(words({ title: t.title, body: t.body.replace(ask.command, '') })).not.toMatch(OLD_WORDS);
+    expect(texts[0]?.body).toContain("through the Guildwise app's gatekeeper");
+    expect(texts[1]?.body).toContain('is off for this computer, so the Guildwise app stopped it.');
+    expect(texts[4]?.body).toContain('Turn it on: Computers page, laptop, DevOps engineer');
+  });
+
+  it('the overloaded handoff check notice names the computer', () => {
+    const c = { name: 'unit', status: 'timeout', summary: '', kind: 'check' } as never;
+    expect(overloadedAlertTitle('devbox')).toBe('Computer "devbox" was overloaded during handoff checks');
+    const body = overloadedAlertBody(c, 'TOY-1');
+    expect(body).toContain('an environment problem on the computer');
+    expect(body).not.toMatch(OLD_WORDS);
+  });
+
+  it('the pack offer names your computer', () => {
+    const pack = {
+      name: 'acme',
+      source: 'git',
+      url: 'https://example.com/acme.git',
+      credential_kind: 'ssh',
+    } as never;
+    for (const b of [
+      assignmentBody(pack, 'Olga'),
+      assignmentBody(pack, undefined, 'The playbook needs it.'),
+    ]) {
+      expect(b.replace('https://example.com/acme.git', '')).not.toMatch(OLD_WORDS);
+      expect(b).toContain('this computer');
+    }
   });
 });

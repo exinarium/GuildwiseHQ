@@ -196,7 +196,7 @@ describe('a refused handoff', () => {
     );
     expect(notices).toHaveLength(1);
     expect(notices[0]?.blocking).toBe(false);
-    expect(notices[0]?.title).toMatch(/^Workstation ".+" was overloaded during handoff checks$/);
+    expect(notices[0]?.title).toMatch(/^Computer ".+" was overloaded during handoff checks$/);
     expect(notices[0]?.body).toContain('The machine was overloaded: load 112 on 16 cores (5 min: 98).');
     expect(notices[0]?.body).toContain('Busiest shifts: GWP-739 tester (85%, 112 processes).');
     expect(notices[0]?.body).toContain('not a failing check');

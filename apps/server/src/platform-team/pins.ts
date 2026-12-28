@@ -172,9 +172,9 @@ export async function setRunnerPin(
     subjectKey: `platform_runner_pin:${req.workstationId ?? 'all'}`,
     subkind: PLATFORM_DESK_SUBKIND.runnerPin,
     title: req.version
-      ? `Safe mode: ${req.workstationId ? 'a workstation' : 'all workstations'} pinned to runner ${req.version}`
-      : `Safe mode ended for ${req.workstationId ? 'a workstation' : 'all workstations'}`,
-    body: `${req.version ? `Runners run exactly ${req.version} and do not follow newer releases.` : 'Runners follow the latest release again.'}${req.reason ? ` Reason: ${req.reason}` : ''}`,
+      ? `Safe mode: ${req.workstationId ? 'a computer' : 'all computers'} pinned to Guildwise app ${req.version}`
+      : `Safe mode ended for ${req.workstationId ? 'a computer' : 'all computers'}`,
+    body: `${req.version ? `The Guildwise apps run exactly ${req.version} and do not follow newer releases.` : 'The Guildwise apps follow the latest release again.'}${req.reason ? ` Reason: ${req.reason}` : ''}`,
     data: { workstationId: req.workstationId, version: req.version },
   });
   return { notified: affected.length };

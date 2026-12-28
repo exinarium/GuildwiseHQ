@@ -233,7 +233,7 @@ export async function applyHolders(
           payload: {
             deskItemId: a.desk_item_id,
             resolution: 'dismissed',
-            note: 'The pack was taken off this workstation.',
+            note: 'The pack was taken off this computer.',
             by: { kind: 'system' },
           },
         },
@@ -299,17 +299,17 @@ const isPending = async (db: Queryable, packId: string, workstationId: string): 
     [packId, workstationId],
   ));
 
-function assignmentBody(pack: Pack, adminName?: string, why?: string): string {
+export function assignmentBody(pack: Pack, adminName?: string, why?: string): string {
   const from = pack.source === 'authored' ? 'an authored capability pack' : `the git repository ${pack.url}`;
   return [
     why
-      ? `${why} It uses the capability pack "${pack.name}" (${from}), which is not on your workstation yet.`
-      : `${adminName ?? 'An organization admin'} wants to put the capability pack "${pack.name}" (${from}) on your workstation.`,
-    'A pack adds skills, personas and playbooks that agents and sessions on this workstation can load. Nothing is downloaded until you accept.',
+      ? `${why} It uses the capability pack "${pack.name}" (${from}), which is not on your computer yet.`
+      : `${adminName ?? 'An organization admin'} wants to put the capability pack "${pack.name}" (${from}) on your computer.`,
+    'A pack adds skills, personas and playbooks that agents and sessions on this computer can load. Nothing is downloaded until you accept.',
     pack.credential_kind
-      ? 'The repository is private: the admin sealed a deploy key or token to this workstation. It stays on the workstation and is only used to fetch this pack.'
+      ? 'The repository is private: the admin sealed a deploy key or token to this computer. It stays on the computer and is only used to fetch this pack.'
       : '',
-    'You can also decline: the pack is then not placed on this workstation.',
+    'You can also decline: the pack is then not placed on this computer.',
   ]
     .filter(Boolean)
     .join('\n\n');
