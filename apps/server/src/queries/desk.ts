@@ -1062,13 +1062,20 @@ async function attachHolds(
   const ids = items.filter((i) => i.subkind === 'workstation_hold').map((i) => i.id);
   const holds = await holdDtosByDeskItem(db, runners, ids);
   for (const i of items) if (holds.has(i.id)) i.hold = holds.get(i.id) ?? null;
-  const tools = items.flatMap((i) => {
-    const d = i.data as { workstationId?: unknown; requestId?: unknown } | null | undefined;
-    return i.kind === 'tool' &&
-      i.status === 'open' &&
-      typeof d?.workstationId === 'string' &&
-      typeof d?.requestId === 'string'
-      ? [{ item: i, workstationId: d.workstationId, requestId: d.requestId }]
+  const openTools = items.filter((i) => i.kind === 'tool' && i.status === 'open');
+  if (!openTools.length) return;
+  // the request and the computer are not on the Desk data (ids only the server needs): read from the item row
+  const raw = await rows<{ id: string; workstation_id: string | null; request_id: string | null }>(
+    db,
+    `SELECT id, data->>'workstationId' AS workstation_id, data->>'requestId' AS request_id
+       FROM desk_items WHERE id = ANY($1::uuid[])`,
+    [openTools.map((i) => i.id)],
+  );
+  const byId = new Map(openTools.map((i) => [i.id, i]));
+  const tools = raw.flatMap((x) => {
+    const item = byId.get(x.id);
+    return item && x.workstation_id && x.request_id
+      ? [{ item, workstationId: x.workstation_id, requestId: x.request_id }]
       : [];
   });
   if (!tools.length) return;
