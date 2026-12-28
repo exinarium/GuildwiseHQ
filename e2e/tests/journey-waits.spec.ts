@@ -6,7 +6,7 @@ import { type APIRequestContext, expect, type Locator, type Page, test } from '@
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
-import { approveHeld, pairRunner, startRunner } from '../support/runner.ts';
+import { approveHeld, ownerSetupBeforeStart, pairRunner, startRunner } from '../support/runner.ts';
 import { saveJourneyInDesigner } from '../support/ui.ts';
 
 // Journey waits, gates and webhooks: a wait configured in the designer shows its deadline on the instance; a timeout runs
@@ -564,6 +564,8 @@ test('setup: a paired mock workstation sends outbound calls', async () => {
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Office PC', HOME);
+  // the owner's setup choices before the runner's first start: its local approvals (the private endpoint list) need them
+  if (!IN_AGENT_SESSION) ownerSetupBeforeStart(HOME, { setupDone: true });
   startRunner({ NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' }, HOME);
   const ws = await waitFor(
     'runner connected',

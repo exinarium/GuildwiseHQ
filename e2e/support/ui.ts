@@ -48,3 +48,19 @@ export async function openFromSettings(page: Page, id: string): Promise<void> {
   }
   await link.click();
 }
+
+/**
+ * The Desk shows one open item beside its list, and which one opens by itself depends on what else waits (a tool
+ * install, a workstation notice). Choose ours from the list by its title, wait until it is the open one and return it.
+ * Desktop width (list and pane side by side). The caller opens /desk first; calling it again on the same page is fine.
+ * Strict: when two rows match, make the title more exact instead of taking the first.
+ */
+export async function openDeskItem(page: Page, title: string | RegExp): Promise<Locator> {
+  const exact = typeof title === 'string';
+  const row = page.getByTestId('desk-list').getByRole('button', { name: title, exact });
+  await row.click();
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  const item = page.getByTestId('desk-item-pane').getByRole('article', { name: title, exact });
+  await expect(item).toBeVisible();
+  return item;
+}

@@ -17,6 +17,7 @@ import {
 } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
 import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   makeVault,
@@ -306,8 +307,7 @@ test('migrate: work first, personal below in tier order; the Owner finds a note 
   await expect(page.getByText('AI news')).toHaveCount(0);
 
   await page.goto('/desk');
-  const note = page.getByRole('article', { name: 'Projects are ranked now, and personal is gone' });
-  await expect(note).toBeVisible();
+  const note = await openDeskItem(page, 'Projects are ranked now, and personal is gone');
   await expect(note).toContainText('GARDEN, CABIN');
 
   await page.goto('/settings/vaults');

@@ -20,7 +20,7 @@ import {
   pairRunner,
   startRunner,
 } from '../support/runner.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import { expandWorkstation, openDeskItem } from '../support/ui.ts';
 
 // DevOps repository hygiene and the working branch (docs/design/phases.md addendum): one user, one runner (mock runtime),
 // project HYG on its own repository `notes-app` whose working branch is NOT confirmed (like TEST01's). The mock DevOps
@@ -356,7 +356,7 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
     ['keep', 'branch:develop', 'other'],
   );
   await page.goto('/desk');
-  const art = page.getByRole('article', { name: /Keep trunk as the working branch of notes-app/ });
+  const art = await openDeskItem(page, /Keep trunk as the working branch of notes-app/);
   await expect(art.getByRole('radio', { name: /Keep trunk/ })).toBeChecked();
   // name another branch
   await art.getByRole('radio', { name: /Another branch/ }).check();
