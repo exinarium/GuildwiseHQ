@@ -238,7 +238,7 @@ main() {
   step "Checking Docker"; wait_for_docker_desktop
   step "Downloading the runner"; stage_runner_release
   step "Runner user"; setup_runner_user
-  step "Installing the runner"; place_runner_release
+  step "Installing the runner"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
   step "Installing GitHub's sign-in tool"; install_gh
