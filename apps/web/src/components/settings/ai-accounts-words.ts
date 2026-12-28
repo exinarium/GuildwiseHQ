@@ -48,6 +48,20 @@ export const setUpBy = (owner: string) =>
 export const lastKnown = (when: string) => `Last known ${when}`;
 export const namedLine = (keys: string[]) => `+ ${keys.join(', ')}`;
 export const install = (runtime: string) => `Install ${runtime}`;
+/** The provider's name of a login runtime on the page (`codex` is ChatGPT). */
+export const providerOf = (kind: string): string =>
+  kind === 'codex' ? 'ChatGPT' : kind === 'gemini' ? 'Gemini' : kind;
+export const SIGN_OUT_WORDS = {
+  disconnect: 'Disconnect',
+  title: (provider: string, computer: string) => `Disconnect the main ${provider} account on ${computer}?`,
+  body: (computer: string) =>
+    `Guildwise signs this account out on ${computer}. Shifts already running finish first.`,
+  agentsIntro: (provider: string) =>
+    `These agents use it and stop using ${provider} there until you sign in again:`,
+  noAgents: 'No agent uses it right now.',
+  done: (provider: string) => `Main ${provider} account disconnected`,
+} as const;
+
 export const terminalSignOut = (service: 'chatgpt' | 'gemini', computer: string) =>
   service === 'chatgpt'
     ? `To sign the main ChatGPT account out, sign out of Codex in a terminal on ${computer}.`

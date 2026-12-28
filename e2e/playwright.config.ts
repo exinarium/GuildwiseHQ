@@ -231,6 +231,8 @@ const config = defineConfig({
     { name: 'settings-health', testMatch: 'settings-health.spec.ts', dependencies: ['auth'] },
     // Settings > AI accounts: each own computer's Claude, ChatGPT, Gemini and model keys; offline and error states.
     { name: 'settings-ai-accounts', testMatch: 'settings-ai-accounts.spec.ts', dependencies: ['auth'] },
+    // Disconnect of the main ChatGPT / Gemini sign-in: the confirmation, the refusal note, the row after.
+    { name: 'settings-ai-disconnect', testMatch: 'settings-ai-disconnect.spec.ts', dependencies: ['auth'] },
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run
     // with the mocked web app (playwright.environments-msw.config.ts).
     { name: 'environments', testMatch: 'environments.spec.ts', dependencies: ['pairing'] },

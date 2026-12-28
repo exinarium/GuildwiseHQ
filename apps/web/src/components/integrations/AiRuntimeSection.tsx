@@ -5,6 +5,7 @@ import {
   type AiRuntimeTile,
   accountScopeDef,
   backendDef,
+  type IntegrationStatus,
   integrationKind,
   isKeyScope,
   ProviderAccountKeySchema,
@@ -12,8 +13,13 @@ import {
 } from '@aom/shared';
 import { useEffect, useRef, useState } from 'react';
 import { usePromoteAccount, useSetAccountSharing } from '../../api/queries/ai-runtimes.ts';
-import { useRemoveIntegration } from '../../api/queries/integrations.ts';
+import {
+  isRequestTerminal,
+  useIntegrationRequest,
+  useRemoveIntegration,
+} from '../../api/queries/integrations.ts';
 import { useRemoveProviderKey, useSetProviderKey } from '../../api/queries/providers.ts';
+import { mainSignOut } from '../../lib/ai-accounts.ts';
 import type { PageCtx } from '../../lib/integrations.ts';
 import { canSealHere, newId } from '../../lib/secure.ts';
 import {
@@ -25,6 +31,7 @@ import {
   secretOf,
 } from '../providers/CredentialFields.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
+import { providerOf, SIGN_OUT_WORDS } from '../settings/ai-accounts-words.ts';
 import { formatUntil } from '../UsageLimitBanner.tsx';
 import { Badge, Button, Callout, ConfirmDialog, Dialog, ErrorBox, TextInput, useToast } from '../ui.tsx';
 import { ConnectDialog } from './ConnectDialog.tsx';
@@ -157,6 +164,118 @@ function ProviderKeyDialog({
   );
 }
 
+/** Text with `command` parts: the commands show as code (the runner's one step names at most one command). */
+function WithCode({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('`').map((part, i) =>
+        i % 2 === 1 ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
+          <code key={i} className="rounded bg-surface px-1">
+            {part}
+          </code>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+/** Why the page does not sign this main account out, and the one thing to do instead (the runner's words). */
+export function SignOutNote({
+  testId,
+  signOut,
+}: {
+  testId: string;
+  signOut: NonNullable<IntegrationStatus['signOut']>;
+}) {
+  return (
+    <p className="mt-1 text-xs text-muted" data-testid={testId}>
+      {signOut.reason ? <WithCode text={signOut.reason} /> : null}
+      {signOut.reason && signOut.step ? ' ' : null}
+      {signOut.step ? <WithCode text={signOut.step} /> : null}
+    </p>
+  );
+}
+
+/**
+ * The main ChatGPT (Codex) or Gemini sign-in: "Disconnect" when the runner says the page may sign it out (a confirmation names the
+ * agents that use it), else its reason and one step. The runner decides; the page only shows its answer.
+ */
+function MainSignOut({
+  tile,
+  ctx,
+  blocked,
+  signOut,
+  agents,
+}: {
+  tile: AiRuntimeTile;
+  ctx: PageCtx;
+  blocked: string | null;
+  signOut: NonNullable<IntegrationStatus['signOut']>;
+  agents: AiRuntimesResponse['mainAccountAgents'];
+}) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const removeLogin = useRemoveIntegration(ctx.workstationId);
+  const req = useIntegrationRequest(ctx.workstationId, requestId);
+  const provider = providerOf(tile.id);
+  const testId = `${tile.id}-main`;
+  const state = req.data?.state;
+  useEffect(() => {
+    if (state === 'done') toast.success(SIGN_OUT_WORDS.done(provider));
+  }, [state, toast, provider]);
+  const refused = state === 'failed' ? req.data?.status?.signOut : undefined;
+  const names = agents.filter((x) => x.scope === tile.id).map((x) => x.name);
+  if (signOut.from === 'terminal') return <SignOutNote testId={`ai-signout-${testId}`} signOut={signOut} />;
+  return (
+    <>
+      {refused?.from === 'terminal' ? (
+        <SignOutNote testId={`ai-signout-${testId}`} signOut={refused} />
+      ) : (
+        <Button
+          size="sm"
+          variant="danger-ghost"
+          disabled={!!blocked || removeLogin.isPending || (!!requestId && !isRequestTerminal(state))}
+          title={blocked ?? undefined}
+          data-testid={`ai-disconnect-${testId}`}
+          onClick={() => setOpen(true)}
+        >
+          {SIGN_OUT_WORDS.disconnect}
+        </Button>
+      )}
+      <ConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={SIGN_OUT_WORDS.title(provider, ctx.workstationName)}
+        description={SIGN_OUT_WORDS.body(ctx.workstationName)}
+        confirmLabel={SIGN_OUT_WORDS.disconnect}
+        pending={removeLogin.isPending}
+        onConfirm={() => {
+          setOpen(false);
+          const id = newId();
+          removeLogin.mutate(
+            { requestId: id, kind: tile.id as never, instance: '' },
+            { onSuccess: () => setRequestId(id) },
+          );
+        }}
+      >
+        <p className="text-sm text-muted" data-testid="ai-disconnect-agents">
+          {names.length > 0
+            ? `${SIGN_OUT_WORDS.agentsIntro(provider)} ${names.join(', ')}.`
+            : SIGN_OUT_WORDS.noAgents}
+        </p>
+      </ConfirmDialog>
+      {state === 'failed' && refused?.from !== 'terminal' && req.data?.error && (
+        <ErrorBox error={new Error(req.data.error)} />
+      )}
+      <ErrorBox error={removeLogin.error} />
+    </>
+  );
+}
+
 function AccountRow({
   tile,
   a,
@@ -165,12 +284,15 @@ function AccountRow({
   focused,
   openOnArrival,
   pinned,
+  agents,
 }: {
   tile: AiRuntimeTile;
   a: AiRuntimeAccount;
   ctx: PageCtx;
   /** Projects that name an account of a scope explicitly (for the "Make main" confirmation). */
   pinned: AiRuntimesResponse['pinnedProjects'];
+  /** Agents that use the main account of a login scope (for the "Disconnect" confirmation). */
+  agents: AiRuntimesResponse['mainAccountAgents'];
   /** Why the actions are off now (or null). */
   blocked: string | null;
   focused: boolean;
@@ -191,6 +313,11 @@ function AccountRow({
   const name = a.main ? 'Main account' : a.key;
   const id = `${tile.id}-${a.key}`;
   const login = a.kind === 'login';
+  // the main ChatGPT / Gemini sign-in: the runner says whether the page may sign it out (Claude has its own tile)
+  const signOut =
+    login && a.main && a.state !== 'none' && (tile.id === 'codex' || tile.id === 'gemini')
+      ? mainSignOut(ctx.page.integrations, tile.id)
+      : undefined;
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (focused) ref.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
@@ -254,7 +381,13 @@ function AccountRow({
           a.state === 'ok' &&
           a.source === 'workstation' &&
           btn('Remove', () => setRemove(true), `ai-remove-${id}`, 'danger-ghost')}
+        {signOut?.from === 'page' && (
+          <MainSignOut tile={tile} ctx={ctx} blocked={blocked} signOut={signOut} agents={agents} />
+        )}
       </div>
+      {signOut?.from === 'terminal' && (
+        <SignOutNote testId={`ai-signout-${tile.id}-main`} signOut={signOut} />
+      )}
       {login && kind && (
         <ConnectDialog
           open={signIn}
@@ -340,10 +473,13 @@ export function AiTile({
   focus,
   openConnect,
   pinned,
+  agents = [],
 }: {
   tile: AiRuntimeTile;
   ctx: PageCtx;
   pinned: AiRuntimesResponse['pinnedProjects'];
+  /** Agents that use the main account of a login scope (named in the "Disconnect" confirmation). */
+  agents?: AiRuntimesResponse['mainAccountAgents'];
   online: boolean;
   focus: { kind: string; instance: string } | null;
   openConnect: boolean;
@@ -419,6 +555,7 @@ export function AiTile({
               focused={isFocusTile && (focus?.instance === a.key || (!focus?.instance && a.main))}
               openOnArrival={openConnect}
               pinned={pinned}
+              agents={agents}
             />
           ))}
         </ul>

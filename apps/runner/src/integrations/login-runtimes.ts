@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  type Stats,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { IntegrationKindId, IntegrationScope, IntegrationStatus } from '@aom/shared';
 import { MAIN_ACCOUNT } from '@aom/shared';
@@ -12,7 +21,16 @@ import {
   setMainLoginDir,
   unregisterLoginAccount,
 } from '../adapters/login-accounts.ts';
-import { ensureCodexMainOwnedDir, keyEnding, runnerOwned, writeCodexFileStore } from './ai-connect.ts';
+import { withFileLock } from '../adapters/login-lock.ts';
+import {
+  ensureCodexMainOwnedDir,
+  isUnder,
+  keyEnding,
+  type MainSignInOwner,
+  mainSignInOwner,
+  runnerOwned,
+  writeCodexFileStore,
+} from './ai-connect.ts';
 import type { LoginSpec, ParseResult, Transcript } from './session.ts';
 import { findUrl } from './terminal.ts';
 import {
@@ -97,6 +115,21 @@ export function codexKeyEnding(folder: string): string | undefined {
   }
 }
 
+const lstatOrUndefined = (f: string): Stats | undefined => {
+  try {
+    return lstatSync(f);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Runs `fn` holding each lock folder in turn (fixed order); each waits a bounded time and then goes on, so it never hangs. */
+function withLocks<T>(locks: string[], fn: () => T | Promise<T>): Promise<T> {
+  const [first, ...rest] = locks;
+  if (!first) return Promise.resolve(fn());
+  return withFileLock(first, () => withLocks(rest, fn));
+}
+
 /** The login registries and the programs, as the runner knows them. */
 export interface LoginRuntimeHandle {
   registry: import('../adapters/login-accounts.ts').LoginAccountRegistry;
@@ -172,10 +205,12 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
         detail: `Not signed in. Sign in from here, or run: ${a.terminalLogin()}`,
       });
     }
+    const signOut = instance === '' ? { signOut: this.signOutFact(a) } : {};
     if (login === 'expired')
       return baseStatus(this.kind, instance, 'machine', now, 'expired', {
         method,
         ...(email ? { account: email } : {}),
+        ...signOut,
         detail: 'The login of this account expired. Sign in again.',
       });
     const ending = this.def.runtime === 'codex' ? codexKeyEnding(a.folder) : undefined;
@@ -183,7 +218,83 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
       method: ending ? 'api_key' : method,
       ...(email ? { account: email } : {}),
       ...(ending ? { keyEnding: ending } : {}),
+      ...signOut,
     });
+  }
+
+  /** Whose the main sign-in is (`mainSignInOwner`): only the runner's own may be signed out from the page. */
+  private mainOwner(a: LoginAccount): MainSignInOwner {
+    return mainSignInOwner({
+      loginFolder: a.folder,
+      accountRoot: a.root,
+      runnerRoot: this.env.paths.root,
+      home: this.env.home,
+      mode: this.env.runnerUserMode?.(),
+    });
+  }
+
+  /** The runner's answer to "can the page sign the main account out": the page shows it before anything is clicked. */
+  private signOutFact(a: LoginAccount): NonNullable<IntegrationStatus['signOut']> {
+    const owner = this.mainOwner(a);
+    if (owner === 'runner') return { from: 'page' };
+    return {
+      from: 'terminal',
+      reason:
+        owner === 'person'
+          ? `This ${this.def.provider} sign-in is also your own command line sign-in on this computer, so Guildwise does not remove it.`
+          : `Guildwise cannot tell that this ${this.def.provider} sign-in is only its own, so it leaves it alone.`,
+      step: this.def.signOutStep,
+    };
+  }
+
+  /**
+   * Signs the main account out: only when the sign-in is the runner's own (`signOutFact`), and only its sign-in files go (never
+   * the folder, its settings or `loginDir`), under the locks the adapters take, so a shift copying the login never interleaves.
+   * A running shift keeps its private copy and finishes; its copy never goes back (the adapters skip a missing owner file).
+   */
+  private async signOutMain(): Promise<Outcome> {
+    const h = this.handle;
+    const a = this.account('');
+    if (!h || !a) return this.status('');
+    const files = this.def.signInFiles(a.folder);
+    const present = files.filter((f) => lstatOrUndefined(f));
+    if (present.length === 0) return this.status('');
+    const fact = this.signOutFact(a);
+    // a sign-in file that is a link may lead anywhere: treat it as not the runner's
+    const linked = present.some((f) => lstatOrUndefined(f)?.isSymbolicLink());
+    if (fact.from !== 'page' || linked) {
+      const why = linked
+        ? {
+            from: 'terminal' as const,
+            reason: `Guildwise cannot tell that this ${this.def.provider} sign-in is only its own, so it leaves it alone.`,
+            step: this.def.signOutStep,
+          }
+        : fact;
+      const status = await this.status('');
+      return {
+        error: `${why.reason} ${why.step}`,
+        code: 'not_owned',
+        status: { ...status, signOut: why },
+      };
+    }
+    try {
+      await withLocks(this.def.lockFiles(a.folder), () => {
+        for (const f of files) rmSync(f, { force: true });
+      });
+    } catch {
+      // an fs error names the path: never passed on
+      return {
+        error: 'The sign-in could not be removed on this computer.',
+        code: 'failed',
+        status: await this.status(''),
+      };
+    }
+    a.auth.markNone();
+    a.watchedMtime = 0;
+    this.env.log?.info(`${this.kind} main account: signed out from the page`);
+    h.registry.refresh();
+    await h.afterChange();
+    return this.status('');
   }
 
   /**
@@ -261,7 +372,7 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
 
   /** Dedicated mode: the runner user's own `~/.codex` is its own location. */
   private isRunnerHome(folder: string): boolean {
-    return (this.env.runnerUserMode?.() ?? 'current') === 'dedicated' && folder.startsWith(this.env.home);
+    return (this.env.runnerUserMode?.() ?? 'current') === 'dedicated' && isUnder(folder, this.env.home);
   }
 
   /** Re-reads the login files (no network call: a sign-in that works is what the files say). */
@@ -361,15 +472,11 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
 
   /**
    * Removes a named account: it is unregistered and the login the runner stored in its own folder is deleted (a folder the runner
-   * did not create is only unregistered). The main login is the machine's own and is never removed from here.
+   * did not create is only unregistered). The main account is signed out only when its sign-in is the runner's own
+   * (`signOutMain`); otherwise it is refused (`not_owned`) with the reason and the one step to do in a terminal.
    */
   async remove(instance = ''): Promise<Outcome> {
-    if (instance === '')
-      return {
-        error: `The main ${this.def.label} login belongs to the machine: sign out in a terminal on the workstation.`,
-        code: 'unsupported',
-        status: await this.status(instance),
-      };
+    if (instance === '') return this.signOutMain();
     const h = this.handle;
     const a = this.account(instance);
     if (a && h) {

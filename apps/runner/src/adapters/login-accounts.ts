@@ -45,6 +45,14 @@ export interface LoginRuntimeDef {
   terminalLogin(rootDisplay: string): string;
   /** Non-secret plan facts of the login, when it says them. Never a token. */
   planFactsOf?(folder: string): AiPlanFacts | undefined;
+  /** The provider's name on the page (ChatGPT, Gemini). */
+  provider: string;
+  /** The files that make up a sign-in in a login folder (signing out removes these and nothing else). */
+  signInFiles(folder: string): string[];
+  /** The lock folders the adapters take around the login files of a login folder, in a fixed order. */
+  lockFiles(folder: string): string[];
+  /** The one step to sign out in a terminal, when the runner does not do it itself (a command, never a path or a value). */
+  signOutStep: string;
 }
 
 const readJson = (file: string): Record<string, unknown> | undefined => {
@@ -116,6 +124,10 @@ export const CODEX_DEF: LoginRuntimeDef = {
     emailOfJwt((readJson(join(folder, 'auth.json'))?.tokens as { id_token?: unknown })?.id_token),
   terminalLogin: (root) => `CODEX_HOME=${root} codex login --device-auth`,
   planFactsOf: codexPlanFacts,
+  provider: 'ChatGPT',
+  signInFiles: (folder) => [join(folder, 'auth.json')],
+  lockFiles: (folder) => [join(folder, 'auth.json.aom-lock')],
+  signOutStep: 'Run `codex logout` in a terminal on this computer.',
 };
 
 const GEMINI_FILES = ['oauth_creds.json', 'gemini-credentials.json'] as const;
@@ -139,6 +151,13 @@ export const GEMINI_DEF: LoginRuntimeDef = {
     return typeof a === 'string' ? a.slice(0, 200) : undefined;
   },
   terminalLogin: (root) => `GEMINI_CLI_HOME=${root} GEMINI_FORCE_FILE_STORAGE=true gemini`,
+  provider: 'Gemini',
+  signInFiles: (folder) =>
+    ['gemini-credentials.json', 'oauth_creds.json', 'google_accounts.json'].map((n) => join(folder, n)),
+  // the Gemini adapter locks beside whichever login file is there: take both names
+  lockFiles: (folder) =>
+    ['gemini-credentials.json.aom-lock', 'oauth_creds.json.aom-lock'].map((n) => join(folder, n)),
+  signOutStep: 'Open `gemini` in a terminal on this computer and use /auth to sign out.',
 };
 
 export const loginDef = (runtime: LoginRuntime): LoginRuntimeDef =>

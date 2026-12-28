@@ -1782,8 +1782,12 @@ export class GeminiAdapter implements RuntimeAdapter {
   private prepareLogin(ghome: string, account?: string): Promise<void> {
     return this.locked(() => {
       const src = this.loginFile(account);
-      if (!src) return;
       const dir = dotGemini(ghome);
+      if (!src) {
+        // signed out (for instance from the page): no copy of the old login stays in the agent's home
+        for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
+        return;
+      }
       const name = src.endsWith('oauth_creds.json') ? 'oauth_creds.json' : 'gemini-credentials.json';
       const dest = join(dir, name);
       // keep a copy that an earlier session of this agent already refreshed
@@ -2190,7 +2194,10 @@ export class GeminiAdapter implements RuntimeAdapter {
         releaseStart();
         try {
           const k = input.account ?? 'main';
-          if (authFailed && sel.via === 'login') {
+          if (authFailed && sel.via === 'login' && !this.loginFile(input.account)) {
+            // the owner's login was removed while this session ran (signed out): not connected, not expired
+            this.host.accounts?.get(k)?.auth.markNone();
+          } else if (authFailed && sel.via === 'login') {
             const f = this.loginFile(input.account);
             this.authBad.set(k, { freshness: f ? geminiLoginFreshness(f) : 0 });
             this.host.accounts?.get(k)?.auth.markExpired();

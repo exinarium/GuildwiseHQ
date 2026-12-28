@@ -31,6 +31,10 @@ interface Srv {
   health: HealthComputer[] | 'fail';
   calls: Array<{ method: string; url: string; body?: Record<string, unknown> }>;
   ws?: unknown[];
+  /** Agents on the computer that use a main login (`mainAccountAgents`). */
+  agents?: Array<{ scope: string; agentId: string; name: string }>;
+  /** What a request poll answers (default: done). */
+  request?: Record<string, unknown>;
 }
 let srv: Srv;
 let publicKeyB64: string;
@@ -208,9 +212,11 @@ beforeEach(async () => {
               lastPromote: null,
               shareAccounts: false,
               pinnedProjects: [],
+              mainAccountAgents: srv.agents ?? [],
             });
       }
-      if (url.includes('/integrations/requests/')) return json({ id: ID(900), state: 'done' });
+      if (url.includes('/integrations/requests/'))
+        return json({ id: ID(900), state: 'done', ...(srv.request ?? {}) });
       if (method !== 'GET') return json({ id: ID(900), state: 'pending', queued: true }, 202);
       return json({});
     }),
@@ -476,6 +482,134 @@ describe('Settings > AI accounts: connect, change and disconnect', () => {
     await user.click(await screen.findByRole('button', { name: 'Make main' }));
     await waitFor(() => expect(callTo('POST', '/accounts/promote')).toBeDefined());
     expect(callTo('POST', '/accounts/promote')?.body).toEqual({ scope: 'codex', key: 'work' });
+  });
+
+  describe('the main ChatGPT or Gemini sign-in', () => {
+    const PAGE = { from: 'page' as const };
+    const TERMINAL = {
+      from: 'terminal' as const,
+      reason:
+        'This ChatGPT sign-in is also your own command line sign-in on this computer, so Guildwise does not remove it.',
+      step: 'Run `codex logout` in a terminal on this computer.',
+    };
+    const signedIn = () =>
+      buildAiRuntimeTiles({
+        capabilities: CAPS,
+        runtimes: [
+          { id: 'claude-code', version: '2.1.0', available: true, accounts: [info('main')] },
+          {
+            id: 'codex',
+            version: '0.163.0',
+            available: true,
+            accounts: [info('main', { email: 'me@x.test' })],
+          },
+          {
+            id: 'gemini',
+            version: '0.1.0',
+            available: true,
+            accounts: [info('main', { email: 'me@g.test' })],
+          },
+          { id: 'direct-model', version: 'v', available: true, keys: [] },
+        ] as never,
+      });
+    const AGENTS = [
+      { scope: 'codex', agentId: ID(31), name: 'Ada' },
+      { scope: 'codex', agentId: ID(32), name: 'Grace' },
+      { scope: 'gemini', agentId: ID(33), name: 'Linus' },
+    ];
+
+    for (const [service, kind, mine, other] of [
+      ['chatgpt', 'codex', 'Ada, Grace', 'Linus'],
+      ['gemini', 'gemini', 'Linus', 'Ada'],
+    ] as const) {
+      it(`${service}: Disconnect asks first, naming the agents that use it; Cancel sends nothing; confirming signs it out and the row updates`, async () => {
+        srv.page[WS] = makePage(WS, [st({ kind, account: 'me@x.test', signOut: PAGE })]);
+        srv.tiles[WS] = signedIn();
+        srv.agents = AGENTS;
+        const user = userEvent.setup();
+        renderIt();
+        const r = await row(service);
+        await waitFor(() => expect(r).toHaveAttribute('data-state', 'connected'));
+        await user.click(await toggle(service));
+        const disconnect = await screen.findByTestId(`ai-disconnect-${kind}-main`);
+        // the runner may sign it out: no terminal line
+        expect(screen.queryByTestId(`ai-${WS}-${service}-terminal`)).toBeNull();
+
+        await user.click(disconnect);
+        const agents = await screen.findByTestId('ai-disconnect-agents');
+        expect(agents).toHaveTextContent(mine);
+        expect(agents).not.toHaveTextContent(other);
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(callTo('POST', '/integrations/remove')).toBeUndefined();
+
+        await user.click(screen.getByTestId(`ai-disconnect-${kind}-main`));
+        srv.page[WS] = makePage(WS, [st({ kind, state: 'not_connected' })]);
+        srv.tiles[WS] = noneTiles();
+        await user.click(await screen.findByRole('button', { name: 'Disconnect' }));
+        await waitFor(() => expect(callTo('POST', '/integrations/remove')).toBeDefined());
+        expect(callTo('POST', '/integrations/remove')?.body).toMatchObject({ kind, instance: '' });
+        await waitFor(() => expect(r).toHaveAttribute('data-state', 'not_connected'));
+        expect(
+          await screen.findByText(
+            `Main ${service === 'chatgpt' ? 'ChatGPT' : 'Gemini'} account disconnected`,
+          ),
+        ).toBeInTheDocument();
+      });
+    }
+
+    it('no agent on the computer: the confirmation says so', async () => {
+      srv.page[WS] = makePage(WS, [st({ kind: 'codex', signOut: PAGE })]);
+      srv.tiles[WS] = signedIn();
+      const user = userEvent.setup();
+      renderIt();
+      await user.click(await toggle('chatgpt'));
+      await user.click(await screen.findByTestId('ai-disconnect-codex-main'));
+      expect(await screen.findByTestId('ai-disconnect-agents')).toHaveTextContent(
+        'No agent uses it right now.',
+      );
+    });
+
+    it('also the person’s own sign-in: no Disconnect, the reason and the one step instead', async () => {
+      srv.page[WS] = makePage(WS, [st({ kind: 'codex', account: 'me@x.test', signOut: TERMINAL })]);
+      srv.tiles[WS] = signedIn();
+      const user = userEvent.setup();
+      renderIt();
+      await user.click(await toggle('chatgpt'));
+      const note = await screen.findByTestId('ai-signout-codex-main');
+      expect(note).toHaveTextContent('also your own command line sign-in');
+      expect(note.querySelector('code')).toHaveTextContent('codex logout');
+      expect(screen.queryByTestId('ai-disconnect-codex-main')).toBeNull();
+      expect(screen.queryByTestId(`ai-${WS}-chatgpt-terminal`)).toBeNull();
+    });
+
+    it('a refusal from the runner shows its reason and step, not an error', async () => {
+      srv.page[WS] = makePage(WS, [st({ kind: 'codex', account: 'me@x.test', signOut: PAGE })]);
+      srv.tiles[WS] = signedIn();
+      srv.request = {
+        state: 'failed',
+        error: `${TERMINAL.reason} ${TERMINAL.step}`,
+        status: st({ kind: 'codex', signOut: TERMINAL }),
+      };
+      const user = userEvent.setup();
+      renderIt();
+      await user.click(await toggle('chatgpt'));
+      await user.click(await screen.findByTestId('ai-disconnect-codex-main'));
+      await user.click(await screen.findByRole('button', { name: 'Disconnect' }));
+      expect(await screen.findByTestId('ai-signout-codex-main')).toHaveTextContent('codex logout');
+      expect(screen.queryByTestId('ai-disconnect-codex-main')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('an older runner that gives no answer: the terminal line stays and there is no Disconnect', async () => {
+      srv.page[WS] = makePage(WS, [st({ kind: 'gemini', account: 'me@g.test' })]);
+      srv.tiles[WS] = signedIn();
+      const user = userEvent.setup();
+      renderIt();
+      await user.click(await toggle('gemini'));
+      expect(await screen.findByTestId(`ai-${WS}-gemini-terminal`)).toHaveTextContent('terminal on Desk');
+      expect(screen.queryByTestId('ai-disconnect-gemini-main')).toBeNull();
+      expect(screen.queryByTestId('ai-signout-gemini-main')).toBeNull();
+    });
   });
 
   it('Model keys: Connect opens Set key, the key is sealed, Remove deletes it and the row updates', async () => {

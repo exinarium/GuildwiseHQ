@@ -1691,7 +1691,11 @@ export class CodexAdapter implements RuntimeAdapter {
         return;
       }
       const src = this.loginFile(account);
-      if (!existsSync(src)) return;
+      if (!existsSync(src)) {
+        // signed out (for instance from the page): no copy of the old login stays in the agent's home
+        rmSync(dest, { force: true });
+        return;
+      }
       // keep a copy that a running session of this agent already refreshed
       // (but not one that fails the checks of a login coming back: a private copy an agent edited is replaced by the owner's)
       if (
@@ -1734,6 +1738,7 @@ export class CodexAdapter implements RuntimeAdapter {
         }
       }
       const src = this.loginFile(account);
+      // an owner's login that is gone (signed out) is never re-created from a session's copy
       if (!existsSync(mine) || !existsSync(src)) return;
       if (lastRefresh(mine) <= lastRefresh(src)) return;
       // tokens the CLI refreshed are secrets from now on, whatever becomes of the file
@@ -1980,7 +1985,10 @@ export class CodexAdapter implements RuntimeAdapter {
       onExit: async ({ code, authFailed, usageLimit }) => {
         try {
           const k = account ?? 'main';
-          if (authFailed) {
+          if (authFailed && this.cfg.authMode !== 'api_key' && !existsSync(this.loginFile(account))) {
+            // the owner's login was removed while this session ran (signed out): not connected, not expired
+            this.host.accounts?.get(k)?.auth.markNone();
+          } else if (authFailed) {
             let mtimeMs = 0;
             try {
               mtimeMs = statSync(this.loginFile(account)).mtimeMs;
