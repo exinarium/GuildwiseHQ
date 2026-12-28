@@ -135,7 +135,7 @@ function CloudCard({ c, canManage }: { c: CloudWorkstation; canManage: boolean }
           <Callout tone="warning" className="mt-3" title="Individual use only">
             A Claude subscription is meant for one person's own use. Many agents working in parallel can hit
             its limits, and Anthropic's terms apply. An API key is the better fit for a shared cloud
-            workstation.
+            computer.
           </Callout>
         )}
         {c.provider === 'ssh' && c.state === 'running' && (

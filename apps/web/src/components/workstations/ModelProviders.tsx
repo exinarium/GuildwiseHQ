@@ -279,7 +279,7 @@ function BackendsSection({ w, canEdit }: { w: WorkstationDto; canEdit: boolean }
       <p className="mb-2 text-xs text-muted">
         Agents keep Claude Code's tools and their private space; only the model comes from your cloud account
         or gateway. Pick such a model when you hire an agent or change its model. The credentials are
-        encrypted for this runner and put into that agent's process only.
+        encrypted for the Guildwise app on this computer and put into that agent's process only.
       </p>
       <ul className="flex flex-col gap-2">
         {BACKENDS.map((def) => (
