@@ -12,6 +12,7 @@ import {
 } from '../git/half-done.ts';
 import { installDirsOf, withInstallOutputIgnored } from '../git/install-output.ts';
 import { addSignOff } from '../git/sign-off.ts';
+import { restoreBranch, type VanishedBranch, vanishedBranch } from '../git/vanished-branch.ts';
 
 export interface AutoCommitInput {
   worktree: string;
@@ -31,6 +32,12 @@ export interface AutoCommitInput {
    * tips): a pending path with their content is refused as `foreign_content`. Absent: no such check.
    */
   foreignSources?: ForeignSource[];
+  /**
+   * The runner's own record of the card branch: `trusted` are its last known tips (best first). When HEAD points at a branch
+   * that is gone from the clone, `restore` puts it back on the first of them that still exists, then the normal checks run;
+   * otherwise the commit is refused as `branch_gone`. Absent: the same detection, never a restore.
+   */
+  cardBranch?: { trusted: string[]; restore: boolean };
 }
 
 /** The commit identity of a `commitEnv`: the author. Null when the env carries none. */
@@ -63,7 +70,9 @@ export type AutoCommitRefusalReason =
   /** A rebase, cherry-pick or revert (or a merge that does not wait for the architect) is in progress. */
   | 'operation_in_progress'
   /** Pending files have the content of another branch (`foreignSources`), not the agent's change. */
-  | 'foreign_content';
+  | 'foreign_content'
+  /** HEAD points at a card branch that is gone from the clone: a commit now would start a branch without history. */
+  | 'branch_gone';
 
 export interface AutoCommitRefusal {
   reason: AutoCommitRefusalReason;
@@ -85,10 +94,21 @@ export interface AutoCommitRefusal {
   paths?: string[];
   /** mass_addition: the top-level folders of the added files with their counts, largest first, at most 10. */
   addedByFolder?: Array<{ folder: string; count: number }>;
+  /** branch_gone: the missing branch, the last commit known for it, and whether that is only the worktree's own reflog. */
+  branch?: string;
+  lastKnown?: string;
+  lastKnownIsHint?: boolean;
 }
 
 export type AutoCommitResult =
-  | { committed: true; sha: string; refused?: undefined; skipped?: undefined }
+  | {
+      committed: true;
+      sha: string;
+      refused?: undefined;
+      skipped?: undefined;
+      /** The card branch was gone and was put back on this commit first. */
+      restored?: { branch: string; sha: string; hint: string | null };
+    }
   | { committed: false; skipped: 'clean' | 'merge_pending' | 'git_failed'; refused?: undefined }
   | { committed: false; refused: AutoCommitRefusal; skipped?: undefined };
 
@@ -318,6 +338,16 @@ async function commitLeftovers(input: AutoCommitInput, prefix: string[]): Promis
   // its disappearance is the sandbox's doing, never a revert of the earlier commit (uat-runner-fixes-3 finding 4).
   const stubs = await sandboxStubNoise(input.worktree);
   const pathspec = ['--', '.', ...excludeStubs(stubs)];
+  let restored: { branch: string; sha: string; hint: string | null } | undefined;
+  const gone = await vanishedBranch(input.worktree, input.cardBranch?.trusted ?? []);
+  if (gone) {
+    const back =
+      input.cardBranch?.restore && gone.restorable
+        ? await restoreBranch(input.worktree, gone.branch, gone.restorable, 'card branch put back')
+        : null;
+    if (back?.ok && gone.restorable) restored = { branch: gone.branch, sha: gone.restorable, hint: gone.hint };
+    else return { committed: false, refused: branchGoneRefusal(gone) };
+  }
   const hasHead =
     (await git(input.worktree, ['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).exitCode === 0;
   if (hasHead) {
@@ -385,7 +415,24 @@ async function commitLeftovers(input: AutoCommitInput, prefix: string[]): Promis
   const c = await git(input.worktree, [...prefix, 'commit', '--no-verify', '-m', msg], { env: input.env });
   if (c.exitCode !== 0) return { committed: false, skipped: 'git_failed' };
   const head = await git(input.worktree, ['rev-parse', 'HEAD']);
-  return { committed: true, sha: head.stdout.trim() };
+  return { committed: true, sha: head.stdout.trim(), ...(restored ? { restored } : {}) };
+}
+
+/** The refusal for a card branch that is gone from the clone (nothing was touched). */
+export function branchGoneRefusal(g: VanishedBranch): AutoCommitRefusal {
+  const known = g.restorable ?? g.hint;
+  return {
+    reason: 'branch_gone',
+    deleted: 0,
+    tracked: 0,
+    added: 0,
+    modified: 0,
+    deletedPaths: [],
+    tree: `branch_gone:${g.branch}`,
+    paths: [],
+    branch: g.branch,
+    ...(known ? { lastKnown: known, lastKnownIsHint: !g.restorable } : {}),
+  };
 }
 
 /** Why a leftovers commit was refused, in one phrase. */
@@ -404,6 +451,8 @@ export function describeRefusal(r: AutoCommitRefusal): string {
       return `a ${r.operation ?? 'rebase'} is in progress in the worktree (a commit now would hold its half-finished files)`;
     case 'foreign_content':
       return `${(r.paths ?? []).length} files have the content of another branch, not a change of this card (${listed})`;
+    case 'branch_gone':
+      return `the card branch \`${r.branch ?? 'of this card'}\` is gone from the clone (another process removed it), so a commit now would start a new branch without any history`;
     default:
       return `it deletes ${r.deleted} of ${r.tracked} tracked files (the limit is ${AUTOCOMMIT_MAX_DELETED_FILES} files, or ${AUTOCOMMIT_MAX_DELETED_PERCENT}% of the tracked files from ${AUTOCOMMIT_PERCENT_MIN_FILES} files on)`;
   }
@@ -427,6 +476,15 @@ export function refusalAdvice(r: AutoCommitRefusal): string {
     }
     case 'foreign_content':
       return 'These files have the content of another branch and are not your change: restore them (`git restore --source=HEAD --staged --worktree -- <paths>`, delete the new ones) and ask the runner to bring the branch up to date instead; if they really are your change, commit them yourself with a message that says why.';
+    case 'branch_gone': {
+      const b = r.branch ?? '<branch>';
+      if (!r.lastKnown)
+        return 'Nothing was committed and the work is still in the worktree. The last commit of the branch is not known here: ask DevOps (`aom devops`) or the manager to put the branch back, then report again.';
+      const check = r.lastKnownIsHint
+        ? " Check that commit first: it comes from the worktree's own history, not from the runner's record."
+        : '';
+      return `Nothing was committed and the work is still in the worktree. Put the branch back on its last commit (\`git branch ${b} ${r.lastKnown.slice(0, 12)}\` in the clone, which does not touch the worktree), or ask DevOps (\`aom devops\`) or the manager to do it, then report again.${check}`;
+    }
     default:
       return 'If the deletion is intended, commit it yourself with a message that says why; if not, restore the files from HEAD.';
   }

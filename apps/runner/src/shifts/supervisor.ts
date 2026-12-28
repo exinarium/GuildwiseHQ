@@ -367,7 +367,8 @@ import { droppedNote } from '../git/local-only.ts';
 import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } from '../git/merge-repo.ts';
 import { isAncestor } from '../git/merged.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
-import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
+import { latestTip, liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
+import { restoreBranch, vanishedBranch } from '../git/vanished-branch.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { getRefJournal } from '../git/ref-journal.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
@@ -524,6 +525,7 @@ import {
   type AutoCommitResult,
   autoCommit,
   autoCommitRefusedNote,
+  branchGoneRefusal,
   describeRefusal,
   identityOfEnv,
   refusalAdvice,
@@ -4041,14 +4043,17 @@ export class ShiftSupervisor {
     if (msg.worktree && s.worktree && msg.agent.permissions.mayCommit) {
       // A rebase, merge, cherry-pick or revert left half done (or another branch's files a failed one left) goes first:
       // kept under a set-aside ref, aborted and restored, so neither the discard nor the leftovers commit sees its files.
-      const settled = await this.settleWorktree(s, 'shift_end');
+      // A card branch that is gone from the clone is looked at first: nothing below may commit onto it.
+      const branchGone = await this.cardBranchGone(s);
+      const settled = branchGone ? null : await this.settleWorktree(s, 'shift_end');
       if (settled) await this.submit(s, { kind: 'comment', note: settled.note });
       // A guard rejection leaves the agent's out-of-scope edits in the worktree: discard them, never commit them.
-      await discardTestArtifacts(s.worktree.path);
+      if (!branchGone) await discardTestArtifacts(s.worktree.path);
       // a clean-up that could not finish holds the leftovers commit (nothing of the operation may be committed)
       let holdCommit: string[] = settled?.result.problems.length ? ['(half-finished git operation)'] : [];
+      if (branchGone) holdCommit = [...holdCommit, '(card branch gone)'];
       // (not while a main-branch merge waits for the architect: discarding paths would wreck the merge state)
-      if (s.startSha && !(await mergeInProgress(s.worktree.path))) {
+      if (!branchGone && s.startSha && !(await mergeInProgress(s.worktree.path))) {
         await this.recordBaseTips(s, true);
         const input = await this.guardInput(s, s.worktree.path, s.startSha);
         // a committing role that may not move its branch (tester, writer, ...) never rewrites it below its restore point:
@@ -5636,6 +5641,51 @@ export class ShiftSupervisor {
   }
 
   /** The leftovers commit of a shift: a refusal (mass deletion, tree revert) is logged and noted on the card once. */
+  /**
+   * The last known commits of the card branch from the runner's own records, best first: its private tip record and the
+   * shift's start. Never the worktree's reflog (the agent session can write it).
+   */
+  private async trustedCardTips(s: ActiveShift): Promise<string[]> {
+    const wt = s.worktree;
+    if (!wt) return [];
+    const recorded = (await latestTip(wt.path, `refs/heads/${wt.branchName}`))?.sha;
+    const start = s.startSha;
+    if (!recorded || !start || recorded === start) return [recorded ?? start].filter((x): x is string => !!x);
+    // the record wins when the shift's start is the same commit or an ancestor of it
+    const startIsOlder =
+      (await git(wt.path, ['merge-base', '--is-ancestor', start, recorded])).exitCode === 0;
+    return startIsOlder ? [recorded, start] : [start, recorded];
+  }
+
+  /**
+   * Shift end: a card branch that is gone from the clone is put back on its last recorded commit, or the shift's
+   * leftovers are held back (and the refusal is noted once). Returns true when nothing may be committed.
+   */
+  private async cardBranchGone(s: ActiveShift): Promise<boolean> {
+    const wt = s.worktree;
+    if (!wt) return false;
+    const trusted = await this.trustedCardTips(s);
+    const gone = await vanishedBranch(wt.path, trusted);
+    if (!gone) return false;
+    if (gone.restorable && (await restoreBranch(wt.path, gone.branch, gone.restorable, 'card branch put back')).ok) {
+      this.log.warn(
+        `${s.msg.brief.card.ref}: the card branch ${gone.branch} was gone from the clone; put back on ${gone.restorable.slice(0, 8)}`,
+      );
+      return false;
+    }
+    const f = branchGoneRefusal(gone);
+    this.log.warn(`refused to auto-commit the leftovers of shift ${s.msg.shiftId} (${f.reason}): ${gone.branch}`);
+    const key = `${f.reason}:${f.tree}`;
+    if (!s.autoCommitRefusals.has(key)) {
+      s.autoCommitRefusals.add(key);
+      await this.submit(s, {
+        kind: 'comment',
+        note: autoCommitRefusedNote(f, { shiftId: s.msg.shiftId, branch: wt.branchName, where: 'shift_end' }),
+      });
+    }
+    return true;
+  }
+
   private async leftoversCommit(s: ActiveShift, where: 'shift_end' | 'report'): Promise<AutoCommitResult> {
     const wt = s.worktree;
     if (!wt) return { committed: false, skipped: 'clean' };
@@ -5646,7 +5696,21 @@ export class ShiftSupervisor {
       signOff: this.signOffOn(s),
       mergeWaits: keepsMainMerge(s.msg),
       foreignSources: await this.foreignSourcesOf(s),
+      cardBranch: { trusted: await this.trustedCardTips(s), restore: true },
     });
+    if (r.committed && r.restored) {
+      const sha7 = r.restored.sha.slice(0, 7);
+      this.log.warn(`${s.msg.brief.card.ref}: the card branch ${r.restored.branch} was gone; put back on ${sha7}`);
+      await this.submit(s, {
+        kind: 'comment',
+        note:
+          `The card branch \`${r.restored.branch}\` was gone from the clone; the runner put it back on ${sha7} (its last recorded commit) and committed the work on top. ` +
+          `Commits made in this shift after ${sha7} are not separate commits any more; their files are in that commit.` +
+          (r.restored.hint && r.restored.hint !== r.restored.sha
+            ? ` The worktree's own history ended at ${r.restored.hint.slice(0, 7)}.`
+            : ''),
+      });
+    }
     if (r.refused) {
       const f = r.refused;
       this.log.warn(
