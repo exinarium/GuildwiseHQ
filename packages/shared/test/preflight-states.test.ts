@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  AppChecksSchema,
   fixCommandOf,
   fixWebPathOf,
   InstallerCheckReportSchema,
   InstallerCheckSchema,
   isQuietState,
+  OrgHealthResponseSchema,
   PREFLIGHT_FIX_HINTS,
   PREFLIGHT_FIX_IDS,
   PREFLIGHT_FIX_WEB_PATH,
@@ -100,5 +102,59 @@ describe('fix commands and pages', () => {
     expect(fixCommandOf('nope', 'linux')).toBeUndefined();
     expect(fixWebPathOf('create-approval-passkey', 'c1')).toBe('/workstations/c1/approvals');
     expect(fixWebPathOf('nope', 'c1')).toBeUndefined();
+  });
+});
+
+describe('response schemas with the lenient state read can be encoded (the server writes responses with zod encode)', () => {
+  const check = (state: string) => ({ id: 'docker-daemon', title: 'Docker', detail: 'Off.', state });
+
+  it('OrgHealthResponseSchema encodes a computer with a stored report', () => {
+    const body = {
+      computers: [
+        {
+          id: '00000000-0000-4000-8000-000000000001',
+          name: 'Desk',
+          platform: 'darwin',
+          mine: true,
+          canManage: true,
+          ownerName: 'Owner',
+          cloudKind: null,
+          connected: true,
+          lastSeenAt: at,
+          runnerVersion: '1.12.0',
+          preflight: {
+            checkedAt: at,
+            checks: [check('optional'), check('warning'), check('needs_you'), check('ok')],
+          },
+          preflightSupport: 'yes',
+          check: { state: 'idle', requestedAt: null },
+          agentsWorking: 0,
+          agentCount: 1,
+          waiting: null,
+        },
+      ],
+      devices: { phones: 0, watches: 0 },
+    };
+    const decoded = OrgHealthResponseSchema.parse(body);
+    const encoded = z.encode(OrgHealthResponseSchema, decoded);
+    expect(encoded.computers[0]?.preflight?.checks.map((c) => c.state)).toEqual([
+      'optional',
+      'warning',
+      'needs_you',
+      'ok',
+    ]);
+  });
+
+  it('PreflightReportSchema, AppChecksSchema and InstallerCheckSchema encode, and decoding stays lenient', () => {
+    const report = PreflightReportSchema.parse({ version: 1, checks: [check('optional'), check('newer')] });
+    expect(report.checks.map((c) => c.state)).toEqual(['optional', 'optional']);
+    expect(z.encode(PreflightReportSchema, report)).toEqual(report);
+    const app = AppChecksSchema.parse({ report, fixes: {} });
+    expect(z.encode(AppChecksSchema, app)).toEqual(app);
+    const line = InstallerCheckSchema.parse({ ...check('fixed'), at });
+    expect(z.encode(InstallerCheckSchema, line).state).toBe('fixed');
+    expect(
+      z.encode(InstallerCheckReportSchema, InstallerCheckReportSchema.parse({ id: 'git', state: 'later' })),
+    ).toEqual({ id: 'git', state: 'optional' });
   });
 });

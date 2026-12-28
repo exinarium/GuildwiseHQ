@@ -49,10 +49,10 @@ export const InstallerCheckStateSchema = z.enum([...PREFLIGHT_STATES, 'fixed']);
 export type InstallerCheckState = z.infer<typeof InstallerCheckStateSchema>;
 
 /** The lenient read of a check state: one this build does not know reads as `optional` (shown, never a problem). */
-const InstallerCheckStateReadSchema = z.preprocess(
-  (v) => (v === 'fixed' ? v : readState(v)),
-  InstallerCheckStateSchema,
-);
+const InstallerCheckStateReadSchema = z.codec(z.string(), InstallerCheckStateSchema, {
+  decode: (v) => (v === 'fixed' ? v : readState(v)) as InstallerCheckState,
+  encode: (v) => v,
+});
 
 /** One check result the installer reports (a `doctor --lines` record). No sign-in code, link or token ever goes in it. */
 export const InstallerCheckReportSchema = z.object({

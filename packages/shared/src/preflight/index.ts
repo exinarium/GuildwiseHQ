@@ -22,8 +22,14 @@ const KNOWN_STATES: ReadonlySet<string> = new Set(PREFLIGHT_STATES);
 export const readState = (v: unknown): unknown =>
   typeof v === 'string' && !KNOWN_STATES.has(v) ? 'optional' : v;
 
-/** The lenient read of a state: an unknown string becomes `optional`. */
-export const PreflightStateReadSchema = z.preprocess(readState, PreflightStateSchema);
+/**
+ * The lenient read of a state: an unknown string becomes `optional`. A codec, not a preprocess: the server writes its
+ * responses through zod's encode, which a one-way transform cannot do; encoding a known state leaves it as it is.
+ */
+export const PreflightStateReadSchema = z.codec(z.string(), PreflightStateSchema, {
+  decode: (v) => readState(v) as PreflightState,
+  encode: (v) => v,
+});
 
 /** For a reader that only knows the v1 states: `optional` reads as ok, `warning` as needs_you (what they showed before). */
 export function v1StateOf(state: PreflightState): PreflightStateV1 {
