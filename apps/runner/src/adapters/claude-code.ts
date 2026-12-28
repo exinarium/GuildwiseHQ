@@ -296,6 +296,15 @@ import {
   probeClaudeUsage,
   type UsageProbeResult,
 } from './claude-usage-limit.ts';
+import {
+  CROSSED_SIGN_OUT,
+  dropSignedOutCopies,
+  harvestBlocked,
+  mainSignedOut,
+  noteMainSignedIn,
+  setCopyGeneration,
+  signOutGeneration,
+} from './login-copies.ts';
 import { spawnSession } from './process-session.ts';
 import { createSandboxPlaceholders } from './sandbox-placeholders.ts';
 import type {
@@ -3705,6 +3714,22 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     harvest = true,
   ): Pick<Parameters<typeof spawnSession>[0], 'authFailure' | 'usageLimit' | 'onExit'> {
     const paths = harvest && account.usesSharedLogin() ? account.credentialPaths(configDir) : undefined;
+    // the main shared login: a session that ran across a sign-out hands its model login back nowhere (`login-copies.ts`)
+    const gen = signOutGeneration('claude');
+    const agentsRoot = this.paths?.agents;
+    const guard =
+      account.main && paths && agentsRoot
+        ? () => {
+            const why = harvestBlocked('claude', {
+              mainFile: paths.canonical,
+              agentsRoot,
+              gen,
+              home: configDir,
+            });
+            if (why === 'crossed') console.warn(`[claude-code] ${CROSSED_SIGN_OUT}`);
+            return why !== undefined;
+          }
+        : undefined;
     return {
       authFailure: (stderr) => parser.authFailure || isAuthFailureText(stderr),
       usageLimit: (stderr) =>
@@ -3716,7 +3741,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         if (usageLimit) account.usage.markLimited(usageLimit.until);
         // a real session that worked proves the limit is gone: resume without waiting for the probe
         else if (code === 0 && parser.usage().outputTokens > 0) account.usage.markOk();
-        if (paths) await harvestAgentCredentials(paths);
+        if (paths) await harvestAgentCredentials(paths, guard ? { guard } : {});
       },
     };
   }
@@ -3762,6 +3787,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       return;
     }
     const paths = account.credentialPaths(configDir);
+    const agentsRoot = this.paths?.agents;
+    // the main login signed out (in a terminal): no agent keeps a copy of it, before this session starts
+    if (account.main && paths && agentsRoot && mainSignedOut('claude', paths.canonical))
+      await dropSignedOutCopies('claude', {
+        mainFile: paths.canonical,
+        locks: [paths.lock],
+        agentsRoot,
+        log: (m: string) => console.warn(`[claude-code] ${m}`),
+      });
     if (!paths || !existsSync(paths.canonical)) {
       rmSync(dest, { force: true });
       return;
@@ -3771,6 +3805,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         refresh: async () => {
           await this.probeLogin(account.key);
         },
+        ...(account.main
+          ? {
+              onCopied: () => {
+                if (!mainSignedOut('claude', paths.canonical)) noteMainSignedIn('claude');
+                setCopyGeneration(configDir, signOutGeneration('claude'));
+              },
+            }
+          : {}),
       });
     } catch {
       // unreadable or unwritable credentials: the session reports a login that does not work
