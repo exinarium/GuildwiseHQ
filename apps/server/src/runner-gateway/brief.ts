@@ -1372,6 +1372,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
     prepare: {
       rebase: claim.rebase,
       ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
+      ...(claim.updateBranch ? { updateBranch: claim.updateBranch } : {}),
       ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
       ...(verdictDiffFrom.length ? { verdictDiffFrom } : {}),
     },
