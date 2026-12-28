@@ -89,6 +89,8 @@ export const workstationEvents = [
       account: z.string().max(32),
       planId: z.string().max(60).nullable(),
       changedBy: Id,
+      /** Set when a new sign-in or token cleared a plan chosen by hand. */
+      reason: z.enum(['new_sign_in']).optional(),
     }),
   ),
   defineEvent('WorkstationRenamed', z.object({ workstationId: Id, name: z.string().min(1) })),
