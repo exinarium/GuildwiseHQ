@@ -13,6 +13,7 @@ import {
   pairRunner,
   startRunner,
 } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 
 // Phases and follow-ups (docs/design/phases.md A13): one user, one runner (mock runtime), project PHS on the toy repo,
 // a mock BA (Ben), a builder, a reviewer and a tester. The mock BA proposes the phase in an intake; the mock DevOps
@@ -116,13 +117,6 @@ const approveViaDesk = async (itemId: string, resolution = 'approved') => {
   const res = await api.post(`/api/desk/${itemId}/resolve`, { data: { resolution } });
   expect(res.status(), await res.text()).toBe(200);
 };
-// The Desk shows one item at a time: open the row first when other items wait too.
-const openDeskItem = async (name: RegExp) => {
-  const row = page.getByRole('button', { name }).first();
-  await expect(row).toBeVisible();
-  await row.click();
-};
-
 // The mock runtime has no safety box: the runner holds every DevOps task (the phase's deploy requests) for the owner's local
 // yes. Outside an agent session this stands in for the owner and says yes to each hold of this workstation as it appears.
 let approverStopped = false;
@@ -304,8 +298,7 @@ test('AC2: the BA proposes a phase with two cards in an intake; the manager conf
   expect(cards.every((c) => c.phase_assignment === 'proposed')).toBe(true);
 
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: /Confirm phase PHS-P1/ });
-  await expect(item).toBeVisible();
+  const item = await openDeskItem(page, /Confirm phase PHS-P1/);
   await expect(item.getByTestId('desk-kind')).toHaveText('Phase proposal');
   await expect(item.getByTestId('phase-cards')).toContainText('Autosave drafts');
   await page.screenshot({ path: join(paths.vaults, 'phases-proposal.png'), fullPage: true });
@@ -342,11 +335,7 @@ test('AC3: both cards finish and the BA reports the phase with the merge commits
 
 test('AC3: the manager adds a custom item on the desk and approves', async () => {
   await page.goto('/desk');
-  const item = page.getByRole('article', {
-    name: /PHS-P1 Phase 1: autosave is done: approve 2 follow-ups\?/,
-  });
-  await openDeskItem(/PHS-P1 Phase 1: autosave is done: approve 2 follow-ups\?/);
-  await expect(item).toBeVisible();
+  const item = await openDeskItem(page, /PHS-P1 Phase 1: autosave is done: approve 2 follow-ups\?/);
   await expect(item.getByTestId('desk-kind')).toHaveText('Phase done');
   for (const m of merges) await expect(item.getByTestId('phase-cards')).toContainText(`${m.ref}`);
   for (const m of merges) await expect(item.getByTestId('phase-cards')).toContainText(m.commit.slice(0, 10));
@@ -417,9 +406,7 @@ test('AC4: the deploy goes to DevOps, the regression card is claimed on this wor
   ).toEqual(['passed']);
 
   await page.goto('/desk');
-  await openDeskItem(/PHS-P1 follow-ups finished: 3 succeeded/);
-  const item = page.getByRole('article', { name: /PHS-P1 follow-ups finished: 3 succeeded/ });
-  await expect(item).toBeVisible();
+  const item = await openDeskItem(page, /PHS-P1 follow-ups finished: 3 succeeded/);
   await expect(item.getByTestId('desk-kind')).toHaveText('Phase results');
   await page.screenshot({ path: join(paths.vaults, 'phases-results.png'), fullPage: true });
   await item.getByTestId('phase-ack').click();
@@ -467,9 +454,7 @@ test('AC5: a deploy that fails stops the rest: the regression is skipped and the
   expect(item.pinned).toBe(true);
   expect(item.title).toContain('1 failed');
   await page.goto('/desk');
-  await openDeskItem(/1 failed/);
-  const art = page.getByRole('article', { name: /1 failed/ });
-  await expect(art).toBeVisible();
+  const art = await openDeskItem(page, item.title);
   await expect(art.getByTestId('urgent-badge')).toBeVisible();
   await art.getByTestId('phase-ack').click();
   await expect(art).toHaveCount(0);
@@ -489,9 +474,7 @@ test('AC6: rejecting the follow-ups asks DevOps for nothing', async () => {
     240_000,
   );
   await page.goto('/desk');
-  await openDeskItem(new RegExp(`${p.ref} Phase 3: rejected is done`));
-  const item = page.getByRole('article', { name: new RegExp(`${p.ref} Phase 3: rejected is done`) });
-  await expect(item).toBeVisible();
+  const item = await openDeskItem(page, new RegExp(`${p.ref} Phase 3: rejected is done`));
   await item.getByTestId('phase-reject').click();
   await expect(item).toHaveCount(0);
   await phaseWhen(p.ref, 'followups_rejected', (x) => x?.status === 'followups_rejected', 30_000);

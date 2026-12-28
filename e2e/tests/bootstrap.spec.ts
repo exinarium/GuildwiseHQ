@@ -5,6 +5,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { BASE_URL, DATABASE_URL, E2E_DIR, paths, ROOT, runEmail } from '../support/env.ts';
 import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 
 // "Start the project" as one tracked job (2.0 B5): eight steps, each with its own stored state, shown live on /new/<jobId>
 // (boards np-06, np-07, np-08). The code is kept on this computer (a local folder), so no git host sign-in is needed.
@@ -33,6 +34,7 @@ type Step = {
   canSkip: boolean;
   error?: { code: string; title: string; body: string };
   lastError?: { code: string; at: string };
+  needsYou?: { kind: string; count?: number; computer?: string };
   startedAt?: string;
   finishedAt?: string;
   updatedAt: string;
@@ -276,14 +278,35 @@ test('no git, AI or database sign-in is stored in the job or sent through its AP
 
 let nextJob = '';
 
-test('a tool that cannot be downloaded fails the tools step with the drawn failed state; Try again re-runs it', async () => {
+/** The owner answers the open tool install of this job's project on the Desk: Approve, as a person does. */
+const approveToolOnDesk = async (jobId: string) => {
+  const [tool] = await q<{ id: string; title: string; data: { needsPasskey?: boolean } }>(
+    `SELECT d.id, d.title, d.data FROM desk_items d JOIN bootstrap_jobs j ON j.project_id = d.project_id
+      WHERE j.id=$1 AND d.org_id=$2 AND d.kind='tool' AND d.status='open'`,
+    [jobId, orgId],
+  );
+  expect(tool, 'one open tool install of this project on the Desk').toBeTruthy();
+  // a passkey item cannot be approved on the Desk: that would be a product fault, not a test to bend
+  expect(tool!.data.needsPasskey).not.toBe(true);
+  await page.goto('/desk');
+  const item = await openDeskItem(page, tool!.title);
+  await item.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(item).toHaveCount(0);
+};
+const toolsStateOrDesk = async (jobId: string) => {
+  const s = await stepOf(jobId, 'tools');
+  return s.state === 'running' && s.needsYou?.kind === 'desk' ? 'desk' : s.state;
+};
+
+test('a tool that cannot be downloaded waits for its approval on the Desk, then fails the tools step with the drawn failed state; Try again re-runs it', async () => {
   // its own name: a second "Salon bookings" would want the same folder, which the repository step refuses
   // Go is not on this computer and the test stack cannot reach its download host, so the download fails
   nextJob = await draftAndStart('NEXT', { builtWith: 'go', name: 'Groomer shop' });
+  // the tools step waits on the Desk for the Go install (or is done when Go is on this computer already)
   await expect
-    .poll(async () => (await stepOf(nextJob, 'tools')).state, { timeout: 180_000, intervals: [2_000] })
-    .toMatch(/^(failed|done)$/);
-  const tools = await stepOf(nextJob, 'tools');
+    .poll(() => toolsStateOrDesk(nextJob), { timeout: 180_000, intervals: [2_000] })
+    .toMatch(/^(desk|done)$/);
+  const held = await stepOf(nextJob, 'tools');
   // a tools step may only be done when every tool of the plan is on the computer
   const facts = (
     await q<{ facts: { toolsDone?: number; toolsTotal?: number } }>(
@@ -291,10 +314,33 @@ test('a tool that cannot be downloaded fails the tools step with the drawn faile
       [nextJob],
     )
   )[0]!.facts;
-  if (tools.state === 'done') {
+  if (held.state === 'done') {
     expect(facts.toolsDone, `tools step done with ${JSON.stringify(facts)}`).toBe(facts.toolsTotal);
     test.skip(true, 'Go is already on this computer: there is no download to block');
   }
+  expect(held.state).toBe('running');
+  expect(held.needsYou).toMatchObject({ kind: 'desk', count: 1 });
+
+  // (a) the setup page says so on the tools line, with the way to the Desk
+  await page.goto(`/new/${nextJob}`);
+  const row = page.getByTestId('bootstrap-step-tools');
+  await expect(row).toHaveAttribute('data-state', 'running');
+  await expect(row).toContainText('Waiting for your answer on the Desk (1)');
+  await expect(row.getByRole('link', { name: 'Open Desk' })).toBeVisible();
+  await page.screenshot({ path: `${E2E_DIR}-results/bootstrap-np07-waiting-desk.png`, fullPage: true });
+
+  // (b) the owner approves the Go install on the Desk
+  await row.getByRole('link', { name: 'Open Desk' }).click();
+  await expect(page).toHaveURL(/\/desk/);
+  await approveToolOnDesk(nextJob);
+
+  // (c) the step runs again, the download fails and the tools line shows the failure
+  await expect
+    .poll(async () => (await stepOf(nextJob, 'tools')).state, { timeout: 180_000, intervals: [2_000] })
+    .toBe('failed');
+  const tools = await stepOf(nextJob, 'tools');
+  expect(tools.attempt).toBeGreaterThan(held.attempt);
+  expect(tools.error?.code).not.toBe('tools_declined'); // an approval is never read as a decline
   const j = await job(nextJob);
   expect(j.state, summary(j)).toBe('failed');
   expect(tools.error?.code).toBeTruthy();
@@ -303,7 +349,6 @@ test('a tool that cannot be downloaded fails the tools step with the drawn faile
   expect(tools.canSkip).toBe(true);
 
   await page.goto(`/new/${nextJob}`);
-  const row = page.getByTestId('bootstrap-step-tools');
   await expect(row).toHaveAttribute('data-state', 'failed');
   await expect(row.getByTestId('bootstrap-error')).toBeVisible();
   await expect(row.getByTestId('bootstrap-error')).toContainText(tools.error!.title);
@@ -326,9 +371,16 @@ test('a tool that cannot be downloaded fails the tools step with the drawn faile
   await expect
     .poll(async () => (await stepOf(nextJob, 'tools')).attempt, { timeout: 30_000 })
     .toBe(tools.attempt + 1);
+  // the step may ask on the Desk again for the same tool: answer it the same way
   await expect
-    .poll(async () => (await stepOf(nextJob, 'tools')).state, { timeout: 180_000, intervals: [2_000] })
-    .toMatch(/^(failed|done)$/);
+    .poll(() => toolsStateOrDesk(nextJob), { timeout: 180_000, intervals: [2_000] })
+    .toMatch(/^(desk|failed|done)$/);
+  if ((await toolsStateOrDesk(nextJob)) === 'desk') {
+    await approveToolOnDesk(nextJob);
+    await expect
+      .poll(async () => (await stepOf(nextJob, 'tools')).state, { timeout: 180_000, intervals: [2_000] })
+      .toMatch(/^(failed|done)$/);
+  }
 });
 
 test('Skip on the tools step marks it skipped and the job goes on by itself; steps not safe to skip never offer Skip', async () => {

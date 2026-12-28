@@ -4,7 +4,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DESIGNER, DESIGNGUEST, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
-import { allowOnlyProject } from '../support/ui.ts';
+import { allowOnlyProject, openDeskItem } from '../support/ui.ts';
 
 // M10: the organization designer (docs/PLAN.md M10 AC). The manager describes a support pipeline to the BA in a chat;
 // the BA drafts a role pair and a workflow, the server validates, the desk approves, and a custom workflow with custom
@@ -140,18 +140,6 @@ async function createTicket(title: string, mock?: Record<string, string[]>): Pro
   return (await res.json()).card.ref as string;
 }
 
-const deskCard = (p: Page, title: RegExp | string) => p.getByRole('article', { name: title });
-
-// The Desk shows one focused item at a time: when another item is in front (for example a workstation notice), choose
-// ours from the list. Wait for the list or the card first, because isVisible() does not wait.
-async function openDeskItem(p: Page, title: string) {
-  const card = deskCard(p, title);
-  const row = p.getByRole('button', { name: title, exact: true });
-  await expect(row.or(card).first()).toBeVisible();
-  if (!(await card.isVisible())) await row.click();
-  return card;
-}
-
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
   await inviteAndAccept(admin, DESIGNER);
@@ -226,7 +214,8 @@ test('designing with the BA: the BA asks a question, drafts the definitions, and
     'three definitions on the desk',
     () =>
       q<{ title: string; status: string }>(
-        `SELECT title, status FROM desk_items WHERE subkind='definition' ORDER BY title`,
+        `SELECT title, status FROM desk_items WHERE org_id=$1 AND subkind='definition' ORDER BY title`,
+        [orgId],
       ),
     (r) => r.length === 3,
     20_000,
@@ -240,7 +229,8 @@ test('designing with the BA: the BA asks a question, drafts the definitions, and
   expect(
     (
       await q<{ drafted_by_kind: string; status: string }>(
-        `SELECT drafted_by_kind, status FROM role_definitions WHERE key='triager'`,
+        `SELECT drafted_by_kind, status FROM role_definitions WHERE key='triager' AND org_id=$1`,
+        [orgId],
       )
     )[0],
   ).toEqual({ drafted_by_kind: 'agent', status: 'pending_approval' });

@@ -10,6 +10,7 @@ import {
   paths,
 } from '../support/env.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   makeVault,
@@ -292,8 +293,7 @@ test('run: the digest keeps the best N across kinds, oldest to newest; the run l
   expect(vaultLines(`${FOLDER}/runs.md`)[0]).toMatch(/scan \(manual\): found 5 -> published 3, published, /);
 
   await page.goto('/desk');
-  const rating = page.getByRole('article', { name: 'Rate the Firearm news digest (3 items)' });
-  await expect(rating).toBeVisible();
+  const rating = await openDeskItem(page, 'Rate the Firearm news digest (3 items)');
   await expect(rating.getByTestId('desk-interest-link')).toHaveText('Firearm news');
   await expect(rating.getByTestId('digest-items').getByRole('listitem')).toHaveCount(3);
   const video = rating.getByTestId('digest-items').getByRole('listitem').filter({ hasText: V1.title });
@@ -304,7 +304,7 @@ test('run: the digest keeps the best N across kinds, oldest to newest; the run l
 
 test('rate: a verdict becomes a rating line in the interest taste.md; the curator proposal waits for approval; counts show on the interest', async () => {
   await page.goto('/desk');
-  const rating = page.getByRole('article', { name: 'Rate the Firearm news digest (3 items)' });
+  const rating = await openDeskItem(page, 'Rate the Firearm news digest (3 items)');
   const row = async (url: string) => rating.getByTestId(`digest-item-${await itemId(url)}`);
   const r1 = await row(A1.url);
   await r1.getByPlaceholder('Why? (optional)').fill('Has load data');
@@ -548,7 +548,7 @@ test('delivery schedule and quiet cap: items wait for the delivery time, then ar
     '2 items on your desk, 1 held back by the quiet cap',
   );
   await page.goto('/desk');
-  await expect(page.getByRole('article', { name: 'Rate the Weekly picks digest (2 items)' })).toBeVisible();
+  await openDeskItem(page, 'Rate the Weekly picks digest (2 items)');
   expect((await (await api.get(`/api/interests/${id}`)).json()).interest.stats.items.held).toBe(1);
   await api.put('/api/reporting', { data: { interestDigestCap: null } });
 });
