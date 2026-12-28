@@ -34,7 +34,7 @@ export async function messageText(id: string): Promise<string> {
 }
 
 /** The subject of the new-workstation notice (`newWorkstationMail`). */
-export const NEW_WORKSTATION_SUBJECT = 'A new workstation was added to your account';
+export const NEW_WORKSTATION_SUBJECT = 'A new computer was added to your account';
 
 /** The invitation token from the newest mail to `email` (not counting new-workstation notices). */
 export async function latestInviteToken(email: string, origin: string, count = 1): Promise<string> {

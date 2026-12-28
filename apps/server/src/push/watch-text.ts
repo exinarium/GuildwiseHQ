@@ -6,6 +6,7 @@ import {
   PUSH_TITLE_MAX,
   recommendedChoiceOf,
 } from '@aom/shared';
+import { DEFAULT_CEO_NAME } from './ceo-name.ts';
 
 /**
  * The words of a notification that asks the owner for something, short enough to read in full on a watch: a title of at
@@ -22,7 +23,6 @@ const NEED_MAX_WITH_ADVICE = 90;
 const MIN_REASON = 12;
 const ADVICE_LABEL_MAX = 40;
 const ADVISER_NAME_MAX = 20;
-const DEFAULT_ADVISER = 'Ada';
 
 /** The test notification: two sentences that use nearly the whole body, so a test on a watch shows whether it reads in full. */
 export const TEST_PUSH_BODY =
@@ -216,7 +216,7 @@ function adviceLabel(i: DeskPushInput): string {
 
 function adviceSentence(i: DeskPushInput, max: number): string {
   if (!i.advice) return '';
-  const name = shorten(cleanText(i.adviserName) || DEFAULT_ADVISER, ADVISER_NAME_MAX);
+  const name = shorten(cleanText(i.adviserName) || DEFAULT_CEO_NAME, ADVISER_NAME_MAX);
   const label = adviceLabel(i);
   let reason = bare(firstSentence(cleanText(i.advice.reason))).text;
   if (LOWER_STARTS.test(reason)) reason = lowerFirst(reason);
