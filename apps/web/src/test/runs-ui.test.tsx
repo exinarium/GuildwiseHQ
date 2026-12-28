@@ -912,14 +912,14 @@ describe('a stop the runner does not confirm', () => {
             stopReason: 'failed',
             stopCause: 'card_left_test',
             stopTimedOut: true,
-            failureReason: 'no stop confirmation from the runner',
-            lastError: 'no stop confirmation from the runner',
+            failureReason: 'no stop confirmation from the Guildwise app',
+            lastError: 'no stop confirmation from the Guildwise app',
           }) as never
         }
       />,
     );
-    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(no stop confirmation from the runner)');
+    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(no stop confirmation from the Guildwise app)');
     expect(screen.getByTestId('run-stopped')).not.toHaveTextContent('the card left Test');
-    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent('no stop confirmation from the runner');
+    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent('no stop confirmation from the Guildwise app');
   });
 });
