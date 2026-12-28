@@ -512,7 +512,12 @@ authorize_once() {
   step_ok "Administrator rights given once for this install"
 }
 
-stop_keepalive() { [ -n "${SUDO_KEEPALIVE_PID}" ] && kill "${SUDO_KEEPALIVE_PID}" 2>/dev/null; SUDO_KEEPALIVE_PID=""; return 0; }
+stop_keepalive() {
+  [ -n "${SUDO_KEEPALIVE_PID}" ] && kill "${SUDO_KEEPALIVE_PID}" 2>/dev/null; SUDO_KEEPALIVE_PID=""
+  # the installer's one-time pairing link file, if an aborted run left it
+  [ -n "${PAIR_OPEN_DIR:-}" ] && rm -rf "${PAIR_OPEN_DIR}"; PAIR_OPEN_DIR=""
+  return 0
+}
 
 # run_admin <args...>: guildwise-admin as root, for this install's runner (with --instance <name> for a named one).
 run_admin() { as_root "${ADMIN}" ${INSTANCE_ARGS[@]+"${INSTANCE_ARGS[@]}"} "$@"; }
@@ -2056,9 +2061,73 @@ approvals_port() {
 # The CLI asks "Pair this browser with <instance>?" on the terminal (it refuses without one).
 pair_browser() { runner approvals pair "$1" </dev/tty; }
 
+# pair_code_from <text>: the pairing code in what was typed or pasted (the bare code or the whole command the page shows),
+# or nothing. Quotes are dropped; the last word that is a whole code wins (read -a: no globbing).
+pair_code_from() {
+  local w last="" words=()
+  read -r -a words <<<"$(printf '%s' "$1" | tr -d "\"'\`" | tr '[:lower:]' '[:upper:]')"
+  for w in ${words[@]+"${words[@]}"}; do [[ "${w}" =~ ^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{2}$ ]] && last="${w}"; done
+  [ -n "${last}" ] && printf '%s' "${last}"
+  return 0
+}
+
+# The runner can pair the browser the installer opened, by a check text (no code to type).
+installer_pair_supported() {
+  local h
+  h="$(runner approvals --help 2>/dev/null)" || true
+  case "${h}" in *installer-link*) return 0 ;; esac
+  return 1
+}
+
+# The runner's own wait and question for the browser the installer opened (tests replace it).
+pair_browser_installer() { runner approvals pair --installer "$1" </dev/tty; }
+
+PAIR_OPEN_DIR=""
+# open_pair_link <link>: opens the one-time link through a private file (600, in a fresh 700 folder under $HOME: snap
+# browsers cannot read /tmp), so the token is never on a command line any local account can read. The file is removed
+# when this step ends, and by the EXIT cleanup.
+open_pair_link() {
+  local dir
+  dir="$(mktemp -d "${HOME}/guildwise-pairing.XXXXXX" 2>/dev/null || mktemp -d)" || return 1
+  PAIR_OPEN_DIR="${dir}"
+  ( umask 077
+    printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=%s"><title>Approvals</title><p><a href="%s">Open Approvals on this computer</a></p>\n' "$1" "$1" >"${dir}/open.html" ) || return 1
+  if have xdg-open; then (xdg-open "${dir}/open.html" >/dev/null 2>&1 &)
+  else (open "${dir}/open.html" >/dev/null 2>&1 &); fi
+}
+
+# The browser the installer opened asks to pair; this terminal asks "Pair the browser that shows <check text>?". Returns
+# 0 when it is done (paired, or refused: not paired), 1 to go on to the code prompt.
+pair_installer_browser() {
+  local line id link rc=0
+  installer_pair_supported || return 1
+  line="$(runner approvals installer-link 2>/dev/null)" || return 1
+  id="${line%% *}"; link="${line#* }"
+  [[ "${id}" =~ ^[0-9a-f]{16}$ ]] && [[ "${link}" =~ ^http://127\.0\.0\.1:[0-9]{4,5}/#pair=[A-Za-z0-9_-]{43}$ ]] || return 1
+  if have xdg-open || have open; then
+    open_pair_link "${link}" || return 1
+    say "    Approvals on this computer opened in your browser. This window asks you to compare a short check text."
+  elif [ -n "${WSL_DISTRO_NAME:-}" ]; then
+    # no opener inside WSL: the one-time link is shown on this screen only (never reported)
+    say "    Open this link in your browser on this computer (Ctrl+click, or copy it):"
+    say "    ${link}"
+  else
+    return 1
+  fi
+  pair_browser_installer "${id}" || rc=$?
+  [ -n "${PAIR_OPEN_DIR}" ] && rm -rf "${PAIR_OPEN_DIR}"
+  PAIR_OPEN_DIR=""
+  case "${rc}" in
+    0) good "This browser can now open Approvals on this computer"; return 0 ;;
+    2) note "Not paired. Open ${APPROVALS_URL} any time; the page shows what to do."; return 0 ;;
+    130) say ""; exit 130 ;;
+  esac
+  return 1
+}
+
 open_approvals_page() {
   [ "${OPT_APP}" = 1 ] && return 0
-  local port url code tries=0
+  local port url code input tries=0 opened=0
   for _ in $(seq 1 10); do port="$(approvals_port)"; [ -n "${port}" ] && break; sleep 1; done
   if [ -z "${port}" ]; then
     note "The approvals page is not running yet; the Computers page links to it once it is."
@@ -2067,19 +2136,21 @@ open_approvals_page() {
   url="http://127.0.0.1:${port}/"
   APPROVALS_URL="${url}"
   if [ "${OPT_YES}" = 1 ] || ! interactive; then
-    note "Approvals on this computer: open ${url} in a browser on this computer, then type the command the page shows here."
+    note "Approvals on this computer: open ${url} in a browser on this computer, then type the code it shows into the command under \"No installer open?\"."
     return
   fi
-  if have xdg-open; then (xdg-open "${url}" >/dev/null 2>&1 &)
-  elif have open; then (open "${url}" >/dev/null 2>&1 &)
-  else note "Open ${url} in a browser on this computer."; fi
-  say "    Approvals on this computer opened in your browser (${url}). It shows a short pairing code for this browser."
+  # the page opened by the installer: compare a check text and type yes, nothing else
+  if pair_installer_browser; then return; fi
+  if have xdg-open; then (xdg-open "${url}" >/dev/null 2>&1 &); opened=1
+  elif have open; then (open "${url}" >/dev/null 2>&1 &); opened=1
+  else note "Open ${url} in a browser on this computer and click \"Pair this browser\"."; fi
+  [ "${opened}" = 1 ] && say "    Approvals on this computer opened in your browser (${url}). After \"Pair this browser\" it shows a short code."
   while [ "${tries}" -lt 3 ]; do
     tries=$((tries + 1))
-    code="$(ask_text "Type the pairing code the page shows (or press Enter to skip):" "")"
-    [ -z "${code}" ] && { note "Skipped. Open ${url} any time; the page shows the command to pair."; return; }
-    code="$(printf '%s' "${code}" | tr '[:lower:]' '[:upper:]')"
-    if ! [[ "${code}" =~ ^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{2}$ ]]; then note "That is not a pairing code (like K7M2-Q9)."; continue; fi
+    input="$(ask_text "Type the code the page shows, or paste the whole line (press Enter to skip):" "")"
+    [ -z "${input}" ] && { note "Skipped. Open ${url} any time; the page shows what to do."; return; }
+    code="$(pair_code_from "${input}")"
+    if [ -z "${code}" ]; then note "That is not a pairing code (like K7M2-Q9)."; continue; fi
     if pair_browser "${code}"; then good "This browser can now open Approvals on this computer"; return; fi
   done
 }
