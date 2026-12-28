@@ -80,7 +80,7 @@ describe('no link to /workstations', () => {
     expect(isLink('on the [Workstations](/workstations) page')).toBe(true);
     expect(isLink('Write-Host "  Open $ServerUrl/workstations to see this PC"')).toBe(true);
     expect(isLink('say "Next: open ${SERVER_URL}/workstations"')).toBe(true);
-    expect(isLink("api.get(`/workstations/${id}/providers`)")).toBe(false);
+    expect(isLink('api.get(`/workstations/${id}/providers`)')).toBe(false);
     expect(isLink("fetch('/api/workstations')")).toBe(false);
     expect(isLink('see [Workstations](/help/workstations-and-installer)')).toBe(false);
   });
