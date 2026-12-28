@@ -67,7 +67,7 @@ describe('DevOps guard matrix: what each runtime and backend may start', () => {
     expect(verdict('gateway', 'held')).toBeNull();
     expect(verdict('gateway', 'hygiene')).toBeNull();
     expect(verdict('gateway', 'scan')).toMatch(
-      /^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: .*outside the runner's safety box/,
+      /^DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: .*outside the Guildwise app's safety box/,
     );
     // GWP-566: release prep runs in the outer box narrowed for it
     expect(verdict('gateway', 'prep')).toBeNull();

@@ -123,7 +123,7 @@ describe('which roles may run on codex', () => {
     expect(codexRoleProblem({ roleKey: 'tester', permissions: p({ browser: true }) })).toBeNull();
     // the strict default (not the runner's sandbox): the write scope cannot be enforced, named by the guarantee
     expect(codexRoleProblem({ roleKey: 'writer', permissions: p({ writableGlobs: ['docs/**'] }) })).toMatch(
-      /^path-limited edit cannot be enforced on this workstation: /,
+      /^path-limited edit cannot be enforced on this computer: /,
     );
     expect(
       codexRoleProblem(

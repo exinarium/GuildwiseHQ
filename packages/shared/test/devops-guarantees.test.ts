@@ -215,7 +215,7 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
   it('the outer-box texts are unchanged by release prep', () => {
     const env = { guardShellMissing: 'no bash here' };
     expect(devopsWorkProblem('opencode', 'qwen3', 'outer', env)).toBe(
-      "DevOps needs its approval ceiling, which cannot be held here: the runner's command guard cannot be put in front of opencode's shell on this workstation (no bash here), which work outside the inner safety box needs",
+      "DevOps needs its approval ceiling, which cannot be held here: the Guildwise app's command guard cannot be put in front of opencode's shell on this computer (no bash here), which work outside the inner safety box needs",
     );
   });
 
@@ -292,7 +292,7 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     const head =
       'DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: ';
     const tail =
-      ", but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer";
+      ", but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the Guildwise app's guard: install one of them or pick another runtime for the DevOps engineer";
     for (const v of ['0.162.0', '0.170.0', '0.181.0', '0.163.0-alpha.1', '1.0.0']) {
       const env = { harness: true, runtimeVersion: v };
       const want = `${head}Codex ${v} is installed here${tail}`;
@@ -305,7 +305,7 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
 
   it('GWP-650: an unreadable or odd Codex version is refused as unknown, never echoed raw', () => {
     const unknown =
-      "DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: the Codex version here is unknown (the runner could not read it), but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer";
+      "DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: the Codex version here is unknown (the Guildwise app could not read it), but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the Guildwise app's guard: install one of them or pick another runtime for the DevOps engineer";
     for (const v of [
       null,
       '',
@@ -326,7 +326,7 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
     expect(devopsRuntimeProblem('codex', {})).toBeNull();
     expect(devopsRuntimeProblem('codex', { harness: true })).toBeNull();
     expect(devopsRuntimeProblem('codex', { harness: false, runtimeVersion: '0.163.0' })).toMatch(
-      /Codex runs in its own sandbox on this workstation/,
+      /Codex runs in its own sandbox on this computer/,
     );
   });
 
@@ -351,7 +351,7 @@ describe('GWP-519: DevOps work per runtime and backend', () => {
   it('Codex in its own sandbox refuses every kind of DevOps work, naming all three, the reason and the way out', () => {
     const own = devopsRuntimeProblem('codex', { harness: false });
     expect(own).toBe(
-      'DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: Codex runs in its own sandbox on this workstation, where the runner cannot put its safety box and command guard around it: set the runner to use its own sandbox for Codex (runtimes.codex.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer',
+      'DevOps needs its approval ceiling, worktree protection, grant folders, which cannot be held here: Codex runs in its own sandbox on this computer, where the Guildwise app cannot put its safety box and command guard around it: set the Guildwise app to use its own private space for Codex (runtimes.codex.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer',
     );
     for (const work of WORKS) expect(devopsWorkProblem('codex', 'm', work, { harness: false })).toBe(own);
     expect(devopsUnboxedProblem('codex', { harness: false })).toBe(own);

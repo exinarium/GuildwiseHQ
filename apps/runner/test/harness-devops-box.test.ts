@@ -435,7 +435,7 @@ describe.each(['gemini', 'codex'] as const)(
 
     it('never unboxed: a DevOps shift with no box request, a scan and release prep are refused before any launch', async () => {
       const w = await world(runtime);
-      await expect(w.start({})).rejects.toThrow(/would run outside the runner's safety box/);
+      await expect(w.start({})).rejects.toThrow(/would run outside the Guildwise app's safety box/);
       await expect(
         w.start({
           boxRequestId: 'r',
@@ -447,7 +447,7 @@ describe.each(['gemini', 'codex'] as const)(
             readOnlyScan: true,
           },
         }),
-      ).rejects.toThrow(/would run outside the runner's safety box/);
+      ).rejects.toThrow(/would run outside the Guildwise app's safety box/);
       await expect(w.start({ kind: 'release_prep', boxRequestId: 'r' })).rejects.toThrow(/release prep/);
       expect(w.launches).toHaveLength(0);
     });
@@ -590,7 +590,7 @@ const UNPROVEN = (v: string) =>
     `Codex ${v.replace(/\./g, '\\.')} is installed here, but DevOps runs only on Codex 0\\.163\\.0 and 0\\.180\\.0`,
   );
 const UNKNOWN =
-  /the Codex version here is unknown \(the runner could not read it\), but DevOps runs only on Codex 0\.163\.0 and 0\.180\.0/;
+  /the Codex version here is unknown \(the Guildwise app could not read it\), but DevOps runs only on Codex 0\.163\.0 and 0\.180\.0/;
 
 describe('GWP-650: DevOps on Codex only on the proven versions', () => {
   it('the version token is the whole word after codex-cli on the first line, nothing else', () => {
