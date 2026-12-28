@@ -220,7 +220,9 @@ describe('guildwise-runner leave <pairing>', () => {
     expect(code).toBe(1);
     expect(timeoutMs).toBe(60_000);
     expect(lines[0]).toContain('Could not tell https://gw.example.com (HTTP 404)');
-    expect(lines[0]).toContain('by hand under Settings > Computers (https://gw.example.com/settings/computers)');
+    expect(lines[0]).toContain(
+      'by hand under Settings > Computers (https://gw.example.com/settings/computers)',
+    );
   });
 
   it('does not connect without a signed-release proof', async () => {
