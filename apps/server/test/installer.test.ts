@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestApp, PASSWORD, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { ok } from './helpers/world.ts';
@@ -11,6 +11,7 @@ let t: TestApp;
 let dir: string;
 let tgz: Buffer;
 let user: { id: string; cookie: string };
+let base = 0;
 const path = (url: string) => new URL(url).pathname + new URL(url).search;
 const pair = (code: string, name = 'Laptop') =>
   t.req('POST', '/api/runner/pair', {
@@ -26,7 +27,16 @@ beforeAll(async () => {
   writeFileSync(join(dir, 'aom-runner-0.9.0.tgz'), randomBytes(100));
   writeFileSync(join(dir, 'notes.txt'), 'not a release');
   t = await createTestApp({ env: { AOM_RUNNER_RELEASE_DIR: dir } });
+  base = t.clock.offsetMs;
+});
+// Every test starts from the same clock with its own freshly signed-in user, so a test that fails half-way (a moved
+// clock, a stale step-up) never makes a later one fail.
+beforeEach(async () => {
+  t.clock.setOffset(base);
   user = await t.userSession(uniqueEmail('inst'));
+});
+afterEach(() => {
+  t.clock.setOffset(base);
 });
 afterAll(async () => {
   await t.close();
@@ -206,13 +216,17 @@ describe('an install session', () => {
     expect(gone.statusCode).toBe(200);
     expect(gone.headers['content-type']).toContain('text/x-shellscript');
     expect(gone.body).toContain('This install link has expired or was already used.');
-    expect(gone.body).toContain('http://aom.test/workstations');
+    expect(gone.body).toContain(
+      'Make a new one: http://aom.test/settings/computers > Add a computer, then run the new command.',
+    );
+    expect(gone.body).not.toContain('/workstations');
     expect(gone.body).toContain('exit 1');
     expect(gone.body).not.toContain('PAIRING_CODE');
     expect(gone.body).not.toContain(url.split('/')[2] as string);
     const bad = await t.app.inject({ method: 'GET', url: '/install/not-a-real-token-0123456789/install.sh' });
     expect(bad.statusCode).toBe(200);
     expect(bad.body).toContain('This install link has expired or was already used.');
+    expect(bad.body).toContain('http://aom.test/settings/computers > Add a computer');
     // the download link of an expired session is still a 404 (nothing to save)
     expect((await t.app.inject({ method: 'GET', url: `${url}?download=1` })).statusCode).toBe(404);
     expect((await t.app.inject({ method: 'GET', url: '/install/short/install.sh' })).statusCode).toBe(400);
@@ -242,8 +256,8 @@ describe('an install session', () => {
       }
     }
     const open = await q(
-      `SELECT count(*)::int AS n FROM pairing_codes WHERE used_at IS NULL AND expires_at > $1`,
-      [t.clock.now()],
+      `SELECT count(*)::int AS n FROM pairing_codes WHERE user_id = $2 AND used_at IS NULL AND expires_at > $1`,
+      [t.clock.now(), user.id],
     );
     expect(open[0]?.n).toBeLessThanOrEqual(1);
   });

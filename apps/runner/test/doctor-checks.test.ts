@@ -341,7 +341,7 @@ describe('the PDF renderer offer (Fix it now?)', () => {
       internal: 'playwright-core 1.66.1 x',
     });
     expect(r?.fixId).toBeUndefined();
-    expect(r?.state).toBe('needs_you');
+    expect(r?.state).toBe('warning');
     expect(r?.detail).toContain('until Guildwise is updated');
     expect(r?.detail).not.toMatch(PLAIN);
   });
