@@ -7,6 +7,7 @@ import {
   type RunnerDiagnosticsRequest,
   RunnerDiagnosticsResultSchema,
   runnerAtLeast,
+  runnerCommandText,
 } from '@aom/shared';
 import { orgOwnerId } from '../auth/org-context.ts';
 import type { Ctx } from '../context.ts';
@@ -39,7 +40,7 @@ export async function fullPowerRefusal(ctx: Ctx, agent: Row, orgId: string): Pro
     [ws.id],
   );
   if (!(caps?.capabilities ?? []).includes(CEO_FULL_POWER_CAPABILITY))
-    return `full power is off on ${ws.name} (\`guildwise-runner ceo full-power on\`): diagnostics are part of full power`;
+    return `full power is off on ${ws.name} (\`${runnerCommandText(ctx.services.runners.get(ws.id)?.local, 'ceo full-power on').text}\`): diagnostics are part of full power`;
   return null;
 }
 

@@ -8,6 +8,7 @@ import {
   RelayKindSchema,
 } from '@aom/shared';
 import { z } from 'zod';
+import { cliHint } from './policy/local-command.ts';
 
 /** An additional Claude account of this workstation (docs/design/claude-accounts.md section 2.1). */
 export const ClaudeAccountConfigSchema = z.object({
@@ -465,7 +466,7 @@ export const RunnerConfigSchema = z.object({
 export type RunnerConfig = z.infer<typeof RunnerConfigSchema>;
 
 export function loadConfig(path: string): RunnerConfig {
-  if (!existsSync(path)) throw new Error(`No runner config at ${path}. Run \`guildwise-runner pair\` first.`);
+  if (!existsSync(path)) throw new Error(`No runner config at ${path}. Run \`${cliHint('pair')}\` first.`);
   return RunnerConfigSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
 }
 

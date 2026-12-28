@@ -214,9 +214,10 @@ export const SAFETY_STATE_WORDS = {
   // undrawn
   offline: (computer: string) => `${computer} is offline. Nothing changed.`,
   // undrawn
-  terminalOnly: (computer: string) => `Change it in the terminal on ${computer}: guildwise-runner setup`,
+  // the command is that computer's own setup command (runnerCommandText(localAuthority, 'setup').text)
+  terminalOnly: (computer: string, command: string) => `Change it in the terminal on ${computer}: ${command}`,
   // undrawn
-  readOnly: 'Change it in the terminal: guildwise-runner setup',
+  readOnly: (command: string) => `Change it in the terminal: ${command}`,
   // undrawn
   ask: (computer: string) => `Ask for the passkey on ${computer}`,
   // undrawn

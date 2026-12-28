@@ -158,6 +158,11 @@ export const PresenceSchema = z.object({
 });
 /** A run environment changed (state, services, expiry): the client refetches it. */
 export const BrowserRunChangedSchema = z.object({ type: z.literal('run.changed'), envId: z.uuid() });
+/** A computer sent a new preflight report: pages that show it refetch (`GET /api/org/health`). Carries no record. */
+export const BrowserPreflightChangedSchema = z.object({
+  type: z.literal('preflight.changed'),
+  workstationId: z.uuid(),
+});
 export const BrowserRunLogSchema = z.object({
   type: z.literal('run.log'),
   envId: z.uuid(),
@@ -183,6 +188,7 @@ export const ServerToBrowserSchema = z.discriminatedUnion('type', [
   PresenceSchema,
   BrowserRunChangedSchema,
   BrowserRunLogSchema,
+  BrowserPreflightChangedSchema,
   PongSchema,
 ]);
 export type ServerToBrowser = z.infer<typeof ServerToBrowserSchema>;

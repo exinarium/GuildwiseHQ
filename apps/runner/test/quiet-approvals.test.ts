@@ -8,7 +8,7 @@ import {
   ShiftStartSchema,
   uuidv7,
 } from '@aom/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sessionEnv } from '../src/adapters/claude-code.ts';
 import { buildDevopsBoxSettings } from '../src/adapters/claude-policy.ts';
 import { DEVOPS_INSTALL_RPC } from '../src/devops/dependency-install.ts';
@@ -42,6 +42,7 @@ import {
   withoutIdentity,
 } from '../src/policy/held.ts';
 import { ensurePolicyKey, KEY_SEEN_FILE, POLICY_KEY_FILE } from '../src/policy/integrity.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import { PasskeyStore } from '../src/policy/passkey-store.ts';
 import { DEFAULT_POLICY, type Policy, PolicySchema } from '../src/policy/schema.ts';
 import { PolicyStore } from '../src/policy/store.ts';
@@ -52,6 +53,10 @@ import { applyChange, type WindowContext } from '../src/window/api.ts';
 import { DeviceStore } from '../src/window/pairing.ts';
 import { cleanupTmp, sh, tmp } from './helpers.ts';
 import { makeDevopsStart, serverShapedRedispatch } from './vault-fixtures.ts';
+
+// The texts below show the runner's short command: pin it, so they do not depend on the computer running the tests.
+beforeAll(() => resetCliHint('guildwise-runner'));
+afterAll(() => resetCliHint());
 
 /**
  * quiet-approvals phase A (DESIGN rounds 1-3, approved): the runner decides locally where a DevOps request runs (R1 box,

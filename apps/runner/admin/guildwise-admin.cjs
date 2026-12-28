@@ -936,6 +936,15 @@ function isOurCommand(sys, L) {
   );
 }
 
+/**
+ * The runner command a person types for runner user `u`: its short command when ours is in place, else the full form
+ * with the absolute program path (sudo's secure_path never finds a bare guildwise-runner). Never the short form on WSL.
+ */
+function runnerCmd(sys, L, u, sub) {
+  if (!isWsl(sys) && u.name === L.user && isOurCommand(sys, L)) return `${L.user} ${sub}`;
+  return `sudo -u ${u.name} -H ${path.posix.join(u.home, '.local/bin/guildwise-runner')} ${sub}`;
+}
+
 /** The uids and gids of every runner user on this computer (the folders of the command must not be theirs to write). */
 function runnerIds(sys, u) {
   const uids = new Set([u.uid]);
@@ -1733,12 +1742,12 @@ function rewriteHome(value, oldHome, newHome) {
   return value;
 }
 
-function loginsToRedo(sys, to) {
+function loginsToRedo(sys, to, L) {
   const as = `sudo -u ${to.name} -H`;
   const lines =
     sys.platform === 'darwin'
       ? [
-          `${as} claude setup-token   (then pipe the token into \`${as} guildwise-runner auth oauth-token\`)`,
+          `${as} claude setup-token   (then pipe the token into \`${runnerCmd(sys, L, to, 'auth oauth-token')}\`)`,
           `${as} gh auth login --insecure-storage`,
         ]
       : [`${as} claude   (sign in, then /exit)`, `${as} gh auth login`];
@@ -1905,16 +1914,16 @@ function migrateUser(sys, opts = {}) {
     );
   note(
     sys,
-    `Sudo is off for ${to.name} (your sealed sudo password was not copied): \`${adminHint(L, ['sudo', 'on'])}\` if you want it, then run \`sudo -u ${to.name} -H guildwise-runner setup\`.`,
+    `Sudo is off for ${to.name} (your sealed sudo password was not copied): \`${adminHint(L, ['sudo', 'on'])}\` if you want it, then run \`${runnerCmd(sys, L, to, 'setup')}\`.`,
   );
   disableOldService(sys, from);
   if (Array.isArray(policy.signingKeys) && policy.signingKeys.length > 0)
     note(
       sys,
-      '  release signing key files are never moved: add them again as the runner user (`guildwise-runner signing add-key`)',
+      `  release signing key files are never moved: add them again as the runner user (\`${runnerCmd(sys, L, to, 'signing add-key')}\`)`,
     );
   note(sys, `Redo these logins as ${to.name}:`);
-  for (const l of loginsToRedo(sys, to)) note(sys, `  ${l}`);
+  for (const l of loginsToRedo(sys, to, L)) note(sys, `  ${l}`);
   note(
     sys,
     `Then start the runner as ${to.name}, and after its first good start run: ${adminHint(L, ['migrate-user', '--finish'])}`,
@@ -3558,7 +3567,7 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   docker rootless|none [--user <name>]
   docker host --accept-root-equivalent [--desktop-socket /Users/<u>/.docker/run/docker.sock (macOS)]
   docker shared --docker-socket <path> --accept-shared-daemon
-                                 then, as the runner user: guildwise-runner policy record-shared-docker
+                                 then, as the runner user: <runner command> policy record-shared-docker
   cleanup-legacy [--data-dir <dir>]
   readers add|remove <user> [--path <clones folder>]
   migrate-user [--from <user>] [--to <user>] [--data-dir <dir>] | migrate-user --finish
@@ -3752,6 +3761,7 @@ module.exports = {
   SHORT_COMMAND_DIR,
   SHORT_COMMAND_MARKER_RE,
   shortCommandText,
+  runnerCmd,
 };
 
 if (require.main === module) {

@@ -5,6 +5,8 @@ import {
   type IntegrationStatus,
   integrationCli,
   integrationScope,
+  RUNNER_COMMAND_HELP,
+  RUNNER_COMMAND_PLACEHOLDER,
 } from '@aom/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -105,6 +107,7 @@ export function IntegrationTile({
   const cli = integrationCli(
     kind,
     instance || (typeof kind.instances === 'object' ? (kind.instances.defaultInstance ?? '') : ''),
+    ctx.runner,
   );
 
   useEffect(() => {
@@ -337,15 +340,22 @@ export function IntegrationTile({
         <summary className="cursor-pointer font-medium text-muted hover:text-fg">From a terminal</summary>
         <div className="mt-2 flex items-center gap-2">
           <code className="rounded bg-sunken px-2 py-1 font-mono text-xs break-all">{cli}</code>
-          <Button
-            size="sm"
-            onClick={async () => {
-              if (await copyText(cli)) toast.success('Command copied');
-            }}
-          >
-            Copy
-          </Button>
+          {cli.startsWith(RUNNER_COMMAND_PLACEHOLDER) ? null : (
+            <Button
+              size="sm"
+              onClick={async () => {
+                if (await copyText(cli)) toast.success('Command copied');
+              }}
+            >
+              Copy
+            </Button>
+          )}
         </div>
+        {cli.startsWith(RUNNER_COMMAND_PLACEHOLDER) ? (
+          <p className="mt-1 text-xs text-subtle" data-testid="tile-terminal-help">
+            {RUNNER_COMMAND_HELP}
+          </p>
+        ) : null}
         <p className="mt-1 text-xs text-subtle">
           Run it on {ctx.workstationName}. This page updates within a few seconds.
         </p>

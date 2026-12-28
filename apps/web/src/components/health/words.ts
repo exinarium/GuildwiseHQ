@@ -13,6 +13,8 @@ export const HEALTH_WORDS = {
   checking: 'Checking…',
   couldNotCheck: 'Could not check',
   noneOnline: 'No computer is online to check.',
+  notAnswered: 'The computer has not answered yet.',
+  tryAgain: 'Try again',
   // s-03
   computersTitle: 'Computers',
   computersSub: 'Where your agents work. Each one has a private space the agents cannot leave.',
@@ -58,9 +60,6 @@ export const SECTION_WORDS = {
   aiTitle: 'AI accounts',
   aiSub: 'The plans your agents think with. Sign-ins stay on your computers.',
   aiAdd: 'Add an AI account',
-  // not drawn
-  aiBody: 'Each computer signs in to its AI on the computer itself.',
-  openComputers: 'Open Computers',
   // s-06
   codeTitle: 'Code hosting',
   codeSub: 'Where your repositories live and how your team reaches them.',

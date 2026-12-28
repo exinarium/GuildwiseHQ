@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { macBoxMissing, SANDBOX_EXEC } from '../box/macos-launch.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { type RunnerChromiumStatus, runnerChromiumStatus } from '../toolchain/playwright.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
 
@@ -133,7 +134,7 @@ export type BoxStartState = { ok: false; reason: string } | null;
 
 const buildReason = (build: Extract<RunnerBrowserBuild, { ready: false }>): string =>
   build.reason === 'missing'
-    ? `${build.detail} (the runner installs it on start; \`guildwise-runner pdf-renderer install\` installs it now)`
+    ? `${build.detail} (the runner installs it on start; \`${cliHint('pdf-renderer install')}\` installs it now)`
     : build.detail;
 
 /**

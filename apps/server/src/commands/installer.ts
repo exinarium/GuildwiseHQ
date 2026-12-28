@@ -87,6 +87,9 @@ const toStep = (s: Row): InstallerStep => ({
   ...(OfficeReasonSchema.safeParse(s.reason).success ? { reason: s.reason } : {}),
   ...(s.restart === true ? { restart: true } : {}),
   ...(typeof s.model === 'string' && s.model ? { model: s.model } : {}),
+  ...(Number.isInteger(s.limitSeconds) && (s.limitSeconds as number) > 0
+    ? { limitSeconds: s.limitSeconds }
+    : {}),
   at: String(s.at),
 });
 
@@ -272,6 +275,7 @@ export interface InstallerStepEntry {
   restart?: true | undefined;
   model?: string | undefined;
   check?: InstallerCheckReport | undefined;
+  limitSeconds?: number | undefined;
 }
 
 /**
@@ -299,7 +303,7 @@ export function installerChecks(entries: readonly Row[]): InstallerCheck[] {
 
 /**
  * Appends one step to a locked installer session (both progress routes): at most MAX_STEPS, a reason only with
- * needs_you, and the started/paired/finished times the steps imply.
+ * needs_you, a time limit only with waiting, and the started/paired/finished times the steps imply.
  */
 export async function appendInstallerStep(
   tx: Tx,
@@ -318,6 +322,8 @@ export async function appendInstallerStep(
     ...(input.status === 'needs_you' && input.restart ? { restart: true } : {}),
     ...(input.model ? { model: input.model } : {}),
     ...(input.check ? { check: input.check } : {}),
+    // the longest the installer waits (the install page shows it): only with waiting
+    ...(input.status === 'waiting' && input.limitSeconds ? { limitSeconds: input.limitSeconds } : {}),
     at: now.toISOString(),
   };
   const paired =

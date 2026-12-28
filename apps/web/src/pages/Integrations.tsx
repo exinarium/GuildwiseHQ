@@ -10,6 +10,11 @@ import { McpSignInList } from '../components/integrations/McpSignInList.tsx';
 import { WorkstationChooser } from '../components/integrations/WorkstationChooser.tsx';
 import { Callout, ConnectionDot, EmptyState, ErrorBox, ListSkeleton, PageHeader } from '../components/ui.tsx';
 import {
+  type RunnerCliSource,
+  RunnerCommand,
+  useWorkstationCli,
+} from '../components/workstations/RunnerCommand.tsx';
+import {
   GROUPS,
   instancesOf,
   type PageCtx,
@@ -61,7 +66,7 @@ export function IntegrationsIndex() {
   );
 }
 
-function KeyLine({ keyId, name }: { keyId: string | null; name: string }) {
+function KeyLine({ keyId, name, w }: { keyId: string | null; name: string; w: RunnerCliSource }) {
   if (!keyId)
     return (
       <p className="text-sm text-muted" data-testid="key-line">
@@ -71,8 +76,8 @@ function KeyLine({ keyId, name }: { keyId: string | null; name: string }) {
   return (
     <p className="text-sm text-muted" data-testid="key-line">
       Secrets are encrypted in this browser for this workstation, key{' '}
-      <code className="font-mono text-xs">{keyId}</code>.{' '}
-      <code className="font-mono text-xs">guildwise-runner doctor</code> shows the same id.
+      <code className="font-mono text-xs">{keyId}</code>. <RunnerCommand w={w} sub="doctor" /> shows the same
+      id.
     </p>
   );
 }
@@ -86,6 +91,7 @@ export function Integrations() {
   const focus = parseFocus(sp.get('focus'));
   const connectLink = sp.get('connect') === '1';
   const userId = me.data?.user.id;
+  const cliW = useWorkstationCli(id);
 
   useEffect(() => {
     if (id && q.data) writeLastWorkstation(userId, id);
@@ -104,7 +110,12 @@ export function Integrations() {
       </>
     );
   const page = q.data;
-  const ctx: PageCtx = { workstationId: page.workstation.id, workstationName: page.workstation.name, page };
+  const ctx: PageCtx = {
+    workstationId: page.workstation.id,
+    workstationName: page.workstation.name,
+    page,
+    runner: cliW?.localAuthority ?? null,
+  };
   const old = page.legacy || page.runner.integrationsVersion === null;
   const minRunner = INTEGRATION_KINDS[0]?.minRunner ?? '';
   const offline = !page.runner.connected;
@@ -127,7 +138,7 @@ export function Integrations() {
         }
       />
       <div className="mb-4 flex flex-col gap-3">
-        <KeyLine keyId={page.key?.keyId ?? null} name={page.workstation.name} />
+        <KeyLine keyId={page.key?.keyId ?? null} name={page.workstation.name} w={cliW} />
         {old && (
           <Callout tone="warning" data-testid="old-runner-banner">
             Update to runner &gt;= {minRunner} to connect from here; until then run the command shown under
@@ -136,7 +147,7 @@ export function Integrations() {
         )}
         {!old && page.runner.policy && !page.runner.policy.allowWeb && (
           <Callout tone="info" data-testid="web-off-banner">
-            Turned off on this workstation (guildwise-runner integrations allow-web on)
+            Turned off on this workstation (<RunnerCommand w={cliW} sub="integrations allow-web on" />)
           </Callout>
         )}
         {offline && !old && (

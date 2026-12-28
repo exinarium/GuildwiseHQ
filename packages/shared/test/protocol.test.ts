@@ -731,6 +731,7 @@ describe('browser protocol', () => {
     'chat.error': { type: 'chat.error', threadId: U.c, reason: 'workstation_offline' },
     'chat.retrying': { type: 'chat.retrying', threadId: U.c },
     'run.changed': { type: 'run.changed', envId: U.a },
+    'preflight.changed': { type: 'preflight.changed', workstationId: U.a },
     'run.log': { type: 'run.log', envId: U.a, service: 'web', lines: ['x'] },
     'session.turn': {
       type: 'session.turn',

@@ -1,18 +1,26 @@
 import type { RelayIntegrationDto } from '@aom/shared';
 import { relayServeCommand, relayWhatsAppCommand } from '../../lib/relay.ts';
 import { CopyButton } from '../delivery/connect/CopyButton.tsx';
+import { runnerCommandHelp, useSoleWorkstationCli } from '../workstations/RunnerCommand.tsx';
 
-function Command({ text, testId }: { text: string; testId: string }) {
+function Command({ text, testId, help }: { text: string; testId: string; help: string }) {
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-2">
-      <code
-        className="min-w-0 select-all break-all rounded bg-sunken px-2 py-1 font-mono text-xs"
-        data-testid={testId}
-      >
-        {text}
-      </code>
-      <CopyButton text={text} />
-    </div>
+    <>
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <code
+          className="min-w-0 select-all break-all rounded bg-sunken px-2 py-1 font-mono text-xs"
+          data-testid={testId}
+        >
+          {text}
+        </code>
+        {help ? null : <CopyButton text={text} />}
+      </div>
+      {help ? (
+        <p className="mt-1 text-xs text-subtle" data-testid={`${testId}-help`}>
+          {help.trim()}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -29,13 +37,15 @@ export function RelaySetupSteps({
   addressKnown: boolean;
 }) {
   const whatsapp = integration.kind === 'whatsapp_cloud';
+  const w = useSoleWorkstationCli();
+  const help = runnerCommandHelp(w);
   return (
     <ol className="list-decimal space-y-3 pl-5 text-sm text-muted" data-testid="relay-setup-steps">
       {whatsapp ? null : (
         <li>
           <span className="font-medium text-fg">Serve it from your workstation.</span> On the workstation that
           runs your runner (signed in as an Owner or Admin), run this command, then restart the runner:
-          <Command text={relayServeCommand(integration)} testId="relay-serve-command" />
+          <Command text={relayServeCommand(integration, w)} testId="relay-serve-command" help={help} />
         </li>
       )}
       {whatsapp ? (
@@ -53,7 +63,11 @@ export function RelaySetupSteps({
             On the workstation that runs your runner (signed in as an Owner or Admin), enter the app secret
             and the verify token with this command. It also makes the runner serve this address, with no
             restart needed. They are stored encrypted on that workstation and never reach Guildwise HQ:
-            <Command text={relayWhatsAppCommand(integration)} testId="relay-whatsapp-command" />
+            <Command
+              text={relayWhatsAppCommand(integration, w)}
+              testId="relay-whatsapp-command"
+              help={help}
+            />
           </li>
           <li>
             Click <strong>Verify and save</strong> in Meta. Your runner answers Meta's check through Guildwise

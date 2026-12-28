@@ -4,6 +4,7 @@ import { money } from '../../lib/money.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { Badge, Button, Callout, ErrorBox, Panel } from '../ui.tsx';
+import { useWorkstationCli } from '../workstations/RunnerCommand.tsx';
 import { fullPowerText } from './CeoChatExtras.tsx';
 
 const STATE: Record<CeoStatusDto['state'], { label: string; tone: 'green' | 'amber' | 'red' | 'neutral' }> = {
@@ -40,6 +41,7 @@ function Stat({
 export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner: boolean }) {
   const pause = usePauseCeo();
   const resume = useResumeCeo();
+  const ceoWs = useWorkstationCli(s.agent?.workstationId ?? null);
 
   // Every organization has its CEO from the day it is created; this is only the moment between the two.
   if (!s.hired || !s.agent || s.state === 'none')
@@ -118,7 +120,7 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
           role="status"
           data-testid="ceo-full-power"
         >
-          {fullPowerText(s.fullPower, a.name)}
+          {fullPowerText(s.fullPower, a.name, ceoWs)}
         </Callout>
       )}
 

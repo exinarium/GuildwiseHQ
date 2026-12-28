@@ -15,6 +15,12 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { useSetReviewSettings } from '../api/queries/projects.ts';
 import { Badge, Button, Callout, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
+import {
+  type RunnerCliSource,
+  runnerCommandHelp,
+  runnerCommandString,
+  useSoleWorkstationCli,
+} from './workstations/RunnerCommand.tsx';
 
 interface Row {
   key: number;
@@ -57,16 +63,17 @@ function StatusLine({ label, status, testId }: { label: string; status: FeatureS
   );
 }
 
-const STATUS_COMMAND = 'guildwise-runner status-token github';
-
 /**
  * One read-only line on the hard size check: whether the status is posted on pull requests, and why it is not when a
  * workstation cannot post. No inputs; the state is in words, never in colour alone, and the line wraps at 320 px.
  */
 export function SizeStatusLine({
   sizeStatus,
+  w = null,
 }: {
   sizeStatus: NonNullable<ProjectDetailResponse['project']['sizeStatus']>;
+  /** The project's only workstation (its own command shows), else null (the placeholder form). */
+  w?: RunnerCliSource;
 }) {
   const failing =
     sizeStatus.failing > 0
@@ -81,9 +88,9 @@ export function SizeStatusLine({
           Hard size check: no workstation has a status token, so no status is posted and a required check
           keeps pull requests waiting. Run{' '}
           <code className="inline-block min-h-11 select-all break-all font-mono text-fg">
-            {STATUS_COMMAND}
+            {runnerCommandString(w, 'status-token github')}
           </code>{' '}
-          on a workstation with the clone.
+          on a workstation with the clone.{runnerCommandHelp(w)}
         </>
       ) : sizeStatus.state === 'no_runner' ? (
         <>Hard size check: waiting for a workstation with the clone to come online.</>
@@ -114,6 +121,8 @@ export function ReviewSettingsPanel({
   const saved = project.reviewSettings ?? { sizeBudget: null, sizeUnit: null, riskMap: null };
   const status = project.reviewSettings?.status ?? reviewSettingsStatus(null);
   const set = useSetReviewSettings(projectId);
+  // only the no-token line shows a runner command
+  const soleWs = useSoleWorkstationCli(project.sizeStatus?.state === 'no_token');
   const nextKey = useRef(0);
   const [budget, setBudget] = useState(saved.sizeBudget == null ? '' : String(saved.sizeBudget));
   const [unit, setUnit] = useState<SizeUnit | ''>(saved.sizeUnit ?? '');
@@ -181,7 +190,7 @@ export function ReviewSettingsPanel({
         </ul>
       </Callout>
 
-      {project.sizeStatus ? <SizeStatusLine sizeStatus={project.sizeStatus} /> : null}
+      {project.sizeStatus ? <SizeStatusLine sizeStatus={project.sizeStatus} w={soleWs} /> : null}
 
       {!canChange ? (
         <div className="flex flex-col gap-2 text-sm text-fg" data-testid="review-settings-readonly">

@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { hueFor, initials } from '../lib/avatar.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { useDelayedFlag } from '../lib/useDelayedFlag.ts';
+import { useMediaQuery } from '../lib/useMediaQuery.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
 import { Button, type Size, sizes, type Variant, variants } from './ui/Button.tsx';
 import { cx } from './ui/cx.ts';
@@ -298,6 +299,51 @@ export function Spinner({ label = 'Loading', inline = false }: { label?: string;
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A check that is still running: a moving mark and the word (default "Checking…"). It stays still under
+ * prefers-reduced-motion; the word always shows. `announce`: it is its own polite live region (role=status); false
+ * where a surrounding live region already speaks. `mark`: the icon only, hidden from screen readers (the row text says it).
+ */
+export function CheckingIndicator({
+  label = 'Checking…',
+  announce = true,
+  mark = false,
+  className,
+  'data-testid': testId = 'checking-indicator',
+}: {
+  label?: string;
+  announce?: boolean;
+  mark?: boolean;
+  className?: string;
+  'data-testid'?: string;
+}) {
+  const still = useMediaQuery('(prefers-reduced-motion: reduce)', false);
+  const icon = (
+    <Loader2
+      aria-hidden="true"
+      data-motion={still ? 'off' : 'on'}
+      className={cx('size-4 shrink-0', still ? 'opacity-70' : 'animate-spin motion-reduce:animate-none')}
+    />
+  );
+  if (mark)
+    return (
+      <span aria-hidden="true" data-testid={testId} className={cx('inline-flex', className)}>
+        {icon}
+      </span>
+    );
+  return (
+    <span
+      role={announce ? 'status' : undefined}
+      aria-live={announce ? 'polite' : undefined}
+      data-testid={testId}
+      className={cx('inline-flex items-center gap-2 text-sm text-subtle', className)}
+    >
+      {icon}
+      <span>{label}</span>
+    </span>
   );
 }
 

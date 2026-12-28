@@ -21,6 +21,7 @@ import {
   IntegrationStatusSchema,
   IntegrationsPolicySchema,
   type IntegrationWorkstationSummary,
+  integrationCli,
   integrationKind,
   integrationsSupportedBy,
   MAX_INTEGRATION_STATUSES,
@@ -614,7 +615,7 @@ async function gate(
   if (!integrationsSupportedBy(w.integrations_version, kind))
     throw conflict(
       'runner_too_old',
-      `update the runner to ${kind.minRunner} or newer to connect this from here; until then run: ${kind.cli}`,
+      `update the runner to ${kind.minRunner} or newer to connect this from here; until then run: ${integrationCli(kind, instance, ctx.services.runners.get(workstationId)?.local)}`,
     );
   await requireAccountsRunner(ctx, workstationId, kindId, instance);
   if (keyId !== undefined) {
