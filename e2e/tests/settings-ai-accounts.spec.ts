@@ -37,7 +37,8 @@ test('with no computer the page says so and offers to add one', async () => {
 });
 
 test('a paired computer lists Claude, ChatGPT, Gemini and Model keys in that order, each with a state', async () => {
-  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
   pairRunner(BASE_URL, code, 'Ai Box', paths.runnerHome('ai-box'));
   const list = (await (await api.get('/api/workstations')).json()).workstations as Array<{
     id: string;
@@ -55,12 +56,7 @@ test('a paired computer lists Claude, ChatGPT, Gemini and Model keys in that ord
   const rows = page.getByTestId(`ai-computer-${wsId}`).locator('li[data-state]');
   await expect(rows).toHaveCount(4);
   const ids = await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
-  expect(ids).toEqual([
-    `ai-${wsId}-claude`,
-    `ai-${wsId}-chatgpt`,
-    `ai-${wsId}-gemini`,
-    `ai-${wsId}-keys`,
-  ]);
+  expect(ids).toEqual([`ai-${wsId}-claude`, `ai-${wsId}-chatgpt`, `ai-${wsId}-gemini`, `ai-${wsId}-keys`]);
   // the empty frame with a lone button is gone
   await expect(page.getByTestId('ai-error')).toHaveCount(0);
 });
