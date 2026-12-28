@@ -55,6 +55,8 @@ DOCKER_SOCKET_PATHS=(/var/run/docker.sock /run/docker.sock)
 SIGNED_RUNNER_FLOOR="1.10.0"
 LEGACY_RESULT=none
 QUARANTINE_DIR=""
+# The short command of this runner once it is in place (guildwise-runner[-<name>] in /usr/local/bin): install_short_command.
+SHORT_COMMAND=""
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
   C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'; C_RED=$'\033[31m'; C_RESET=$'\033[0m'
@@ -469,6 +471,7 @@ ROOT_ACTIONS=(
   "install the root-owned tools and the rootless Docker binaries in ${ADMIN_DIR}"
   "create the runner user and its service; remove what 1.10.0 dropped (sudoers rules, a sealed sudo password)"
   "set up the runner's Docker (a subordinate id range, an AppArmor profile where needed, lingering)"
+  "place the runner's short command in /usr/local/bin (owned by root; it runs the runner as its own user)"
 )
 
 # A runner already lives on this computer: the dedicated user, its system service or LaunchDaemon, or files of a runner
@@ -1016,6 +1019,22 @@ link_runner_commands() {
   # `guildwise-runner` is the name people type; `aom-runner` stays as an alias (the launcher resolves symlinks)
   as_runner ln -sfn "${RUNNER_ROOT}/current/aom-runner" "${BIN_DIR}/guildwise-runner"
   as_runner ln -sfn "${RUNNER_ROOT}/current/dist/aom.mjs" "${BIN_DIR}/aom" 2>/dev/null || true
+}
+
+# The root-owned /usr/local/bin/<runner user> command (guildwise-admin command install): one short command per runner that
+# runs it as its own user. Placed on every run (install, repair, update), so an existing installation gets it too. Never
+# fatal: without it the texts show the full form. Not for your own user (its ~/.local/bin is on your PATH) or inside WSL.
+install_short_command() {
+  [ -n "${RUNNER_AS}" ] || return 0
+  [ "${IN_WSL:-0}" = 1 ] && return 0
+  local rc=0
+  run_admin command install >/dev/null 2>&1 || rc=$?
+  case "${rc}" in
+    0) SHORT_COMMAND="${RUNNER_NAME}"; good "Command ${SHORT_COMMAND} runs the runner as ${RUNNER_NAME} (in /usr/local/bin, owned by root)" ;;
+    3) warn "/usr/local/bin/${RUNNER_NAME} is not a Guildwise command and was left as it is; use: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner <command>" ;;
+    *) warn "Could not place the command /usr/local/bin/${RUNNER_NAME} (run: sudo ${ADMIN_HINT} command install   to see why); use: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner <command>" ;;
+  esac
+  return 0
 }
 
 # The signed-release proof the runner sends at pairing and in hello: the verified manifest and its signature, kept in the
@@ -2098,7 +2117,11 @@ summary() {
       say "  This computer now appears on the Computers page and will start again by itself after a restart."
     fi
     [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
-    [ -n "${RUNNER_AS}" ] && say "  The runner runs as ${RUNNER_NAME} and works in its own clones; change its permissions with: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner setup"
+    if [ -n "${RUNNER_AS}" ] && [ -n "${SHORT_COMMAND}" ]; then
+      say "  The runner runs as ${RUNNER_NAME} and works in its own clones. Its commands: ${SHORT_COMMAND} <command> (for example: ${SHORT_COMMAND} setup to change its permissions, ${SHORT_COMMAND} approvals passkey add)."
+    elif [ -n "${RUNNER_AS}" ]; then
+      say "  The runner runs as ${RUNNER_NAME} and works in its own clones; change its permissions with: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner setup"
+    fi
     [ -n "${OPT_INSTANCE}" ] && say "  This is runner instance ${OPT_INSTANCE}, paired with ${SERVER_URL}; manage its root part with: sudo ${ADMIN_HINT} <command>"
     [ -n "${QUARANTINE_DIR}" ] && say "  The old runner is in ${QUARANTINE_DIR}; delete it after you have looked at it."
     if [ "${#WARNINGS[@]}" -gt 0 ]; then

@@ -49,6 +49,8 @@ export const UserDtoSchema = z.object({
   tour: TourStateSchema.optional(),
   /** Only on `me`. Ids of the "What's new" entries the user has seen (server-side, so it follows them across devices). */
   whatsNewSeen: z.array(z.string()).optional(),
+  /** Only on `me`. The setup hub has opened by itself once (server-side, so it does not return on another device). */
+  setupStartSeen: z.boolean().optional(),
 });
 export type UserDto = z.infer<typeof UserDtoSchema>;
 

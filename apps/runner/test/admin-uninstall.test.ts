@@ -593,6 +593,54 @@ describe.each([
     );
   });
 
+  it("removes and lists its own short command; another runner's command stays", async () => {
+    const m = machine(platform, { answers: ['UNINSTALL'] });
+    const other = instance ? null : 'prod';
+    await install(m, instance);
+    await install(m, other);
+    const O = admin.instanceLayout(other);
+    const own = `/usr/local/bin/${L.user}`;
+    const theirs = `/usr/local/bin/${O.user}`;
+    const theirsText = readFileSync(join(m.root, theirs), 'utf8');
+    expect(readFileSync(join(m.root, own), 'utf8')).toContain(`# guildwise-runner-command v1 user=${L.user}`);
+    m.out.length = 0;
+    expect(await adm(['uninstall', '--dry-run'], m.sys, instance)).toBe(0);
+    expect(out(m)).toContain(`  - Command ${own} (runs the runner as ${L.user})`);
+    expect(out(m)).not.toContain(`Command ${theirs} `);
+    m.out.length = 0;
+    expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+    expect(out(m)).toContain(`Removed: Command ${own} (runs the runner as ${L.user})`);
+    expect(existsSync(join(m.root, own))).toBe(false);
+    expect(readFileSync(join(m.root, theirs), 'utf8')).toBe(theirsText);
+  });
+
+  it('a file of the same name that is not a Guildwise command stays, and the list says so', async () => {
+    const { m } = await installed({ answers: ['UNINSTALL'] });
+    const own = `/usr/local/bin/${L.user}`;
+    writeFileSync(join(m.root, own), '#!/bin/sh\necho my own tool\n');
+    expect(await adm(['uninstall', '--dry-run'], m.sys, instance)).toBe(0);
+    expect(out(m)).not.toContain(`Command ${own}`);
+    expect(out(m)).toContain(`  - ${own}: not a Guildwise command, left as it is.`);
+    m.out.length = 0;
+    expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+    expect(out(m)).not.toContain(`Removed: Command ${own}`);
+    expect(readFileSync(join(m.root, own), 'utf8')).toBe('#!/bin/sh\necho my own tool\n');
+  });
+
+  if (!instance)
+    it('--user: the dedicated runner keeps its short command (a person runner has none)', async () => {
+      const m = machine(platform, { answers: ['UNINSTALL'] });
+      await install(m, null);
+      const home = person(platform).home;
+      mkdirSync(join(m.root, home, '.aom-runner'), { recursive: true });
+      writeFileSync(join(m.root, home, '.aom-runner/config.json'), '{}');
+      const cmd = join(m.root, '/usr/local/bin/guildwise-runner');
+      const text = readFileSync(cmd, 'utf8');
+      expect(await adm(['uninstall', '--user', 'alice'], m.sys, null)).toBe(0);
+      expect(out(m)).not.toContain('Command /usr/local/bin/');
+      expect(readFileSync(cmd, 'utf8')).toBe(text);
+    });
+
   it('a fresh install afterwards succeeds with the same name and the same id range', async () => {
     const { m } = await installed({ answers: ['UNINSTALL'] });
     const firstRange = mac ? '' : readFileSync(join(m.root, 'etc/subuid'), 'utf8');

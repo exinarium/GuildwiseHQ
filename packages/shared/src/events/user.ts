@@ -182,6 +182,8 @@ export const userEvents = [
     'UserWhatsNewSeen',
     z.object({ userId: Id, entryIds: z.array(z.string().min(1).max(200)).min(1).max(200) }),
   ),
+  /** The setup hub (/start) was shown to the user while their organization had no project: `/` no longer sends them there by itself. */
+  defineEvent('UserSetupStartSeen', z.object({ userId: Id })),
   /** The user turned expert mode for version control on or off (default off): it brings back branch names, completion pickers and "Mark merged". */
   defineEvent('UserGitExpertModeSet', z.object({ userId: Id, enabled: z.boolean() })),
   defineEvent(
