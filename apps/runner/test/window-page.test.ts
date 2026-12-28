@@ -344,6 +344,200 @@ describe('rendering [S2]', () => {
   });
 });
 
+// ---------------------------------------------------------------- the installer-opened page, run as a whole
+
+/**
+ * The page the installer opens (#pair=<token>) run from start(): a real browser key (WebCrypto), a fake IndexedDB, a
+ * fake runner (fetch) and interval timers this test fires by hand. The terminal's answer is mocked by what the runner
+ * answers to /api/session and /api/pair/state.
+ */
+function installerPage() {
+  const app = new FakeEl('DIV');
+  const runner = { paired: false, pairState: 'waiting' as string };
+  const calls: Array<{ method: string; path: string; body: any; auth?: string }> = [];
+  const intervals = new Map<number, () => unknown>();
+  let nextId = 1;
+  const reloads: string[] = [];
+  const replaced: unknown[] = [];
+  const location = {
+    hash: `#pair=${'T'.repeat(43)}`,
+    pathname: '/',
+    reload: () => void reloads.push('reload'),
+    assign: (u: string) => void reloads.push(String(u)),
+    replace: (u: string) => void reloads.push(String(u)),
+  };
+  const store = new Map<string, unknown>();
+  const indexedDB = {
+    open() {
+      const q: Record<string, any> = {};
+      q.result = {
+        createObjectStore() {},
+        transaction() {
+          const tx: Record<string, any> = {
+            objectStore: () => ({
+              get: (k: string) => ({ result: store.get(k) }),
+              put: (v: unknown, k: string) => {
+                store.set(k, v);
+                return { result: k };
+              },
+            }),
+          };
+          setImmediate(() => tx.oncomplete?.());
+          return tx;
+        },
+      };
+      setImmediate(() => {
+        q.onupgradeneeded?.();
+        q.onsuccess?.();
+      });
+      return q;
+    },
+  };
+  const json = (status: number, data: unknown) => ({ status, json: async () => data });
+  const fetch = async (
+    path: string,
+    init: { method: string; body?: string; headers: Record<string, string> },
+  ) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method: init.method, path, body, auth: init.headers.Authorization });
+    if (path === '/api/hello')
+      return json(200, { instance: 'uat', port: 4173, serverHost: 'uat.example.com' });
+    if (path === '/api/pair')
+      return json(200, {
+        code: 'K7M2-Q9',
+        command: 'guildwise-runner approvals pair K7M2-Q9',
+        fingerprint: '3fa9c210',
+        installer: body.install ? 'waiting' : 'none',
+      });
+    if (path === '/api/challenge') return json(200, { nonce: 'n1' });
+    if (path === '/api/session') return runner.paired ? json(200, { token: 'session-1' }) : json(401, {});
+    if (path === '/api/pair/state') return json(200, { state: runner.pairState });
+    if (path === '/api/state')
+      return init.headers.Authorization === 'Bearer session-1' ? json(200, stateFixture) : json(401, {});
+    return json(404, {});
+  };
+  const doc = {
+    ...fakeDocument,
+    documentElement: { setAttribute() {} },
+    title: '',
+    getElementById: (id: string) => (id === 'app' ? app : null),
+  };
+  const sandbox: Record<string, unknown> = {
+    document: doc,
+    location,
+    history: {
+      replaceState: (_s: unknown, _t: string, url: string) => {
+        replaced.push(url);
+        location.hash = '';
+      },
+    },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    fetch,
+    indexedDB,
+    crypto: globalThis.crypto,
+    TextEncoder,
+    btoa,
+    atob,
+    setTimeout: (fn: () => void) => setTimeout(fn, 0),
+    setInterval: (fn: () => unknown) => {
+      intervals.set(nextId, fn);
+      return nextId++;
+    },
+    clearInterval: (id: number | null) => {
+      if (id !== null) intervals.delete(id);
+    },
+    navigator: {},
+  };
+  sandbox.self = sandbox;
+  sandbox.window = sandbox;
+  runInNewContext(js, sandbox);
+  /** Fire every interval once (as the clock would), and let what they started finish. */
+  const tick = async () => {
+    await Promise.all([...intervals.values()].map((fn) => fn()));
+    await settle();
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  const until = async (cond: () => boolean) => {
+    for (let i = 0; i < 200 && !cond(); i++) await settle();
+    expect(cond()).toBe(true);
+  };
+  return { app, runner, calls, intervals, reloads, replaced, tick, until };
+}
+
+const checkTextOf = async (spkiB64: string) =>
+  Buffer.from(await globalThis.crypto.subtle.digest('SHA-256', Buffer.from(spkiB64, 'base64')))
+    .toString('hex')
+    .slice(0, 8);
+
+describe('the installer-opened page, from start to paired', () => {
+  it('shows the check text, waits, and after the terminal yes moves to the signed-in page without a reload', async () => {
+    const p = installerPage();
+    await p.until(() => p.app.textContent.includes('Your installer asks'));
+    // the token left the address at once, and was sent once, with this browser's key
+    expect(p.replaced).toEqual(['/']);
+    const pair = p.calls.find((c) => c.path === '/api/pair');
+    expect(pair?.body.install).toBe('T'.repeat(43));
+    const check = await checkTextOf(pair?.body.spki);
+    const els: FakeEl[] = [];
+    const all = (n: FakeEl | FakeText) => {
+      if (n instanceof FakeEl) {
+        els.push(n);
+        n.childNodes.forEach(all);
+      }
+    };
+    all(p.app);
+    expect(els.find((e) => e.className === 'check-text')?.textContent).toBe(check);
+    // nothing to type or paste on this page: no input field and no code shown
+    expect(els.some((e) => e.tagName === 'INPUT' || e.tagName === 'TEXTAREA')).toBe(false);
+    expect(p.app.textContent).not.toContain('K7M2-Q9');
+
+    // the terminal asks; no answer yet: the page keeps waiting and is not signed in
+    p.runner.pairState = 'asking';
+    await p.tick();
+    await p.tick();
+    expect(p.app.textContent).toContain(check);
+    expect(p.calls.some((c) => c.path === '/api/state')).toBe(false);
+
+    // the terminal said yes: the next poll signs in and shows the page with what this computer allows
+    p.runner.paired = true;
+    p.runner.pairState = 'paired';
+    await p.tick();
+    await p.until(() => p.app.textContent.includes('What this computer allows'));
+    expect(p.app.textContent).not.toContain('Your installer asks');
+    expect(p.calls.find((c) => c.path === '/api/state')?.auth).toBe('Bearer session-1');
+    expect(p.reloads).toEqual([]);
+  });
+
+  it('a no in the terminal: the page says it was not paired, never signs in, and offers a code instead', async () => {
+    const p = installerPage();
+    await p.until(() => p.app.textContent.includes('Your installer asks'));
+    p.runner.pairState = 'refused';
+    await p.tick();
+    await p.until(() => p.app.textContent.includes('This browser was not paired'));
+    expect(p.app.textContent).toContain('Pair with a code instead');
+    expect(p.intervals.size).toBe(0);
+    expect(p.calls.some((c) => c.path === '/api/state')).toBe(false);
+    expect(p.reloads).toEqual([]);
+  });
+
+  it('the installer went away: the page falls back to the large code and "No installer open?"', async () => {
+    const p = installerPage();
+    await p.until(() => p.app.textContent.includes('Your installer asks'));
+    p.runner.pairState = 'none';
+    await p.tick();
+    await p.until(() => p.app.textContent.includes('No installer open?'));
+    expect(p.app.textContent).toContain(
+      'The installer is no longer waiting. This browser is not paired yet.',
+    );
+    expect(p.app.textContent).toContain('K7M2-Q9');
+    // a pairing by the command still opens the page by itself
+    p.runner.paired = true;
+    await p.tick();
+    await p.until(() => p.app.textContent.includes('What this computer allows'));
+    expect(p.reloads).toEqual([]);
+  });
+});
+
 describe('gate-fixes-6 (R4): the confirm dialog', () => {
   it('has no "null" child when there is no detail or extra (the ceiling "Add folder" dialog showed "nullnull")', () => {
     const page = loadPage();
