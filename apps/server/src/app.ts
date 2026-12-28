@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import Anthropic from '@anthropic-ai/sdk';
 import {
   containsPlaintextKey,
+  isLoopbackHost,
   RUNNER_SUBPROTOCOL,
   STORAGE_DELETE_CAPABILITY,
   type StorageKind,
@@ -348,6 +349,27 @@ export const requestLogSerializer = (req: {
   remotePort: req.socket?.remotePort,
 });
 
+/** The HSTS value for a real https domain: one year, subdomains included. */
+export const HSTS_ONE_YEAR = 'max-age=31536000; includeSubDomains';
+
+/**
+ * The Strict-Transport-Security value for a public origin, or undefined for none. A plain-http origin gets none (a dev
+ * server must not pin browsers to https). This machine (localhost, *.localhost, 127/8, ::1) gets `max-age=0`: HSTS covers
+ * every port of the host, so a one-year rule would force every other local http page (other apps, the runner's local
+ * pages) to https; `max-age=0` also clears a rule a browser stored earlier. Every other https origin, and one that cannot
+ * be parsed, keeps the one-year rule (never weaker). Pure.
+ */
+export function strictTransportSecurity(publicOrigin: string): string | undefined {
+  if (!publicOrigin.startsWith('https://')) return undefined;
+  let host: string;
+  try {
+    host = new URL(publicOrigin).hostname;
+  } catch {
+    return HSTS_ONE_YEAR;
+  }
+  return isLoopbackHost(host) ? 'max-age=0' : HSTS_ONE_YEAR;
+}
+
 /**
  * CSP for the built web app: Vite emits only same-origin module scripts and CSS files, React sets inline style
  * attributes (hence `style-src 'unsafe-inline'`, no inline scripts), the browser talks to `/api` and `/api/ws` of the
@@ -631,6 +653,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   const formActions = ctx.ext.list.flatMap((e) => e.cspFormActions ?? []);
   const csp = contentSecurityPolicy(config, formActions);
   const cspAnalytics = contentSecurityPolicy(config, formActions, { analytics: true });
+  const hsts = strictTransportSecurity(config.publicOrigin);
   app.addHook('onSend', async (_req, reply, payload) => {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('x-frame-options', 'DENY');
@@ -652,9 +675,9 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     }
     reply.header('cross-origin-opener-policy', 'same-origin');
     reply.header('permissions-policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
-    // HSTS only where the public origin is https (a plain-http dev server must not pin browsers to https).
-    if (config.secureCookies)
-      reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
+    // HSTS only where the public origin is https (a plain-http dev server must not pin browsers to https); max-age=0 on
+    // this machine, where a rule would pin every other localhost port too (strictTransportSecurity).
+    if (hsts) reply.header('strict-transport-security', hsts);
     return payload;
   });
 

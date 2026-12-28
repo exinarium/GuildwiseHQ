@@ -136,7 +136,7 @@ import { involvementService } from './setup/involvement-service.ts';
 import { writeOffers } from './setup/offers.ts';
 import { devopsOfferService, type SafetyServiceDeps, safetyService } from './setup/safety-service.ts';
 import { pairingDirsOf } from './setup/setup.ts';
-import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
+import { chromiumPdfRenderer, pdfRepairable, pdfStatusText } from './storage/pdf.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
 import { realExecutor } from './toolchain/exec.ts';
@@ -916,9 +916,10 @@ async function pdfRendererCmd(action: string, opts: { dataDir?: string; pairing?
         console.log('PDF renderer: already installed');
         return;
       }
-      if (st.reason === 'unpinned') {
-        console.log(`PDF renderer: ${st.detail}; nothing was downloaded`);
-        process.exitCode = 1;
+      if (!pdfRepairable(st)) {
+        // exit 2: cannot be repaired here (a Guildwise update is needed); 1 stays "the install failed"
+        console.log(`PDF renderer: ${st.detail} Nothing was downloaded.`);
+        process.exitCode = 2;
         return;
       }
       const sel = selectPairings(opts);
@@ -1895,7 +1896,7 @@ export function realRunnerFixDeps(log: (l: string) => void): RunnerFixDeps {
       try {
         const st = await r.status();
         if (st.ready) return { ok: true, detail: 'The PDF renderer is already installed.' };
-        if (st.reason === 'unpinned') return { ok: false, detail: `${st.detail}; nothing was downloaded.` };
+        if (!pdfRepairable(st)) return { ok: false, detail: `${st.detail} Nothing was downloaded.` };
         const res = await keepingToolPin(policyDir(), () => installE2eBrowserNow(log), undefined, log);
         return { ok: res.ok, detail: res.ok ? `The PDF renderer is installed (${res.detail}).` : res.detail };
       } finally {

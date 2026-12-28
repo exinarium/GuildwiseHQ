@@ -270,6 +270,39 @@ describe('deploy/Caddyfile body limits', () => {
     expect(code).toContain('reverse_proxy video-worker:{$AOM_VIDEO_WORKER_PORT:4610}');
     expect(code).toContain('health_uri /api/health');
   });
+
+  it('adds no HSTS for this machine, so the app max-age=0 reaches the browser', () => {
+    const matcher = blockAfter(code, '@public {');
+    expect(matcher).toContain('not host localhost 127.0.0.1 ::1');
+    const line = matcher.split('\n').find((l) => l.trim().startsWith('not header_regexp Host '));
+    expect(line).toBeDefined();
+    const source = String(line).trim().slice('not header_regexp Host '.length);
+    expect(source.startsWith('(?i)')).toBe(true);
+    const re = new RegExp(source.slice('(?i)'.length), 'i');
+    for (const host of [
+      'localhost',
+      'localhost:443',
+      'LOCALHOST',
+      'localhost.',
+      'gw.localhost',
+      'gw.localhost:4443',
+      'a.b.localhost',
+      '127.0.0.1',
+      '127.1.2.3:4443',
+    ])
+      expect(re.test(host), host).toBe(true);
+    for (const host of [
+      'localhost.example.com',
+      'notlocalhost',
+      'notlocalhost.com',
+      '127.0.0.1.example.com',
+      '128.0.0.1',
+      'guildwise.example.com',
+      'example.com:443',
+    ])
+      expect(re.test(host), host).toBe(false);
+    expect(code).toContain('header @public Strict-Transport-Security "max-age=31536000; includeSubDomains"');
+  });
 });
 
 describe('docker-compose.prod.yml', () => {

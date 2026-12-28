@@ -155,6 +155,13 @@ describe('Workstations page', () => {
     expect(dialog).toHaveTextContent('Unpair Desk?');
     expect(dialog).toHaveTextContent('runner token stops working');
     expect(dialog).toHaveTextContent('DevOps requests waiting for it fail');
+    expect(within(dialog).getByTestId('unpair-uninstall-note')).toHaveTextContent(
+      'does not remove Guildwise from the computer',
+    );
+    expect(within(dialog).getByRole('link', { name: /Settings > Computers/ })).toHaveAttribute(
+      'href',
+      `/settings/computers#computer-${ID(10)}`,
+    );
     expect(calls.some((c) => c.endsWith('/unlink'))).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
     await waitFor(() => expect(calls).toContain(`POST /api/workstations/${ID(10)}/unlink`));

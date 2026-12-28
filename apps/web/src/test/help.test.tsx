@@ -228,7 +228,11 @@ describe('what is on this page', () => {
 
   it('explains the Settings overview on /settings and the personal items on /settings/account', () => {
     expect(pageHelpFor('/settings')?.help.title).toBe('Is everything working?');
-    expect(pageHelpFor('/settings/computers')?.pattern).toBe('/settings');
+    const computers = pageHelpFor('/settings/computers');
+    expect(computers?.pattern).toBe('/settings/computers');
+    expect(computers?.help.article).toBe('workstations-and-installer#uninstalling');
+    expect(resolves(computers?.help.article ?? '')).toBe(true);
+    expect(computers?.help.controls.map((c) => c.name)).toContain('Remove Guildwise from this computer');
     const tools = pageHelpFor('/settings/tools');
     expect(tools?.pattern).toBe('/settings/tools');
     expect(tools?.help.title).toBe('Tools');
@@ -308,6 +312,51 @@ describe('the Help centre', () => {
     expect(document.getElementById('focus')).not.toBeNull();
   });
 
+  it('has an Uninstalling section with the command per system, what stays and the app removal', () => {
+    const a = articleBySlug('workstations-and-installer');
+    const ids = a?.headings.map((h) => h.id) ?? [];
+    expect(ids).toContain('uninstalling');
+    expect(ids).toContain('uninstall-app');
+    // the section sits between Unpairing and Retiring a workstation
+    expect(ids.indexOf('unpairing')).toBeLessThan(ids.indexOf('uninstalling'));
+    expect(ids.indexOf('uninstalling')).toBeLessThan(ids.indexOf('retiring'));
+    const text = (a?.sections ?? [])
+      .filter((s) => s.id === 'uninstalling' || s.id === 'uninstall-app')
+      .map((s) => s.text)
+      .join('\n');
+    for (const want of [
+      'sudo /usr/local/lib/guildwise/guildwise-admin uninstall',
+      'sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat uninstall',
+      'uninstall --user',
+      'wsl -d guildwise-runner -u root -- /usr/local/lib/guildwise/guildwise-admin uninstall',
+      '--dry-run',
+      'UNINSTALL',
+      'LOSE WORK',
+      'Docker Desktop',
+      'Claude Code',
+      'not pushed',
+      'could not be reached',
+      'Retire',
+      'Guildwise HQ runner',
+      'wsl --unregister guildwise-runner',
+      'Applications',
+      'Installed apps',
+      'sudo apt remove guildwise',
+      'sudo dnf remove guildwise',
+    ])
+      expect(text, want).toContain(want);
+  });
+
+  it('renders the Uninstalling section at its anchor', async () => {
+    wrap(<Help />, '/help/workstations-and-installer#uninstalling');
+    await screen.findByTestId('help-article-title');
+    const section = document.getElementById('uninstalling');
+    expect(section).not.toBeNull();
+    expect(section).toHaveTextContent('Uninstalling');
+    expect(document.getElementById('uninstall-app')).not.toBeNull();
+    expect(screen.getAllByText(/--instance uat uninstall/).length).toBeGreaterThan(0);
+  });
+
   it('shows the glossary', async () => {
     wrap(<Help />, '/help/glossary');
     const g = await screen.findByTestId('help-glossary');
@@ -341,6 +390,21 @@ describe('the page help panel and the ? hints', () => {
     expect(within(panel).getByTestId('page-help-article')).toHaveAttribute(
       'href',
       `/help/${PAGE_HELP['/desk']?.article}`,
+    );
+  });
+
+  it('links the Computers page help to the Uninstalling section', async () => {
+    wrap(
+      <Routes>
+        <Route path="/settings/computers" element={<PageHelpPanel open onOpenChange={() => undefined} />} />
+      </Routes>,
+      '/settings/computers',
+    );
+    const panel = await screen.findByTestId('page-help');
+    expect(within(panel).getByRole('heading', { name: 'Computers' })).toBeInTheDocument();
+    expect(within(panel).getByTestId('page-help-article')).toHaveAttribute(
+      'href',
+      '/help/workstations-and-installer#uninstalling',
     );
   });
 

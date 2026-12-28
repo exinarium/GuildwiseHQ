@@ -153,6 +153,27 @@ describe('retire workstation dialog', () => {
     await waitFor(() => expect(posted).toEqual({ handover: 'move', targetWorkstationId: WS_Y }));
   });
 
+  it('says retiring does not remove Guildwise from the computer, and links to its command', async () => {
+    open();
+    const note = await screen.findByTestId('retire-uninstall-note');
+    expect(note).toHaveTextContent('does not remove Guildwise from the computer');
+    expect(screen.getByRole('link', { name: /Settings > Computers/ })).toHaveAttribute(
+      'href',
+      `/settings/computers#computer-${WS}`,
+    );
+    // an unpaired workstation: the unpair note is not shown, as before
+    expect(screen.queryByTestId('retire-unpair-note')).toBeNull();
+  });
+
+  it('keeps the unpair note for an active workstation next to the uninstall note', async () => {
+    previewBody = { ...basePreview(), workstation: { ...basePreview().workstation, status: 'active' } };
+    open();
+    expect(await screen.findByTestId('retire-unpair-note')).toHaveTextContent(
+      'This also unpairs the computer',
+    );
+    expect(screen.getByTestId('retire-uninstall-note')).toBeInTheDocument();
+  });
+
   it('needs_rehome posts that choice without a target', async () => {
     open();
     await userEvent.click(await screen.findByRole('radio', { name: /needing a new home/ }));

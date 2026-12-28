@@ -35,7 +35,7 @@ export function PushPrompt() {
   const [gone, setGone] = useState(false);
 
   const signedIn = !!me.data;
-  const tourBusy = tour.active || (tour.available && tour.status === 'new');
+  const tourBusy = tour.active || tour.offering || (tour.available && tour.status === 'new');
   const eligible: Kind | null = (() => {
     if (!signedIn || push.serverEnabled !== true || !push.checked || push.here) return null;
     if (isIos() && !isStandalone()) return hintDismissed() ? null : 'ios';

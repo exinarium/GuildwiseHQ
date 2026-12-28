@@ -55,6 +55,7 @@ import { RunnerUpdateBadge } from '../components/workstations/RunnerUpdateBadge.
 import { SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
 import { ShiftLimit, ShiftLimitStatus } from '../components/workstations/ShiftLimit.tsx';
 import { ReinstallRequired } from '../components/workstations/SignedRunners.tsx';
+import { UNINSTALL_WORDS } from '../components/workstations/uninstall-words.ts';
 import { NotServedNotice, WorksFor } from '../components/workstations/WorksFor.tsx';
 import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
 import { integrationsLink } from '../lib/integrations.ts';
@@ -633,6 +634,12 @@ export function WorkstationCard({
           <li>Cards claimed there go back to the queue and its running shifts stop.</li>
           <li>DevOps requests waiting for it fail with that reason.</li>
           <li>Its agents wait until you re-home them. To use the machine again, pair it with a new code.</li>
+          <li data-testid="unpair-uninstall-note">
+            {UNINSTALL_WORDS.dialogNote}{' '}
+            <Link className="underline" to={`/settings/computers#computer-${w.id}`}>
+              {UNINSTALL_WORDS.dialogLink}
+            </Link>
+          </li>
         </ul>
         <UnpairImpact workstationId={w.id} />
         <ErrorBox error={unpair.error} />
