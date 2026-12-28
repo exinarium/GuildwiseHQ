@@ -14,6 +14,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True when the person cancelled "Confirm it's you" (or the question came back unanswered): the guarded request was
+ * refused, and the caller should return to the button that asked for it instead of showing an error.
+ */
+export const isStepUpRefused = (e: unknown): boolean =>
+  e instanceof ApiError && e.code === 'step_up_required';
+
 export type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /**

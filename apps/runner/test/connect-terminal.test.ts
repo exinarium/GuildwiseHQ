@@ -2,7 +2,13 @@ import type { IntegrationStatus } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { LoginProcess, LoginSpawner } from '../src/integrations/pty.ts';
 import type { LoginSpec, ParseResult, Transcript } from '../src/integrations/session.ts';
-import { CONNECT_EXIT, runTerminalLogin, type TerminalLoginDeps } from '../src/setup/connect-terminal.ts';
+import {
+  aiSignInMethod,
+  CONNECT_EXIT,
+  runTerminalLogin,
+  type TerminalLoginDeps,
+  terminalOwnsSignIn,
+} from '../src/setup/connect-terminal.ts';
 
 /** A sign-in CLI the test drives: what it prints, when it ends, what was typed into it. */
 function fakeProcess() {
@@ -197,5 +203,62 @@ describe('connect --terminal', () => {
     const d = deps({ begin: async () => ({ error: 'gh is missing.', code: 'unavailable' }) });
     expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.failed);
     expect(d.lines).toContain('Connect your code … failed: gh is missing.');
+  });
+
+  it('AI on a Mac terminal: Claude reads the code itself, nothing is asked or printed here, ends done', async () => {
+    const f = fakeProcess();
+    const secret = vi.fn(async () => 'never');
+    const spec: LoginSpec = {
+      cmd: 'claude',
+      args: ['setup-token'],
+      pty: true,
+      terminalHint: 'claude setup-token',
+      parse(t) {
+        if (/sk-ant-oat01-\w+/.test(t.text)) return { done: true };
+        if (/Paste code here/.test(t.text))
+          return {
+            prompt: { url: 'https://claude.ai/oauth/authorize?x=1', inputKind: 'code' },
+            awaiting: 'code',
+          };
+        return {};
+      },
+      finish: async () => ({ kind: 'claude-code', instance: '', state: 'connected' }) as never,
+    };
+    const d = deps({
+      target: 'ai',
+      begin: async () => spec,
+      spawn: () => f.proc,
+      secret,
+      terminalOwnsInput: true,
+    });
+    const run = runTerminalLogin(d);
+    await tick();
+    f.print('Open https://claude.ai/oauth/authorize?x=1\nPaste code here: ');
+    await tick();
+    f.print('\nsk-ant-oat01-abc\n');
+    f.exit(0);
+    expect(await run).toBe(CONNECT_EXIT.ok);
+    expect(secret).not.toHaveBeenCalled();
+    expect(d.lines.join('\n')).not.toContain('https://claude.ai');
+    expect(d.lines[1]).toMatch(/Claude opens in this terminal/);
+    expect(d.lines.at(-1)).toBe('Sign in to your AI … done (signed in for this computer)');
+  });
+});
+
+describe('connect ai --terminal: one method, the one that can work', () => {
+  it('a Mac always uses the token sign-in; Linux and Windows keep the mode rule', () => {
+    expect(aiSignInMethod('dedicated', 'darwin')).toBe('setup_token');
+    expect(aiSignInMethod('current', 'darwin')).toBe('setup_token');
+    expect(aiSignInMethod('dedicated', 'linux')).toBe('claude_login');
+    expect(aiSignInMethod('current', 'linux')).toBe('setup_token');
+    expect(aiSignInMethod('current', 'win32')).toBe('setup_token');
+  });
+
+  it('only a Mac with a terminal on both input and output runs Claude on the terminal itself', () => {
+    expect(terminalOwnsSignIn('darwin', true, true)).toBe(true);
+    expect(terminalOwnsSignIn('darwin', true, false)).toBe(false);
+    expect(terminalOwnsSignIn('darwin', false, true)).toBe(false);
+    expect(terminalOwnsSignIn('linux', true, true)).toBe(false);
+    expect(terminalOwnsSignIn('win32', true, true)).toBe(false);
   });
 });

@@ -447,7 +447,7 @@ describe('routing', () => {
     await flip('WorkstationDisconnected');
     await flip('WorkstationDisconnected');
     expect(sent()).toHaveLength(1);
-    expect(sent()[0]?.payload.url).toBe('/workstations');
+    expect(sent()[0]?.payload.url).toBe('/settings/computers');
     await flip('WorkstationConnected');
     await flip('WorkstationDisconnected');
     expect(sent()).toHaveLength(2);

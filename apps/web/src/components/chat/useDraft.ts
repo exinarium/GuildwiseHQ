@@ -66,8 +66,9 @@ function save(threadId: string, s: DraftState): void {
 /**
  * The composer text, kept per thread in localStorage so leaving the chat does not lose it, with the texts pasted into it
  * (stored together, so a restored draft keeps its paste marks). `initial` wins over a saved draft and counts as pasted.
+ * `initialKey` changes when a new `initial` arrives for the same thread (a new prefill while the chat is open).
  */
-export function useDraft(threadId: string, initial?: string) {
+export function useDraft(threadId: string, initial?: string, initialKey?: string) {
   const [state, setState] = useState<DraftState>(() =>
     initial !== undefined ? prefilled(initial) : read(threadId),
   );
@@ -81,12 +82,12 @@ export function useDraft(threadId: string, initial?: string) {
     },
     [threadId],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reload only when the thread changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload only when the thread or the prefill changes
   useEffect(() => {
     const next = initial !== undefined ? prefilled(initial) : read(threadId);
     ref.current = next;
     setState(next);
-  }, [threadId]);
+  }, [threadId, initialKey]);
   const setDraft = useCallback(
     (v: string | ((d: string) => string)) => {
       const cur = ref.current;

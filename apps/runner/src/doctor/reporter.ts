@@ -1,9 +1,21 @@
-import type { PreflightReport } from '@aom/shared';
+import {
+  PREFLIGHT_FIRST_DELAY_MS,
+  PREFLIGHT_INTERVAL_MS,
+  PREFLIGHT_STATES_FEATURE,
+  type PreflightReport,
+  v1Report,
+} from '@aom/shared';
 
-/** The first report goes out this long after `welcome`, not during start-up. */
-export const PREFLIGHT_FIRST_DELAY_MS = 60_000;
-/** Then every six hours: some checks are heavy (the PDF renderer starts a browser, the SSH check opens a connection). */
-export const PREFLIGHT_INTERVAL_MS = 6 * 60 * 60_000;
+/**
+ * The report as this server can read it: the full states for a server that announced `PREFLIGHT_STATES_FEATURE`, the
+ * v1 states for any other (an older server rejects the whole report on a state it does not know).
+ */
+export function reportForServer<R extends PreflightReport>(report: R, features: ReadonlySet<string>): R {
+  return features.has(PREFLIGHT_STATES_FEATURE) ? report : v1Report(report);
+}
+
+/** The first report goes out a minute after `welcome`, then every six hours (shared with the server's health page). */
+export { PREFLIGHT_FIRST_DELAY_MS, PREFLIGHT_INTERVAL_MS };
 
 export interface PreflightReporterDeps {
   /** Runs the doctor checks once and returns the redacted report (`buildReport(await evaluateDoctor(probes))`). */

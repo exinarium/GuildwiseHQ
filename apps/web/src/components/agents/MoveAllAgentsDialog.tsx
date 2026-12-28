@@ -152,8 +152,8 @@ export function MoveAllAgentsDialog({
           {targets.data && list.length === 0 ? (
             <p className="text-sm" data-testid="move-all-no-targets">
               No other workstation in this organization.{' '}
-              <Link to="/workstations" className="text-brand-text hover:underline">
-                Pair one on the Workstations page.
+              <Link to="/settings/computers" className="text-brand-text hover:underline">
+                Pair one on the Computers page.
               </Link>
             </p>
           ) : (

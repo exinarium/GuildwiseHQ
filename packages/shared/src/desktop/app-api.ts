@@ -19,7 +19,17 @@ export const AppStatusSchema = z.object({
   runnerUser: z.string().max(64),
   paired: z.boolean(),
   computerName: z.string().max(120),
-  organizations: z.array(z.object({ name: z.string().max(200), connected: z.boolean() })).max(50),
+  organizations: z
+    .array(
+      z.object({
+        name: z.string().max(200),
+        connected: z.boolean(),
+        /** The server's address and this computer's id there: the app's Open buttons (older runners: absent). */
+        server: z.string().max(500).optional(),
+        computerId: z.string().max(100).optional(),
+      }),
+    )
+    .max(50),
 });
 export type AppStatus = z.infer<typeof AppStatusSchema>;
 

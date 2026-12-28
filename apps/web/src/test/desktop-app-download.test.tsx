@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StepUpHost } from '../components/auth/StepUpDialog.tsx';
 import { DesktopAppDownload, navigate } from '../components/workstations/DesktopAppDownload.tsx';
 
 const ID = '0192f3a0-0000-7000-8000-000000000901';
@@ -114,6 +115,38 @@ describe('the desktop app download', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Download and open' }));
     expect(await screen.findByText('This download link is older than 30 minutes.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Download again' })).toBeTruthy();
+  });
+
+  it('a cancelled "Confirm it\'s you" shows no error and leaves the button usable (GWP-801)', async () => {
+    const orig = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        if ((init.method ?? 'GET') === 'POST' && url === '/api/workstations/desktop-links')
+          return json(
+            { error: { code: 'step_up_required', message: "confirm it's you", details: { method: 'totp' } } },
+            403,
+          );
+        return orig(url, init);
+      }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StepUpHost />
+        <DesktopAppDownload os="linux" onOsChange={() => {}} />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Download and open' }));
+    await screen.findByText("Confirm it's you");
+    await userEvent.click(
+      within(screen.getByRole('dialog', { name: "Confirm it's you" })).getByRole('button', {
+        name: 'Cancel',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText("Confirm it's you")).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Download and open' })).toBeEnabled();
+    expect(visited).toEqual([]);
   });
 
   it('is not shown when the server offers no desktop app', async () => {

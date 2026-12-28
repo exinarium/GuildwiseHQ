@@ -49,12 +49,15 @@ export function SignInSession({
   instance,
   sessionId,
   onClose,
+  connectedExtra,
 }: {
   ctx: PageCtx;
   kind: IntegrationKind;
   instance: string;
   sessionId: string;
   onClose: () => void;
+  /** Shown under the "Connected" result (GitHub: the two questions). Close still leaves. */
+  connectedExtra?: React.ReactNode;
 }) {
   const toast = useToast();
   const req = useIntegrationRequest(ctx.workstationId, sessionId);
@@ -238,6 +241,7 @@ export function SignInSession({
           Connected{r?.status?.account ? ` as ${r.status.account}` : ''}.
         </Callout>
       )}
+      {state === 'connected' && connectedExtra}
       {(state === 'failed' || state === 'expired' || state === 'cancelled') && (
         <Callout tone={state === 'cancelled' ? 'info' : 'danger'} role="alert" data-testid="session-result">
           {state === 'expired'

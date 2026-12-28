@@ -23,7 +23,7 @@ import { Markdown } from '../help/Markdown.tsx';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
-import { videosForArticle } from '../lib/videos.ts';
+import { hiddenHelpSections, isHiddenHelpRef, videosForArticle } from '../lib/videos.ts';
 
 /** Whether this build has a "Contact us" form (a hosted extension adds it; the open-source app has none). Read lazily: the extension may import this page. */
 const contactAvailable = () => !!ext.helpTabs?.some((t) => t.id === 'contact');
@@ -219,7 +219,10 @@ function HelpCentre() {
 function Results({ q, base }: { q: string; base: string }) {
   const business = useBusinessView();
   const t = useOrgTerms();
-  const hits = useMemo(() => searchHelp(q, helpArticlesFor(business)), [q, business]);
+  const hits = useMemo(
+    () => searchHelp(q, helpArticlesFor(business)).filter((h) => !isHiddenHelpRef(h.to)),
+    [q, business],
+  );
   return (
     <section aria-label="Search results" data-testid="help-results">
       <p className="mb-2 text-sm text-muted" role="status">
@@ -352,7 +355,9 @@ function ArticleView({ article, base }: { article: ReturnType<typeof articleBySl
         }
       />
     );
-  const toc = article.headings.filter((h) => h.level === 2);
+  // sections that only talk about videos that are not shown now are left out, with their place in the list
+  const hidden = hiddenHelpSections(article.slug);
+  const toc = article.headings.filter((h) => h.level === 2 && !hidden.has(h.id));
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_14rem]" data-testid="help-article">
       <article className="min-w-0 rounded-card border border-line bg-surface p-5 sm:p-7">
@@ -374,6 +379,7 @@ function ArticleView({ article, base }: { article: ReturnType<typeof articleBySl
         )}
         <Markdown
           blocks={article.blocks}
+          hide={hidden}
           afterHeading={(id) =>
             videosForArticle(article.slug)
               .filter((v) => v.anchor === id)

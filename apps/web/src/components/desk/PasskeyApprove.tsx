@@ -17,7 +17,7 @@ import { Button, Callout, Dialog, Spinner, useToast } from '../ui.tsx';
 function useAddPasskeyPath(): string {
   const ws = useWorkstations({ refetchInterval: false });
   const mine = ws.data ?? [];
-  return mine.length === 1 && mine[0] ? `/workstations/${mine[0].id}/approvals` : '/workstations';
+  return mine.length === 1 && mine[0] ? `/settings/computers/${mine[0].id}/approvals` : '/settings/computers';
 }
 
 /** No passkey yet: the way to add one, and no other way to approve (never a password or code). */

@@ -9,7 +9,7 @@ The installer is safe to run again at any time: it carries on where it stopped, 
 
 ## It says the link has expired or the pairing code was refused {#link-expired}
 
-For safety the command works for 30 minutes and its pairing code can be used once. Open Workstations, click Add a workstation and copy the new command. Only the newest command works: starting the wizard again cancels the earlier one.
+For safety the command works for 30 minutes and its pairing code can be used once. Open Settings > Computers, click Add a computer and copy the new command. Only the newest command works: starting the wizard again cancels the earlier one.
 
 ## This page keeps saying "Waiting for you to run the command" {#waiting-for-command}
 
@@ -88,7 +88,7 @@ This browser is not signed in to this runner, was forgotten, or the page moved t
 
 ## The Approvals link does not open on Windows {#approvals-windows}
 
-The link opens only in a browser on the same computer as the runner, and on Windows the runner lives inside WSL. Use the copy-paste commands from the Workstations page instead.
+The link opens only in a browser on the same computer as the runner, and on Windows the runner lives inside WSL. Use the copy-paste commands from the Computers page instead.
 
 ## Approvals page could not start: another program uses port N {#approvals-port}
 

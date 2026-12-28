@@ -57,7 +57,11 @@ test('the fold shows the Linux command, the dry-run line and the notes', async (
   await expect(T('uninstall-copy')).toBeVisible();
   const notes = T('uninstall-notes');
   await expect(notes).toContainText(/administrator/i);
-  await expect(notes).toContainText('Workstations');
+  await expect(notes).toContainText('on the Computers page');
+  await expect(notes.getByRole('link', { name: /on the Computers page/ })).toHaveAttribute(
+    'href',
+    `/settings/computers#computer-${wsId}`,
+  );
   await expect(notes).toContainText(/Homebrew/);
   await expect(notes).toContainText(/Docker Desktop/);
 });
@@ -84,6 +88,18 @@ test('macOS and Windows show their command and how to remove the app', async () 
   await expect(T('uninstall-command')).toContainText('uninstall');
   await expect(T('uninstall-windows')).toContainText('wsl --unregister guildwise-runner');
   await expect(T('uninstall-app')).toContainText(/Apps/);
+});
+
+test('on Windows a named runner shows the shared note, not wsl --unregister', async () => {
+  await open();
+  await page.getByTestId(`uninstall-system-${wsId}-windows`).click();
+  await T('uninstall-instance').fill('team-b');
+  await expect(T('uninstall-shared')).toBeVisible();
+  await expect(T('uninstall-windows')).not.toContainText('wsl --unregister');
+  await expect(page.getByTestId(`uninstall-unregister-${wsId}`)).toHaveCount(0);
+  await T('uninstall-instance').fill('');
+  await expect(T('uninstall-windows')).toContainText('wsl --unregister guildwise-runner');
+  await expect(T('uninstall-shared')).toHaveCount(0);
 });
 
 test('the command boxes do not overflow a phone screen, and Read more opens the help section', async () => {

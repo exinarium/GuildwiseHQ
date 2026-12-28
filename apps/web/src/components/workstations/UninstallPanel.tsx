@@ -61,7 +61,7 @@ export function UninstallPanel({
   const retire = (before: string, after: string) => (
     <>
       {before} {c.name}{' '}
-      <Link className="underline" to="/workstations">
+      <Link className="underline" to={`/settings/computers#computer-${c.id}`}>
         {after}
       </Link>
     </>
@@ -73,7 +73,7 @@ export function UninstallPanel({
       <div className="mt-2 flex flex-col gap-3">
         <p>{U.lead}</p>
         {codespace ? (
-          <p data-testid={`uninstall-codespace-${id}`}>{retire(U.codespaces, U.onWorkstations)}</p>
+          <p data-testid={`uninstall-codespace-${id}`}>{retire(U.codespaces, U.onComputers)}</p>
         ) : (
           <>
             {!vps && (
@@ -87,7 +87,7 @@ export function UninstallPanel({
               />
             )}
             {nativeWindows ? (
-              <p data-testid={`uninstall-native-${id}`}>{retire(U.nativeWindows, U.onWorkstations)}</p>
+              <p data-testid={`uninstall-native-${id}`}>{retire(U.nativeWindows, U.onComputers)}</p>
             ) : (
               <>
                 <Choice
@@ -159,31 +159,38 @@ export function UninstallPanel({
                 {system === 'windows' && (
                   <div data-testid={`uninstall-windows-${id}`}>
                     <p className="font-medium">{U.windowsAfter}</p>
-                    <ol className="mt-1 flex list-decimal flex-col gap-2 pl-5">
-                      {distro && distro !== RUNNER_DISTRO ? (
-                        <li>{U.ownDistro(distro)}</li>
-                      ) : (
+                    {/* a named runner shares Guildwise's own Linux and its task with the other runners of the PC */}
+                    {mode === 'dedicated' && inst !== '' ? (
+                      <p className="mt-1 text-subtle" data-testid={`uninstall-shared-${id}`}>
+                        {U.sharedWindows}
+                      </p>
+                    ) : (
+                      <ol className="mt-1 flex list-decimal flex-col gap-2 pl-5">
+                        {mode === 'person' || (distro && distro !== RUNNER_DISTRO) ? (
+                          <li>{U.ownDistro(distro && distro !== RUNNER_DISTRO ? distro : 'Linux')}</li>
+                        ) : (
+                          <li>
+                            <CommandBox
+                              lead={U.unregister}
+                              text={UNREGISTER_COMMAND}
+                              testId={`uninstall-unregister-${id}`}
+                              copyId={`uninstall-unregister-copy-${id}`}
+                            />
+                            <p className="text-subtle">{U.unregisterWarn}</p>
+                          </li>
+                        )}
                         <li>
                           <CommandBox
-                            lead={U.unregister}
-                            text={UNREGISTER_COMMAND}
-                            testId={`uninstall-unregister-${id}`}
-                            copyId={`uninstall-unregister-copy-${id}`}
+                            lead={U.task}
+                            text={TASK_COMMAND}
+                            testId={`uninstall-task-${id}`}
+                            copyId={`uninstall-task-copy-${id}`}
                           />
-                          <p className="text-subtle">{U.unregisterWarn}</p>
+                          <p className="text-subtle">{U.taskOr}</p>
                         </li>
-                      )}
-                      <li>
-                        <CommandBox
-                          lead={U.task}
-                          text={TASK_COMMAND}
-                          testId={`uninstall-task-${id}`}
-                          copyId={`uninstall-task-copy-${id}`}
-                        />
-                        <p className="text-subtle">{U.taskOr}</p>
-                      </li>
-                      <li>{U.wslconfig}</li>
-                    </ol>
+                        <li>{U.wslconfig}</li>
+                      </ol>
+                    )}
                   </div>
                 )}
               </>

@@ -17,7 +17,7 @@ You pay the provider (your VPS company or GitHub) directly. Guildwise does not c
 
 1. Click **Add a workstation** and choose **A VPS (SSH)**.
 2. Enter the server's address, the SSH port (usually 22), the user, and either a password or an SSH key. Give it a name, and optionally what it costs a month so the page can show an estimate.
-3. Click **Install and pair**. Guildwise logs in once, runs the same installer as for your own computer, and pairs the runner by itself. This takes a few minutes; the card on the Workstations page shows **Installing**, then **Running**.
+3. Click **Install and pair**. Guildwise logs in once, runs the same installer as for your own computer, and pairs the runner by itself. This takes a few minutes; the card on the Computers page shows **Installing**, then **Running**.
 
 The password or key is used for that one login. **It is not stored**: you will be asked again if you ever need to reinstall. Guildwise remembers only the server's public fingerprint, so it can tell if the server changes.
 
@@ -31,7 +31,7 @@ A normal user with sudo rights is safer than `root`. A VPS is always on: Guildwi
 4. **Add the generated file to the repository.** Guildwise shows a `devcontainer.json` made from the tools your project needs. It tells the Codespace to install the runner and pair itself. It contains no password or key. Commit it as `.devcontainer/guildwise/devcontainer.json`.
 5. Add your Anthropic API key to GitHub as a Codespaces secret named `ANTHROPIC_API_KEY`, then click **Create the codespace**.
 
-A Codespace **cannot run Docker**. If you deploy Docker images you still need a workstation of yours or a VPS for that, and your deploy targets must point there. The Workstations page tells you when you only have Codespaces.
+A Codespace **cannot run Docker**. If you deploy Docker images you still need a workstation of yours or a VPS for that, and your deploy targets must point there. The Computers page tells you when you only have Codespaces.
 
 You pay GitHub for a Codespace. Personal accounts get some free hours each month; check your GitHub billing page. If your credits or spending limit run out, or the codespace cannot start, Guildwise puts a notice on your desk and emails you once, and the card shows **Needs attention**. Fix it on GitHub, then press **Wake**.
 
@@ -39,7 +39,7 @@ GitHub itself stops a Codespace that has had no user activity for up to four hou
 
 ## Sleeping and waking {#sleep}
 
-- A Codespace **stops after 30 minutes** with no agent working (choose 15 minutes to 2 hours with **Settings** on its card on the Workstations page).
+- A Codespace **stops after 30 minutes** with no agent working (choose 15 minutes to 2 hours with **Settings** on its card on the Computers page).
 - It **wakes by itself** when a card is queued that its agents can take.
 - Optional **office hours** (days, hours and time zone) keep it asleep outside working time.
 - **Wake** and **Stop** buttons are always there for you.

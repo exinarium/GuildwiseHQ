@@ -157,11 +157,12 @@ export const UNINSTALL_WORDS = {
   staysPerson: 'You and your home folder stay; only the runner’s own files go.',
   retireBefore:
     'It stops Guildwise and forgets the pairing on the computer, but it cannot tell Guildwise. Afterwards, retire',
-  retireAfter: 'on the Workstations page, so its agents and cards move on.',
+  retireAfter: 'on the Computers page, so its agents and cards move on.',
   again: 'Run it again if it was interrupted: it finishes what was left.',
   windowsAfter: 'When it has finished:',
   unregister: 'Remove the runner’s own Linux:',
-  unregisterWarn: 'This deletes everything still inside it. It never touches your own Linux distributions.',
+  unregisterWarn:
+    'This deletes everything still inside it, also any runner you installed there with a name. It never touches your own Linux distributions.',
   ownDistro: (distro: string) => `Guildwise ran inside your ${distro}. It stays, without Guildwise.`,
   task: 'Delete the task that kept it running:',
   taskOr: `or delete ${RUNNER_TASK} in Task Scheduler.`,
@@ -169,11 +170,13 @@ export const UNINSTALL_WORDS = {
     'If nothing else needs it, remove the line vmIdleTimeout=-1 from %USERPROFILE%\\.wslconfig (it keeps WSL running).',
   nativeWindows: 'Guildwise runs on Windows itself here. Remove the Guildwise app (below), then retire',
   codespaces: 'Delete the codespace on GitHub, then retire',
-  onWorkstations: 'on the Workstations page.',
+  onComputers: 'on the Computers page.',
+  sharedWindows:
+    'Other runners on this PC can share Guildwise’s own Linux and its start-up task: they stay. To remove them too, uninstall each runner, then use the steps for the runner without a name.',
   appTitle: 'Remove the Guildwise app',
   appFirst: 'Removing the app does not remove Guildwise from the computer: run the command above first.',
   readMore: 'Read more',
-  /** The Unpair and Retire dialogs on the Workstations page. */
+  /** The Unpair and Retire dialogs on the Computers page. */
   dialogNote: 'This does not remove Guildwise from the computer.',
   dialogLink: 'Settings > Computers shows the command that does.',
 };

@@ -185,9 +185,9 @@ const wrap = (el: React.ReactElement, path = '/') =>
 const page = (search = '') =>
   wrap(
     <Routes>
-      <Route path="/workstations/:id/integrations" element={<Integrations />} />
+      <Route path="/settings/computers/:id/integrations" element={<Integrations />} />
     </Routes>,
-    `/workstations/${WS}/integrations${search}`,
+    `/settings/computers/${WS}/integrations${search}`,
   );
 
 describe('Integrations page: tiles', () => {
@@ -615,7 +615,7 @@ describe('Chooser and deep links', () => {
     wrap(
       <Routes>
         <Route path="/integrations" element={<IntegrationsIndex />} />
-        <Route path="/workstations/:id/integrations" element={<p>page</p>} />
+        <Route path="/settings/computers/:id/integrations" element={<p>page</p>} />
       </Routes>,
       '/integrations',
     );
@@ -632,7 +632,7 @@ describe('Chooser and deep links', () => {
     const first = wrap(
       <Routes>
         <Route path="/integrations" element={<IntegrationsIndex />} />
-        <Route path="/workstations/:id/integrations" element={<p>page</p>} />
+        <Route path="/settings/computers/:id/integrations" element={<p>page</p>} />
       </Routes>,
       '/integrations',
     );
@@ -643,7 +643,7 @@ describe('Chooser and deep links', () => {
     wrap(
       <Routes>
         <Route path="/integrations" element={<IntegrationsIndex />} />
-        <Route path="/workstations/:id/integrations" element={<p>page</p>} />
+        <Route path="/settings/computers/:id/integrations" element={<p>page</p>} />
       </Routes>,
       '/integrations?focus=jira',
     );
@@ -690,7 +690,7 @@ describe('Chooser and deep links', () => {
     const a = wrap(<DeskItem item={{ ...deskBase, data: { workstationId: WS } } as never} />);
     expect(screen.getByTestId('desk-sign-in-web')).toHaveAttribute(
       'href',
-      `/workstations/${WS}/integrations?focus=claude-code&connect=1`,
+      `/settings/computers/${WS}/integrations?focus=claude-code&connect=1`,
     );
     a.unmount();
     wrap(
@@ -705,7 +705,7 @@ describe('Chooser and deep links', () => {
       />,
     );
     expect(screen.getByTestId('desk-sign-in-web').getAttribute('href')).toBe(
-      `/workstations/${WS}/integrations?focus=mcp%3Aplugin_atlassian_atlassian&connect=1`,
+      `/settings/computers/${WS}/integrations?focus=mcp%3Aplugin_atlassian_atlassian&connect=1`,
     );
   });
 
@@ -722,7 +722,7 @@ describe('Chooser and deep links', () => {
       />,
     );
     expect(screen.getByTestId('desk-sign-in-web').getAttribute('href')).toBe(
-      `/workstations/${WS}/integrations?focus=claude-code%3Awork&connect=1`,
+      `/settings/computers/${WS}/integrations?focus=claude-code%3Awork&connect=1`,
     );
   });
 
@@ -751,7 +751,7 @@ describe('Chooser and deep links', () => {
     );
     const link = await screen.findByTestId('mcp-sign-in-link-plugin_atlassian_atlassian');
     expect(link.getAttribute('href')).toBe(
-      `/workstations/${WS}/integrations?focus=mcp%3Aplugin_atlassian_atlassian`,
+      `/settings/computers/${WS}/integrations?focus=mcp%3Aplugin_atlassian_atlassian`,
     );
   });
 
@@ -790,7 +790,9 @@ describe('Chooser and deep links', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Connect' }));
     const link = await screen.findByTestId('connect-on-integrations-github');
-    expect(link.getAttribute('href')).toContain(`/workstations/${WS}/integrations?focus=github&connect=1`);
+    expect(link.getAttribute('href')).toContain(
+      `/settings/computers/${WS}/integrations?focus=github&connect=1`,
+    );
     expect(screen.getByTestId('from-terminal-github')).toHaveTextContent(
       'guildwise-runner git-connect github',
     );
@@ -799,7 +801,7 @@ describe('Chooser and deep links', () => {
   it('JiraStatusLine links to the Jira tile', () => {
     wrap(<JiraStatusLine w={{ id: WS, connected: true, jira: null } as never} />);
     expect(screen.getByTestId('jira-open-integrations').getAttribute('href')).toBe(
-      `/workstations/${WS}/integrations?focus=jira&connect=1`,
+      `/settings/computers/${WS}/integrations?focus=jira&connect=1`,
     );
   });
 });

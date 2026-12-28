@@ -2,6 +2,7 @@ import {
   AI_PLAN_SCOPE_PROVIDER,
   type AiPlanCapacityRow,
   type AiPlanId,
+  type AiPlanScope,
   aiPlanRow,
   aiPlanTableOf,
   type EventMeta,
@@ -11,9 +12,9 @@ import {
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, notFound } from '../errors.ts';
-import { userActor, userScope } from './common.ts';
+import { SYSTEM_ACTOR, userActor, userScope } from './common.ts';
 
 /**
  * How many agents each AI plan runs at once. The rows and their defaults ship in `AI_PLANS`; the operator's overrides
@@ -82,9 +83,48 @@ export async function setAiPlanCapacity(
   return aiPlanTable(ctx);
 }
 
+/** The one write of a plan choice: a `WorkstationAiPlanChosen` on the computer's stream (planId null forgets it). */
+async function appendAiPlanChoice(
+  ctx: Ctx,
+  tx: Tx,
+  c: {
+    workstationId: string;
+    ownerId: string;
+    scope: AiPlanScope;
+    account: string;
+    planId: AiPlanId | null;
+    changedBy: string;
+    /** The user who did it; none for a report of the computer. */
+    byUser: boolean;
+    reason?: 'new_sign_in';
+  },
+): Promise<void> {
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.workstation(c.workstationId),
+        event: {
+          type: 'WorkstationAiPlanChosen' as const,
+          payload: {
+            workstationId: c.workstationId,
+            scope: c.scope,
+            account: c.account,
+            planId: c.planId,
+            changedBy: c.changedBy,
+            ...(c.reason ? { reason: c.reason } : {}),
+          },
+        },
+        actor: c.byUser ? userActor(c.changedBy) : SYSTEM_ACTOR,
+        scope: userScope(c.ownerId),
+      },
+    ],
+    { tx },
+  );
+}
+
 /**
- * The owner of a computer chooses the plan of one of its accounts (when the computer cannot read it). The plan must be
- * one of the scope's provider rows: 400 `plan_not_for_provider` otherwise.
+ * The owner of a computer chooses the plan of one of its accounts: when the computer cannot read it, or with Change over
+ * a chosen or detected plan. The plan must be one of the scope's provider rows: 400 `plan_not_for_provider` otherwise.
  */
 export async function setAiPlanChoice(
   ctx: Ctx,
@@ -104,25 +144,56 @@ export async function setAiPlanChoice(
     const k = `${req.scope}|${req.account}`;
     const cur = ws.ai_plan_choices && Object.hasOwn(ws.ai_plan_choices, k) ? ws.ai_plan_choices[k] : null;
     if ((cur ?? null) === req.planId) return;
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.workstation(workstationId),
-          event: {
-            type: 'WorkstationAiPlanChosen' as const,
-            payload: {
-              workstationId,
-              scope: req.scope,
-              account: req.account,
-              planId: req.planId,
-              changedBy: user.id,
-            },
-          },
-          actor: userActor(user.id),
-          scope: userScope(user.id),
-        },
-      ],
-      { tx },
-    );
+    await appendAiPlanChoice(ctx, tx, {
+      workstationId,
+      ownerId: user.id,
+      scope: req.scope,
+      account: req.account,
+      planId: req.planId,
+      changedBy: user.id,
+      byUser: true,
+    });
   });
+}
+
+/**
+ * A new sign-in or token for these accounts: a plan chosen by hand is no longer trusted. Each choice that exists is
+ * forgotten with one `WorkstationAiPlanChosen` (planId null, reason `new_sign_in`); the detected plan applies again, or
+ * the owner is asked to choose. Accounts without a choice write nothing, so a repeat is a no-op. Runs inside the
+ * caller's append transaction. Returns how many choices were cleared.
+ */
+export async function clearAiPlanChoicesOnNewSignIn(
+  ctx: Ctx,
+  tx: Tx,
+  workstationId: string,
+  targets: ReadonlyArray<{ scope: AiPlanScope; account: string }>,
+  by?: { userId: string },
+): Promise<number> {
+  if (targets.length === 0) return 0;
+  const ws = await one<{ user_id: string; ai_plan_choices: Record<string, string> | null }>(
+    tx,
+    `SELECT user_id, ai_plan_choices FROM workstations WHERE id=$1 FOR UPDATE`,
+    [workstationId],
+  );
+  if (!ws?.ai_plan_choices) return 0;
+  const choices = ws.ai_plan_choices;
+  const done = new Set<string>();
+  let n = 0;
+  for (const t of targets) {
+    const k = `${t.scope}|${t.account}`;
+    if (done.has(k) || !Object.hasOwn(choices, k)) continue;
+    done.add(k);
+    await appendAiPlanChoice(ctx, tx, {
+      workstationId,
+      ownerId: ws.user_id,
+      scope: t.scope,
+      account: t.account,
+      planId: null,
+      changedBy: by?.userId ?? ws.user_id,
+      byUser: !!by,
+      reason: 'new_sign_in',
+    });
+    n++;
+  }
+  return n;
 }

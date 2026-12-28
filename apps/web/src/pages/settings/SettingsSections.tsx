@@ -49,7 +49,7 @@ function Today({ text, to, label }: { text: string; to: string; label: string })
 export function SettingsAi() {
   return (
     <Frame title={S.aiTitle} sub={S.aiSub} action={{ label: S.aiAdd, to: '/start/ai' }}>
-      <Today text={S.aiBody} to="/workstations" label={S.openComputers} />
+      <Today text={S.aiBody} to="/settings/computers" label={S.openComputers} />
     </Frame>
   );
 }

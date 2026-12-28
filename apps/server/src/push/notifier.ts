@@ -612,7 +612,7 @@ export function registerPushNotifier(ctx: Ctx): PushService {
       state: 'offline',
       title: 'Runner offline',
       body: `${w.name} is not connected. Agents cannot start work there.`,
-      url: '/workstations',
+      url: '/settings/computers',
       priority: 'normal',
       orgId: null,
     });

@@ -5,7 +5,12 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AccountCapacity, ChoosePlanLink, RunOutCard } from '../components/ai-capacity/AccountCapacity.tsx';
+import {
+  AccountCapacity,
+  ChoosePlanLink,
+  ComputerPlans,
+  RunOutCard,
+} from '../components/ai-capacity/AccountCapacity.tsx';
 import { AiPlans } from '../pages/AiPlans.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
 
@@ -13,6 +18,7 @@ const WS = '00000000-0000-4000-8000-000000000001';
 const OTHER_WS = '00000000-0000-4000-8000-000000000002';
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+const CLAUDE_ROWS = ['claude_pro', 'claude_max_5x', 'claude_max_20x', 'claude_team', 'claude_enterprise'];
 const acct = (over: Record<string, unknown> = {}) => ({
   workstationId: WS,
   workstationName: 'Laptop',
@@ -20,10 +26,11 @@ const acct = (over: Record<string, unknown> = {}) => ({
   key: 'main',
   email: 'a@x.io',
   planId: 'claude_max_20x',
-  planLabel: 'Claude Max 20x',
+  planLabel: 'Ultra (Max 20x)',
   planSource: 'detected',
-  agentsAtOnce: 3,
+  agentsAtOnce: 10,
   candidates: [],
+  options: CLAUDE_ROWS,
   usage: 'ok',
   ...over,
 });
@@ -39,7 +46,7 @@ const wrap = (ui: ReactNode) =>
   );
 
 beforeEach(() => {
-  capacity = { org: { state: 'known', seats: 3, label: 'Claude' }, accounts: [acct()] };
+  capacity = { org: { state: 'known', seats: 10, label: 'Claude' }, accounts: [acct()] };
   capacityStatus = 200;
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0];
@@ -57,7 +64,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('AccountCapacity', () => {
   it('shows the number of a known plan with the fr-14 words', async () => {
     wrap(<AccountCapacity scope="claude-code" />);
-    expect(await screen.findByText('Room for about 3 agents at once')).toBeInTheDocument();
+    expect(await screen.findByText('Room for about 10 agents at once')).toBeInTheDocument();
     expect(
       screen.getByText(
         'Based on your plan’s limits. When the plan runs out for the day, agents wait and you get a note; nothing is charged.',
@@ -68,7 +75,7 @@ describe('AccountCapacity', () => {
   it('shows the API key row', async () => {
     capacity = {
       org: { state: 'known', seats: 4, label: 'An API key' },
-      accounts: [acct({ planId: 'api_key', planLabel: 'An API key', agentsAtOnce: 4 })],
+      accounts: [acct({ planId: 'api_key', planLabel: 'An API key', agentsAtOnce: 4, options: [] })],
     };
     wrap(<AccountCapacity scope="claude-code" />);
     expect(await screen.findByText('An API key · 4 agents at once')).toBeInTheDocument();
@@ -84,6 +91,7 @@ describe('AccountCapacity', () => {
           planSource: null,
           agentsAtOnce: null,
           candidates: ['claude_pro', 'claude_max_5x'],
+          options: ['claude_pro', 'claude_max_5x'],
         }),
       ],
     };
@@ -107,9 +115,9 @@ describe('AccountCapacity', () => {
     const view = wrap(<AccountCapacity scope="claude-code" workstationId={WS} />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/ai-capacity', expect.anything()));
     expect(view.container.querySelector('[data-testid="account-capacity"]')).toBeNull();
-    capacity = { org: { state: 'known', seats: 3, label: 'Claude' }, accounts: [acct()] };
+    capacity = { org: { state: 'known', seats: 10, label: 'Claude' }, accounts: [acct()] };
     expect(
-      await screen.findByText('Room for about 3 agents at once', undefined, { timeout: 4000 }),
+      await screen.findByText('Room for about 10 agents at once', undefined, { timeout: 4000 }),
     ).toBeInTheDocument();
   });
 
@@ -160,7 +168,7 @@ describe('RunOutCard and ChoosePlanLink', () => {
 describe('AiPlans', () => {
   it('lists each provider with its plans, numbers and the rules line, and nothing about unattended use', async () => {
     wrap(<AiPlans />);
-    expect(await screen.findByText('Claude Max 20x')).toBeInTheDocument();
+    expect(await screen.findByText('Ultra (Max 20x)')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What each plan allows' })).toBeInTheDocument();
     for (const name of ['Claude', 'ChatGPT', 'Gemini'])
       expect(
@@ -178,5 +186,117 @@ describe('ai-capacity refresh', () => {
     expect(
       keysForEvent({ type: 'WorkstationRuntimesChanged', streamId: `workstation-${WS}`, projectId: null }),
     ).toContainEqual(['ai-capacity']);
+  });
+});
+
+describe('ai-capacity refresh after a plan choice', () => {
+  it('refetches when a plan is chosen with Change or cleared by a new sign-in', () => {
+    expect(
+      keysForEvent({ type: 'WorkstationAiPlanChosen', streamId: `workstation-${WS}`, projectId: null }),
+    ).toContainEqual(['ai-capacity']);
+  });
+});
+
+describe('Change the plan', () => {
+  const puts = () => fetchMock.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'PUT');
+  // The server answers with the new plan once the choice is stored.
+  const answerWith = (next: Record<string, unknown>) =>
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const path = url.split('?')[0];
+      if (path === `/api/workstations/${WS}/ai-plan` && init?.method === 'PUT') {
+        capacity = {
+          org: { state: 'known', seats: next.agentsAtOnce, label: 'Claude' },
+          accounts: [acct(next)],
+        };
+        return new Response(null, { status: 204 });
+      }
+      if (path === '/api/ai-capacity') return json(capacity);
+      if (path === '/api/ai-plans') return json(aiPlanTableOf({}).map(({ overridden: _o, ...r }) => r));
+      return json({});
+    });
+
+  it('a detected plan: Change opens the picker at the plan, Save stores the choice and shows it', async () => {
+    answerWith({ planId: 'claude_pro', planLabel: 'Claude Pro', planSource: 'chosen', agentsAtOnce: 3 });
+    wrap(<ComputerPlans workstationId={WS} scope="claude-code" />);
+    expect(await screen.findByTestId('account-plan-line')).toHaveTextContent(
+      'Ultra (Max 20x) · 10 agents at once',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Change the plan of a@x.io' }));
+    expect(screen.getByTestId('plan-picker')).toBeInTheDocument();
+    expect(
+      screen.getByText('Choose the plan of a@x.io. The number follows the plan you choose.'),
+    ).toBeInTheDocument();
+    expect(await screen.findByLabelText('Ultra (Max 20x) · 10 agents at once')).toBeChecked();
+    expect(screen.getAllByRole('radio')).toHaveLength(5);
+    await userEvent.click(screen.getByLabelText('Claude Pro · 3 agents at once'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByTestId('account-plan-line')).toHaveTextContent('Claude Pro · 3 agents at once');
+    expect(JSON.parse(String((puts()[0]?.[1] as RequestInit | undefined)?.body))).toEqual({
+      scope: 'claude-code',
+      account: 'main',
+      planId: 'claude_pro',
+    });
+    expect(screen.queryByTestId('plan-picker')).toBeNull();
+  });
+
+  it('a chosen plan: Change replaces it, and the sign-in done step shows the new number', async () => {
+    capacity = {
+      org: { state: 'known', seats: 3, label: 'Claude' },
+      accounts: [
+        acct({ planId: 'claude_pro', planLabel: 'Claude Pro', planSource: 'chosen', agentsAtOnce: 3 }),
+      ],
+    };
+    answerWith({
+      planId: 'claude_max_20x',
+      planLabel: 'Ultra (Max 20x)',
+      planSource: 'chosen',
+      agentsAtOnce: 10,
+    });
+    wrap(<AccountCapacity scope="claude-code" />);
+    expect(await screen.findByText('Room for about 3 agents at once')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('change-plan'));
+    expect(await screen.findByLabelText('Claude Pro · 3 agents at once')).toBeChecked();
+    await userEvent.click(screen.getByLabelText('Ultra (Max 20x) · 10 agents at once'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Room for about 10 agents at once')).toBeInTheDocument();
+    expect(screen.getByTestId('account-plan-line')).toHaveTextContent('Ultra (Max 20x) · 10 agents at once');
+    expect(puts()).toHaveLength(1);
+  });
+
+  it('Cancel closes the picker and stores nothing', async () => {
+    wrap(<ComputerPlans workstationId={WS} scope="claude-code" />);
+    await userEvent.click(await screen.findByTestId('change-plan'));
+    await userEvent.click(await screen.findByLabelText('Claude Pro · 3 agents at once'));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('plan-picker')).toBeNull();
+    expect(screen.getByTestId('account-plan-line')).toHaveTextContent('Ultra (Max 20x) · 10 agents at once');
+    expect(puts()).toHaveLength(0);
+  });
+
+  it('offers no Change when there is nothing to pick (an API key)', async () => {
+    capacity = {
+      org: { state: 'known', seats: 4, label: 'An API key' },
+      accounts: [acct({ planId: 'api_key', planLabel: 'An API key', agentsAtOnce: 4, options: [] })],
+    };
+    wrap(<ComputerPlans workstationId={WS} scope="claude-code" />);
+    expect(await screen.findByTestId('account-plan-line')).toBeInTheDocument();
+    expect(screen.queryByTestId('change-plan')).toBeNull();
+  });
+});
+
+describe('the estimate note', () => {
+  it('says the number is an estimate and links to the computer’s shift limit', async () => {
+    wrap(<AccountCapacity scope="claude-code" />);
+    expect(await screen.findByTestId('estimate-note')).toHaveTextContent(
+      'This number is an estimate from your plan, not a limit.',
+    );
+    expect(
+      screen.getByRole('link', { name: 'Set how many agents this computer runs at once' }),
+    ).toHaveAttribute('href', `/settings/computers?open=${WS}#computer-${WS}`);
+  });
+
+  it('shows once under a computer’s accounts', async () => {
+    wrap(<ComputerPlans workstationId={WS} scope="claude-code" />);
+    expect(await screen.findAllByTestId('shift-limit-link')).toHaveLength(1);
   });
 });

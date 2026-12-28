@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   type AccessRead,
+  accessFacts,
   type GitHubAccess,
   type HostAccess,
   memoryAccessStore,
@@ -185,6 +186,58 @@ describe('the access record', () => {
     recordCreated(s, 'github.com', { fullName: 'sam/new' });
     expect(s.current).toEqual({ kind: 'none' });
     expect(recordDisconnect(s, 'github.com')).toBeNull();
+  });
+
+  it('a sign-in that skips the questions keeps the safe default and is not confirmed', () => {
+    const s = memoryAccessStore();
+    const h = recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam', 'acme']);
+    expect(h).toMatchObject({
+      connected: true,
+      limit: { mode: 'created', repos: [] },
+      defaultOwner: 'sam',
+      confirmed: false,
+    });
+    expect(accessFacts(s.current)).toMatchObject({
+      limit: { mode: 'created', repos: [] },
+      defaultOwner: 'sam',
+      confirmed: false,
+    });
+  });
+
+  it('a record written before the confirmed field loads as not confirmed, with its scope and owner unchanged', () => {
+    const legacy = JSON.stringify({
+      version: 1,
+      hosts: {
+        'github.com': {
+          connected: true,
+          account: { login: 'sam', id: 7 },
+          limit: { mode: 'chosen', repos: [{ fullName: 'acme/app', id: 5 }] },
+          created: [{ fullName: 'sam/made-here', id: 11 }],
+          owners: ['sam', 'acme'],
+          defaultOwner: 'acme',
+          updatedAt: '2026-12-01T00:00:00Z',
+        },
+      },
+    });
+    const read = parseAccess(legacy);
+    expect(read.kind).toBe('ok');
+    if (read.kind !== 'ok') return;
+    expect(read.access.hosts['github.com']).toMatchObject({
+      limit: { mode: 'chosen', repos: [{ fullName: 'acme/app', id: 5 }] },
+      defaultOwner: 'acme',
+    });
+    expect(accessFacts(read)).toMatchObject({
+      limit: { mode: 'chosen', repos: ['acme/app'] },
+      defaultOwner: 'acme',
+      confirmed: false,
+    });
+    const s = memoryAccessStore(read);
+    recordSignIn(s, 'github.com', { login: 'sam', id: 7 }, ['sam', 'acme']);
+    expect(accessFacts(s.current)).toMatchObject({
+      limit: { mode: 'chosen', repos: ['acme/app'] },
+      defaultOwner: 'acme',
+      confirmed: false,
+    });
   });
 
   it('fills Commit as from the profile with the noreply address when the email is private', () => {

@@ -7,6 +7,7 @@ import {
 import { useState } from 'react';
 import { useRepoPicker, useSetGitHubAccess } from '../../api/queries/forges.ts';
 import { Button, ErrorBox, useToast } from '../ui.tsx';
+import { GITHUB_ACCESS_WORDS as G } from './words.ts';
 
 const LIMIT_LINES: Record<GitHubLimitMode, string> = {
   created: 'Safest start. Your existing code is untouched.',
@@ -22,10 +23,16 @@ export function GitHubAccessCard({
   workstationId,
   host,
   access,
+  onSkip,
+  onSaved,
 }: {
   workstationId: string;
   host: string;
   access: GitHubAccessFacts;
+  /** Shows "Skip for now" next to Finish (after a sign-in). Sends nothing: the safe default stays, unconfirmed. */
+  onSkip?: () => void;
+  /** Called after Finish was accepted (the request went to the computer). */
+  onSaved?: () => void;
 }) {
   const toast = useToast();
   const set = useSetGitHubAccess();
@@ -39,7 +46,11 @@ export function GitHubAccessCard({
     setChosen((list) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]));
 
   return (
-    <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3" data-testid="github-access">
+    <div
+      id={`github-access-${workstationId}`}
+      className="mt-3 flex flex-col gap-3 border-t border-line pt-3"
+      data-testid="github-access"
+    >
       <fieldset>
         <legend className="font-medium text-fg">Where may the team work?</legend>
         <p className="mb-2 text-xs text-muted">
@@ -104,7 +115,7 @@ export function GitHubAccessCard({
           {access.commitAs.email}&gt;
         </p>
       )}
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           loading={set.isPending}
@@ -117,12 +128,22 @@ export function GitHubAccessCard({
                 limit: { mode, repos: mode === 'chosen' ? chosen : [] },
                 ...(owner ? { defaultOwner: owner } : {}),
               },
-              { onSuccess: () => toast.success('Asked the workstation; this updates in a moment') },
+              {
+                onSuccess: () => {
+                  toast.success('Asked the workstation; this updates in a moment');
+                  onSaved?.();
+                },
+              },
             )
           }
         >
           Finish
         </Button>
+        {onSkip && (
+          <Button size="sm" variant="ghost" data-testid="github-access-skip" onClick={onSkip}>
+            {G.skip}
+          </Button>
+        )}
       </div>
       <ErrorBox error={set.error} />
     </div>

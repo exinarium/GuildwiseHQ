@@ -1,4 +1,5 @@
 import {
+  type GitConnection,
   type IntegrationKind,
   type IntegrationKindId,
   type IntegrationScope,
@@ -6,6 +7,7 @@ import {
   integrationCli,
   integrationScope,
   integrationsSupportedBy,
+  type WorkstationDto,
   type WorkstationIntegrationsResponse,
 } from '@aom/shared';
 import { BRAND } from '../brand.ts';
@@ -16,7 +18,7 @@ export function integrationsLink(
   focus?: string,
   opts?: { connect?: boolean },
 ): string {
-  const base = workstationId ? `/workstations/${workstationId}/integrations` : '/integrations';
+  const base = workstationId ? `/settings/computers/${workstationId}/integrations` : '/integrations';
   const sp = new URLSearchParams();
   if (focus) sp.set('focus', focus);
   if (focus && opts?.connect) sp.set('connect', '1');
@@ -85,6 +87,29 @@ export const daysUntil = (iso: string, now = Date.now()): number =>
 /** Statuses needing the user's attention (the chooser counts the same ones server-side). */
 export const needsAttention = (s: IntegrationStatus): boolean =>
   s.state === 'refused' || s.state === 'expired' || s.state === 'needs_sign_in' || s.state === 'unreachable';
+
+/**
+ * A GitHub sign-in whose two answers (where the team may work, where new repositories go) were never confirmed: a
+ * skipped question, or a connection older than the confirmed state. Without the access facts the questions cannot be
+ * shown, so it is not reported as unconfirmed.
+ */
+export const githubAccessUnconfirmed = (c: GitConnection | undefined): boolean =>
+  !!c && c.provider === 'github' && c.state === 'connected' && !!c.access && c.access.confirmed !== true;
+
+/** The GitHub connection one computer reports for a host (any case; no host: the connected one, else the first). */
+export function githubConnectionOf(
+  w: Pick<WorkstationDto, 'git'> | undefined,
+  host?: string,
+): GitConnection | undefined {
+  const list = (w?.git?.connections ?? []).filter((c) => c.provider === 'github');
+  const h = host?.trim().toLowerCase();
+  if (h) return list.find((c) => c.host.toLowerCase() === h);
+  return list.find((c) => c.state === 'connected') ?? list[0];
+}
+
+/** Settings > Code hosting with one computer's GitHub questions open. */
+export const githubAccessLink = (workstationId: string): string =>
+  `/settings/code?github=${encodeURIComponent(workstationId)}`;
 
 const LAST_KEY = (userId: string) => `${BRAND.storagePrefix}-integrations-last-${userId}`;
 export function readLastWorkstation(userId: string | undefined): string | null {

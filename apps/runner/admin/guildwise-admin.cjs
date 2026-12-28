@@ -2795,12 +2795,19 @@ function uninstallPlan(sys, L, ctx) {
 
   add(
     'pairings',
-    `Pairings with servers, forgotten on this computer (${ctx.servers.map((s) => `${s.label} on ${s.serverUrl}`).join(', ') || 'none'})`,
+    `Pairings with servers: each server is told this computer leaves, then the pairing is forgotten on this computer (${ctx.servers.map((s) => `${s.label} on ${s.serverUrl}`).join(', ') || 'none'})`,
     () =>
       Boolean(u && exists(u.home) && exists(path.posix.join(ctx.dataRoot, 'pairings.json'))) &&
       ctx.servers.length > 0,
     () => {
       for (const s of ctx.servers) {
+        // First tell the server that this computer leaves (Guildwise unlinks it): the token and the signed release it
+        // needs are still here. One server failing never stops the others.
+        try {
+          leaveServerAs(sys, u, ctx, s);
+        } catch (e) {
+          note(sys, retireByHandLine(s, `the leave failed: ${printable(e && e.message ? e.message : e)}`));
+        }
         const c = asRunner(sys, u, ['unpair', s.id, ...(ctx.dataDir ? ['--data-dir', ctx.dataRoot] : [])]);
         const r = sys.run(c.cmd, c.args, { timeoutMs: 60000 });
         note(
@@ -3103,11 +3110,63 @@ function checkUninstallDataDir(sys, u, dataRoot) {
     );
 }
 
+/** The Computers page of a server, where Retire is (Settings > Computers). */
+function computersPage(serverUrl) {
+  return `${String(serverUrl).replace(/\/+$/, '')}/settings/computers`;
+}
+
 function retireLines(servers) {
   return servers.map(
     (s) =>
-      `Guildwise is not told: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page) after this.`,
+      `Guildwise is told that ${s.label} leaves ${s.serverUrl}. If that server cannot be told, retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}) by hand after this.`,
   );
+}
+
+const LEAVE_OUTCOMES = new Set(['left', 'already_unlinked', 'refused', 'older_server', 'unreachable']);
+
+/** What `guildwise-runner leave --json` printed (its last stdout line), read as data; null when it is not that. */
+function parseLeaveResult(stdout) {
+  const last = String(stdout || '')
+    .trim()
+    .split('\n')
+    .pop();
+  try {
+    const r = JSON.parse(last || '');
+    if (!r || typeof r !== 'object' || !LEAVE_OUTCOMES.has(r.outcome)) return null;
+    return { outcome: r.outcome, detail: printable(typeof r.detail === 'string' ? r.detail : '') };
+  } catch {
+    return null;
+  }
+}
+
+function retireByHandLine(s, detail) {
+  return `Could not tell ${s.serverUrl} that ${s.label} leaves (${detail}): retire it in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}) by hand.`;
+}
+
+/**
+ * Runs the runner's own `leave <pairing> --json` as the runner user (or the person): the server unlinks the computer.
+ * Bounded: the runner gives up after 15 s, the process after 45 s. Records a server that unlinked it in `ctx.left`.
+ */
+function leaveServerAs(sys, u, ctx, s) {
+  const c = asRunner(sys, u, ['leave', s.id, '--json', ...(ctx.dataDir ? ['--data-dir', ctx.dataRoot] : [])]);
+  const r = sys.run(c.cmd, c.args, { timeoutMs: 45000 });
+  const res = parseLeaveResult(r.stdout) || {
+    outcome: 'not_told',
+    detail: 'the runner on this computer could not ask the server (too old or it failed)',
+  };
+  if (res.outcome === 'left' || res.outcome === 'already_unlinked') {
+    ctx.left.add(s.id);
+    if (ctx.saveRecord) ctx.saveRecord();
+  }
+  note(
+    sys,
+    res.outcome === 'left'
+      ? `Guildwise ${s.serverUrl} unlinked ${s.label}.`
+      : res.outcome === 'already_unlinked'
+        ? `${s.label} was already unlinked on ${s.serverUrl}.`
+        : retireByHandLine(s, res.detail),
+  );
+  return res;
 }
 
 /**
@@ -3154,9 +3213,15 @@ async function uninstall(sys, opts = {}) {
     servers: homeThere ? readServers(sys, u, dataRoot) : [],
     operator: homeThere ? readOperator(sys, u, dataRoot) : null,
     others: otherRunners(sys, L, mode === 'current' ? null : L.user),
+    /** Ids of the servers that unlinked this computer (the leave), kept in the progress record across a rerun. */
+    left: new Set(),
+    saveRecord: null,
   };
   if (record && record.user === name) {
     if (!ctx.servers.length && Array.isArray(record.servers)) ctx.servers = readServersFrom(record.servers);
+    if (Array.isArray(record.left))
+      for (const id of record.left)
+        if (typeof id === 'string' && ctx.servers.some((s) => s.id === id)) ctx.left.add(id);
     if (!ctx.operator && typeof record.operator === 'string' && USER_RE.test(record.operator))
       ctx.operator = record.operator;
   }
@@ -3206,25 +3271,33 @@ async function uninstall(sys, opts = {}) {
       return 1;
     }
   }
-  if (u)
-    writeRootFile(
-      sys,
-      recordPath,
-      `${JSON.stringify({
-        version: 1,
-        user: name,
-        uid: u.uid,
-        gid: u.gid,
-        home: u.home,
-        mode,
-        servers: ctx.servers,
-        operator: ctx.operator,
-        startedAt: (record && record.startedAt) || sys.now().toISOString(),
-      })}\n`,
-      0o600,
-    );
+  const startedAt = (record && record.startedAt) || sys.now().toISOString();
+  if (u) {
+    ctx.saveRecord = () =>
+      writeRootFile(
+        sys,
+        recordPath,
+        `${JSON.stringify({
+          version: 1,
+          user: name,
+          uid: u.uid,
+          gid: u.gid,
+          home: u.home,
+          mode,
+          servers: ctx.servers,
+          left: [...ctx.left],
+          operator: ctx.operator,
+          startedAt,
+        })}\n`,
+        0o600,
+      );
+    ctx.saveRecord();
+  }
   for (const i of items) {
-    if (i.key === 'tools') removeRootPath(sys, recordPath);
+    if (i.key === 'tools') {
+      removeRootPath(sys, recordPath);
+      ctx.saveRecord = null;
+    }
     if (!i.present()) {
       note(sys, `Already gone: ${i.label}`);
       continue;
@@ -3236,7 +3309,12 @@ async function uninstall(sys, opts = {}) {
   removeIfEmpty(sys, STATE_DIR);
   note(sys, `Runner ${name} is removed.`);
   for (const s of ctx.servers)
-    note(sys, `Still to do: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page).`);
+    note(
+      sys,
+      ctx.left.has(s.id)
+        ? `${s.label} is unlinked on ${s.serverUrl}.`
+        : `Still to do: retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}).`,
+    );
   note(sys, 'Stayed on this computer:');
   for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);
   note(

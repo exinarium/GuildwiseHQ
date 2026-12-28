@@ -20,7 +20,7 @@ import {
   takeTurns,
 } from './words.ts';
 
-const AI_SETTINGS = '/workstations';
+const AI_SETTINGS = '/settings/computers';
 const MAX_BARS = 12;
 
 export function CapacityPanel({ capacity, now }: { capacity: TeamCapacity; now: Date }) {

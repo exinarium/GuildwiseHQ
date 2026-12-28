@@ -6,6 +6,7 @@ import {
   DEVOPS_PARK_FEATURE,
   DEVOPS_STATE_CAPABILITY,
   DISK_GUARD_FEATURE,
+  detectedPlanChanges,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
   INVOLVEMENT_CHOICE_FEATURE,
@@ -18,6 +19,7 @@ import {
   PACK_AUTHORING_CAPABILITY,
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
+  PREFLIGHT_STATES_FEATURE,
   REJECT_LIMIT_CAPABILITY,
   RELAY_FEATURE,
   RELAY_FORGE_HINT_FEATURE,
@@ -47,6 +49,7 @@ import {
   applyAgentTestRunProgress,
   applyAgentTestRunResult,
 } from '../commands/agent-test-runs.ts';
+import { clearAiPlanChoicesOnNewSignIn } from '../commands/ai-plans.ts';
 import {
   appIdentityAlertEvents,
   appIdentityFailureText,
@@ -1368,6 +1371,18 @@ export class RunnerHandlers {
     }
   }
 
+  /**
+   * The detected plan of an account changed (an upgrade picked up by a new sign-in): a plan chosen by hand for it is
+   * asked again. An unchanged report changes nothing. A failure is logged and never fails the report.
+   */
+  private async resetChosenPlansOnNewDetection(conn: RunnerConn, before: unknown, after: unknown) {
+    const targets = detectedPlanChanges(before, after);
+    if (targets.length === 0) return;
+    await withAppendTx(this.ctx.pool, (tx) =>
+      clearAiPlanChoicesOnNewSignIn(this.ctx, tx, conn.workstationId, targets),
+    ).catch((err) => this.ctx.log.warn({ err }, 'AI plan choices not reset'));
+  }
+
   private async runtimesReport(conn: RunnerConn, runtimes: RunnerToServerOf<'hello'>['runtimes']) {
     const { ctx } = this;
     const before = await one(ctx.pool, 'SELECT runtimes FROM workstations WHERE id=$1', [conn.workstationId]);
@@ -1376,6 +1391,7 @@ export class RunnerHandlers {
       JSON.stringify(runtimes),
     ]);
     await alignDevopsRuntime(ctx, conn.workstationId, runtimes);
+    await this.resetChosenPlansOnNewDetection(conn, before?.runtimes, runtimes);
     await syncClaudeAuthNotice(ctx, { id: conn.workstationId, userId: conn.userId }, runtimes).catch(
       () => {},
     );
@@ -1444,7 +1460,7 @@ export class RunnerHandlers {
     conn.reportedMaxShifts = msg.maxConcurrentShifts;
     const limitRow = await one(
       ctx.pool,
-      'SELECT shift_limit, shift_limit_unlimited, disk_warn_gb, disk_stop_gb FROM workstations WHERE id=$1',
+      'SELECT shift_limit, shift_limit_unlimited, disk_warn_gb, disk_stop_gb, runtimes FROM workstations WHERE id=$1',
       [conn.workstationId],
     );
     const setting = shiftLimitSettingOf(limitRow ?? {});
@@ -1542,6 +1558,7 @@ export class RunnerHandlers {
     await recordRepoCatalog(ctx.pool, conn.workstationId, msg.repoCatalog, now);
     await this.recordVaults(conn, msg.vaults);
     await alignDevopsRuntime(ctx, conn.workstationId, msg.runtimes);
+    await this.resetChosenPlansOnNewDetection(conn, limitRow?.runtimes, msg.runtimes);
     // easy-runner-setup: the approvals page could not start (another program holds its port), or runs again
     await syncWindowErrorNotice(
       ctx,
@@ -1595,6 +1612,7 @@ export class RunnerHandlers {
       // Safe mode: the runner version this workstation is pinned to (the runner's updater follows it, not the latest).
       runnerPin: await pinForWelcome(ctx.pool, conn.workstationId),
       features: [
+        PREFLIGHT_STATES_FEATURE,
         CHAT_ACTIVITY_FEATURE,
         CHAT_PROFILE_FEATURE,
         DEVOPS_PARK_FEATURE,

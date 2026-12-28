@@ -70,10 +70,12 @@ function okReport(): AppChecks['report'] {
     },
     encoding: 'utf8',
   });
-  const checks = (JSON.parse(r.stdout) as { checks: PreflightCheck[] }).checks.map((c) => ({
-    ...c,
-    state: 'ok' as const,
-  }));
+  // The two server lines stay as the doctor reports them (waiting: this runner is not connected), so the
+  // "Connect to your organization" step is still open and the window keeps its checklist instead of the connected screen.
+  const SERVER_LINES = ['server-connection', 'server-health'];
+  const checks = (JSON.parse(r.stdout) as { checks: PreflightCheck[] }).checks.map((c) =>
+    SERVER_LINES.includes(c.id) ? c : { ...c, state: 'ok' as const },
+  );
   return { version: 1, checks } as AppChecks['report'];
 }
 

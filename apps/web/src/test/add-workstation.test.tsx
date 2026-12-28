@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StepUpHost } from '../components/auth/StepUpDialog.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { detectOs, guideSteps, whatItDoes } from '../lib/installer-guide.ts';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const json = (body: unknown, status = 200) =>
@@ -14,6 +15,9 @@ const json = (body: unknown, status = 200) =>
 let workstations: unknown[] = [];
 let status: Record<string, unknown>;
 let created: Array<{ os: string; name?: string }> = [];
+// while true, the server asks for "Confirm it's you" before it makes an installer code
+let needStepUp = false;
+let probe: { search: string; navigationType: string } = { search: '', navigationType: '' };
 const session = (os: string) => ({
   id: ID(900 + created.length),
   os,
@@ -37,10 +41,17 @@ const baseStatus = (state: string) => ({
   steps: [],
   doctor: [],
 });
+const stepUpRequired = () =>
+  json(
+    { error: { code: 'step_up_required', message: "confirm it's you", details: { method: 'totp' } } },
+    403,
+  );
 
 beforeEach(() => {
   created = [];
   workstations = [];
+  needStepUp = false;
+  probe = { search: '', navigationType: '' };
   status = baseStatus('waiting');
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64)');
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64');
@@ -64,9 +75,14 @@ beforeEach(() => {
           features: { mockUi: false },
         });
       if (url === '/api/workstations') return json({ workstations });
+      if (method === 'POST' && url === '/api/auth/step-up') {
+        needStepUp = false;
+        return json({ ok: true });
+      }
       if (method === 'POST' && url === '/api/workstations/installers') {
         const body = JSON.parse(String(init.body)) as { os: string; name?: string };
         created.push(body);
+        if (needStepUp) return stepUpRequired();
         return json(session(body.os), 201);
       }
       if (url.startsWith('/api/workstations/installers/')) return json(status);
@@ -79,11 +95,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const wrap = () =>
+/** Records where the router is, and how it got there (REPLACE, PUSH or POP). */
+function LocationProbe() {
+  const loc = useLocation();
+  const type = useNavigationType();
+  probe = { search: loc.search, navigationType: type };
+  return null;
+}
+
+const wrap = (entries: string[] = ['/'], index = entries.length - 1) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={entries} initialIndex={index}>
+          <StepUpHost />
+          <LocationProbe />
           <Workstations />
         </MemoryRouter>
       </ToastProvider>
@@ -95,6 +121,7 @@ describe('Add a workstation wizard', () => {
     const user = userEvent.setup();
     wrap();
     await user.click(await screen.findByTestId('add-workstation-empty'));
+    await user.click(await screen.findByTestId('get-install-command'));
     expect(await screen.findByTestId('install-command')).toHaveTextContent(
       "curl -fsSL 'https://hq.test/install/tok123/install.sh' | bash",
     );
@@ -113,6 +140,7 @@ describe('Add a workstation wizard', () => {
     const user = userEvent.setup();
     wrap();
     await user.click(await screen.findByTestId('add-workstation-empty'));
+    await user.click(await screen.findByTestId('get-install-command'));
     await screen.findByTestId('install-command');
     await user.click(screen.getByTestId('copy-install-command'));
     expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
@@ -122,6 +150,7 @@ describe('Add a workstation wizard', () => {
     const user = userEvent.setup();
     wrap();
     await user.click(await screen.findByTestId('add-workstation-button'));
+    await user.click(await screen.findByTestId('get-install-command'));
     await screen.findByTestId('install-command');
     await user.click(screen.getByTestId('os-windows'));
     await waitFor(() =>
@@ -140,6 +169,7 @@ describe('Add a workstation wizard', () => {
     const user = userEvent.setup();
     wrap();
     await user.click(await screen.findByTestId('add-workstation-empty'));
+    await user.click(await screen.findByTestId('get-install-command'));
     await screen.findByTestId('install-command');
 
     status = {
@@ -182,6 +212,7 @@ describe('Add a workstation wizard', () => {
     const user = userEvent.setup();
     wrap();
     await user.click(await screen.findByTestId('add-workstation-empty'));
+    await user.click(await screen.findByTestId('get-install-command'));
     await screen.findByTestId('install-command');
     status = {
       ...baseStatus('done'),
@@ -206,6 +237,7 @@ describe('Add a workstation wizard', () => {
     const user = userEvent.setup();
     wrap();
     await user.click(await screen.findByTestId('add-workstation-empty'));
+    await user.click(await screen.findByTestId('get-install-command'));
     await screen.findByTestId('install-command');
     status = baseStatus('expired');
     expect(await screen.findByTestId('install-failure', {}, { timeout: 5000 })).toHaveTextContent('expired');
@@ -224,6 +256,7 @@ describe('Add a workstation wizard', () => {
     );
     wrap();
     await user.click(await screen.findByTestId('add-workstation-empty'));
+    await user.click(await screen.findByTestId('get-install-command'));
     expect(await screen.findByTestId('no-release')).toBeInTheDocument();
   });
 
@@ -233,6 +266,90 @@ describe('Add a workstation wizard', () => {
     await user.click(await screen.findByTestId('add-workstation-empty'));
     await user.click(await screen.findByTestId('pair-with-code'));
     expect(await screen.findByRole('button', { name: 'Generate pairing code' })).toBeInTheDocument();
+  });
+});
+
+describe('Add a workstation: the code is asked for only on a click (GWP-801)', () => {
+  it('opening /settings/computers?add=1 sends no code request and asks no two-factor question', async () => {
+    wrap(['/settings/computers?add=1']);
+    expect(await screen.findByTestId('add-workstation')).toBeInTheDocument();
+    expect(screen.getByTestId('install-steps')).toBeInTheDocument();
+    expect(screen.getByTestId('get-install-command')).toBeEnabled();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(created).toEqual([]);
+    expect(screen.queryByText("Confirm it's you")).toBeNull();
+  });
+
+  it('changing the system or where before the button sends no request', async () => {
+    const user = userEvent.setup();
+    wrap(['/settings/computers?add=1']);
+    await screen.findByTestId('get-install-command');
+    await user.click(screen.getByTestId('os-windows'));
+    await user.click(screen.getByTestId('where-server'));
+    await user.click(screen.getByTestId('os-macos'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(created).toEqual([]);
+    expect(screen.queryByTestId('install-command')).toBeNull();
+  });
+
+  it('a click sends exactly one request, and the two-factor question then shows the command', async () => {
+    const user = userEvent.setup();
+    needStepUp = true;
+    wrap(['/settings/computers?add=1']);
+    await user.click(await screen.findByTestId('get-install-command'));
+    expect(await screen.findByText("Confirm it's you")).toBeInTheDocument();
+    expect(created).toHaveLength(1);
+    await user.type(screen.getByLabelText('Code'), '123456');
+    await user.click(screen.getByTestId('step-up-submit'));
+    expect(await screen.findByTestId('install-command')).toHaveTextContent('install.sh');
+    expect(created).toHaveLength(2);
+  });
+
+  it('cancelling the two-factor question returns to the same step with the button enabled and no error', async () => {
+    const user = userEvent.setup();
+    needStepUp = true;
+    wrap(['/settings/computers?add=1']);
+    const button = await screen.findByTestId('get-install-command');
+    await user.click(button);
+    await screen.findByText("Confirm it's you");
+    await user.click(
+      within(screen.getByRole('dialog', { name: "Confirm it's you" })).getByRole('button', {
+        name: 'Cancel',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByText("Confirm it's you")).toBeNull());
+
+    const wizard = screen.getByTestId('add-workstation');
+    expect(wizard).toBeInTheDocument();
+    expect(screen.getByTestId('install-steps')).toBeInTheDocument();
+    expect(screen.getByTestId('get-install-command')).toBeEnabled();
+    expect(screen.getByTestId('get-install-command')).toHaveAttribute('aria-busy', 'false');
+    expect(within(wizard).queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('install-command')).toBeNull();
+    expect(created).toHaveLength(1);
+
+    // the button still works: a second click asks the question again
+    await user.click(screen.getByTestId('get-install-command'));
+    expect(await screen.findByText("Confirm it's you")).toBeInTheDocument();
+    expect(created).toHaveLength(2);
+  });
+
+  it('closing the window removes add=1 from the address (replace), and a re-render at that address stays closed', async () => {
+    const user = userEvent.setup();
+    const view = wrap(['/start', '/settings/computers?add=1'], 1);
+    await screen.findByTestId('add-workstation');
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    await waitFor(() => expect(screen.queryByTestId('add-workstation')).toBeNull());
+    expect(probe.search).toBe('');
+    expect(probe.navigationType).toBe('REPLACE');
+
+    // a reload at the address the window left behind: the window and the question stay closed
+    view.unmount();
+    wrap(['/settings/computers' + probe.search]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('add-workstation')).toBeNull();
+    expect(created).toEqual([]);
+    expect(screen.queryByText("Confirm it's you")).toBeNull();
   });
 });
 

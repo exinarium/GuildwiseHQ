@@ -49,6 +49,7 @@ import {
   renderJson,
   renderLines,
   renderText,
+  statesOf,
 } from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
@@ -70,6 +71,7 @@ import { ClaudeCredentialStore, claudeAccountFile, claudeFile } from './integrat
 import { headlessAdapters, headlessEnv } from './integrations/headless.ts';
 import { JiraIntegration } from './integrations/jira.ts';
 import { isFailure, type Outcome } from './integrations/types.ts';
+import { leaveCommand, MAX_LEAVE_TIMEOUT_SEC } from './leave-command.ts';
 import { createLogger } from './log.ts';
 import { MergeCheckClient } from './merge-check/client.ts';
 import { createMergeCheckService } from './merge-check/main.ts';
@@ -130,7 +132,12 @@ import {
   instanceStartupPaths,
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
-import { type ConnectTarget, runTerminalLogin } from './setup/connect-terminal.ts';
+import {
+  aiSignInMethod,
+  type ConnectTarget,
+  runTerminalLogin,
+  terminalOwnsSignIn,
+} from './setup/connect-terminal.ts';
 import { involvementService } from './setup/involvement-service.ts';
 import { writeOffers } from './setup/offers.ts';
 import { devopsOfferService, type SafetyServiceDeps, safetyService } from './setup/safety-service.ts';
@@ -574,6 +581,8 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           organizations: pairings.map((e) => ({
             name: new URL(e.serverUrl).host,
             connected: running.some((r) => r.serverUrl === e.serverUrl && r.runner.client.isReady),
+            server: e.serverUrl,
+            computerId: e.workstationId,
           })),
         };
       },
@@ -851,6 +860,7 @@ async function doctor(opts: {
   json?: boolean;
   lines?: boolean;
   only?: string;
+  states?: string;
 }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   let paths = runnerPaths(root);
@@ -863,9 +873,10 @@ async function doctor(opts: {
     // not paired: the config check below reports it
   }
   const probes = realDoctorProbes({ root, paths, others });
+  const fixPlatform = fixPlatformOf(platform(), process.env, readOsRelease());
   if (!opts.json && !opts.lines) {
     const evals = await evaluateDoctor(probes);
-    for (const l of renderText(evals)) console.log(l);
+    for (const l of renderText(evals, fixPlatform)) console.log(l);
     if (exitCodeOf(evals) === 1) process.exitCode = 1;
     return;
   }
@@ -881,10 +892,9 @@ async function doctor(opts: {
   } finally {
     Object.assign(console, saved);
   }
+  const states = statesOf(opts.states);
   process.stdout.write(
-    opts.lines
-      ? renderLines(buildReport(evals), fixPlatformOf(platform(), process.env, readOsRelease()), opts.only)
-      : renderJson(evals),
+    opts.lines ? renderLines(buildReport(evals, states), fixPlatform, opts.only) : renderJson(evals, states),
   );
   if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }
@@ -1573,7 +1583,7 @@ async function connectCommand(
     throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
   if (!opts.terminal)
     throw new Error('Add --terminal: the sign-in shows a link and a code in this terminal.');
-  const { adapters } = headlessAdapters(pairingPaths(opts));
+  const { env, adapters } = headlessAdapters(pairingPaths(opts));
   const kind = target === 'ai' ? 'claude-code' : 'github';
   const adapter = adapters.get(kind);
   if (!adapter?.begin) throw new Error('This runner cannot sign in to that from the terminal.');
@@ -1582,15 +1592,19 @@ async function connectCommand(
   const { spawnLoginProcess } = await import('./integrations/pty.ts');
   const seconds = Number(opts.timeout ?? '600');
   const { terminalPrompter } = await import('./setup/prompt.ts');
+  // macOS with a person at the terminal: Claude runs on that terminal itself (`pty.ts`, the script-tty plan)
+  const ownsTerminal =
+    target === 'ai' && terminalOwnsSignIn(process.platform, !!process.stdin.isTTY, !!process.stdout.isTTY);
   process.exitCode = await runTerminalLogin({
     target: target as ConnectTarget,
     status: () => adapter.status(instance),
-    begin: async () => {
-      if (target === 'github') return begin(instance, 'device', {});
-      const main = await begin('', 'claude_login', {});
-      return 'error' in main ? begin('', 'setup_token', {}) : main;
-    },
-    spawn: spawnLoginProcess,
+    // one method, chosen once: the one that can work for this mode and platform (no silent second attempt)
+    begin: async () =>
+      target === 'github'
+        ? begin(instance, 'device', {})
+        : begin('', aiSignInMethod(env.runnerUserMode?.() ?? 'current', process.platform), {}),
+    spawn: ownsTerminal ? (s) => spawnLoginProcess({ ...s, terminal: true }) : spawnLoginProcess,
+    terminalOwnsInput: ownsTerminal,
     out: (l) => console.log(l),
     interactive: Boolean(process.stdin.isTTY),
     confirm: (q, d) => terminalPrompter.confirm(q, d),
@@ -2063,6 +2077,11 @@ export function buildProgram(): Command {
       'print one tab-separated line per check: state, id, fix id, who runs the fix here, title, detail',
     )
     .option('--only <id>', 'with --lines: only the records of this check id')
+    .option(
+      '--states <n>',
+      'with --json or --lines: 2 prints the optional and warning states too (default 1: as ok and needs_you)',
+      '1',
+    )
     .action(doctor);
   program
     .command('fix <ids...>')
@@ -2106,6 +2125,20 @@ export function buildProgram(): Command {
     .option('--purge', "also delete that pairing's data directory (worktrees, clones, logs)")
     .option(...dataDirOpt)
     .action(unpair);
+  program
+    .command('leave <pairing>')
+    .description(
+      'tell the server this computer leaves (unlinks it there: cards released, token refused); the pairing stays here until `unpair`',
+    )
+    .option('--json', 'print the result as one JSON line')
+    .option(
+      '--timeout <seconds>',
+      `give up after this many seconds (default 15, at most ${MAX_LEAVE_TIMEOUT_SEC})`,
+    )
+    .option(...dataDirOpt)
+    .action(async (selector: string, opts: { dataDir?: string; json?: boolean; timeout?: string }) => {
+      process.exitCode = await leaveCommand(selector, opts);
+    });
   program
     .command('git-connect <provider>')
     .description(

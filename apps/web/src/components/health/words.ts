@@ -31,6 +31,19 @@ export const HEALTH_WORDS = {
   moveTo: (name: string) => `Move its work to ${name}`,
   // not drawn
   checksHere: 'Checks on this computer',
+  checksNext: (time: string) => `Next checks around ${time}.`,
+  checksTooOld: (name: string) =>
+    `No checks have arrived: Guildwise on ${name} is too old to send them. Update it.`,
+  checksAfterConnect: (name: string) =>
+    `No checks have arrived yet. They come about a minute after ${name} connects.`,
+  checksRunning: (name: string, time: string) =>
+    `No checks have arrived yet. ${name} is running them now; expected by ${time}.`,
+  checksNoAnswer: (name: string, time: string) =>
+    `No checks have arrived yet. ${name} did not answer when asked at ${time}.`,
+  checksExpected: (time: string) => `No checks have arrived yet. They are expected at ${time}.`,
+  checksOverdue: (time: string) => `No checks have arrived yet. They were expected at ${time}.`,
+  checksOverdueUnknown: 'No checks have arrived yet.',
+  checksAgainFrom: 'Check again from the Settings overview.',
   moveChoose: 'Move its work…',
   noTarget: 'Connect another computer to move its work.',
   chooseAnother: 'Choose another computer',
