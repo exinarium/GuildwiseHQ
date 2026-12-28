@@ -43,7 +43,7 @@ const stations = [
   station(WS_BAD, 'Win desk', [runtime('unsandboxed', 'Native Windows: allowUnsandboxed is set')]),
   station(WS_OK, 'Linux box', [runtime('enforced', 'bubblewrap + socat')]),
   station(WS_WIN, 'Win cold', [
-    runtime('unavailable', 'Native Windows: install the runner in WSL2 (docs/RUNNER.md)'),
+    runtime('unavailable', 'Native Windows: install the Guildwise app in WSL2 (docs/RUNNER.md)'),
   ]),
 ];
 const agent = (n: number, name: string, workstationId: string, sandbox: string | null) => ({
@@ -193,10 +193,10 @@ describe('sandbox advice follows the reported cause', () => {
   it.each([
     ['Native Windows: allowUnsandboxed is set', 'WSL2'],
     ['bwrap and socat not installed: install them', 'bubblewrap and socat'],
-    ['sandbox is set to "off" in the runner config', '"required"'],
+    ['private space is set to "off" in the config of the Guildwise app', '"required"'],
     ['test override: AOM_RUNNER_MOCK_SANDBOX=unsandboxed', 'test override'],
     [
-      "the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+      "the Guildwise app's macOS private space (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
       '/usr/bin/sandbox-exec',
     ],
   ])('%s', (reason, expected) => {
@@ -204,7 +204,7 @@ describe('sandbox advice follows the reported cause', () => {
   });
   it('the agent card sentence follows the reason too', () => {
     expect(agentWarning('Box', 'bwrap and socat not installed')).toBe(
-      'Runs without an OS sandbox on Box: an agent could read files your user can read, including the runner token. Install bubblewrap and socat to sandbox it.',
+      'Runs without a private space on Box: an agent could read files your user can read, including the token of the Guildwise app. Install bubblewrap and socat to give it a private space.',
     );
   });
   it('a Linux reason never recommends WSL2 only', () => {
@@ -228,7 +228,7 @@ describe('workstations page', () => {
       );
     const warning = within(bad).getByTestId('sandbox-warning');
     expect(warning).toHaveTextContent('without an OS sandbox');
-    expect(warning).toHaveTextContent('including the runner token');
+    expect(warning).toHaveTextContent('including the token of the Guildwise app');
     expect(warning).toHaveTextContent('Native Windows: allowUnsandboxed is set');
     expect(within(warning).getByRole('link')).toHaveAttribute(
       'href',
@@ -239,7 +239,7 @@ describe('workstations page', () => {
 
     const cold = screen.getByTestId('workstation-Win cold');
     expect(within(cold).getByTestId('sandbox-unavailable')).toHaveTextContent(
-      'Native Windows: install the runner in WSL2',
+      'Native Windows: install the Guildwise app in WSL2',
     );
     expect(within(cold).queryByTestId('sandbox-warning')).toBeNull();
 
@@ -263,7 +263,7 @@ describe('HR board', () => {
     const una = await screen.findByTestId('agent-Una');
     const w = await within(una).findByTestId('agent-sandbox-warning');
     expect(w).toHaveTextContent(
-      'Runs without an OS sandbox on Win desk: an agent could read files your user can read, including the runner token. Run the runner in WSL2, or on Linux with bubblewrap and socat, to sandbox it.',
+      'Runs without a private space on Win desk: an agent could read files your user can read, including the token of the Guildwise app. Run the Guildwise app in WSL2, or on Linux with bubblewrap and socat, to give it a private space.',
     );
     expect(within(w).getByRole('link')).toHaveAttribute('href', expect.stringContaining('RUNNER.md'));
     expect(within(screen.getByTestId('agent-Ede')).queryByTestId('agent-sandbox-warning')).toBeNull();
@@ -298,16 +298,16 @@ describe('hire form', () => {
 
   it('requires the confirm checkbox to hire onto an unsandboxed workstation', async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_BAD);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_BAD);
     expect(await within(form).findByTestId('hire-sandbox-warning')).toHaveTextContent(
-      'Runs without an OS sandbox on Win desk',
+      'Runs without a private space on Win desk',
     );
     await user.type(within(form).getByLabelText('Name'), 'Newt');
     await user.click(within(form).getByRole('button', { name: 'Hire' }));
     expect(await within(form).findByText(/Confirm that you accept/)).toBeInTheDocument();
     expect(hired).toBeUndefined();
 
-    await user.click(within(form).getByRole('checkbox', { name: /runs without an OS sandbox/ }));
+    await user.click(within(form).getByRole('checkbox', { name: /runs without a private space/ }));
     await user.click(within(form).getByRole('button', { name: 'Hire' }));
     await waitFor(() =>
       expect(hired).toMatchObject({ name: 'Newt', workstationId: WS_BAD, acknowledgeUnsandboxed: true }),
@@ -316,7 +316,7 @@ describe('hire form', () => {
 
   it('shows no warning or checkbox for a sandboxed workstation, and asks again for another unsandboxed one', async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     expect(within(form).queryByTestId('hire-sandbox-warning')).toBeNull();
     expect(within(form).queryByRole('checkbox')).toBeNull();
     await user.type(within(form).getByLabelText('Name'), 'Fern');
@@ -326,7 +326,7 @@ describe('hire form', () => {
 
   it("an empty Skills box hires with the role's skills", async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     await user.type(within(form).getByLabelText('Name'), 'Sage');
     await user.click(within(form).getByRole('button', { name: 'Hire' }));
     await waitFor(() => expect(hired).toMatchObject({ name: 'Sage' }));
@@ -336,7 +336,7 @@ describe('hire form', () => {
 
   it('sends typed skills as typed', async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     await user.type(within(form).getByLabelText('Name'), 'Rowan');
     await user.type(within(form).getByLabelText(/Skills/), 'bmad-prd, git');
     await user.click(within(form).getByRole('button', { name: 'Hire' }));
@@ -374,7 +374,7 @@ describe('hire form: where the new agent may work', () => {
     const form = await screen.findByRole('form', { name: 'Hire agent' });
     await within(form).findByRole('option', { name: /Win desk/ });
     await within(form).findByTestId('hire-editor');
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     return { user, form };
   }
 

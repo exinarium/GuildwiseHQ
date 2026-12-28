@@ -193,14 +193,14 @@ export function HireDialog({
     const errs: Record<string, string> = {};
     if (!role) errs.role = 'Choose a role';
     if (unsandboxed && !ackUnsandboxed)
-      errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed workstation';
+      errs.sandbox = 'Confirm that you accept hiring onto a computer without a private space';
     if (!name.trim()) errs.name = 'A name is required';
     if (runtimeProblem) errs.runtime = runtimeProblem;
     if (writeLimit.problem) errs.runtime = writeLimit.problem;
     if (effectiveAccess.allowed !== null && effectiveAccess.allowed.length === 0)
       errs.access = 'Pick at least one project, or allow any project';
-    if (!effectiveStation) errs.workstation = 'Add a workstation first';
-    if (officeRefused) errs.workstation = 'This workstation does office work only';
+    if (!effectiveStation) errs.workstation = 'Add a computer first';
+    if (officeRefused) errs.workstation = 'This computer does office work only';
     setErrors(errs);
     if (Object.keys(errs).length || !role) return;
     const typedSkills = skills
@@ -247,7 +247,7 @@ export function HireDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Hire agent"
-      description="Hire an agent onto one of your workstations."
+      description="Hire an agent onto one of your computers."
     >
       {!draft && (
         <div className="mb-3" data-testid="hire-source">
@@ -316,12 +316,12 @@ export function HireDialog({
               ))}
             </Select>
             <Select
-              label="Workstation"
+              label="Computer"
               value={effectiveStation}
               onChange={(e) => setWorkstationId(e.target.value)}
               error={errors.workstation}
             >
-              {activeStations.length === 0 && <option value="">No workstation paired</option>}
+              {activeStations.length === 0 && <option value="">No computer paired</option>}
               {activeStations.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name} {w.connected ? '(connected)' : '(offline)'}
@@ -469,7 +469,7 @@ export function HireDialog({
                   aria-describedby={errors.sandbox ? 'hire-sandbox-error' : undefined}
                   className="mt-1"
                 />
-                <span>I understand this agent runs without an OS sandbox on {station.name}</span>
+                <span>I understand this agent runs without a private space on {station.name}</span>
               </label>
               {errors.sandbox && (
                 <p id="hire-sandbox-error" role="alert" className="text-sm text-danger">

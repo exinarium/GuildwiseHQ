@@ -220,7 +220,7 @@ describe('Settings > Ada: each switch saves', () => {
     );
     await screen.findByTestId('involvement-tab');
     await userEvent.click(within(row('card_cancel')).getByRole('button', { name: 'Ask me' }));
-    expect(await screen.findByText(/Confirm what you hand to Ada\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Confirm what you hand to Cora\./)).toBeInTheDocument();
   });
 });
 

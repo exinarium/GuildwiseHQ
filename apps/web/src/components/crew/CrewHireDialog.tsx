@@ -85,7 +85,8 @@ export function CrewHireDialog({
     if (!station) errs.station = NO_COMPUTER_ROW;
     if (writeLimit.problem) errs.station = writeLimit.problem;
     if (!manager && !effectiveProject) errs.project = PICK_A_PROJECT;
-    if (unsandboxed && !acked) errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed computer';
+    if (unsandboxed && !acked)
+      errs.sandbox = 'Confirm that you accept hiring onto a computer without a private space';
     setErrors(errs);
     if (Object.keys(errs).length || !station) return;
     const body: HireCrewRequest = {

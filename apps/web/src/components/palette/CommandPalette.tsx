@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import {
@@ -366,7 +367,7 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
         )}
 
         {(agents.data?.length ?? 0) > 0 && (
-          <Command.Group heading={<GroupHeading>Agents</GroupHeading>}>
+          <Command.Group heading={<GroupHeading>Team</GroupHeading>}>
             {agents.data
               ?.filter((a) => a.status !== 'retired')
               .map((a) => (
@@ -401,7 +402,7 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
       </Command.List>
       {askCeo.isError && (
         <p role="alert" className="border-t border-line px-4 py-2 text-xs text-danger">
-          Could not open the chat with {ctx.askCeo?.name ?? 'the CEO'}. Try again.
+          Could not open the chat with {ctx.askCeo?.name ?? DEFAULT_CEO_NAME}. Try again.
         </p>
       )}
       <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-xs text-subtle">

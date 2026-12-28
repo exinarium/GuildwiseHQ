@@ -77,12 +77,12 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   intake: {
     title: 'Intake',
-    body: 'Bring in tickets from Jira or GitHub, one at a time in a chat or many at once on the Batch tab. Guildwise HQ turns each one into a card with the details filled in and asks you only about what is missing; the Owner can also hand a ticket to the CEO with Tell your CEO.',
+    body: 'Bring in tickets from Jira or GitHub, one at a time in a chat or many at once on the Batch tab. Guildwise HQ turns each one into a card with the details filled in and asks you only about what is missing; the Owner can also hand a ticket to Ada with Tell Ada.',
     more: 'intake-and-outbox#intake',
   },
   discovery: {
     title: 'Discovery',
-    body: 'Turn an idea into a brief or a PRD. An analyst interviews you one question at a time, keeps ideas, assumptions and decisions in a side panel, and drafts the document with you; your CEO can join. Approve the PRD and hand it to the BA to get cards.',
+    body: 'Turn an idea into a brief or a PRD. An analyst interviews you one question at a time, keeps ideas, assumptions and decisions in a side panel, and drafts the document with you; Ada can join. Approve the PRD and hand it to the BA to get cards.',
     more: 'discovery#start',
   },
   boardroom: {
@@ -122,12 +122,12 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   'org-chart': {
     title: 'Org chart',
-    body: 'The team drawn as a chart: each agent with its face, status and workstation, grouped by department and by who reports to whom. Filter it by project and click an agent for its card.',
+    body: 'The team drawn as a chart: each agent with its face, status and computer, grouped by department and by who reports to whom. Filter it by project and click an agent for its card.',
     more: 'org-chart-and-design#org-chart',
   },
   ceo: {
     title: 'CEO',
-    body: 'Your CEO, with tabs for Overview, Authority, Reporting & alerts, Persona & instructions, Memory, Tasks, Topics, Activity log and Workstations. It handles routine desk items before they reach you; use Ask followed by its name to chat with it.',
+    body: 'Ada, your CEO, with tabs for Overview, Authority, Reporting & alerts, Persona & instructions, Memory, Tasks, Topics, Activity log and Computers. It handles routine desk items before they reach you; use Ask followed by its name to chat with it.',
     more: 'your-ceo#talking',
   },
   org: {
@@ -136,8 +136,8 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     more: 'org-chart-and-design#custom-workflows',
   },
   workstations: {
-    title: 'Workstations',
-    body: 'The machines that run your agents: your own computer, a server (VPS) or a GitHub Codespace. Nothing runs until you have one: click Add a workstation and the wizard sets it up and shows its progress live.',
+    title: 'Computers',
+    body: 'The computers your team works on: your own computer, a server (VPS) or a GitHub Codespace. Nothing runs until you have one: click Add a computer and the wizard sets it up and shows its progress live.',
     more: 'workstations-and-installer#add-a-workstation',
   },
   releases: {
@@ -172,7 +172,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   vaults: {
     title: 'Vaults',
-    body: 'Folders of notes and documents that agents read. A git vault syncs to your workstations, and a project vault can also be a local folder, so agents work from the same knowledge you do.',
+    body: 'Folders of notes and documents that agents read. A git vault syncs to your computers, and a project vault can also be a local folder, so agents work from the same knowledge you do.',
     more: 'ledger-and-vaults#vaults',
   },
   capabilities: {
@@ -204,7 +204,7 @@ const navStep = (nav: keyof typeof NAV_STEPS & string): TourStep => {
 const VIDEO: TourStep = {
   id: 'video',
   title: 'Watch the 3-minute getting-started video',
-  body: 'A short voice-over goes from an empty organization to a team at work: the setup page, a workstation, a project and its repository, a lean team, a first card and a talk with the business analyst, an answer on the Desk, and the board moving by itself. Watch it now, or any time from Help, then take the tour.',
+  body: 'A short voice-over goes from an empty organization to a team at work: the setup page, a computer, a project and its repository, a lean team, a first card and a talk with the business analyst, an answer on the Desk, and the board moving by itself. Watch it now, or any time from Help, then take the tour.',
   more: 'getting-started#training-video',
   video: true,
   nextLabel: 'Next: take the tour',
@@ -306,8 +306,8 @@ const PLATFORM_STEPS: TourStep[] = [
   {
     id: 'platform-runners',
     target: 'platform-nav-runners',
-    title: 'Runners',
-    body: 'Runners check this server once a day and update themselves. Here you can pause the automatic updates and see when they are not happening.',
+    title: 'Guildwise apps',
+    body: 'Guildwise apps check this server once a day and update themselves. Here you can pause the automatic updates and see when they are not happening.',
     more: 'organizations-and-roles#platform-area',
   },
   {
@@ -379,7 +379,7 @@ export const stepUnavailable = (s: TourStep): boolean => !!s.video && !published
 
 /** The step to show after the last one of the list when the user has no workstation yet. */
 export const WORKSTATION_OFFER = {
-  label: 'Add a workstation',
+  label: 'Add a computer',
   to: '/settings/computers?add=1',
-  text: 'You have no workstation yet, and agents need one to run. Add one now: the wizard installs everything for you.',
+  text: 'You have no computer yet, and your team needs one to work. Add one now: the wizard installs everything for you.',
 };

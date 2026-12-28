@@ -6,8 +6,8 @@ import { Badge, Button, Callout, Dialog, ErrorBox, Skeleton } from '../ui.tsx';
 
 const KEY_TEXT: Record<AgentMayDo['provider']['keySource'], string> = {
   org: 'The organization’s key (counted against its monthly cap)',
-  workstation: 'Its owner’s own key on the workstation (not counted against the organization)',
-  login: 'A subscription login on the workstation',
+  workstation: 'Its owner’s own key on the computer (not counted against the organization)',
+  login: 'A subscription login on the computer',
   unknown: 'Not known yet: it has not done any billed work',
 };
 

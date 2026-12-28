@@ -166,7 +166,7 @@ function SheetForm({
     if (!name.trim()) errs.name = 'A name is required';
     if (allowedProjectIds !== null && allowedProjectIds.length === 0) errs.project = NO_PROJECT_PICK;
     if (unsandboxed && !acked)
-      errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed workstation';
+      errs.sandbox = 'Confirm that you accept hiring onto a computer without a private space';
     if (runtimeProblem) errs.runtime = runtimeProblem;
     if (writeLimit.problem) errs.runtime = writeLimit.problem;
     if (!effectiveComputer) errs.computer = 'Connect a computer first';
@@ -351,7 +351,7 @@ function SheetForm({
                   onChange={(e) => setAckedFor(e.target.checked ? ackKey : '')}
                   className="mt-1"
                 />
-                <span>I understand this agent runs without an OS sandbox on {station.name}</span>
+                <span>I understand this agent runs without a private space on {station.name}</span>
               </label>
               {errors.sandbox && (
                 <p role="alert" className="text-sm text-danger">

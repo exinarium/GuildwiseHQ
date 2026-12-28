@@ -33,7 +33,7 @@ export function OrgBanner({
     <div className="mx-auto w-full space-y-2 px-4 pt-4 sm:px-6 lg:px-8" data-testid="org-banners">
       {simulation && (
         <Callout tone="warning" role="status" title="Simulation" data-testid="simulation-banner">
-          This is a simulation organization. Your agents work on a simulated workstation, so nothing real is
+          This is a simulation organization. Your team works on a simulated computer, so nothing real is
           built, nothing is billed, and emails are marked [Simulation].
         </Callout>
       )}

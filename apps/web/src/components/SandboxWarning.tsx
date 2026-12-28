@@ -11,7 +11,7 @@ export function SandboxWarning({
   testId = 'sandbox-warning',
   role = 'note',
   docs = true,
-  lead = 'Warning: no OS sandbox.',
+  lead = 'Warning: no private space.',
 }: {
   children: ReactNode;
   testId?: string;
@@ -38,7 +38,7 @@ export function SandboxWarning({
               className="font-medium underline"
               data-testid="sandbox-docs-link"
             >
-              How to run the runner in WSL2
+              How to run the Guildwise app in WSL2
             </a>
           </>
         )}
@@ -54,7 +54,7 @@ export function SandboxUnavailable({ runtime, reason }: { runtime: string; reaso
       className="rounded-control border border-control bg-sunken px-3 py-2 text-sm text-fg"
       data-testid="sandbox-unavailable"
     >
-      <strong>{runtime} is unavailable:</strong> {reason ?? 'the OS sandbox cannot start'}.{' '}
+      <strong>{runtime} is unavailable:</strong> {reason ?? 'the private space cannot start'}.{' '}
       <a href={SANDBOX_DOCS_URL} target="_blank" rel="noreferrer" className="font-medium underline">
         Setup guide
       </a>

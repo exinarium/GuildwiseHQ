@@ -180,7 +180,7 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
       label: 'Computers',
       to: '/settings/computers',
       icon: Server,
-      aliases: ['Workstations'],
+      aliases: ['Computers'],
       group: 'organization',
       // a computer's Integrations page belongs to the Integrations entry
       match: (p) =>

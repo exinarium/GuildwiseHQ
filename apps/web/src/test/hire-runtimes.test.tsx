@@ -32,7 +32,7 @@ const runtimeInfo = (id: Runtime, unsandboxed: boolean) => ({
   available: true,
   capabilities: ['shell', 'edit'],
   sandbox: unsandboxed ? 'unsandboxed' : 'enforced',
-  ...(unsandboxed ? { sandboxReason: `${id} has no sandbox here` } : {}),
+  ...(unsandboxed ? { sandboxReason: `${id} has no private space here` } : {}),
   // opencode lists no built-in models: the workstation reports them
   ...(id === 'opencode' ? { models: [{ id: 'acme/coder', label: 'Acme Coder' }] } : {}),
   ...(id === 'claude-code'
@@ -215,7 +215,7 @@ describe('HireDialog on every runtime', () => {
         await user.selectOptions(select, rt);
         expect(screen.queryByTestId('hire-runtime-problem')).toBeNull();
         const warning = await screen.findByTestId('hire-sandbox-warning');
-        expect(warning).toHaveTextContent('Runs without an OS sandbox on Desk');
+        expect(warning).toHaveTextContent('Runs without a private space on Desk');
         // another runtime that has its sandbox: no warning
         const other = RUNTIMES.find((r) => r !== rt) as Runtime;
         await user.selectOptions(select, other);
@@ -224,7 +224,7 @@ describe('HireDialog on every runtime', () => {
         // back on the unsandboxed one: the hire needs the confirmation and carries the runtime
         await user.selectOptions(select, rt);
         await user.type(screen.getByLabelText('Name'), 'Ada');
-        await user.click(screen.getByRole('checkbox', { name: /runs without an OS sandbox on Desk/ }));
+        await user.click(screen.getByRole('checkbox', { name: /runs without a private space on Desk/ }));
         await user.click(screen.getByRole('button', { name: 'Hire' }));
         await waitFor(() => expect(posts('/api/agents')).toHaveLength(1));
         expect(posts('/api/agents')[0]).toMatchObject({ roleKey, runtime: rt, acknowledgeUnsandboxed: true });
@@ -271,12 +271,12 @@ describe('HireDialog, from a pack, on every runtime', () => {
       // the unsandboxed one: the warning names the workstation
       await user.selectOptions(select, rt);
       const warning = await screen.findByTestId('pack-hire-sandbox-warning');
-      expect(warning).toHaveTextContent('Runs without an OS sandbox on Desk');
+      expect(warning).toHaveTextContent('Runs without a private space on Desk');
       // without the confirmation the hire is held back
       await user.click(within(form).getByRole('button', { name: 'Hire' }));
       expect(await within(form).findByText(/Confirm that you accept hiring/)).toBeInTheDocument();
       expect(posts('/agents/hire')).toHaveLength(0);
-      await user.click(within(form).getByRole('checkbox', { name: /runs without an OS sandbox on Desk/ }));
+      await user.click(within(form).getByRole('checkbox', { name: /runs without a private space on Desk/ }));
       await user.click(within(form).getByRole('button', { name: 'Hire' }));
       await waitFor(() => expect(posts(`/api/packs/${PACK}/agents/hire`)).toHaveLength(1));
       expect(posts(`/api/packs/${PACK}/agents/hire`)[0]).toMatchObject({

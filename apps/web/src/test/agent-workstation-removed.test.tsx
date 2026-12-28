@@ -151,6 +151,6 @@ describe('agent whose workstation was removed', () => {
     wrap(<Agents />);
     const flagged = await screen.findAllByTestId('agent-workstation-removed');
     expect(flagged).toHaveLength(1);
-    expect(flagged[0]?.textContent).toContain('needs a new workstation');
+    expect(flagged[0]?.textContent).toContain('needs a new computer');
   });
 });

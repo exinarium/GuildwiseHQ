@@ -65,7 +65,7 @@ export function AgentMcpSection({
       {names.length === 0 ? (
         <p className="mt-2 text-xs text-subtle" data-testid="agent-mcp-none">
           No plugin MCP servers found. Install and enable a Claude Code plugin that provides one on a
-          connected workstation.
+          connected computer.
         </p>
       ) : (
         <ul className="mt-2 flex flex-col gap-2">

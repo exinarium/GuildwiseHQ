@@ -101,7 +101,7 @@ export function MoveAllAgentsDialog({
       open={!!source}
       onOpenChange={(o) => !o && close()}
       title={`Move all agents from ${source?.name ?? ''}`}
-      description="Each agent keeps its name, history, projects, runtime and model; the old sandboxes stay behind."
+      description="Each agent keeps its name, history, projects, runtime and model; the old private spaces stay behind."
     >
       {source && result && (
         <div className="flex flex-col gap-3" data-testid="move-all-result">
@@ -130,7 +130,7 @@ export function MoveAllAgentsDialog({
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             {result.blocked.length > 0 && (
               <Button className="min-h-11 w-full sm:w-auto" onClick={again}>
-                Move the rest to another workstation
+                Move the rest to another computer
               </Button>
             )}
             <Button variant="primary" className="min-h-11 w-full sm:w-auto" onClick={close}>
@@ -151,14 +151,14 @@ export function MoveAllAgentsDialog({
         >
           {targets.data && list.length === 0 ? (
             <p className="text-sm" data-testid="move-all-no-targets">
-              No other workstation in this organization.{' '}
+              No other computer in this organization.{' '}
               <Link to="/settings/computers" className="text-brand-text hover:underline">
                 Pair one on the Computers page.
               </Link>
             </p>
           ) : (
             <Select label="Move to" value={eff} onChange={(e) => setPick(e.target.value)}>
-              {list.length === 0 && <option value="">Loading workstations…</option>}
+              {list.length === 0 && <option value="">Loading computers…</option>}
               {list.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name} · {w.mine ? 'you' : w.ownerName} ({w.connected ? 'connected' : 'offline'})
@@ -199,7 +199,7 @@ export function MoveAllAgentsDialog({
                 onChange={(e) => setAck(e.target.checked)}
                 className="mt-1 size-5"
               />
-              <span>I understand these agents run without an OS sandbox on {station.name}</span>
+              <span>I understand these agents run without a private space on {station.name}</span>
             </label>
           )}
           <ErrorBox error={move.error ?? targets.error ?? preview.error} />

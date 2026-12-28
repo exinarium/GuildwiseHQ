@@ -19,7 +19,7 @@ const item = (): DeskItemDto =>
     subkind: 'playbook_workstation',
     status: 'open',
     routedTo: 'manager',
-    title: 'Eve wants to start "Brainstorm": which of your workstations should run it?',
+    title: 'Eve wants to start "Brainstorm": which of your computers should run it?',
     body: 'Eve started the playbook "Brainstorm" from your chat. Pick one of yours to start it there, or decline and nothing starts.',
     doing: null,
     options: [
@@ -70,7 +70,7 @@ describe('where an agent-started playbook runs (Q69)', () => {
   it('offers the person’s own workstations and starts it on the one picked', async () => {
     const user = userEvent.setup();
     const calls = renderItem();
-    const select = screen.getByLabelText('Workstation to run the playbook on');
+    const select = screen.getByLabelText('Computer to run the playbook on');
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Desk', 'Laptop']);
     await user.selectOptions(select, WS_B);
     await user.click(screen.getByTestId('desk-playbook-start'));
