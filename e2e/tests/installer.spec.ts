@@ -45,6 +45,10 @@ test('the empty Workstations page offers the guided setup and detects the system
   const wizard = page.getByTestId('add-workstation');
   await expect(wizard).toBeVisible();
   await expect(page.getByTestId('os-linux')).toHaveAttribute('aria-checked', 'true');
+  // nothing is requested (no two-factor question) until the person asks for the command
+  await expect(page.getByTestId('install-command')).toHaveCount(0);
+  await expect(page.getByTestId('get-install-command')).toBeEnabled();
+  await page.getByTestId('get-install-command').click();
   const command = page.getByTestId('install-command');
   await expect(command).toContainText(`curl -fsSL '${BASE_URL}/install/`);
   await expect(command).toContainText('| bash');
@@ -144,6 +148,8 @@ test('progress: waiting, then running, paired, health checks streaming in, done'
 
 test('a failed install shows help; starting over retires the old code', async () => {
   await page.getByTestId('add-workstation-button').click();
+  await page.getByTestId('get-install-command').click();
+  await expect(page.getByTestId('install-command')).toBeVisible();
   const command = (await page.getByTestId('install-command').innerText()).trim();
   const token = tokenOf(command);
   await report(token, {
@@ -178,6 +184,7 @@ test('"A server that is always on" shows the one-line Linux command and keeps th
   await expect(tile).toContainText('A server that is always on');
   await tile.click();
   await expect(tile).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('get-install-command').click();
   const command = page.getByTestId('install-command');
   await expect(command).toContainText(`curl -fsSL '${BASE_URL}/install/`);
   await expect(command).toContainText('| bash');

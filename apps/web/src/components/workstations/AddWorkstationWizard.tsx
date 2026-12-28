@@ -2,6 +2,7 @@ import type { InstallerOs, InstallerSession, InstallerStatus, InstallerStep } fr
 import { CircleAlert, CircleCheck, CircleDashed, Download, LifeBuoy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { isStepUpRefused } from '../../api/client.ts';
 import { useCreateInstaller, useInstallerStatus } from '../../api/queries/workstations.ts';
 import { ext } from '../../extension/index.ts';
 import {
@@ -71,24 +72,47 @@ export function AddWorkstationWizard({
 
   // Changing the system, or reopening, starts a new session: a new one-time code and link.
   const made = useRef<string>('');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new session only when the system changes or the dialog opens
-  useEffect(() => {
-    if (!open || (where !== 'local' && where !== 'server')) return;
-    const key = `${os}`;
-    if (made.current === key && session) return;
-    made.current = key;
+  // The person has asked for a command in this opening. Until then nothing is requested, so opening the window does
+  // not ask the "Confirm it's you" question; a cancelled question sends them back to the button.
+  const [wanted, setWanted] = useState(false);
+  const request = () => {
+    made.current = `${os}`;
     setSession(null);
-    create.mutate({ os, ...(name.trim() ? { name: name.trim() } : {}) }, { onSuccess: (s) => setSession(s) });
-  }, [open, os, where]);
+    create.mutate(
+      { os, ...(name.trim() ? { name: name.trim() } : {}) },
+      {
+        onSuccess: (s) => setSession(s),
+        onError: (e) => {
+          if (!isStepUpRefused(e)) return;
+          made.current = '';
+          setWanted(false);
+        },
+      },
+    );
+  };
+  // The button: the first press sets `wanted` and the effect sends the one request; a retry after an error sends it.
+  const getCommand = () => {
+    if (create.isPending) return;
+    if (wanted) request();
+    else setWanted(true);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new session only when the system changes, the dialog opens or the person asks
+  useEffect(() => {
+    if (!open || (!wanted && !session) || (where !== 'local' && where !== 'server')) return;
+    if (made.current === `${os}` && (session || create.isPending)) return;
+    request();
+  }, [open, os, where, wanted]);
 
   const close = (o: boolean) => {
     onOpenChange(o);
     if (!o) {
       made.current = '';
+      setWanted(false);
       setSession(null);
       create.reset();
     }
   };
+  const refused = isStepUpRefused(create.error);
 
   const st = status.data;
   return (
@@ -208,54 +232,72 @@ export function AddWorkstationWizard({
 
             <DesktopAppSection os={os} onOsChange={setOs} name={name} />
 
-            {create.isPending && !session && <Spinner label="Preparing your install command" />}
-            <ErrorBox error={create.error} onRetry={() => create.mutate({ os })} />
+            <section aria-labelledby="install-steps" className="flex flex-col gap-3">
+              <h3 id="install-steps" className="text-sm font-semibold text-fg">
+                2. Run the installer on that computer
+              </h3>
+              <ol className="flex flex-col gap-2" data-testid="install-steps">
+                {guideSteps(os).map((s, i) => (
+                  <li
+                    key={s.id}
+                    className="flex items-start gap-3 rounded-card border border-line bg-surface p-3"
+                  >
+                    <InstallArt kind={s.art} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-semibold text-fg">
+                        <span className="mr-1.5 text-subtle">{i + 1}.</span>
+                        {s.title}
+                      </p>
+                      <p className="mt-0.5 text-sm text-muted">{s.body}</p>
+                      {s.command &&
+                        (session ? (
+                          <CommandBox session={session} />
+                        ) : (
+                          // Stays mounted while the request runs, so a cancelled "Confirm it's you" returns focus here.
+                          <div className="mt-2 flex flex-col gap-2">
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={getCommand}
+                                aria-busy={create.isPending}
+                                data-testid="get-install-command"
+                              >
+                                Get the command
+                              </Button>
+                              {create.isPending && <Spinner inline label="Preparing your install command" />}
+                            </div>
+                            <p className="text-xs text-subtle">
+                              The command is made only when you ask. You may be asked to confirm it's you.
+                            </p>
+                            <ErrorBox error={refused ? null : create.error} onRetry={getCommand} />
+                          </div>
+                        ))}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <Disclosure summary="What will this change on my computer?" data-testid="what-it-does">
+                <ul className="list-disc space-y-1 pl-6 text-sm text-muted">
+                  {whatItDoes(os).map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-sm text-muted">
+                  You can read the whole script before you run it: use <strong>Download the script</strong>.
+                  It contains a one-time pairing code and this server's address, and no password or long-lived
+                  key.
+                </p>
+              </Disclosure>
+            </section>
 
             {session && (
-              <>
-                <section aria-labelledby="install-steps" className="flex flex-col gap-3">
-                  <h3 id="install-steps" className="text-sm font-semibold text-fg">
-                    2. Run the installer on that computer
-                  </h3>
-                  <ol className="flex flex-col gap-2" data-testid="install-steps">
-                    {guideSteps(os).map((s, i) => (
-                      <li
-                        key={s.id}
-                        className="flex items-start gap-3 rounded-card border border-line bg-surface p-3"
-                      >
-                        <InstallArt kind={s.art} />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-base font-semibold text-fg">
-                            <span className="mr-1.5 text-subtle">{i + 1}.</span>
-                            {s.title}
-                          </p>
-                          <p className="mt-0.5 text-sm text-muted">{s.body}</p>
-                          {s.command && <CommandBox session={session} />}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                  <Disclosure summary="What will this change on my computer?" data-testid="what-it-does">
-                    <ul className="list-disc space-y-1 pl-6 text-sm text-muted">
-                      {whatItDoes(os).map((l) => (
-                        <li key={l}>{l}</li>
-                      ))}
-                    </ul>
-                    <p className="mt-2 text-sm text-muted">
-                      You can read the whole script before you run it: use{' '}
-                      <strong>Download the script</strong>. It contains a one-time pairing code and this
-                      server's address, and no password or long-lived key.
-                    </p>
-                  </Disclosure>
-                </section>
-
-                <section aria-labelledby="install-progress" className="flex flex-col gap-3">
-                  <h3 id="install-progress" className="text-sm font-semibold text-fg">
-                    3. Watch it connect
-                  </h3>
-                  <Progress session={session} status={st} onClose={() => close(false)} />
-                </section>
-              </>
+              <section aria-labelledby="install-progress" className="flex flex-col gap-3">
+                <h3 id="install-progress" className="text-sm font-semibold text-fg">
+                  3. Watch it connect
+                </h3>
+                <Progress session={session} status={st} onClose={() => close(false)} />
+              </section>
             )}
 
             <p className="border-t border-line pt-3 text-sm text-muted">
