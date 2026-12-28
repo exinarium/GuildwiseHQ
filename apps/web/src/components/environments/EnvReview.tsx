@@ -1,10 +1,12 @@
 import {
   type BuildCommandLineDto,
   blockersFor,
+  type ComputerWaitDto,
   type OwnScriptPreview,
   type planChanges,
   type SetupPreviewDto,
 } from '@aom/shared';
+import { ComputerWaitNotice } from '../ComputerWaitNotice.tsx';
 import { FoundChanges } from '../delivery/setup/FoundChanges.tsx';
 import { Button, Callout, ErrorBox, Spinner } from '../ui.tsx';
 import { type Answers, plainLint, restartWords, whenText } from './answers.ts';
@@ -20,6 +22,7 @@ export function EnvReview({
   saving,
   written,
   failed,
+  wait = null,
   onSave,
   onAgain,
   onDone,
@@ -36,6 +39,8 @@ export function EnvReview({
   saving: boolean;
   written: boolean;
   failed: string | null;
+  /** What the computer does with the save, when there is something to say (never `sending` / `writing`). */
+  wait?: ComputerWaitDto | null;
   onSave: () => void;
   onAgain: () => void;
   onDone: () => void;
@@ -53,9 +58,12 @@ export function EnvReview({
   }>;
   const blocked = blockersFor(allChanges, answers.name).length > 0;
   const otherBlockers = blockersFor(allChanges).filter((c) => c.env !== answers.name);
+  const held = wait?.state === 'held';
   const saveOffReason = saving
     ? null
-    : previewing
+    : held
+      ? `Save is off while ${wait?.computer?.name ?? 'the computer'} waits for an approval.`
+      : previewing
       ? 'Save is off while the steps are being prepared.'
       : !preview
         ? 'Save is off until the steps are prepared. Choose Preview again.'
@@ -190,6 +198,15 @@ export function EnvReview({
         </Callout>
       ) : (
         <>
+          {wait && (
+            <ComputerWaitNotice
+              wait={wait}
+              closable
+              testId="env-save-wait"
+              onSaveAgain={held ? undefined : onSave}
+              saveAgainBusy={saving}
+            />
+          )}
           {failed && (
             <Callout tone="danger" title="The computer could not save it" data-testid="review-failed">
               {failed}
@@ -209,7 +226,7 @@ export function EnvReview({
               variant="primary"
               onClick={onSave}
               loading={saving}
-              disabled={!preview?.ok || errors.length > 0 || blocked || saving}
+              disabled={!preview?.ok || errors.length > 0 || blocked || saving || held}
               data-testid="review-save"
             >
               Save

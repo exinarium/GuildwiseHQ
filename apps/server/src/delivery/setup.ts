@@ -41,6 +41,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import { projectScope, runnerActor, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { listProposalDtos, openQuestionsOf, openScan, scanProblemFor } from '../commands/setup-proposals.ts';
+import { holdsForCommands, waitComputer } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -55,6 +56,7 @@ import { workingSetup } from './environments.ts';
 import { modeHistory, releasesPaused } from './mode.ts';
 import { moveBlockedReason } from './move.ts';
 import { listProbeDtos, setupBlockedReason } from './probes.ts';
+import { type PublishView, publishView, type StoredPublish } from './publish-wait.ts';
 import {
   guidedEnvsWithoutDryRun,
   loadRecipeRow,
@@ -104,6 +106,31 @@ async function targetsOf(db: Queryable, projectId: string): Promise<Array<Record
 }
 
 // -------------------------------------------------------------------------------------------------------- state
+
+/**
+ * The publish as the page shows it: a held save stays pending (and says so), a refusal or an expiry is a failure with a
+ * plain reason, a write nobody picked up in time is never delivered any more. Computer details only for its owner.
+ */
+async function publishOf(ctx: Ctx, viewerId: string, lp: StoredPublish): Promise<PublishView> {
+  const cmd = await one<{ workstation_id: string; sent_at: Date | null; created_at: Date }>(
+    ctx.pool,
+    `SELECT workstation_id, sent_at, created_at FROM runner_commands WHERE id::text=$1`,
+    [lp.commandId],
+  );
+  const runners = ctx.services.runners;
+  const hold = (await holdsForCommands(ctx.pool, runners, viewerId, [lp.commandId])).get(lp.commandId) ?? null;
+  const wsId = cmd?.workstation_id ?? null;
+  const pending = lp.status === 'pending' && !hold;
+  return publishView({
+    lp,
+    command: cmd ? { sentAt: cmd.sent_at, createdAt: cmd.created_at } : null,
+    hold,
+    online: !!wsId && runners.isOnline(wsId),
+    computer: pending ? await waitComputer(ctx.pool, runners, viewerId, wsId) : null,
+    now: ctx.clock.now().getTime(),
+    ttlMs: RECIPE_WRITE_TTL_MS,
+  });
+}
 
 export async function getSetupState(
   ctx: Ctx,
@@ -183,9 +210,11 @@ export async function getSetupState(
   // A draft is "unfinished" only while it differs from what was published: a save appends DraftSaved and then Published, so a
   // draft that was not touched after its newest publish (pending or written) is just the saved setup. A failed publish, or an
   // edit after it, keeps the draft. (Derived here, so replay needs nothing new.)
+  const publish = lp ? await publishOf(ctx, user.id, lp) : null;
   const draftIsPublished =
     !!lp &&
-    (lp.status === 'written' || lp.status === 'pending') &&
+    !!publish &&
+    (publish.status === 'written' || publish.status === 'pending') &&
     !!draft?.updated_at &&
     +new Date(lp.at) >= +new Date(draft.updated_at);
   const dryRunOk: string[] = [];
@@ -244,17 +273,17 @@ export async function getSetupState(
             (e) => e.name,
           ),
     },
-    publish: lp
-      ? {
-          setupHash: lp.setupHash,
-          commandId: lp.commandId,
-          // a write nobody picked up in time is never delivered any more
-          ...(lp.status === 'pending' && ctx.clock.now().getTime() - Date.parse(lp.at) > RECIPE_WRITE_TTL_MS
-            ? { status: 'failed' as const, error: 'The computer did not pick this up in time. Save again.' }
-            : { status: lp.status, error: lp.error ?? null }),
-          at: lp.at,
-        }
-      : null,
+    publish:
+      lp && publish
+        ? {
+            setupHash: lp.setupHash,
+            commandId: lp.commandId,
+            status: publish.status,
+            error: publish.error,
+            at: lp.at,
+            wait: publish.wait,
+          }
+        : null,
     targets: targetDtos,
     workstations,
     probes: await listProbeDtos(ctx.pool, projectId, {

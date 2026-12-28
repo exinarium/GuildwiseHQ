@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ComputerWaitComputer,
   DESK_SUBKIND,
   type DeskDecisionDevice,
   type HeldItem,
@@ -463,6 +464,103 @@ export async function holdDtosByDeskItem(
       canRelayDeny: online && conn?.relaysHeldDeny === true && r.closed_at == null,
       denyRequestedAt: denyError ? null : iso(r.deny_requested_at),
       denyError: denyError ?? null,
+    });
+  }
+  return out;
+}
+
+/** The rule of every hold view (Desk, card page, approvals page): only the computer's owner sees what it holds. */
+export const maySeeComputerHolds = (viewerId: string | null | undefined, ownerId: string | null | undefined): boolean =>
+  !!viewerId && !!ownerId && viewerId === ownerId;
+
+/** The newest hold of a command, as a page that waits on it may show it. */
+export interface CommandHold {
+  open: boolean;
+  closeReason: string | null;
+  /** Null unless the viewer may see that computer's holds. */
+  computer: ComputerWaitComputer | null;
+}
+
+/** The first-time questions on that computer are not finished (its runner reported the `setup` local step). */
+export const setupPendingOn = (runners: RunnerRegistry, workstationId: string): boolean =>
+  runners.isOnline(workstationId) && !!runners.get(workstationId)?.localSteps?.some((s) => s.kind === 'setup');
+
+/** What a page may show of the computer a command waits on when it holds nothing for it (name, connected). */
+export async function waitComputer(
+  db: Queryable,
+  runners: RunnerRegistry,
+  viewerId: string | null,
+  workstationId: string | null,
+): Promise<ComputerWaitComputer | null> {
+  if (!workstationId) return null;
+  const w = await one<{ id: string; name: string; user_id: string | null }>(
+    db,
+    `SELECT id, name, user_id FROM workstations WHERE id=$1`,
+    [workstationId],
+  );
+  if (!w || !maySeeComputerHolds(viewerId, w.user_id)) return null;
+  return {
+    workstationId: w.id,
+    name: w.name,
+    online: runners.isOnline(w.id),
+    holdId: null,
+    reason: setupPendingOn(runners, w.id) ? 'setup' : null,
+    approveCommand: null,
+    deskItemId: null,
+    expiresAt: null,
+  };
+}
+
+/**
+ * The newest hold of each command (an open one first), with what the page may show. The computer's name, the approve
+ * command and the Desk item go only to that computer's owner ({@link maySeeComputerHolds}); everyone else gets null.
+ */
+export async function holdsForCommands(
+  db: Queryable,
+  runners: RunnerRegistry,
+  viewerId: string | null,
+  commandIds: string[],
+): Promise<Map<string, CommandHold>> {
+  const out = new Map<string, CommandHold>();
+  const ids = commandIds.filter((id) => typeof id === 'string' && id.length > 0);
+  if (!ids.length) return out;
+  const list = await rows<{
+    command_id: string;
+    hold_id: string;
+    workstation_id: string;
+    closed_at: Date | null;
+    close_reason: string | null;
+    approve_command: string | null;
+    desk_item_id: string | null;
+    expires_at: Date;
+    ws_name: string;
+    ws_user_id: string | null;
+  }>(
+    db,
+    `SELECT DISTINCT ON (h.command_id) h.command_id, h.hold_id, h.workstation_id, h.closed_at, h.close_reason,
+            h.approve_command, h.desk_item_id, h.expires_at, w.name AS ws_name, w.user_id AS ws_user_id
+       FROM workstation_holds h JOIN workstations w ON w.id = h.workstation_id
+      WHERE h.command_id = ANY($1::text[])
+      ORDER BY h.command_id, (h.closed_at IS NULL) DESC, h.held_at DESC`,
+    [ids],
+  );
+  for (const r of list) {
+    const mine = maySeeComputerHolds(viewerId, r.ws_user_id);
+    out.set(r.command_id, {
+      open: r.closed_at == null,
+      closeReason: r.close_reason ?? null,
+      computer: mine
+        ? {
+            workstationId: r.workstation_id,
+            name: r.ws_name,
+            online: runners.isOnline(r.workstation_id),
+            holdId: r.hold_id,
+            reason: setupPendingOn(runners, r.workstation_id) ? 'setup' : null,
+            approveCommand: r.approve_command && localCommandOk(r.approve_command) ? r.approve_command : null,
+            deskItemId: r.desk_item_id ?? null,
+            expiresAt: iso(r.expires_at) as string,
+          }
+        : null,
     });
   }
   return out;
