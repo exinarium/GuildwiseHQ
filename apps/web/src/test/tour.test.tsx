@@ -189,7 +189,7 @@ describe('the tour steps', () => {
     expect(health).not.toMatch(/Add a workstation/);
   });
 
-  it('the texts describe the 2.0 screens: Home, Settings, Ask DevOps and Help', () => {
+  it('the texts describe the 2.0 screens: Home, Settings and Help', () => {
     const by = (id: string) => tourSteps('manager', new Set(ALL_NAV)).find((s) => s.id === id);
     const home = by('home')?.body ?? '';
     expect(home).not.toMatch(/board of the project/);
@@ -197,10 +197,7 @@ describe('the tour steps', () => {
     expect(home).toMatch(/current project/);
     expect(by('settings')?.body).toMatch(/More pages/);
     expect(by('settings')?.body).toMatch(/Computers, AI accounts/);
-    const ask = by('ask-devops');
-    expect(ask?.target).toBe('ask-devops');
-    expect(ask?.body).not.toMatch(/Ask followed by/);
-    expect(ask?.body).toMatch(/wrench/);
+    expect(by('ask-devops')).toBeUndefined();
     const help = by('help');
     expect(help?.body).toMatch(/account menu/);
     expect(help?.body).not.toMatch(/Help is under Settings/);
