@@ -315,8 +315,8 @@ test('not installed: the six drawn lines wait, with the code fields and "Set up 
   await expect(page.getByRole('heading', { name: 'Guildwise setup' })).toBeVisible();
   const titles = [
     'Check this computer',
-    'Install the sandbox and a separate account for the agents',
-    "Build the agents' private space",
+    'Install the tools and the separate account that keep your team apart',
+    "Build your team's private space",
     'Choose how careful to be',
     'Create your approval passkey',
     'Connect to your organization',
@@ -326,7 +326,7 @@ test('not installed: the six drawn lines wait, with the code fields and "Set up 
   // figures, which are not known before the runner answers
   const sentences = [
     'Not checked yet.',
-    'Agents cannot see your documents or your own account.',
+    'Your team cannot see your documents or your own account.',
     'A locked room on this computer for code and tools.',
     'One choice now. You can change the details later.',
     'Your passkey signs your approvals.',
@@ -383,7 +383,7 @@ test('approving installs the runner behind one prompt; the lines move, then A2 c
   await page.getByRole('button', { name: 'Try again as administrator' }).click();
   // the lines move as the installer reports (running spinner on the private space, the first lines ok)
   await expect(step('Check this computer').getByRole('img')).toHaveAttribute('aria-label', 'ok');
-  await expect(step("Build the agents' private space").getByRole('img')).toHaveAttribute(
+  await expect(step("Build your team's private space").getByRole('img')).toHaveAttribute(
     'aria-label',
     'running',
   );
@@ -442,7 +442,7 @@ test('Fix all, prompt approved: ONE prompt runs both admin fixes, the lines are 
   await expect(
     page.getByRole('alert').filter({ hasText: 'Administrator rights were not given.' }),
   ).toHaveCount(0);
-  await expect(step("Build the agents' private space").getByRole('img')).toHaveAttribute('aria-label', 'ok');
+  await expect(step("Build your team's private space").getByRole('img')).toHaveAttribute('aria-label', 'ok');
   // yt-dlp failed again (no network): still its own reason
   await expect(page.getByRole('alert').filter({ hasText: YT_DLP_FAILED })).toHaveCount(1);
 
@@ -607,10 +607,10 @@ test('fr-08 and fr-04/fr-11: the connected screen once every line passes; the dr
   const missing: string[] = [];
   for (const [t, sentence] of [
     [
-      'Install the sandbox and a separate account for the agents',
-      'Agents cannot see your documents or your own account.',
+      'Install the tools and the separate account that keep your team apart',
+      'Your team cannot see your documents or your own account.',
     ],
-    ["Build the agents' private space", 'A locked room on this computer for code and tools.'],
+    ["Build your team's private space", 'A locked room on this computer for code and tools.'],
     ['Choose how careful to be', 'One choice now. You can change the details later.'],
     [/^Connect to /, 'Signed, outgoing connection. No ports opened on this computer.'],
   ] as const)
