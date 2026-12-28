@@ -11,6 +11,8 @@ import {
   guardsInternalRef,
   isRunnerOwnedBranch,
   mentionsInternalRef,
+  type UnfinishedMergeCommands,
+  unfinishedMergeSteps,
   workRefBranchPart,
 } from '@aom/shared';
 import picomatch from 'picomatch';
@@ -177,6 +179,11 @@ export interface GuardInput {
   /** gate-fixes-4 Rework 2: where the guard's warnings go (the supervisor's log); absent: dropped. */
   onWarn?: (message: string) => void;
   dirtyAtStart?: DirtySnapshot;
+  /**
+   * What this shift offers for a merge in progress (`aom git update-branch --abort`, `aom git verify-merge`): the builder
+   * text of `merge_unresolved` names only these. Absent: neither is named.
+   */
+  unfinishedMergeCommands?: UnfinishedMergeCommands;
   /**
    * GWP-358: the repository snapshot of a read-only role's shift (refs, config, hooks, info, the worktree pointer). Set:
    * the guard compares the shared repository with it, through the repository pinned at the start, never the worktree's
@@ -994,7 +1001,7 @@ export async function runGuard(input: GuardInput): Promise<GuardViolation[]> {
         detail:
           input.roleKey === 'architect'
             ? 'A merge of the main branch is still in progress in the worktree: resolve the conflicts, `git add` them, run `git commit --no-edit` and then `aom git verify-merge`'
-            : 'A merge is still in progress in the worktree: finish it (`git add`, `git commit --no-edit`, `aom git verify-merge`) or undo it with `aom git update-branch --abort`',
+            : `A merge is still in progress in the worktree: ${unfinishedMergeSteps(input.unfinishedMergeCommands ?? { abort: false, verify: false })}`,
       },
     ];
   }

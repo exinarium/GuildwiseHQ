@@ -4323,6 +4323,14 @@ The architect (built-in role `architect`, claims every `investigate*` stage) is 
   - The shift instructions name the command (`updateBranchCommandNote`) only when it is offered and allowed, and the
     build-start conflict note then says `aom git update-branch --resolve` instead of a merge in the box. An older runner
     drops the unknown `prepare` key and its instructions stay as they were.
+  - When the working branch adds the first file under a protected name (such as `scripts/` or `.github/`), the runner
+    takes the sandbox's empty placeholder for that name out of the way (`placeholdersInTheWay`, `setPlaceholdersAside`).
+    Placeholders for names that still do not exist stay. If the update cannot be done, it stops with one line (git's own
+    text goes to the runner log only), and the work copy, placeholders included (`putPlaceholdersBack`), is as before.
+    `--resolve` (`mergeMainIntoCard`) does the same.
+  - Texts about a merge in progress (the guard's `merge_unresolved`, the build-start note, the command's replies) name
+    `--abort` and `verify-merge` only when they work in the shift (`unfinishedMergeSteps`, `GuardInput.unfinishedMergeCommands`);
+    otherwise they name `git add`, `git commit --no-edit` and `aom question`.
 - **Reports.** `aom design` / `aom investigate` send the outcome with `InvestigationData`. The runner commits leftovers,
   then checks the report: in the repository it must be a file inside the worktree (no symlink out), committed, and free of
   obvious secrets (`scanReportForSecrets`); the commit is attached. For the vault location the file is read from the
