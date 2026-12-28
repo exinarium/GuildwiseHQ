@@ -105,7 +105,11 @@ const health = (over: Partial<HealthComputer> = {}): HealthComputer => ({
   ...over,
 });
 
+/** Holds back the computers list (and so their git connections) until released. */
+let holdWs: Promise<void> | null = null;
+
 beforeEach(() => {
+  holdWs = null;
   srv = { own: [summary()], ws: [wsDto([])], page: makePage(), health: [], calls: [] };
   vi.stubGlobal(
     'fetch',
@@ -120,7 +124,10 @@ beforeEach(() => {
       if (url === '/api/auth/me') return json({ user: { id: ID(1) }, features: {} });
       if (url === '/api/integrations/workstations')
         return srv.own === 'fail' ? json({ error: 'boom' }, 500) : json({ workstations: srv.own });
-      if (url === '/api/workstations') return json({ workstations: srv.ws });
+      if (url === '/api/workstations') {
+        if (holdWs) await holdWs;
+        return json({ workstations: srv.ws });
+      }
       if (url === `/api/workstations/${WS}/integrations`)
         return srv.page === 'fail' ? json({ error: 'boom' }, 500) : json(srv.page);
       if (url === `/api/workstations/${WS2}/integrations`)
@@ -158,6 +165,41 @@ describe('Settings > Code hosting: deep links from the old setup places', () => 
     expect(
       within(await row('bitbucket-cloud')).getByTestId(`code-${WS}-bitbucket-cloud-toggle`),
     ).not.toHaveTextContent('Hide');
+  });
+
+  it('a link to a connected host waits for its state and opens Manage, never the Connect dialog', async () => {
+    let release = () => {};
+    holdWs = new Promise<void>((r) => {
+      release = r;
+    });
+    srv.ws = [
+      wsDto([
+        { provider: 'gitlab', host: 'gitlab.com', state: 'connected', account: 'octo', checkedAt: NOW },
+      ]),
+    ];
+    renderIt(`/settings/code?computer=${WS}&service=gitlab`);
+    const r = await row('gitlab');
+    // the integrations are in, the git connections not yet: the row waits
+    expect(r).toHaveAttribute('data-state', 'not_connected');
+    expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).not.toHaveTextContent('Hide');
+    expect(screen.queryByTestId('connect-dialog-gitlab')).toBeNull();
+    release();
+    await waitFor(() => expect(r).toHaveAttribute('data-state', 'connected'));
+    await waitFor(() => expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).toHaveTextContent('Hide'));
+    expect(screen.queryByTestId('connect-dialog-gitlab')).toBeNull();
+  });
+
+  it('a link to a host not set up opens Connect once its state is known', async () => {
+    let release = () => {};
+    holdWs = new Promise<void>((r) => {
+      release = r;
+    });
+    renderIt(`/settings/code?computer=${WS}&service=gitlab`);
+    const r = await row('gitlab');
+    expect(screen.queryByTestId('connect-dialog-gitlab')).toBeNull();
+    release();
+    expect(await screen.findByTestId('connect-dialog-gitlab')).toBeInTheDocument();
+    expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).toHaveTextContent('Hide');
   });
 
   it('?service=github with one own computer opens its GitHub row', async () => {

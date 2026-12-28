@@ -30,6 +30,7 @@ import { instancesOf, type PageCtx, parseFocus, runnerCanWeb } from '../../lib/i
 import { newId } from '../../lib/secure.ts';
 import { homeOfKind, type SettingsTarget, settingsTarget } from '../../lib/service-home.ts';
 import { ageLabel, formatDateTime } from '../../lib/time.ts';
+import { deepLinkMode, useDeepLinkOpen } from '../../lib/useDeepLinkOpen.ts';
 import { DRAWN, RUNTIME_NAMES, UNDRAWN } from '../../pages/ai-signin/words.ts';
 import { ComputerPlans, RunOutCard } from '../ai-capacity/AccountCapacity.tsx';
 import { isOffline } from '../health/lines.ts';
@@ -296,7 +297,8 @@ function AiServiceRow({
   online,
   lastSeenAt,
   w,
-  initialOpen,
+  target = null,
+  ready = true,
   focus = null,
   quiet = false,
 }: {
@@ -306,8 +308,10 @@ function AiServiceRow({
   online: boolean;
   lastSeenAt: string | null;
   w: WorkstationDto | undefined;
-  /** Opened by a deep link on first render. */
-  initialOpen?: 'connect' | 'manage';
+  /** Set when a deep link names this row: opens it once, `connect` asks for the connect flow. */
+  target?: { connect: boolean } | null;
+  /** The row's state is loaded (until then a deep link waits before choosing Connect or Manage). */
+  ready?: boolean;
   /** The account a deep link named. */
   focus?: { kind: string; instance: string } | null;
   /** A deep link targets another row or computer: do not open by itself. */
@@ -315,12 +319,8 @@ function AiServiceRow({
 }) {
   const idle = fact.state === 'not_connected' || fact.state === 'unknown';
   // Claude opens by itself when connected: the drawn s-05 shows its account without a click
-  const [open, setOpen] = useState<'connect' | 'manage' | null>(() =>
-    initialOpen
-      ? initialOpen
-      : !quiet && fact.service === 'claude' && fact.state === 'connected'
-        ? 'manage'
-        : null,
+  const [open, setOpen] = useDeepLinkOpen(!!target, deepLinkMode(!!target?.connect, idle, ready), () =>
+    !quiet && fact.service === 'claude' && fact.state === 'connected' ? 'manage' : null,
   );
   const id = `ai-${ctx.workstationId}-${fact.service}`;
   const named = fact.named.map((n) => n.key);
@@ -499,7 +499,6 @@ function OwnComputerAi({
           <ul className="flex flex-col gap-2">
             {AI_SERVICES.map((s) => {
               const hit = target?.service === s;
-              const idle = facts[s].state === 'not_connected' || facts[s].state === 'unknown';
               return (
                 <AiServiceRow
                   key={s}
@@ -509,7 +508,8 @@ function OwnComputerAi({
                   w={w}
                   online={online}
                   lastSeenAt={summary.lastSeenAt}
-                  initialOpen={hit ? (target.connect || idle ? 'connect' : 'manage') : undefined}
+                  target={hit ? target : null}
+                  ready={!d.isPending}
                   focus={hit ? target.focus : null}
                   quiet={quiet || (!!target?.service && !hit)}
                 />

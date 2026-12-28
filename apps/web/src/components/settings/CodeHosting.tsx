@@ -25,6 +25,7 @@ import {
 import { instancesOf, type PageCtx, parseFocus, runnerCanWeb } from '../../lib/integrations.ts';
 import { settingsTarget } from '../../lib/service-home.ts';
 import { ageLabel, formatDateTime } from '../../lib/time.ts';
+import { deepLinkMode, useDeepLinkOpen } from '../../lib/useDeepLinkOpen.ts';
 import { connectionOf, SshPanel } from '../GitConnections.tsx';
 import { GitHubConnect } from '../github/GitHubConnect.tsx';
 import { isOffline } from '../health/lines.ts';
@@ -246,6 +247,7 @@ function CodeHostRow({
   ctx,
   w,
   target = null,
+  ready = true,
   quiet = false,
 }: {
   fact: CodeHostFact;
@@ -253,19 +255,15 @@ function CodeHostRow({
   w: WorkstationDto | undefined;
   /** Set when a deep link names this row. */
   target?: RowTarget | null;
+  /** The row's state is loaded (until then a deep link waits before choosing Connect or Manage). */
+  ready?: boolean;
   /** A deep link targets another row or computer: do not open by itself. */
   quiet?: boolean;
 }) {
   const idle = fact.state === 'not_connected' || fact.state === 'unknown';
   // GitHub opens by itself when connected: the account, the access card and Disconnect are the drawn content
-  const [open, setOpen] = useState<'connect' | 'manage' | null>(() =>
-    target
-      ? target.connect || idle
-        ? 'connect'
-        : 'manage'
-      : !quiet && fact.host === 'github' && fact.state === 'connected'
-        ? 'manage'
-        : null,
+  const [open, setOpen] = useDeepLinkOpen(!!target, deepLinkMode(!!target?.connect, idle, ready), () =>
+    !quiet && fact.host === 'github' && fact.state === 'connected' ? 'manage' : null,
   );
   return (
     <li
@@ -316,12 +314,15 @@ function OwnComputer({
   summary,
   w,
   target = null,
+  ready = true,
   quiet = false,
 }: {
   summary: { id: string; name: string; connected: boolean; lastSeenAt: string | null };
   w: WorkstationDto | undefined;
   /** Set on the computer a deep link targets. */
   target?: RowTarget | null;
+  /** The computer's git connections are loaded. */
+  ready?: boolean;
   /** A deep link targets another computer. */
   quiet?: boolean;
 }) {
@@ -387,6 +388,7 @@ function OwnComputer({
                 ctx={ctx}
                 w={w}
                 target={target?.host === h ? target : null}
+                ready={ready}
                 quiet={quiet || (!!target?.host && target.host !== h)}
               />
             ))}
@@ -508,6 +510,7 @@ export function CodeHosting() {
               summary={m}
               w={ws.data?.find((x) => x.id === m.id)}
               target={m.id === targetId ? target : null}
+              ready={!ws.isPending}
               quiet={!!targetId && m.id !== targetId}
             />
           ))

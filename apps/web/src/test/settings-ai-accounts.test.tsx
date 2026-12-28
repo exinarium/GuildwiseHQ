@@ -38,6 +38,8 @@ interface Srv {
 }
 let srv: Srv;
 let publicKeyB64: string;
+/** Holds back the AI runtimes of a computer until released. */
+let holdTiles: Promise<void> | null = null;
 
 const summary = (id = WS, over: Record<string, unknown> = {}) => ({
   id,
@@ -154,6 +156,7 @@ beforeEach(async () => {
     ['encrypt', 'decrypt'],
   );
   publicKeyB64 = b64(new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey)));
+  holdTiles = null;
   srv = {
     own: [summary()],
     page: { [WS]: makePage(WS) },
@@ -202,6 +205,7 @@ beforeEach(async () => {
           const p = srv.page[id];
           return !p || p === 'fail' ? json({ error: 'boom' }, 500) : json(p);
         }
+        if (holdTiles) await holdTiles;
         const t = srv.tiles[id];
         return !t || t === 'fail'
           ? json({ error: 'boom' }, 500)
@@ -271,6 +275,40 @@ describe('Settings > AI accounts: deep links from the old setup places', () => {
     renderIt(`/settings/ai?computer=${WS}&service=codex%3Awork&connect=1`);
     expect(await toggle('chatgpt')).toHaveTextContent('Hide');
     expect(await screen.findByTestId('ai-account-codex-work')).toHaveAttribute('data-focus', 'true');
+    expect(await toggle('gemini')).not.toHaveTextContent('Hide');
+  });
+
+  it('a link to a connected Claude waits for its state and opens Manage, never the Connect dialog', async () => {
+    let release = () => {};
+    holdTiles = new Promise<void>((r) => {
+      release = r;
+    });
+    srv.tiles[WS] = fullTiles();
+    renderIt(`/settings/ai?computer=${WS}&service=claude-code`);
+    const r = await row('claude');
+    // the sign-ins are in, the runtimes not yet: the state is unknown and the row waits
+    expect(r).toHaveAttribute('data-state', 'unknown');
+    expect(within(r).getByTestId(`ai-${WS}-claude-toggle`)).not.toHaveTextContent('Hide');
+    expect(screen.queryByTestId('connect-dialog-claude-code')).toBeNull();
+    release();
+    await waitFor(() => expect(r).toHaveAttribute('data-state', 'connected'));
+    await waitFor(() => expect(within(r).getByTestId(`ai-${WS}-claude-toggle`)).toHaveTextContent('Hide'));
+    expect(screen.queryByTestId('connect-dialog-claude-code')).toBeNull();
+  });
+
+  it('a click while the state is still loading wins over the link', async () => {
+    let release = () => {};
+    holdTiles = new Promise<void>((r) => {
+      release = r;
+    });
+    srv.tiles[WS] = fullTiles();
+    renderIt(`/settings/ai?computer=${WS}&service=gemini`);
+    await userEvent.click(await toggle('gemini'));
+    expect(await toggle('gemini')).toHaveTextContent('Hide');
+    await userEvent.click(await toggle('gemini'));
+    release();
+    const r = await row('gemini');
+    await waitFor(() => expect(r).not.toHaveAttribute('data-state', 'unknown'));
     expect(await toggle('gemini')).not.toHaveTextContent('Hide');
   });
 
