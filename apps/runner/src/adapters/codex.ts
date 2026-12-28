@@ -97,19 +97,21 @@ import {
   launchInHarnessSandbox,
   probeHarnessSandbox,
 } from './harness-session.ts';
-import type { LoginAccountRegistry } from './login-accounts.ts';
+import { CODEX_DEF, type LoginAccountRegistry } from './login-accounts.ts';
 import {
+  ACCOUNT_REMOVED,
   CROSSED_SIGN_OUT,
   copyGeneration,
   dropSignedOutCopies,
   harvestBlocked,
   mainSignedOut,
   noteMainSignedIn,
+  removeHomeCopiesLocked,
   removeMainCopiesLocked,
   setCopyGeneration,
   signOutGeneration,
 } from './login-copies.ts';
-import { withFileLock } from './login-lock.ts';
+import { withLoginLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';
 import { SECRET_FILE_GLOBS } from './read-only-dirs.ts';
 import type {
@@ -805,14 +807,6 @@ export function buildCodexHarnessCommand(
 
 // ------------------------------------------------------------------------------------------------ login handling
 
-/** Serialises copying and handing back the owner's login among this runner's sessions. */
-let authChain: Promise<unknown> = Promise.resolve();
-function withAuthLock<T>(fn: () => T | Promise<T>): Promise<T> {
-  const next = authChain.then(fn, fn);
-  authChain = next.catch(() => undefined);
-  return next;
-}
-
 function lastRefresh(file: string): number {
   try {
     const j = JSON.parse(readFileSync(file, 'utf8')) as { last_refresh?: unknown };
@@ -1054,7 +1048,8 @@ export class CodexAdapter implements RuntimeAdapter {
   /** The login failed in a session: unavailable until `auth.json` changes or a session works. One per account. */
   private readonly authBad = new Map<string, { mtimeMs: number }>();
   /** The sign-out generation each running main-account session started in, by its own folder (`login-copies.ts`). */
-  private readonly loginGens = new Map<string, number>();
+  /** By a session's own folder: the generation it started in and the login folder it was prepared from. */
+  private readonly loginGens = new Map<string, { gen: number; folder: string }>();
 
   constructor(
     private readonly cfg: CodexConfig,
@@ -1075,11 +1070,19 @@ export class CodexAdapter implements RuntimeAdapter {
    * A named account: the login folder the registry knows it by (a folder that does not exist for an unknown name).
    */
   loginFile(account?: string): string {
+    return join(this.loginFolder(account), 'auth.json');
+  }
+
+  /**
+   * The login folder of an account, resolved at each call (never kept): main from the registry (the configuration as it is now),
+   * so prepare, harvest, the checks and sign-out always use the same folder and lock, also after the main folder changed.
+   */
+  loginFolder(account?: string): string {
     if (account && account !== 'main') {
       const a = this.host.accounts?.get(account);
-      return join(a ? a.folder : join(this.realHome(), `.codex-gw-unknown-${account}`), 'auth.json');
+      return a ? a.folder : join(this.realHome(), `.codex-gw-unknown-${account}`);
     }
-    return join(codexMainFolder(this.cfg, this.realHome(), this.parentEnv()), 'auth.json');
+    return this.host.accounts?.mainFolder() ?? codexMainFolder(this.cfg, this.realHome(), this.parentEnv());
   }
 
   private loginState(account?: string): 'ok' | 'expired' {
@@ -1686,7 +1689,7 @@ export class CodexAdapter implements RuntimeAdapter {
     if (!mainSignedOut('codex', mainFile)) return;
     await dropSignedOutCopies('codex', {
       mainFile,
-      locks: [`${mainFile}.aom-lock`],
+      locks: CODEX_DEF.lockFiles(dirname(mainFile)),
       agentsRoot: this.paths.agents,
       log: this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`)),
     });
@@ -1706,9 +1709,12 @@ export class CodexAdapter implements RuntimeAdapter {
       );
   }
 
-  /** In-process chain plus a lock file beside the owner's login, so two runners or a concurrent `codex login` cannot interleave. */
-  private locked<T>(fn: () => T | Promise<T>, account?: string): Promise<T> {
-    return withAuthLock(() => withFileLock(`${this.loginFile(account)}.aom-lock`, fn));
+  /**
+   * In-process chain plus the lock files of the login folder (`CODEX_DEF.lockFiles`, the ones sign-out and removal take), so
+   * two runners or a concurrent `codex login` cannot interleave. `folder`: the folder bound at prepare (a harvest after removal).
+   */
+  private locked<T>(fn: () => T | Promise<T>, account?: string, folder?: string): Promise<T> {
+    return withLoginLock('codex', CODEX_DEF.lockFiles(folder ?? this.loginFolder(account)), fn);
   }
 
   /**
@@ -1716,54 +1722,65 @@ export class CodexAdapter implements RuntimeAdapter {
    * generation the session starts in is kept for its harvest (by the session's own folder, `sessionHome`).
    */
   private prepareLogin(codexHome: string, account?: string, sessionHome?: string): Promise<void> {
-    return this.locked(() => {
-      mkdirSync(codexHome, { recursive: true, mode: 0o700 });
-      const dest = join(codexHome, 'auth.json');
-      if (this.cfg.authMode === 'api_key') {
-        rmSync(dest, { force: true });
-        return;
-      }
-      const src = this.loginFile(account);
-      const main = !account || account === 'main';
-      if (main && this.paths && mainSignedOut('codex', src)) {
-        // signed out: no agent keeps a copy of the old login
-        removeMainCopiesLocked('codex', this.paths.agents);
-        rmSync(dest, { force: true });
-        return;
-      }
-      if (!existsSync(src)) {
-        // signed out (for instance from the page): no copy of the old login stays in the agent's home
-        rmSync(dest, { force: true });
-        return;
-      }
-      let gen: number | undefined;
-      if (main) {
-        noteMainSignedIn('codex');
-        gen = signOutGeneration('codex');
-        if (sessionHome) this.loginGens.set(sessionHome, gen);
-      }
-      // a copy written before a sign-out is never kept, whatever its refresh time
-      const was = copyGeneration(codexHome);
-      const crossed = gen !== undefined && was !== undefined && was !== gen;
-      if (gen !== undefined) setCopyGeneration(codexHome, gen);
-      // keep a copy that a running session of this agent already refreshed
-      // (but not one that fails the checks of a login coming back: a private copy an agent edited is replaced by the owner's)
-      if (
-        !crossed &&
-        existsSync(dest) &&
-        lastRefresh(dest) > lastRefresh(src) &&
-        !codexLoginProblem(
-          readLoginJson(dest),
-          readLoginJson(src),
-          (this.host.now?.() ?? new Date()).getTime(),
-        )
-      ) {
+    const folder = this.loginFolder(account);
+    return this.locked(
+      () => {
+        mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+        const dest = join(codexHome, 'auth.json');
+        if (this.cfg.authMode === 'api_key') {
+          rmSync(dest, { force: true });
+          return;
+        }
+        const src = join(folder, 'auth.json');
+        const main = !account || account === 'main';
+        if (!main && this.host.accounts?.registered(account as string) === false) {
+          // removed while this start waited for the lock: no copy of it is made, and none stays
+          removeHomeCopiesLocked('codex', codexHome);
+          throw new Error(`Codex account ${account} is not set up on this workstation`);
+        }
+        if (main && this.paths && mainSignedOut('codex', src)) {
+          // signed out: no agent keeps a copy of the old login
+          removeMainCopiesLocked('codex', this.paths.agents);
+          rmSync(dest, { force: true });
+          return;
+        }
+        if (!existsSync(src)) {
+          // signed out (for instance from the page): no copy of the old login stays in the agent's home
+          rmSync(dest, { force: true });
+          return;
+        }
+        let gen: number | undefined;
+        if (main) {
+          noteMainSignedIn('codex');
+          gen = signOutGeneration('codex');
+          if (sessionHome) this.loginGens.set(sessionHome, { gen, folder });
+        } else if (sessionHome)
+          this.loginGens.set(sessionHome, { gen: signOutGeneration('codex', account), folder });
+        // a copy written before a sign-out is never kept, whatever its refresh time
+        const was = copyGeneration(codexHome);
+        const crossed = gen !== undefined && was !== undefined && was !== gen;
+        if (gen !== undefined) setCopyGeneration(codexHome, gen);
+        // keep a copy that a running session of this agent already refreshed
+        // (but not one that fails the checks of a login coming back: a private copy an agent edited is replaced by the owner's)
+        if (
+          !crossed &&
+          existsSync(dest) &&
+          lastRefresh(dest) > lastRefresh(src) &&
+          !codexLoginProblem(
+            readLoginJson(dest),
+            readLoginJson(src),
+            (this.host.now?.() ?? new Date()).getTime(),
+          )
+        ) {
+          registerCodexLoginSecrets(dest);
+          return;
+        }
+        writePrivate(dest, readFileSync(src, 'utf8'));
         registerCodexLoginSecrets(dest);
-        return;
-      }
-      writePrivate(dest, readFileSync(src, 'utf8'));
-      registerCodexLoginSecrets(dest);
-    }, account);
+      },
+      account,
+      folder,
+    );
   }
 
   /**
@@ -1773,57 +1790,79 @@ export class CodexAdapter implements RuntimeAdapter {
    */
   private harvestLogin(codexHome: string, account?: string, sessionHome?: string): Promise<void> {
     if (this.cfg.authMode === 'api_key') return Promise.resolve();
-    const gen = sessionHome ? this.loginGens.get(sessionHome) : undefined;
+    const bound = sessionHome ? this.loginGens.get(sessionHome) : undefined;
     if (sessionHome) this.loginGens.delete(sessionHome);
-    return this.locked(() => {
-      let mine = join(codexHome, 'auth.json');
-      const own = sessionHome ? join(sessionHome, 'auth.json') : undefined;
-      const src = this.loginFile(account);
-      if ((!account || account === 'main') && this.paths) {
-        // first, before any copy: a session that ran across a sign-out hands nothing back, not even to the agent's copy
-        const why = harvestBlocked('codex', {
-          mainFile: src,
-          agentsRoot: this.paths.agents,
-          gen,
-          home: codexHome,
-          extraFiles: own && isRegularFile(own) ? [own] : [],
-        });
-        if (why === 'crossed')
-          (this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`)))(CROSSED_SIGN_OUT);
-        if (why) return;
-      }
-      // an owner's login that is gone (signed out) is never re-created from a session's copy, nor kept in the agent's
-      if (!existsSync(src)) return;
-      if (own && isRegularFile(own)) {
-        mine = own;
-        if (lastRefresh(own) > lastRefresh(join(codexHome, 'auth.json'))) {
-          registerCodexLoginSecrets(own);
-          const ok = !codexLoginProblem(
-            readLoginJson(own),
-            readLoginJson(join(codexHome, 'auth.json')),
-            (this.host.now?.() ?? new Date()).getTime(),
-          );
-          if (ok) writePrivate(join(codexHome, 'auth.json'), readFileSync(own, 'utf8'));
+    const gen = bound?.gen;
+    // the folder bound at prepare: after a removal the account's name no longer leads to its folder (nor to its lock)
+    const folder = bound?.folder ?? this.loginFolder(account);
+    return this.locked(
+      () => {
+        let mine = join(codexHome, 'auth.json');
+        const own = sessionHome ? join(sessionHome, 'auth.json') : undefined;
+        const src = join(folder, 'auth.json');
+        if (account && account !== 'main') {
+          const reg = this.host.accounts;
+          const why = harvestBlocked('codex', {
+            mainFile: src,
+            agentsRoot: this.paths?.agents ?? '',
+            account,
+            gen,
+            home: codexHome,
+            extraFiles: own && isRegularFile(own) ? [own] : [],
+            gone: () => reg?.registered(account) === false,
+          });
+          if (why) {
+            (this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`)))(ACCOUNT_REMOVED);
+            return;
+          }
+        } else if (this.paths) {
+          // first, before any copy: a session that ran across a sign-out hands nothing back, not even to the agent's copy
+          const why = harvestBlocked('codex', {
+            mainFile: src,
+            agentsRoot: this.paths.agents,
+            gen,
+            home: codexHome,
+            extraFiles: own && isRegularFile(own) ? [own] : [],
+          });
+          if (why === 'crossed')
+            (this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`)))(CROSSED_SIGN_OUT);
+          if (why) return;
         }
-      }
-      if (!existsSync(mine)) return;
-      if (lastRefresh(mine) <= lastRefresh(src)) return;
-      // tokens the CLI refreshed are secrets from now on, whatever becomes of the file
-      registerCodexLoginSecrets(mine);
-      const parsed = readLoginJson(mine);
-      const problem = codexLoginProblem(
-        parsed,
-        readLoginJson(src),
-        (this.host.now?.() ?? new Date()).getTime(),
-      );
-      if (problem || !parsed) {
-        (this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`)))(
-          `the login left by a Codex session was not handed back to the owner: ${problem ?? 'unreadable'}`,
+        // an owner's login that is gone (signed out) is never re-created from a session's copy, nor kept in the agent's
+        if (!existsSync(src)) return;
+        if (own && isRegularFile(own)) {
+          mine = own;
+          if (lastRefresh(own) > lastRefresh(join(codexHome, 'auth.json'))) {
+            registerCodexLoginSecrets(own);
+            const ok = !codexLoginProblem(
+              readLoginJson(own),
+              readLoginJson(join(codexHome, 'auth.json')),
+              (this.host.now?.() ?? new Date()).getTime(),
+            );
+            if (ok) writePrivate(join(codexHome, 'auth.json'), readFileSync(own, 'utf8'));
+          }
+        }
+        if (!existsSync(mine)) return;
+        if (lastRefresh(mine) <= lastRefresh(src)) return;
+        // tokens the CLI refreshed are secrets from now on, whatever becomes of the file
+        registerCodexLoginSecrets(mine);
+        const parsed = readLoginJson(mine);
+        const problem = codexLoginProblem(
+          parsed,
+          readLoginJson(src),
+          (this.host.now?.() ?? new Date()).getTime(),
         );
-        return;
-      }
-      writePrivate(src, `${JSON.stringify(parsed, null, 2)}\n`);
-    }, account);
+        if (problem || !parsed) {
+          (this.host.warn ?? ((m: string) => console.warn(`[codex] ${m}`)))(
+            `the login left by a Codex session was not handed back to the owner: ${problem ?? 'unreadable'}`,
+          );
+          return;
+        }
+        writePrivate(src, `${JSON.stringify(parsed, null, 2)}\n`);
+      },
+      account,
+      folder,
+    );
   }
 
   private shellEnv(input: { env: Record<string, string> }): Record<string, string> {
@@ -2359,7 +2398,7 @@ export class CodexAdapter implements RuntimeAdapter {
       harness = await (this.host.macLaunch ?? launchMacScopedBox)({
         ...rest,
         hiddenReads: macHiddenReads(root, this.realHome(), this.parentEnv(), [
-          codexMainFolder(this.cfg, this.realHome(), this.parentEnv()),
+          this.loginFolder(),
           ...(this.host.accounts?.list().map((a) => a.folder) ?? []),
         ]),
         home: this.realHome(),

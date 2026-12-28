@@ -84,8 +84,10 @@ const configOf = (url: string, main: { codex: string; gemini: string }) =>
   makeConfig(url, {
     runtimes: {
       mock: { enabled: true },
-      codex: { loginDir: main.codex },
-      gemini: { loginDir: main.gemini },
+      // the named account `k` the agents hold copies of is registered for every runtime
+      codex: { loginDir: main.codex, accounts: [{ key: 'k', loginDir: join(main.codex, 'k') }] },
+      gemini: { loginDir: main.gemini, accounts: [{ key: 'k', loginDir: join(main.gemini, 'k') }] },
+      'claude-code': { accounts: [{ key: 'k', source: 'config_dir', configDir: join(main.codex, 'ck') }] },
     },
   } as never);
 
@@ -126,6 +128,38 @@ describe('Runner start: copies of a signed-out main login', () => {
       expect(existsSync(f)).toBe(true);
     expect(readFileSync(copies(dataDir, 'codex')[0] as string, 'utf8')).toBe(CODEX_LOGIN);
     expect(namedAccounts(dataDir)).toEqual(named);
+  });
+
+  it('copies of a named account no longer registered are removed at start; registered ones and main stay', async () => {
+    const dataDir = tmp('aom-data-');
+    seedAgents(dataDir);
+    const named = namedAccounts(dataDir);
+    const old = ['ag1', 'ag2'].flatMap((id) => {
+      const a = join(dataDir, 'agents', id);
+      mkdirSync(join(a, 'codex-acct-old'), { recursive: true });
+      mkdirSync(join(a, 'gemini-acct-old', '.gemini'), { recursive: true });
+      mkdirSync(join(a, 'claude-acct-old'), { recursive: true });
+      const files = [
+        join(a, 'codex-acct-old', 'auth.json'),
+        join(a, 'gemini-acct-old', '.gemini', 'oauth_creds.json'),
+        join(a, 'gemini-acct-old', '.gemini', 'gemini-credentials.json'),
+        join(a, 'claude-acct-old', '.credentials.json'),
+      ];
+      for (const f of files) writeFileSync(f, CODEX_LOGIN);
+      writeFileSync(join(a, 'gemini-acct-old', '.gemini', 'settings.json'), '{}\n');
+      return files;
+    });
+    server = await FakeServer.start();
+    runner = new Runner({ config: configOf(server.url, mainFolders(true)), dataDir, startupSweepMs: -1 });
+    await runner.start();
+    for (const f of old) expect(existsSync(f), f).toBe(false);
+    // only the login files go: the folder and the runner's own setup in it stay
+    expect(existsSync(join(dataDir, 'agents', 'ag1', 'gemini-acct-old', '.gemini', 'settings.json'))).toBe(
+      true,
+    );
+    expect(namedAccounts(dataDir)).toEqual(named);
+    for (const f of [...copies(dataDir, 'codex'), ...copies(dataDir, 'gemini'), ...copies(dataDir, 'claude')])
+      expect(existsSync(f)).toBe(true);
   });
 });
 

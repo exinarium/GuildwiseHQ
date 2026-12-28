@@ -47,3 +47,24 @@ export function withFileLocks<T>(locks: readonly string[], fn: () => T | Promise
   if (!first) return Promise.resolve().then(fn);
   return withFileLock(first, () => withFileLocks(rest, fn));
 }
+
+/** Serialises copying and handing back a login among this runner's sessions, one chain per runtime. */
+const chains: Record<'codex' | 'gemini', Promise<unknown>> = {
+  codex: Promise.resolve(),
+  gemini: Promise.resolve(),
+};
+
+/**
+ * The one lock of a login folder: the runtime's in-process chain, then every file lock of `locks` (the runtime's
+ * `def.lockFiles(folder)`, in that fixed order). Prepare, harvest, sign-out and removal all take it, so they never interleave.
+ */
+export function withLoginLock<T>(
+  runtime: 'codex' | 'gemini',
+  locks: readonly string[],
+  fn: () => T | Promise<T>,
+): Promise<T> {
+  const run = () => withFileLocks(locks, fn);
+  const next = chains[runtime].then(run, run);
+  chains[runtime] = next.catch(() => undefined);
+  return next;
+}

@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
+import { ACCOUNT_KEY_RE, MAIN_ACCOUNT } from '@aom/shared';
 import { ownerSignInDirs } from '../devops/home-secrets.ts';
 import { withLock } from './claude-auth.ts';
 import { withFileLocks } from './login-lock.ts';
@@ -25,6 +26,8 @@ import { withFileLocks } from './login-lock.ts';
  */
 
 export type CopyRuntime = 'codex' | 'gemini' | 'claude';
+
+const MAIN: string = MAIN_ACCOUNT;
 
 const COPY_SPEC: Record<CopyRuntime, { dir: readonly string[]; files: readonly string[] }> = {
   codex: { dir: ['codex'], files: ['auth.json'] },
@@ -92,32 +95,43 @@ export function mainSignedOut(runtime: CopyRuntime, mainFile: string): boolean {
 // ------------------------------------------------------------------------------------------------ generation
 
 /**
- * In memory, per runtime (main account only): a counter that goes up when the main sign-in is seen signed out after it was seen
- * signed in. A session remembers the value it started in; a different value at its end means a sign-out happened meanwhile, and
- * nothing of that session goes back. Nothing is persisted: after a restart no session of the old process is left.
+ * In memory, per runtime and account: a counter that goes up when the main sign-in is seen signed out after it was seen signed
+ * in, or when a named account is removed. A session remembers the value it started in; a different value at its end means a
+ * sign-out or a removal happened meanwhile, and nothing of that session goes back. Nothing is persisted: after a restart no
+ * session of the old process is left.
  */
-const generations: Record<CopyRuntime, { gen: number; signedIn: boolean }> = {
-  codex: { gen: 0, signedIn: false },
-  gemini: { gen: 0, signedIn: false },
-  claude: { gen: 0, signedIn: false },
+const generations = new Map<string, { gen: number; signedIn: boolean }>();
+const genOf = (runtime: CopyRuntime, account: string): { gen: number; signedIn: boolean } => {
+  const k = `${runtime}:${account}`;
+  let g = generations.get(k);
+  if (!g) {
+    g = { gen: 0, signedIn: false };
+    generations.set(k, g);
+  }
+  return g;
 };
 /** The generation the copy in an agent home was written in. */
 const copyGenerations = new Map<string, number>();
 
-export function signOutGeneration(runtime: CopyRuntime): number {
-  return generations[runtime].gen;
+export function signOutGeneration(runtime: CopyRuntime, account = MAIN): number {
+  return genOf(runtime, account).gen;
 }
 
 /** A prepare saw a main sign-in. */
 export function noteMainSignedIn(runtime: CopyRuntime): void {
-  generations[runtime].signedIn = true;
+  genOf(runtime, MAIN).signedIn = true;
 }
 
 /** The main sign-in was seen gone: the generation goes up once per sign-out (`always`: the page signed it out). */
 export function noteMainSignedOut(runtime: CopyRuntime, always = false): void {
-  const g = generations[runtime];
+  const g = genOf(runtime, MAIN);
   if (always || g.signedIn) g.gen += 1;
   g.signedIn = false;
+}
+
+/** A named account was removed: a session that started on it hands nothing back. */
+export function noteAccountRemoved(runtime: CopyRuntime, key: string): void {
+  genOf(runtime, key).gen += 1;
 }
 
 export function copyGeneration(home: string): number | undefined {
@@ -130,10 +144,7 @@ export function setCopyGeneration(home: string, gen: number): void {
 
 /** Tests only: forgets every generation. */
 export function resetCopyGenerations(): void {
-  for (const g of Object.values(generations)) {
-    g.gen = 0;
-    g.signedIn = false;
-  }
+  generations.clear();
   copyGenerations.clear();
 }
 
@@ -162,15 +173,27 @@ const safeList = (d: string): string[] => {
 };
 
 /**
- * The main-account copy files of every agent: a file in an agent's own copy folder, never through a link. A folder that is (or
- * lies in) a registered login folder is skipped, so a login folder pointed into an agent home is never touched. A session's own
- * Codex `auth.json` counts only as a regular file (a link there points at the agent's copy).
+ * The folder of an account's copy inside an agent folder: `codex` / `gemini` / `claude` for main, `<runtime>-acct-<key>` for a
+ * named account. Undefined for a key that is not a valid account key (so no path can be built from it).
  */
-export function agentMainCopies(
+export function accountHomeName(runtime: CopyRuntime, account: string): string | undefined {
+  if (account === MAIN) return COPY_SPEC[runtime].dir[0];
+  return ACCOUNT_KEY_RE.test(account) ? `${runtime}-acct-${account}` : undefined;
+}
+
+/**
+ * The copy files of ONE account (default main) in every agent: a file in an agent's own copy folder, never through a link. A
+ * folder that is (or lies in) a registered login folder is skipped, so a login folder pointed into an agent home is never
+ * touched. A session's own Codex `auth.json` counts only as a regular file (a link there points at the agent's copy).
+ */
+export function agentCopies(
   runtime: CopyRuntime,
   agentsRoot: string,
+  account: string = MAIN,
   protect: readonly string[] = ownerSignInDirs(),
 ): string[] {
+  const name = accountHomeName(runtime, account);
+  if (!name) return [];
   const root = realOrUndefined(agentsRoot);
   if (!root) return [];
   const guarded = protect.map((p) => realOrUndefined(p) ?? resolve(p));
@@ -179,7 +202,7 @@ export function agentMainCopies(
   for (const id of safeList(root)) {
     const agent = join(root, id);
     if (!lstatOrUndefined(agent)?.isDirectory()) continue;
-    const home = join(agent, ...spec.dir);
+    const home = join(agent, name, ...spec.dir.slice(1));
     const dirs: Array<{ dir: string; own: boolean }> = [{ dir: home, own: false }];
     if (runtime === 'codex') {
       const sessions = join(home, 'aom-sessions');
@@ -199,6 +222,13 @@ export function agentMainCopies(
   }
   return out;
 }
+
+/** The main-account copy files of every agent (see `agentCopies`). */
+export const agentMainCopies = (
+  runtime: CopyRuntime,
+  agentsRoot: string,
+  protect: readonly string[] = ownerSignInDirs(),
+): string[] => agentCopies(runtime, agentsRoot, MAIN, protect);
 
 /** Removes one copy file (a link itself, never what it points at); a file already gone is fine. */
 function unlinkCopy(file: string): boolean {
@@ -251,6 +281,61 @@ export function removeMainCopiesLocked(
   for (const f of agentMainCopies(runtime, agentsRoot, o.protect ?? ownerSignInDirs()))
     if (runtime === 'claude' && o.keepPlugins ? stripClaudeCopy(f) : unlinkCopy(f)) n += 1;
   return n;
+}
+
+/**
+ * LOCK-FREE: the caller holds the account's locks (the ones prepare and harvest take). Notes the removal of the named account
+ * `key` (its generation goes up) and removes its copy in every agent. Main and invalid keys: nothing. Returns the count.
+ */
+export function removeAccountCopiesLocked(
+  runtime: CopyRuntime,
+  agentsRoot: string,
+  key: string,
+  o: { protect?: readonly string[] } = {},
+): number {
+  if (key === MAIN || !accountHomeName(runtime, key)) return 0;
+  noteAccountRemoved(runtime, key);
+  let n = 0;
+  for (const f of agentCopies(runtime, agentsRoot, key, o.protect ?? ownerSignInDirs()))
+    if (unlinkCopy(f)) n += 1;
+  return n;
+}
+
+/**
+ * Startup: removes the agents' copies of named accounts of `runtime` that `registered(key)` says are gone (strictly `false`;
+ * `undefined` means the configuration could not be read, and nothing is removed). Main and registered keys stay. No lock: this
+ * runs before any session starts, and no adapter takes the lock of a key that is not registered. Never throws. Returns the count.
+ */
+export function sweepUnregisteredCopies(
+  runtime: CopyRuntime,
+  agentsRoot: string,
+  registered: (key: string) => boolean | undefined,
+  log?: (message: string) => void,
+  protect?: readonly string[],
+): number {
+  const re = new RegExp(`^${runtime}-acct-(.+)$`);
+  try {
+    const root = realOrUndefined(agentsRoot);
+    if (!root) return 0;
+    const keys = new Set<string>();
+    for (const id of safeList(root)) {
+      const agent = join(root, id);
+      if (!lstatOrUndefined(agent)?.isDirectory()) continue;
+      for (const n of safeList(agent)) {
+        const k = re.exec(n)?.[1];
+        if (k && k !== MAIN && ACCOUNT_KEY_RE.test(k)) keys.add(k);
+      }
+    }
+    let n = 0;
+    for (const k of keys)
+      if (registered(k) === false)
+        n += removeAccountCopiesLocked(runtime, root, k, protect ? { protect } : {});
+    if (n > 0) log?.(`${runtime} named accounts: ${n} agent copies of removed accounts removed`);
+    return n;
+  } catch {
+    log?.(`${runtime} named accounts: the agent copies of removed accounts could not all be removed`);
+    return 0;
+  }
 }
 
 /** LOCK-FREE: removes the copies in ONE agent home (a session's own Codex folder too); a link is removed, never followed. */
@@ -311,15 +396,29 @@ export interface HarvestGuard {
   /** Files of that session besides the home's copies (Codex: the session's own regular `auth.json`). */
   extraFiles?: readonly string[];
   protect?: readonly string[];
+  /** The account the session ran on (default main). */
+  account?: string;
+  /** Named account: true when it is no longer registered (fresh configuration; unreadable = false). */
+  gone?: () => boolean;
 }
 
 /**
  * LOCK-FREE, first thing of a harvest under its lock: why nothing of the session may go back (neither to the main sign-in nor
  * to the agent's copy), or undefined when the usual checks decide. `signed-out`: the main is gone, every copy goes. `crossed`:
  * signed out (and maybe in again) while the session ran; this home's copy goes when it is still the one the session started
- * with (a newer prepare's copy stays).
+ * with (a newer prepare's copy stays). `removed`: the named account was removed (or removed and added again) while the session
+ * ran; this home's copy goes.
  */
-export function harvestBlocked(runtime: CopyRuntime, g: HarvestGuard): 'signed-out' | 'crossed' | undefined {
+export function harvestBlocked(
+  runtime: CopyRuntime,
+  g: HarvestGuard,
+): 'signed-out' | 'crossed' | 'removed' | undefined {
+  if (g.account && g.account !== MAIN) {
+    const changed = g.gen !== undefined && g.gen !== signOutGeneration(runtime, g.account);
+    if (!changed && !g.gone?.()) return undefined;
+    removeHomeCopiesLocked(runtime, g.home, g.extraFiles);
+    return 'removed';
+  }
   if (mainSignedOut(runtime, g.mainFile)) {
     removeMainCopiesLocked(runtime, g.agentsRoot, {
       ...(g.protect ? { protect: g.protect } : {}),
@@ -338,3 +437,7 @@ export function harvestBlocked(runtime: CopyRuntime, g: HarvestGuard): 'signed-o
 
 /** The warning a harvest gives when a session ran across a sign-out (no path, no value). */
 export const CROSSED_SIGN_OUT = 'a session that ran across a sign-out did not hand its login back';
+
+/** The warning a harvest gives when the session's named account was removed meanwhile (no path, no value). */
+export const ACCOUNT_REMOVED =
+  'the account of this session was removed: its copy was dropped and nothing went back';
