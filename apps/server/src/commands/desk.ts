@@ -84,8 +84,8 @@ import { resolveTimedOutTwice } from './pr-size-check.ts';
 import { resolveRepoCreateIn, retryRepoCreateIn } from './repo-create.ts';
 import { resolveSizeExceptionIn } from './size-exception.ts';
 import { testerLoopAnswered } from './tester-loop.ts';
-import { resolveVaultConflictIn } from './vaults.ts';
 import { toolItemEffectsIn } from './tool-items.ts';
+import { resolveVaultConflictIn } from './vaults.ts';
 
 const itemScope = (item: Row) =>
   item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id);
@@ -602,9 +602,15 @@ async function closeLockedItemIn(
   } else if (item.kind === 'tool') {
     // The server decides nothing about what may be installed: it relays the answer, the runner checks it again.
     if (resolution === 'approved' || resolution === 'rejected') {
-      const out = await toolItemEffectsIn(ctx, tx, item, resolution === 'approved' ? 'approved' : 'declined', {
-        relay: true,
-      });
+      const out = await toolItemEffectsIn(
+        ctx,
+        tx,
+        item,
+        resolution === 'approved' ? 'approved' : 'declined',
+        {
+          relay: true,
+        },
+      );
       if (out.workstationToDeliver) after.workstationToDeliver = out.workstationToDeliver;
     }
   } else if (item.kind === 'approval' && item.subkind === 'devops') {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { RUNNER_ACKED_TYPES, RunnerToServerSchema, TOOL_ANSWER_FEATURE, ToolAnsweredSchema } from '../src/index.ts';
+import {
+  RUNNER_ACKED_TYPES,
+  RunnerToServerSchema,
+  TOOL_ANSWER_FEATURE,
+  ToolAnsweredSchema,
+} from '../src/index.ts';
 
 const envelope = (extra: Record<string, unknown>) => ({
   v: 1,
@@ -20,13 +25,18 @@ describe('tool.answered', () => {
   });
 
   it('rejects an unknown decision, an unknown way and extra fields', () => {
-    expect(ToolAnsweredSchema.safeParse(envelope({ requestId, decision: 'maybe', how: 'local' })).success).toBe(false);
-    expect(ToolAnsweredSchema.safeParse(envelope({ requestId, decision: 'refused', how: 'phone' })).success).toBe(false);
     expect(
-      ToolAnsweredSchema.safeParse(envelope({ requestId, decision: 'refused', how: 'local', toolId: 'go' })).success,
+      ToolAnsweredSchema.safeParse(envelope({ requestId, decision: 'maybe', how: 'local' })).success,
     ).toBe(false);
-    expect(ToolAnsweredSchema.safeParse(envelope({ requestId: 'x', decision: 'refused', how: 'local' })).success).toBe(
-      false,
-    );
+    expect(
+      ToolAnsweredSchema.safeParse(envelope({ requestId, decision: 'refused', how: 'phone' })).success,
+    ).toBe(false);
+    expect(
+      ToolAnsweredSchema.safeParse(envelope({ requestId, decision: 'refused', how: 'local', toolId: 'go' }))
+        .success,
+    ).toBe(false);
+    expect(
+      ToolAnsweredSchema.safeParse(envelope({ requestId: 'x', decision: 'refused', how: 'local' })).success,
+    ).toBe(false);
   });
 });

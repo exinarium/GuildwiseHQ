@@ -178,7 +178,11 @@ interface HoldRow {
 }
 
 /** Whether a tool request of this computer still has its open `tool` Desk item. */
-async function openToolItemOf(tx: Tx, workstationId: string, requestId: string | undefined): Promise<boolean> {
+async function openToolItemOf(
+  tx: Tx,
+  workstationId: string,
+  requestId: string | undefined,
+): Promise<boolean> {
   if (!requestId) return false;
   return !!(await one<{ x: number }>(
     tx,

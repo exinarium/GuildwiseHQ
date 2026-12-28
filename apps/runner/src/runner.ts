@@ -7041,7 +7041,8 @@ export class Runner {
       ).decline(requestId);
       // a no on this computer (or relayed from the web) closes the Desk item; the 24 h expiry and internal withdrawals
       // send nothing (the server closes the item from what the computer has installed)
-      if (out && opts.denied) this.recordToolAnswer(requestId, 'refused', r.decidedBy === 'web' ? 'web' : 'local');
+      if (out && opts.denied)
+        this.recordToolAnswer(requestId, 'refused', r.decidedBy === 'web' ? 'web' : 'local');
       return;
     }
     if (r.replay.type === 'shift.start') {

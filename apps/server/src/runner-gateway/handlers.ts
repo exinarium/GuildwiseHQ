@@ -169,8 +169,8 @@ import {
 import { applySuiteJobProgress, applySuiteJobResult } from '../commands/suite-jobs.ts';
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
-import { applyToolchainsReport } from '../commands/toolchains.ts';
 import { applyToolAnswer } from '../commands/tool-items.ts';
+import { applyToolchainsReport } from '../commands/toolchains.ts';
 import { applyToolRequest, applyToolsReport } from '../commands/tools.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
 import { applyUpdateCheckResult } from '../commands/update-check.ts';

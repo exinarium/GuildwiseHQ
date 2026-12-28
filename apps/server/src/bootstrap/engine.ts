@@ -498,10 +498,11 @@ export async function applyBootstrapStepResult(
  */
 async function askToolsAgainIn(tx: Tx, job: Row, key: BootstrapStepKey): Promise<void> {
   if (key !== 'tools' || !job.workstation_id || !job.project_id) return;
-  const row = await one(tx, 'SELECT error_code, started_at FROM bootstrap_steps WHERE job_id=$1 AND step=$2', [
-    job.id,
-    key,
-  ]);
+  const row = await one(
+    tx,
+    'SELECT error_code, started_at FROM bootstrap_steps WHERE job_id=$1 AND step=$2',
+    [job.id, key],
+  );
   if (row?.error_code !== 'tools_declined') return;
   if (!(await runnerHasToolManager(tx, job.workstation_id as string))) return;
   const declined = await rows<{ tool_id: string }>(

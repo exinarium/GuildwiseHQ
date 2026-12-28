@@ -84,10 +84,9 @@ describe('the answer the computer gives', () => {
     expect(item.status).toBe('answered');
     expect(item.answer_option).toBe('approved');
     expect(item.answer).toMatch(/^Approved on /);
-    const resolved = await q(
-      `SELECT payload FROM events WHERE stream_id=$1 AND type='DeskItemResolved'`,
-      [`desk-${itemId}`],
-    );
+    const resolved = await q(`SELECT payload FROM events WHERE stream_id=$1 AND type='DeskItemResolved'`, [
+      `desk-${itemId}`,
+    ]);
     expect(resolved[0]?.payload.device).toBe('computer_itself');
     await new Promise((res) => setTimeout(res, 200));
     expect(
@@ -97,9 +96,9 @@ describe('the answer the computer gives', () => {
 
   it('approved with the passkey closes approved with the passkey device', async () => {
     const { requestId, itemId } = await raise();
-    expect(await applyToolAnswer(ctx(), w.workstationId, { requestId, decision: 'approved', how: 'passkey' })).toBe(
-      'closed',
-    );
+    expect(
+      await applyToolAnswer(ctx(), w.workstationId, { requestId, decision: 'approved', how: 'passkey' }),
+    ).toBe('closed');
     expect((await itemOf(itemId)).answer_option).toBe('approved');
     const resolved = await q(`SELECT payload FROM events WHERE stream_id=$1 AND type='DeskItemResolved'`, [
       `desk-${itemId}`,
@@ -109,9 +108,9 @@ describe('the answer the computer gives', () => {
 
   it('refused on the computer closes the item rejected', async () => {
     const { requestId, itemId } = await raise();
-    expect(await applyToolAnswer(ctx(), w.workstationId, { requestId, decision: 'refused', how: 'local' })).toBe(
-      'closed',
-    );
+    expect(
+      await applyToolAnswer(ctx(), w.workstationId, { requestId, decision: 'refused', how: 'local' }),
+    ).toBe('closed');
     const item = await itemOf(itemId);
     expect(item.answer_option).toBe('rejected');
     expect(item.answer).toMatch(/^Refused on /);
@@ -119,23 +118,30 @@ describe('the answer the computer gives', () => {
 
   it('an answer from another computer is refused and the item stays open', async () => {
     const { requestId, itemId } = await raise();
-    expect(await applyToolAnswer(ctx(), randomUUID(), { requestId, decision: 'approved', how: 'local' })).toBe(
-      'not_raiser',
-    );
+    expect(
+      await applyToolAnswer(ctx(), randomUUID(), { requestId, decision: 'approved', how: 'local' }),
+    ).toBe('not_raiser');
     expect((await itemOf(itemId)).status).toBe('open');
   });
 
   it('a closed item, a repeated answer and an unknown request change nothing', async () => {
     const { requestId, itemId } = await raise();
     await ok(
-      w.t.req('POST', `/api/desk/${itemId}/resolve`, { cookie: w.owner.cookie, body: { resolution: 'rejected' } }),
+      w.t.req('POST', `/api/desk/${itemId}/resolve`, {
+        cookie: w.owner.cookie,
+        body: { resolution: 'rejected' },
+      }),
     );
-    expect(await applyToolAnswer(ctx(), w.workstationId, { requestId, decision: 'approved', how: 'local' })).toBe(
-      'already_closed',
-    );
+    expect(
+      await applyToolAnswer(ctx(), w.workstationId, { requestId, decision: 'approved', how: 'local' }),
+    ).toBe('already_closed');
     expect((await itemOf(itemId)).answer_option).toBe('rejected');
     const again = await raise();
-    await applyToolAnswer(ctx(), w.workstationId, { requestId: again.requestId, decision: 'refused', how: 'web' });
+    await applyToolAnswer(ctx(), w.workstationId, {
+      requestId: again.requestId,
+      decision: 'refused',
+      how: 'web',
+    });
     expect(
       await applyToolAnswer(ctx(), w.workstationId, {
         requestId: again.requestId,
@@ -158,7 +164,10 @@ describe('the answer the computer gives', () => {
     expect(res.status).toBe(409);
     const from = r.received.length;
     await ok(
-      w.t.req('POST', `/api/desk/${itemId}/resolve`, { cookie: w.owner.cookie, body: { resolution: 'rejected' } }),
+      w.t.req('POST', `/api/desk/${itemId}/resolve`, {
+        cookie: w.owner.cookie,
+        body: { resolution: 'rejected' },
+      }),
     );
     await r.waitFor('command', (c: any) => c.command === 'tool.decline', 5000, from);
   });
@@ -199,11 +208,18 @@ describe('a hold that ended with no answer (an older computer, or expired there)
     const { requestId, itemId } = await raise({ toolId: 'gofresh', version: '1.25' });
     await ended(requestId, 1_000);
     await toolHoldPass(ctx());
-    expect((await q(`SELECT tool_check_at FROM workstation_holds WHERE command_id=$1`, [requestId]))[0]?.tool_check_at).toBeNull();
-    await q(`UPDATE workstation_holds SET closed_at=$2 WHERE command_id=$1`, [requestId, new Date(Date.now() - 60_000)]);
+    expect(
+      (await q(`SELECT tool_check_at FROM workstation_holds WHERE command_id=$1`, [requestId]))[0]
+        ?.tool_check_at,
+    ).toBeNull();
+    await q(`UPDATE workstation_holds SET closed_at=$2 WHERE command_id=$1`, [
+      requestId,
+      new Date(Date.now() - 60_000),
+    ]);
     await toolHoldPass(ctx());
-    const checked = (await q(`SELECT tool_check_at FROM workstation_holds WHERE command_id=$1`, [requestId]))[0]
-      ?.tool_check_at;
+    const checked = (
+      await q(`SELECT tool_check_at FROM workstation_holds WHERE command_id=$1`, [requestId])
+    )[0]?.tool_check_at;
     expect(checked).not.toBeNull();
     // still open: nothing reported yet, never approved without the tool
     await toolHoldPass(ctx());

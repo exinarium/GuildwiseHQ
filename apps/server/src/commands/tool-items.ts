@@ -44,9 +44,14 @@ export async function toolItemEffectsIn(
   if (!d.workstationId || !d.requestId || outcome === 'not_answered') return {};
   const out: { workstationToDeliver?: string } = {};
   if (opts.relay) {
-    await enqueueRunnerCommand(tx, d.workstationId, outcome === 'approved' ? 'tool.install' : 'tool.decline', {
-      requestId: d.requestId,
-    });
+    await enqueueRunnerCommand(
+      tx,
+      d.workstationId,
+      outcome === 'approved' ? 'tool.install' : 'tool.decline',
+      {
+        requestId: d.requestId,
+      },
+    );
     out.workstationToDeliver = d.workstationId;
   }
   // the environment check runs again, so the project goes on with the tool in place

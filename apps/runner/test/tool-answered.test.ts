@@ -44,19 +44,17 @@ type Internals = {
 const inner = (h: Harness) => h.runner as unknown as Internals;
 
 function waiting(h: Harness, requestId: string): void {
-  inner(h)
-    .toolStore()
-    .addRequest({
-      requestId,
-      id: 'go',
-      version: '1.25.0',
-      platform: 'linux-x64',
-      projectId: P,
-      orgId: O,
-      onList: false,
-      state: 'waiting',
-      raisedAt: '2026-12-29T10:00:00.000Z',
-    });
+  inner(h).toolStore().addRequest({
+    requestId,
+    id: 'go',
+    version: '1.25.0',
+    platform: 'linux-x64',
+    projectId: P,
+    orgId: O,
+    onList: false,
+    state: 'waiting',
+    raisedAt: '2026-12-29T10:00:00.000Z',
+  });
 }
 
 const held = (requestId: string, decidedBy?: HeldRecord['decidedBy']): HeldRecord =>
@@ -122,7 +120,12 @@ describe('the answer to a tool request given on this computer', () => {
     await inner(old).runApproved(held(R1, 'local'));
     await new Promise((r) => setTimeout(r, 200));
     expect(old.server.received.some((m) => m.type === 'tool.answered')).toBe(false);
-    expect(inner(old).toolStore().pendingAnswers().map((a) => a.requestId)).toEqual([R1]);
+    expect(
+      inner(old)
+        .toolStore()
+        .pendingAnswers()
+        .map((a) => a.requestId),
+    ).toEqual([R1]);
     await old.stop();
     hs = [];
 
