@@ -26,6 +26,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 
 - After a projection rebuild, new API request log rows and webhook attempts no longer fail with a duplicate key (and a retried webhook is no longer sent twice): the rebuild keeps the id sequences of the tables it preserves.
 - A Claude Code gateway saved without a token (a local llama-server, Ollama or LM Studio) no longer stops every shift with "Not logged in": the runner passes a placeholder token. A gateway URL ending in `/v1` is saved without it, and one saved before is used without it, so requests go to `/v1/messages` instead of `/v1/v1/messages`. The form says when it removed `/v1`.
+- A Guildwise at an https address on this computer (`localhost`, `*.localhost`, 127.x.x.x, `::1`) no longer forces plain http pages on other localhost ports to https: the server sends `Strict-Transport-Security: max-age=0` there, so one visit makes a browser forget the old one-year rule. The bundled Caddy configuration no longer adds its one-year header for `*.localhost` and 127.x.x.x either.
 
 ### Security
 
