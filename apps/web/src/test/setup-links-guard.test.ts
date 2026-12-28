@@ -4,17 +4,21 @@
  */
 import { describe, expect, it } from 'vitest';
 
-const sources = import.meta.glob('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<
-  string,
-  string
->;
-const articles = import.meta.glob('../help/articles/*.md', { query: '?raw', import: 'default', eager: true }) as Record<
-  string,
-  string
->;
+const sources = import.meta.glob('../**/*.{ts,tsx}', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+const articles = import.meta.glob('../help/articles/*.md', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
 
 // the tests themselves (this folder) name old addresses on purpose
-const appSources = Object.entries(sources).filter(([path]) => path.startsWith('../') && !path.startsWith('../test/'));
+const appSources = Object.entries(sources).filter(
+  ([path]) => path.startsWith('../') && !path.startsWith('../test/'),
+);
 const OLD_FOCUS =
   /integrations\?focus=(github|gitlab|bitbucket|azure|ssh|claude|codex|gemini|anthropic|openai|google|bedrock|vertex|gateway)/;
 
@@ -38,13 +42,20 @@ describe('links to code-host and AI-account setup', () => {
       '../pages/Integrations.tsx',
     ]);
     const offenders = appSources
-      .filter(([path, text]) => !allowed.has(path) && /\/settings\/computers\/\$\{[^}]+\}\/integrations/.test(text))
+      .filter(
+        ([path, text]) => !allowed.has(path) && /\/settings\/computers\/\$\{[^}]+\}\/integrations/.test(text),
+      )
       .map(([path]) => path);
     expect(offenders).toEqual([]);
   });
 
   it('no help article points to the old AI runtime section or Git hosts panel', () => {
-    const phrases = ['Integrations, AI runtime', 'under **AI runtime**', 'on the AI runtime section', '**Git hosts** panel'];
+    const phrases = [
+      'Integrations, AI runtime',
+      'under **AI runtime**',
+      'on the AI runtime section',
+      '**Git hosts** panel',
+    ];
     const offenders = Object.entries(articles).flatMap(([path, text]) =>
       phrases.filter((p) => text.includes(p)).map((p) => `${path}: ${p}`),
     );

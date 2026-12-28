@@ -30,6 +30,7 @@ interface Srv {
   online: boolean;
   health: HealthComputer[] | 'fail';
   calls: Array<{ method: string; url: string; body?: Record<string, unknown> }>;
+  ws?: unknown[];
 }
 let srv: Srv;
 let publicKeyB64: string;
@@ -183,6 +184,7 @@ beforeEach(async () => {
         });
       if (url === '/api/integrations/workstations')
         return srv.own === 'fail' ? json({ error: 'boom' }, 500) : json({ workstations: srv.own });
+      if (url === '/api/workstations') return json({ workstations: srv.ws ?? [] });
       if (url === '/api/org/health')
         return srv.health === 'fail'
           ? json({ error: 'boom' }, 500)
@@ -216,11 +218,11 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderIt() {
+function renderIt(path = '/settings/ai') {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/settings/ai']}>
+        <MemoryRouter initialEntries={[path]}>
           <SettingsAi />
         </MemoryRouter>
       </ToastProvider>
@@ -231,6 +233,76 @@ const row = (service: string, ws = WS) => screen.findByTestId(`ai-${ws}-${servic
 const toggle = (service: string, ws = WS) => screen.findByTestId(`ai-${ws}-${service}-toggle`);
 const callTo = (method: string, part: string) =>
   srv.calls.find((c) => c.method === method && c.url.includes(part));
+
+/** A computer as /api/workstations lists it, with Claude Code and the direct API runtime. */
+const station = (claudeLogin: 'ok' | 'none') => ({
+  id: WS,
+  userId: ID(1),
+  name: 'Desk',
+  platform: 'linux',
+  hostname: 'desk.lan',
+  runnerVersion: '1.12.0',
+  status: 'active',
+  connected: true,
+  lastSeenAt: NOW,
+  runtimes: [
+    {
+      id: 'claude-code',
+      version: '2.1.0',
+      available: true,
+      accounts: [info('main', { login: claudeLogin })],
+    },
+    { id: 'direct-model', version: 'v', available: true, keys: [] },
+  ],
+  repos: [],
+  pairedAt: NOW,
+});
+
+describe('Settings > AI accounts: deep links from the old setup places', () => {
+  it('?computer&service=codex:work&connect=1 opens the ChatGPT row with the work account', async () => {
+    srv.tiles[WS] = fullTiles();
+    renderIt(`/settings/ai?computer=${WS}&service=codex%3Awork&connect=1`);
+    expect(await toggle('chatgpt')).toHaveTextContent('Hide');
+    expect(await screen.findByTestId('ai-account-codex-work')).toHaveAttribute('data-focus', 'true');
+    expect(await toggle('gemini')).not.toHaveTextContent('Hide');
+  });
+
+  it('service=anthropic opens Model keys; the opencode tile is there too', async () => {
+    srv.tiles[WS] = fullTiles();
+    renderIt(`/settings/ai?computer=${WS}&service=anthropic`);
+    expect(await toggle('keys')).toHaveTextContent('Hide');
+    const keys = await row('keys');
+    expect(await within(keys).findByTestId('ai-tile-anthropic')).toBeInTheDocument();
+    expect(within(keys).getByTestId('ai-tile-opencode')).toBeInTheDocument();
+  });
+
+  it('a connected Claude row stays closed while the link names another row', async () => {
+    srv.page[WS] = makePage(WS, [st({ account: 'me@x.test' })]);
+    renderIt(`/settings/ai?computer=${WS}&service=gemini`);
+    expect(await toggle('gemini')).toHaveTextContent('Hide');
+    expect(await toggle('claude')).not.toHaveTextContent('Hide');
+  });
+
+  it('an id that is not an own computer opens nothing and makes no request for it', async () => {
+    renderIt(`/settings/ai?computer=${OTHER}&service=gemini&connect=1`);
+    expect(await toggle('gemini')).not.toHaveTextContent('Hide');
+    expect(srv.calls.some((c) => c.url.includes(OTHER))).toBe(false);
+  });
+
+  it('Model keys offers "Use another provider" when no Claude account works here, and not when one does', async () => {
+    srv.ws = [station('none')];
+    renderIt(`/settings/ai?computer=${WS}&service=keys`);
+    expect(await screen.findByTestId('no-claude-callout')).toBeInTheDocument();
+  });
+
+  it('no "Use another provider" when Claude works on the computer', async () => {
+    srv.ws = [station('ok')];
+    renderIt(`/settings/ai?computer=${WS}&service=keys`);
+    const keys = await row('keys');
+    await within(keys).findByTestId('ai-tile-opencode');
+    expect(screen.queryByTestId('no-claude-callout')).toBeNull();
+  });
+});
 
 describe('Settings > AI accounts: states', () => {
   it('shows a connected Claude account on its computer, with the account and the last check', async () => {

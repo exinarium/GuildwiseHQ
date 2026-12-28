@@ -28,7 +28,10 @@ describe('homeOfKind', () => {
 describe('serviceLink', () => {
   it.each([
     [['w1', 'github', { connect: true }], '/settings/code?computer=w1&service=github&connect=1'],
-    [['w1', 'claude-code:work', { connect: true }], '/settings/ai?computer=w1&service=claude-code%3Awork&connect=1'],
+    [
+      ['w1', 'claude-code:work', { connect: true }],
+      '/settings/ai?computer=w1&service=claude-code%3Awork&connect=1',
+    ],
     [['w1', 'anthropic'], '/settings/ai?computer=w1&service=anthropic'],
     [[null, 'ssh'], '/settings/code?service=ssh'],
     [['w1', 'mcp:atl'], '/settings/computers/w1/integrations?focus=mcp%3Aatl'],
@@ -58,7 +61,12 @@ describe('legacySetupTarget', () => {
     [null, 'focus=gitlab%3Agit.example.com', '', '/settings/code?service=gitlab%3Agit.example.com'],
     ['w1', 'focus=bitbucket-cloud', '', '/settings/code?computer=w1&service=bitbucket-cloud'],
     ['w1', 'focus=azure-devops&connect=1', '', '/settings/code?computer=w1&service=azure-devops&connect=1'],
-    ['w1', 'focus=ssh%3Agithub%40github.com', '', '/settings/code?computer=w1&service=ssh%3Agithub%40github.com'],
+    [
+      'w1',
+      'focus=ssh%3Agithub%40github.com',
+      '',
+      '/settings/code?computer=w1&service=ssh%3Agithub%40github.com',
+    ],
     ['w1', 'focus=claude-code&connect=1', '', '/settings/ai?computer=w1&service=claude-code&connect=1'],
     ['w1', 'focus=codex%3Awork&connect=1', '', '/settings/ai?computer=w1&service=codex%3Awork&connect=1'],
     [null, 'focus=gemini', '', '/settings/ai?service=gemini'],
@@ -96,7 +104,7 @@ describe('settingsTarget', () => {
     expect(settingsTarget(sp(''))).toEqual({ computer: null, service: null, connect: false, access: false });
   });
 
-  it('github=<id> opens that computer\'s GitHub questions', () => {
+  it("github=<id> opens that computer's GitHub questions", () => {
     expect(settingsTarget(sp('github=w1'))).toEqual({
       computer: 'w1',
       service: 'github',
@@ -107,20 +115,27 @@ describe('settingsTarget', () => {
 });
 
 describe('summarizeSetup', () => {
-  const f = (label: string, state: 'connected' | 'not_connected' | 'attention' | 'unknown') => ({ label, state });
+  const f = (label: string, state: 'connected' | 'not_connected' | 'attention' | 'unknown') => ({
+    label,
+    state,
+  });
 
   it('attention wins and names those in order', () => {
-    expect(summarizeSetup([f('GitHub', 'connected'), f('GitLab', 'attention'), f('SSH', 'attention')])).toEqual({
+    expect(
+      summarizeSetup([f('GitHub', 'connected'), f('GitLab', 'attention'), f('SSH', 'attention')]),
+    ).toEqual({
       state: 'attention',
       names: ['GitLab', 'SSH'],
     });
   });
 
   it('then connected, in order', () => {
-    expect(summarizeSetup([f('GitHub', 'connected'), f('GitLab', 'unknown'), f('SSH', 'connected')])).toEqual({
-      state: 'connected',
-      names: ['GitHub', 'SSH'],
-    });
+    expect(summarizeSetup([f('GitHub', 'connected'), f('GitLab', 'unknown'), f('SSH', 'connected')])).toEqual(
+      {
+        state: 'connected',
+        names: ['GitHub', 'SSH'],
+      },
+    );
   });
 
   it('unknown counts as not connected unless every fact is unknown', () => {

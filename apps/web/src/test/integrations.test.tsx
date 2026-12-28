@@ -347,8 +347,7 @@ describe('Integrations page: only services with no other home', () => {
     const delivery = screen.getByTestId('group-delivery');
     expect(within(delivery).getByTestId('tile-whatsapp')).toBeInTheDocument();
     expect(within(delivery).getByTestId('tile-google-sheets')).toBeInTheDocument();
-    for (const gone of ['group-ai', 'group-git', 'ai-section'])
-      expect(screen.queryByTestId(gone)).toBeNull();
+    for (const gone of ['group-ai', 'group-git', 'ai-section']) expect(screen.queryByTestId(gone)).toBeNull();
     for (const kind of ['claude-code', 'github', 'gitlab', 'bitbucket-cloud', 'azure-devops', 'codex'])
       expect(document.querySelector(`[data-testid^="tile-${kind}"]`)).toBeNull();
   });
@@ -368,13 +367,18 @@ describe('Integrations page: only services with no other home', () => {
     );
     const code = await screen.findByTestId('setup-lives-in-code');
     expect(code).toHaveAttribute('data-state', 'attention');
-    expect(within(code).getByTestId('setup-lives-in-code-line')).toHaveTextContent('Needs attention: GitLab.');
+    expect(within(code).getByTestId('setup-lives-in-code-line')).toHaveTextContent(
+      'Needs attention: GitLab.',
+    );
     expect(within(code).getByTestId('setup-lives-in-code-link')).toHaveAttribute(
       'href',
       `/settings/code?computer=${WS}`,
     );
     const ai = screen.getByTestId('setup-lives-in-ai');
-    expect(within(ai).getByTestId('setup-lives-in-ai-link')).toHaveAttribute('href', `/settings/ai?computer=${WS}`);
+    expect(within(ai).getByTestId('setup-lives-in-ai-link')).toHaveAttribute(
+      'href',
+      `/settings/ai?computer=${WS}`,
+    );
     // the back link names the merged page
     expect(screen.getByRole('link', { name: 'Computers' })).toHaveAttribute('href', '/settings/computers');
   });
@@ -408,8 +412,14 @@ describe('Old Integrations addresses for code hosts and AI accounts', () => {
     );
 
   it.each([
-    [`/settings/computers/${WS}/integrations?focus=github&connect=1`, `/settings/code?computer=${WS}&service=github&connect=1`],
-    [`/workstations/${WS}/integrations?focus=github&connect=1`, `/settings/code?computer=${WS}&service=github&connect=1`],
+    [
+      `/settings/computers/${WS}/integrations?focus=github&connect=1`,
+      `/settings/code?computer=${WS}&service=github&connect=1`,
+    ],
+    [
+      `/workstations/${WS}/integrations?focus=github&connect=1`,
+      `/settings/code?computer=${WS}&service=github&connect=1`,
+    ],
     [
       `/settings/computers/${WS}/integrations?focus=gitlab%3Agit.example.com`,
       `/settings/code?computer=${WS}&service=gitlab%3Agit.example.com`,
@@ -877,7 +887,7 @@ describe('Chooser and deep links', () => {
     );
   });
 
-  it("the notice for a project account points at that account on Settings > AI accounts", () => {
+  it('the notice for a project account points at that account on Settings > AI accounts', () => {
     wrap(
       <DeskItem
         item={

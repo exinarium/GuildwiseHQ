@@ -155,9 +155,9 @@ describe('Settings > Code hosting: deep links from the old setup places', () => 
     const r = await row('gitlab');
     expect(within(r).getByTestId(`code-${WS}-gitlab-toggle`)).toHaveTextContent('Hide');
     expect(await screen.findByTestId('connect-dialog-gitlab')).toBeInTheDocument();
-    expect(within(await row('bitbucket-cloud')).getByTestId(`code-${WS}-bitbucket-cloud-toggle`)).not.toHaveTextContent(
-      'Hide',
-    );
+    expect(
+      within(await row('bitbucket-cloud')).getByTestId(`code-${WS}-bitbucket-cloud-toggle`),
+    ).not.toHaveTextContent('Hide');
   });
 
   it('?service=github with one own computer opens its GitHub row', async () => {
@@ -166,7 +166,7 @@ describe('Settings > Code hosting: deep links from the old setup places', () => 
     expect(within(r).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Hide');
   });
 
-  it("an id that is not an own computer opens nothing and makes no request for it", async () => {
+  it('an id that is not an own computer opens nothing and makes no request for it', async () => {
     srv.page = makePage([gh()]);
     srv.ws = [wsDto([ghConn])];
     renderIt(`/settings/code?computer=${OTHER}&service=gitlab&connect=1`);
@@ -185,7 +185,9 @@ describe('Settings > Code hosting: deep links from the old setup places', () => 
     srv.ws = [wsDto([ghConn]), { ...wsDto([ghConn]), id: WS2, name: 'Second' }];
     renderIt(`/settings/code?github=${WS}`);
     const mine = await row('github');
-    await waitFor(() => expect(within(mine).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Hide'));
+    await waitFor(() =>
+      expect(within(mine).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Hide'),
+    );
     expect(await within(mine).findByTestId('github-access')).toBeInTheDocument();
     const other = await screen.findByTestId(`code-${WS2}-github`);
     await waitFor(() => expect(other).toHaveAttribute('data-state', 'connected'));

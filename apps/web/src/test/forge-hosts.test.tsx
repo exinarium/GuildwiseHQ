@@ -1,9 +1,11 @@
+import type { WorkstationDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AddRepoForm } from '../components/AddRepoForm.tsx';
+import { ConnectHelper, connectionOf, SshPanel } from '../components/GitConnections.tsx';
 import { RepoAccessControl } from '../components/RepoAccessControl.tsx';
 import { RepoProjectPathControl } from '../components/RepoProjectPathControl.tsx';
 import { RepoProviderControl } from '../components/RepoProviderControl.tsx';
@@ -130,17 +132,25 @@ const repoDto = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('Workstations page: git hosts', () => {
-  it('shows connected / not connected per provider, with a Connect helper that never asks for a secret', async () => {
+describe('Computers page: code hosts', () => {
+  it('the card shows a Code hosting status with a link to Settings, and no git-host setup of its own', async () => {
     const user = userEvent.setup();
     wrap(<Workstations />);
     await user.click(await screen.findByTestId('workstation-toggle'));
-    const panel = await screen.findByTestId('git-connections');
-    expect(within(panel).getByTestId('git-github')).toHaveTextContent('Connected as octo');
-    expect(within(panel).getByTestId('git-azure-devops')).toHaveTextContent('Not connected');
-    await user.click(
-      within(within(panel).getByTestId('git-azure-devops')).getByRole('button', { name: 'Connect' }),
+    const block = await screen.findByTestId('setup-lives-in-code');
+    expect(block).toHaveAttribute('data-state', 'connected');
+    expect(block).toHaveTextContent('Connected: GitHub.');
+    expect(within(block).getByTestId('setup-lives-in-code-link')).toHaveAttribute(
+      'href',
+      `/settings/code?computer=${station(gitState).id}`,
     );
+    for (const gone of ['git-connections', 'git-github', 'github-connect', 'ssh-bitbucket-cloud'])
+      expect(screen.queryByTestId(gone)).toBeNull();
+  });
+
+  it('the Connect helper (Settings, Code hosting) never asks for a secret', async () => {
+    const user = userEvent.setup();
+    wrap(<ConnectHelper provider="azure-devops" workstationId={station(gitState).id} />);
     const helper = await screen.findByTestId('connect-azure-devops');
     expect(helper).toHaveTextContent('guildwise-runner git-connect azure-devops');
     expect(helper).toHaveTextContent('2026-12-01');
@@ -340,16 +350,17 @@ describe('SSH instead of a token', () => {
     checkedAt: AT,
   });
 
-  it('the Git hosts section shows the public key and where to add it, and asks the workstation to prepare and check', async () => {
+  const sshPanel = () => {
+    const w = station(gitState) as never as WorkstationDto;
+    return wrap(<SshPanel w={w} provider="bitbucket-cloud" c={connectionOf(w, 'bitbucket-cloud')} />);
+  };
+
+  it('the SSH panel shows the public key and where to add it, and asks the workstation to prepare and check', async () => {
     gitState = sshState({
       check: { state: 'not_authorized', detail: 'bitbucket.org refused the key.', checkedAt: AT },
     });
     const user = userEvent.setup();
-    wrap(<Workstations />);
-    await user.click(await screen.findByTestId('workstation-toggle'));
-    const row = await screen.findByTestId('git-bitbucket-cloud');
-    expect(row).toHaveTextContent('Default: SSH');
-    await user.click(within(row).getByRole('button', { name: 'SSH' }));
+    sshPanel();
     const panel = await screen.findByTestId('ssh-bitbucket-cloud');
     expect(within(panel).getByTestId('ssh-public-key-bitbucket-cloud')).toHaveTextContent(
       'ssh-ed25519 AAAAC3 guildwise-bitbucket-cloud',
@@ -386,10 +397,7 @@ describe('SSH instead of a token', () => {
   it('a key file of your own is sent as a path', async () => {
     gitState = sshState();
     const user = userEvent.setup();
-    wrap(<Workstations />);
-    await user.click(await screen.findByTestId('workstation-toggle'));
-    const row = await screen.findByTestId('git-bitbucket-cloud');
-    await user.click(within(row).getByRole('button', { name: 'SSH' }));
+    sshPanel();
     const panel = await screen.findByTestId('ssh-bitbucket-cloud');
     await user.selectOptions(within(panel).getByLabelText('SSH key of Bitbucket Cloud'), 'path');
     await user.type(
