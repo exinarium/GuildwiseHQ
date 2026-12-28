@@ -90,7 +90,10 @@ const psTexts = (line: string): string[] =>
 /** The lines of the list of root actions shown before the one administrator prompt. */
 function rootActions(sh: string): string[] {
   const start = sh.indexOf('\nROOT_ACTIONS=(\n');
-  return sh.slice(start + 1, sh.indexOf('\n)\n', start)).split('\n').slice(1);
+  return sh
+    .slice(start + 1, sh.indexOf('\n)\n', start))
+    .split('\n')
+    .slice(1);
 }
 
 describe('setup output uses the plain words', () => {
@@ -99,12 +102,15 @@ describe('setup output uses the plain words', () => {
     expect(offenders(sh.split('\n'), bashTexts)).toEqual([]);
   });
 
-  it.each(['linux', 'macos'] as const)('the %s list of root actions before the administrator prompt', (os) => {
-    const actions = rootActions(renderBash(os, base));
-    expect(actions.length).toBeGreaterThan(3);
-    expect(offenders(actions, (l) => quoted(l, '"'))).toEqual([]);
-    expect(actions.join('\n')).toContain("the Guildwise app's private space");
-  });
+  it.each(['linux', 'macos'] as const)(
+    'the %s list of root actions before the administrator prompt',
+    (os) => {
+      const actions = rootActions(renderBash(os, base));
+      expect(actions.length).toBeGreaterThan(3);
+      expect(offenders(actions, (l) => quoted(l, '"'))).toEqual([]);
+      expect(actions.join('\n')).toContain("the Guildwise app's private space");
+    },
+  );
 
   it.each(['linux', 'macos'] as const)('the %s script refuses an option with a plain sentence', (os) => {
     const dir = mkdtempSync(join(tmpdir(), 'plain-words-'));
@@ -140,7 +146,9 @@ describe('setup output uses the plain words', () => {
 
   it('the files people may open later: the quarantine list and the Windows key launcher', () => {
     const sh = renderBash('linux', base);
-    expect(sh).toContain("printf '# Old files of the Guildwise app, quarantined %s by the %s setup from %s.\\n'");
+    expect(sh).toContain(
+      "printf '# Old files of the Guildwise app, quarantined %s by the %s setup from %s.\\n'",
+    );
     const ps = renderPowerShell(win);
     expect(ps).toContain('(echo The Guildwise app is not running. Sign out of Windows and in again');
     expect(ps).not.toMatch(/\becho The \$AppName runner\b/);
@@ -170,8 +178,12 @@ describe('setup output uses the plain words', () => {
     expect(offenders(['  die "The runner stopped." "Run the installer again."'], bashTexts)).toHaveLength(2);
     expect(offenders(["  Write-Info 'Set up this workstation'"], psTexts)).toHaveLength(1);
     expect(offenders(['  note "Standard or Strict?"'], bashTexts)).toHaveLength(1);
-    expect(offenders(['    bad_flag "--docker host makes the runner root-equivalent."'], bashTexts)).toHaveLength(1);
-    expect(offenders(['  wait_until "the runner to connect to ${SERVER_URL}" 30 ""'], bashTexts)).toHaveLength(1);
+    expect(
+      offenders(['    bad_flag "--docker host makes the runner root-equivalent."'], bashTexts),
+    ).toHaveLength(1);
+    expect(
+      offenders(['  wait_until "the runner to connect to ${SERVER_URL}" 30 ""'], bashTexts),
+    ).toHaveLength(1);
     expect(offenders(['  if ! wait_program "the runner to stop" 9 x; then'], bashTexts)).toHaveLength(1);
     expect(offenders(['  P+=("The runner check ended")'], bashTexts)).toHaveLength(1);
     expect(offenders(['X_LATER="run the installer again"'], bashTexts)).toHaveLength(1);
