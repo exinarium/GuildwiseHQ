@@ -1283,7 +1283,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   const parts: string[] = [];
   if (queued.length)
     parts.push(
-      `${env.name} on ${queued.map((q) => q.target).join(', ')} was released${trial ? ' as a trial' : ''}${dryRuns ? ' (dry run)' : ''}: the workstation runs the recipe, outside any model.`,
+      `${env.name} on ${queued.map((q) => q.target).join(', ')} was released${trial ? ' as a trial' : ''}${dryRuns ? ' (dry run)' : ''}: the computer runs the recipe step by step, and no AI model takes part.`,
     );
   if (waiting.length) {
     const who = waiting[0]?.waitingFor === 'ceo' ? 'the CEO' : 'the Owner or an Admin';

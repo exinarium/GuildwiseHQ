@@ -245,7 +245,7 @@ describe('A24: holds waiting on a workstation in the daily report', () => {
 
   it('an older digest without the field still parses, and prints no such section', () => {
     expect(FloorDigestSchema.shape.localHolds.safeParse(undefined).success).toBe(true);
-    expect(renderFloorReportFallback(base)).not.toContain('Waiting for approval on a workstation');
+    expect(renderFloorReportFallback(base)).not.toContain('Waiting for approval on a computer');
   });
 
   it('lists each hold with workstation, kind, card and age, and makes the day worth a report', () => {

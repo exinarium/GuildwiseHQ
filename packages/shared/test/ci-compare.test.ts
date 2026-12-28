@@ -184,7 +184,7 @@ describe('sections and rendering', () => {
       '- a.test.ts (server): boom (CI passed: Server tests, https://ci/1)',
     ]);
     expect(renderCiCounts({ filed: 2, sandboxOnly: 1, alreadyOpen: 1, overLimit: 0 })).toBe(
-      'Filed: 2 · Sandbox only: 1 · Not filed for other reasons: 1 (already open: 1, past the limit: 0)',
+      'Filed: 2 · Only on the computer: 1 · Not filed for other reasons: 1 (already open: 1, past the limit: 0)',
     );
   });
 });

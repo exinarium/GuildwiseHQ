@@ -164,9 +164,9 @@ describe('installer: an older runner on a server that requires signed runners', 
       expect(line.slice(0, 10)).toBe('-rw-------');
     // the user is told about the sudo password and where the files are
     expect(r.stdout).toContain(
-      "If sudo was granted to the old runner, change this user's password now: the old runner's sealed sudo password may be known.",
+      "If sudo was granted to the old Guildwise app, change this user's password now: its sealed sudo password may be known.",
     );
-    expect(r.stdout).toContain(`Old runner moved to ${dir}`);
+    expect(r.stdout).toContain(`The old Guildwise app was moved to ${dir}`);
     expect(r.stdout).toContain('Nothing from it is read or reused');
   });
 

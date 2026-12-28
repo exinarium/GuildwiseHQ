@@ -85,7 +85,7 @@ describe('runner telemetry never becomes card text', () => {
     const bug = (await q('SELECT * FROM platform_bugs'))[0];
     expect(bug?.signature).toBe(runnerBugSignature(poisoned.signature));
     expect(bug?.signature).toMatch(/^runner:[0-9a-f]{16}$/);
-    expect(cards[0]?.title).toBe('[Runner error] Runner Error at aom-runner.mjs:10 (runner unknown, linux)');
+    expect(cards[0]?.title).toBe('[Guildwise app error] Guildwise app Error at aom-runner.mjs:10 (version unknown, linux)');
     expect(bug?.diagnostics.topFrames).toEqual(['aom-runner.mjs:10', 'main.mjs:5']);
 
     // nowhere in the cards, bugs, desk, threads or events
@@ -127,7 +127,7 @@ describe('runner telemetry never becomes card text', () => {
     await r.barrier();
     await platformScan(ctx);
     const bug = (await q('SELECT * FROM platform_bugs'))[0];
-    expect(bug?.title).toBe('Runner TypeError at aom-runner.mjs:1 (runner 0.1.77, linux)');
+    expect(bug?.title).toBe('Guildwise app TypeError at aom-runner.mjs:1 (version 0.1.77, linux)');
     expect(bug?.diagnostics).toMatchObject({
       errorClass: 'TypeError',
       context: 'uncaughtException',

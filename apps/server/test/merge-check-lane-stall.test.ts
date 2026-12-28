@@ -388,7 +388,7 @@ describe('merge check lanes: a lost workstation', () => {
     const [entry] = await q('SELECT status, note FROM merge_check_entries WHERE card_id=$1', [card.id]);
     expect(entry).toMatchObject({
       status: 'withdrawn',
-      note: "the card's workstation was removed: its branch is gone",
+      note: "the card's computer was removed: its branch is gone",
     });
     const [failed] = await q(
       `SELECT payload FROM events WHERE type='FinalizeFailed' AND payload->>'cardId'=$1`,

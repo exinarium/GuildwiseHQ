@@ -361,6 +361,10 @@ describe('who releases (the recipe decides; the CEO is never the default)', () =
       }),
     );
     expect(res.runs[0]).toMatchObject({ status: 'queued', target: 'p5-prod' });
+    expect(res.message).toContain(
+      'production on p5-prod was released: the computer runs the recipe step by step, and no AI model takes part.',
+    );
+    expect(res.message).not.toMatch(/workstation/i);
     const [g] = (await ev('DeployGateSatisfied')).slice(-1);
     expect(g!.payload).toMatchObject({ releasedBy: { kind: 'owner', id: d.w.owner.id } });
     const member = await d.member();
