@@ -79,10 +79,9 @@ export function GitHubAccessSummary({
           workstationId={w.id}
           host={c.host}
           access={access}
-          onSaved={() => {
-            setOpen(false);
-            setSaved(true);
-          }}
+          workstationName={w.name}
+          onSaved={() => setSaved(true)}
+          onAnswered={() => setOpen(false)}
         />
       )}
     </section>

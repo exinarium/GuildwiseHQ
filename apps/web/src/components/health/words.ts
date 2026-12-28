@@ -54,6 +54,21 @@ export const HEALTH_WORDS = {
   noAnswer: (name: string) => `${name} did not answer. Move its work or try again later.`,
 } as const;
 
+/** The words of a wait for a computer or a code host on the other screens (not drawn). */
+export const WAIT_WORDS = {
+  notAnsweredBy: (computer: string) => `${computer} has not answered yet.`,
+  checkedNow: 'Checked just now.',
+  savedOn: (computer: string) => `Saved on ${computer}.`,
+  notTaken: (computer: string) => `${computer} did not take the change.`,
+  saving: 'Saving…',
+  syncing: 'Syncing…',
+  signingOut: 'Signing out…',
+  signingIn: 'Signing in…',
+  testing: (what: string) => `Testing with ${what}…`,
+  removing: 'Removing…',
+  asking: (host: string) => `Asking ${host}…`,
+} as const;
+
 /** The section pages s-05 to s-09 (GW2-02-SCREENS). Words marked "not drawn" wait for the owner's confirmation. */
 export const SECTION_WORDS = {
   // s-05
