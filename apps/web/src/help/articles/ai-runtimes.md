@@ -5,7 +5,7 @@ keywords: [ai runtime, accounts, codex, gemini, claude, api key, openai, anthrop
 order: 28
 ---
 
-**Integrations, AI runtime** shows what a workstation can run agents on: Claude Code, Codex, the Gemini CLI, opencode, and API providers (Anthropic, OpenAI, Gemini, any OpenAI-compatible endpoint, and Claude Code on Amazon Bedrock, Vertex AI or a gateway).
+**Settings, AI accounts** shows what a computer can run agents on: Claude Code, Codex, the Gemini CLI, opencode, and API providers (Anthropic, OpenAI, Gemini, any OpenAI-compatible endpoint, and Claude Code on Amazon Bedrock, Vertex AI or a gateway).
 
 ## Which runtimes {#runtimes}
 
@@ -19,12 +19,12 @@ A tile shows whether the program is installed (with the command to install it), 
 
 ## Connect AI from the app {#connect-from-app}
 
-**Add an AI account** (on the AI runtime section) opens **Sign in to your AI**. Nothing needs a terminal:
+**Add an AI account** (on Settings, AI accounts) opens **Sign in to your AI**. Nothing needs a terminal:
 
 - **Found on this computer**: when Claude Code or Codex is already signed in for you on the computer, the page offers **Use this**. The agents then get their own sign-in: the runner starts the provider's own sign-in for itself, and the provider's page asks you for one **Authorize** click (your browser is usually signed in already). Your own Claude Code or Codex files are never copied, moved or changed, and keep working as before.
 - **Sign in**: the page opens the provider's sign-in page and shows **Waiting for ...** until the runner confirms the sign-in. Codex shows a code to enter there; Claude may ask you to paste the code its page shows.
 - **Install**: when the program is missing on the computer, the runner installs it for itself first (Claude Code, or Codex at the version Guildwise was tested with), then the sign-in continues. If the install fails, the page says why and offers **Try again**.
-- **An API key**: **Paste key** takes an Anthropic (Claude) or OpenAI (ChatGPT, Codex) key. It is sealed in your browser and kept only on the computer; the page then shows **Key ending** and the last four characters. Other providers' keys are set on the AI runtime section.
+- **An API key**: **Paste key** takes an Anthropic (Claude) or OpenAI (ChatGPT, Codex) key. It is sealed in your browser and kept only on the computer; the page then shows **Key ending** and the last four characters. Other providers' keys are set under **Model keys** on Settings, AI accounts.
 
 A sign-in that was cancelled or expired shows why, with **Try again**. The old ways keep working: the terminal installer's sign-in, `claude auth login`, `codex login` and the **Sign in** buttons on the tiles.
 
@@ -42,7 +42,7 @@ A sign-in that was cancelled or expired shows why, with **Try again**. The old w
 
 ## Connecting a local gateway {#local-gateway}
 
-To run Claude Code against a model on your own computer or network (llama-server, Ollama, LM Studio, LiteLLM), open **Model providers** and add an **Anthropic-compatible gateway**:
+To run Claude Code against a model on your own computer or network (llama-server, Ollama, LM Studio, LiteLLM), open **Settings, AI accounts**, the computer's **Model keys**, and add an **Anthropic-compatible gateway** (for the organization's gateway, use **Settings, Model providers**):
 
 - **Gateway URL** without `/v1`, for example `http://localhost:8080`. Claude Code adds `/v1/messages` itself; a `/v1` at the end is removed when you save, and the form says so.
 - **Gateway key** is optional: leave it empty for a server that needs none. Guildwise then starts Claude Code with a placeholder token so it does not ask you to log in; the placeholder is not a saved key.
@@ -50,7 +50,7 @@ To run Claude Code against a model on your own computer or network (llama-server
 
 ## Sharing {#sharing}
 
-A named account belongs to one workstation and spends its owner's own key or login. **Allow projects to use my accounts** (on the AI runtime section, off by default) lets projects you are not a member of pick your named accounts; with it off, only projects you are a member of may, and the others wait or use the main account. To let several workstations use one key, set the organization key under **Settings, Model providers**: it goes to the workstations you tick and its monthly cap applies.
+A named account belongs to one workstation and spends its owner's own key or login. **Allow projects to use my accounts** (on Settings, AI accounts, off by default) lets projects you are not a member of pick your named accounts; with it off, only projects you are a member of may, and the others wait or use the main account. To let several workstations use one key, set the organization key under **Settings, Model providers**: it goes to the workstations you tick and its monthly cap applies.
 
 ## Make main {#make-main}
 

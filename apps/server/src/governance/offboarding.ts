@@ -397,7 +397,7 @@ export async function runOffboardingIn(
           kind: 'alert',
           subkind: 'org_key_rotate',
           title: `Rotate the organization ${provider} key`,
-          body: `${name ?? 'A removed member'} had a copy of the organization ${provider} key on a workstation that was unlinked, so it could not be told to forget it. Create a new key at the provider, revoke the old one there, and enter the new key on the Integrations page (the old copy is refused by the server from now on).`,
+          body: `${name ?? 'A removed member'} had a copy of the organization ${provider} key on a workstation that was unlinked, so it could not be told to forget it. Create a new key at the provider, revoke the old one there, and enter the new key under Settings, Model providers (the old copy is refused by the server from now on).`,
           options: [],
           blocking: false,
           pinned: true,

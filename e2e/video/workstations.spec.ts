@@ -119,7 +119,7 @@ test('record the workstations video', async ({ browser }) => {
     await click(page, limit);
     await page.keyboard.press('Escape');
     await pause(1500);
-    const git = laptop.getByTestId('git-connections');
+    const git = laptop.getByTestId('setup-lives-in-code').first();
     await git.scrollIntoViewIfNeeded();
     const gb = await git.boundingBox();
     if (gb) await page.mouse.move(gb.x + 60, gb.y + 12, { steps: 25 });

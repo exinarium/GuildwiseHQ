@@ -91,7 +91,7 @@ function legacyTokens(raw: unknown): Record<string, StoredToken> | undefined {
 
 export const TOKENS_UNREADABLE = unreadableMessage(
   'git host tokens',
-  `Connect GitLab, Bitbucket or Azure DevOps again (Integrations page or \`${cliHint('git-connect <provider>')}\`).`,
+  `Connect GitLab, Bitbucket or Azure DevOps again (Settings, Code hosting or \`${cliHint('git-connect <provider>')}\`).`,
 );
 
 export class FileTokenStore implements TokenStore {

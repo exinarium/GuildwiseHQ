@@ -178,11 +178,13 @@ test('record the integrations video', async ({ browser }) => {
   });
 
   await chapter(3);
-  const github = page.getByTestId('tile-github:github.com');
   const jira = page.getByTestId('tile-jira');
   await narrate('c3-a', async () => {
-    await scrollTo(page, page.getByTestId('group-git'));
-    await pointAt(page, github.getByTestId('tile-scopes'), 0.3);
+    await scrollTo(page, page.getByTestId('setup-lives-in-code'));
+    await pointAt(page, page.getByTestId('setup-lives-in-code-line'), 0.3);
+    await pause(1500);
+    await scrollTo(page, page.getByTestId('setup-lives-in-ai'));
+    await pointAt(page, page.getByTestId('setup-lives-in-ai-line'), 0.3);
     await pause(1500);
   });
   await narrate('c3-b', async () => {

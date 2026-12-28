@@ -15,7 +15,7 @@ import { Badge, Button, ErrorBox } from './ui.tsx';
 
 /**
  * How the workstation reaches one repository: an API token or CLI login (https) or an SSH key. "Workstation default"
- * follows the choice made per git host in Workstations, Git hosts. The owner can override it per repository; the clone's
+ * follows the choice made per git host in Settings, Code hosting. The owner can override it per repository; the clone's
  * `origin` follows on every workstation that holds one.
  */
 export function RepoAccessControl({
@@ -93,7 +93,7 @@ export function RepoAccessControl({
       )}
       {effective === 'ssh' && !check && (
         <p className="mt-1 text-xs text-subtle">
-          SSH is not checked yet: open Workstations, Git hosts, SSH and press Check SSH.
+          SSH is not checked yet: open Settings, Code hosting, SSH and press Check SSH.
         </p>
       )}
       {needsToken && (

@@ -337,7 +337,7 @@ export class ClaudeAccount {
     const login = this.auth.state;
     const detail =
       login === 'none'
-        ? `Not signed in. Sign in from the Integrations page, or run: ${this.terminalLogin()}`
+        ? `Not signed in. Sign in from Settings, AI accounts, or run: ${this.terminalLogin()}`
         : login === 'expired'
           ? `The login does not work any more. Sign in again: ${this.terminalLogin()}`
           : undefined;

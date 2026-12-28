@@ -351,7 +351,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
         label="Access"
         value={accessMethod}
         onChange={(e) => setAccessMethod(e.target.value as 'default' | 'https' | 'ssh')}
-        hint="How the workstation reaches the repository. SSH needs a key set up under Workstations, Git hosts; pull requests still need the API token or CLI login."
+        hint="How the workstation reaches the repository. SSH needs a key set up under Settings, Code hosting; pull requests still need the API token or CLI login."
       >
         <option value="default">Workstation default</option>
         <option value="https">{GIT_ACCESS_LABELS.https}</option>

@@ -161,7 +161,7 @@ export type GeminiRuntimeConfig = z.infer<typeof GeminiRuntimeConfigSchema>;
 
 /**
  * The opencode runtime (docs/RUNNER.md, "opencode runtime"). Registered only when the `opencode` binary is found: on PATH, or at
- * `bin`, on Linux. It runs in the runner's own bubblewrap sandbox; its providers are the keys held under Model providers.
+ * `bin`, on Linux. It runs in the runner's own bubblewrap sandbox; its providers are the keys held under Settings > AI accounts > Model keys.
  */
 export const OpencodeRuntimeConfigSchema = z.object({
   /** `false`: never register the runtime, even when `opencode` is installed. */

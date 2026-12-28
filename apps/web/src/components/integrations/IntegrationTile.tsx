@@ -29,6 +29,7 @@ import {
   tileId,
 } from '../../lib/integrations.ts';
 import { copyText, newId } from '../../lib/secure.ts';
+import { serviceLink } from '../../lib/service-home.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { useAnswerWait } from '../../lib/useAnswerWait.ts';
 import { GitHubConfirmLine } from '../github/GitHubConfirmLine.tsx';
@@ -267,8 +268,12 @@ export function IntegrationTile({
       )}
       {isSsh && (
         <p className="mt-2 text-sm">
-          <Link to="/settings/computers" className="text-brand-text underline" data-testid="ssh-manage">
-            Manage SSH keys on the Computers page (Git hosts)
+          <Link
+            to={serviceLink(ctx.workstationId, 'ssh')}
+            className="text-brand-text underline"
+            data-testid="ssh-manage"
+          >
+            Manage SSH keys in Settings, Code hosting
           </Link>
         </p>
       )}

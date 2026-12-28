@@ -543,7 +543,8 @@ describe('notices per (workstation, account)', () => {
     const login = await alerts('provider_account_login');
     expect(login).toHaveLength(1);
     expect(login[0].title).toContain('Codex account work needs a sign-in');
-    expect(login[0].body).toContain('Integrations page');
+    expect(login[0].body).toContain('Settings, AI accounts');
+    expect(login[0].body).not.toContain('Integrations page');
     expect(login[0].body).toContain('paused');
     // same report again: still one
     await report(codex([info('main'), info('work', { login: 'none' })]));

@@ -84,8 +84,8 @@ test('each step links to the screen that completes it', async ({ page }) => {
   await signInAndOpenSetup(page);
   const hrefs: Record<string, string> = {
     computer: '/settings/computers?add=1',
-    ai: '/integrations?focus=claude-code',
-    code: '/integrations?focus=github',
+    ai: '/settings/ai',
+    code: '/settings/code',
     project: '/new',
   };
   for (const [id, href] of Object.entries(hrefs)) {
@@ -103,10 +103,10 @@ test('each step links to the screen that completes it', async ({ page }) => {
   await expect(page.getByRole('form', { name: 'New project' })).toBeVisible();
   await page.goto('/start');
   await row(page, 'ai').click();
-  await expect(page).toHaveURL(/\/integrations/);
+  await expect(page).toHaveURL(/\/settings\/ai/);
   await page.goBack();
   await row(page, 'code').click();
-  await expect(page).toHaveURL(/\/integrations/);
+  await expect(page).toHaveURL(/\/settings\/code/);
 });
 
 test('on a phone the project step opens the 2.0 page /new', async ({ page }) => {

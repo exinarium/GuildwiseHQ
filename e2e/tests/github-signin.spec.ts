@@ -6,7 +6,6 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, E2E_DIR, paths, ROOT } from '../support/env.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
-import { expandWorkstation } from '../support/ui.ts';
 
 // Connect GitHub with no keys: the runner's own gh (here a stand-in that plays GitHub's device approval) signs in from
 // the web page, the limit and default owner are set there, clone and create are checked against the limit on the
@@ -184,15 +183,16 @@ function githubConnection(): Record<string, unknown> {
 }
 
 async function githubCard(): Promise<Locator> {
-  await page.goto('/workstations');
-  const station = page.getByTestId(`workstation-${STATION}`);
-  await expandWorkstation(station);
-  return station.getByTestId('git-github');
+  await page.goto('/settings/code');
+  return page.getByTestId(`code-${workstationId}-github`);
 }
 
 /** Opens the GitHub row's Connect / Manage panel. */
 async function openConnect(card: Locator): Promise<void> {
-  await card.getByRole('button', { name: /^(Connect|Manage)$/ }).click();
+  // a connected GitHub row opens by itself and its button then says Hide: leave it open
+  const toggle = card.getByTestId(`code-${workstationId}-github-toggle`);
+  await expect(toggle).toHaveText(/^(Connect|Manage|Hide)$/);
+  if ((await toggle.textContent()) !== 'Hide') await toggle.click();
 }
 
 function doctor(): string {
@@ -452,8 +452,8 @@ test('approve on GitHub: the screen turns connected without a reload; limit, def
 test('after the sign-in the connection is unconfirmed: the line shows on the row, in Manage and in Settings; Skip sends nothing', async () => {
   expect(record()?.confirmed).not.toBe(true);
   const card = await githubCard();
-  // collapsed row: the line is there without opening anything
-  const line = card.getByTestId('github-confirm-line');
+  // the line is there without opening anything (an open row shows it a second time inside)
+  const line = card.getByTestId('github-confirm-line').first();
   await expect(line).toHaveText('Choose where the team may work', { timeout: 30_000 });
   // Settings > Code hosting shows it too, with the safe default
   await page.goto('/settings/code');
@@ -752,8 +752,10 @@ test('Disconnect: the private sign-in is removed (no gh logout), the screen show
 
 test("SSH stays as advanced: the add-key button opens GitHub's new SSH key page and copies the public key", async () => {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE_URL });
-  const card = await githubCard();
-  await card.getByRole('button', { name: 'SSH (advanced)' }).click();
+  // SSH has its own row on Settings > Code hosting; its provider list starts on GitHub
+  await page.goto('/settings/code');
+  const card = page.getByTestId(`code-${workstationId}-ssh`);
+  await card.getByTestId(`code-${workstationId}-ssh-toggle`).click();
   const add = card.getByTestId('ssh-add-key-github');
   if (!(await add.isVisible())) {
     // no key yet: make one the usual way first

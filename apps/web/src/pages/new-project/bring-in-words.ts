@@ -17,6 +17,7 @@ export const B_NOTHING_TO_LIST =
   'No repositories to show yet. Paste the address of one, or connect your code first.';
 export const B_BACK = 'Back';
 export const B_TRY_AGAIN = 'Try again';
+export const B_OPEN_CODE_HOSTING = 'Open Settings, Code hosting';
 
 export const B_WAITING = (repo: string) => `Atlas is reading ${repo}`;
 export const B_STEP_GET = 'Get the code';
