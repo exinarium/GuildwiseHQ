@@ -13,6 +13,7 @@ import {
   paths,
 } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   git,
@@ -352,8 +353,7 @@ test('AC5: a new repository is requested from the dialog; the project converts w
   await page.screenshot({ path: join(paths.vaults, 'convert-waiting.png') });
 
   await page.goto('/desk');
-  const item = page.locator('[data-testid^="desk-item-"]', { hasText: 'Create repository acme/e2e-convert' });
-  await expect(item).toBeVisible();
+  const item = await openDeskItem(page, /Create repository acme\/e2e-convert/);
   await expect(item).toContainText('GitHub login');
   await item.getByRole('button', { name: 'Create repository', exact: true }).click();
   await waitFor(

@@ -102,8 +102,11 @@ test('the hire sheet shows only role, name and project; three fields hire with d
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('team-tile-Kestrel')).toBeVisible();
   await expect(page.getByTestId('team-tile-Kestrel').getByTestId('team-activity')).toContainText('Free');
-  const row = (await q('SELECT workstation_id, effort FROM agents WHERE name=$1', ['Kestrel']))[0] as any;
+  const row = (
+    await q('SELECT workstation_id, effort, role_key FROM agents WHERE name=$1', ['Kestrel'])
+  )[0] as any;
   expect(row.workstation_id).toBe(workstationId);
+  expect(row.role_key).toBe('tester');
   expect(row.effort).toBe('medium'); // the role's default
 });
 
@@ -125,7 +128,10 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   await sheet.getByLabel('Name', { exact: true }).fill('Falcon');
   await sheet.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const row = (await q('SELECT effort, workstation_id FROM agents WHERE name=$1', ['Falcon']))[0] as any;
+  const row = (
+    await q('SELECT effort, workstation_id, role_key FROM agents WHERE name=$1', ['Falcon'])
+  )[0] as any;
+  expect(row.role_key).toBe('builder');
   expect(row.effort).toBe('high');
   expect(row.workstation_id).toBe(workstationId);
 });
