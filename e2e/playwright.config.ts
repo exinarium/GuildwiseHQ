@@ -231,6 +231,8 @@ const config = defineConfig({
     { name: 'settings-health', testMatch: 'settings-health.spec.ts', dependencies: ['auth'] },
     // Settings > AI accounts: each own computer's Claude, ChatGPT, Gemini and model keys; offline and error states.
     { name: 'settings-ai-accounts', testMatch: 'settings-ai-accounts.spec.ts', dependencies: ['auth'] },
+    // Deep links into AI accounts and Code hosting on a slow network: Connect or Manage only once the row's state is in.
+    { name: 'settings-deep-link', testMatch: 'settings-deep-link.spec.ts', dependencies: ['auth'] },
     // Disconnect of the main ChatGPT / Gemini sign-in: the confirmation, the refusal note, the row after.
     { name: 'settings-ai-disconnect', testMatch: 'settings-ai-disconnect.spec.ts', dependencies: ['auth'] },
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run

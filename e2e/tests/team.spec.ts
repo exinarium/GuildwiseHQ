@@ -40,6 +40,21 @@ const acct = (extra: object = {}) => ({
   ...extra,
 });
 
+/** Picks a role in the hire sheet by clicking its tile. The radio itself is sr-only (1 px, absolutely placed), so a forced
+ * click on it lands on whatever tile sits at that pixel; the tile is the label that holds the radio. */
+const pickRole = async (sheet: ReturnType<Page['getByRole']>, name: string) => {
+  const radio = sheet.getByRole('radio', { name, exact: true }).first();
+  const tile = sheet
+    .locator('label')
+    .filter({ has: page.getByRole('radio', { name, exact: true }) })
+    .first();
+  // the sheet can re-render right after it opens; retry until the role is really chosen
+  await expect(async () => {
+    await tile.click();
+    await expect(radio).toBeChecked({ timeout: 1000 });
+  }).toPass();
+};
+
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
   await inviteAndAccept(admin, TEAMER);
@@ -81,10 +96,7 @@ test('the hire sheet shows only role, name and project; three fields hire with d
   await expect(sheet.getByText('Works on')).toBeVisible();
   await expect(sheet.getByTestId('hire-more')).not.toHaveAttribute('open', '');
   await expect(sheet.getByLabel('Effort')).toBeHidden();
-  await sheet
-    .getByRole('radio', { name: /Tester/ })
-    .first()
-    .check({ force: true });
+  await pickRole(sheet, 'Tester');
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -101,12 +113,7 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   const sheet = page.getByRole('form', { name: 'Hire an agent' });
   const more = sheet.getByText('More roles', { exact: true });
   if (await more.isVisible()) await more.click();
-  // the sheet can re-render right after it opens; retry until the role is really chosen
-  const builder = sheet.getByRole('radio', { name: /Builder/ }).first();
-  await expect(async () => {
-    await builder.check({ force: true });
-    await expect(builder).toBeChecked({ timeout: 1000 });
-  }).toPass();
+  await pickRole(sheet, 'Builder');
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByText('Model, effort, computer').click();
   await sheet.getByLabel('Effort').selectOption('high');
@@ -343,13 +350,7 @@ test('write limit: the hire dialog disables the architect on a not-working runti
   const sheet = page.getByRole('form', { name: 'Hire an agent' });
   const more = sheet.getByText('More roles', { exact: true });
   if (await more.isVisible()) await more.click();
-  await expect(async () => {
-    await sheet
-      .getByRole('radio', { name: /Architect/ })
-      .first()
-      .check({ force: true });
-    await expect(sheet.getByRole('radio', { name: /Architect/ }).first()).toBeChecked({ timeout: 1000 });
-  }).toPass();
+  await pickRole(sheet, 'Architect');
   await sheet.getByLabel('Name', { exact: true }).fill('Wlui');
   await sheet.getByText('Model, effort, computer').click();
   await expect(sheet.getByText('the Seatbelt profile does not load').first()).toBeVisible();
