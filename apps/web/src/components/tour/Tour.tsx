@@ -7,7 +7,7 @@ import { useWorkstations } from '../../api/queries/workstations.ts';
 import { BRAND } from '../../brand.ts';
 import { helpBase, helpPath } from '../../help/articles.ts';
 import { useOrgTerms } from '../../lib/terms.ts';
-import { type TourStep, tourRoleOf, tourSteps, WORKSTATION_OFFER } from '../../lib/tour.ts';
+import { stepUnavailable, type TourStep, tourRoleOf, tourSteps, WORKSTATION_OFFER } from '../../lib/tour.ts';
 import { videoForNav } from '../../lib/videos.ts';
 import { anyWindowOpen, useAnyWindowOpen } from '../../lib/windows.ts';
 import { Button } from '../ui.tsx';
@@ -226,7 +226,11 @@ function Card({
       </div>
       <div aria-live="polite" className="flex flex-col gap-1.5">
         <RadixDialog.Title id="tour-title" data-testid="tour-title" className="text-lg font-semibold text-fg">
-          {step.id === 'vaults' ? t.vaultsPage : t.reword(step.title)}
+          {step.id === 'vaults'
+            ? t.vaultsPage
+            : step.id === 'ask-devops'
+              ? t.askDevOps
+              : t.reword(step.title)}
         </RadixDialog.Title>
         <RadixDialog.Description id="tour-body" className="text-base text-muted">
           {t.reword(step.body)}
@@ -371,10 +375,17 @@ export function TourProvider({
   // biome-ignore lint/correctness/useExhaustiveDependencies: navKey is navIds by value
   const steps = useMemo(() => (role ? tourSteps(role, navIds) : []), [role, navKey]);
   const total = steps.length;
+  /** Steps that cannot be shown now (the hidden video): they keep their place in the list but are always skipped. */
+  const unavailable = useMemo(() => new Set(steps.filter(stepUnavailable).map((s) => s.id)), [steps]);
+  /** The first step at or after `i` that can be shown, or -1 (the list never changes, so saved steps stay valid). */
+  const shownFrom = (i: number): number => {
+    for (let j = Math.max(i, 0); j < total; j++) if (!unavailable.has((steps[j] as TourStep).id)) return j;
+    return -1;
+  };
   const [active, setActive] = useState(false);
   const [index, setIndex] = useState(0);
   /** Steps whose element is not on the page (a feature this server does not have): skipped, and not counted. */
-  const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set());
+  const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set(unavailable));
   /** The way the tour last moved, so a skipped step is passed in the same direction. */
   const direction = useRef<1 | -1>(1);
   const auto = useRef(false);
@@ -414,12 +425,14 @@ export function TourProvider({
     if (auto.current || active || !clear || saved?.status !== 'new') return;
     const timer = setTimeout(() => {
       if (anyWindowOpen()) return; // the window watcher takes over and re-arms this once it closes
+      const first = shownFrom(0);
+      if (first < 0) return;
       auto.current = true;
-      setMissing(new Set());
+      setMissing(new Set(unavailable));
       direction.current = 1;
-      setIndex(0);
+      setIndex(first);
       setActive(true);
-      persist('in_progress', 0);
+      persist('in_progress', first);
     }, TOUR_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [clear, active, saved?.status]);
@@ -489,32 +502,37 @@ export function TourProvider({
   const nextIndex = nextFrom(at, 1);
   const backIndex = nextFrom(at, -1);
 
+  /** Where a resumed tour opens: the saved step, or the first shown one after it. */
+  const resumeAt = shownFrom(Math.min(saved?.step ?? 0, total - 1));
   const resume = () => {
-    if (total === 0) return;
-    const from = Math.min(saved?.step ?? 0, total - 1);
+    if (resumeAt < 0) return;
     setOffer('none');
-    setMissing(new Set());
+    setMissing(new Set(unavailable));
     direction.current = 1;
-    setIndex(from);
+    setIndex(resumeAt);
     setActive(true);
-    persist('in_progress', from);
+    persist('in_progress', resumeAt);
   };
+  /** The step counter as the card shows it: steps that cannot be shown are left out. */
+  const countedBefore = (i: number) => steps.slice(0, i).filter((s) => !unavailable.has(s.id)).length;
+  const countedTotal = total - unavailable.size;
 
   const api: TourApi = {
     available: hasTour,
     active,
     offering: offer !== 'none' && total > 0,
     status: saved?.status ?? 'completed',
-    step: saved?.step ?? 0,
-    total,
+    step: resumeAt < 0 ? 0 : countedBefore(resumeAt),
+    total: countedTotal,
     start: () => {
-      if (total === 0) return;
+      const first = shownFrom(0);
+      if (first < 0) return;
       setOffer('none');
-      setMissing(new Set());
+      setMissing(new Set(unavailable));
       direction.current = 1;
-      setIndex(0);
+      setIndex(first);
       setActive(true);
-      persist('in_progress', 0);
+      persist('in_progress', first);
     },
     resume,
   };
@@ -522,7 +540,7 @@ export function TourProvider({
   return (
     <TourContext.Provider value={api}>
       {children}
-      {offer === 'shown' && total > 0 && (
+      {offer === 'shown' && resumeAt >= 0 && (
         <RadixDialog.Root open>
           <RadixDialog.Portal>
             <RadixDialog.Overlay
@@ -530,8 +548,8 @@ export function TourProvider({
               className="fixed inset-0 z-80 bg-overlay"
             />
             <ContinueOffer
-              step={Math.min(saved?.step ?? 0, total - 1) + 1}
-              total={total}
+              step={countedBefore(resumeAt) + 1}
+              total={countedTotal}
               onContinue={resume}
               onStop={() => {
                 setOffer('none');

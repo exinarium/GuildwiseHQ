@@ -32,7 +32,7 @@ import { fakeExec, fixture, scriptedSpawner, until } from './integrations-helper
 cleanupTmp();
 
 const WS = '22222222-2222-4222-8222-222222222222';
-const TOKEN = `sk-ant-oat01-${'Zx9Qw8Er7Ty6'.repeat(6)}`;
+const TOKEN = `sk-ant-oat01-${'Zx9Qw8Er7Ty6'.repeat(8)}`;
 
 interface Sent {
   type: string;

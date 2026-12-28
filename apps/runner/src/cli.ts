@@ -131,7 +131,12 @@ import {
   instanceStartupPaths,
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
-import { type ConnectTarget, runTerminalLogin } from './setup/connect-terminal.ts';
+import {
+  aiSignInMethod,
+  type ConnectTarget,
+  runTerminalLogin,
+  terminalOwnsSignIn,
+} from './setup/connect-terminal.ts';
 import { involvementService } from './setup/involvement-service.ts';
 import { writeOffers } from './setup/offers.ts';
 import { devopsOfferService, type SafetyServiceDeps, safetyService } from './setup/safety-service.ts';
@@ -1574,7 +1579,7 @@ async function connectCommand(
     throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
   if (!opts.terminal)
     throw new Error('Add --terminal: the sign-in shows a link and a code in this terminal.');
-  const { adapters } = headlessAdapters(pairingPaths(opts));
+  const { env, adapters } = headlessAdapters(pairingPaths(opts));
   const kind = target === 'ai' ? 'claude-code' : 'github';
   const adapter = adapters.get(kind);
   if (!adapter?.begin) throw new Error('This runner cannot sign in to that from the terminal.');
@@ -1583,15 +1588,19 @@ async function connectCommand(
   const { spawnLoginProcess } = await import('./integrations/pty.ts');
   const seconds = Number(opts.timeout ?? '600');
   const { terminalPrompter } = await import('./setup/prompt.ts');
+  // macOS with a person at the terminal: Claude runs on that terminal itself (`pty.ts`, the script-tty plan)
+  const ownsTerminal =
+    target === 'ai' && terminalOwnsSignIn(process.platform, !!process.stdin.isTTY, !!process.stdout.isTTY);
   process.exitCode = await runTerminalLogin({
     target: target as ConnectTarget,
     status: () => adapter.status(instance),
-    begin: async () => {
-      if (target === 'github') return begin(instance, 'device', {});
-      const main = await begin('', 'claude_login', {});
-      return 'error' in main ? begin('', 'setup_token', {}) : main;
-    },
-    spawn: spawnLoginProcess,
+    // one method, chosen once: the one that can work for this mode and platform (no silent second attempt)
+    begin: async () =>
+      target === 'github'
+        ? begin(instance, 'device', {})
+        : begin('', aiSignInMethod(env.runnerUserMode?.() ?? 'current', process.platform), {}),
+    spawn: ownsTerminal ? (s) => spawnLoginProcess({ ...s, terminal: true }) : spawnLoginProcess,
+    terminalOwnsInput: ownsTerminal,
     out: (l) => console.log(l),
     interactive: Boolean(process.stdin.isTTY),
     confirm: (q, d) => terminalPrompter.confirm(q, d),

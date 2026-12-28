@@ -1,4 +1,5 @@
 import type { MeResponse } from '@aom/shared';
+import { GETTING_STARTED_SLUG, publishedVideo } from './videos.ts';
 
 /** Which tour a user gets: the platform administrator's, or by the role in the organization of this tab. */
 export type TourRole = 'platform' | 'manager' | 'member' | 'guest';
@@ -41,12 +42,12 @@ export interface TourStep {
 const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> = {
   home: {
     title: 'Home',
-    body: 'Where you start: it opens the board of the project you worked on last, or the Projects page when there is none yet.',
+    body: 'Where you start: what is waiting for you on the Desk, how your current project is doing, and which agents are working right now. While setup is not finished it also shows Finish setting up.',
     more: 'getting-started#the-sidebar',
   },
   health: {
     title: 'Is everything working?',
-    body: 'One line that says whether everything works: Everything is running, a number of things to check (a computer that is offline, or an approval waiting on one of your computers), or Setup not finished, which opens the setup page. Computers, under Settings, is where you add one: click Add a workstation and the wizard sets it up.',
+    body: 'One line that says whether everything works: Everything is running, a number of things to check (a computer that is offline, or an approval waiting on one of your computers), or Setup not finished, which opens the setup page. To add a computer, open Settings, Computers and click Add a computer.',
     more: 'getting-started#the-sidebar',
   },
   board: {
@@ -181,7 +182,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   settings: {
     title: 'Settings',
-    body: 'Every page that is not in the main menu, under More pages: Computers, Releases, the Ledger, Help and the rest. Search (Ctrl K) finds them too. And your own account: your picture, your time zone, Notifications, the Monday briefing, your two-factor login, the weekly blog digest and expert mode for code changes (off by default, so you never need git). The time of the daily report is set on the CEO’s Reporting & alerts tab.',
+    body: 'Is everything working, with one line for each thing your team depends on, and the menu for Computers, AI accounts, Code hosting, Tools, Phones and watches and the Organization. More pages lists every page that is not in the main menu (Releases, the Ledger, Help and the rest); Your account holds your picture, notifications and two-factor login.',
     more: 'getting-started#your-settings',
   },
   organization: {
@@ -236,16 +237,16 @@ const ASK_DEVOPS: TourStep = {
   id: 'ask-devops',
   target: 'ask-devops',
   title: 'Ask DevOps',
-  body: 'Each workstation has a DevOps engineer that installs tools, fixes setup problems and runs commands for you. Your CEO passes your request on (the dialog says it works through the CEO now), so the button is Ask followed by your CEO’s name. Ask from here, from a card, a desk item or a workstation: what you are looking at is attached.',
+  body: 'This button (the wrench) in the top bar asks the DevOps engineer of your computers to install a tool, fix the setup or run a command. Your CEO passes the request on and tells you the result. You can also ask from a card, a desk item or a computer: what you are looking at is attached.',
   more: 'devops-and-hygiene#devops-engineer',
 };
 
 const HELP: TourStep = {
   id: 'help',
-  target: 'nav-settings',
+  target: 'user-menu',
   drawer: true,
   title: 'Help centre',
-  body: 'Help is under Settings and in search. A short training video, searchable articles, a glossary of the terms used here, the Blog, what is new, this tour again, and a way to write to us, with My requests to follow your messages. Small ? buttons next to the harder controls open the matching article.',
+  body: 'Help is in your account menu, here at the bottom of the menu: click your name, then Help. It is also under Settings, More pages, and in search (Ctrl K). It has the articles, a glossary, what is new, this tour again and a way to write to us. Small ? buttons next to the harder controls open the matching article.',
   more: 'getting-started#the-sidebar',
 };
 
@@ -377,6 +378,12 @@ export function tourSteps(role: TourRole, nav: ReadonlySet<string>): TourStep[] 
       ];
   }
 }
+
+/**
+ * A step that cannot be shown now: the video step while the getting-started video is hidden (not recorded, or
+ * recorded on screens the app no longer has). It stays in the list so saved step indices keep their meaning.
+ */
+export const stepUnavailable = (s: TourStep): boolean => !!s.video && !publishedVideo(GETTING_STARTED_SLUG);
 
 /** The step to show after the last one of the list when the user has no workstation yet. */
 export const WORKSTATION_OFFER = {

@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type AiPlanScope,
   APP_PROVIDER_IDS,
+  aiPlanChoiceTarget,
+  aiSignInChanged,
   CLAUDE_ACCOUNTS_CAPABILITY,
   checkIntegrationRequest,
   ENVELOPE_COMMANDS,
@@ -33,6 +36,7 @@ import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, HttpError, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { clearAiPlanChoicesOnNewSignIn } from './ai-plans.ts';
 import { userActor, userScope } from './common.ts';
 import { deliver } from './workstation-setup.ts';
 
@@ -99,6 +103,19 @@ export async function applyIntegrationsReport(
   });
   const now = ctx.clock.now();
   await withAppendTx(ctx.pool, async (tx) => {
+    // A sign-in made outside the app (the runner's CLI, a login on the computer) shows as a changed status: read the old
+    // rows before they are replaced, so a plan chosen by hand for that account is asked again.
+    const old = await rows<{ kind: string; instance: string; status: IntegrationStatus }>(
+      tx,
+      'SELECT kind, instance, status FROM workstation_integrations WHERE workstation_id=$1',
+      [workstationId],
+    );
+    const oldBy = new Map(old.map((o) => [`${o.kind}\u0000${o.instance}`, o.status]));
+    const signIns: Array<{ scope: AiPlanScope; account: string }> = [];
+    for (const s of statuses) {
+      const target = aiPlanChoiceTarget(s.kind, s.instance);
+      if (target && aiSignInChanged(oldBy.get(`${s.kind}\u0000${s.instance}`), s)) signIns.push(target);
+    }
     await exec(tx, 'DELETE FROM workstation_integrations WHERE workstation_id=$1', [workstationId]);
     for (const s of statuses)
       await exec(
@@ -113,7 +130,23 @@ export async function applyIntegrationsReport(
       `UPDATE workstations SET integrations_policy=$2::jsonb, integrations_checked_at=$3 WHERE id=$1`,
       [workstationId, parsed.data.policy ? JSON.stringify(parsed.data.policy) : null, now],
     );
+    await clearAiPlanChoicesOnNewSignIn(ctx, tx, workstationId, signIns);
   });
+}
+
+/** A sign-in or token the user just made from the app: a plan chosen by hand for that account is asked again. */
+async function newSignIn(
+  ctx: Ctx,
+  workstationId: string,
+  userId: string,
+  kind: string,
+  instance: string,
+): Promise<void> {
+  const target = aiPlanChoiceTarget(kind, instance);
+  if (!target) return;
+  await withAppendTx(ctx.pool, (tx) =>
+    clearAiPlanChoicesOnNewSignIn(ctx, tx, workstationId, [target], { userId }),
+  );
 }
 
 async function upsertStatus(ctx: Ctx, workstationId: string, s: IntegrationStatus): Promise<void> {
@@ -189,6 +222,7 @@ export async function applyIntegrationSession(ctx: Ctx, workstationId: string, m
       ...(req.method ? { method: req.method } : {}),
       ...(m.status.account ? { account: m.status.account } : {}),
     });
+    await newSignIn(ctx, workstationId, req.user_id, m.kind, m.instance);
   }
 }
 
@@ -257,7 +291,7 @@ export async function applyIntegrationCommandResult(
     ],
   );
   if (status) await upsertStatus(ctx, workstationId, status);
-  if (!failure && cmd.type === 'integration.connect')
+  if (!failure && cmd.type === 'integration.connect') {
     await audit(ctx, workstationId, req.user_id, {
       type: 'WorkstationIntegrationConnected',
       kind: req.kind,
@@ -265,6 +299,8 @@ export async function applyIntegrationCommandResult(
       ...(req.method ? { method: req.method } : {}),
       ...(status?.account ? { account: status.account } : {}),
     });
+    await newSignIn(ctx, workstationId, req.user_id, req.kind, req.instance);
+  }
   if (!failure && cmd.type === 'integration.remove')
     await audit(ctx, workstationId, req.user_id, {
       type: 'WorkstationIntegrationRemoved',
