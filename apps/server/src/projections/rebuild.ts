@@ -5,7 +5,12 @@ import type { PgEventStore } from '../eventstore/pg-event-store.ts';
 import type { PreservedTable } from '../extension.ts';
 import { PROJECTION_TABLES } from './index.ts';
 
-/** Operational tables that reference projection tables: saved before the truncate, restored after the replay. */
+/**
+ * Operational tables that reference projection tables: saved before the truncate, restored after the replay.
+ * Every saved table needs a primary key: the restore upserts on it, so the saved row wins in every column over a row a
+ * projector wrote during the replay, and replay-only rows whose parent is gone (`restoreWhere` not true) are pruned.
+ * Only the primary key is an arbiter: a replayed row with a new key that clashes on another unique index still fails.
+ */
 export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   // owner-only addresses of running copies (migration 3053): operational; the state shown is derived from the environment
   {
@@ -228,6 +233,68 @@ export async function ownedSequences(db: Queryable, tables: string[]): Promise<O
   return out;
 }
 
+/** How the restore puts a saved row back over a row the replay wrote: the primary key and the other columns. */
+export interface RestoreKey {
+  table: string;
+  constraint: string; // the primary-key constraint
+  keyColumns: string[]; // the primary-key columns, in key order
+  columns: string[]; // non-key, non-generated, in attnum order
+}
+
+/** The restore keys of `tables`, from the catalogue. A table without a primary key is missing from the map. */
+export async function restoreKeys(db: Queryable, tables: string[]): Promise<Map<string, RestoreKey>> {
+  const found = await rows<RestoreKey>(
+    db,
+    `SELECT c.relname AS "table", k.conname AS "constraint",
+            ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(n, o)
+                    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = u.n
+                   ORDER BY u.o) AS "keyColumns",
+            ARRAY(SELECT a.attname::text FROM pg_attribute a
+                   WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+                     AND NOT (a.attnum = ANY (k.conkey))
+                   ORDER BY a.attnum) AS columns
+       FROM pg_class c JOIN pg_constraint k ON k.conrelid = c.oid AND k.contype = 'p'
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1::text[])`,
+    [tables],
+  );
+  return new Map(found.map((r) => [r.table, r]));
+}
+
+/** What the restore did to one saved table, where it did anything. */
+export interface RestoreReport {
+  table: string;
+  overwritten: number; // rows the replay wrote with a saved key: the saved row won
+  pruned: number; // rows only the replay wrote whose parent is gone (restoreWhere not true)
+}
+
+/**
+ * Puts the saved rows of one table back after the replay. A row the replay wrote with the same primary key is
+ * overwritten by the saved row in every column (an upsert, never a delete: saved tables have CASCADE / SET NULL
+ * children). Then rows only the replay wrote whose parent is gone (`restoreWhere` not true) are pruned.
+ */
+async function restoreSavedTable(
+  tx: Queryable,
+  s: { table: string; restoreWhere: string },
+  k: RestoreKey,
+): Promise<RestoreReport> {
+  const keyList = k.keyColumns.map((c) => `"${c}"`).join(', ');
+  const hit = await rows<{ n: string }>(
+    tx,
+    `SELECT count(*)::text AS n FROM ${s.table}
+      WHERE (${keyList}) IN (SELECT ${keyList} FROM _save_${s.table} WHERE ${s.restoreWhere})`,
+  );
+  const onConflict = k.columns.length
+    ? `DO UPDATE SET ${k.columns.map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ')}`
+    : 'DO NOTHING';
+  await exec(
+    tx,
+    `INSERT INTO ${s.table} SELECT * FROM _save_${s.table} WHERE ${s.restoreWhere}
+     ON CONFLICT ON CONSTRAINT "${k.constraint}" ${onConflict}`,
+  );
+  const pruned = await exec(tx, `DELETE FROM ${s.table} WHERE (${s.restoreWhere}) IS NOT TRUE`);
+  return { table: s.table, overwritten: Number(hit[0]?.n ?? 0), pruned };
+}
+
 /** After the restore: every owned sequence's next value is past the restored rows and never behind where it was. */
 export async function resyncSequences(db: Queryable, owned: OwnedSequence[]): Promise<void> {
   for (const o of owned) {
@@ -249,7 +316,7 @@ export async function rebuildProjections(
   pool: Pool,
   store: PgEventStore,
   now: Date = new Date(),
-): Promise<{ events: number }> {
+): Promise<{ events: number; restore: RestoreReport[] }> {
   return withTx(pool, async (tx) => {
     await tx.query('SELECT pg_advisory_xact_lock(7311)'); // no appends while rebuilding
     // Refuse before anything is lost: CASCADE would silently empty an operational table nobody thought to save.
@@ -258,6 +325,16 @@ export async function rebuildProjections(
     if (unsaved.length > 0)
       throw new Error(
         `projection rebuild would empty operational tables that are not saved: ${unsaved.join(', ')} (add them to SAVED in projections/rebuild.ts)`,
+      );
+    // The restore upserts on the primary key, so a saved table without one cannot be put back over replayed rows.
+    const keys = await restoreKeys(
+      tx,
+      saved.map((s) => s.table),
+    );
+    const keyless = saved.filter((s) => !keys.has(s.table)).map((s) => s.table);
+    if (keyless.length > 0)
+      throw new Error(
+        `projection rebuild cannot restore saved tables without a primary key: ${keyless.join(', ')}`,
       );
     for (const s of saved)
       await exec(tx, `CREATE TEMP TABLE _save_${s.table} ON COMMIT DROP AS SELECT * FROM ${s.table}`);
@@ -300,8 +377,11 @@ export async function rebuildProjections(
       }
     }
 
+    // The saved row wins over a row the replay wrote with the same key (VaultSyncConflict writes workstation_vaults).
+    const restore: RestoreReport[] = [];
     for (const s of saved) {
-      await exec(tx, `INSERT INTO ${s.table} SELECT * FROM _save_${s.table} WHERE ${s.restoreWhere}`);
+      const r = await restoreSavedTable(tx, s, keys.get(s.table)!);
+      if (r.overwritten > 0 || r.pruned > 0) restore.push(r);
     }
     await resyncSequences(tx, sequences);
     await exec(
@@ -350,6 +430,6 @@ export async function rebuildProjections(
           AND id NOT IN (SELECT id FROM _save_leases)`,
       [new Date(now.getTime() + 3600_000)],
     );
-    return { events: count };
+    return { events: count, restore };
   });
 }
