@@ -39,8 +39,8 @@ export function IntegrationsIndex() {
       <>
         <PageHeader title="Integrations" />
         <EmptyState
-          title="No workstation yet"
-          description="Add a workstation first; its integrations are managed here."
+          title="No computer yet"
+          description="Add a computer first; you manage its integrations here."
         />
       </>
     );
@@ -54,7 +54,7 @@ export function IntegrationsIndex() {
     <>
       <PageHeader
         title="Integrations"
-        sub="Choose the workstation whose logins and tokens you want to manage."
+        sub="Choose the computer whose logins and tokens you want to manage."
       />
       <WorkstationChooser
         workstations={all}
@@ -75,7 +75,7 @@ function KeyLine({ keyId, name, w }: { keyId: string | null; name: string; w: Ru
     );
   return (
     <p className="text-sm text-muted" data-testid="key-line">
-      Secrets are encrypted in this browser for this workstation, key{' '}
+      Secrets are encrypted in this browser for this computer, key{' '}
       <code className="font-mono text-xs">{keyId}</code>. <RunnerCommand w={w} sub="doctor" /> shows the same
       id.
     </p>
@@ -105,7 +105,7 @@ export function Integrations() {
   if (q.error)
     return (
       <>
-        <PageHeader title="Integrations" back={{ to: '/settings/computers', label: 'Workstations' }} />
+        <PageHeader title="Integrations" back={{ to: '/settings/computers', label: 'Computers' }} />
         <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
       </>
     );
@@ -124,7 +124,7 @@ export function Integrations() {
     <>
       <PageHeader
         title={`Integrations on ${page.workstation.name}`}
-        back={{ to: '/settings/computers', label: 'Workstations' }}
+        back={{ to: '/settings/computers', label: 'Computers' }}
         sub={
           <span className="flex flex-wrap items-center gap-3">
             <ConnectionDot
@@ -132,7 +132,7 @@ export function Integrations() {
               label={page.runner.connected ? 'Online' : 'Offline'}
             />
             <span data-testid="runner-version">
-              {page.runner.version ? `runner ${page.runner.version}` : 'runner version unknown'}
+              {page.runner.version ? `Guildwise app ${page.runner.version}` : 'Guildwise app version unknown'}
             </span>
           </span>
         }
@@ -141,13 +141,13 @@ export function Integrations() {
         <KeyLine keyId={page.key?.keyId ?? null} name={page.workstation.name} w={cliW} />
         {old && (
           <Callout tone="warning" data-testid="old-runner-banner">
-            Update to runner &gt;= {minRunner} to connect from here; until then run the command shown under
+            Update the Guildwise app to {minRunner} or newer to connect from here; until then run the command shown under
             &ldquo;From a terminal&rdquo; on each tile. The states below are read-only.
           </Callout>
         )}
         {!old && page.runner.policy && !page.runner.policy.allowWeb && (
           <Callout tone="info" data-testid="web-off-banner">
-            Turned off on this workstation (<RunnerCommand w={cliW} sub="integrations allow-web on" />)
+            Turned off on this computer (<RunnerCommand w={cliW} sub="integrations allow-web on" />)
           </Callout>
         )}
         {offline && !old && (

@@ -133,7 +133,7 @@ export function SignInSession({
           aria-current={step === 1 ? 'step' : undefined}
         >
           <p className="font-medium">1. Open this link</p>
-          {state === 'starting' && <p className="text-subtle">Preparing the sign-in on the workstation...</p>}
+          {state === 'starting' && <p className="text-subtle">Preparing the sign-in on the computer...</p>}
           {url && (
             <div className="mt-1 flex flex-col gap-2">
               {prompt?.urlHost && (
@@ -184,7 +184,7 @@ export function SignInSession({
             {isRedirect && (
               <p className="text-subtle" data-testid="mcp-hint">
                 After you sign in, the provider sends you to a localhost address. If this browser is not on
-                the workstation that page shows an error such as &ldquo;This site can&rsquo;t be
+                the computer that page shows an error such as &ldquo;This site can&rsquo;t be
                 reached&rdquo;. That is expected: copy the whole address from the address bar and paste it
                 here.
               </p>
@@ -221,7 +221,7 @@ export function SignInSession({
                 >
                   {sealing ? `Encrypting for ${ctx.workstationName}...` : 'Send'}
                 </Button>
-                {sentState && <p className="text-subtle">Sent. Waiting for the workstation...</p>}
+                {sentState && <p className="text-subtle">Sent. Waiting for the computer...</p>}
               </form>
             )}
           </li>

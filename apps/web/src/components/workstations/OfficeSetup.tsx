@@ -71,7 +71,7 @@ export function OfficeChoices({ reason }: { reason: OfficeReason }) {
           </li>
         ))}
       </ol>
-      <p className="mt-2 text-xs text-muted">Choose on the PC, in the installer window.</p>
+      <p className="mt-2 text-xs text-muted">Choose on the PC, in the setup window.</p>
       <Link className="mt-1 inline-block text-sm underline" to={OFFICE_HELP_HREF[reason]}>
         {OFFICE_TEXT.setUpLinux}
       </Link>

@@ -78,15 +78,15 @@ export function WorkstationApprovals() {
         title="Approvals"
         documentTitle={ws ? `Approvals · ${ws.name}` : 'Approvals'}
         sub={ws?.name}
-        back={{ to: '/settings/computers', label: 'Workstations' }}
+        back={{ to: '/settings/computers', label: 'Computers' }}
       />
       <Callout className="mb-5" data-testid="approvals-rule">
-        The workstation decides what runs on it. A passkey can approve only routine things: a redeploy at a
+        The computer decides what runs on it. A passkey can approve only routine things: a redeploy at a
         new commit, a recipe change, internet for test services, an environment check that only installs
         checksum-verified tools or script-free dependencies, and a group made only of these. It works only
-        after you trust it on that workstation with <RunnerCommand w={ws} sub="passkey trust" />, and each
-        approval is bound to that workstation and that exact request. Everything else needs{' '}
-        <RunnerCommand w={ws} sub="approve" testId="runner-command-approve" /> on the workstation itself.
+        after you trust it on that computer with <RunnerCommand w={ws} sub="passkey trust" />, and each
+        approval is bound to that computer and that exact request. Everything else needs{' '}
+        <RunnerCommand w={ws} sub="approve" testId="runner-command-approve" /> on the computer itself.
       </Callout>
       <div className="flex flex-col gap-5">
         <HeldPanel id={id} approvals={approvals} rpId={passkeys.data?.rpId} support={support} />
@@ -119,15 +119,15 @@ function HeldPanel({
         <ErrorBox error={approvals.error} onRetry={() => void approvals.refetch()} />
       ) : !data?.online ? (
         <Callout tone="warning" role="status">
-          This workstation is offline. What it holds shows here when its runner is connected.
+          This computer is offline. What it holds shows here when its Guildwise app is connected.
         </Callout>
       ) : data.items.length === 0 ? (
         <EmptyState
           title="Nothing waiting"
           description={
             data.reportedAt
-              ? 'The workstation holds nothing for an approval right now.'
-              : 'The workstation has not reported anything held since it connected.'
+              ? 'The computer holds nothing for an approval right now.'
+              : 'The computer has not reported anything held since it connected.'
           }
         />
       ) : (
@@ -222,7 +222,7 @@ function HeldRow({
       {item.group && <GroupSteps actions={item.group.actions} ranWithout={item.group.ranWithout} />}
       {requestCode(item.requestHash) && (
         <p className="text-xs text-muted" data-testid={`request-code-${item.id}`}>
-          Request code <code>{requestCode(item.requestHash)}</code>: the workstation's own Approvals page
+          Request code <code>{requestCode(item.requestHash)}</code>: the computer's own Approvals page
           shows the same code for this request.
         </p>
       )}
@@ -248,7 +248,7 @@ function HeldRow({
           testId={`local-command-${item.id}`}
           fallback={
             <p className="text-sm text-muted" data-testid={`local-only-${item.id}`}>
-              Confirm on the workstation: <RunnerCommand w={ws} sub={`approve ${item.id}`} />
+              Confirm on the computer: <RunnerCommand w={ws} sub={`approve ${item.id}`} />
             </p>
           }
         />
@@ -268,10 +268,10 @@ function HeldRow({
 
 function RelayStatus({ relay }: { relay: PasskeyRelayDto }) {
   const text = {
-    sent: 'Sent to the workstation; it checks the passkey itself.',
-    accepted: 'The workstation accepted the passkey.',
-    refused: `The workstation refused the passkey: ${relay.error ?? 'refused'}`,
-    expired: 'The approval request expired before the workstation answered.',
+    sent: 'Sent to the computer; it checks the passkey itself.',
+    accepted: 'The computer accepted the passkey.',
+    refused: `The computer refused the passkey: ${relay.error ?? 'refused'}`,
+    expired: 'The approval request expired before the computer answered.',
   }[relay.status];
   return (
     <p
@@ -339,7 +339,7 @@ function PasskeysPanel({
         <div className="flex flex-col gap-4">
           {list.length === 0 ? (
             <p className="text-sm text-muted">
-              No passkey yet. Without one, approve everything on the workstation.
+              No passkey yet. Without one, approve everything on the computer.
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-line">
@@ -365,8 +365,8 @@ function PasskeysPanel({
           )}
           {added && (
             <Callout tone="success" role="status" data-testid="passkey-added">
-              Added. The workstation does not trust it yet: run <RunnerCommand w={ws} sub="passkey trust" />{' '}
-              on the workstation and trust the passkey whose id starts with{' '}
+              Added. The computer does not trust it yet: run <RunnerCommand w={ws} sub="passkey trust" />{' '}
+              on the computer and trust the passkey whose id starts with{' '}
               <code>{shortId(added.credentialId)}</code>.
             </Callout>
           )}
@@ -393,7 +393,7 @@ function PasskeysPanel({
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
         title={`Remove ${removing?.name ?? 'this passkey'}?`}
-        description={`The workstation is told to drop it if it has not trusted it yet. A passkey it already trusts stays until you run ${runnerCommandString(ws, 'passkey remove')} on the workstation.`}
+        description={`The computer is told to drop it if it has not trusted it yet. A passkey it already trusts stays until you run ${runnerCommandString(ws, 'passkey remove')} on the computer.`}
         confirmLabel="Remove"
         pending={remove.isPending}
         onConfirm={() => {

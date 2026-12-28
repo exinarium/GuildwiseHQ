@@ -81,7 +81,7 @@ export function WorksFor({ w }: { w: WorkstationDto }) {
         open={!!confirmOff}
         onOpenChange={(open) => !open && setConfirmOff(null)}
         title={confirmOff ? `Stop working for ${confirmOff.orgName} on ${w.name}?` : ''}
-        description="Its agents on this workstation wait for a new home, its DevOps engineer here is retired, and its run environments running here are stopped."
+        description="Its agents on this computer wait for a new home, its DevOps engineer here is retired, and its run environments running here are stopped."
         confirmLabel="Switch off"
         pending={set.isPending}
         onConfirm={() => confirmOff && change(confirmOff, false)}
@@ -111,8 +111,8 @@ export function NotServedNotice({ workstations }: { workstations: WorkstationDto
       data-testid="not-served-notice"
       title={`Not working for ${org.name} yet`}
     >
-      None of your workstations works for {org.name}. Switch it on under Works for on a workstation below to
-      let its agents and DevOps engineer run there.
+      None of your computers works for {org.name}. Switch it on under Works for on a computer below to let
+      its agents and DevOps engineer work there.
     </Callout>
   );
 }

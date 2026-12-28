@@ -73,7 +73,7 @@ export function RetireWorkstationDialog({
           const n = r.moved.length + r.needsRehome.length;
           toast.success(
             r.handover === 'move'
-              ? `${workstation.name} retired: ${n} ${n === 1 ? 'agent' : 'agents'} moved to ${target?.name ?? 'the new workstation'}`
+              ? `${workstation.name} retired: ${n} ${n === 1 ? 'agent' : 'agents'} moved to ${target?.name ?? 'the new computer'}`
               : r.handover === 'needs_rehome'
                 ? `${workstation.name} retired: ${n} ${n === 1 ? 'agent needs' : 'agents need'} a new home`
                 : `${workstation.name} retired`,
@@ -93,19 +93,19 @@ export function RetireWorkstationDialog({
     >
       {workstation && (
         <form
-          aria-label="Retire workstation"
+          aria-label="Retire computer"
           className="flex max-h-[80vh] flex-col gap-3 overflow-auto"
           onSubmit={(e) => {
             e.preventDefault();
             if (!blocked && !needAck && (!hasAgents || effMode !== 'move' || eff)) submit();
           }}
         >
-          {preview.isPending && <p className="text-sm">Checking the workstation…</p>}
+          {preview.isPending && <p className="text-sm">Checking the computer…</p>}
           {p && (
             <div className="flex flex-col gap-3">
               {p.workstation.status === 'active' && (
                 <p className="text-sm" data-testid="retire-unpair-note">
-                  This also unpairs the computer: its token is revoked and the runner stops.
+                  This also unpairs the computer: its access key is revoked and the Guildwise app there stops.
                 </p>
               )}
               <p className="text-sm" data-testid="retire-uninstall-note">
@@ -129,14 +129,14 @@ export function RetireWorkstationDialog({
                 </div>
               ) : (
                 <p className="text-sm" data-testid="retire-no-agents">
-                  This workstation has no agents. It is retired directly.
+                  No agents work on this computer. It is retired straight away.
                 </p>
               )}
               {p.devops.length > 0 && (
                 <p className="text-sm" data-testid="retire-devops">
                   The DevOps {p.devops.length === 1 ? 'engineer' : 'engineers'} (
                   {p.devops.map((d) => d.name).join(', ')}){p.devops.length === 1 ? ' is' : ' are'} retired
-                  with the workstation.
+                  with the computer.
                 </p>
               )}
               {p.homedCards.length > 0 && (
@@ -159,8 +159,8 @@ export function RetireWorkstationDialog({
                   onChange={() => setMode('move')}
                 />
                 <span className="flex flex-1 flex-col gap-2">
-                  <span>Move its agents to another workstation</span>
-                  {noTargets && <span data-testid="retire-no-targets">Pair another workstation first.</span>}
+                  <span>Move its agents to another computer</span>
+                  {noTargets && <span data-testid="retire-no-targets">Pair another computer first.</span>}
                   {effMode === 'move' && list.length > 0 && (
                     <Select label="Move to" value={eff} onChange={(e) => setPick(e.target.value)}>
                       {list.map((w) => (
@@ -212,7 +212,7 @@ export function RetireWorkstationDialog({
           )}
           {failed.length > 0 && (
             <div role="alert" data-testid="retire-failed" className="text-sm">
-              <p className="font-medium">These agents cannot move to {target?.name ?? 'that workstation'}:</p>
+              <p className="font-medium">These agents cannot move to {target?.name ?? 'that computer'}:</p>
               <ul className="mt-1 list-disc pl-5">
                 {failed.map((f) => (
                   <li key={f.id}>
@@ -230,7 +230,7 @@ export function RetireWorkstationDialog({
                 onChange={(e) => setAck(e.target.checked)}
                 className="mt-1 size-5"
               />
-              <span>I understand these agents run without an OS sandbox on {target?.name}</span>
+              <span>I understand these agents run without a private space on {target?.name}</span>
             </label>
           )}
           {failed.length === 0 && refused.length === 0 && <ErrorBox error={retire.error} />}

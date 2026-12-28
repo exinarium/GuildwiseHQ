@@ -3,7 +3,7 @@ import { errorMessage } from '../../api/client.ts';
 import { useCheckForUpdates } from '../../api/queries/workstations.ts';
 import { Button } from '../ui.tsx';
 
-export const OLD_RUNNER_HINT = 'Runner 0.1.34+ needed. It checks for updates by itself once a day.';
+export const OLD_RUNNER_HINT = 'Guildwise app 0.1.34 or newer needed. It checks for updates by itself once a day.';
 
 /** What the runner answered, in one line. `current` is the version the runner runs now. */
 export function updateCheckText(r: RunnerUpdateCheckResult, current: string | null): string {
@@ -30,11 +30,11 @@ export function CheckForUpdates({ w }: { w: WorkstationDto }) {
   const uc = w.updateCheck;
   const supported = uc?.supported === true;
   const checking = check.isPending || uc?.state === 'checking';
-  const reason = !supported ? OLD_RUNNER_HINT : !w.connected ? 'This workstation is offline.' : undefined;
+  const reason = !supported ? OLD_RUNNER_HINT : !w.connected ? 'This computer is offline.' : undefined;
   let note: { text: string; title?: string; tone: 'muted' | 'danger' } | null = null;
   if (check.isError) note = { text: errorMessage(check.error), tone: 'danger' };
   else if (!checking && uc?.state === 'timed_out')
-    note = { text: 'The runner did not answer', tone: 'danger' };
+    note = { text: 'The Guildwise app did not answer', tone: 'danger' };
   else if (!checking && uc?.result)
     note = {
       text: updateCheckText(uc.result, w.runnerVersion ?? null),

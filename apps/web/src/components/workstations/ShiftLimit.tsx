@@ -1,12 +1,22 @@
-import { SHIFT_LIMIT_SOURCE_LABEL, type WorkstationDto } from '@aom/shared';
+import type { ShiftLimitSource, WorkstationDto } from '@aom/shared';
 import { type FormEvent, useState } from 'react';
 import { useSetShiftLimit } from '../../api/queries/workstations.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Button, ErrorBox, Select, TextInput, useToast } from '../ui.tsx';
 
 type Mode = 'default' | 'number' | 'unlimited';
 
 const modeOf = (s: NonNullable<WorkstationDto['shifts']>['setting']): Mode =>
   s === null ? 'default' : s === 'unlimited' ? 'unlimited' : 'number';
+
+/** Where the limit comes from, in the words of this page (the shared labels also serve the runner's own messages). */
+export const SOURCE_WORDS: Record<ShiftLimitSource, string> = {
+  workstation_setting: 'computer setting',
+  platform_cap: 'platform cap',
+  runner_config: "the Guildwise app's config.json",
+  local_fallback: "the Guildwise app's own fallback",
+  pairing_budget: 'shared with other pairings',
+};
 
 const UNLIMITED = 100_000;
 const limitText = (n: number | null) => (n === null || n >= UNLIMITED ? 'no limit' : String(n));
@@ -17,6 +27,7 @@ const limitText = (n: number | null) => (n === null || n >= UNLIMITED ? 'no limi
  */
 export function ShiftLimitStatus({ w }: { w: WorkstationDto }) {
   const s = w.shifts;
+  const ceoName = useCeoName((s?.otherRunning ?? 0) > 0);
   if (!s) return null;
   // an older server sends none of the GWP-95 fields
   const enforced = s.enforced ?? null;
@@ -32,13 +43,13 @@ export function ShiftLimitStatus({ w }: { w: WorkstationDto }) {
       {shown && (
         <p className="text-muted" data-testid="shift-limit-effective">
           {shown.limit === null
-            ? `${s.running} · no limit · ${SHIFT_LIMIT_SOURCE_LABEL[shown.source]}`
-            : `${s.running} of ${shown.limit} · ${SHIFT_LIMIT_SOURCE_LABEL[shown.source]}`}
+            ? `${s.running} · no limit · ${SOURCE_WORDS[shown.source]}`
+            : `${s.running} of ${shown.limit} · ${SOURCE_WORDS[shown.source]}`}
         </p>
       )}
       {otherRunning > 0 && (
         <p className="text-muted" data-testid="shift-limit-other">
-          +{otherRunning} chat/CEO (not counted)
+          +{otherRunning} {otherRunning === 1 ? 'chat' : 'chats'} with {ceoName} (not counted)
         </p>
       )}
       {full && (
@@ -48,13 +59,13 @@ export function ShiftLimitStatus({ w }: { w: WorkstationDto }) {
       )}
       {s.sync === 'mismatch' && enforced && (
         <p role="status" className="text-warning" data-testid="shift-limit-mismatch">
-          The runner enforces {limitText(enforced.limit)} ({SHIFT_LIMIT_SOURCE_LABEL[enforced.source]}), not{' '}
+          The Guildwise app enforces {limitText(enforced.limit)} ({SOURCE_WORDS[enforced.source]}), not{' '}
           {s.unlimited ? 'no limit' : limitText(s.limit)} as set here.
         </p>
       )}
       {s.sync === 'unknown' && w.connected && s.supported !== null && source !== null && (
         <p role="status" className="text-warning" data-testid="shift-limit-unknown">
-          This runner does not report the limit it enforces: update it.
+          This version of the Guildwise app does not report the limit it enforces: update it.
         </p>
       )}
       {s.sync === 'applying' && (
@@ -113,9 +124,9 @@ export function ShiftLimit({ w }: { w: WorkstationDto }) {
             label="Shifts at once"
             value={mode}
             onChange={(e) => setMode(e.target.value as Mode)}
-            hint={s.runnerLimit ? `Runner's own value: ${s.runnerLimit}` : undefined}
+            hint={s.runnerLimit ? `Guildwise app's own value: ${s.runnerLimit}` : undefined}
           >
-            <option value="default">Runner's own value</option>
+            <option value="default">Guildwise app's own value</option>
             <option value="number">A number</option>
             <option value="unlimited">Unlimited</option>
           </Select>
@@ -143,25 +154,25 @@ export function ShiftLimit({ w }: { w: WorkstationDto }) {
       <ErrorBox error={set.error} />
       {s.unlimited ? (
         <p className="text-xs text-muted" data-testid="shift-limit-unlimited">
-          No limit from Guildwise. The machine's memory and CPU, and the model usage limit, still apply.
+          No limit from Guildwise. The computer's memory and CPU, and the model usage limit, still apply.
         </p>
       ) : (
         mode === 'unlimited' && (
           <p className="text-xs text-muted" data-testid="shift-limit-unlimited-note">
-            Unlimited means no limit from Guildwise. The machine's memory and CPU, and the model usage limit,
+            Unlimited means no limit from Guildwise. The computer's memory and CPU, and the model usage limit,
             still apply.
           </p>
         )
       )}
       {capped && (
         <p role="status" className="text-xs text-warning" data-testid="shift-limit-capped">
-          The platform allows at most {cap} shifts per workstation, so {cap} applies, not{' '}
+          The platform allows at most {cap} shifts per computer, so {cap} applies, not{' '}
           {wanted === 'unlimited' ? 'unlimited' : wanted}. Only the platform administrator can raise that.
         </p>
       )}
       {s.supported === false && wanted !== null && (
         <p role="status" className="text-xs text-warning" data-testid="shift-limit-old-runner">
-          This runner is too old to use the setting: it keeps its own value ({s.runnerLimit ?? 'default'})
+          This version of the Guildwise app is too old to use the setting: it keeps its own value ({s.runnerLimit ?? 'default'})
           until you update it.
         </p>
       )}

@@ -39,7 +39,7 @@ export function ComputerChecklist({ checks }: { checks: readonly InstallerCheck[
         className="rounded-card border border-line bg-surface p-3 text-sm text-muted"
         data-testid="computer-checks-empty"
       >
-        Waiting for the installer to check this computer.
+        Waiting for the Guildwise app to check this computer.
       </p>
     );
   const running = checks.some((c) => c.state === 'running');

@@ -6,7 +6,7 @@ import { Button, Dialog, ErrorBox, useToast } from '../ui.tsx';
 import { anyRunnerCommand, RunnerCommand } from './RunnerCommand.tsx';
 
 export function pairCommand(code: string, origin: string = location.origin): string {
-  return `${anyRunnerCommand(`pair --server ${origin} --code ${code} --name`)} "My workstation"`;
+  return `${anyRunnerCommand(`pair --server ${origin} --code ${code} --name`)} "My computer"`;
 }
 
 export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -31,14 +31,14 @@ export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange
         }
       }}
       title="Pair with a code"
-      description="Generate a one-time code, then run the command on the machine that will host your agents."
+      description="Generate a one-time code, then run the command on the computer your team will work on."
     >
       {!code && (
         <div className="flex flex-col gap-4">
           <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
             <li>Generate a one-time code.</li>
-            <li>Run the command it shows on the machine that will host your agents.</li>
-            <li>Wait for the connection: this page updates when the runner connects.</li>
+            <li>Run the command it shows on the computer your team will work on.</li>
+            <li>Wait for the connection: this page updates when the Guildwise app connects.</li>
           </ol>
           <ErrorBox error={gen.error} />
           <Button
