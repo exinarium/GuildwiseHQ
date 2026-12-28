@@ -226,11 +226,7 @@ function Card({
       </div>
       <div aria-live="polite" className="flex flex-col gap-1.5">
         <RadixDialog.Title id="tour-title" data-testid="tour-title" className="text-lg font-semibold text-fg">
-          {step.id === 'vaults'
-            ? t.vaultsPage
-            : step.id === 'ask-devops'
-              ? t.askDevOps
-              : t.reword(step.title)}
+          {step.id === 'vaults' ? t.vaultsPage : t.reword(step.title)}
         </RadixDialog.Title>
         <RadixDialog.Description id="tour-body" className="text-base text-muted">
           {t.reword(step.body)}
