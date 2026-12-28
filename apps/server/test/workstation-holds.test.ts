@@ -366,7 +366,7 @@ describe('the hold of a command, for a page that waits on it', () => {
     expect(mine?.computer?.name).toBeTruthy();
     expect(mine?.computer?.deskItemId).toBe((await openRows())[0]?.desk_item_id);
     const other = (await holdsForCommands(ctx().pool, runners, randomUUID(), [commandId])).get(commandId);
-    expect(other).toEqual({ open: true, closeReason: null, computer: null });
+    expect(other).toEqual({ open: true, closeReason: null, closedAt: null, computer: null });
     const nobody = (await holdsForCommands(ctx().pool, runners, null, [commandId])).get(commandId);
     expect(nobody?.computer).toBeNull();
     expect(await waitComputer(ctx().pool, runners, randomUUID(), w.workstationId)).toBeNull();
@@ -391,6 +391,7 @@ describe('the hold of a command, for a page that waits on it', () => {
     const got = await holdsForCommands(ctx().pool, ctx().services.runners, w.owner.id, [denied, expired]);
     expect(got.get(denied)).toMatchObject({ open: false, closeReason: 'denied_from_desk' });
     expect(got.get(expired)).toMatchObject({ open: false, closeReason: 'expired' });
+    expect(typeof got.get(denied)?.closedAt).toBe('string');
   });
 
   it('maySeeComputerHolds is the owner rule', () => {

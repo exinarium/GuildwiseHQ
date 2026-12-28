@@ -410,7 +410,7 @@ function EnvironmentsBody({
           testId="setup-publish-wait"
           onSaveAgain={
             s.canEdit && s.draft && s.publish.wait.state !== 'held'
-              ? () => void saveAgain.run(s.draft?.setup)
+              ? () => void saveAgain.run(s.draft?.setup).catch(() => undefined)
               : undefined
           }
           saveAgainBusy={saveAgain.isPending}

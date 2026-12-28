@@ -479,6 +479,8 @@ export const maySeeComputerHolds = (
 export interface CommandHold {
   open: boolean;
   closeReason: string | null;
+  /** When the hold was closed (ISO); null while it is open. */
+  closedAt: string | null;
   /** Null unless the viewer may see that computer's holds. */
   computer: ComputerWaitComputer | null;
 }
@@ -552,6 +554,7 @@ export async function holdsForCommands(
     out.set(r.command_id, {
       open: r.closed_at == null,
       closeReason: r.close_reason ?? null,
+      closedAt: iso(r.closed_at),
       computer: mine
         ? {
             workstationId: r.workstation_id,

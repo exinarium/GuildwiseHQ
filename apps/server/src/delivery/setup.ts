@@ -111,15 +111,21 @@ async function targetsOf(db: Queryable, projectId: string): Promise<Array<Record
  * The publish as the page shows it: a held save stays pending (and says so), a refusal or an expiry is a failure with a
  * plain reason, a write nobody picked up in time is never delivered any more. Computer details only for its owner.
  */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function publishOf(ctx: Ctx, viewerId: string, lp: StoredPublish): Promise<PublishView> {
-  const cmd = await one<{ workstation_id: string; sent_at: Date | null; created_at: Date }>(
-    ctx.pool,
-    `SELECT workstation_id, sent_at, created_at FROM runner_commands WHERE id::text=$1`,
-    [lp.commandId],
-  );
   const runners = ctx.services.runners;
-  const hold =
-    (await holdsForCommands(ctx.pool, runners, viewerId, [lp.commandId])).get(lp.commandId) ?? null;
+  const lookup = lp.status !== 'written' && typeof lp.commandId === 'string' && UUID_RE.test(lp.commandId);
+  const cmd = lookup
+    ? await one<{ workstation_id: string; sent_at: Date | null; created_at: Date }>(
+        ctx.pool,
+        `SELECT workstation_id, sent_at, created_at FROM runner_commands WHERE id=$1`,
+        [lp.commandId],
+      )
+    : null;
+  const hold = lookup
+    ? ((await holdsForCommands(ctx.pool, runners, viewerId, [lp.commandId])).get(lp.commandId) ?? null)
+    : null;
   const wsId = cmd?.workstation_id ?? null;
   const pending = lp.status === 'pending' && !hold;
   return publishView({

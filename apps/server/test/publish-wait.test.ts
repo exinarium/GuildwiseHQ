@@ -2,6 +2,7 @@ import { HELD_DENIED_REASON, HELD_EXPIRED_REASON } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import type { CommandHold } from '../src/commands/workstation-holds.ts';
 import {
+  COMPUTER_REMOVED,
   NOT_PICKED_UP,
   publishView,
   SAVE_EXPIRED,
@@ -33,6 +34,7 @@ const computer = {
 const hold = (over: Partial<CommandHold> = {}): CommandHold => ({
   open: true,
   closeReason: null,
+  closedAt: null,
   computer: { ...computer },
   ...over,
 });
@@ -106,7 +108,37 @@ describe('publishView', () => {
   });
 
   it('a hold that closed because it was approved is writing', () => {
-    expect(view({ hold: hold({ open: false, closeReason: 'gone' }) }).wait?.state).toBe('writing');
+    const closed = { open: false, closeReason: 'gone', closedAt: new Date(T0).toISOString() };
+    expect(view({ hold: hold(closed) }).wait?.state).toBe('writing');
+  });
+
+  it('an approval late in the 24 hours still writes: the deadline counts from the close', () => {
+    const closedAt = new Date(T0 + 5 * TTL).toISOString();
+    const v = view({ hold: hold({ open: false, closeReason: 'gone', closedAt }), now: T0 + 5 * TTL + 5_000 });
+    expect(v).toMatchObject({ status: 'pending', wait: { state: 'writing' } });
+  });
+
+  it('a closed hold with no answer is never writing for ever', () => {
+    const closed = hold({ open: false, closeReason: 'gone', closedAt: new Date(T0).toISOString() });
+    expect(view({ hold: closed, now: T0 + 61_000 }).wait).toMatchObject({
+      state: 'no_answer',
+      computer: { name: 'Office PC' },
+    });
+    expect(view({ hold: closed, online: false }).wait?.state).toBe('not_connected');
+    expect(view({ hold: closed, now: T0 + TTL + 1 })).toEqual({
+      status: 'failed',
+      error: NOT_PICKED_UP,
+      wait: null,
+    });
+  });
+
+  it('a hold closed because its computer was removed fails at once', () => {
+    const removed = hold({
+      open: false,
+      closeReason: 'workstation_removed',
+      closedAt: new Date(T0).toISOString(),
+    });
+    expect(view({ hold: removed })).toEqual({ status: 'failed', error: COMPUTER_REMOVED, wait: null });
   });
 
   it('not connected, no answer after a minute, sending under a minute', () => {
