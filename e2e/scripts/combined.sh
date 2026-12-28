@@ -31,8 +31,8 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then ready "bwrap probe (
 
 # --- stale build: rebuild only when a source is newer than the server bundle
 if [ -n "$(find "$root/apps/server/src" "$root/apps/runner/src" "$root/packages/shared/src" "$root/apps/web/src" -newer "$root/apps/server/dist/main.mjs" -type f -print -quit 2>/dev/null)" ]; then
-  echo "sources are newer than the build: pnpm build"
-  (cd "$root" && pnpm build >/dev/null)
+  echo "sources are newer than the build: node scripts/build.mjs"
+  (cd "$root" && node scripts/build.mjs >/dev/null)
 fi
 
 # --- isolation: everything lives in one temp dir; the guards in combined/support/guards.ts refuse anything else
