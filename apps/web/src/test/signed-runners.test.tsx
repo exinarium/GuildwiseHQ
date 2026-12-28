@@ -53,7 +53,7 @@ describe('Platform > Security > Security settings (R27, R28)', () => {
     );
     wrap(<PlatformSecurity initialTab="settings" />);
     expect((await screen.findByTestId('setting-requireSignedRunners-count')).textContent).toBe(
-      '2 workstations run an unsigned or outdated runner.',
+      '2 computers run an unsigned or outdated Guildwise app.',
     );
     expect(screen.getByTestId('setting-enforceTwoFactor-count').textContent).toBe(
       '1 account has no two-factor login yet.',
@@ -63,7 +63,7 @@ describe('Platform > Security > Security settings (R27, R28)', () => {
     expect(toggle.disabled).toBe(false);
 
     await userEvent.click(toggle);
-    expect(await screen.findByText('Unpair unsigned workstations?')).toBeTruthy();
+    expect(await screen.findByText('Unpair unsigned computers?')).toBeTruthy();
     expect(calls).toEqual([]);
     await userEvent.click(screen.getByRole('button', { name: 'Turn on and unpair' }));
     await waitFor(() =>

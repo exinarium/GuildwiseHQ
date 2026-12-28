@@ -43,10 +43,10 @@ export const PERMISSION_TOGGLES: readonly PermissionToggle[] = [
   {
     id: 'shell',
     label: 'Run commands',
-    does: 'Run programs such as tests and builds on the workstation, inside the sandbox.',
+    does: 'Run programs such as tests and builds on the computer, inside its private space.',
     risk: 'high',
     riskNote:
-      'High risk: it can run programs on the workstation (sandboxed). Pushing, rebasing, switching branches and sudo stay blocked.',
+      'High risk: it can run programs on the computer (inside the private space). Pushing, rebasing, switching branches and sudo stay blocked.',
   },
   {
     id: 'web',
@@ -68,12 +68,12 @@ export const PERMISSION_TOGGLES: readonly PermissionToggle[] = [
     does: 'Start a browser, for example to test a web page.',
     risk: 'high',
     riskNote:
-      'High risk: the sandbox lets it create Unix sockets so the browser can start. Docker, SSH agent and similar sockets stay hidden.',
+      'High risk: the private space lets it create Unix sockets so the browser can start. Docker, SSH agent and similar sockets stay hidden.',
   },
   {
     id: 'readOrgRepos',
     label: 'Read all organization repositories',
-    does: 'Read (never change) every repository of the organization on the workstation.',
+    does: 'Read (never change) every repository of the organization on the computer.',
     risk: 'high',
     riskNote:
       'High risk: read only, but wide. The role sees code of projects it is not working on. Only the Owner can switch this on.',
@@ -166,7 +166,7 @@ export function permissionSummary(p: AgentPermissions): { can: string[]; cannot:
   if (has('edit'))
     can.push(p.writableGlobs?.length ? `change files in ${p.writableGlobs.join(', ')}` : 'change files');
   else cannot.push('change files');
-  pick('shell', 'run commands (sandboxed)', 'run commands');
+  pick('shell', 'run commands (in the private space)', 'run commands');
   pick('web', 'search the web', 'search the web');
   pick('commit', 'commit its work', 'commit');
   pick('browser', 'run browsers', 'run browsers');

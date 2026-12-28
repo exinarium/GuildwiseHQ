@@ -374,7 +374,7 @@ function ScheduleRow({
                 <span key={r.runId} className={r.ok || r.pending ? 'text-success' : 'text-danger'}>
                   {r.target}:{' '}
                   {r.pending
-                    ? 'sent to the workstation; the result appears in the history'
+                    ? 'sent to the computer; the result appears in the history'
                     : r.ok
                       ? 'delivered'
                       : `failed: ${r.error ?? 'unknown error'}`}

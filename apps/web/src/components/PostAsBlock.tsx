@@ -29,7 +29,7 @@ export function effectiveRepoText(
   selected: readonly PostAsAppOption[],
 ): { text: string; warning?: string } {
   const r = row.resolved;
-  const credential = ` Pushed with the workstation's ${forgeName(row.forge)} login.`;
+  const credential = ` Pushed with the computer's ${forgeName(row.forge)} login.`;
   if (r.source === 'app' && r.app) {
     const state = selected.find((s) => s.integrationId === r.app?.integrationId)?.state;
     // The bot is the commit author and committer. Pushes, pull requests and comments still use the workstation's forge
@@ -113,7 +113,7 @@ export function PostAsBlock({ projectId, data }: { projectId: string; data: Comm
       </p>
       <p className="text-xs text-subtle" data-testid="post-as-trackers">
         Comments on GitHub issues are posted as the selected GitHub App too. Jira comments still use this
-        workstation's Jira connection: a GitHub App cannot post to Jira.
+        computer's Jira connection: a GitHub App cannot post to Jira.
       </p>
       {options.length === 0 && (
         <p className="text-sm text-subtle">

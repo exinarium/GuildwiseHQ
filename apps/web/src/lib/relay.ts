@@ -19,8 +19,8 @@ export const RELAY_KIND_LABEL: Record<RelayKind, string> = {
 
 export const RELAY_OUTCOME_LABEL: Record<string, string> = {
   forwarded: 'forwarded',
-  runner_offline: 'runner offline',
-  timeout: 'runner too slow',
+  runner_offline: 'computer offline',
+  timeout: 'computer too slow',
   rejected_size: 'too large',
   rejected_rate: 'too many requests',
   unknown_path: 'unknown address',

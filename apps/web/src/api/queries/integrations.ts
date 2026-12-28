@@ -148,15 +148,15 @@ export function integrationErrorMessage(e: unknown): string {
   if (e instanceof ApiError) {
     switch (e.code) {
       case 'workstation_offline':
-        return 'The workstation is offline. Start its runner and try again.';
+        return 'The computer is offline. Start the Guildwise app on it and try again.';
       case 'runner_key_changed':
-        return "The workstation's key changed. The page was reloaded; try again.";
+        return "The computer's key changed. The page was reloaded; try again.";
       case 'runner_too_old':
-        return 'This runner is too old to do that from here. Update it, or use the terminal command.';
+        return 'The Guildwise app on this computer is too old to do that from here. Update it, or use the terminal command.';
       case 'session_busy':
         return 'A sign-in for this is already running. Finish or cancel it first.';
       default:
-        if (e.status === 404) return 'This workstation was not found, or it is not yours.';
+        if (e.status === 404) return 'This computer was not found, or it is not yours.';
         return e.message;
     }
   }

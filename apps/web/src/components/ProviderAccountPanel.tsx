@@ -31,7 +31,7 @@ export function stationStatus(
 ): { tone: 'ok' | 'warn' | 'bad'; text: string; fix?: 'sign-in' | 'key' } {
   const key = view.setting.key;
   if (!w.supportsAccounts)
-    return { tone: 'bad', text: 'Runner too old: update it to 0.1.58 or later to use this account.' };
+    return { tone: 'bad', text: 'Guildwise app too old: update it to 0.1.58 or later to use this account.' };
   const a = w.account ?? (key ? undefined : w.main);
   const login = view.kind === 'login';
   if (!a)
@@ -126,7 +126,7 @@ function ScopeRow({
                 data-testid={`pa-select-${id}`}
                 onChange={(e) => setChoice(e.target.value)}
               >
-                <option value={MAIN}>Main account (each workstation’s own)</option>
+                <option value={MAIN}>Main account (each computer’s own)</option>
                 {options.map((k) => (
                   <option key={k} value={k}>
                     {k === ORG_ACCOUNT ? 'Organization key (counts against its monthly cap)' : k}
@@ -147,7 +147,7 @@ function ScopeRow({
                   disabled={!canChange}
                   onChange={(e) => setNewKey(e.target.value)}
                   error={keyError}
-                  hint="The name you gave the account in Settings, AI accounts, the same on every workstation."
+                  hint="The name you gave the account in Settings, AI accounts, the same on every computer."
                   data-testid={`pa-new-${id}`}
                 />
               </div>
@@ -162,7 +162,7 @@ function ScopeRow({
                 onChange={(e) => setFallback(e.target.checked)}
               />
               <span>
-                If this account is out (usage limit, login or key), use the workstation’s main account.
+                If this account is out (usage limit, login or key), use the computer’s main account.
                 Otherwise this project’s tickets pause.
               </span>
             </label>
@@ -183,7 +183,7 @@ function ScopeRow({
           {view.data && (
             <div className="mt-3 border-t border-line pt-2" data-testid={`pa-stations-${id}`}>
               {view.data.workstations.length === 0 && (
-                <p className="text-muted">No workstation has an agent for this project on {def.label} yet.</p>
+                <p className="text-muted">No computer has an agent for this project on {def.label} yet.</p>
               )}
               <ul className="flex flex-col gap-1">
                 {view.data.workstations.map((w) => {
@@ -253,7 +253,7 @@ export function ProviderAccountPanel({
       <h2 className="mb-2 text-lg font-semibold text-fg">Accounts for other providers</h2>
       <p className="mb-3 text-sm text-muted">
         Choose the account this project’s tickets use for Codex, the Gemini CLI and each API provider; the
-        default is each workstation’s main account. Accounts are made in Settings, AI accounts. The CEO,
+        default is each computer’s main account. Accounts are made in Settings, AI accounts. The CEO,
         DevOps and chats always use the main account.
       </p>
       <ul className="flex flex-col gap-2" data-testid="provider-accounts">

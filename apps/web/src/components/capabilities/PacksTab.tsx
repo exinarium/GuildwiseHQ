@@ -53,7 +53,7 @@ export function PacksTab() {
       }
       {q.data && q.data.workstationsOnline === 0 && (
         <Callout tone="warning" data-testid="no-workstation">
-          No workstation is online. A pack is fetched and read by a workstation, so nothing can be fetched or
+          No computer is online. A pack is fetched and read by a computer, so nothing can be fetched or
           checked until one is.
         </Callout>
       )}
@@ -123,9 +123,9 @@ function WorkstationPicker({
         </label>
       ))}
       <p className="text-xs text-muted">
-        A pack is cloned in a clean environment with none of the credentials of whoever owns the workstation.
-        Include at least one of your own: only your workstation can pin the commit you review. Another
-        member's workstation gets a request on their desk and clones the pack only after they accept.
+        A pack is cloned in a clean environment with none of the credentials of whoever owns the computer.
+        Include at least one of your own: only your computer can pin the commit you review. Another
+        member's computer gets a request on their desk and clones the pack only after they accept.
       </p>
     </fieldset>
   );
@@ -206,7 +206,7 @@ function AddPackDialog({ workstations, onClose }: { workstations: PackWorkstatio
       open
       onOpenChange={(o) => !o && onClose()}
       title="Add a pack"
-      description="Give a git URL and a tag, branch or commit. A public https repository needs nothing else; a private one needs a deploy key or token, which is sealed in your browser to the workstations you choose. Never put a password or token in the URL."
+      description="Give a git URL and a tag, branch or commit. A public https repository needs nothing else; a private one needs a deploy key or token, which is sealed in your browser to the computers you choose. Never put a password or token in the URL."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -287,7 +287,7 @@ function AddPackDialog({ workstations, onClose }: { workstations: PackWorkstatio
               {kind === 'ssh'
                 ? 'An ssh URL needs a deploy key: the private key, with no passphrase, whose public half is added to the repository as a read-only deploy key.'
                 : 'An https URL needs an access token with read access to the repository.'}{' '}
-              It is encrypted here for each chosen workstation separately, stored there with permission 0600,
+              It is encrypted here for each chosen computer separately, stored there with permission 0600,
               used only to fetch this pack, and never shown again. The server only relays the encrypted
               copies.
             </p>
@@ -339,14 +339,14 @@ function PackCard({ pack }: { pack: PackDto }) {
   const quickCheck = () =>
     check.mutate(
       { id: pack.id },
-      { onSuccess: () => toast.success('Checking. A workstation looks and the result appears here.') },
+      { onSuccess: () => toast.success('Checking. A computer looks and the result appears here.') },
     );
   const doCheck = () =>
     check.mutate(
       { id: pack.id, ...(newRef.trim() ? { ref: newRef.trim() } : {}) },
       {
         onSuccess: () => {
-          toast.success('Checking. A workstation looks and the result appears here.');
+          toast.success('Checking. A computer looks and the result appears here.');
           setChecking(false);
           setNewRef('');
         },
@@ -356,7 +356,7 @@ function PackCard({ pack }: { pack: PackDto }) {
     <div className="rounded-card border border-line bg-surface p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-semibold text-fg">{pack.name}</h3>
-        {pack.status === 'pending' && <Badge tone="amber">waiting for a workstation</Badge>}
+        {pack.status === 'pending' && <Badge tone="amber">waiting for a computer</Badge>}
         {pack.status === 'failed' && <Badge tone="red">failed</Badge>}
         {ready && <Badge tone="green">ready</Badge>}
         {pack.trusted ? (
@@ -411,7 +411,7 @@ function PackCard({ pack }: { pack: PackDto }) {
                   ? 'holds the pinned version'
                   : 'accepted'}
               {h.credential &&
-                `, key ${h.credential === 'stored' ? 'stored' : h.credential === 'failed' ? `failed (${h.credentialError ?? 'see the runner'})` : 'on its way'}`}
+                `, key ${h.credential === 'stored' ? 'stored' : h.credential === 'failed' ? `failed (${h.credentialError ?? 'see the Guildwise app'})` : 'on its way'}`}
               {pack.credentialKind === 'ssh' &&
                 h.credential === 'stored' &&
                 (h.hostKeyPinned ? ', host key pinned' : ', host key not pinned yet')}
@@ -548,7 +548,7 @@ function PackCard({ pack }: { pack: PackDto }) {
         open={confirm === 'scripts'}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={`Allow the scripts of ${pack.name}?`}
-        description="Scripts run only inside the sandbox on a workstation, and never for turns that talk to a model directly. Only switch this on if you read them."
+        description="Scripts run only inside a computer's private space, and never for turns that talk to a model directly. Only switch this on if you read them."
         confirmLabel="Allow scripts"
         pending={scripts.isPending}
         onConfirm={() =>
@@ -595,14 +595,14 @@ function HoldersButton({ pack }: { pack: PackDto }) {
   return (
     <>
       <Button onClick={() => setOpen(true)} data-testid="pack-holders-edit">
-        Workstations…
+        Computers…
       </Button>
       {open && (
         <Dialog
           open
           onOpenChange={(o) => !o && setOpen(false)}
           title={`Where ${pack.name} lives`}
-          description="A workstation of another member is asked first and clones the pack only after they accept."
+          description="A computer of another member is asked first and clones the pack only after they accept."
           footer={
             <>
               <Button variant="ghost" onClick={() => setOpen(false)}>
@@ -636,14 +636,14 @@ function HoldersButton({ pack }: { pack: PackDto }) {
               <TextArea
                 label={
                   pack.credentialKind === 'ssh'
-                    ? 'Deploy key for the new workstations'
-                    : 'Access token for the new workstations'
+                    ? 'Deploy key for the new computers'
+                    : 'Access token for the new computers'
                 }
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
                 rows={4}
                 autoComplete="off"
-                hint="Encrypted here for each workstation; the server never sees it."
+                hint="Encrypted here for each computer; the server never sees it."
               />
             )}
             {needsKey && <SecureContextNotice />}

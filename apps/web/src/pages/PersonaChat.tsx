@@ -107,7 +107,7 @@ export function PersonaChat() {
       />
       {!s.workstationOnline && (
         <Callout tone="warning" role="status" className="kbd-hide mb-2">
-          Your workstation is offline. Messages wait for it and nothing is lost.
+          Your computer is offline. Messages wait for it and nothing is lost.
         </Callout>
       )}
       <div className="flex h-[calc(100dvh-16rem)] min-h-[20rem] flex-col gap-3 max-md:h-[calc(var(--app-content-h,100dvh)-2.5rem)] max-md:min-h-0">

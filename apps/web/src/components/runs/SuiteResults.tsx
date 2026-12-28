@@ -93,7 +93,7 @@ export function SuiteResultsPanel({ cardId, testing }: { cardId: string; testing
                           {r.kind === 'e2e'
                             ? 'end-to-end'
                             : r.kind === 'unit'
-                              ? 'unit (run by the runner)'
+                              ? 'unit (run by the Guildwise app)'
                               : 'integration'}
                         </span>
                       )}

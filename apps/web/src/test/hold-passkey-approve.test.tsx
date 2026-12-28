@@ -160,7 +160,7 @@ describe('Approve with passkey on the Desk', () => {
     await userEvent.click(await screen.findByTestId('hold-approve'));
     await userEvent.click(await screen.findByRole('button', { name: 'Approve with passkey' }));
     expect((await screen.findByTestId('hold-approve-error')).textContent).toContain(
-      'not bound to this workstation',
+      'not bound to this computer',
     );
     expect(webauthn.startAuthentication).not.toHaveBeenCalled();
     expect(relayed).toHaveLength(0);

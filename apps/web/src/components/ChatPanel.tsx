@@ -260,7 +260,7 @@ export function ChatPanel({
       {isCeo && <QueuedBanner state={ceoState} notice={queuedNotice} />}
       {offline && !isCeo && !keyChat && (
         <Callout tone="warning" role="alert" data-testid="chat-offline">
-          {name} is offline: its workstation is not connected. Messages are not queued.
+          {name} is offline: its computer is not connected. Messages are not queued.
         </Callout>
       )}
       {chat?.projectId && (

@@ -44,7 +44,7 @@ describe('AC4: the owner sees "reviewer token missing" on a PR-only repository',
   it('shows a neutral line when a workstation holds the token', () => {
     render(<RepoReviewerTokenStatus repo={repo({ reviewerToken: 'present' })} />);
     const box = screen.getByTestId('repo-reviewer-token-app');
-    expect(box.textContent).toMatch(/Reviewer token set on a workstation/);
+    expect(box.textContent).toMatch(/Reviewer token set on a computer/);
     expect(box.textContent).not.toMatch(/missing/i);
   });
 

@@ -105,7 +105,7 @@ export function BaWaitNotice({ wait }: { wait: BoardCard['baWait'] }) {
       testId="ba-wait"
       level="warning"
       summary={`BA task ${freeShiftWaitSince(formatClockTime(wait.since))}`}
-      detail="The workstation of the BA is at its shift limit. Once the task has waited two minutes, it gets the next free shift before a new card."
+      detail="The computer of the BA is at its shift limit. Once the task has waited two minutes, it gets the next free shift before a new card."
     />
   );
 }

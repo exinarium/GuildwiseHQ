@@ -108,13 +108,13 @@ export function PlatformTeamPanels({ data }: { data: PlatformTeamOverview }) {
         </ul>
       </Panel>
 
-      <Panel title="Safe mode: runner version pins">
-        {data.pins.length === 0 && <p className="text-sm text-muted">No workstation is pinned.</p>}
+      <Panel title="Safe mode: Guildwise app version pins">
+        {data.pins.length === 0 && <p className="text-sm text-muted">No computer is pinned.</p>}
         <ul className="text-sm" data-testid="platform-pins">
           {data.pins.map((p) => (
             <li key={p.workstationId ?? 'all'} className="flex flex-wrap items-center gap-2 py-1">
               <Badge tone="warning">{p.version}</Badge>
-              <span>{p.workstationId ? `workstation ${p.workstationId}` : 'all workstations'}</span>
+              <span>{p.workstationId ? `computer ${p.workstationId}` : 'all computers'}</span>
               {p.reason && <span className="text-muted">{p.reason}</span>}
               {data.canManage && (
                 <Button
@@ -137,7 +137,7 @@ export function PlatformTeamPanels({ data }: { data: PlatformTeamOverview }) {
             }}
           >
             <label className="text-xs text-muted">
-              Pin all workstations to version
+              Pin all computers to version
               <input
                 className="mt-1 block w-40 rounded-control border border-border bg-surface px-2 py-1 text-sm"
                 value={pinVersion}

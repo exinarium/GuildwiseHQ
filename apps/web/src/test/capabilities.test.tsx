@@ -234,7 +234,7 @@ describe('Capabilities: packs', () => {
     expect(card).toHaveTextContent('v6.12.4');
     expect(card).toHaveTextContent('licence MIT');
     expect(card).toHaveTextContent('Copyright (c) 2025 Example Maintainers. MIT licence.');
-    expect(screen.getByTestId('no-workstation')).toHaveTextContent('No workstation is online');
+    expect(screen.getByTestId('no-workstation')).toHaveTextContent('No computer is online');
     expect(screen.queryByLabelText('Allow this pack', { exact: false })).not.toBeInTheDocument();
   });
 
@@ -409,7 +409,7 @@ describe('Capabilities: packs', () => {
     const toggle = await screen.findByRole('checkbox', { name: "Allow this pack's scripts" });
     await user.click(toggle);
     const dlg = await screen.findByRole('dialog');
-    expect(dlg).toHaveTextContent('only inside the sandbox');
+    expect(dlg).toHaveTextContent("only inside a computer's private space");
     expect(dlg).toHaveTextContent('never for turns that talk to a model directly');
     await user.click(within(dlg).getByRole('button', { name: 'Allow scripts' }));
     await waitFor(() =>
@@ -476,7 +476,7 @@ describe('Capabilities: packs', () => {
       }),
     });
     packsTab();
-    expect(await screen.findByText('waiting for a workstation')).toBeInTheDocument();
+    expect(await screen.findByText('waiting for a computer')).toBeInTheDocument();
     expect(screen.getByText('ref not found')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Review and approve' })).not.toBeInTheDocument();
   });

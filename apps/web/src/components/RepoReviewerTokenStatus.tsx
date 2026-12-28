@@ -26,12 +26,12 @@ export function RepoReviewerTokenStatus({
         <span>
           {missing
             ? 'Reviewer token missing: no reviews run on this repository.'
-            : 'Reviewer token set on a workstation.'}
+            : 'Reviewer token set on a computer.'}
         </span>
       </p>
       {missing && (
         <p className="text-subtle">
-          DevOps sets a comment-only token on the workstation:{' '}
+          DevOps sets a comment-only token on the computer:{' '}
           <RunnerCommand w={w} sub="reviewer-token set <remote url>" />. The token stays on the workstation.
         </p>
       )}

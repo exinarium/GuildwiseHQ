@@ -125,7 +125,7 @@ function Detail({ pr }: { pr: PrReviewDto }) {
   if (pr.reviewerToken === 'missing')
     return (
       <p data-testid={`pr-review-detail-${pr.changeId}`}>
-        Reviewer token missing: no review runs until a workstation has one.
+        Reviewer token missing: no review runs until a computer has one.
       </p>
     );
   if (pr.queueSlot === 'later' && pr.queuePosition)
@@ -279,9 +279,9 @@ function Row({ pr, projectId }: { pr: PrReviewDto; projectId: string }) {
 }
 
 const BLOCKED_TEXT: Record<string, string> = {
-  reviewer_token_missing: 'no reviewer token on any workstation',
-  runner_outdated: 'the runner needs an update',
-  workstation_offline: 'no reviewer workstation is online',
+  reviewer_token_missing: 'no reviewer token on any computer',
+  runner_outdated: 'the Guildwise app needs an update',
+  workstation_offline: 'no reviewer computer is online',
 };
 
 const slotText = (i: PrReviewQueueItem): string =>

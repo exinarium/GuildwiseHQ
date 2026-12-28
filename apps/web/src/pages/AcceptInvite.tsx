@@ -142,12 +142,12 @@ export function AcceptInvite() {
   const serveField = myStations.length > 0 && (
     <fieldset className="flex flex-col gap-2" data-testid="invite-serve">
       <legend className="mb-1 text-base font-medium text-fg">
-        Which of your workstations may work for {startsOrg ? name || 'the organization' : inv.orgName}?
+        Which of your computers may work for {startsOrg ? name || 'the organization' : inv.orgName}?
       </legend>
       <p className="text-sm text-muted">
         {startsOrg
-          ? 'Its agents and DevOps engineer run only on the workstations you tick.'
-          : `${inv.orgName}'s agents and DevOps engineer run only on the workstations you tick. Nobody in ${inv.orgName} can change this; you can switch it later under Works for on the Workstations page.`}
+          ? 'Its agents and DevOps engineer run only on the computers you tick.'
+          : `${inv.orgName}'s agents and DevOps engineer run only on the computers you tick. Nobody in ${inv.orgName} can change this; you can switch it later under Works for on the Computers page.`}
       </p>
       {myStations.map((w) => (
         <label key={w.id} className="flex items-center gap-3 text-base text-fg">

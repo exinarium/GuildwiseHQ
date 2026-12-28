@@ -30,12 +30,12 @@ function ConnectionPicker({
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Select
-        label="Workstation"
+        label="Computer"
         value={d.workstationId}
         onChange={(e) => set({ workstationId: e.target.value, instance: '' })}
         hint="The message is sent from this machine, with the account you connected there."
       >
-        <option value="">Choose a workstation</option>
+        <option value="">Choose a computer</option>
         {workstations.map((w) => (
           <option key={w.id} value={w.id}>
             {w.name}
@@ -49,7 +49,7 @@ function ConnectionPicker({
         onChange={(e) => set({ instance: e.target.value })}
         hint={
           d.workstationId && connected.length === 0 && !data.isLoading
-            ? `Nothing connected on this workstation yet. Connect ${d.kind === 'whatsapp' ? 'WhatsApp' : 'Google Sheets'} on its Integrations page; the key is typed there, never here.`
+            ? `Nothing connected on this computer yet. Connect ${d.kind === 'whatsapp' ? 'WhatsApp' : 'Google Sheets'} on its Integrations page; the key is typed there, never here.`
             : undefined
         }
       >

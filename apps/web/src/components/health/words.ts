@@ -7,7 +7,7 @@ export const HEALTH_WORDS = {
   title: 'Is everything working?',
   sub: 'One list of what your team depends on. Each line that is not green has a button that fixes it.',
   checkAgain: 'Check again',
-  footnote: 'This page replaces the Workstations box in the sidebar and the doctor command.',
+  footnote: 'This page replaces the Computers box in the sidebar and the doctor command.',
   checked: (n: number) => `Checked ${n} things just now`,
   // not drawn
   checking: 'Checking…',

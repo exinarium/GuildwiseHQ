@@ -88,7 +88,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
           ) : hold.devopsRequestId ? (
             'for a DevOps request'
           ) : (
-            'for this workstation'
+            'for this computer'
           )}
         </span>
         <span>
@@ -109,7 +109,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
       <GroupSteps actions={stringList(item.data?.actions)} ranWithout={stringList(item.data?.ranWithout)} />
       {!hold.online && hold.open && (
         <Callout tone="warning" role="status" data-testid="hold-offline">
-          Workstation offline: it still waits there and shows here until the workstation reports again.
+          Computer offline: it still waits there and shows here until the computer reports again.
         </Callout>
       )}
       <LocalCommand

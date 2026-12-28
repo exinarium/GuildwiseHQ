@@ -56,12 +56,12 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
         <Badge tone={WAIT_TONE[w.status] ?? 'neutral'}>{WAIT_WORDS[w.status] ?? w.status}</Badge>
         <Badge tone="neutral">{w.kind === 'gate' ? 'Approval' : w.kind}</Badge>
         {open && w.offline && ['held', 'sending', 'sent'].includes(w.offline.status) && (
-          <Badge tone="warning">Documents pending, runner offline</Badge>
+          <Badge tone="warning">Documents pending, computer offline</Badge>
         )}
       </div>
       {open && w.offline && ['held', 'sending', 'sent'].includes(w.offline.status) && (
         <p className="mt-1 text-sm text-muted" data-testid="wait-offline">
-          Runner offline since {when(w.offline.since)}
+          Computer offline since {when(w.offline.since)}
           {w.offline.linkSentAt
             ? `. Secure link emailed ${when(w.offline.linkSentAt)}${w.offline.linkExpiresAt ? `, expires ${when(w.offline.linkExpiresAt)}` : ''}.`
             : '. The link is emailed when the runner is back.'}

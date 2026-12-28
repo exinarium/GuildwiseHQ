@@ -78,7 +78,7 @@ export const TRIGGER_TILES: Array<{ id: TriggerKind; label: string; description:
   {
     id: 'issue_labelled',
     label: 'When an issue is labelled',
-    description: 'A GitHub or Jira issue gets a label. Your workstation polls; the credentials stay on it.',
+    description: 'A GitHub or Jira issue gets a label. Your computer polls; the credentials stay on it.',
   },
   {
     id: 'manual',
@@ -110,7 +110,7 @@ export const ACTION_TILES: Array<{
   {
     id: 'devops_request',
     label: 'Ask DevOps',
-    description: 'A request to the DevOps engineer of one of your workstations, or a repository hygiene run.',
+    description: 'A request to the DevOps engineer of one of your computers, or a repository hygiene run.',
   },
   {
     id: 'ba_task',
@@ -120,13 +120,13 @@ export const ACTION_TILES: Array<{
   {
     id: 'github',
     label: 'Poll GitHub issues',
-    description: 'New issues of a repository go into intake with the BA. Runs on your workstation.',
+    description: 'New issues of a repository go into intake with the BA. Runs on your computer.',
     notWith: ['issue_labelled', 'event', 'email_received', 'email_reply', 'webhook_in'],
   },
   {
     id: 'jira',
     label: 'Poll Jira issues',
-    description: 'New issues from a JQL filter go into intake with the BA. Runs on your workstation.',
+    description: 'New issues from a JQL filter go into intake with the BA. Runs on your computer.',
     notWith: ['issue_labelled', 'event', 'email_received', 'email_reply', 'webhook_in'],
   },
   {
@@ -689,7 +689,7 @@ export function buildScheduleRequest(s: WizardState, c: BuildContext): BuildResu
             ...(s.mailSubject.trim() ? { subjectContains: s.mailSubject.trim() } : {}),
           };
   } else {
-    if (!s.workstationId) errors.workstationId = 'Choose the workstation that polls';
+    if (!s.workstationId) errors.workstationId = 'Choose the computer that polls';
     if (!s.labelQuery.trim())
       errors.labelQuery =
         s.provider === 'github' ? 'Enter the repository as owner/repo' : 'Enter a JQL filter';
@@ -752,7 +752,7 @@ export function buildScheduleRequest(s: WizardState, c: BuildContext): BuildResu
         };
       break;
     case 'devops_request':
-      if (!s.workstationId) errors.workstationId = 'Choose the workstation';
+      if (!s.workstationId) errors.workstationId = 'Choose the computer';
       if (!s.hygiene && !s.devopsText.trim())
         errors.devopsText = 'Write what DevOps should do, or choose hygiene';
       if (!errors.workstationId && !errors.devopsText)
@@ -770,7 +770,7 @@ export function buildScheduleRequest(s: WizardState, c: BuildContext): BuildResu
       break;
     case 'github':
     case 'jira':
-      if (!s.workstationId) errors.workstationId = 'Choose the workstation that polls';
+      if (!s.workstationId) errors.workstationId = 'Choose the computer that polls';
       if (!s.query.trim())
         errors.query = s.tile === 'github' ? 'Enter the repository as owner/repo' : 'Enter a JQL filter';
       if (!errors.workstationId && !errors.query)

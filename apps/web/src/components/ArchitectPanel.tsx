@@ -96,7 +96,7 @@ export function ArchitectPanel({
           <span>
             Merge the latest main branch first
             <span className="block text-xs text-subtle">
-              Before work on a card starts, the runner merges the main branch into the working branch (the
+              Before work on a card starts, the Guildwise app merges the main branch into the working branch (the
               card branch takes the merge when the working branch is protected or the merge conflicts). Only
               when the repository has a separate main and working branch.
             </span>

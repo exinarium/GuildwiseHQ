@@ -179,7 +179,7 @@ describe('Fix progress and re-check', () => {
 
   it('picks up an open request for the same problem instead of filing a second one', async () => {
     const summary = [
-      'Fix this problem on this workstation: Docker is missing on Desk.',
+      'Fix this problem on this computer: Docker is missing on Desk.',
       'Fix it within your granted access (ask for approval otherwise). When you are done, say what you changed.',
     ].join('\n');
     requests = [request({ summary, status: 'running' })];

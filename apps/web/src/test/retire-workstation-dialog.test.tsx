@@ -314,7 +314,7 @@ describe('removed workstations with agents (Workstations page)', () => {
     );
     wrap(<Workstations />);
     const section = await screen.findByTestId('stranded-workstations');
-    expect(section).toHaveTextContent('Left Guildwise when its runner was uninstalled');
+    expect(section).toHaveTextContent('Left Guildwise when the Guildwise app was uninstalled');
     // the hand-over stays as after an Unpair
     await userEvent.click(screen.getByRole('button', { name: 'Hand over agents of My workstation' }));
     expect(await screen.findByText('Retire My workstation?')).toBeVisible();

@@ -128,11 +128,11 @@ describe('Post as app (project settings)', () => {
     expect(list).toHaveTextContent('web: Commits are made as acme-bot[bot]');
     // Until shifts push with the app's token, the credential stated is the one used today: the workstation's login.
     expect(list).toHaveTextContent(
-      "web: Commits are made as acme-bot[bot] <50+bot@users.noreply.github.com> (GitHub App Acme bot). Pushed with the workstation's GitHub login. Pull requests and comments also use that login for now.",
+      "web: Commits are made as acme-bot[bot] <50+bot@users.noreply.github.com> (GitHub App Acme bot). Pushed with the computer's GitHub login. Pull requests and comments also use that login for now.",
     );
     expect(list).not.toHaveTextContent('installation token');
     expect(list).toHaveTextContent('api: Commits are made as Pieter <p@example.test>');
-    expect(list).toHaveTextContent("Pushed with the workstation's GitHub login");
+    expect(list).toHaveTextContent("Pushed with the computer's GitHub login");
     expect(list).toHaveTextContent('Acme bot cannot reach this repository; it uses the fallback above.');
     expect(list).toHaveTextContent(
       'Access not checked yet; shifts stop if the app cannot reach this repository.',
@@ -159,7 +159,7 @@ describe('Post as app (project settings)', () => {
     wrap(<CommitAsPanel projectId={PROJECT} canEdit />);
     const line = await screen.findByTestId('post-as-trackers');
     expect(line.textContent).toMatch(/GitHub issues are posted as the selected GitHub App/);
-    expect(line.textContent).toMatch(/Jira comments still use this workstation's Jira connection/);
+    expect(line.textContent).toMatch(/Jira comments still use this computer's Jira connection/);
   });
 
   it('without postAs from the server the panel renders as before', async () => {

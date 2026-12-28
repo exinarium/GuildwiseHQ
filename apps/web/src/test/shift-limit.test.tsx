@@ -185,7 +185,7 @@ describe('effective shift limit', () => {
     const { desk } = await open();
     expect(within(desk).getByTestId('shift-limit-effective')).toHaveTextContent('2 of 2 · computer setting');
     expect(within(desk).getByTestId('shift-limit-other')).toHaveTextContent(
-      '+1 chat with your CEO (not counted)',
+      '+1 chat with Ada (not counted)',
     );
     expect(within(desk).getByTestId('shift-limit-full')).toHaveTextContent(
       'Full: new shifts wait. Held by GWP-94 (Ada), devops (Anvil).',

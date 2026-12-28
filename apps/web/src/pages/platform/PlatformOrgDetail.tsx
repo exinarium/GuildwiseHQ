@@ -30,7 +30,7 @@ import { STATUS_TONE } from './PlatformOrgs.tsx';
 
 const LIMITS = [
   ['maxMembers', 'Members'],
-  ['maxWorkstations', 'Workstations'],
+  ['maxWorkstations', 'Computers'],
   ['maxProjects', 'Projects'],
 ] as const;
 const FEATURE_LABEL: Record<OrgFeature, string> = {
@@ -222,7 +222,7 @@ export function PlatformOrgDetail() {
 
       <Panel title="Simulation" data-testid="platform-org-simulation">
         <p className="mb-3 text-sm text-muted">
-          A simulation organization is for testing and demos: its agents run on a simulated workstation hosted
+          A simulation organization is for testing and demos: its agents run on a simulated computer hosted
           by this server (nothing real is built), its repositories are simulated, it is never billed, and its
           emails are marked [Simulation].{' '}
           {o.createdAsSimulation
@@ -236,7 +236,7 @@ export function PlatformOrgDetail() {
           {o.createdAsSimulation && (
             <>
               <Select
-                label="Pace of the simulated workstation"
+                label="Pace of the simulated computer"
                 value={o.simulationPace}
                 data-testid="simulation-pace"
                 onChange={(e) =>

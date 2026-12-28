@@ -53,9 +53,9 @@ export function ReferenceReposPanel({
       <h2 className="mb-3 text-lg font-semibold text-fg">Reference repositories</h2>
       <p className="text-sm text-muted">
         Other repositories this project's agents may read, in card work and in chats. They get them read-only
-        on the workstations that have them cloned: they cannot change them, and secret files inside (.env,
+        on the computers that have them cloned: they cannot change them, and secret files inside (.env,
         keys, certificates) stay blocked. Every repository you do not pick here stays blocked. You can pick
-        the repositories of the organization's projects, or any repository cloned on one of your workstations.
+        the repositories of the organization's projects, or any repository cloned on one of your computers.
       </p>
       {nothingChosen ? (
         <p className="mt-3 text-sm text-subtle" data-testid="reference-repos-empty">
@@ -113,7 +113,7 @@ export function ReferenceReposPanel({
         (nothingLeft ? (
           <p className="mt-3 text-xs text-subtle" data-testid="reference-repos-none-left">
             {candidates.length === 0 && workstationCandidates.length === 0
-              ? 'No other repositories to pick: add repositories to your other projects, or clone one on a connected workstation.'
+              ? 'No other repositories to pick: add repositories to your other projects, or clone one on a connected computer.'
               : 'Every repository you can pick is already a reference repository.'}
           </p>
         ) : (

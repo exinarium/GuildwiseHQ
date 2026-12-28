@@ -444,7 +444,7 @@ export function CardDetailView({
                   )}
                   {canRehome && (
                     <MenuItem
-                      description="Forget its workstation and worktree: the stage restarts from the base branch."
+                      description="Forget its computer and worktree: the stage restarts from the base branch."
                       onSelect={() => setConfirm('rehome')}
                     >
                       Re-home
@@ -1053,7 +1053,7 @@ export function CardDetailView({
         open={confirm === 'rehome'}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={`Re-home ${card.ref}?`}
-        description="The card forgets its workstation and worktree. The stage restarts from the base branch."
+        description="The card forgets its computer and worktree. The stage restarts from the base branch."
         confirmLabel="Re-home card"
         pending={rehome.isPending}
         onConfirm={() =>

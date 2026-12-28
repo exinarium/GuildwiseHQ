@@ -892,7 +892,7 @@ describe('Boardroom session', () => {
     const calls = mountSession(s, [message()], { 'POST /api/board/': () => ({ state: s }) });
     const user = userEvent.setup();
     expect(await screen.findByText('This boardroom reached its budget')).toBeInTheDocument();
-    expect(screen.getByText(/workstation is offline/)).toBeInTheDocument();
+    expect(screen.getByText(/computer is offline/)).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Resume' })[0] as HTMLElement);
     await waitFor(() => expect(calls.some((c) => c.url === `/api/board/${T}/resume`)).toBe(true));
   });

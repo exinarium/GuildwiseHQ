@@ -12,7 +12,7 @@ export function HireBa({ canHire, projectId }: { canHire: boolean; projectId?: s
     <Callout tone="warning" role="status" title="Your organization has no BA yet" data-testid="hire-ba">
       <p>
         The intake is a conversation with a business analyst. We recommend hiring one: the PRD waits and the
-        intake starts on its own as soon as the BA's workstation is online.
+        intake starts on its own as soon as the BA's computer is online.
       </p>
       {canHire && (
         <div className="mt-2">

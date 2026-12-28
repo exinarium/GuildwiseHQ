@@ -37,7 +37,7 @@ export function purposeLabel(env: Pick<RunEnvironmentDto, 'purpose' | 'cardRef' 
 type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'info';
 
 export const ENV_STATE_LABEL: Record<RunEnvState, string> = {
-  requested: 'Waiting for the workstation',
+  requested: 'Waiting for the computer',
   preparing: 'Preparing',
   queued: 'Queued',
   starting: 'Starting',
@@ -361,18 +361,18 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
                   <Badge
                     tone="warning"
                     data-testid="run-unsandboxed"
-                    title="Docker is allowed for this project; this service is not in the sandbox"
+                    title="Docker is allowed for this project; this service is not in the private space"
                   >
-                    Docker: outside the sandbox
+                    Docker: outside the private space
                   </Badge>
                 )}
                 {s.sandbox === 'off' && (
                   <Badge
                     tone="warning"
                     data-testid="run-unsandboxed"
-                    title="The runner could not sandbox this service (bubblewrap missing or the sandbox is off)"
+                    title="The Guildwise app could not put this service in the private space (bubblewrap missing or the private space is off)"
                   >
-                    No sandbox
+                    No private space
                   </Badge>
                 )}
                 {s.ports.map((p) => (

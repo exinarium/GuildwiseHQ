@@ -154,7 +154,7 @@ describe('Settings > Model providers', () => {
     expect(
       within(screen.getByTestId('org-provider-google')).getByTestId('org-provider-empty-google'),
     ).toBeInTheDocument();
-    expect(screen.getByText(/encrypted in your browser for each workstation/)).toBeInTheDocument();
+    expect(screen.getByText(/encrypted in your browser for the Guildwise app on each computer/)).toBeInTheDocument();
   });
 
   it('seals the key in the browser once per ticked workstation: the request carries ciphertexts, never the key', async () => {
@@ -349,7 +349,7 @@ describe('Settings > Model providers', () => {
     ];
     wrap();
     expect(
-      within(await screen.findByTestId(`org-provider-ws-openai-${W2}`)).getByText('Update the runner'),
+      within(await screen.findByTestId(`org-provider-ws-openai-${W2}`)).getByText('Update the Guildwise app'),
     ).toBeInTheDocument();
     await user.click(screen.getByTestId('org-provider-revoke-openai'));
     await user.click(await screen.findByRole('button', { name: 'Revoke key' }));

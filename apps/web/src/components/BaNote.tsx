@@ -109,7 +109,7 @@ export function FloorReport({ digest }: { digest: FloorDigest }) {
         {(digest.highRiskMergesMore ?? 0) > 0 && <li>and {digest.highRiskMergesMore} more</li>}
       </Section>
       <Section
-        title="Waiting for approval on a workstation (over 1 hour)"
+        title="Waiting for approval on a computer (over 1 hour)"
         count={(digest.localHolds ?? []).length}
       >
         {(digest.localHolds ?? []).map((h) => (

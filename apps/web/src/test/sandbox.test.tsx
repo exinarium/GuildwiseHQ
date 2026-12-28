@@ -298,7 +298,7 @@ describe('hire form', () => {
 
   it('requires the confirm checkbox to hire onto an unsandboxed workstation', async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_BAD);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_BAD);
     expect(await within(form).findByTestId('hire-sandbox-warning')).toHaveTextContent(
       'Runs without a private space on Win desk',
     );
@@ -307,7 +307,7 @@ describe('hire form', () => {
     expect(await within(form).findByText(/Confirm that you accept/)).toBeInTheDocument();
     expect(hired).toBeUndefined();
 
-    await user.click(within(form).getByRole('checkbox', { name: /runs without an OS sandbox/ }));
+    await user.click(within(form).getByRole('checkbox', { name: /runs without a private space/ }));
     await user.click(within(form).getByRole('button', { name: 'Hire' }));
     await waitFor(() =>
       expect(hired).toMatchObject({ name: 'Newt', workstationId: WS_BAD, acknowledgeUnsandboxed: true }),
@@ -316,7 +316,7 @@ describe('hire form', () => {
 
   it('shows no warning or checkbox for a sandboxed workstation, and asks again for another unsandboxed one', async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     expect(within(form).queryByTestId('hire-sandbox-warning')).toBeNull();
     expect(within(form).queryByRole('checkbox')).toBeNull();
     await user.type(within(form).getByLabelText('Name'), 'Fern');
@@ -326,7 +326,7 @@ describe('hire form', () => {
 
   it("an empty Skills box hires with the role's skills", async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     await user.type(within(form).getByLabelText('Name'), 'Sage');
     await user.click(within(form).getByRole('button', { name: 'Hire' }));
     await waitFor(() => expect(hired).toMatchObject({ name: 'Sage' }));
@@ -336,7 +336,7 @@ describe('hire form', () => {
 
   it('sends typed skills as typed', async () => {
     const { user, form } = await openHire();
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     await user.type(within(form).getByLabelText('Name'), 'Rowan');
     await user.type(within(form).getByLabelText(/Skills/), 'bmad-prd, git');
     await user.click(within(form).getByRole('button', { name: 'Hire' }));
@@ -374,7 +374,7 @@ describe('hire form: where the new agent may work', () => {
     const form = await screen.findByRole('form', { name: 'Hire agent' });
     await within(form).findByRole('option', { name: /Win desk/ });
     await within(form).findByTestId('hire-editor');
-    await user.selectOptions(within(form).getByLabelText('Workstation'), WS_OK);
+    await user.selectOptions(within(form).getByLabelText('Computer'), WS_OK);
     return { user, form };
   }
 

@@ -618,13 +618,13 @@ function TriggerFields({
         <option value="jira">Jira</option>
       </Select>
       <Select
-        label="Polling workstation"
+        label="Polling computer"
         value={s.workstationId}
         onChange={(e) => set({ workstationId: e.target.value })}
         error={errors.workstationId}
         hint="Its credentials (gh login, Jira token) are used; they never leave it."
       >
-        <option value="">Choose a workstation</option>
+        <option value="">Choose a computer</option>
         {workstations.map((w) => (
           <option key={w.id} value={w.id}>
             {w.name}
@@ -969,13 +969,13 @@ function ActionFields({
   const lockedProject = editing && (s.tile === 'create_card' || s.tile === 'regression_run');
   const ws = (
     <Select
-      label="Workstation"
+      label="Computer"
       value={s.workstationId}
       onChange={(e) => set({ workstationId: e.target.value })}
       error={errors.workstationId}
       hint="One of yours: the action runs as you, on your machine."
     >
-      <option value="">Choose a workstation</option>
+      <option value="">Choose a computer</option>
       {workstations.map((w) => (
         <option key={w.id} value={w.id}>
           {w.name}

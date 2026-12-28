@@ -97,7 +97,7 @@ export function PlacesPanel({
               </p>
               {target?.signing?.required && (
                 <p className="text-sm text-muted" data-testid={`place-signing-line-${p.key}`}>
-                  Runner: signed releases only, key {target.signing.keyId.slice(0, 8)}…
+                  Guildwise app: signed releases only, key {target.signing.keyId.slice(0, 8)}…
                 </p>
               )}
               {p.duplicateOf && (
@@ -173,7 +173,7 @@ export function PlacesPanel({
                       onClick={() => setSigningFor(p)}
                       data-testid={`place-signing-${p.key}`}
                     >
-                      Runner signing
+                      Guildwise app signing
                     </Button>
                   )}
                   <span className="ml-auto" />

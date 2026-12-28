@@ -62,8 +62,8 @@ export function TargetSigningDialog({
       onOpenChange={(o) => {
         if (!o) onClose();
       }}
-      title={`Runner signing for ${name}`}
-      description="The public key this place trusts for the Guildwise runner it deploys. Never the secret key."
+      title={`Guildwise app signing for ${name}`}
+      description="The public key this place trusts for the Guildwise app it deploys. Never the secret key."
       footer={
         <>
           {current && !removing && (
@@ -101,7 +101,7 @@ export function TargetSigningDialog({
       <div className="flex flex-col gap-3" data-testid="signing-form">
         {removing ? (
           <Callout tone="warning">
-            {name} will accept any runner again, and the Desk items that ask for a signature close. Confirm
+            {name} will accept any Guildwise app again, and the Desk items that ask for a signature close. Confirm
             it&apos;s you to remove it.
           </Callout>
         ) : (
@@ -148,7 +148,7 @@ export function TargetSigningDialog({
                 data-testid="signing-required"
               />
               <span>
-                <strong>Only deploy a signed runner</strong>
+                <strong>Only deploy a signed Guildwise app</strong>
                 <span className="block text-muted">
                   A deploy to {name} waits until the release is signed.
                 </span>

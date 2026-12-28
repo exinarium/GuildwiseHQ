@@ -86,8 +86,8 @@ describe('the instance wait panel', () => {
       calls: [],
     };
     const first = wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
-    expect(await screen.findByText('Documents pending, runner offline')).toBeTruthy();
-    expect(screen.getByTestId('wait-offline').textContent).toMatch(/Runner offline since/);
+    expect(await screen.findByText('Documents pending, computer offline')).toBeTruthy();
+    expect(screen.getByTestId('wait-offline').textContent).toMatch(/Computer offline since/);
     expect(screen.getByTestId('wait-offline').textContent).toMatch(/emailed when the runner is back/);
     first.unmount();
 
@@ -128,7 +128,7 @@ describe('the instance wait panel', () => {
     };
     wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
     await screen.findAllByTestId(/^wait-/);
-    expect(screen.queryByText('Documents pending, runner offline')).toBeNull();
+    expect(screen.queryByText('Documents pending, computer offline')).toBeNull();
   });
 });
 

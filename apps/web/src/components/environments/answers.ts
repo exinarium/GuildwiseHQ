@@ -471,7 +471,7 @@ export function releaseCopyUnavailable(
   if (a.hosting === 'ssh' && a.method === 'build_on_server')
     return 'The release is copied into the build on this computer: choose Build here and copy it.';
   if (!signedRunner)
-    return `Available for a place that takes only signed runners: turn on Runner signing for ${a.targetName || 'this place'} under Places.`;
+    return `Available for a place that takes only a signed Guildwise app: turn on Guildwise app signing for ${a.targetName || 'this place'} under Places.`;
   return null;
 }
 

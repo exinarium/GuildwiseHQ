@@ -139,7 +139,7 @@ describe('the main branch and the working branch of a repository', () => {
   it('warns when the main branch is not set, and not when it is', async () => {
     const first = wrap(<WorkingBranchControl projectId={ID(2)} repo={repoDto() as never} isOwner />);
     expect(await screen.findByRole('note')).toHaveTextContent(
-      'Main branch not set: the runner uses the host',
+      'Main branch not set: the Guildwise app uses the host',
     );
     first.unmount();
     wrap(<WorkingBranchControl projectId={ID(2)} repo={repoDto({ mainBranch: 'main' }) as never} isOwner />);

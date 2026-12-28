@@ -27,7 +27,7 @@ export function webauthnMessage(e: unknown): string {
  * and the Desk item of a hold.
  */
 export const UNBOUND_MESSAGE =
-  'This request is not bound to this workstation. Approve it on the workstation.';
+  'This request is not bound to this computer. Approve it on that computer.';
 
 export function usePasskeyHeldApproval(workstationId: string, rpId: string | undefined) {
   const relay = useRelayPasskeyApproval(workstationId);
