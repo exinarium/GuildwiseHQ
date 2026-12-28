@@ -69,11 +69,11 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
   await page.goto('/desk');
   const tour = page.getByTestId('tour');
   await expect(tour).toBeVisible();
-  await expect(page.getByTestId('tour-title')).toHaveText('Watch the 3-minute getting-started video');
+  // the version-1 getting-started video is hidden: the tour opens on Welcome, and no video is shown
+  await expect(page.getByTestId('tour-title')).toHaveText('Welcome to Guildwise HQ');
   await expect(page.getByTestId('tour-progress')).toHaveText(/Step 1 of \d+/);
   await expect(page.getByTestId('tour-back')).toHaveCount(0);
-  await page.getByTestId('tour-next').click();
-  await expect(page.getByTestId('tour-title')).toHaveText('Welcome to Guildwise HQ');
+  await expect(page.getByTestId('tour-video')).toHaveCount(0);
 
   // the next step lights up the Home entry of the real sidebar
   await page.getByTestId('tour-next').click();
@@ -120,7 +120,7 @@ test('an interrupted tour does not pop up again on the next login; Escape closes
   await expect(page.getByTestId('tour')).toHaveCount(0);
   await page.goto('/help');
   await page.getByTestId('help-resume-tour').click();
-  await expect(page.getByTestId('tour-progress')).toHaveText(/Step 4 of/);
+  await expect(page.getByTestId('tour-progress')).toHaveText(/Step 3 of/);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('tour')).toHaveCount(0);
   await expect.poll(async () => (await tourRow())?.tour_status).toBe('dismissed');
@@ -140,7 +140,17 @@ test('Help replays the tour, which walks the whole new navigation and ends by of
 
   const seen: string[] = [];
   for (let i = 0; i < 40; i++) {
-    seen.push((await page.getByTestId('tour-title').textContent()) ?? '');
+    const title = (await page.getByTestId('tour-title').textContent()) ?? '';
+    seen.push(title);
+    await expect(page.getByTestId('tour-video')).toHaveCount(0);
+    await expect(page.getByTestId('getting-started-player')).toHaveCount(0);
+    if (title === 'Help centre') {
+      // the Help step lights the account menu (which holds Help), not Settings
+      await expect(page.locator('[data-tour="user-menu"]')).toBeVisible();
+      const lit = await page.getByTestId('tour-spotlight').boundingBox();
+      const menu = await page.locator('[data-tour="user-menu"]').boundingBox();
+      expect(lit && menu && lit.x <= menu.x && lit.y <= menu.y && lit.width >= menu.width).toBeTruthy();
+    }
     if (await page.getByTestId('tour-offer').count()) break;
     await page.getByTestId('tour-next').click();
   }
@@ -252,7 +262,6 @@ test('on a phone the tour opens the menu for the sidebar steps', async ({ browse
   const tour = page.getByTestId('tour');
   await expect(tour).toBeVisible();
   await page.getByTestId('tour-next').click();
-  await page.getByTestId('tour-next').click();
   await expect(page.getByTestId('tour-title')).toHaveText('Home');
   await expect(page.getByRole('dialog', { name: 'Main menu' })).toBeVisible();
   await expect(page.getByTestId('tour-spotlight')).toBeVisible();
@@ -280,7 +289,6 @@ test('a reload in the middle of the tour offers to continue at the same step; St
   const page = await signedIn(browser);
   await page.goto('/desk');
   await expect(page.getByTestId('tour')).toBeVisible();
-  await page.getByTestId('tour-next').click();
   await page.getByTestId('tour-next').click();
   await expect(page.getByTestId('tour-title')).toHaveText('Home');
   await expect.poll(async () => (await tourRow())?.tour_step).toBe(2);
