@@ -1,10 +1,11 @@
 import { type CommitAs, isSafeGitRef } from '@aom/shared';
-import { withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
+import { SANDBOX_STUB_NAMES, withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
 import { git, hasRemote, moveBranchAt, originAuth } from './git.ts';
 import {
   AppIdentityError,
   type BoundPostAs,
   commitEnv,
+  identityErrorWire,
   NoCommitIdentityError,
   requireCommitIdentity,
 } from './identity.ts';
@@ -23,8 +24,8 @@ import {
   withMergeRepo,
 } from './merge-repo.ts';
 import { knowClone, latestTip, recordTip } from './pushable-tips.ts';
-import { dirtyTreeText, rebaseInProgress } from './rebase.ts';
-import { mergeInProgress } from './sync-main.ts';
+import { abortInProgress, dirtyTreeText, rebaseInProgress } from './rebase.ts';
+import { mergeInProgress, mergeMainIntoCard, undoMerge } from './sync-main.ts';
 import type { GitAuth } from './worktrees.ts';
 
 /**
@@ -49,6 +50,8 @@ export interface BranchUpdateOpts {
   auth?: GitAuth;
   /** "Sign off commits (DCO)" is on for the repository: the merge commit carries the identity's `Signed-off-by`. */
   signOff?: boolean;
+  /** Ends the reflog line of the move; default `(before the build shift)`. */
+  reflogReason?: string;
 }
 
 /** Test seam: runs right before the card branch is moved to the merge (a writer's move of the branch, in a test). */
@@ -206,7 +209,7 @@ async function mergeInPrivate(
       worktree,
       branch,
       head,
-      `merge origin's ${working} ${short(tip)} into the card branch (before the build shift)`,
+      `merge origin's ${working} ${short(tip)} into the card branch ${opts.reflogReason ?? '(before the build shift)'}`,
       () => git(worktree, ['merge', '--ff-only', result]),
     );
     if (!moved.ok)
@@ -252,4 +255,202 @@ async function restoreAsBefore(
     }
   }
   return null;
+}
+
+/**
+ * `aom git update-branch [--resolve | --abort]`: the builder's in-shift update of the card branch with origin's working
+ * branch (`prepare.updateBranchCommand`). Every git step runs in the runner process, outside the agent's box, so folders
+ * that are read-only there (`scripts/`, `package.json`, ...) do not matter.
+ * - `update`: {@link mergeWorkingIntoCard}, the build-start update; a conflict touches nothing and lists the files.
+ * - `resolve`: `mergeMainIntoCard` with the working branch as main; the runner writes every file that merges cleanly and
+ *   leaves only the conflicted ones (each one the box can write, else the merge is undone).
+ * - `abort`: undoes a merge or rebase in progress, and checks nothing of it is left. Untracked files are never removed.
+ */
+export type UpdateBranchMode = 'update' | 'resolve' | 'abort';
+
+export interface UpdateBranchCommandContext {
+  worktree: string;
+  /** Origin's branch the card branch is brought up to date with (`prepare.updateBranchCommand.workingBranch`). */
+  workingBranch: string;
+  ref: string;
+  commitAs?: CommitAs | null;
+  postAs?: BoundPostAs | null;
+  auth?: GitAuth;
+  signOff?: boolean;
+  /** A path-limited session: of the files given, the ones outside the write scope its box started with. */
+  scopeCheck?: (files: string[]) => string[];
+}
+
+export interface UpdateBranchCommandResult {
+  reply: { ok: true; message: string } | { ok: false; error: string };
+  /** The branch moved (`from` → `to`, containing origin's `tip`). */
+  moved?: { from: string; to: string; tip: string };
+  /** `--resolve` left the merge of `tip` in progress for the builder. */
+  merging?: { from: string; tip: string };
+  /** `--abort` undid a merge or rebase. */
+  aborted?: boolean;
+}
+
+export const UPDATE_BRANCH_REFLOG = '(aom git update-branch)';
+
+/** Of `files`, the ones the agent's box cannot write: under a protected name at the root, or outside the write scope. */
+export function boxCannotWrite(files: string[], scopeCheck?: (files: string[]) => string[]): string[] {
+  const outside = new Set(scopeCheck ? scopeCheck(files) : []);
+  return files.filter((f) => SANDBOX_STUB_NAMES.includes(f.split('/')[0] ?? '') || outside.has(f));
+}
+
+const listed = (files: string[]): string => {
+  const shown = files.slice(0, 30).join(', ');
+  return files.length > 30 ? `${shown} and ${files.length - 30} more` : shown;
+};
+
+const notWritableText = (files: string[]): string =>
+  `You cannot edit ${listed(files)} in this box, so this conflict cannot be resolved in this shift. Carry on on the branch as it is and say so in your handoff note.`;
+
+const IN_PROGRESS_HINT = ' `aom git update-branch --abort` undoes it.';
+
+export async function updateBranchInShift(
+  ctx: UpdateBranchCommandContext,
+  mode: UpdateBranchMode,
+): Promise<UpdateBranchCommandResult> {
+  if (mode === 'abort') return abortUpdate(ctx.worktree);
+  if (mode === 'resolve') return resolveUpdate(ctx);
+  const w = ctx.workingBranch;
+  const r = await mergeWorkingIntoCard(ctx.worktree, {
+    workingBranch: w,
+    ...(ctx.commitAs ? { commitAs: ctx.commitAs } : {}),
+    ...(ctx.postAs ? { postAs: ctx.postAs } : {}),
+    ...(ctx.auth ? { auth: ctx.auth } : {}),
+    ...(ctx.signOff ? { signOff: true } : {}),
+    reflogReason: UPDATE_BRANCH_REFLOG,
+  });
+  if (r.result === 'up_to_date')
+    return {
+      reply: {
+        ok: true,
+        message: `The card branch already contains origin's ${w} (${short(r.tip)}): nothing to do.`,
+      },
+    };
+  if (r.result === 'merged')
+    return {
+      reply: {
+        ok: true,
+        message: `Brought the card branch up to date with origin's ${w} (${short(r.tip)}): moved from ${short(r.from)} to ${short(r.to)}.`,
+      },
+      moved: { from: r.from, to: r.to, tip: r.tip },
+    };
+  if (r.result === 'conflict') {
+    const blocked = boxCannotWrite(r.files, ctx.scopeCheck);
+    return {
+      reply: {
+        ok: true,
+        message:
+          `Merging origin's ${w} (${short(r.tip)}) conflicts in: ${listed(r.files)}. Nothing was changed: the branch is still on ${short(r.from)} and the work copy is as it was. ` +
+          (blocked.length
+            ? notWritableText(blocked)
+            : 'To resolve it run `aom git update-branch --resolve`.'),
+      },
+    };
+  }
+  let error = `The card branch was not brought up to date with origin's ${w}: ${r.reason}.`;
+  if (/(merge|rebase) is in progress/.test(r.reason)) error += IN_PROGRESS_HINT;
+  else if (/uncommitted changes/.test(r.reason)) error += ' Commit your work first.';
+  return { reply: { ok: false, error } };
+}
+
+async function resolveUpdate(ctx: UpdateBranchCommandContext): Promise<UpdateBranchCommandResult> {
+  const wt = ctx.worktree;
+  const w = ctx.workingBranch;
+  const fail = (error: string): UpdateBranchCommandResult => ({ reply: { ok: false, error } });
+  if (!isSafeGitRef(w)) return fail(`the working branch name ${JSON.stringify(w)} is not safe`);
+  if (await rebaseInProgress(wt))
+    return fail(`A rebase is in progress in the card worktree.${IN_PROGRESS_HINT}`);
+  if (await mergeInProgress(wt))
+    return fail(`A merge is in progress in the card worktree.${IN_PROGRESS_HINT}`);
+  if (await dirtyTreeText(wt))
+    return fail('The card worktree has uncommitted changes to tracked files: commit your work first.');
+  const head = (await git(wt, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+  if (!head) return fail('the card branch has no commit');
+  let r: Awaited<ReturnType<typeof mergeMainIntoCard>>;
+  try {
+    r = await withWorktreeHeld(wt, 'update', () =>
+      mergeMainIntoCard(wt, {
+        mainBranch: w,
+        baseBranch: w,
+        ref: ctx.ref,
+        ...(ctx.commitAs ? { commitAs: ctx.commitAs } : {}),
+        ...(ctx.postAs ? { postAs: ctx.postAs } : {}),
+        ...(ctx.auth ? { auth: ctx.auth } : {}),
+        ...(ctx.signOff ? { signOff: true } : {}),
+        scopeCheck: (files) => boxCannotWrite(files, ctx.scopeCheck),
+      }),
+    );
+  } catch (err) {
+    const wire = identityErrorWire(err);
+    if (wire) return fail(wire);
+    throw err;
+  }
+  if ('error' in r) return fail(r.error);
+  if (r.result === 'up_to_date')
+    return {
+      reply: {
+        ok: true,
+        message: `The card branch already contains origin's ${w} (${short(r.main)}): nothing to do.`,
+      },
+    };
+  if (r.result === 'merged_into_card')
+    return {
+      reply: {
+        ok: true,
+        message: `Brought the card branch up to date with origin's ${w} (${short(r.main)}): moved from ${short(head)} to ${short(r.commit)}.`,
+      },
+      moved: { from: head, to: r.commit, tip: r.main },
+    };
+  if (r.result === 'aborted_out_of_scope')
+    return fail(
+      `Merging origin's ${w} (${short(r.main)}) conflicts in: ${listed(r.files)}. The merge was undone: the branch is still on ${short(head)}. ${notWritableText(r.outOfScope)}`,
+    );
+  return {
+    reply: {
+      ok: true,
+      message: `The merge of origin's ${w} (${short(r.main)}) is started and conflicts in: ${listed(r.files)}. Every other file is merged. Fix them (keep both sides' intent), \`git add\` them, \`git commit --no-edit\`, then \`aom git verify-merge\`.${IN_PROGRESS_HINT}`,
+    },
+    merging: { from: head, tip: r.main },
+  };
+}
+
+async function abortUpdate(wt: string): Promise<UpdateBranchCommandResult> {
+  const fail = (error: string): UpdateBranchCommandResult => ({ reply: { ok: false, error } });
+  if (await mergeInProgress(wt)) {
+    const head = (await git(wt, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+    const left = await withWorktreeHeld(wt, 'update', () => undoMerge(wt, head));
+    if (left) return fail(`The merge could not be undone cleanly: ${left}`);
+    return {
+      reply: {
+        ok: true,
+        message: `The merge was undone: the branch is on ${short(head)} again, with nothing in progress.`,
+      },
+      aborted: true,
+    };
+  }
+  if (await rebaseInProgress(wt)) {
+    const problems = await withWorktreeHeld(wt, 'update', () => abortInProgress(wt));
+    if (problems) return fail(`The rebase could not be undone: ${problems}`);
+    const on = (await git(wt, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
+    if (!on) return fail('The rebase was aborted, but the worktree is not on a branch');
+    const status = (await git(wt, ['status', '--porcelain', '--untracked-files=no'])).stdout.trim();
+    if (status)
+      return fail(
+        `The rebase was aborted, but tracked files are changed: ${status.split('\n').slice(0, 5).join(', ')}`,
+      );
+    const head = (await git(wt, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+    return {
+      reply: {
+        ok: true,
+        message: `The rebase was undone: ${on} is on ${short(head)} again, with nothing in progress.`,
+      },
+      aborted: true,
+    };
+  }
+  return { reply: { ok: true, message: 'No merge or rebase is in progress: nothing to undo.' } };
 }

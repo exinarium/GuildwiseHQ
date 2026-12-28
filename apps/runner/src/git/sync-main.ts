@@ -352,7 +352,7 @@ export async function mergeMainIntoCard(
  * `git merge --abort` in the worktree, then checks that nothing of the merge is left: HEAD is `head` again, no MERGE_HEAD, no
  * unmerged file, no change to a tracked file. Null when all holds, else what does not.
  */
-async function undoMerge(worktree: string, head: string): Promise<string | null> {
+export async function undoMerge(worktree: string, head: string): Promise<string | null> {
   const r = await git(worktree, ['merge', '--abort']);
   if (r.exitCode !== 0) return `git merge --abort failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`;
   const now = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();

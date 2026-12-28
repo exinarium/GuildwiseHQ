@@ -167,3 +167,67 @@ describe('shift.started.branchUpdate with a conflict', () => {
     expect(body).toContain('resolves the conflict first');
   });
 });
+
+describe("the claim offers the builder's in-shift aom git update-branch (prepare.updateBranchCommand)", () => {
+  it('a build gives the command with no refusal', async () => {
+    await reset();
+    const builder = await w.hire('Bea', 'builder', 'senior', { capacity: 4 });
+    const c = await w.card({ title: 'Builds' });
+    await q(
+      `UPDATE cards SET worktree_path='/w/c', branch_name='c-branch', home_workstation_id=$2 WHERE id=$1`,
+      [c.id, w.workstationId],
+    );
+    await at(c.id, 'build');
+    const r = await claimOnce(c.id, builder.id, 'build');
+    expect(r.updateBranchCommand).toEqual({ workingBranch: await workingBranch() });
+  });
+
+  it("a card in another card's worktree: refused as stacked", async () => {
+    await reset();
+    const builder = await w.hire('Bea', 'builder', 'senior', { capacity: 4 });
+    const parent = await w.card({ title: 'Parent' });
+    await q(
+      `UPDATE cards SET worktree_path='/w/p', branch_name='p-branch', home_workstation_id=$2 WHERE id=$1`,
+      [parent.id, w.workstationId],
+    );
+    const child = await w.card({ title: 'Bug child' });
+    await q(`UPDATE cards SET worktree_card_id=$2 WHERE id=$1`, [child.id, parent.id]);
+    await at(child.id, 'build');
+    const r = await claimOnce(child.id, builder.id, 'build');
+    expect(r.updateBranchCommand).toEqual({ workingBranch: await workingBranch(), refused: 'stacked' });
+  });
+
+  it("a stacked card (built on another card's branch): refused as stacked", async () => {
+    await reset();
+    const builder = await w.hire('Bea', 'builder', 'senior', { capacity: 4 });
+    const a = await w.card({ title: 'Base work' });
+    await q(
+      `UPDATE cards SET stage='test', status='blocked', head_sha=$2, reviewed_sha=$2, branch_name='a-branch',
+                        worktree_path='/w/a', home_workstation_id=$3 WHERE id=$1`,
+      [a.id, SHA_A, w.workstationId],
+    );
+    const b = await w.card({ title: 'Builds on it', dependencies: [a.id] });
+    await q(
+      `UPDATE cards SET stack_base_card_id=$2, stack_base_sha=$3, stack_chain=ARRAY[$2]::uuid[], stacked_at=now(),
+                        worktree_path='/w/b', branch_name='b-branch', home_workstation_id=$4 WHERE id=$1`,
+      [b.id, a.id, SHA_A, w.workstationId],
+    );
+    await at(b.id, 'build');
+    const r = await claim(ctx(), { cardId: b.id, agentId: builder.id, expectedStage: 'build' });
+    expect(r!.worktree?.stack).toBeDefined();
+    expect(r!.updateBranchCommand?.refused).toBe('stacked');
+  });
+
+  it('another stage (review): refused as stage', async () => {
+    await reset();
+    const reviewer = await w.hire('Rex', 'reviewer', 'senior', { capacity: 4 });
+    const c = await w.card({ title: 'In review' });
+    await q(
+      `UPDATE cards SET worktree_path='/w/c', branch_name='c-branch', home_workstation_id=$2, head_sha=$3 WHERE id=$1`,
+      [c.id, w.workstationId, SHA_A],
+    );
+    await at(c.id, 'review');
+    const r = await claim(ctx(), { cardId: c.id, agentId: reviewer.id, expectedStage: 'review' });
+    expect(r!.updateBranchCommand?.refused).toBe('stage');
+  });
+});
