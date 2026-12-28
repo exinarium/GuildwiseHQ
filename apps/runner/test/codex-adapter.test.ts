@@ -600,7 +600,8 @@ describe('codex adapter: a shift on a fake codex binary', () => {
       const session = await r.adapter.start(shiftInput(r, { prompt: 'Work card ABC-1 WAIT' }));
       const events = drain(session);
       const deadline = Date.now() + 10_000;
-      while (r.fake.calls().length === 0 && Date.now() < deadline) await new Promise((s) => setTimeout(s, 20));
+      while (r.fake.calls().length === 0 && Date.now() < deadline)
+        await new Promise((s) => setTimeout(s, 20));
       rmSync(r.login, { force: true });
       writeFileSync(release, '');
       return events;

@@ -132,3 +132,14 @@ export function aiServiceFacts(
     keys: keysFact(tiles),
   };
 }
+
+/**
+ * The runner's answer for the main ChatGPT (Codex) or Gemini sign-in: may the page sign it out (`page`), or is it also the person's
+ * own and stays a terminal step (`terminal`, with the reason and the one step). Absent: an older runner, or nobody is signed in.
+ */
+export function mainSignOut(
+  statuses: readonly IntegrationStatus[] | undefined,
+  kind: string,
+): IntegrationStatus['signOut'] | undefined {
+  return statuses?.find((s) => s.kind === kind && s.instance === '')?.signOut;
+}

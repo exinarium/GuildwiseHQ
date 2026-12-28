@@ -2,12 +2,12 @@ import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { IntegrationStatusSchema, sealForRunner } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { OWNER_MARKER } from '../src/adapters/claude-account-provision.ts';
 import { codexMainFolder } from '../src/adapters/codex.ts';
 import { geminiMainFolder } from '../src/adapters/gemini.ts';
 import { CODEX_DEF, GEMINI_DEF, LoginAccountRegistry } from '../src/adapters/login-accounts.ts';
 import { loadConfig, RunnerConfigSchema, saveConfig } from '../src/config.ts';
 import { MemoryTokenStore } from '../src/forge/index.ts';
-import { OWNER_MARKER } from '../src/adapters/claude-account-provision.ts';
 import {
   codexMainOwnedDir,
   keyEnding,

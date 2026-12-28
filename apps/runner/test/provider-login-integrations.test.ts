@@ -19,9 +19,9 @@ import {
   LoginAccountRegistry,
   setMainLoginDir,
 } from '../src/adapters/login-accounts.ts';
-import { codexMainOwnedDir, ensureCodexMainOwnedDir } from '../src/integrations/ai-connect.ts';
 import { loadConfig, RunnerConfigSchema, saveConfig } from '../src/config.ts';
 import { MemoryTokenStore } from '../src/forge/index.ts';
+import { codexMainOwnedDir, ensureCodexMainOwnedDir } from '../src/integrations/ai-connect.ts';
 import { ClaudeCredentialStore, claudeFile } from '../src/integrations/claude-store.ts';
 import { buildIntegrationAdapters, IntegrationService } from '../src/integrations/index.ts';
 import type { AdapterEnv } from '../src/integrations/types.ts';
@@ -34,9 +34,7 @@ cleanupTmp();
 
 const WS = '22222222-2222-4222-8222-222222222222';
 
-function setup(
-  over: { installed?: boolean; primary?: boolean; mode?: 'dedicated' | 'current' } = {},
-) {
+function setup(over: { installed?: boolean; primary?: boolean; mode?: 'dedicated' | 'current' } = {}) {
   const dir = tmp('aom-lint-');
   const paths = runnerPaths(join(dir, 'runner-data'));
   mkdirSync(paths.secrets, { recursive: true, mode: 0o700 });
@@ -476,7 +474,11 @@ describe('signing the main ChatGPT (Codex) or Gemini sign-in out from the page',
     const codex = t.service.adapters.get('codex');
     expect((await codex?.status('work'))?.state).toBe('connected');
     expect((await codex?.status('work'))?.signOut).toBeUndefined();
-    const rm = await t.service.handle('integration.remove', { requestId: 'n2', kind: 'codex', instance: 'work' });
+    const rm = await t.service.handle('integration.remove', {
+      requestId: 'n2',
+      kind: 'codex',
+      instance: 'work',
+    });
     expect(rm.error).toBeUndefined();
     expect(existsSync(join(t.dir, '.codex-gw-work'))).toBe(false);
   });

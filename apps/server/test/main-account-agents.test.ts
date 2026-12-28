@@ -9,7 +9,13 @@ describe('mainAccountAgentsOf', () => {
     expect(
       mainAccountAgentsOf([
         { id: id(1), name: 'Ada', runtime: 'codex', model: 'gpt-5', runtimes: [] },
-        { id: id(2), name: 'Linus', runtime: 'gemini', model: 'gemini-2.5-pro', runtimes: [{ id: 'gemini' }] },
+        {
+          id: id(2),
+          name: 'Linus',
+          runtime: 'gemini',
+          model: 'gemini-2.5-pro',
+          runtimes: [{ id: 'gemini' }],
+        },
       ]),
     ).toEqual([
       { scope: 'codex', agentId: id(1), name: 'Ada' },

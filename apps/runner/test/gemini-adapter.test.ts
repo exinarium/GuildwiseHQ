@@ -1069,7 +1069,8 @@ describe('the Gemini adapter (fake binary)', () => {
       const release = join(w.t, 'release');
       w.fake.set({ ...mode, waitFile: release });
       const run = w.start({ prompt: 'WAIT do the card' });
-      for (let i = 0; i < 300 && w.fake.calls().length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      for (let i = 0; i < 300 && w.fake.calls().length === 0; i++)
+        await new Promise((r) => setTimeout(r, 20));
       expect(w.fake.calls()).toHaveLength(1);
       for (const n of ['oauth_creds.json', 'gemini-credentials.json', 'google_accounts.json'])
         rmSync(join(w.ownerHome, '.gemini', n), { force: true });
@@ -1099,7 +1100,10 @@ describe('the Gemini adapter (fake binary)', () => {
     });
 
     it('a login failure with the sign-in still there is still an expired login', async () => {
-      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: AUTH_FAIL, exit: 1 } });
+      const w = await world({
+        login: j({ access_token: 'a', expiry_date: 1 }),
+        mode: { lines: AUTH_FAIL, exit: 1 },
+      });
       const accounts = withAccounts(w);
       await w.start();
       expect(accounts.main.auth.state).toBe('expired');

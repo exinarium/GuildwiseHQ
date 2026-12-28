@@ -32,6 +32,10 @@ A sign-in that was cancelled or expired shows why, with **Try again**. The old w
 
 **Sign in** runs the program's own login on the workstation. Open the link, enter the code (Codex) or paste the code (Claude, Gemini), and the account shows **Signed in**. Each named account keeps its login in a folder of its own, so two accounts never mix. **Remove** deletes the login Guildwise stored for a named account.
 
+## Disconnect {#disconnect}
+
+**Disconnect** on the main ChatGPT or Gemini account signs it out on that computer when the sign-in belongs to Guildwise alone: the runner runs as its own user, or the runner made the sign-in in its own folder. Before it does, it names the agents that use the account. When the runner runs as your own user, that sign-in is also your own command line sign-in: the page says so and shows the one command to sign out in a terminal. Shifts already running finish; the next ones wait until you sign in again.
+
 ## Keys {#keys}
 
 **Set key** encrypts the key in your browser for that workstation's runner, which keeps it. This needs HTTPS or localhost. A named account is your own key, so it is not capped. Organization keys and their monthly caps stay under **Settings, Model providers**: a project can also choose the organization's key as its account, and the cap still applies.
