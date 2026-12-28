@@ -569,9 +569,9 @@ describe('guests', () => {
     ).toBe(404);
     // A card of the guest's own project: any other project's card is a 404 for the guest.
     const c = await w.card({ title: 'seen by a guest' });
-    const card = await q(`SELECT ref FROM cards WHERE id=$1 AND project_id=$2`, [c.id, w.projectId]);
-    expect(card[0]?.ref).toBeTruthy();
-    const detail = await ok<any>(w.t.req('GET', `/api/cards/${card[0].ref}`, { cookie: guest.cookie }));
+    const ref = (await q(`SELECT ref FROM cards WHERE id=$1 AND project_id=$2`, [c.id, w.projectId]))[0]?.ref;
+    expect(ref).toBeTruthy();
+    const detail = await ok<any>(w.t.req('GET', `/api/cards/${ref}`, { cookie: guest.cookie }));
     expect(detail.spend).toBeUndefined();
     await q(`UPDATE projects SET budget_micros=NULL WHERE id=$1`, [w.projectId]);
     await q(`DELETE FROM shift_costs WHERE project_id=$1 AND shift_id NOT IN (SELECT id FROM shifts)`, [
