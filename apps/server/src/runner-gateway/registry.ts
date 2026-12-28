@@ -94,6 +94,10 @@ export interface RunnerConn {
   heldItems?: HeldItem[];
   /** easy-runner-setup: local steps waiting on the machine (`approvals.held` `steps`), and `hello.local`. */
   localSteps?: LocalStep[];
+  /** The runner sent `steps` on this connection (until then `localSteps` is only the hello reset). */
+  localStepsReported?: boolean;
+  /** Local step notice syncs of this connection run one after the other (the chain's tail). */
+  localStepSync?: Promise<unknown>;
   local?: HelloLocal;
 }
 
