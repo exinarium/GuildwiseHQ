@@ -350,6 +350,7 @@ import {
   type SettleResult,
   settleDidSomething,
   settleHalfDone,
+  startSettleHook,
 } from '../git/half-done.ts';
 import {
   AppIdentityError,
@@ -2925,16 +2926,10 @@ export class ShiftSupervisor {
           // a resumed shift or another shift working there
           ...(!s.resumed
             ? {
-                settle: async (path: string, branch: string) => {
-                  if (otherShiftsUse(path, msg.shiftId)) return;
-                  const r = await settleHalfDone(path, {
-                    branch,
-                    sources: [],
-                    keepMerge: keepsMainMerge(msg),
-                    shiftId: msg.shiftId,
-                  });
-                  if (settleDidSomething(r)) {
-                    const note = halfDoneNote(r, { branch, where: 'shift_start', shiftId: msg.shiftId });
+                settle: startSettleHook({
+                  shiftId: msg.shiftId,
+                  keepMerge: keepsMainMerge(msg),
+                  onSettled: (r, note) => {
                     this.log.warn(
                       `${msg.brief.card.ref} shift ${msg.shiftId}: ${note.split('\n').join(' ')}`,
                     );
@@ -2943,8 +2938,8 @@ export class ShiftSupervisor {
                       ...(s.startSettle ?? []),
                       { note, keptAt: r.keptAt, operation: r.operation },
                     ];
-                  }
-                },
+                  },
+                }),
               }
             : {}),
           // Bring the local working branch up to date with the fetch just made (only the project's own working branch).

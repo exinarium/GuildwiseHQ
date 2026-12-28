@@ -2,7 +2,12 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { excludeStubs, sandboxStubNoise, withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
+import {
+  excludeStubs,
+  otherShiftsWork,
+  sandboxStubNoise,
+  withWorktreeHeld,
+} from '../adapters/sandbox-placeholders.ts';
 import { git } from './git.ts';
 import { withInstallOutputIgnored } from './install-output.ts';
 
@@ -422,4 +427,23 @@ export function halfDoneNote(
       "Uncommitted changes that are the agent's own stay in the worktree. To bring the branch up to date, ask the runner; do not rebase or merge in the sandbox.",
     );
   return lines.join('\n');
+}
+
+/**
+ * The `settle` hook for `ensureWorktree` at the start of a shift: a worktree an earlier shift left mid-rebase
+ * (detached) or mid-merge is settled before it is reused. Never while another shift or chat works there; the runner's
+ * own hold (the one `ensureWorktree` takes around the hook) does not count. `onSettled` gets the note when it acted.
+ */
+export function startSettleHook(o: {
+  shiftId: string;
+  keepMerge: boolean;
+  onSettled: (r: SettleResult, note: string) => void;
+}): (path: string, branch: string) => Promise<SettleResult | null> {
+  return async (path, branch) => {
+    if (otherShiftsWork(path, o.shiftId)) return null;
+    const r = await settleHalfDone(path, { branch, sources: [], keepMerge: o.keepMerge, shiftId: o.shiftId });
+    if (settleDidSomething(r))
+      o.onSettled(r, halfDoneNote(r, { branch, where: 'shift_start', shiftId: o.shiftId }));
+    return r;
+  };
 }

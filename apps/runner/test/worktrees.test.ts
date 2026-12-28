@@ -1,9 +1,15 @@
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorktreeSpec } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  holdWorktree,
+  otherShiftsUse,
+  otherShiftsWork,
+  worktreeHolders,
+} from '../src/adapters/sandbox-placeholders.ts';
 import { computeDiffStats, riskTier } from '../src/git/diffstat.ts';
-import { operationInProgress, settleHalfDone } from '../src/git/half-done.ts';
+import { operationInProgress, settleHalfDone, startSettleHook } from '../src/git/half-done.ts';
 import { scanRepos } from '../src/git/repo-scan.ts';
 import {
   BaseBranchMissingError,
@@ -103,6 +109,89 @@ describe('worktrees', () => {
     expect(reused).toMatchObject({ created: false, headSha: tip });
     expect(sh(path, 'git', ['symbolic-ref', 'HEAD'])).toBe('refs/heads/aom/toy-1-add-greeting');
     expect(await operationInProgress(path)).toBeNull();
+  });
+
+  /** A worktree on the card branch with one card commit, left mid-rebase (detached) onto a conflicting branch. */
+  async function midRebaseWorktree(name: string) {
+    const repo = makeRepo();
+    const path = join(tmp(), name);
+    await ensureWorktree({ repoPath: repo.clone, roots: ['/'], spec: spec(), defaultPath: path });
+    sh(path, 'git', ['branch', 'other']);
+    writeFileSync(join(path, 'f.txt'), 'card\n');
+    sh(path, 'git', ['add', '-A']);
+    sh(path, 'git', ['commit', '-qm', 'card']);
+    const tip = sh(path, 'git', ['rev-parse', 'HEAD']);
+    sh(path, 'git', ['checkout', '-q', 'other']);
+    writeFileSync(join(path, 'f.txt'), 'other\n');
+    sh(path, 'git', ['add', '-A']);
+    sh(path, 'git', ['commit', '-qm', 'other']);
+    sh(path, 'git', ['checkout', '-q', 'aom/toy-1-add-greeting']);
+    expect(() => sh(path, 'git', ['rebase', 'other'])).toThrow();
+    expect(await operationInProgress(path)).toMatchObject({ op: 'rebase' });
+    const reuse = {
+      repoPath: repo.clone,
+      roots: ['/'],
+      spec: spec({ mode: 'reuse', path }),
+      defaultPath: path,
+    };
+    return { path, tip, reuse };
+  }
+
+  it("the shift-start hook settles a mid-rebase worktree under ensureWorktree's own hold and reports it", async () => {
+    const { path, tip, reuse } = await midRebaseWorktree('wt-hook-rebase');
+    const notes: string[] = [];
+    let heldDuringHook: string[] = [];
+    const hook = startSettleHook({
+      shiftId: 'shift-abcdef12',
+      keepMerge: false,
+      onSettled: (r, note) => {
+        expect(r.operation).toBe('rebase');
+        notes.push(note);
+      },
+    });
+    const reused = await ensureWorktree({
+      ...reuse,
+      settle: async (p, branch) => {
+        heldDuringHook = worktreeHolders(p);
+        return hook(p, branch);
+      },
+    });
+    // the runner's own hold is on the path while the hook runs, and it does not stop the settle
+    expect(heldDuringHook.some((id) => id.startsWith('runner:'))).toBe(true);
+    expect(reused).toMatchObject({ created: false, headSha: tip });
+    expect(sh(path, 'git', ['symbolic-ref', 'HEAD'])).toBe('refs/heads/aom/toy-1-add-greeting');
+    expect(await operationInProgress(path)).toBeNull();
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/At the start of shift shift-ab.*rebase in progress.*aborted/s);
+    expect(notes[0]).toMatch(/refs\/guildwise\/set-aside\//);
+  });
+
+  it('the shift-start hook leaves a worktree alone while another shift works there', async () => {
+    const { path, reuse } = await midRebaseWorktree('wt-hook-busy');
+    const release = holdWorktree(path, 'other-shift');
+    try {
+      const onSettled = vi.fn();
+      const hook = startSettleHook({ shiftId: 'shift-abcdef12', keepMerge: false, onSettled });
+      await expect(ensureWorktree({ ...reuse, settle: hook })).rejects.toThrow(/detached/);
+      expect(onSettled).not.toHaveBeenCalled();
+      expect(await operationInProgress(path)).toMatchObject({ op: 'rebase' });
+    } finally {
+      release();
+    }
+  });
+
+  it('otherShiftsWork counts other shifts and chats, never the runner hold or the shift itself', () => {
+    const path = join(tmp(), 'held');
+    expect(otherShiftsWork(path, 's1')).toBe(false);
+    const own = holdWorktree(path, 's1');
+    const runner = holdWorktree(path, 'runner:ensure:1');
+    expect(otherShiftsWork(path, 's1')).toBe(false);
+    expect(otherShiftsUse(path, 's1')).toBe(true);
+    const other = holdWorktree(path, 'chat-2');
+    expect(otherShiftsWork(path, 's1')).toBe(true);
+    other();
+    runner();
+    own();
   });
 
   it('create is idempotent (retry after a rejected first shift)', async () => {
