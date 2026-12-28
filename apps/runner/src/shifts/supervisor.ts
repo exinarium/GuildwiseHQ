@@ -26,6 +26,7 @@ import {
   BuildHandoffDataSchema,
   baseCommitNote,
   branchUpdateNote,
+  updateBranchCommandNote,
   buildEvidenceProblem,
   busiestLine,
   CHECKS_BUDGET_MS,
@@ -398,7 +399,12 @@ import {
   type SyncMainOutcome,
   syncMainIntoWorking,
 } from '../git/sync-main.ts';
-import { type BranchUpdateOutcome, mergeWorkingIntoCard } from '../git/update-branch.ts';
+import {
+  type BranchUpdateOutcome,
+  mergeWorkingIntoCard,
+  type UpdateBranchCommandResult,
+  updateBranchInShift,
+} from '../git/update-branch.ts';
 import {
   VerdictHeadMovedError,
   VerdictHeadUnknownError,
@@ -1228,6 +1234,11 @@ interface ActiveShift {
   syncMainOutOfScope?: string[];
   /** What bringing the card branch up to date with origin's working branch did (`prepare.updateBranch`). */
   branchUpdate?: BranchUpdateWire;
+  /**
+   * The builder's `aom git update-branch` this shift: the branch moved (`done`), or `--resolve` left the merge of origin's
+   * `target` for the builder (`merging`, `aom git verify-merge` finishes it). Kept apart from `branchUpdate` (the wire value).
+   */
+  inShiftUpdate?: InShiftUpdate;
   /** `origin/<main>` SHAs merged into the card branch this shift: the guard exempts what those merges brought in. */
   mainShas: string[];
   /**
@@ -1374,6 +1385,7 @@ interface PersistedShift {
   baseTips?: string[];
   baseSha?: string;
   baseFromOrigin?: boolean;
+  inShiftUpdate?: InShiftUpdate;
   originHead?: string | null;
   originStartTips?: Record<string, string | null>;
   originHeadWhy?: string;
@@ -1642,6 +1654,7 @@ export class ShiftSupervisor {
       baseTips?: string[];
       baseSha?: string;
       baseFromOrigin?: boolean;
+      inShiftUpdate?: InShiftUpdate;
       originHead?: string | null;
       originStartTips?: Record<string, string | null>;
       originHeadWhy?: string;
@@ -1782,6 +1795,7 @@ export class ShiftSupervisor {
       baseTips: resume?.baseTips ? [...resume.baseTips] : [],
       ...(resume?.baseSha ? { baseSha: resume.baseSha } : {}),
       ...(resume?.baseFromOrigin ? { baseFromOrigin: true } : {}),
+      ...(resume?.inShiftUpdate ? { inShiftUpdate: { ...resume.inShiftUpdate } } : {}),
       ...(resume && resume.originHead !== undefined ? { originHead: resume.originHead } : {}),
       ...(resume?.originStartTips ? { originStartTips: { ...resume.originStartTips } } : {}),
       ...(resume?.originHeadWhy ? { originHeadWhy: resume.originHeadWhy } : {}),
@@ -1971,6 +1985,7 @@ export class ShiftSupervisor {
             ...(rec.baseTips ? { baseTips: rec.baseTips } : {}),
             ...(rec.baseSha ? { baseSha: rec.baseSha } : {}),
             ...(rec.baseFromOrigin ? { baseFromOrigin: true } : {}),
+            ...(rec.inShiftUpdate ? { inShiftUpdate: rec.inShiftUpdate } : {}),
             ...(rec.originHead !== undefined ? { originHead: rec.originHead } : {}),
             ...(rec.originStartTips ? { originStartTips: rec.originStartTips } : {}),
             ...(rec.originHeadWhy ? { originHeadWhy: rec.originHeadWhy } : {}),
@@ -2242,6 +2257,7 @@ export class ShiftSupervisor {
         ...(s.baseTips.length ? { baseTips: s.baseTips } : {}),
         ...(s.baseSha ? { baseSha: s.baseSha } : {}),
         ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
+        ...(s.inShiftUpdate ? { inShiftUpdate: s.inShiftUpdate } : {}),
         ...(s.originHead !== undefined ? { originHead: s.originHead } : {}),
         ...(s.originStartTips ? { originStartTips: s.originStartTips } : {}),
         ...(s.originHeadWhy ? { originHeadWhy: s.originHeadWhy } : {}),
@@ -3403,10 +3419,12 @@ export class ShiftSupervisor {
     }
     if (s.syncMain && msg.kind === 'card')
       texts.prompt += `\n${mainSyncNote(s.syncMain, s.syncMainOutOfScope)}\n`;
+    const offered = updateBranchOffered(msg) && !!s.worktree;
     if (s.branchUpdate && msg.kind === 'card' && s.worktree) {
-      const note = branchUpdateNote(s.branchUpdate, s.worktree.baseBranch);
+      const note = branchUpdateNote(s.branchUpdate, s.worktree.baseBranch, { command: offered });
       if (note) texts.prompt += `\n${note}\n`;
     }
+    if (offered && s.worktree) texts.instructions += `\n${updateBranchCommandNote(s.worktree.baseBranch)}\n`;
     // lean team: the tester runs the E2E specs of the areas the card touches, not the whole suite.
     if (msg.kind === 'card' && msg.brief.e2e) {
       const areas = await e2eAreasSection(msg.brief, s.worktree?.path ?? null).catch(() => undefined);
@@ -5286,6 +5304,14 @@ export class ShiftSupervisor {
           s.msg.agent.isDevops === true
         )
           return this.devopsGit(s, req.method, req.params);
+        if (req.method === 'git.update_branch') return this.updateBranchGit(s, req.params);
+        // the builder finishing the merge `aom git update-branch --resolve` left
+        if (
+          req.method === 'git.verify_merge' &&
+          s.inShiftUpdate?.state === 'merging' &&
+          !(s.msg.kind === 'card' && s.msg.brief.shift.stage.startsWith('investigate'))
+        )
+          return this.updateBranchGit(s, { mode: 'verify' });
         if (
           req.method === 'git.push' ||
           req.method === 'git.fetch' ||
@@ -7317,6 +7343,86 @@ export class ShiftSupervisor {
       baseBranch: wt.baseBranch,
     }).catch(() => ({ from: current, to: tip }));
     if (!moved) s.restoreSha = tip;
+  }
+
+  /**
+   * `aom git update-branch [--resolve | --abort]` (and `aom git verify-merge` after `--resolve`): the builder's update of
+   * the card branch with origin's working branch, run by the runner outside the box. Allowed only when the server offered
+   * it (`prepare.updateBranchCommand`) without a refusal, for a role that commits and edits, never for a stacked card.
+   */
+  private async updateBranchGit(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const { msg } = s;
+    const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
+    const refusal = updateBranchRefusal(msg);
+    if (refusal) return denied(refusal);
+    if (!s.worktree) return denied('this shift has no card worktree');
+    const wt = s.worktree;
+    const offer = msg.kind === 'card' ? msg.prepare.updateBranchCommand : undefined;
+    const working = offer?.workingBranch ?? wt.baseBranch;
+    const mode = params.mode;
+    let r: UpdateBranchCommandResult;
+    if (mode === 'verify') {
+      const target = s.inShiftUpdate?.target;
+      const v = await architectVerifyMerge({
+        worktree: wt.path,
+        branchName: wt.branchName,
+        ref: msg.brief.card.ref,
+        recordMainSha: () => undefined,
+        startMainSha: () => target,
+      });
+      r = { reply: v.ok ? { ok: true, message: `The merge of origin's ${working} is complete.` } : v };
+      if (v.ok && s.inShiftUpdate && target) {
+        s.inShiftUpdate = { ...s.inShiftUpdate, state: 'done' };
+        s.baseSha = target;
+        await this.recordBaseTips(s, true);
+        this.persist(s);
+      }
+    } else {
+      if (mode !== 'update' && mode !== 'resolve' && mode !== 'abort')
+        return denied('usage: aom git update-branch [--resolve | --abort]');
+      r = await updateBranchInShift(
+        {
+          worktree: wt.path,
+          workingBranch: working,
+          ref: msg.brief.card.ref,
+          commitAs: msg.commitAs ?? null,
+          postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
+          ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
+          ...(this.signOffOn(s) ? { signOff: true } : {}),
+          ...(s.session?.writeScope
+            ? {
+                scopeCheck: (files: string[]) =>
+                  outsideScope(wt.path, s.session?.writeScope ?? { dirs: [], files: [] }, files),
+              }
+            : {}),
+        },
+        mode,
+      );
+      if (r.moved) {
+        if (!s.mainShas.includes(r.moved.tip)) s.mainShas.push(r.moved.tip);
+        s.baseSha = r.moved.tip;
+        s.inShiftUpdate = { from: r.moved.from, target: r.moved.tip, state: 'done' };
+        await this.recordBaseTips(s, true);
+        this.persist(s);
+      } else if (r.merging) {
+        if (!s.mainShas.includes(r.merging.tip)) s.mainShas.push(r.merging.tip);
+        s.inShiftUpdate = { from: r.merging.from, target: r.merging.tip, state: 'merging' };
+        this.persist(s);
+      } else if (r.aborted && s.inShiftUpdate?.state === 'merging') {
+        const target = s.inShiftUpdate.target;
+        s.mainShas = s.mainShas.filter((x) => x !== target);
+        delete s.inShiftUpdate;
+        this.persist(s);
+      }
+    }
+    this.addProgress(
+      s,
+      'status',
+      r.moved
+        ? `aom git update-branch: moved ${r.moved.from.slice(0, 7)} → ${r.moved.to.slice(0, 7)}`
+        : `aom git ${mode === 'verify' ? 'verify-merge' : 'update-branch'}: ${r.reply.ok ? 'done' : 'refused'}`,
+    );
+    return r.reply.ok ? { ok: true, result: { message: r.reply.message } } : denied(r.reply.error);
   }
 
   /** `aom git push|fetch|merge-main|verify-merge`: the architect's runner-run git (investigate stages only). */
@@ -9840,3 +9946,32 @@ function extraWritableGlobsOf(msg: ActiveShift['msg']): string[] {
     ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
     : [];
 }
+
+/** The builder's in-shift `aom git update-branch` state (see `ActiveShift.inShiftUpdate`). */
+export interface InShiftUpdate {
+  from: string;
+  target: string;
+  state: 'merging' | 'done';
+}
+
+/**
+ * Why `aom git update-branch` is refused in this shift (null: allowed): the server's offer and refusal
+ * (`prepare.updateBranchCommand`), a role that may not commit and edit, and a stacked card.
+ */
+export function updateBranchRefusal(msg: ShiftStartMsg): string | null {
+  if (msg.kind !== 'card') return '`aom git update-branch` is for a card shift';
+  if (!msg.agent.permissions.mayCommit || !msg.agent.permissions.allowedTools.includes('edit'))
+    return '`aom git update-branch` is not available to a read-only role';
+  const offer = msg.prepare.updateBranchCommand;
+  if (!offer) return '`aom git update-branch` is not available in this shift: the server did not offer it';
+  if (offer.refused === 'stacked' || msg.worktree?.stack)
+    return `This card is built on another card's branch; it is never merged with ${offer.workingBranch} and moves with its base card. Work on the branch as it is.`;
+  if (offer.refused === 'reviewed')
+    return 'The review verdict has been given on this card. The reviewed commit is the one that lands, so the branch is not updated.';
+  if (offer.refused === 'stage') return '`aom git update-branch` is for the build stage.';
+  if (offer.refused) return '`aom git update-branch` is not available for this card in this stage.';
+  return null;
+}
+
+/** The shift's instructions name `aom git update-branch`: offered, not refused, and allowed for this role. */
+export const updateBranchOffered = (msg: ShiftStartMsg): boolean => updateBranchRefusal(msg) === null;
