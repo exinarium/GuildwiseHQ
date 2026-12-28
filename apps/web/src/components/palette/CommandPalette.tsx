@@ -24,9 +24,11 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAgents } from '../../api/queries/agents.ts';
 import { useMe } from '../../api/queries/auth.ts';
+import { useCeoChat } from '../../api/queries/ceo.ts';
 import { useDesk } from '../../api/queries/desk.ts';
 import { useCardSearch } from '../../api/queries/search.ts';
 import { canUseIntake } from '../../lib/intake.ts';
+import { openCeoChat } from '../../lib/openCeoChat.ts';
 import { useTheme } from '../../lib/useTheme.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { NEW_PROJECT_PATH } from '../home/words.ts';
@@ -41,6 +43,8 @@ export interface PaletteContext {
   moved?: MovedEntry[];
   /** The Owner's chat with the CEO (Ada), when the Owner has one. */
   ada?: { to: string };
+  /** The Owner's CEO when it can chat now: typed text can be sent to it ("Ask <name>: <text>"). */
+  askCeo?: { name: string };
   /** Owner or Admin: offer New project. */
   canCreateProject?: boolean;
   projects: Array<{ id: string; key: string; name: string }>;
@@ -86,6 +90,9 @@ function Item({
   );
 }
 
+/** The value of the "Ask <CEO>: <text>" item: a fixed sentinel, so it stays selected while the person types. */
+const ASK_CEO_VALUE = 'ask-ceo';
+
 const GroupHeading = ({ children }: { children: ReactNode }) => (
   <span className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wide text-subtle uppercase">{children}</span>
 );
@@ -117,12 +124,27 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
   };
   const dark = document.documentElement.dataset.theme === 'dark';
 
+  const askCeo = useCeoChat();
+  const showAsk = !!ctx.askCeo && query.trim() !== '';
+  const ask = () => {
+    if (askCeo.isPending) return;
+    // The palette stays open until the chat is known, so this callback still runs.
+    askCeo.mutate(undefined, {
+      onSuccess: (c) => {
+        close();
+        openCeoChat(nav, c.threadId, { prefill: query });
+      },
+    });
+  };
+
   return (
     <Command
       label="Command palette"
       loop
       className="flex max-h-[min(30rem,70dvh)] flex-col"
       filter={(value, search, keywords) => {
+        // The Ask item always passes and sorts above every other result (those score 1 or 0).
+        if (value === ASK_CEO_VALUE) return search.trim() ? 2 : 0;
         const hay = `${value} ${(keywords ?? []).join(' ')}`.toLowerCase();
         const words = search.toLowerCase().split(/\s+/).filter(Boolean);
         return words.every((w) => hay.includes(w)) ? 1 : 0;
@@ -142,6 +164,18 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
         />
       </div>
       <Command.List className="min-h-0 flex-1 overflow-y-auto p-2">
+        {showAsk && ctx.askCeo && (
+          <Command.Group>
+            <Item
+              value={ASK_CEO_VALUE}
+              icon={Sparkles}
+              hint={askCeo.isPending ? 'Opening…' : undefined}
+              onSelect={ask}
+            >
+              {`Ask ${ctx.askCeo.name}: ${query}`}
+            </Item>
+          </Command.Group>
+        )}
         <Command.Empty className="px-3 py-8 text-center text-sm text-subtle">
           {debounced.trim().length >= 2 && cards.isFetching ? 'Searching…' : 'Nothing matches.'}
         </Command.Empty>
@@ -365,6 +399,11 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
           </Command.Group>
         )}
       </Command.List>
+      {askCeo.isError && (
+        <p role="alert" className="border-t border-line px-4 py-2 text-xs text-danger">
+          Could not open the chat with {ctx.askCeo?.name ?? 'the CEO'}. Try again.
+        </p>
+      )}
       <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-xs text-subtle">
         <span className="inline-flex items-center gap-1.5">
           <HelpCircle aria-hidden="true" className="size-3.5" />

@@ -505,6 +505,7 @@ function Shell({ name, live }: { name: string; live: string }) {
             footer,
             moved,
             ...(ada ? { ada } : {}),
+            ...(ceoLive && cs?.agent ? { askCeo: { name: cs.agent.name } } : {}),
             canCreateProject: canManage,
             projects,
             projectKey: project?.key ?? null,
