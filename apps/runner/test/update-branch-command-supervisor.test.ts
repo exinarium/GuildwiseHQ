@@ -159,6 +159,9 @@ describe('aom git update-branch in a build shift', () => {
       seen.nothing = await update(ctl, 'abort');
       // again, and this time the builder resolves it
       seen.resolve2 = await update(ctl, 'resolve');
+      // a handoff while the merge is unfinished is held, and verify-merge says it is still in progress
+      seen.early = await ctl.post('/v1/report', handoff);
+      seen.verifyEarly = await ctl.post('/v1/rpc', { method: 'git.verify_merge', params: {} });
       writeFileSync(join(i.cwd, 'clash.txt'), 'card side\nmain side\n');
       sh(i.cwd, 'git', ['add', 'clash.txt']);
       sh(i.cwd, 'git', ['commit', '-q', '--no-edit']);
@@ -179,6 +182,10 @@ describe('aom git update-branch in a build shift', () => {
     expect(seen.afterAbort).toEqual({ head: before, status: '', merging: false });
     expect(seen.nothing.json.result.message).toContain('nothing to undo');
     expect(seen.resolve2.json.ok).toBe(true);
+    expect(seen.early.status).toBe(422);
+    expect(seen.early.json.guardViolations.map((v: any) => v.rule)).toEqual(['merge_unresolved']);
+    expect(String(seen.early.json.guardViolations[0].detail)).toContain('aom git update-branch --abort');
+    expect(seen.verifyEarly.json.ok).toBe(false);
     expect(seen.verify.json.ok).toBe(true);
     expect(seen.verify.json.result.message).toContain('complete');
     expect(sh(wt, 'git', ['rev-parse', `${seen.final}^1`])).toBe(before);
