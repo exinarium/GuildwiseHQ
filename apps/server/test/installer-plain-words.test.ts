@@ -116,7 +116,7 @@ describe('setup output uses the plain words', () => {
   });
 
   it('keeps the Windows script ASCII only', () => {
-    expect(/[^\x00-\x7f]/.test(renderPowerShell(win))).toBe(false);
+    expect([...renderPowerShell(win)].every((c) => c.charCodeAt(0) < 128)).toBe(true);
   });
 });
 
