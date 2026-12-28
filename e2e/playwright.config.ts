@@ -178,6 +178,8 @@ const config = defineConfig({
     // Import CI checks from GitHub Actions: its own user, mock runner and two local origins (one without workflows). The API
     // part needs no browser; the review screen part does.
     { name: 'ci-import', testMatch: 'ci-import.spec.ts' },
+    // A freshly paired computer shows its first-time-questions notice on the Desk once it serves the organization.
+    { name: 'desk-first-time-notice', testMatch: 'desk-first-time-notice.spec.ts', dependencies: ['auth'] },
     // The automatic CI gate with a two-repository project (a hosting repository with a core submodule): its own user, a scripted
     // CI workstation (the product's runner host with scripted ci.run answers) and local origins. No Docker, no network.
     { name: 'ci-gate-two-repos', testMatch: 'ci-gate-two-repos.spec.ts' },
