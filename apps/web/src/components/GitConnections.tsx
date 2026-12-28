@@ -15,8 +15,9 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useGitSsh, useRecheckGit } from '../api/queries/forges.ts';
-import { focusOf, githubAccessUnconfirmed, integrationsLink } from '../lib/integrations.ts';
+import { focusOf, githubAccessUnconfirmed } from '../lib/integrations.ts';
 import { copyText } from '../lib/secure.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { GitHubConfirmLine } from './github/GitHubConfirmLine.tsx';
 import { GitHubConnect } from './github/GitHubConnect.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
@@ -108,7 +109,7 @@ export function ConnectHelper({
       ) : (
         <p className="mb-2">
           <Link
-            to={integrationsLink(workstationId, focusOf(provider, host ?? ''), { connect: true })}
+            to={serviceLink(workstationId, focusOf(provider, host ?? ''), { connect: true })}
             className="text-brand-text underline"
             data-testid={`connect-on-integrations-${provider}`}
           >
@@ -323,78 +324,6 @@ export function SshPanel({
         <code className="font-mono">--agent</code>, and <code className="font-mono">--check</code> to test).
       </p>
       <ErrorBox error={run.error} />
-    </div>
-  );
-}
-
-/** One row per provider on the Workstations page, each with a Connect helper when it is not connected. */
-export function GitConnectionsPanel({ w }: { w: WorkstationDto }) {
-  const [open, setOpen] = useState<ConnectableForge | null>(null);
-  const [sshOpen, setSshOpen] = useState<ConnectableForge | null>(null);
-  return (
-    <div className="mt-4 border-t border-line pt-3 text-sm" data-testid="git-connections">
-      <p className="mb-2 flex items-center gap-3 text-xs font-medium text-subtle">
-        Git hosts
-        <Link
-          to={integrationsLink(w.id, 'github')}
-          className="font-normal text-brand-text underline"
-          data-testid="git-open-integrations"
-        >
-          Open Integrations
-        </Link>
-      </p>
-      {!w.git || w.git.connections.length === 0 ? (
-        <p className="text-subtle">
-          Not reported yet (needs a current runner). Run{' '}
-          <code className="font-mono text-xs">guildwise-runner git-connect github</code> to set one up.
-        </p>
-      ) : null}
-      <ul className="flex flex-col gap-2">
-        {CONNECTABLE_FORGES.map((p) => {
-          const c = connectionOf(w, p);
-          return (
-            <li key={p} data-testid={`git-${p}`}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-fg max-sm:min-w-28 sm:w-40">{FORGE_LABELS[p]}</span>
-                <ConnectionBadge c={c} />
-                {c?.host &&
-                  c.host !== 'github.com' &&
-                  c.host !== 'gitlab.com' &&
-                  c.host !== 'bitbucket.org' &&
-                  c.host !== 'dev.azure.com' && (
-                    <span className="font-mono text-xs text-subtle">{c.host}</span>
-                  )}
-                {(c?.state !== 'connected' || p === 'github') && w.connected && (
-                  <Button size="sm" variant="secondary" onClick={() => setOpen(open === p ? null : p)}>
-                    {open === p ? 'Hide' : c?.state === 'connected' ? 'Manage' : 'Connect'}
-                  </Button>
-                )}
-                {c?.ssh && (
-                  <Badge
-                    tone={c.ssh.defaultMethod === 'ssh' ? 'blue' : 'neutral'}
-                    title="The default for new clones on this workstation"
-                  >
-                    {c.ssh.defaultMethod === 'ssh' ? 'Default: SSH' : 'Default: token / CLI'}
-                  </Badge>
-                )}
-                {p === 'github' && open !== 'github' && githubAccessUnconfirmed(c) && (
-                  <GitHubConfirmLine onClick={() => setOpen('github')} />
-                )}
-                {w.connected && (
-                  <Button size="sm" variant="ghost" onClick={() => setSshOpen(sshOpen === p ? null : p)}>
-                    {sshOpen === p ? 'Hide SSH' : p === 'github' ? 'SSH (advanced)' : 'SSH'}
-                  </Button>
-                )}
-              </div>
-              {sshOpen === p && <SshPanel w={w} provider={p} c={c} />}
-              {open === p && p === 'github' && <GitHubConnect w={w} {...(c ? { c } : {})} />}
-              {open === p && p !== 'github' && (
-                <ConnectHelper provider={p} workstationId={w.id} {...(c?.host ? { host: c.host } : {})} />
-              )}
-            </li>
-          );
-        })}
-      </ul>
     </div>
   );
 }

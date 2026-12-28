@@ -10,7 +10,6 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitConnectionsPanel } from '../components/GitConnections.tsx';
 import { GitHubConnect } from '../components/github/GitHubConnect.tsx';
 import { ConnectDialog } from '../components/integrations/ConnectDialog.tsx';
 import { IntegrationTile } from '../components/integrations/IntegrationTile.tsx';
@@ -241,21 +240,15 @@ describe('Workstations page: GitHub sign-in asks both questions', () => {
     expect(screen.queryByTestId('github-confirm-line')).toBeNull();
   });
 
-  it('the Git hosts row shows the line for an unconfirmed connection and it opens the questions', async () => {
-    const user = userEvent.setup();
-    const w = station(WS, 'Desk', [conn(access())]);
-    const view = render(tree(client(), <GitConnectionsPanel w={w as never} />));
-    const row = screen.getByTestId('git-github');
-    await user.click(within(row).getByTestId('github-confirm-line'));
-    expect(within(row).getByTestId('github-access')).toBeInTheDocument();
-    view.unmount();
-    render(
-      tree(
-        client(),
-        <GitConnectionsPanel w={station(WS, 'Desk', [conn(access({ confirmed: true }))]) as never} />,
-      ),
-    );
-    expect(screen.queryByTestId('github-confirm-line')).toBeNull();
+  it('with focusAccess, scrolls the questions into view once', () => {
+    const before = Element.prototype.scrollIntoView;
+    const spy = vi.fn();
+    Element.prototype.scrollIntoView = spy;
+    const view = render(tree(client(), <GitHubConnect w={W} c={conn(access())} focusAccess />));
+    expect(screen.getByTestId('github-access')).toBeInTheDocument();
+    view.rerender(tree(client(), <GitHubConnect w={W} c={conn(access())} focusAccess />));
+    expect(spy).toHaveBeenCalledTimes(1);
+    Element.prototype.scrollIntoView = before;
   });
 });
 

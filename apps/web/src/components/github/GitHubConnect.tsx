@@ -95,9 +95,12 @@ const WAITING = new Set(['pending', 'starting', 'awaiting_user', 'awaiting_code'
 export function GitHubConnect({
   w,
   c,
+  focusAccess = false,
 }: {
   w: Pick<WorkstationDto, 'id' | 'name' | 'connected'>;
   c?: GitConnection;
+  /** Scroll the access questions into view once they show (a link to this computer's GitHub questions). */
+  focusAccess?: boolean;
 }) {
   const toast = useToast();
   const begin = useBeginIntegrationSession(w.id);
@@ -133,6 +136,13 @@ export function GitHubConnect({
   };
 
   const connected = done || (!state && c?.state === 'connected');
+  const accessShown = connected && !!c?.access && asking;
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focusAccess || focused || !accessShown) return;
+    setFocused(true);
+    document.getElementById(`github-access-${w.id}`)?.scrollIntoView?.({ block: 'center' });
+  }, [focusAccess, focused, accessShown, w.id]);
   const waiting = !!state && WAITING.has(state);
   const failed = !!state && !waiting && !done;
 

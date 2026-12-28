@@ -147,7 +147,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   integrations: {
     title: 'Integrations',
-    body: 'Sign in Claude (one tile per account), connect git hosts and Jira, and add MCP servers, per workstation.',
+    body: 'Connect Jira, sign in MCP servers and add WhatsApp or Google Sheets, per computer. Code hosting and AI accounts are in Settings.',
     more: 'integrations#connect',
   },
   metrics: {

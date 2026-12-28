@@ -4,9 +4,10 @@ import {
   type HealthComputer,
   INTEGRATION_KINDS,
   integrationKind,
+  type WorkstationDto,
 } from '@aom/shared';
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { useAiRuntimes } from '../../api/queries/ai-runtimes.ts';
 import { useOrgHealth } from '../../api/queries/health.ts';
 import {
@@ -16,6 +17,7 @@ import {
   useIntegrationWorkstations,
   useWorkstationIntegrations,
 } from '../../api/queries/integrations.ts';
+import { useWorkstations } from '../../api/queries/workstations.ts';
 import {
   AI_SERVICES,
   type AiLoginService,
@@ -24,8 +26,9 @@ import {
   aiServiceFacts,
   LOGIN_KIND,
 } from '../../lib/ai-accounts.ts';
-import { instancesOf, type PageCtx, runnerCanWeb } from '../../lib/integrations.ts';
+import { instancesOf, type PageCtx, parseFocus, runnerCanWeb } from '../../lib/integrations.ts';
 import { newId } from '../../lib/secure.ts';
+import { homeOfKind, type SettingsTarget, settingsTarget } from '../../lib/service-home.ts';
 import { ageLabel, formatDateTime } from '../../lib/time.ts';
 import { DRAWN, RUNTIME_NAMES, UNDRAWN } from '../../pages/ai-signin/words.ts';
 import { ComputerPlans, RunOutCard } from '../ai-capacity/AccountCapacity.tsx';
@@ -43,6 +46,8 @@ import {
   ErrorBox,
   ListSkeleton,
 } from '../ui.tsx';
+import { supportsBackends } from '../workstations/ModelProviders.tsx';
+import { NoClaudeSetup } from '../workstations/NoClaudeSetup.tsx';
 import {
   install,
   lastKnown,
@@ -125,10 +130,23 @@ function RuntimesBody({
   return <>{children(d.data)}</>;
 }
 
-function ClaudeBody({ ctx, openConnect }: { ctx: PageCtx; openConnect: boolean }) {
+function ClaudeBody({
+  ctx,
+  openConnect,
+  focusInstance,
+}: {
+  ctx: PageCtx;
+  openConnect: boolean;
+  /** The account a deep link named; '' is the main one. */
+  focusInstance: string;
+}) {
   const kind = integrationKind('claude-code');
   if (!kind) return null;
   const rows = instancesOf(kind, ctx.page.integrations);
+  const at = Math.max(
+    0,
+    rows.findIndex((r) => r.instance === focusInstance),
+  );
   const main = ctx.page.integrations.find((s) => s.kind === 'claude-code' && s.instance === '');
   const needsInstall = !!main?.installable && main.state !== 'connected';
   return (
@@ -142,7 +160,8 @@ function ClaudeBody({ ctx, openConnect }: { ctx: PageCtx; openConnect: boolean }
           kind={kind}
           instance={r.instance}
           status={'kind' in r ? r : undefined}
-          openConnect={openConnect && !needsInstall && i === 0}
+          highlight={!!focusInstance && i === at}
+          openConnect={openConnect && !needsInstall && i === at}
         />
       ))}
       {runnerCanWeb(ctx.page, kind) && (
@@ -160,12 +179,14 @@ function LoginRuntimeBody({
   ctx,
   d,
   openConnect,
+  focus,
 }: {
   service: Exclude<AiLoginService, 'claude'>;
   fact: AiServiceFact;
   ctx: PageCtx;
   d: Runtimes;
   openConnect: boolean;
+  focus: { kind: string; instance: string } | null;
 }) {
   const scope = LOGIN_KIND[service];
   const main = ctx.page.integrations.find((s) => s.kind === scope && s.instance === '');
@@ -184,7 +205,7 @@ function LoginRuntimeBody({
               ctx={ctx}
               online={data.online}
               pinned={data.pinnedProjects ?? []}
-              focus={openConnect ? { kind: scope, instance: '' } : null}
+              focus={focus?.kind === scope ? focus : openConnect ? { kind: scope, instance: '' } : null}
               openConnect={openConnect}
             />
           ) : (
@@ -201,25 +222,59 @@ function LoginRuntimeBody({
   );
 }
 
-function KeysBody({ ctx, d, openConnect }: { ctx: PageCtx; d: Runtimes; openConnect: boolean }) {
+function KeysBody({
+  ctx,
+  d,
+  w,
+  openConnect,
+  focus,
+}: {
+  ctx: PageCtx;
+  d: Runtimes;
+  w: WorkstationDto | undefined;
+  openConnect: boolean;
+  focus: { kind: string; instance: string } | null;
+}) {
   return (
     <div className="mt-2 flex flex-col gap-2">
+      {w && supportsBackends(w.runtimes) && <NoClaudeSetup w={w} canEdit />}
       <ComputerPlans workstationId={ctx.workstationId} scope="direct" />
       <RuntimesBody d={d}>
         {(data) => {
-          const keys = (data.tiles ?? []).filter((t) => t.kind === 'key');
-          const first = keys[0]?.id;
-          return keys.map((t) => (
-            <AiTile
-              key={t.id}
-              tile={t}
-              ctx={ctx}
-              online={data.online}
-              pinned={data.pinnedProjects ?? []}
-              focus={openConnect && first ? { kind: first, instance: '' } : null}
-              openConnect={openConnect && t.id === first}
-            />
-          ));
+          const tiles = data.tiles ?? [];
+          const keys = tiles.filter((t) => t.kind === 'key');
+          const opencode = tiles.find((t) => t.id === 'opencode');
+          // a deep link names its key scope; a bare Connect opens the first key
+          const target = keys.find((t) => t.id === focus?.kind)?.id ?? keys[0]?.id;
+          return (
+            <>
+              {keys.map((t) => (
+                <AiTile
+                  key={t.id}
+                  tile={t}
+                  ctx={ctx}
+                  online={data.online}
+                  pinned={data.pinnedProjects ?? []}
+                  focus={
+                    (openConnect || focus) && target
+                      ? { kind: target, instance: focus?.kind === target ? focus.instance : '' }
+                      : null
+                  }
+                  openConnect={openConnect && t.id === target}
+                />
+              ))}
+              {opencode && (
+                <AiTile
+                  tile={opencode}
+                  ctx={ctx}
+                  online={data.online}
+                  pinned={data.pinnedProjects ?? []}
+                  focus={null}
+                  openConnect={false}
+                />
+              )}
+            </>
+          );
         }}
       </RuntimesBody>
       <p className="text-sm">
@@ -237,18 +292,33 @@ function AiServiceRow({
   d,
   online,
   lastSeenAt,
+  w,
+  initialOpen,
+  focus = null,
+  quiet = false,
 }: {
   fact: AiServiceFact;
   ctx: PageCtx;
   d: Runtimes;
   online: boolean;
   lastSeenAt: string | null;
+  w: WorkstationDto | undefined;
+  /** Opened by a deep link on first render. */
+  initialOpen?: 'connect' | 'manage';
+  /** The account a deep link named. */
+  focus?: { kind: string; instance: string } | null;
+  /** A deep link targets another row or computer: do not open by itself. */
+  quiet?: boolean;
 }) {
-  // Claude opens by itself when connected: the drawn s-05 shows its account without a click
-  const [open, setOpen] = useState<'connect' | 'manage' | null>(
-    fact.service === 'claude' && fact.state === 'connected' ? 'manage' : null,
-  );
   const idle = fact.state === 'not_connected' || fact.state === 'unknown';
+  // Claude opens by itself when connected: the drawn s-05 shows its account without a click
+  const [open, setOpen] = useState<'connect' | 'manage' | null>(() =>
+    initialOpen
+      ? initialOpen
+      : !quiet && fact.service === 'claude' && fact.state === 'connected'
+        ? 'manage'
+        : null,
+  );
   const id = `ai-${ctx.workstationId}-${fact.service}`;
   const named = fact.named.map((n) => n.key);
   return (
@@ -291,7 +361,15 @@ function AiServiceRow({
       </div>
       {fact.detail && <p className="mt-1 text-xs text-subtle">{fact.detail}</p>}
       {open && (
-        <RowBody service={fact.service} fact={fact} ctx={ctx} d={d} openConnect={open === 'connect'} />
+        <RowBody
+          service={fact.service}
+          fact={fact}
+          ctx={ctx}
+          d={d}
+          w={w}
+          openConnect={open === 'connect'}
+          focus={focus}
+        />
       )}
     </li>
   );
@@ -302,27 +380,71 @@ function RowBody({
   fact,
   ctx,
   d,
+  w,
   openConnect,
+  focus,
 }: {
   service: AiService;
   fact: AiServiceFact;
   ctx: PageCtx;
   d: Runtimes;
+  w: WorkstationDto | undefined;
   openConnect: boolean;
+  focus: { kind: string; instance: string } | null;
 }) {
-  if (service === 'claude') return <ClaudeBody ctx={ctx} openConnect={openConnect} />;
-  if (service === 'keys') return <KeysBody ctx={ctx} d={d} openConnect={openConnect} />;
-  return <LoginRuntimeBody service={service} fact={fact} ctx={ctx} d={d} openConnect={openConnect} />;
+  if (service === 'claude')
+    return <ClaudeBody ctx={ctx} openConnect={openConnect} focusInstance={focus?.instance ?? ''} />;
+  if (service === 'keys') return <KeysBody ctx={ctx} d={d} w={w} openConnect={openConnect} focus={focus} />;
+  return (
+    <LoginRuntimeBody service={service} fact={fact} ctx={ctx} d={d} openConnect={openConnect} focus={focus} />
+  );
+}
+
+const ROW_OF_KIND: Record<string, AiService> = {
+  'claude-code': 'claude',
+  codex: 'chatgpt',
+  gemini: 'gemini',
+};
+
+/** The row and account a deep link's `service` names: a row id, a login kind, or a key scope / opencode (Model keys). */
+function rowTarget(t: SettingsTarget): RowTarget {
+  const f = parseFocus(t.service);
+  if (!f) return { service: null, connect: t.connect, focus: null };
+  if ((AI_SERVICES as readonly string[]).includes(f.kind))
+    return { service: f.kind as AiService, connect: t.connect, focus: null };
+  const row = ROW_OF_KIND[f.kind] ?? (homeOfKind(f.kind) === 'ai' ? 'keys' : null);
+  return { service: row, connect: t.connect, focus: row ? f : null };
+}
+
+/** What a deep link asks of one own computer. */
+interface RowTarget {
+  service: AiService | null;
+  connect: boolean;
+  focus: { kind: string; instance: string } | null;
 }
 
 function OwnComputerAi({
   summary,
+  w,
+  target,
+  quiet,
 }: {
   summary: { id: string; name: string; connected: boolean; lastSeenAt: string | null };
+  w: WorkstationDto | undefined;
+  /** Set on the computer a deep link targets. */
+  target: RowTarget | null;
+  /** A deep link targets another computer. */
+  quiet: boolean;
 }) {
   const q = useWorkstationIntegrations(summary.id);
   const d = useAiRuntimes(summary.id);
   const page = q.data;
+  const loaded = !!page;
+  const isTarget = !!target;
+  useEffect(() => {
+    if (isTarget && loaded)
+      document.getElementById(`ai-computer-${summary.id}`)?.scrollIntoView?.({ block: 'start' });
+  }, [isTarget, loaded, summary.id]);
   const online = page ? page.runner.connected : summary.connected;
   const old = !!page && (page.legacy || page.runner.integrationsVersion === null);
   const ctx: PageCtx | null = page
@@ -367,16 +489,24 @@ function OwnComputerAi({
             <PromoteError lastPromote={d.data?.lastPromote ?? null} />
           </div>
           <ul className="flex flex-col gap-2">
-            {AI_SERVICES.map((s) => (
-              <AiServiceRow
-                key={s}
-                fact={facts[s]}
-                ctx={ctx}
-                d={d}
-                online={online}
-                lastSeenAt={summary.lastSeenAt}
-              />
-            ))}
+            {AI_SERVICES.map((s) => {
+              const hit = target?.service === s;
+              const idle = facts[s].state === 'not_connected' || facts[s].state === 'unknown';
+              return (
+                <AiServiceRow
+                  key={s}
+                  fact={facts[s]}
+                  ctx={ctx}
+                  d={d}
+                  w={w}
+                  online={online}
+                  lastSeenAt={summary.lastSeenAt}
+                  initialOpen={hit ? (target.connect || idle ? 'connect' : 'manage') : undefined}
+                  focus={hit ? target.focus : null}
+                  quiet={quiet || (!!target?.service && !hit)}
+                />
+              );
+            })}
           </ul>
           {d.data && (
             <div className="mt-3">
@@ -443,7 +573,10 @@ function OtherComputerAi({ c }: { c: HealthComputer }) {
 /** Settings > AI accounts: Claude, ChatGPT, Gemini and the model keys of every computer, and the one place to manage them. */
 export function AiAccounts() {
   const own = useIntegrationWorkstations();
+  const ws = useWorkstations();
   const health = useOrgHealth();
+  const [sp] = useSearchParams();
+  const asked = settingsTarget(sp);
   if (own.isPending && health.isPending) return <ListSkeleton rows={3} />;
   if (own.error && health.error)
     return (
@@ -460,6 +593,14 @@ export function AiAccounts() {
   const mine = own.data?.workstations ?? [];
   const mineIds = new Set(mine.map((m) => m.id));
   const others = (health.data?.computers ?? []).filter((c) => !c.mine && !mineIds.has(c.id));
+  // A deep link opens one own computer's row; an id that is not an own computer opens nothing
+  const targetId =
+    asked.computer && mineIds.has(asked.computer)
+      ? asked.computer
+      : !asked.computer && (asked.service || asked.connect) && mine.length === 1
+        ? (mine[0]?.id ?? null)
+        : null;
+  const target: RowTarget | null = targetId ? rowTarget(asked) : null;
   if (own.data && health.data && mine.length === 0 && others.length === 0)
     return (
       <EmptyState
@@ -478,7 +619,15 @@ export function AiAccounts() {
         ) : own.isPending ? (
           <ListSkeleton rows={2} />
         ) : (
-          mine.map((m) => <OwnComputerAi key={m.id} summary={m} />)
+          mine.map((m) => (
+            <OwnComputerAi
+              key={m.id}
+              summary={m}
+              w={ws.data?.find((x) => x.id === m.id)}
+              target={m.id === targetId ? target : null}
+              quiet={!!targetId && m.id !== targetId}
+            />
+          ))
         )}
       </section>
       {(others.length > 0 || health.error) && (

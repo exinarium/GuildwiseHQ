@@ -12,20 +12,6 @@ import {
 } from '@aom/shared';
 import { BRAND } from '../brand.ts';
 
-/** Link to a tile of the Integrations page (`focus=<kind>[:<instance>]`, `connect=1` opens the Connect dialog). */
-export function integrationsLink(
-  workstationId: string | null | undefined,
-  focus?: string,
-  opts?: { connect?: boolean },
-): string {
-  const base = workstationId ? `/settings/computers/${workstationId}/integrations` : '/integrations';
-  const sp = new URLSearchParams();
-  if (focus) sp.set('focus', focus);
-  if (focus && opts?.connect) sp.set('connect', '1');
-  const s = sp.toString();
-  return s ? `${base}?${s}` : base;
-}
-
 /** `focus` value of a kind and instance. */
 export const focusOf = (kind: string, instance: string): string => (instance ? `${kind}:${instance}` : kind);
 
@@ -37,12 +23,14 @@ export function parseFocus(raw: string | null): { kind: string; instance: string
 
 export const tileId = (kind: string, instance: string): string => `tile-${focusOf(kind, instance)}`;
 
-/** The registry's four display groups, in page order. */
+/**
+ * The Integrations page's groups, in page order: only services with no other home. Code hosts are set up on Settings >
+ * Code hosting and AI accounts on Settings > AI accounts (lib/service-home.ts).
+ */
 export const GROUPS: Array<{ id: string; title: string; kinds: IntegrationKindId[] }> = [
-  { id: 'ai', title: 'AI runtime', kinds: ['claude-code'] },
-  { id: 'git', title: 'Git hosts', kinds: ['github', 'gitlab', 'bitbucket-cloud', 'azure-devops', 'ssh'] },
   { id: 'tracker', title: 'Trackers', kinds: ['jira'] },
   { id: 'mcp', title: 'MCP servers', kinds: ['mcp'] },
+  { id: 'delivery', title: 'Delivery', kinds: ['whatsapp', 'google-sheets'] },
 ];
 
 /** What the tiles need to know about the page: the workstation, its runner, key and policy. */

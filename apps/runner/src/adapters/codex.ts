@@ -1671,7 +1671,7 @@ export class CodexAdapter implements RuntimeAdapter {
         this.cfg.authMode === 'api_key'
           ? 'Codex has no API key: set runtimes.codex.apiKey in the runner config'
           : account && account !== 'main'
-            ? `Codex account ${account} is not signed in on this workstation: sign it in from Integrations`
+            ? `Codex account ${account} is not signed in on this workstation: sign it in from Settings, AI accounts`
             : 'Codex is not signed in on this workstation: run `codex login` as the runner user',
       );
   }
@@ -2034,7 +2034,7 @@ export class CodexAdapter implements RuntimeAdapter {
       via: 'none',
       reason:
         account && account !== 'main'
-          ? `Codex account ${account} is not signed in on this workstation: sign it in from Integrations`
+          ? `Codex account ${account} is not signed in on this workstation: sign it in from Settings, AI accounts`
           : 'Codex is not signed in on this workstation: run `codex login` as the runner user',
     };
   }

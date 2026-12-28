@@ -1639,7 +1639,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (!cred)
       throw new Error(
         account && account !== 'main'
-          ? `${b.backend} has no account ${account} on this workstation: add it under Integrations, AI runtime`
+          ? `${b.backend} has no account ${account} on this workstation: add it under Settings, AI accounts, Model keys`
           : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers (or ask an Owner or Admin to share the organization's)`,
       );
     let vertexKeyFile: string | undefined;

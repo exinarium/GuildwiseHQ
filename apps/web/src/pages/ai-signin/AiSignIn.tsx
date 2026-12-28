@@ -16,6 +16,7 @@ import { AccountCapacity } from '../../components/ai-capacity/AccountCapacity.ts
 import { Button, TextInput } from '../../components/ui.tsx';
 import { sealIntegration } from '../../lib/runner-seal.ts';
 import { newId } from '../../lib/secure.ts';
+import { settingsLink } from '../../lib/service-home.ts';
 import {
   foundOffer,
   mainStatus,
@@ -56,7 +57,7 @@ export function AiSignIn() {
         <span className="font-semibold">Guildwise</span>
         <Button
           variant="secondary"
-          onClick={() => navigate(wsId ? `/settings/computers/${wsId}/integrations` : '/')}
+          onClick={() => navigate(wsId ? settingsLink('ai', { computer: wsId }) : '/')}
         >
           {DRAWN.saveAndClose}
         </Button>
@@ -450,7 +451,7 @@ function KeyDialog({
           <input type="radio" checked={provider === 'chatgpt'} onChange={() => setProvider('chatgpt')} />
           {UNDRAWN.keyFor.chatgpt}
         </label>
-        <Link to={`/settings/computers/${workstationId}/integrations`} className="underline">
+        <Link to={settingsLink('ai', { computer: workstationId, service: 'keys' })} className="underline">
           {UNDRAWN.keyFor.other}
         </Link>
       </fieldset>
@@ -513,7 +514,10 @@ export function Done({
       </div>
       <AccountCapacity scope={SCOPE_OF[provider]} workstationId={workstationId} />
       <div className="flex gap-2">
-        <Link to="/integrations" className="rounded bg-black px-3 py-2 text-white">
+        <Link
+          to={settingsLink('ai', { computer: workstationId })}
+          className="rounded bg-black px-3 py-2 text-white"
+        >
           {DRAWN.next}
         </Link>
         <Button variant="secondary" onClick={onAnother}>

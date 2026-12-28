@@ -11,13 +11,11 @@ import {
   type ProviderKeyId,
 } from '@aom/shared';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
-import { useAiRuntimes, usePromoteAccount, useSetAccountSharing } from '../../api/queries/ai-runtimes.ts';
+import { usePromoteAccount, useSetAccountSharing } from '../../api/queries/ai-runtimes.ts';
 import { useRemoveIntegration } from '../../api/queries/integrations.ts';
 import { useRemoveProviderKey, useSetProviderKey } from '../../api/queries/providers.ts';
 import type { PageCtx } from '../../lib/integrations.ts';
 import { canSealHere, newId } from '../../lib/secure.ts';
-import { ComputerPlans, RunOutCard } from '../ai-capacity/AccountCapacity.tsx';
 import {
   type CredentialDraft,
   CredentialFields,
@@ -499,93 +497,5 @@ export function AccountSharing({
         here; others wait or use the main account.
       </span>
     </label>
-  );
-}
-
-/**
- * Integrations > AI runtime (S-A): one tile per runtime and provider, each listing its accounts (the main one and the named
- * ones) with their state and the actions that make sense: sign in (the CLI's own login, run on the workstation), set or
- * replace a key (sealed in this browser), add a named account, remove, make main. Organization keys and their monthly caps
- * stay under Settings, Model providers.
- */
-export function AiRuntimeSection({
-  ctx,
-  focus,
-  openConnect,
-}: {
-  ctx: PageCtx;
-  focus: { kind: string; instance: string } | null;
-  openConnect: boolean;
-}) {
-  const q = useAiRuntimes(ctx.workstationId);
-  if (q.isPending)
-    return (
-      <p className="text-sm text-muted" data-testid="ai-loading">
-        Reading the AI runtimes of {ctx.workstationName}...
-      </p>
-    );
-  if (q.error || !q.data)
-    return (
-      <Callout tone="warning" data-testid="ai-error">
-        Could not read the AI runtimes of {ctx.workstationName}.
-      </Callout>
-    );
-  const { tiles = [], online, lastPromote, pinnedProjects: pinned = [], shareAccounts = false } = q.data;
-  // Claude Code has its own tiles above; opencode and the providers follow the login runtimes
-  const rest = tiles.filter((t) => t.id !== 'claude-code');
-  const keys = rest.filter((t) => t.kind === 'key');
-  const runtimes = rest.filter((t) => t.kind !== 'key');
-  return (
-    <div className="flex flex-col gap-3" data-testid="ai-section">
-      <PromoteError lastPromote={lastPromote} />
-      <RunOutCard />
-      {(['claude-code', 'codex', 'gemini', 'direct'] as const).map((scope) => (
-        <ComputerPlans key={scope} workstationId={ctx.workstationId} scope={scope} />
-      ))}
-      <AccountSharing workstationId={ctx.workstationId} shareAccounts={shareAccounts} />
-      <p className="text-sm text-muted">
-        Each runtime and provider has a <strong>main account</strong> and any number of{' '}
-        <strong>named accounts</strong>. A project picks an account per provider in its settings and falls
-        back to the main account when you allow it; the CEO, DevOps and chats always use the main account.{' '}
-        <Link to="/settings/providers" className="text-brand-text underline" data-testid="ai-models-link">
-          Organization keys and monthly caps: Settings, Model providers
-        </Link>
-        .
-      </p>
-      <p className="text-sm">
-        <Link
-          to={`/start/ai?workstation=${ctx.workstationId}`}
-          className="text-brand-text underline"
-          data-testid="ai-add-account"
-        >
-          Add an AI account
-        </Link>
-      </p>
-      {runtimes.map((t) => (
-        <AiTile
-          key={t.id}
-          tile={t}
-          ctx={ctx}
-          online={online}
-          focus={focus}
-          openConnect={openConnect}
-          pinned={pinned}
-        />
-      ))}
-      <h3 className="mt-2 text-sm font-semibold text-fg" id="h-ai-keys">
-        API keys and cloud accounts
-      </h3>
-      {keys.map((t) => (
-        <AiTile
-          key={t.id}
-          tile={t}
-          ctx={ctx}
-          online={online}
-          focus={focus}
-          openConnect={openConnect}
-          pinned={pinned}
-        />
-      ))}
-    </div>
   );
 }

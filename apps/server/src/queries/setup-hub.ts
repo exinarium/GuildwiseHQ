@@ -65,8 +65,8 @@ const AI_LABEL: Record<string, string> = {
 
 export const HUB_LINKS: Record<SetupHubStepId, string> = {
   computer: '/settings/computers?add=1',
-  ai: '/integrations?focus=claude-code',
-  code: '/integrations?focus=github',
+  ai: '/settings/ai',
+  code: '/settings/code',
   project: '/new',
   involvement: '/start/involvement',
   devices: '/settings/devices',

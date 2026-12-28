@@ -1,6 +1,6 @@
 import type { WorkstationDto } from '@aom/shared';
 import { Link } from 'react-router';
-import { integrationsLink } from '../lib/integrations.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { Badge } from './ui.tsx';
 
 /**
@@ -14,7 +14,7 @@ export function JiraStatusLine({ w }: { w: WorkstationDto }) {
       <p className="mb-2 flex items-center gap-3 text-xs font-medium text-subtle">
         Jira
         <Link
-          to={integrationsLink(w.id, 'jira', { connect: s?.state !== 'connected' })}
+          to={serviceLink(w.id, 'jira', { connect: s?.state !== 'connected' })}
           className="font-normal text-brand-text underline"
           data-testid="jira-open-integrations"
         >

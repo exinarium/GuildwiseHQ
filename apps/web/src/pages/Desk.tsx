@@ -114,11 +114,12 @@ import {
 } from '../lib/desk.ts';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf } from '../lib/integrations.ts';
 import { lastGood } from '../lib/lastGood.ts';
 import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { currentEndpoint } from '../lib/push.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
 import { DESK_WORDS } from './desk/words.ts';
@@ -1084,8 +1085,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
 /** Dismiss asks first: it closes the item without an answer and tells the asker. */
 /**
  * "Sign in from the web" on the two workstation sign-in notices. The server may carry `data.workstationId` and
- * `data.key` (`mcp_signin:<workstation>:<server>`) on the item; without them the link goes to /integrations, which picks
- * the workstation.
+ * `data.key` (`mcp_signin:<workstation>:<server>`) on the item. AI sign-ins go to Settings > AI accounts, MCP servers to
+ * the computer's Integrations page; without a computer the page picks it.
  */
 function SignInFromWeb({ item }: { item: DeskItemDto }) {
   const data = (item as { data?: { workstationId?: string; key?: string } }).data;
@@ -1109,7 +1110,7 @@ function SignInFromWeb({ item }: { item: DeskItemDto }) {
   return (
     <p className="mt-2 text-sm">
       <Link
-        to={integrationsLink(data?.workstationId, focus, { connect: !mcp || !!server })}
+        to={serviceLink(data?.workstationId, focus, { connect: !mcp || !!server })}
         className="text-brand-text underline"
         data-testid="desk-sign-in-web"
       >

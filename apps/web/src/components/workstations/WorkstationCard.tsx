@@ -7,15 +7,14 @@ import { useRuns } from '../../api/queries/runs.ts';
 import { useRunningShifts } from '../../api/queries/shifts.ts';
 import { useUnlinkImpact, useUnlinkWorkstation } from '../../api/queries/workstations.ts';
 import { BRAND } from '../../brand.ts';
-import { integrationsLink } from '../../lib/integrations.ts';
 import { useBusinessView } from '../../lib/orgMode.ts';
 import { useCanManageOrg } from '../../lib/orgRole.ts';
 import { unavailableRuntimes, unsandboxedConsequence, unsandboxedRuntimes } from '../../lib/sandbox.ts';
+import { serviceLink } from '../../lib/service-home.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { offlineNotice } from '../../lib/workstations.ts';
 import { MoveAllAgentsDialog } from '../agents/MoveAllAgentsDialog.tsx';
 import { DevOpsPanel } from '../DevOpsPanel.tsx';
-import { GitConnectionsPanel } from '../GitConnections.tsx';
 import { ChecksBlock, HealthRows, OfflinePanel, SafetyButton } from '../health/ComputerHealth.tsx';
 import { isOffline } from '../health/lines.ts';
 import { JiraStatusLine } from '../JiraStatusLine.tsx';
@@ -24,6 +23,8 @@ import { RepoSyncLine } from '../RepoSync.tsx';
 import { RunList } from '../runs/RunPanel.tsx';
 import { SandboxUnavailable, SandboxWarning } from '../SandboxWarning.tsx';
 import { ShiftClock, ShiftStopControls } from '../ShiftStop.tsx';
+import { SetupLivesIn } from '../settings/SetupLivesIn.tsx';
+import { codeSetupFacts } from '../settings/setup-facts.ts';
 import { formatUntil } from '../UsageLimitBanner.tsx';
 import {
   Badge,
@@ -108,6 +109,15 @@ function CardlessShifts({ workstationId }: { workstationId: string }) {
 }
 
 /** Test copies running on this computer, all projects (backlog #58); each can be extended and stopped here. */
+/** The computer's code hosts in one line; they are connected, changed and disconnected on Settings > Code hosting. */
+function CodeHostingStatus({ w }: { w: WorkstationDto }) {
+  return (
+    <div className="mt-4">
+      <SetupLivesIn home="code" workstationId={w.id} facts={codeSetupFacts(undefined, w.git?.connections)} />
+    </div>
+  );
+}
+
 function WorkstationRuns({ workstationId }: { workstationId: string }) {
   const runs = useRuns({ workstationId });
   if (!runs.data || runs.data.length === 0) return null;
@@ -242,7 +252,7 @@ export function WorkstationCard({
             )}
             {!admin && (
               <ButtonLink
-                to={integrationsLink(w.id)}
+                to={serviceLink(w.id)}
                 variant="secondary"
                 size="sm"
                 data-testid="workstation-integrations"
@@ -407,13 +417,13 @@ export function WorkstationCard({
             {!admin && <WorksFor w={w} />}
             {!admin && <OrgSourceFolder w={w} />}
             {!admin && <AgentToolchains w={w} />}
-            {!admin && !business && <GitConnectionsPanel w={w} />}
+            {!admin && !business && <CodeHostingStatus w={w} />}
             {!admin && <JiraStatusLine w={w} />}
             {!admin && !business && <DevOpsPanel w={w} />}
             {!admin && business && (
               <Disclosure summary="Software connections and DevOps" data-testid="software-fold">
                 <div className="flex flex-col gap-4">
-                  <GitConnectionsPanel w={w} />
+                  <CodeHostingStatus w={w} />
                   <DevOpsPanel w={w} />
                 </div>
               </Disclosure>

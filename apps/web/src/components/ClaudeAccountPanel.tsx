@@ -8,7 +8,8 @@ import {
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useClaudeAccount, useSetClaudeAccount } from '../api/queries/projects.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf } from '../lib/integrations.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { formatUntil } from './UsageLimitBanner.tsx';
 import { Badge, Button, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
 
@@ -238,7 +239,7 @@ export function ClaudeAccountPanel({
                       <Link
                         className="text-brand-text underline"
                         data-testid="claude-account-signin"
-                        to={integrationsLink(w.workstationId, focusOf('claude-code', current.key as string), {
+                        to={serviceLink(w.workstationId, focusOf('claude-code', current.key as string), {
                           connect: true,
                         })}
                       >

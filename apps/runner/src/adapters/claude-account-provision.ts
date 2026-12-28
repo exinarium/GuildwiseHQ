@@ -380,7 +380,7 @@ export async function ensureClaudeAccount(
       ...(state === 'awaiting_login'
         ? {
             detail:
-              `Sign in from the browser (Integrations, Claude Code, account ${key}), or on the workstation: ${terminal}`.slice(
+              `Sign in from the browser (Settings, AI accounts, Claude, account ${key}), or on the workstation: ${terminal}`.slice(
                 0,
                 600,
               ),

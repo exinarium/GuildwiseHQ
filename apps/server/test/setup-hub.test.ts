@@ -78,8 +78,8 @@ describe('buildSetupHub', () => {
       landOnStart: true,
     });
     expect(step(hub, 'computer').link).toBe('/settings/computers?add=1');
-    expect(step(hub, 'ai').link).toBe('/integrations?focus=claude-code');
-    expect(step(hub, 'code').link).toBe('/integrations?focus=github');
+    expect(step(hub, 'ai').link).toBe('/settings/ai');
+    expect(step(hub, 'code').link).toBe('/settings/code');
     expect(step(hub, 'project').link).toBe('/new');
     expect(step(hub, 'devices')).toMatchObject({ optional: true, link: '/settings/devices' });
     expect(SetupHubSchema.parse(hub)).toEqual(hub);

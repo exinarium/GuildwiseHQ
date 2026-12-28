@@ -10,7 +10,8 @@ import {
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useProviderAccounts, useSetProviderAccount } from '../api/queries/ai-runtimes.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf } from '../lib/integrations.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { formatUntil } from './UsageLimitBanner.tsx';
 import { Badge, Button, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
 
@@ -210,7 +211,7 @@ function ScopeRow({
                           <Link
                             className="text-brand-text underline"
                             data-testid={`pa-fix-${id}`}
-                            to={integrationsLink(w.workstationId, focusOf(id, view.data.setting.key ?? ''), {
+                            to={serviceLink(w.workstationId, focusOf(id, view.data.setting.key ?? ''), {
                               connect: true,
                             })}
                           >
