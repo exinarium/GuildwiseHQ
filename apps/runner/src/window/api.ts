@@ -12,7 +12,7 @@ import { setupPending } from '../policy/gate.ts';
 import * as grants from '../policy/grants.ts';
 import { GROUP_ID, type HeldRecord, HeldVersionMismatch, heldVersion } from '../policy/held.ts';
 import { groupDetail, groupsOf } from '../policy/held-groups.ts';
-import { localCommand } from '../policy/local-command.ts';
+import { hintText, localCommand } from '../policy/local-command.ts';
 import {
   MAINTENANCE_DESCRIPTION,
   MAINTENANCE_KINDS,
@@ -177,7 +177,8 @@ export const SAFETY_NEEDS_PASSKEY = 'Confirm this with your approval passkey.';
 export interface WindowContext {
   deps: ApprovalsWindowDeps;
   dir: string;
-  cli: string;
+  /** The prefix of the page's commands (the short command when in place); null when it is not known. */
+  cli: string | null;
   port: number;
   instanceName: string;
   now: () => number;
@@ -201,7 +202,7 @@ export function headerInfo(ctx: WindowContext): { instance: string; warn: boolea
 }
 
 const cmd = (ctx: WindowContext, verb: string, args: string[] = []): string =>
-  localCommand(ctx.cli, verb, args) ?? `${ctx.cli} ${[verb, ...args].join(' ')}`;
+  localCommand(ctx.cli, verb, args) ?? hintText(ctx.cli, [verb, ...args].join(' '));
 
 function dockerText(p: Policy): string {
   switch (p.docker) {

@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { HelloLocalSchema } from '../src/protocol/security.ts';
+import {
+  RUNNER_COMMAND_HELP,
+  RUNNER_COMMAND_PLACEHOLDER,
+  runnerCliPrefix,
+  runnerCommandText,
+  SHORT_CLI_RE,
+} from '../src/security/index.ts';
+
+const FULL = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
+const FULL_UAT = 'sudo -u guildwise-runner-uat -H /var/guildwise-runner-uat/.local/bin/guildwise-runner';
+
+describe('runnerCliPrefix', () => {
+  it('prefers the short command, then the full form', () => {
+    expect(runnerCliPrefix({ cli: FULL, shortCli: 'guildwise-runner' })).toBe('guildwise-runner');
+    expect(runnerCliPrefix({ cli: FULL_UAT, shortCli: 'guildwise-runner-uat' })).toBe('guildwise-runner-uat');
+    expect(runnerCliPrefix({ cli: FULL_UAT, shortCli: null })).toBe(FULL_UAT);
+    expect(runnerCliPrefix({ cli: FULL })).toBe(FULL);
+  });
+
+  it('is null when nothing that works is known', () => {
+    expect(runnerCliPrefix(null)).toBeNull();
+    expect(runnerCliPrefix(undefined)).toBeNull();
+    expect(runnerCliPrefix({})).toBeNull();
+    // the bare fallback of an older runner never works for a dedicated user
+    expect(runnerCliPrefix({ cli: 'guildwise-runner' })).toBeNull();
+    expect(runnerCliPrefix({ cli: 'sudo -u guildwise-runner -H guildwise-runner' })).toBeNull();
+    expect(runnerCliPrefix({ cli: 'rm -rf /' })).toBeNull();
+    expect(runnerCliPrefix({ shortCli: 'guildwise-runner; rm -rf /' })).toBeNull();
+  });
+
+  it('keeps two runners on one computer apart', () => {
+    const a = { cli: FULL, shortCli: 'guildwise-runner' };
+    const b = { cli: FULL_UAT, shortCli: 'guildwise-runner-uat' };
+    expect(runnerCommandText(a, 'passkey trust').text).toBe('guildwise-runner passkey trust');
+    expect(runnerCommandText(b, 'passkey trust').text).toBe('guildwise-runner-uat passkey trust');
+  });
+});
+
+describe('runnerCommandText', () => {
+  it('builds the known command', () => {
+    expect(runnerCommandText({ cli: FULL_UAT }, 'approvals passkey add')).toEqual({
+      text: `${FULL_UAT} approvals passkey add`,
+      known: true,
+    });
+  });
+
+  it('shows a placeholder, never a bare program name, when unknown', () => {
+    const r = runnerCommandText(null, 'doctor');
+    expect(r).toEqual({ text: `${RUNNER_COMMAND_PLACEHOLDER} doctor`, known: false });
+    expect(RUNNER_COMMAND_HELP).toMatch(
+      /sudo -u <runner user> -H <its home>\/\.local\/bin\/guildwise-runner/,
+    );
+  });
+
+  it('refuses a subcommand with shell characters', () => {
+    expect(() => runnerCommandText(null, 'doctor; rm -rf /')).toThrow();
+    expect(() => runnerCommandText(null, 'doctor $(id)')).toThrow();
+  });
+});
+
+describe('hello.local.shortCli', () => {
+  it('is additive: a bad value is dropped, not the hello', () => {
+    expect(HelloLocalSchema.parse({ cli: FULL, shortCli: 'guildwise-runner-uat' }).shortCli).toBe(
+      'guildwise-runner-uat',
+    );
+    const bad = HelloLocalSchema.parse({ cli: FULL, shortCli: 'sudo rm' });
+    expect(bad.cli).toBe(FULL);
+    expect(bad.shortCli).toBeUndefined();
+    expect(HelloLocalSchema.parse({ cli: FULL }).shortCli).toBeUndefined();
+  });
+
+  it('matches the runner user names', () => {
+    for (const n of ['guildwise-runner', 'guildwise-runner-uat', 'guildwise-runner-a1'])
+      expect(SHORT_CLI_RE.test(n), n).toBe(true);
+    for (const n of ['guildwise-runner-', 'root', 'guildwise-runner-Uat'])
+      expect(SHORT_CLI_RE.test(n), n).toBe(false);
+  });
+});

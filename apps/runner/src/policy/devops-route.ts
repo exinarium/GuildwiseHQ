@@ -14,7 +14,7 @@ import {
   gateHygiene,
 } from './gate.ts';
 import { rebind } from './held.ts';
-import { localCommand, runnerCli } from './local-command.ts';
+import { cliHint, localCommand, runnerCli } from './local-command.ts';
 import type { Policy } from './schema.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
@@ -277,7 +277,7 @@ export function devopsOuterProblem(
 
 /** GWP-566: why a release prep is refused where the runner's box cannot start (it never runs outside the box). */
 export function prepBoxBrokenText(reason: string): string {
-  return `Release prep runs only in the runner's safety box, which cannot start on this computer: ${reason}. Nothing was run. Fix it, then run \`guildwise-runner setup\` again.`;
+  return `Release prep runs only in the runner's safety box, which cannot start on this computer: ${reason}. Nothing was run. Fix it, then run \`${cliHint('setup')}\` again.`;
 }
 
 /** GWP-566: why a release prep is refused where the box starts but cannot be narrowed for it (macOS, for now). */
@@ -287,5 +287,5 @@ export function prepBoxNarrowText(reason: string): string {
 
 /** REVIEW S4: what the owner reads when DevOps cannot work on this computer yet (friendly, with the way to fix it). */
 export function boxBrokenText(reason: string): string {
-  return `DevOps cannot work on this computer yet: ${reason}. Nothing was run. Fix it on the computer, then run \`guildwise-runner setup\` again; the request can be sent again after that.`;
+  return `DevOps cannot work on this computer yet: ${reason}. Nothing was run. Fix it on the computer, then run \`${cliHint('setup')}\` again; the request can be sent again after that.`;
 }

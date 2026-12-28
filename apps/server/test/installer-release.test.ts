@@ -570,7 +570,7 @@ detect_docker; echo "B=$DOCKER_FOUND $DOCKER_SOCKET"`,
     setup = shHome();
     const r = runSh(setup, `runner() { return 1; }\nset_local_permissions`);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('has no guildwise-runner setup');
+    expect(r.stdout).toContain('has no setup command');
   });
 });
 

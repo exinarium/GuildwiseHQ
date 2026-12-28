@@ -3,6 +3,7 @@ import { type RunnerUserMode, signInRoute } from '../integrations/ai-connect.ts'
 import type { LoginSpawner } from '../integrations/pty.ts';
 import { LoginSession, type LoginSpec } from '../integrations/session.ts';
 import type { IntegrationFailure } from '../integrations/types.ts';
+import { cliHint } from '../policy/local-command.ts';
 import type { SkipWatch } from './skip-key.ts';
 
 /** What `connect <target> --terminal` signs in to. */
@@ -85,11 +86,10 @@ export function humanLimit(ms: number): string {
 }
 
 /** What to do later, after a skip or a time limit. */
-const LATER: Record<ConnectTarget, string> = {
-  github:
-    'Connect it later: guildwise-runner connect github --terminal, or in the app under Settings > Code hosting.',
-  ai: 'Sign in later: guildwise-runner connect ai --terminal, or on the Computers page.',
-};
+const laterHint = (target: ConnectTarget): string =>
+  target === 'github'
+    ? `Connect it later: ${cliHint('connect github --terminal')}, or in the app under Settings > Code hosting.`
+    : `Sign in later: ${cliHint('connect ai --terminal')}, or on the Computers page.`;
 
 /** The words after "Press S to skip and …". */
 const SKIP_HINT: Record<ConnectTarget, string> = {
@@ -108,7 +108,7 @@ type Outcome = { code: number; detail: string };
  */
 export async function runTerminalLogin(d: TerminalLoginDeps): Promise<number> {
   const step = CONNECT_STEP[d.target];
-  const later = `${step} … waiting: sign in later with guildwise-runner connect ${d.target} --terminal`;
+  const later = `${step} … waiting: sign in later with ${cliHint(`connect ${d.target} --terminal`)}`;
   try {
     const st = await d.status();
     if (st.state === 'connected') {
@@ -137,7 +137,7 @@ export async function runTerminalLogin(d: TerminalLoginDeps): Promise<number> {
       r.code === CONNECT_EXIT.timeout ||
       r.code === CONNECT_EXIT.noAnswer
     ) {
-      d.out(`${step} … ${r.detail}. ${LATER[d.target]}`);
+      d.out(`${step} … ${r.detail}. ${laterHint(d.target)}`);
       return r.code;
     }
     last = r.code;

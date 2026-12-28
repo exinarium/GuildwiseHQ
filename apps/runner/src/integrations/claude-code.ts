@@ -8,6 +8,7 @@ import {
   unregisterAccount,
 } from '../adapters/claude-account-provision.ts';
 import { type ClaudeAccount, readProfile } from '../adapters/claude-accounts.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { keyEnding, signInRoute } from './ai-connect.ts';
 import {
   ClaudeCredentialStore,
@@ -559,8 +560,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     const s = await this.status();
     if (!removed && s.state === 'connected' && s.method !== 'default_login')
       return {
-        error:
-          'This credential is in the runner config.json, not in the secrets folder. Remove it there (or run `guildwise-runner auth` again).',
+        error: `This credential is in the runner config.json, not in the secrets folder. Remove it there (or run \`${cliHint('auth')}\` again).`,
         code: 'unsupported',
         status: s,
       };

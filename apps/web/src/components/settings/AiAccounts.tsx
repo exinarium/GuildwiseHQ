@@ -4,6 +4,7 @@ import {
   type HealthComputer,
   INTEGRATION_KINDS,
   integrationKind,
+  type WorkstationDto,
 } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -16,6 +17,7 @@ import {
   useIntegrationWorkstations,
   useWorkstationIntegrations,
 } from '../../api/queries/integrations.ts';
+import { useWorkstations } from '../../api/queries/workstations.ts';
 import {
   AI_SERVICES,
   type AiLoginService,
@@ -43,6 +45,7 @@ import {
   ErrorBox,
   ListSkeleton,
 } from '../ui.tsx';
+import { RunnerCommand } from '../workstations/RunnerCommand.tsx';
 import {
   install,
   lastKnown,
@@ -319,8 +322,10 @@ function RowBody({
 
 function OwnComputerAi({
   summary,
+  w,
 }: {
   summary: { id: string; name: string; connected: boolean; lastSeenAt: string | null };
+  w: WorkstationDto | undefined;
 }) {
   const q = useWorkstationIntegrations(summary.id);
   const d = useAiRuntimes(summary.id);
@@ -328,7 +333,12 @@ function OwnComputerAi({
   const online = page ? page.runner.connected : summary.connected;
   const old = !!page && (page.legacy || page.runner.integrationsVersion === null);
   const ctx: PageCtx | null = page
-    ? { workstationId: summary.id, workstationName: page.workstation.name, page }
+    ? {
+        workstationId: summary.id,
+        workstationName: page.workstation.name,
+        page,
+        runner: w?.localAuthority ?? null,
+      }
     : null;
   const facts = aiServiceFacts(page?.integrations, d.data?.tiles);
   return (
@@ -363,7 +373,7 @@ function OwnComputerAi({
             )}
             {!old && page.runner.policy && !page.runner.policy.allowWeb && (
               <Callout tone="info" data-testid="ai-web-off">
-                {webOffNote}
+                {webOffNote} (<RunnerCommand w={w ?? null} sub="integrations allow-web on" />)
               </Callout>
             )}
             <PromoteError lastPromote={d.data?.lastPromote ?? null} />
@@ -445,6 +455,7 @@ function OtherComputerAi({ c }: { c: HealthComputer }) {
 /** Settings > AI accounts: Claude, ChatGPT, Gemini and the model keys of every computer, and the one place to manage them. */
 export function AiAccounts() {
   const own = useIntegrationWorkstations();
+  const ws = useWorkstations();
   const health = useOrgHealth();
   if (own.isPending && health.isPending) return <ListSkeleton rows={3} />;
   if (own.error && health.error)
@@ -480,7 +491,7 @@ export function AiAccounts() {
         ) : own.isPending ? (
           <ListSkeleton rows={2} />
         ) : (
-          mine.map((m) => <OwnComputerAi key={m.id} summary={m} />)
+          mine.map((m) => <OwnComputerAi key={m.id} summary={m} w={ws.data?.find((x) => x.id === m.id)} />)
         )}
       </section>
       {(others.length > 0 || health.error) && (

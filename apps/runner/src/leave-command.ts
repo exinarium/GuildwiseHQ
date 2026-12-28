@@ -5,6 +5,7 @@ import { toLeaveUrl } from './connection/client.ts';
 import { LEAVE_TIMEOUT_MS, type LeaveResult, leaveServer } from './connection/leave.ts';
 import { entryConfigPath, findPairing, loadIndex } from './pairings.ts';
 import { resolveDataDir } from './paths.ts';
+import { cliHint } from './policy/local-command.ts';
 import { currentReleaseProof } from './update/proof.ts';
 import { RUNNER_VERSION } from './version.ts';
 
@@ -75,7 +76,7 @@ export async function leaveCommand(
   } else if (result.outcome === 'left') {
     deps.print(
       `${entry.label} left ${config.serverUrl}: Guildwise unlinked it, released its cards and stopped accepting its token. ` +
-        `Run \`guildwise-runner unpair ${entry.id}\` to forget it on this machine.`,
+        `Run \`${cliHint(`unpair ${entry.id}`)}\` to forget it on this machine.`,
     );
   } else if (result.outcome === 'already_unlinked') {
     deps.print(`${entry.label} was already unlinked on ${config.serverUrl}.`);
