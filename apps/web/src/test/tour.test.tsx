@@ -624,6 +624,25 @@ describe('progress saved before the Ask DevOps step was removed', () => {
     expect(puts.at(-1)?.status).toBe('completed');
   });
 
+  it('no shown step title is Ask DevOps or empty, from the first step to Finish', async () => {
+    me = makeMe({ status: 'dismissed', step: 0 });
+    const user = userEvent.setup();
+    mountWithout([]);
+    await user.click(await screen.findByText('resume'));
+    await screen.findByRole('dialog');
+    const titles: string[] = [];
+    while (screen.queryByRole('dialog')) {
+      titles.push(title() ?? '');
+      await user.click(screen.getByTestId('tour-next'));
+    }
+    expect(titles.length).toBeGreaterThan(1);
+    for (const t of titles) {
+      expect(t.trim()).not.toBe('');
+      expect(t).not.toMatch(/Ask DevOps/i);
+    }
+    expect(puts.at(-1)?.status).toBe('completed');
+  });
+
   it('a saved step past the end resumes on the last step and Finish completes', async () => {
     me = makeMe({ status: 'in_progress', step: 99 });
     const user = userEvent.setup();
@@ -863,7 +882,7 @@ describe('a reload in the middle of the tour', () => {
 
 describe('while the getting-started video shows the screens before 2.0 (hidden)', () => {
   beforeEach(() => markOld());
-  /** The tour of `mount()`: video, welcome, home, desk, projects, settings, palette, page help, Ask DevOps, Help, done. */
+  /** The tour of `mount()`: video, welcome, home, desk, projects, settings, palette, page help, Help, done. */
   const shownTotal = tourSteps('manager', NAV).length - 1;
 
   const expectNoVideo = () => {
