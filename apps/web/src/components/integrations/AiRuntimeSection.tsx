@@ -335,7 +335,7 @@ function AccountRow({
   );
 }
 
-function AiTile({
+export function AiTile({
   tile,
   ctx,
   online,
@@ -465,6 +465,43 @@ function AiTile({
   );
 }
 
+/** The answer to a refused "Make main", right after the click. */
+export function PromoteError({ lastPromote }: { lastPromote: AiRuntimesResponse['lastPromote'] }) {
+  if (!lastPromote || lastPromote.ok) return null;
+  return (
+    <Callout tone="warning" role="alert" data-testid="ai-promote-error">
+      Could not make {lastPromote.key} the main account: {lastPromote.error ?? 'the workstation refused'}.
+    </Callout>
+  );
+}
+
+/** "Allow projects to use my accounts" for one workstation. */
+export function AccountSharing({
+  workstationId,
+  shareAccounts,
+}: {
+  workstationId: string;
+  shareAccounts: boolean;
+}) {
+  const sharing = useSetAccountSharing(workstationId);
+  return (
+    <label className="flex items-start gap-2 text-sm text-fg" data-testid="ai-share-accounts">
+      <input
+        type="checkbox"
+        className="mt-0.5"
+        checked={shareAccounts}
+        disabled={sharing.isPending}
+        onChange={(e) => sharing.mutate(e.target.checked)}
+      />
+      <span>
+        <strong>Allow projects to use my accounts.</strong> A project picks one of the named accounts on this
+        workstation, which spend your own keys and logins. Off: only projects you are a member of may do that
+        here; others wait or use the main account.
+      </span>
+    </label>
+  );
+}
+
 /**
  * Integrations > AI runtime (S-A): one tile per runtime and provider, each listing its accounts (the main one and the named
  * ones) with their state and the actions that make sense: sign in (the CLI's own login, run on the workstation), set or
@@ -481,7 +518,6 @@ export function AiRuntimeSection({
   openConnect: boolean;
 }) {
   const q = useAiRuntimes(ctx.workstationId);
-  const sharing = useSetAccountSharing(ctx.workstationId);
   if (q.isPending)
     return (
       <p className="text-sm text-muted" data-testid="ai-loading">
@@ -501,29 +537,12 @@ export function AiRuntimeSection({
   const runtimes = rest.filter((t) => t.kind !== 'key');
   return (
     <div className="flex flex-col gap-3" data-testid="ai-section">
-      {lastPromote && !lastPromote.ok && (
-        <Callout tone="warning" role="alert" data-testid="ai-promote-error">
-          Could not make {lastPromote.key} the main account: {lastPromote.error ?? 'the workstation refused'}.
-        </Callout>
-      )}
+      <PromoteError lastPromote={lastPromote} />
       <RunOutCard />
       {(['claude-code', 'codex', 'gemini', 'direct'] as const).map((scope) => (
         <ComputerPlans key={scope} workstationId={ctx.workstationId} scope={scope} />
       ))}
-      <label className="flex items-start gap-2 text-sm text-fg" data-testid="ai-share-accounts">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={shareAccounts}
-          disabled={sharing.isPending}
-          onChange={(e) => sharing.mutate(e.target.checked)}
-        />
-        <span>
-          <strong>Allow projects to use my accounts.</strong> A project picks one of the named accounts on
-          this workstation, which spend your own keys and logins. Off: only projects you are a member of may
-          do that here; others wait or use the main account.
-        </span>
-      </label>
+      <AccountSharing workstationId={ctx.workstationId} shareAccounts={shareAccounts} />
       <p className="text-sm text-muted">
         Each runtime and provider has a <strong>main account</strong> and any number of{' '}
         <strong>named accounts</strong>. A project picks an account per provider in its settings and falls
