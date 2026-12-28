@@ -26,6 +26,8 @@ export interface HealthLine {
   section: HealthSection;
   /** Exactly one on a failing or waiting line (unless its check is still running); never on a passing line. */
   fix?: HealthFix;
+  /** The line waits for a check that is still running (its detail says "Checking…"). */
+  checking?: true;
 }
 
 /** The section pages of Settings, in the drawn order (board s-01, p-12). */
@@ -131,12 +133,22 @@ function worstOf<T extends { r: PreflightCheck }>(list: T[]): T | undefined {
  * computer and per online computer with a problem, AI account, Code hosting, Tools, Phone and watch, Approval passkey.
  * A failing or waiting line has exactly one fix; a passing or neutral line has none (it opens its section).
  */
-export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLine[] {
+export function buildHealthLines(
+  data: OrgHealthResponse,
+  now: number,
+  {
+    noAnswer = new Set<string>(),
+  }: {
+    /** Computers the web stopped waiting for (its own time-out): shown as not answered, not as checking. */
+    noAnswer?: ReadonlySet<string>;
+  } = {},
+): HealthLine[] {
   const lines: HealthLine[] = [];
   const all = data.computers;
   const online = all.filter((c) => c.connected);
   const reporting = online.filter((c) => c.preflight !== null);
-  const checking = (c: HealthComputer) => c.check.state === 'checking';
+  const timedOut = (c: HealthComputer) => c.check.state === 'timed_out' || noAnswer.has(c.id);
+  const checking = (c: HealthComputer) => c.check.state === 'checking' && !noAnswer.has(c.id);
 
   // 1. Computer
   if (online.length === 0) {
@@ -190,7 +202,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       });
       continue;
     }
-    if (c.check.state === 'timed_out') {
+    if (timedOut(c)) {
       lines.push({
         key: `computer-${c.id}`,
         title: c.name,
@@ -208,6 +220,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
         detail: 'Checking…',
         tone: 'waiting',
         section: 'computers',
+        checking: true,
       });
       continue;
     }
@@ -225,7 +238,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       tone,
       section: 'computers',
       ...(checking(c) && tone === 'waiting'
-        ? {}
+        ? { checking: true as const }
         : { fix: recordFix(bad.r, c.id, { label: 'Fix', to: computerAnchor(c.id) }) }),
     });
   }
@@ -246,7 +259,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       const waiting = online.some(checking) || (online.length > 0 && reporting.length < online.length);
       lines.push(
         waiting
-          ? { key, title, detail: 'Checking…', tone: 'waiting', section }
+          ? { key, title, detail: 'Checking…', tone: 'waiting', section, checking: true }
           : {
               key,
               title,
@@ -265,7 +278,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
     }
     const tone = toneOf(bad.r.state);
     if (tone === 'waiting' && checking(bad.c)) {
-      lines.push({ key, title, detail: 'Checking…', tone, section });
+      lines.push({ key, title, detail: 'Checking…', tone, section, checking: true });
       return;
     }
     lines.push({
@@ -347,18 +360,17 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
   const passkeys = recordsOf(reporting, 'devices').filter((x) => checkIdOf(x.r.id) === 'approval-passkey');
   const okKey = passkeys.find((x) => x.r.state === 'ok');
   const badKey = worstOf(passkeys.filter((x) => !isQuietState(x.r.state)));
-  if (online.length === 0 || passkeys.length === 0)
+  if (online.length === 0 || passkeys.length === 0) {
+    const waits = online.length > 0 && reporting.length < online.length;
     lines.push({
       key: 'passkey',
       title: 'Approval passkey',
-      detail:
-        online.length > 0 && reporting.length < online.length
-          ? 'Checking…'
-          : 'Created when you connect a computer',
-      tone: online.length > 0 && reporting.length < online.length ? 'waiting' : 'neutral',
+      detail: waits ? 'Checking…' : 'Created when you connect a computer',
+      tone: waits ? 'waiting' : 'neutral',
       section: 'devices',
+      ...(waits ? { checking: true as const } : {}),
     });
-  else if (okKey && !badKey)
+  } else if (okKey && !badKey)
     lines.push({
       key: 'passkey',
       title: 'Approval passkey',

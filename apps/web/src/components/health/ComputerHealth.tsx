@@ -7,8 +7,9 @@ import { useBulkMoveTargets } from '../../api/queries/agent-move.ts';
 import { useWorkstationSafety } from '../../api/queries/safety.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { MoveAllAgentsDialog } from '../agents/MoveAllAgentsDialog.tsx';
-import { Button, ButtonLink, useToast } from '../ui.tsx';
+import { Button, ButtonLink, CheckingIndicator, useToast } from '../ui.tsx';
 import { SafetyChoice } from '../workstations/SafetyChoice.tsx';
+import type { CheckPhase } from './checkRun.ts';
 import { HEALTH_WORDS as W } from './words.ts';
 
 const OS: Record<string, string> = { linux: 'Linux', darwin: 'macOS', win32: 'Windows' };
@@ -64,16 +65,23 @@ export function SafetyButton({ c, offline }: { c: HealthComputer; offline: boole
   );
 }
 
-/** Why no checks have arrived yet, and when they are expected. */
-export function noChecksLine(c: HealthComputer, now: number): { text: string; overdue: boolean } {
+/**
+ * Why no checks have arrived yet, and when they are expected. `phase` (from `useCheckPhases`): `no_answer` once the web
+ * stopped waiting for the computer's answer, though the server still says it is checking.
+ */
+export function noChecksLine(
+  c: HealthComputer,
+  now: number,
+  phase?: CheckPhase,
+): { text: string; overdue: boolean } {
   if (c.preflightSupport === 'unsupported') return { text: W.checksTooOld(c.name), overdue: false };
   if (!c.connected || c.preflightSupport === 'unknown')
     return { text: W.checksAfterConnect(c.name), overdue: false };
   const expected = c.checksExpectedAt ?? null;
+  if (c.check.state === 'timed_out' || (c.check.state === 'checking' && phase === 'no_answer'))
+    return { text: W.checksNoAnswer(c.name, formatDateTime(c.check.requestedAt)), overdue: true };
   if (c.check.state === 'checking')
     return { text: W.checksRunning(c.name, formatDateTime(expected ?? c.check.requestedAt)), overdue: false };
-  if (c.check.state === 'timed_out')
-    return { text: W.checksNoAnswer(c.name, formatDateTime(c.check.requestedAt)), overdue: true };
   if (expected && new Date(expected).getTime() > now)
     return { text: W.checksExpected(formatDateTime(expected)), overdue: false };
   return {
@@ -82,32 +90,48 @@ export function noChecksLine(c: HealthComputer, now: number): { text: string; ov
   };
 }
 
-/** "Checks on this computer": the last records, or why none have arrived and when they are expected. */
-export function ChecksBlock({ c }: { c: HealthComputer }) {
+/**
+ * "Checks on this computer": the last records, or why none have arrived and when they are expected. `phase`: while the
+ * computer runs a check it shows the Checking indicator (announced), after the web time-out that it has not answered.
+ */
+export function ChecksBlock({ c, phase = 'idle' }: { c: HealthComputer; phase?: CheckPhase }) {
+  const busy = phase === 'checking';
   if (c.preflight && c.preflight.checks.length > 0) {
     const next = c.checksExpectedAt;
     return (
-      <details className="mt-3 text-sm" data-testid={`checks-${c.id}`}>
-        <summary className="cursor-pointer">{W.checksHere}</summary>
-        <ul className="mt-2 flex flex-col gap-1">
-          {c.preflight.checks.map((r) => (
-            <li key={r.id}>
-              <span className="font-medium">{r.title}</span>
-              <span className="text-subtle">
-                {' '}
-                · {r.state === 'ok' ? 'ok' : r.state === 'optional' ? 'off' : r.state.replace('_', ' ')} ·{' '}
-                {r.detail}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {next && <p className="mt-1 text-xs text-subtle">{W.checksNext(formatDateTime(next))}</p>}
-      </details>
+      <div className="mt-3 text-sm" aria-busy={busy}>
+        {busy && <CheckingIndicator className="mb-1" data-testid={`checks-checking-${c.id}`} />}
+        {phase === 'no_answer' && (
+          <p className="mb-1" data-testid={`checks-no-answer-${c.id}`}>
+            {W.notAnswered}{' '}
+            <Link className="underline" to="/settings">
+              {W.checksAgainFrom}
+            </Link>
+          </p>
+        )}
+        <details data-testid={`checks-${c.id}`}>
+          <summary className="cursor-pointer">{W.checksHere}</summary>
+          <ul className="mt-2 flex flex-col gap-1">
+            {c.preflight.checks.map((r) => (
+              <li key={r.id}>
+                <span className="font-medium">{r.title}</span>
+                <span className="text-subtle">
+                  {' '}
+                  · {r.state === 'ok' ? 'ok' : r.state === 'optional' ? 'off' : r.state.replace('_', ' ')} ·{' '}
+                  {r.detail}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {next && <p className="mt-1 text-xs text-subtle">{W.checksNext(formatDateTime(next))}</p>}
+        </details>
+      </div>
     );
   }
-  const line = noChecksLine(c, Date.now());
+  const line = noChecksLine(c, Date.now(), phase);
   return (
-    <p className="mt-3 text-sm" data-testid={`checks-none-${c.id}`}>
+    <p className="mt-3 text-sm" data-testid={`checks-none-${c.id}`} aria-busy={busy}>
+      {busy && <CheckingIndicator className="mr-2 align-middle" data-testid={`checks-checking-${c.id}`} />}
       <span className="font-medium">{W.checksHere}</span>
       <span className="text-subtle">
         {' '}
