@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { FakeRunner } from './helpers/fake-runner.ts';
-import { MOCK_RUNTIME, ok, pairWorkstation, until, type World, createWorld } from './helpers/world.ts';
+import { createWorld, MOCK_RUNTIME, ok, pairWorkstation, until, type World } from './helpers/world.ts';
 
 let w: World;
 let r: FakeRunner;
@@ -39,9 +39,8 @@ const row = async (ws: string, vault: string) =>
 async function vaultOf(projectId: string, remote: string): Promise<string> {
   const have = await q(`SELECT id FROM vaults WHERE kind = 'project' AND project_id = $1`, [projectId]);
   if (have[0]) return have[0].id as string;
-  return (
-    await ok<any>(owner('POST', '/api/vaults', { kind: 'project', projectId, remoteUrl: remote }), 201)
-  ).id as string;
+  return (await ok<any>(owner('POST', '/api/vaults', { kind: 'project', projectId, remoteUrl: remote }), 201))
+    .id as string;
 }
 
 async function conflict(runner: FakeRunner, vaultId: string, files: string[]) {
@@ -69,8 +68,9 @@ async function status(
 
 describe('projections:rebuild after vault sync conflicts', () => {
   it('open conflict, mixed facts: every workstation_vaults row is the same after the rebuild; one open Desk item', async () => {
-    orgVault = (await ok<any>(owner('POST', '/api/vaults', { kind: 'org', remoteUrl: 'git@x.test:o.git' }), 201))
-      .id;
+    orgVault = (
+      await ok<any>(owner('POST', '/api/vaults', { kind: 'org', remoteUrl: 'git@x.test:o.git' }), 201)
+    ).id;
     projectVault = await vaultOf(w.projectId, 'git@x.test:toy-vault.git');
     await status(r, w.workstationId, orgVault, {
       lastPullAt: '2026-12-01T10:00:00.000Z',
@@ -112,7 +112,10 @@ describe('projections:rebuild after vault sync conflicts', () => {
       last_error: 'paused: sync conflict',
       note_count: 11,
     });
-    expect(await row(w.workstationId, projectVault)).toMatchObject({ local_path: '/vaults/toy', note_count: 7 });
+    expect(await row(w.workstationId, projectVault)).toMatchObject({
+      local_path: '/vaults/toy',
+      note_count: 7,
+    });
     expect(await conflictItems()).toEqual(items);
     const open = await openConflictItems();
     expect(open).toEqual([{ id: wv!.desk_item_id }]);
@@ -160,7 +163,10 @@ describe('projections:rebuild after vault sync conflicts', () => {
     sr.hello({ repos: [], runtimes: MOCK_RUNTIME });
     await sr.waitFor('welcome');
     await conflict(sr, orgVault, ['b.md']);
-    expect(await row(spare.workstationId, orgVault)).toMatchObject({ paused: true, conflict_files: ['b.md'] });
+    expect(await row(spare.workstationId, orgVault)).toMatchObject({
+      paused: true,
+      conflict_files: ['b.md'],
+    });
     sr.close();
     await ok(owner('POST', `/api/workstations/${spare.workstationId}/unlink`));
     const before = await vaultRows();

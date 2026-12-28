@@ -78,7 +78,9 @@ function storeWith(
 
 /** The rows of `table` that the restore keeps (they pass `restoreWhere`), every column, in primary-key order. */
 async function restorable(table: string, where: string, order: string) {
-  return (await q(`SELECT to_jsonb(t) AS r FROM ${table} t WHERE ${where} ORDER BY ${order}`)).map((x) => x.r);
+  return (await q(`SELECT to_jsonb(t) AS r FROM ${table} t WHERE ${where} ORDER BY ${order}`)).map(
+    (x) => x.r,
+  );
 }
 
 /** Changes one non-key column of every row, where one can be changed without breaking a constraint. */
