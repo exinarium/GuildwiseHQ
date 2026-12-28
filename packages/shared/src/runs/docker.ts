@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { runnerCommandText } from '../security/runner-command.ts';
 
 /**
  * Docker for a run environment: the project switch AND the workstation side. One place for the reasons and the words, so
@@ -22,14 +23,22 @@ export const RunDockerAccessSchema = z.object({
 });
 export type RunDockerAccess = z.infer<typeof RunDockerAccessSchema>;
 
-/** Where each switch is changed. */
-export const RUN_DOCKER_PLACES: Record<RunDockerOff, string> = {
-  project: 'Environments > Your app > Notes for DevOps (technical details) > "Branch code may use Docker"',
-  ceiling:
-    'Approvals on this computer > "The most DevOps may get" > "Docker", or `guildwise-runner setup --ceiling-docker on`',
-  docker_none: '`guildwise-runner setup --docker <mode>` on the workstation',
-  setup: 'finish `guildwise-runner setup` on the workstation',
-};
+/**
+ * Builds the runner command of the workstation for a subcommand: `cliHint` in the runner, the workstation's reported
+ * command on the web. The default is the placeholder form, for where the workstation's command is not known.
+ */
+export type RunnerCommandFor = (sub: string) => string;
+const unknownRunnerCommand: RunnerCommandFor = (sub) => runnerCommandText(null, sub).text;
+
+/** Where each switch is changed, with that workstation's own runner command. */
+export function runDockerPlaces(cmd: RunnerCommandFor = unknownRunnerCommand): Record<RunDockerOff, string> {
+  return {
+    project: 'Environments > Your app > Notes for DevOps (technical details) > "Branch code may use Docker"',
+    ceiling: `Approvals on this computer > "The most DevOps may get" > "Docker", or \`${cmd('setup --ceiling-docker on')}\``,
+    docker_none: `\`${cmd('setup --docker <mode>')}\` on the workstation`,
+    setup: `finish \`${cmd('setup')}\` on the workstation`,
+  };
+}
 
 const WHAT: Record<RunDockerOff, string> = {
   project: 'the project switch "Branch code may use Docker" is off',
@@ -41,22 +50,28 @@ const WHAT: Record<RunDockerOff, string> = {
 const isKnownOff = (k: string): k is RunDockerOff => (RUN_DOCKER_OFF as readonly string[]).includes(k);
 
 /** One reason's words; a reason this version does not know gets a plain line with the reason as sent. */
-function offText(k: string): string {
-  if (isKnownOff(k)) return `${WHAT[k]} (change it in: ${RUN_DOCKER_PLACES[k]})`;
+function offText(k: string, cmd: RunnerCommandFor): string {
+  if (isKnownOff(k)) return `${WHAT[k]} (change it in: ${runDockerPlaces(cmd)[k]})`;
   const name = k.trim() || 'unnamed';
   return `Docker is switched off ("${name}", a reason this version does not know yet)`;
 }
 
 /** "the project switch … is off (change it in: …); the workstation's Docker limit is off (change it in: …)". */
-export function runDockerOffText(off: readonly string[]): string {
-  return off.map(offText).join('; ');
+export function runDockerOffText(
+  off: readonly string[],
+  cmd: RunnerCommandFor = unknownRunnerCommand,
+): string {
+  return off.map((k) => offText(k, cmd)).join('; ');
 }
 
 /** The environment's Docker line; null when the runner did not say (older runner). */
-export function runDockerLine(d: RunDockerAccess | null | undefined): string | null {
+export function runDockerLine(
+  d: RunDockerAccess | null | undefined,
+  cmd: RunnerCommandFor = unknownRunnerCommand,
+): string | null {
   if (!d) return null;
   if (d.allowed) return 'Docker: allowed (docker/compose steps run outside the sandbox)';
-  return `Docker: not allowed: ${d.off.length ? runDockerOffText(d.off) : 'reason unknown'}`;
+  return `Docker: not allowed: ${d.off.length ? runDockerOffText(d.off, cmd) : 'reason unknown'}`;
 }
 
 /** Decides it: the project switch AND every local condition. Pure, so the combinations are unit-testable. */

@@ -21,6 +21,7 @@ import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { execa } from 'execa';
 import { TreePins } from '../box/tool-box.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { YTDLP } from './pins.ts';
 import type { Platform } from './types.ts';
 import {
@@ -32,7 +33,7 @@ import {
 } from './user-install.ts';
 
 /** The command a person runs, as the runner user, to install or update yt-dlp. */
-export const YTDLP_INSTALL_COMMAND = 'guildwise-runner extras install yt-dlp';
+export const YTDLP_INSTALL_COMMAND = `${cliHint('extras install yt-dlp')}`;
 
 export const EXTRAS = ['yt-dlp'] as const;
 export type ExtraId = (typeof EXTRAS)[number];
@@ -251,8 +252,6 @@ export async function keepingToolPin<T extends { ok: boolean }>(
       log(`could not record the tool folder: ${String(err)}`);
     }
   } else if (r.ok)
-    log(
-      `${root} changed before this install: it waits for \`guildwise-runner toolchain trust\` (on the Desk)`,
-    );
+    log(`${root} changed before this install: it waits for \`${cliHint('toolchain trust')}\` (on the Desk)`);
   return r;
 }

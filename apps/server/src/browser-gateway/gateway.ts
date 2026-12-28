@@ -14,7 +14,7 @@ import { checkWsOrigin } from '../auth/origin-check.ts';
 import { lookupSession, SESSION_COOKIE } from '../auth/sessions.ts';
 import { projectRole } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
-import { one } from '../db/sql.ts';
+import { one, rows } from '../db/sql.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import {
   accessOf,
@@ -310,6 +310,33 @@ export class BrowserGateway {
         for (const c of this.conns)
           if (c.ready && (c.userId === r.user_id || c.projects.has(r.project_id)))
             this.send(c, { type: 'run.changed', envId });
+      })
+      .catch(() => undefined);
+  }
+
+  /**
+   * A computer sent a new preflight report: the sockets of every organization it works for, and its owner's, refetch
+   * Settings health. The message carries only the computer's id; the refetch applies the access rules again.
+   */
+  preflightChanged(workstationId: string): void {
+    void rows<{ org_id: string | null; user_id: string }>(
+      this.ctx.pool,
+      `SELECT x.org_id, w.user_id FROM workstations w
+         LEFT JOIN LATERAL (
+           SELECT wos.org_id FROM workstation_org_serving wos WHERE wos.workstation_id = w.id AND wos.serving
+           UNION SELECT w.simulation_org_id WHERE w.simulation_org_id IS NOT NULL
+           UNION SELECT a.org_id FROM agents a WHERE a.workstation_id = w.id AND a.status <> 'retired'
+         ) x ON true
+        WHERE w.id = $1`,
+      [workstationId],
+    )
+      .then((list) => {
+        const owner = list[0]?.user_id;
+        if (!owner) return;
+        const orgs = new Set(list.map((r) => r.org_id).filter((o): o is string => !!o));
+        for (const c of this.conns)
+          if (c.ready && (c.userId === owner || (c.viewer.orgId && orgs.has(c.viewer.orgId))))
+            this.send(c, { type: 'preflight.changed', workstationId });
       })
       .catch(() => undefined);
   }

@@ -31,7 +31,7 @@ In a chat about a project, the agent can **read** (never change) the project's o
 
 To let agents compare or look at another repository, the project owner adds it under **Reference repositories** in the project settings (see [Projects](/help/projects#reference-repos)).
 
-**The DevOps engineer is different.** A chat with the DevOps engineer works on your machine as you: when you ask it to install something, build a Docker image or deploy, it does it. It can also turn a longer instruction into a tracked DevOps task. The quickest way in is **Ask DevOps** in the top bar, which attaches the page you are on. See [DevOps and repository hygiene](/help/devops-and-hygiene#devops-engineer).
+**The DevOps engineer is different.** A chat with the DevOps engineer works on your machine as you: when you ask it to install something, build a Docker image or deploy, it does it. It can also turn a longer instruction into a tracked DevOps task. The quickest way in is **Ask DevOps** on a card, a desk item or the workstation (or **Ask DevOps...** in the command palette), which attaches what you are looking at. See [DevOps and repository hygiene](/help/devops-and-hygiene#devops-engineer).
 
 ## Asking the BA {#asking-the-ba}
 

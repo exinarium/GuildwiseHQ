@@ -10,6 +10,7 @@ import {
   type PasskeyApprovalResponse,
   type PasskeyRegistrationOptionsResponse,
   type PasskeyRelayDto,
+  runnerCommandText,
   streamId,
   type WorkstationApprovalsResponse,
   type WorkstationPasskeyDto,
@@ -428,7 +429,7 @@ export async function relayPasskeyApproval(
   if (!isPasskeyKind(item.kind) || !item.passkey)
     throw conflict(
       'passkey_not_allowed',
-      `This needs a yes on the workstation itself: guildwise-runner approve ${item.id}`,
+      `This needs a yes on the workstation itself: ${runnerCommandText(ctx.services.runners.get(workstationId)?.local, `approve ${item.id}`).text}`,
     );
   const now = ctx.clock.now();
   if (Date.parse(item.passkey.expiresAt) <= now.getTime())

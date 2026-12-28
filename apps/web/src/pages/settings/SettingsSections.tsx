@@ -1,4 +1,5 @@
 import { SECTION_WORDS as S } from '../../components/health/words.ts';
+import { AiAccounts } from '../../components/settings/AiAccounts.tsx';
 import { CodeHosting } from '../../components/settings/CodeHosting.tsx';
 import { MorePagesPanel } from '../../components/settings/MorePagesPanel.tsx';
 import { ButtonLink, PageHeader } from '../../components/ui.tsx';
@@ -34,22 +35,11 @@ function Frame({
   );
 }
 
-function Today({ text, to, label }: { text: string; to: string; label: string }) {
-  return (
-    <div className="rounded-[10px] border border-line p-4 text-sm">
-      <p className="text-subtle">{text}</p>
-      <ButtonLink to={to} className="mt-3">
-        {label}
-      </ButtonLink>
-    </div>
-  );
-}
-
 /** s-05 */
 export function SettingsAi() {
   return (
     <Frame title={S.aiTitle} sub={S.aiSub} action={{ label: S.aiAdd, to: '/start/ai' }}>
-      <Today text={S.aiBody} to="/settings/computers" label={S.openComputers} />
+      <AiAccounts />
     </Frame>
   );
 }

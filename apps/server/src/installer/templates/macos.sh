@@ -60,22 +60,25 @@ install_claude_code() {
 
 # macOS baseline (DESIGN deps-without-sudo §1): the Xcode Command Line Tools (compilers, git, make), with the same
 # wait-and-recheck as Docker Desktop below. Not yet tested on hardware.
+xcode_clt_ready() { xcode-select -p >/dev/null 2>&1; }
+
 install_xcode_clt() {
   if xcode-select -p >/dev/null 2>&1; then step_ok "The Xcode Command Line Tools are installed"; return; fi
   [ "${OPT_SKIP_BASELINE}" = 1 ] && die "The Xcode Command Line Tools are missing (--skip-baseline installs nothing)." "Run \`xcode-select --install\`, then run the command again."
   xcode-select --install >/dev/null 2>&1 || true
   interactive || die "The Xcode Command Line Tools are needed; their installer window has opened." "Finish it, then run the command again."
-  while ! xcode-select -p >/dev/null 2>&1; do
-    say "    Finish the Command Line Tools installer window, then press Enter to check again."
-    wait_enter || die "No keyboard to wait on." "Finish the Command Line Tools install, then run the command again."
-  done
+  say "    Finish the Command Line Tools installer window; this step goes on by itself once they are there."
+  # Homebrew, git and Node need them: no skip key, and the time limit ends at the existing stop.
+  wait_required "the Command Line Tools installer to finish" 1800 xcode_clt_ready ||
+    die "The Xcode Command Line Tools are not installed yet (waited 30 minutes); the install cannot go on without them." "Finish the Command Line Tools install (or run \`xcode-select --install\`), then run the installer again."
   step_ok "The Xcode Command Line Tools are installed"
 }
 
 # Docker on a Mac (owner 2026-12-27, replaces 2026-11-21): Docker Desktop is used when it answers. Without it the installer
-# asks once: 1) install Docker Desktop now (the link, a check on Enter, then the question again) or 2) go on without Docker
-# (the Enter default). Going on leaves OPT_DOCKER empty: setup then gives a Mac without Docker Desktop none, and a re-run
-# keeps a Docker choice already made. --docker none skips the question; --docker host waits at the keyboard as before.
+# asks once: 1) install Docker Desktop now (the link, then a wait of at most 10 minutes that S skips) or 2) go on without
+# Docker (the Enter default). Going on leaves OPT_DOCKER empty: setup then gives a Mac without Docker Desktop none, and a
+# re-run keeps a Docker choice already made. --docker none skips the question (reported off); --docker host waits at the
+# keyboard the same way, and a skip or the time limit goes on without Docker.
 # Without a keyboard: --docker host stops with the link; otherwise the runner gets no Docker and nothing waits. Not yet
 # tested on hardware.
 # Waits for Enter at the keyboard; reads one answer into ANSWER at the keyboard (tests replace both).
@@ -83,6 +86,7 @@ wait_enter() { read -r _ </dev/tty; }
 read_answer() { ANSWER=""; printf '%s' "$1"; read -r ANSWER </dev/tty; }
 
 DOCKER_DESKTOP_URL="https://www.docker.com/products/docker-desktop/"
+DOCKER_LATER="install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then run the installer again with --docker host --accept-root-equivalent"
 
 # Asks the two choices. Returns 0 for install now (1), 1 for go on without Docker (2, Enter, or no answer at all).
 docker_desktop_choice() {
@@ -97,7 +101,7 @@ docker_desktop_choice() {
 }
 
 wait_for_docker_desktop() {
-  [ "${OPT_DOCKER}" = none ] && { note "Docker skipped (--docker none)."; return 0; }
+  [ "${OPT_DOCKER}" = none ] && { step_off "--docker none"; return 0; }
   desktop_docker_answers && { good "Docker Desktop is running"; return 0; }
   if ! interactive; then
     [ "${OPT_DOCKER}" = host ] && die "Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then run the command again." "Or run the setup command with --docker none."
@@ -105,26 +109,24 @@ wait_for_docker_desktop() {
     return 0
   fi
   if [ "${OPT_DOCKER}" = host ]; then
-    # Docker was asked for by flag: wait for it, as before.
-    while ! desktop_docker_answers; do
-      say "    Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
-      wait_enter || die "No keyboard to wait on." "Install Docker Desktop, then run the command again."
-    done
-    good "Docker Desktop is running"
+    # Docker was asked for by flag: wait for it. A skip or the time limit goes on without Docker (setup with --docker
+    # host and no answering socket would fail).
+    say "    Docker Desktop is needed: install it from ${DOCKER_DESKTOP_URL} and start it."
+    if wait_until "Docker Desktop to start" 600 "${DOCKER_LATER}" desktop_docker_answers; then good "Docker Desktop is running"; return 0; fi
+    OPT_DOCKER=""; OPT_ACCEPT_ROOT_EQ=0
     return 0
   fi
   say "    Docker Desktop was not found. Docker lets agents run their work in isolated containers; you can add it later."
-  while :; do
-    if ! docker_desktop_choice; then
-      # OPT_DOCKER stays empty on purpose: setting it to none would make a re-run of a Mac that already chose Docker fail.
-      note "Going on without Docker. The end of setup says how to add it later."
-      return 0
-    fi
-    say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL}, start it, then press Enter to check again."
-    wait_enter || true
-    if desktop_docker_answers; then good "Docker Desktop is running"; return 0; fi
-    say "    Docker Desktop is not answering yet."
-  done
+  # OPT_DOCKER stays empty on purpose when going on: setting it to none would make a re-run of a Mac that already chose
+  # Docker fail.
+  if ! docker_desktop_choice; then
+    note "Going on without Docker. The end of setup says how to add it later."
+    return 0
+  fi
+  say "    Install Docker Desktop from ${DOCKER_DESKTOP_URL} and start it."
+  # a skip or the time limit goes on without Docker, like choice 2
+  if wait_until "Docker Desktop to start" 600 "${DOCKER_LATER}" desktop_docker_answers; then good "Docker Desktop is running"; fi
+  return 0
 }
 
 # A Mac runner without Docker: the end summary says how to add Docker later (the warning is listed again there).
@@ -142,7 +144,7 @@ install_pdf_renderer() {
   if [ "$rc" = 0 ]; then good "PDF renderer installed"; return; fi
   # exit 2: nothing a person can repair here
   if [ "$rc" = 2 ]; then step_warn "PDF copies of form answers are not available on this computer until Guildwise is updated."; return; fi
-  step_warn "Could not install the PDF renderer. PDF copies of form answers stay off until \`guildwise-runner pdf-renderer install\` succeeds."
+  step_warn "Could not install the PDF renderer. PDF copies of form answers stay off until \`$(runner_cmd) pdf-renderer install\` succeeds."
 }
 
 service_path() {
@@ -241,12 +243,12 @@ main() {
   step "Installing the Guildwise app"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
+  step "Choosing your code folder"; add_repo_folders
+  step "Setting local permissions"; set_local_permissions; docker_later_hint
   step "Installing GitHub's sign-in tool"; install_gh
   step "Installing the PDF renderer"; install_pdf_renderer
-  step "Choosing your code folder"; add_repo_folders
   step "Sign in to your AI"; sign_in_to_claude
   step "Connect your code"; connect_code
-  step "Setting local permissions"; set_local_permissions; docker_later_hint
   step "Starting the Guildwise app and checking everything"
   install_service
   if wait_until_connected; then good "The Guildwise app is connected to ${SERVER_URL}"; report "Connected" ok "Guildwise app connected"; open_approvals_page

@@ -353,6 +353,174 @@ describe('Add a workstation: the code is asked for only on a click (GWP-801)', (
   });
 });
 
+describe('Add a workstation: the step the installer is really at', () => {
+  let clock = 0;
+  const step = (name: string, st: string, detail = '', extra: Record<string, unknown> = {}) => ({
+    step: name,
+    status: st,
+    detail,
+    at: new Date(Date.UTC(2026, 9, 7, 8, 30, clock++)).toISOString(),
+    ...extra,
+  });
+  /** The reports of a Linux run up to the safety choice, in the installer's order. */
+  const upToSafety = () => [
+    step('installer', 'start', 'linux'),
+    step('Pairing with Guildwise HQ', 'start'),
+    step('Paired', 'ok', 'Desk'),
+    step('Choosing your code folder', 'start'),
+    step('Setting local permissions', 'start'),
+  ];
+  const paired = (steps: unknown[]) => ({
+    ...baseStatus('paired'),
+    workstationId: ID(5),
+    workstationName: 'Desk',
+    steps,
+  });
+  const open = async () => {
+    const user = userEvent.setup();
+    wrap();
+    await user.click(await screen.findByTestId('add-workstation-empty'));
+    await user.click(await screen.findByTestId('get-install-command'));
+    await screen.findByTestId('install-command');
+  };
+  const row = (name: string) =>
+    within(screen.getByTestId('terminal-steps'))
+      .getAllByTestId('terminal-step')
+      .find((li) => li.getAttribute('data-step') === name);
+  const busyRows = () =>
+    within(screen.getByTestId('terminal-steps'))
+      .getAllByTestId('terminal-step')
+      .filter((li) => ['busy', 'waiting'].includes(li.getAttribute('data-state') ?? ''));
+
+  beforeEach(() => {
+    clock = 0;
+  });
+
+  it('(a) waiting on Connect your code: says so, highlights that step and not Health checks', async () => {
+    status = paired([
+      ...upToSafety(),
+      step("Installing GitHub's sign-in tool", 'start'),
+      step('Installing the PDF renderer', 'start'),
+      step('Sign in to your AI', 'start'),
+      step('Sign in to your AI', 'ok'),
+      step('Connect your code', 'start'),
+      step('Connect your code', 'waiting', "GitHub's sign-in code, then your approval in a browser", {
+        limitSeconds: 30,
+      }),
+    ]);
+    await open();
+    const now = await screen.findByTestId('install-now', {}, { timeout: 5000 });
+    expect(now).toHaveAttribute('data-state', 'waiting');
+    expect(now).toHaveTextContent('Your terminal is waiting for you: connect your code');
+    expect(now).toHaveTextContent(
+      "Waiting for GitHub's sign-in code, then your approval in a browser (at most 30 seconds).",
+    );
+    expect(now).not.toHaveTextContent(/press/i);
+    expect(row('Connect your code')).toHaveAttribute('aria-current', 'step');
+    expect(row('Connect your code')).toHaveAttribute('data-state', 'waiting');
+    expect(busyRows()).toHaveLength(1);
+    expect(screen.getByTestId('stage-checks')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('stage-checks')).not.toHaveAttribute('data-done');
+    expect(screen.getByTestId('stage-paired')).toHaveAttribute('data-done', 'true');
+    expect(screen.getByTestId('stage-paired')).toHaveTextContent('Paired as Desk');
+    expect(within(screen.getByLabelText('Progress')).queryByRole('status')).toBeNull();
+  });
+
+  it('(b) a skipped step shows Skipped and the next reported step is current', async () => {
+    status = paired([
+      ...upToSafety(),
+      step('Connect your code', 'start'),
+      step('Connect your code', 'waiting', "GitHub's sign-in code"),
+      step('Connect your code', 'skipped', 'GitHub did not answer'),
+      step('Starting the runner and checking everything', 'start'),
+    ]);
+    await open();
+    await screen.findByTestId('terminal-steps', {}, { timeout: 5000 });
+    const skipped = row('Connect your code');
+    expect(skipped).toHaveAttribute('data-state', 'skipped');
+    expect(skipped).toHaveTextContent('Skipped');
+    expect(skipped).toHaveTextContent('GitHub did not answer');
+    expect(skipped).not.toHaveAttribute('aria-current');
+    expect(row('Starting the runner and checking everything')).toHaveAttribute('aria-current', 'step');
+    expect(screen.getByTestId('install-now')).toHaveTextContent(
+      'Now on your computer: Starting the runner and checking everything',
+    );
+    expect(busyRows()).toHaveLength(1);
+  });
+
+  it('(c) Docker switched off shows Off, and the safety choice stays the current step', async () => {
+    status = paired([...upToSafety(), step('Docker', 'off', '--docker none')]);
+    await open();
+    await screen.findByTestId('terminal-steps', {}, { timeout: 5000 });
+    const docker = row('Docker');
+    expect(docker).toHaveAttribute('data-state', 'off');
+    expect(docker).toHaveTextContent('Off');
+    expect(docker).toHaveTextContent('--docker none');
+    expect(docker).not.toHaveAttribute('aria-current');
+    expect(row('Setting local permissions')).toHaveAttribute('aria-current', 'step');
+    expect(busyRows()).toHaveLength(1);
+  });
+
+  it('(d) the steps follow the installer order: safety choice after pairing, then the sign-ins', async () => {
+    status = paired([
+      ...upToSafety(),
+      step("Installing GitHub's sign-in tool", 'start'),
+      step('Installing the PDF renderer', 'start'),
+      step('Sign in to your AI', 'start'),
+      step('Connect your code', 'start'),
+    ]);
+    await open();
+    await screen.findByTestId('terminal-steps', {}, { timeout: 5000 });
+    const names = within(screen.getByTestId('terminal-steps'))
+      .getAllByTestId('terminal-step')
+      .map((li) => li.getAttribute('data-step'));
+    expect(names).toEqual([
+      'Pairing with Guildwise HQ',
+      'Choosing your code folder',
+      'Setting local permissions',
+      "Installing GitHub's sign-in tool",
+      'Installing the PDF renderer',
+      'Sign in to your AI',
+      'Connect your code',
+    ]);
+  });
+
+  it('(e) an older installer: paired with no step reports shows nothing busy after pairing', async () => {
+    status = paired([]);
+    await open();
+    await waitFor(
+      () => expect(screen.getByTestId('install-progress')).toHaveAttribute('data-state', 'paired'),
+      {
+        timeout: 5000,
+      },
+    );
+    expect(screen.getByTestId('stage-paired')).toHaveAttribute('data-done', 'true');
+    for (const id of ['paired', 'checks', 'done'])
+      expect(screen.getByTestId(`stage-${id}`)).not.toHaveAttribute('aria-current');
+    expect(within(screen.getByLabelText('Progress')).queryByRole('status')).toBeNull();
+    expect(screen.queryByTestId('install-now')).toBeNull();
+    expect(screen.queryByTestId('terminal-steps')).toBeNull();
+  });
+
+  it('(e) an older installer with start/ok reports: only the reported step is busy', async () => {
+    status = {
+      ...baseStatus('running'),
+      steps: [
+        step('installer', 'start', 'linux'),
+        step('Checking this computer', 'start'),
+        step('Checking this computer', 'ok'),
+        step('Downloading the runner', 'start'),
+      ],
+    };
+    await open();
+    await screen.findByTestId('terminal-steps', {}, { timeout: 5000 });
+    expect(busyRows().map((li) => li.getAttribute('data-step'))).toEqual(['Downloading the runner']);
+    expect(row('Checking this computer')).toHaveAttribute('data-state', 'done');
+    for (const id of ['paired', 'checks', 'done'])
+      expect(screen.getByTestId(`stage-${id}`)).not.toHaveAttribute('aria-current');
+  });
+});
+
 describe('installer guide data', () => {
   it('detects the system from the browser', () => {
     expect(detectOs({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32' })).toBe(

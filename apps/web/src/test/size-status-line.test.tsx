@@ -37,7 +37,20 @@ describe('hard size check line (GWP-211)', () => {
   it('no token: names the command to run, in a copyable element', () => {
     render(<SizeStatusLine sizeStatus={dto({ state: 'no_token' })} />);
     expect(line()).toHaveTextContent('no workstation has a status token');
-    expect(screen.getByText('guildwise-runner status-token github').tagName).toBe('CODE');
+    // no single known workstation: the placeholder command and the help line
+    expect(screen.getByText('<runner command> status-token github').tagName).toBe('CODE');
+    expect(line()).toHaveTextContent('Settings › Computers shows the exact command of each computer.');
+  });
+
+  it("no token, with the project's only workstation known: its own command, no help line", () => {
+    render(
+      <SizeStatusLine
+        sizeStatus={dto({ state: 'no_token' })}
+        w={{ localAuthority: { shortCli: 'guildwise-runner-uat' } }}
+      />,
+    );
+    expect(screen.getByText('guildwise-runner-uat status-token github').tagName).toBe('CODE');
+    expect(line()).not.toHaveTextContent('Settings › Computers');
   });
 
   it('no runner: says it waits for a workstation', () => {

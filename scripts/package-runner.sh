@@ -90,6 +90,7 @@ AOM_RUNNER_BUILD_PUBKEY="$BUILD_PUBKEY" pnpm --filter @aom/runner build
 PKG="$STAGE/aom-runner"
 mkdir -p "$PKG"
 cp -r apps/runner/dist "$PKG/dist"
+rm -f "$PKG/dist/.build-stamp.json"
 cp apps/runner/README.md "$PKG/README.md"
 # Licences of the tree-sitter parser and grammars in dist/grammars (docs/design/project-graphs.md owner decision 7).
 cp apps/runner/THIRD_PARTY_NOTICES "$PKG/THIRD_PARTY_NOTICES"

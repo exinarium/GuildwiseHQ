@@ -7,7 +7,7 @@ import { entryDir, loadIndex } from '../pairings.ts';
 import { daemonSocket, dockerAdminArgs, writeDockerChoice } from '../policy/docker-env.ts';
 import { maintenanceOff, maintenanceOn } from '../policy/grants.ts';
 import { sealMarkerFor } from '../policy/integrity.ts';
-import { localCli } from '../policy/local-command.ts';
+import { cliHint, hintText, prefixFor } from '../policy/local-command.ts';
 import { auditMaintenance, MAINTENANCE_WORDS, maintenanceOnFor } from '../policy/maintenance.ts';
 import { PIN_COMMIT_ALL, type Policy } from '../policy/schema.ts';
 import type { Executor } from '../toolchain/exec.ts';
@@ -141,13 +141,17 @@ export function pairingDirsOf(dataRoot: string): string[] {
 export function dedicatedSetupCommand(platform: NodeJS.Platform, instance: string | null): string {
   const user = dedicatedUserOf(instance);
   const home = platform === 'darwin' ? `/var/${user}` : `/home/${user}`;
-  return `${localCli({ username: user, home })} setup`;
+  return hintText(prefixFor({ username: user, home }), 'setup');
 }
+
+/** A command to run later as this runner user: its short command when in place, else the full form. */
+const setupHint = (deps: Pick<SetupDeps, 'username' | 'home'>, sub: string): string =>
+  hintText(prefixFor({ username: deps.username, home: deps.home }), sub);
 
 export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<SetupResult> {
   if (deps.uid === 0)
     throw new SetupError(
-      `\`guildwise-runner setup\` refuses to run as root. Run it as the runner user (\`${dedicatedSetupCommand(deps.platform, opts.instance ?? null)}\`); the root steps it needs are printed for \`guildwise-admin\`.`,
+      `\`${cliHint('setup')}\` refuses to run as root. Run it as the runner user (\`${dedicatedSetupCommand(deps.platform, opts.instance ?? null)}\`); the root steps it needs are printed for \`guildwise-admin\`.`,
     );
   // a named instance is the user it runs as (guildwise-runner-<name>); --instance may only confirm it
   const ownInstance = instanceOfUser(deps.username);
@@ -268,7 +272,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     const level = await askSafetyLevel(deps.prompter, say);
     choices = presetChoices({ ...choices, codeFolders: code.folders }, level);
     say(
-      `${level === 'balanced' ? 'Balanced' : 'Strict'}: see the 12 settings behind this choice: ${localCli({ username: deps.username, home: deps.home })} setup`,
+      `${level === 'balanced' ? 'Balanced' : 'Strict'}: see the 12 settings behind this choice: ${setupHint(deps, 'setup')}`,
     );
     // GW2-07 1.1: right after the safety choice, once per organization nobody has answered for; the runner sends it
     let devopsOffered = false;
@@ -582,16 +586,13 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       say(
         r.ok
           ? `  video transcripts yt-dlp installed in the runner's own folder (${r.detail})`
-          : `  video transcripts yt-dlp not installed: ${r.detail}. Later: ${localCli({ username: deps.username, home: deps.home })} extras install yt-dlp`,
+          : `  video transcripts yt-dlp not installed: ${r.detail}. Later: ${setupHint(deps, 'extras install yt-dlp')}`,
       );
-    } else
-      say(
-        `  video transcripts run later: ${localCli({ username: deps.username, home: deps.home })} extras install yt-dlp`,
-      );
+    } else say(`  video transcripts run later: ${setupHint(deps, 'extras install yt-dlp')}`);
   } else say('  video transcripts off (yt-dlp not installed)');
   // item 11: the end-to-end test browser in the shared browser cache (opt-in; never a package install, never a failure)
   if (choices.e2eBrowserSupported) {
-    const later = `The environment check installs it when a project needs it (Check again), or run ${localCli({ username: deps.username, home: deps.home })} setup --with-playwright-browser`;
+    const later = `The environment check installs it when a project needs it (Check again), or run ${setupHint(deps, 'setup --with-playwright-browser')}`;
     if (choices.e2eBrowserInstalled) say('  E2E browser      already installed in the shared browser cache');
     else if (!choices.e2eBrowser)
       say('  E2E browser      not installed now (the environment check installs it when a project needs it)');
@@ -619,14 +620,14 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
   if (written.docker === 'shared' && !(keep && written.sharedDocker)) {
     say(`Then, as ${deps.username}, record the shared Docker daemon in the sealed policy:`);
     say(
-      `  ${localCli({ username: deps.username, home: deps.home })} policy record-shared-docker${mode === 'current' ? '   (after logging out and in again, so the new group counts)' : ''}`,
+      `  ${setupHint(deps, 'policy record-shared-docker')}${mode === 'current' ? '   (after logging out and in again, so the new group counts)' : ''}`,
     );
   }
   note('');
   note(`Sign in as ${deps.username} where the runner needs it (logins are never copied from another user):`);
   if (deps.platform === 'darwin' && mode === 'dedicated') {
     note(
-      '  claude setup-token   then: guildwise-runner auth oauth-token   (a daemon user has no login keychain)',
+      `  claude setup-token   then: ${cliHint('auth oauth-token')}   (a daemon user has no login keychain)`,
     );
     note(GITHUB_OPTIONAL);
   } else {

@@ -12,6 +12,8 @@ const json = (body: unknown, status = 200) =>
 
 let cloud: unknown[] = [];
 let hasDocker = true;
+/** The workstation list (what each paired runner reported about its command). */
+let stations: unknown[] = [];
 let calls: Array<{ method: string; url: string; body?: unknown }> = [];
 const dto = (over: Record<string, unknown> = {}) => ({
   id: ID(50),
@@ -37,6 +39,7 @@ const dto = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   cloud = [];
+  stations = [];
   hasDocker = true;
   calls = [];
   vi.stubGlobal(
@@ -60,7 +63,7 @@ beforeEach(() => {
           features: { mockUi: false },
           activeOrg: { id: ID(2), name: 'Acme', role: 'owner' },
         });
-      if (url === '/api/workstations') return json({ workstations: [] });
+      if (url === '/api/workstations') return json({ workstations: stations });
       if (url === '/api/cloud-workstations')
         return json({ cloudWorkstations: cloud, hasDockerCapableWorkstation: hasDocker });
       if (url === '/api/cloud-workstations/github/connection') return json({ connected: false, login: null });
@@ -122,9 +125,33 @@ describe('cloud workstations', () => {
         monthlyEstimateUsd: 12,
       }),
     ];
+    // the paired workstation (ID(60)) has its short command in place
+    stations = [
+      {
+        id: ID(60),
+        userId: ID(1),
+        name: 'Studio VPS',
+        status: 'active',
+        connected: true,
+        runtimes: [],
+        repos: [],
+        localAuthority: {
+          localPolicy: true,
+          setupPending: false,
+          startupRefused: null,
+          held: [],
+          shortCli: 'guildwise-runner',
+        },
+      },
+    ];
     wrap();
     const card = await screen.findByTestId('cloud-Studio VPS');
-    expect(screen.getByTestId('vps-next-step')).toHaveTextContent('guildwise-runner auth api-key');
+    await waitFor(() =>
+      expect(screen.getByTestId('vps-next-step')).toHaveTextContent(
+        'read -rs K; printf %s "$K" | guildwise-runner auth api-key. Guildwise never sees it.',
+      ),
+    );
+    expect(screen.getByTestId('vps-next-step')).not.toHaveTextContent('Settings › Computers');
     expect(card).not.toHaveTextContent('Wake');
     expect(screen.queryByTestId('docker-notice')).toBeNull();
   });

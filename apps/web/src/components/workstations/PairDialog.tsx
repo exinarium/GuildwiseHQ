@@ -3,9 +3,10 @@ import { usePairingCode } from '../../api/queries/workstations.ts';
 import { copyText } from '../../lib/secure.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { Button, Dialog, ErrorBox, useToast } from '../ui.tsx';
+import { anyRunnerCommand, RunnerCommand } from './RunnerCommand.tsx';
 
 export function pairCommand(code: string, origin: string = location.origin): string {
-  return `guildwise-runner pair --server ${origin} --code ${code} --name "My workstation"`;
+  return `${anyRunnerCommand(`pair --server ${origin} --code ${code} --name`)} "My workstation"`;
 }
 
 export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -71,8 +72,8 @@ export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             {copied ? 'Copied' : 'Copy command'}
           </Button>
           <p className="text-xs text-subtle">
-            Then run <code className="font-mono">guildwise-runner start</code>. This page updates when it
-            connects. The older name <code className="font-mono">aom-runner</code> still works too.
+            Then run <RunnerCommand w={null} sub="start" />. This page updates when it connects. The older
+            name <code className="font-mono">aom-runner</code> still works too.
           </p>
         </div>
       )}
