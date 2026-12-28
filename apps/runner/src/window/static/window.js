@@ -1537,14 +1537,12 @@
     mq.addEventListener('change', theme);
     const hello = await api('GET', '/api/hello');
     if (hello.status !== 200) {
-      document
-        .getElementById('app')
-        .replaceChildren(
-          h('p', {
-            class: 'error',
-            text: 'Open this page at the 127.0.0.1 address the Guildwise app shows.',
-          }),
-        );
+      document.getElementById('app').replaceChildren(
+        h('p', {
+          class: 'error',
+          text: 'Open this page at the 127.0.0.1 address the Guildwise app shows.',
+        }),
+      );
       return;
     }
     S.hello = hello.data;
