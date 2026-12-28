@@ -98,7 +98,7 @@ describe('validating a Bedrock credential with a source', () => {
     expect(validateBackendFields('bedrock', { ...R, ...PAIR, sessionToken: 't' })).toBeNull();
     expect(validateBackendFields('bedrock', { ...R, bearerToken: 'k', ...PAIR })).toMatch(/not both/);
     expect(validateBackendFields('bedrock', R)).toBe(
-      'enter a Bedrock API key, an AWS access key, or an AWS profile of this workstation',
+      'enter a Bedrock API key, an AWS access key, or an AWS profile of this computer',
     );
   });
 });

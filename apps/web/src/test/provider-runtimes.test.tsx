@@ -188,6 +188,9 @@ describe('the workstation: whose key is in effect, and Claude Code on another ba
     );
     expect(within(screen.getByTestId('backend-gateway')).getByText('Organization key')).toBeInTheDocument();
     expect(screen.queryByTestId('backend-warning-bedrock')).toBeNull();
+    const backends = screen.getByTestId('claude-backends');
+    expect(backends).toHaveTextContent('encrypted for the Guildwise app on this computer');
+    expect(backends.textContent).not.toMatch(/\b(runner|sandbox|workstation)\b/i);
   });
 
   it('tells an older runner to update for the backends', () => {
