@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -35,6 +36,7 @@ import {
   isCodexAuthFailureText,
 } from '../src/adapters/codex-stream-parser.ts';
 import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
+import { CODEX_DEF, LoginAccountRegistry } from '../src/adapters/login-accounts.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
 import type { ChatStartInput, RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
 import type { codexResponseGate } from '../src/box/codex-exec-gate.ts';
@@ -572,6 +574,79 @@ describe('codex adapter: a shift on a fake codex binary', () => {
         unregisterSecret(t);
       }
       void x;
+    });
+  });
+
+  describe('the main sign-in is signed out while a shift runs', () => {
+    const AUTH_401 = [
+      j({ type: 'thread.started', thread_id: 't1' }),
+      j({ type: 'turn.failed', error: { message: 'unexpected status 401 Unauthorized' } }),
+    ];
+    /** A rig whose host knows the main account, as the runner's does. */
+    const withAccounts = (mode: FakeMode) => {
+      const r = rig({ mode });
+      const home = dirname(dirname(r.login));
+      const accounts = new LoginAccountRegistry({
+        def: CODEX_DEF,
+        home,
+        accounts: () => [],
+        mainFolder: () => dirname(r.login),
+      });
+      (r.adapter as unknown as { host: CodexHost }).host.accounts = accounts;
+      return { r, accounts };
+    };
+    /** Starts a session that runs until released, signs the owner out meanwhile, then lets it end. */
+    const signOutDuring = async (r: Rig, release: string) => {
+      const session = await r.adapter.start(shiftInput(r, { prompt: 'Work card ABC-1 WAIT' }));
+      const events = drain(session);
+      const deadline = Date.now() + 10_000;
+      while (r.fake.calls().length === 0 && Date.now() < deadline) await new Promise((s) => setTimeout(s, 20));
+      rmSync(r.login, { force: true });
+      writeFileSync(release, '');
+      return events;
+    };
+
+    it('ends normally on its private copy, and its refreshed copy never brings the sign-in back', async () => {
+      const r = rig();
+      const release = join(r.root, 'release');
+      r.fake.setMode({
+        lines: OK_LINES,
+        waitFile: release,
+        authTo: j({ tokens: { access_token: 'refreshed' }, last_refresh: '2026-06-01T00:00:00Z' }),
+      });
+      const events = await signOutDuring(r, release);
+      expect(events.at(-1)).toEqual({ kind: 'exit', code: 0 });
+      expect(existsSync(r.login)).toBe(false);
+      // the next shift takes the existing not-signed-in path at once, it does not wait
+      await expect(r.adapter.start(shiftInput(r))).rejects.toThrow(/not signed in/);
+    });
+
+    it('a login failure after the sign-out counts as not signed in, not as an expired login', async () => {
+      const { r, accounts } = withAccounts({ lines: OK_LINES });
+      const release = join(r.root, 'release');
+      expect(accounts.main.auth.state).toBe('ok');
+      r.fake.setMode({ lines: AUTH_401, exit: 1, waitFile: release });
+      const events = await signOutDuring(r, release);
+      expect(events.at(-1)).toMatchObject({ kind: 'exit', authFailed: true });
+      expect(accounts.main.auth.state).toBe('none');
+    });
+
+    it('a login failure with the sign-in still there is still an expired login', async () => {
+      const { r, accounts } = withAccounts({ lines: AUTH_401, exit: 1 });
+      await drain(await r.adapter.start(shiftInput(r)));
+      expect(accounts.main.auth.state).toBe('expired');
+    });
+
+    it('preparing a session without the owner’s sign-in removes the agent’s old copy', async () => {
+      const r = rig();
+      await drain(await r.adapter.start(shiftInput(r)));
+      const mine = join(codexHomeOf(r.sandbox), 'auth.json');
+      expect(existsSync(mine)).toBe(true);
+      rmSync(r.login);
+      await (r.adapter as unknown as { prepareLogin: (h: string) => Promise<void> }).prepareLogin(
+        codexHomeOf(r.sandbox),
+      );
+      expect(existsSync(mine)).toBe(false);
     });
   });
 
