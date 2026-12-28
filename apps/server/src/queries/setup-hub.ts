@@ -53,6 +53,8 @@ export interface HubViewer {
   userId: string;
   manager: boolean;
   business: boolean;
+  /** This person was already shown the setup hub once (`users.setup_start_seen_at`): `/` no longer sends them there. */
+  startSeen?: boolean;
 }
 
 const AI_LABEL: Record<string, string> = {
@@ -252,7 +254,7 @@ export function buildSetupHub(f: SetupHubFacts, viewer: HubViewer): SetupHub {
     requiredCount: required.length,
     allRequiredDone,
     resumeAt,
-    landOnStart: !allRequiredDone && !projectDone,
+    landOnStart: !viewer.startSeen && !allRequiredDone && !projectDone,
     desktopSystems: f.desktopSystems ?? [],
   };
 }

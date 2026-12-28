@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Navigate } from 'react-router';
-import { useSetupChecklist } from '../api/queries/setup.ts';
+import { useMarkSetupStartSeen, useSetupChecklist } from '../api/queries/setup.ts';
 import { HubStepRow } from '../components/setup/HubStepRow.tsx';
 import { HUB_COPY, hubLead } from '../components/setup/hubCopy.ts';
 import { SetupFrame } from '../components/setup/SetupFrame.tsx';
@@ -27,6 +27,15 @@ export function SetupHub() {
     el.focus({ preventScroll: true });
     el.scrollIntoView?.({ block: 'nearest' });
   }, [resumeAt]);
+  // The setup opens by itself only once per person: say so as soon as the hub shows while `/` would send them here.
+  const markSeen = useMarkSetupStartSeen();
+  const marked = useRef(false);
+  const landOnStart = hub?.landOnStart === true;
+  useEffect(() => {
+    if (!landOnStart || marked.current) return;
+    marked.current = true;
+    markSeen.mutate();
+  }, [landOnStart, markSeen]);
 
   if (q.isPending)
     return (
@@ -78,13 +87,12 @@ export function SetupHub() {
             ))}
           </ul>
         )}
-        {done && (
-          <div className="mt-6">
-            <ButtonLink to="/home" variant="primary" data-testid="hub-go-home">
-              {HUB_COPY.goHome}
-            </ButtonLink>
-          </div>
-        )}
+        {/* The person can leave at any step: Home then shows "Finish setting up" until the four are done. */}
+        <div className="mt-6">
+          <ButtonLink to="/home" variant={done ? 'primary' : 'link'} data-testid="hub-go-home">
+            {HUB_COPY.goHome}
+          </ButtonLink>
+        </div>
         <section
           aria-labelledby="hub-installed-h"
           className="mt-8 rounded-card border border-line bg-surface p-4"
