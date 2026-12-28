@@ -264,7 +264,11 @@ describe('github.access changes (limit and default owner)', () => {
     const other = signedIn();
     applyAccessChange(other, 'github.com', { limit: { mode: 'all', repos: [] }, defaultOwner: 'pawsome' });
     recordSignIn(other, 'github.com', { login: 'someone', id: 99 }, ['someone'], PROFILE);
-    expect(accessFacts(other.read())).toMatchObject({ defaultOwner: 'someone', confirmed: false });
+    expect(accessFacts(other.read())).toMatchObject({
+      limit: { mode: 'created', repos: [] },
+      defaultOwner: 'someone',
+      confirmed: false,
+    });
 
     const lost = signedIn();
     applyAccessChange(lost, 'github.com', { limit: { mode: 'all', repos: [] }, defaultOwner: 'pawsome' });
