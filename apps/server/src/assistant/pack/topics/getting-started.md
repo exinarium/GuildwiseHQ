@@ -6,7 +6,7 @@ Signing up or in, the guided tour, the setup page, the sidebar, the command pale
 - Your settings: Settings (sidebar, bottom) opens on Is everything working?: one line for each thing your team depends on (computers, AI account, code hosting, tools, phone and watch, approval passkey), with one button on each line that is not green.…
 - First login: There are two ways in:
 - Forgot your password: On the sign-in page click Forgot your password? and type your email. We send a link that works once and expires after an hour. Choose a new password (12 or more characters); you are signed out everywhere else, then sign in with the new one.…
-- The tour: The first time you sign in, Guildwise HQ starts a guided tour. It covers the main menu (Home, Desk, Projects, Team), the health line, Settings, search, the page help, Ask DevOps and Help. The tour takes you to each area, shows you what is there and what you can do.
+- The tour: The first time you sign in, Guildwise HQ starts a guided tour. It covers the main menu (Home, Desk, Projects, Team), the health line, Settings, search, the page help and Help. The tour takes you to each area, shows you what is there and what you can do.
 - The setup page: A new organization opens on the setup page (/start). It takes you through four steps, in order, and remembers where you stopped: leave at any time, and when you come back (or reload) it carries on at the first step that is not done.
 - The sidebar: The left side of the app holds the main menu. From the top:
 - Command palette: Press Ctrl K (Windows, Linux) or Cmd K (macOS) anywhere in the app to open the command palette: a search box that finds pages, actions and help topics.
