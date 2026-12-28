@@ -44,10 +44,10 @@ describe('navigation', () => {
     // the pages on Settings > More pages (Settings itself lights up on all of them)
     const all = buildNav({ projectKey: 'SHOP', canManage: true }).moved;
     const lit = (path: string) => all.filter((e) => isActive(e, path)).map((e) => e.id);
-    expect(lit('/workstations/w1/integrations')).toEqual(['integrations']);
+    expect(lit('/settings/computers/w1/integrations')).toEqual(['integrations']);
     expect(lit('/integrations')).toEqual(['integrations']);
-    expect(lit('/workstations')).toEqual(['workstations']);
-    expect(lit('/workstations/w1')).toEqual(['workstations']);
+    expect(lit('/settings/computers')).toEqual(['workstations']);
+    expect(lit('/settings/computers/w1')).toEqual(['workstations']);
   });
 });
 

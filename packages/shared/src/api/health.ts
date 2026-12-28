@@ -46,6 +46,8 @@ export const HealthComputerSchema = z.object({
   /** `unsupported`: the runner on it predates the preflight report; `unknown`: it never connected. */
   preflightSupport: z.enum(['yes', 'unsupported', 'unknown']),
   check: z.object({ state: HealthCheckStateSchema, requestedAt: IsoTime.nullable() }),
+  /** When the next check report is due (may be past: overdue). null: not connected, or its runner cannot report. */
+  checksExpectedAt: IsoTime.nullable().optional(),
   agentsWorking: z.number().int(),
   agentCount: z.number().int(),
   /** The work that waits for it; only for a computer that is offline. */

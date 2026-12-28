@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 // Backlog #76: the shift limit control on the Workstations page.
 

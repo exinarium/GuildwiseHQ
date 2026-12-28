@@ -48,7 +48,7 @@ This usually happens when you and an agent edit the same file at the same time. 
 
 The repository must be listed under the workstation, and the agent must have the role and workstation assigned. Check:
 
-- **Workstations**: open the workstation on the Workstations page and see if the repository is listed under **Repositories**.
+- **Workstations**: open the workstation on the Computers page and see if the repository is listed under **Repositories**.
 - **Agents**: go to the agent's card and check its workstation, role, seniority and allowed projects (**Projects**).
 
 The warning icon on the card says which of these it is (see [Board and cards](/help/board-and-cards#why-a-card-does-not-move)). If you just added a repository folder to the runner, it is re-scanned when the runner connects and every 10 minutes.
@@ -108,7 +108,7 @@ The agent reported work outside the scope of its role. Check:
 
 ## Git host says "Token refused" {#token-refused}
 
-The badge on the Workstations page shows **Token refused** for a git host where you expected to be connected.
+The badge on the Computers page shows **Token refused** for a git host where you expected to be connected.
 
 On the **Git hosts** panel, hover over the badge to see the HTTP status and the likely missing scope. Run the connect command shown in the **Connect** helper, usually with different credentials or a token with broader permissions. For Bitbucket, the documented token needs **repository** and **pull request** read/write scopes; if you only have the repository scope, git access still works but pull requests are unavailable.
 
@@ -138,7 +138,7 @@ The working branch is where finished card work is combined after review and test
 
 To fix it:
 
-1. **On the Workstations page**, open the workstation and look under **Repositories** for the problematic repository.
+1. **On the Computers page**, open the workstation and look under **Repositories** for the problematic repository.
 2. If the error says the branch is protected, go to **Project settings > Repositories** and read the error under the repository. You may need to change **How finished work lands** to **Pull request** if the branch rules block direct commits.
 3. If the error says no access, check the repository's **Access** setting: it must be the workstation's default or an SSH key / API token the runner can use.
 4. Answer the question on your desk to set which branch to use going forward. The card will then retry.

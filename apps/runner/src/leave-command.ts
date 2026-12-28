@@ -81,7 +81,7 @@ export async function leaveCommand(
     deps.print(`${entry.label} was already unlinked on ${config.serverUrl}.`);
   } else {
     deps.print(
-      `Could not tell ${config.serverUrl} (${result.detail}). Retire ${entry.label} in Guildwise by hand (Computers page).`,
+      `Could not tell ${config.serverUrl} (${result.detail}). Retire ${entry.label} in Guildwise by hand under Settings > Computers (${config.serverUrl.replace(/\/+$/, '')}/settings/computers).`,
     );
   }
   return ok ? 0 : 1;

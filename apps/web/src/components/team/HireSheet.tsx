@@ -333,7 +333,7 @@ function SheetForm({
           {noComputer && (
             <p className="flex flex-wrap items-center gap-2 text-sm" data-testid="hire-no-computer">
               <span className="font-semibold text-fg">{NO_COMPUTER_ROW}</span>
-              <Link to="/workstations" className="font-medium text-brand-text hover:underline">
+              <Link to="/settings/computers" className="font-medium text-brand-text hover:underline">
                 {DO_THIS}
               </Link>
             </p>

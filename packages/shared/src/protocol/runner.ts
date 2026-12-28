@@ -2410,6 +2410,10 @@ export const ToolchainsReportSchema = msg('toolchains.report', {
 });
 /** Announced in `hello.capabilities` by runners that send `preflight.report` and answer `preflight.check`. */
 export const PREFLIGHT_CAPABILITY = 'preflight:1';
+/** The runner's first preflight report goes out this long after `welcome`, not during start-up. */
+export const PREFLIGHT_FIRST_DELAY_MS = 60_000;
+/** Then every six hours: some checks are heavy (the PDF renderer starts a browser, the SSH check opens a connection). */
+export const PREFLIGHT_INTERVAL_MS = 6 * 60 * 60_000;
 /**
  * The preflight check records (the same list as `guildwise-runner doctor --json`, details redacted), sent a minute after
  * `welcome`, every few hours and after a `preflight.check` command.

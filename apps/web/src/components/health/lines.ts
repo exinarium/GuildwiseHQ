@@ -47,8 +47,8 @@ export function fixFor(fixId: PreflightFixId, computerId: string): HealthFix {
     'add-ssh-key': { label: 'Connect', to: SECTION_PATH.code },
     'sign-in-ai': { label: 'Sign in', to: SECTION_PATH.ai },
     'install-ai-runtime': { label: 'Sign in', to: SECTION_PATH.ai },
-    'create-approval-passkey': { label: 'Fix', to: `/workstations/${computerId}/approvals` },
-    'trust-approval-passkey': { label: 'Fix', to: `/workstations/${computerId}/approvals` },
+    'create-approval-passkey': { label: 'Fix', to: `/settings/computers/${computerId}/approvals` },
+    'trust-approval-passkey': { label: 'Fix', to: `/settings/computers/${computerId}/approvals` },
     'free-disk-space': { label: 'Fix', to: computerAnchor(computerId) },
     'install-wsl2': { label: 'Fix', to: computerAnchor(computerId) },
     'upgrade-to-wsl2': { label: 'Fix', to: computerAnchor(computerId) },
@@ -146,7 +146,7 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       detail: 'No computer connected',
       tone: 'failing',
       section: 'computers',
-      fix: { label: 'Connect', to: '/workstations?add=1' },
+      fix: { label: 'Connect', to: '/settings/computers?add=1' },
     });
   } else {
     const names = online.map((c) => c.name);
@@ -373,7 +373,10 @@ export function buildHealthLines(data: OrgHealthResponse, now: number): HealthLi
       detail: badKey.r.detail,
       tone: toneOf(badKey.r.state),
       section: 'devices',
-      fix: recordFix(badKey.r, badKey.c.id, { label: 'Fix', to: `/workstations/${badKey.c.id}/approvals` }),
+      fix: recordFix(badKey.r, badKey.c.id, {
+        label: 'Fix',
+        to: `/settings/computers/${badKey.c.id}/approvals`,
+      }),
     });
 
   return lines;

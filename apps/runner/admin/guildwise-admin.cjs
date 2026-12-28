@@ -3110,10 +3110,15 @@ function checkUninstallDataDir(sys, u, dataRoot) {
     );
 }
 
+/** The Computers page of a server, where Retire is (Settings > Computers). */
+function computersPage(serverUrl) {
+  return `${String(serverUrl).replace(/\/+$/, '')}/settings/computers`;
+}
+
 function retireLines(servers) {
   return servers.map(
     (s) =>
-      `Guildwise is told that ${s.label} leaves ${s.serverUrl}. If that server cannot be told, retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page) by hand after this.`,
+      `Guildwise is told that ${s.label} leaves ${s.serverUrl}. If that server cannot be told, retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}) by hand after this.`,
   );
 }
 
@@ -3135,7 +3140,7 @@ function parseLeaveResult(stdout) {
 }
 
 function retireByHandLine(s, detail) {
-  return `Could not tell ${s.serverUrl} that ${s.label} leaves (${detail}): retire it in Guildwise (Computers page) by hand.`;
+  return `Could not tell ${s.serverUrl} that ${s.label} leaves (${detail}): retire it in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}) by hand.`;
 }
 
 /**
@@ -3308,7 +3313,7 @@ async function uninstall(sys, opts = {}) {
       sys,
       ctx.left.has(s.id)
         ? `${s.label} is unlinked on ${s.serverUrl}.`
-        : `Still to do: retire ${s.label} on ${s.serverUrl} in Guildwise (Computers page).`,
+        : `Still to do: retire ${s.label} in Guildwise under Settings > Computers (${computersPage(s.serverUrl)}).`,
     );
   note(sys, 'Stayed on this computer:');
   for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);

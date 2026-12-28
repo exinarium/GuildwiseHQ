@@ -288,7 +288,7 @@ describe('a used install link on a computer with no runner (link_preflight)', ()
     );
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('This install link has expired or was already used.');
-    expect(r.stderr).toContain('/workstations > Add a workstation, then run the new command.');
+    expect(r.stderr).toContain('/settings/computers > Add a computer, then run the new command.');
     expect(r.stdout).not.toContain('AFTER');
     expect(r.log).toContain('report connected|fail|install link already used');
   });

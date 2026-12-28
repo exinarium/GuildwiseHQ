@@ -387,7 +387,7 @@ validate_app_flags() {
     bad_flag "--progress-file is 16 to 40 of a-z and 0-9."
   fi
   if [ -n "${OPT_PAIRING_CODE}" ] && ! [[ "${OPT_PAIRING_CODE}" =~ ^[A-Za-z0-9-]{4,20}$ ]]; then
-    bad_flag "--pairing-code is the code from the Workstations page."
+    bad_flag "--pairing-code is the code from the Computers page."
   fi
   if [ -n "${OPT_SERVER}" ] && [ "${OPT_SERVER%/}" != "${SERVER_URL}" ]; then
     bad_flag "--server ${OPT_SERVER} is not the server this installer came from (${SERVER_URL})."
@@ -486,7 +486,7 @@ link_preflight() {
   [ "${PAIRING_CODE}" = USED-CODE ] || return 0
   runner_installed_here && return 0
   printf '%s\n' 'This install link has expired or was already used.' >&2
-  printf '%s\n' "Make a new one: ${SERVER_URL}/workstations > Add a workstation, then run the new command." >&2
+  printf '%s\n' "Make a new one: ${SERVER_URL}/settings/computers > Add a computer, then run the new command." >&2
   report "connected" fail "install link already used"
   exit 1
 }
@@ -1146,7 +1146,7 @@ pair_runner() {
   case "${out}" in
     *relink_refused*)
       warn "$(printf '%s\n' "${out}" | sed -n 's/^relink_refused ([a-z_]*): //p' | head -n1)"
-      warn "A NEW workstation would be created: it gets its own new DevOps engineer with every DevOps switch off, and the DevOps grant on this computer has to be given again. The old workstation stops working on this computer; when you unlink it on the Workstations page, its DevOps engineer is retired."
+      warn "A NEW workstation would be created: it gets its own new DevOps engineer with every DevOps switch off, and the DevOps grant on this computer has to be given again. The old workstation stops working on this computer; when you unlink it on the Computers page, its DevOps engineer is retired."
       # asked even under --yes: only a person at the keyboard (or --new-workstation) may say yes to this
       ask_typed_yes "Create a NEW workstation? Type yes to continue, anything else stops:" || die "Stopped: nothing was changed and this computer keeps its workstation." "To keep it, make the link while signed in to the same account. To create a new workstation anyway, run the command again with --new-workstation."
       if out="$(runner pair --server "${SERVER_URL}" --code "${PAIRING_CODE}" --name "${name}" ${extra[@]+"${extra[@]}"} --new-workstation 2>&1)"; then
@@ -1469,7 +1469,7 @@ sign_in_runner_user() {
 }
 
 sign_in_to_claude() {
-  if app_install; then note "Skipped: sign in from the Guildwise app or the Workstations page later."; return 0; fi
+  if app_install; then note "Skipped: sign in from the Guildwise app or the Computers page later."; return 0; fi
   if [ -n "${RUNNER_AS}" ]; then
     sign_in_runner_user
     return
@@ -1797,7 +1797,7 @@ states_supported() {
 }
 
 # The runner signs in to the AI and the code host itself (`connect <ai|github> --terminal`); an older runner keeps the
-# old Claude sign-in and leaves the code host to the Workstations page.
+# old Claude sign-in and leaves the code host to the Computers page.
 connect_supported() {
   local h
   h="$(runner connect --help 2>/dev/null)" || true
@@ -1991,7 +1991,7 @@ wait_for_projects() {
   PROJECT_PROBLEMS=()
   if ! ready_supported; then
     PROJECTS_STATE=unknown
-    note "This runner version cannot check the projects; the Workstations page shows how they are prepared."
+    note "This runner version cannot check the projects; the Computers page shows how they are prepared."
     return 0
   fi
   note "Waiting for your projects to be cloned and prepared (up to 15 minutes; it carries on by itself after that)."
@@ -2042,7 +2042,7 @@ open_approvals_page() {
   local port url code tries=0
   for _ in $(seq 1 10); do port="$(approvals_port)"; [ -n "${port}" ] && break; sleep 1; done
   if [ -z "${port}" ]; then
-    note "The approvals page is not running yet; the Workstations page links to it once it is."
+    note "The approvals page is not running yet; the Computers page links to it once it is."
     return
   fi
   url="http://127.0.0.1:${port}/"
@@ -2086,7 +2086,7 @@ summary() {
   fi
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = preparing ]; then
     printf '%s%s is installed and still preparing your projects.%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
-    say "  It carries on by itself; follow it on ${SERVER_URL}/workstations (Development environment). You do not need to run the installer again."
+    say "  It carries on by itself; follow it on ${SERVER_URL}/settings/computers (Development environment). You do not need to run the installer again."
     report "summary" "done" "failed: still preparing"
     return
   fi
@@ -2095,7 +2095,7 @@ summary() {
     if [ "${SERVICE_MODE}" = background ]; then
       say "  This computer is connected now, but it will not start again by itself after a restart until systemd is on (see below)."
     else
-      say "  This computer now appears on the Workstations page and will start again by itself after a restart."
+      say "  This computer now appears on the Computers page and will start again by itself after a restart."
     fi
     [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
     [ -n "${RUNNER_AS}" ] && say "  The runner runs as ${RUNNER_NAME} and works in its own clones; change its permissions with: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner setup"
@@ -2107,7 +2107,7 @@ summary() {
       local w; for w in "${WARNINGS[@]}"; do say "    - ${w}"; done
     fi
     say ""
-    say "  Next: open ${SERVER_URL}/workstations, then hire an agent onto this workstation."
+    say "  Next: open ${SERVER_URL}/settings/computers, then hire an agent onto this workstation."
     say "  Run this same command again any time to upgrade or repair the installation."
     report "summary" "done" "success"
   else

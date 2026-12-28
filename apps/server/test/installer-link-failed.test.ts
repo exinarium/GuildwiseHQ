@@ -7,7 +7,7 @@ describe('an expired or used install link', () => {
     const s = renderLinkFailed('bash', 'https://hq.example');
     expect(s.startsWith('#!/usr/bin/env bash\n')).toBe(true);
     expect(s).toContain("printf '%s\\n' 'This install link has expired or was already used.' >&2");
-    expect(s).toContain('https://hq.example/workstations > Add a workstation');
+    expect(s).toContain('https://hq.example/settings/computers > Add a computer');
     expect(s.trim().endsWith('exit 1')).toBe(true);
     expect(s.split('\n').filter(Boolean)).toHaveLength(4);
   });

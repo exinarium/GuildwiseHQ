@@ -115,7 +115,7 @@ export function CrewHireDialog({
             className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-sunken px-3 py-2 text-sm"
           >
             <span className="text-fg">{NO_COMPUTER_ROW}</span>
-            <Link to="/workstations" className="font-medium text-brand-text hover:underline">
+            <Link to="/settings/computers" className="font-medium text-brand-text hover:underline">
               {DO_THIS}
             </Link>
           </p>

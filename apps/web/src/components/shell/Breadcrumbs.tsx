@@ -94,23 +94,30 @@ export function crumbsFor(
       ],
     ],
     [
-      '/workstations/:id/integrations',
+      '/settings/computers/:id/integrations',
       () => [
         { label: 'Settings', to: '/settings' },
-        { label: 'Computers', to: '/workstations' },
+        { label: 'Computers', to: '/settings/computers' },
         { label: 'Integrations' },
       ],
     ],
     [
-      '/workstations/:id/approvals',
+      '/settings/computers/:id/approvals',
       () => [
         { label: 'Settings', to: '/settings' },
-        { label: 'Computers', to: '/workstations' },
+        { label: 'Computers', to: '/settings/computers' },
         { label: 'Approvals' },
       ],
     ],
+    [
+      '/settings/computers/:id/devops-log',
+      () => [
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/settings/computers' },
+        { label: 'DevOps log' },
+      ],
+    ],
     ['/integrations', () => [{ label: 'Organization' }, { label: 'Integrations' }]],
-    ['/workstations', () => [{ label: 'Settings', to: '/settings' }, { label: 'Computers' }]],
     [RELEASES_PATH, () => [{ label: 'Organization' }, { label: 'Releases' }]],
     ['/metrics', () => [{ label: 'Organization' }, { label: 'Metrics' }]],
     ['/ledger', () => [{ label: 'Knowledge' }, { label: terms.ledger }]],

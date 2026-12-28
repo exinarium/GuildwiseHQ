@@ -50,7 +50,7 @@ describe('Open button for a fix the person does', () => {
       'https://hq.example.com/settings/ai',
     );
     expect(lines(v).find((l) => l.id === 'check-create-approval-passkey')?.href).toBe(
-      'https://hq.example.com/workstations/ws_123/approvals',
+      'https://hq.example.com/settings/computers/ws_123/approvals',
     );
     // Open is no Fix: Fix all stays off when only manual fixes are left
     expect(v.fixAll).toBe(false);
@@ -118,7 +118,7 @@ describe('Open button for a fix the person does', () => {
     expect(fixUrl(WEB, 'no-such-fix')).toBeUndefined();
     expect(fixUrl(undefined, 'sign-in-ai')).toBeUndefined();
     expect(fixUrl({ ...WEB, computerId: 'a/b' }, 'create-approval-passkey')).toBe(
-      'https://hq.example.com/workstations/a%2Fb/approvals',
+      'https://hq.example.com/settings/computers/a%2Fb/approvals',
     );
   });
 

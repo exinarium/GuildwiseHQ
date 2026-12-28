@@ -215,7 +215,8 @@ test('/settings/org shows one Organization header and keeps its tabs', async () 
 
 test('Computers shows a card for each computer', async () => {
   await page.goto('/settings/computers');
-  await expect(page.getByTestId(`computer-${ws.down}`)).toBeVisible();
+  await expect(page.getByTestId('workstation-Hlt Down')).toBeVisible();
+  await expect(page.getByTestId('workstation-Hlt Up')).toBeVisible();
 });
 
 test('a failing check shows its one fix, the fix opens the right screen, and passing lines only open their section', async () => {
@@ -390,7 +391,7 @@ test('two-factor setup still starts from /settings/account', async () => {
 });
 
 test('the pages around Settings still open: the approvals of a computer and what each AI plan allows', async () => {
-  await page.goto(`/workstations/${ws.up}/approvals`);
+  await page.goto(`/settings/computers/${ws.up}/approvals`);
   await expect(page.getByRole('heading', { name: 'Approvals', exact: true })).toBeVisible();
   await expect(page.getByTestId('held-items')).toBeVisible();
   await page.goto('/ai/plans');

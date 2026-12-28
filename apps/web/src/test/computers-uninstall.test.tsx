@@ -173,6 +173,29 @@ const station = (id: string, cli: string | null) => ({
 
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+const ME = {
+  user: {
+    id: U(90),
+    email: 'alice@example.test',
+    displayName: 'Alice',
+    role: 'member',
+    status: 'active',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    lastLoginAt: null,
+  },
+  isAdmin: false,
+  orgs: [{ id: U(80), name: 'Initech', role: 'owner', status: 'active' }],
+  activeOrg: {
+    id: U(80),
+    name: 'Initech',
+    role: 'owner',
+    status: 'active',
+    plan: 'founding',
+    planName: 'Founding',
+    features: {},
+  },
+  visibleProjectIds: [],
+};
 let health: OrgHealthResponse;
 let stations: ReturnType<typeof station>[];
 beforeEach(() => {
@@ -184,6 +207,7 @@ beforeEach(() => {
       const u = String(url);
       if (u.includes('/org/health')) return json(health);
       if (u.endsWith('/api/workstations')) return json({ workstations: stations });
+      if (u.endsWith('/api/auth/me')) return json(ME);
       if (u.includes('/move-targets')) return json({ workstations: [] });
       return json({});
     }),
@@ -279,6 +303,36 @@ describe('Computers page: Remove Guildwise from this computer', () => {
     );
   });
 
+  it('a named runner on Windows shares Guildwise’s own Linux: no unregister or task step, a note instead', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId(`uninstall-${id}`);
+    await user.click(screen.getByTestId(`uninstall-system-${id}-windows`));
+    expect(screen.getByTestId(`uninstall-unregister-${id}`)).toHaveTextContent(
+      'wsl --unregister guildwise-runner',
+    );
+    expect(screen.getByTestId(`uninstall-windows-${id}`)).toHaveTextContent(
+      'also any runner you installed there with a name',
+    );
+    await user.type(screen.getByTestId(`uninstall-instance-${id}`), 'uat');
+    expect(screen.queryByTestId(`uninstall-unregister-${id}`)).toBeNull();
+    expect(screen.queryByTestId(`uninstall-task-${id}`)).toBeNull();
+    expect(screen.getByTestId(`uninstall-shared-${id}`)).toHaveTextContent('Other runners on this PC');
+  });
+
+  it('a runner that works as the person on Windows: no unregister, the task step stays', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId(`uninstall-${id}`);
+    await user.click(screen.getByTestId(`uninstall-system-${id}-windows`));
+    await user.click(screen.getByTestId(`uninstall-mode-${id}-person`));
+    expect(screen.queryByTestId(`uninstall-unregister-${id}`)).toBeNull();
+    expect(screen.getByTestId(`uninstall-task-${id}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`uninstall-windows-${id}`)).toHaveTextContent(
+      'Guildwise ran inside your Linux',
+    );
+  });
+
   it('reads a named runner from your own computer and fills in its name', async () => {
     stations = [
       station(id, 'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner'),
@@ -333,9 +387,10 @@ describe('Computers page: Remove Guildwise from this computer', () => {
     expect(notes).toHaveTextContent('--dry-run');
     expect(notes).toHaveTextContent('LOSE WORK');
     expect(notes).toHaveTextContent('Docker Desktop');
-    expect(within(notes).getByRole('link', { name: /Workstations page/ })).toHaveAttribute(
+    // Retire is on this page: the link goes to the computer's own card
+    expect(within(notes).getByRole('link', { name: /Computers page/ })).toHaveAttribute(
       'href',
-      '/workstations',
+      `/settings/computers#computer-${id}`,
     );
     expect(within(fold).getByRole('link', { name: 'Read more' })).toHaveAttribute(
       'href',

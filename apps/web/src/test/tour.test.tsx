@@ -412,7 +412,7 @@ describe('the first-login tour', () => {
     expect(await screen.findByTestId('tour-offer')).toHaveTextContent('Add a workstation');
     await user.click(screen.getByTestId('tour-offer'));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByTestId('where')).toHaveTextContent('/workstations?add=1');
+    expect(screen.getByTestId('where')).toHaveTextContent('/settings/computers?add=1');
     expect(puts.at(-1)?.status).toBe('completed');
   });
 
@@ -646,10 +646,10 @@ function AddWindow() {
 }
 
 describe('the first tour opens only on the normal menu', () => {
-  it('does not open on /workstations?add=1 while setup is still the next step; it opens once setup is done', async () => {
+  it('does not open on /settings/computers?add=1 while setup is still the next step; it opens once setup is done', async () => {
     me = makeMe({ status: 'new', step: 0 });
     landOnStart = true;
-    const { qc } = mountAt('/workstations?add=1');
+    const { qc } = mountAt('/settings/computers?add=1');
     await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('new:0'));
     await settled();
     expect(screen.queryByTestId('tour')).toBeNull();
@@ -664,7 +664,7 @@ describe('the first tour opens only on the normal menu', () => {
   it('does not open while a window is open, and opens once it is closed', async () => {
     me = makeMe({ status: 'new', step: 0 });
     const user = userEvent.setup();
-    mountAt('/workstations?add=1', <AddWindow />);
+    mountAt('/settings/computers?add=1', <AddWindow />);
     expect(await screen.findByRole('dialog', { name: 'Add a computer' })).toBeInTheDocument();
     await settled();
     expect(screen.queryByTestId('tour')).toBeNull();

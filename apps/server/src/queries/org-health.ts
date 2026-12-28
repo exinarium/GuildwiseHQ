@@ -4,6 +4,8 @@ import {
   type HealthWaiting,
   type OrgHealthResponse,
   PREFLIGHT_CAPABILITY,
+  PREFLIGHT_FIRST_DELAY_MS,
+  PREFLIGHT_INTERVAL_MS,
   PreflightCheckSchema,
 } from '@aom/shared';
 import type { Who } from '../auth/org-context.ts';
@@ -26,6 +28,26 @@ export function checkStateOf(requestedAt: Date | null, checkedAt: Date | null, n
 }
 
 /**
+ * When the next check report of a computer is due: by the end of an asked check, a minute after it connected when no
+ * report came since, else six hours after the last report. It may be in the past (the report is overdue). null when the
+ * computer is not connected or its runner cannot report.
+ */
+export function checksExpectedAt(
+  w: { connected: boolean; connectedAt: Date | null; checkedAt: Date | null; requestedAt: Date | null },
+  support: 'yes' | 'unsupported' | 'unknown',
+  state: HealthCheckState,
+): string | null {
+  if (!w.connected || support !== 'yes') return null;
+  if (state === 'checking' && w.requestedAt)
+    return iso(new Date(new Date(w.requestedAt).getTime() + PREFLIGHT_CHECK_TIMEOUT_MS));
+  const first = w.connectedAt ? new Date(w.connectedAt).getTime() + PREFLIGHT_FIRST_DELAY_MS : null;
+  const checked = w.checkedAt ? new Date(w.checkedAt).getTime() : null;
+  if (checked === null || (first !== null && checked < first))
+    return first === null ? null : iso(new Date(first));
+  return iso(new Date(checked + PREFLIGHT_INTERVAL_MS));
+}
+
+/**
  * Settings "Is everything working?" for the whole organization: every active computer that works for it (it serves the
  * organization, or holds one of its agents), never another organization's. Each carries its last preflight records (what
  * its runner reported; no secret is selected) and, when offline, the work of this organization that waits for it. The
@@ -36,7 +58,7 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
   const list = await rows(
     ctx.pool,
     `SELECT w.id, w.name, w.platform, w.user_id, w.connected, w.last_seen_at, w.runner_version,
-            w.preflight, w.preflight_checked_at, w.preflight_requested_at,
+            w.preflight, w.preflight_checked_at, w.preflight_requested_at, w.connected_at,
             u.display_name AS owner_name,
             ($3 = ANY(COALESCE(cap.capabilities, '{}'::text[]))) AS preflight_cap,
             cap.workstation_id IS NOT NULL AS has_caps,
@@ -68,6 +90,12 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
           return p.success ? [p.data] : [];
         })
       : null;
+    const support: HealthComputer['preflightSupport'] = w.preflight_cap
+      ? 'yes'
+      : w.has_caps
+        ? 'unsupported'
+        : 'unknown';
+    const state = checkStateOf(w.preflight_requested_at, w.preflight_checked_at, now);
     computers.push({
       id: w.id,
       name: w.name,
@@ -83,11 +111,18 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
         checks && w.preflight_checked_at
           ? { checkedAt: iso(w.preflight_checked_at) as string, checks }
           : null,
-      preflightSupport: w.preflight_cap ? 'yes' : w.has_caps ? 'unsupported' : 'unknown',
-      check: {
-        state: checkStateOf(w.preflight_requested_at, w.preflight_checked_at, now),
-        requestedAt: iso(w.preflight_requested_at),
-      },
+      preflightSupport: support,
+      check: { state, requestedAt: iso(w.preflight_requested_at) },
+      checksExpectedAt: checksExpectedAt(
+        {
+          connected: w.connected === true,
+          connectedAt: w.connected_at ?? null,
+          checkedAt: w.preflight_checked_at ?? null,
+          requestedAt: w.preflight_requested_at ?? null,
+        },
+        support,
+        state,
+      ),
       agentsWorking: w.working ?? 0,
       agentCount: w.agent_count ?? 0,
       waiting: offline ? await waitingOn(ctx, who.orgId, w.id, canManage) : null,

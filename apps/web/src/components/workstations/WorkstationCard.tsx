@@ -1,74 +1,59 @@
-import { overrideLabel, type WorkstationDto } from '@aom/shared';
-import { ChevronRight, Server, TriangleAlert } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
-import { useAgentHomes } from '../api/queries/agent-move.ts';
-import { useMe } from '../api/queries/auth.ts';
-import { useDevOpsRequestWorkstation } from '../api/queries/devops.ts';
-import { useRuns } from '../api/queries/runs.ts';
-import { useRunningShifts } from '../api/queries/shifts.ts';
-import {
-  usePairingCode,
-  useUnlinkImpact,
-  useUnlinkWorkstation,
-  useWorkstations,
-} from '../api/queries/workstations.ts';
-import { BRAND } from '../brand.ts';
-import { MoveAllAgentsDialog } from '../components/agents/MoveAllAgentsDialog.tsx';
-import { DevOpsPanel } from '../components/DevOpsPanel.tsx';
-import { GitConnectionsPanel } from '../components/GitConnections.tsx';
-import { JiraStatusLine } from '../components/JiraStatusLine.tsx';
-import { ApprovalsLink } from '../components/LocalCommand.tsx';
-import { RepoSyncLine } from '../components/RepoSync.tsx';
-import { RunList } from '../components/runs/RunPanel.tsx';
-import { SandboxUnavailable, SandboxWarning } from '../components/SandboxWarning.tsx';
-import { ShiftClock, ShiftStopControls } from '../components/ShiftStop.tsx';
-import { formatUntil } from '../components/UsageLimitBanner.tsx';
+import { type HealthComputer, overrideLabel, type WorkstationDto } from '@aom/shared';
+import { ChevronRight, TriangleAlert } from 'lucide-react';
+import { useCallback, useId, useState } from 'react';
+import { Link } from 'react-router';
+import { useAgentHomes } from '../../api/queries/agent-move.ts';
+import { useRuns } from '../../api/queries/runs.ts';
+import { useRunningShifts } from '../../api/queries/shifts.ts';
+import { useUnlinkImpact, useUnlinkWorkstation } from '../../api/queries/workstations.ts';
+import { BRAND } from '../../brand.ts';
+import { integrationsLink } from '../../lib/integrations.ts';
+import { useBusinessView } from '../../lib/orgMode.ts';
+import { useCanManageOrg } from '../../lib/orgRole.ts';
+import { unavailableRuntimes, unsandboxedConsequence, unsandboxedRuntimes } from '../../lib/sandbox.ts';
+import { formatDateTime } from '../../lib/time.ts';
+import { offlineNotice } from '../../lib/workstations.ts';
+import { MoveAllAgentsDialog } from '../agents/MoveAllAgentsDialog.tsx';
+import { DevOpsPanel } from '../DevOpsPanel.tsx';
+import { GitConnectionsPanel } from '../GitConnections.tsx';
+import { ChecksBlock, HealthRows, OfflinePanel, SafetyButton } from '../health/ComputerHealth.tsx';
+import { isOffline } from '../health/lines.ts';
+import { JiraStatusLine } from '../JiraStatusLine.tsx';
+import { ApprovalsLink } from '../LocalCommand.tsx';
+import { RepoSyncLine } from '../RepoSync.tsx';
+import { RunList } from '../runs/RunPanel.tsx';
+import { SandboxUnavailable, SandboxWarning } from '../SandboxWarning.tsx';
+import { ShiftClock, ShiftStopControls } from '../ShiftStop.tsx';
+import { formatUntil } from '../UsageLimitBanner.tsx';
 import {
   Badge,
   Button,
   ButtonLink,
-  Callout,
   ConfirmDialog,
   ConnectionDot,
-  Dialog,
   Disclosure,
-  EmptyState,
   ErrorBox,
-  ListSkeleton,
-  PageHeader,
   Panel,
   useToast,
-} from '../components/ui.tsx';
-import { signInProblems, WorkstationSignIns } from '../components/WorkstationSignIns.tsx';
-import { AddWorkstationWizard } from '../components/workstations/AddWorkstationWizard.tsx';
-import { AgentToolchains } from '../components/workstations/AgentToolchains.tsx';
-import { CheckForUpdates } from '../components/workstations/CheckForUpdates.tsx';
-import { ClaudeAccountsTable } from '../components/workstations/ClaudeAccountsTable.tsx';
-import { CloudWorkstations } from '../components/workstations/CloudWorkstations.tsx';
-import { DiskLimits, DiskSpaceStatus } from '../components/workstations/DiskSpace.tsx';
-import { ModelProviders } from '../components/workstations/ModelProviders.tsx';
-import { OfficeOnlyBadge } from '../components/workstations/OfficeOnly.tsx';
-import { OrgSourceFolder } from '../components/workstations/OrgSourceFolder.tsx';
-import { RetireWorkstationDialog } from '../components/workstations/RetireWorkstationDialog.tsx';
-import { RunnerUpdateBadge } from '../components/workstations/RunnerUpdateBadge.tsx';
-import { SafetyChoice } from '../components/workstations/SafetyChoice.tsx';
-import { ShiftLimit, ShiftLimitStatus } from '../components/workstations/ShiftLimit.tsx';
-import { ReinstallRequired } from '../components/workstations/SignedRunners.tsx';
-import { UNINSTALL_WORDS } from '../components/workstations/uninstall-words.ts';
-import { NotServedNotice, WorksFor } from '../components/workstations/WorksFor.tsx';
-import { ModelOverrideBadge } from '../components/workstations/WorkstationModelSwitch.tsx';
-import { integrationsLink } from '../lib/integrations.ts';
-import { useBusinessView } from '../lib/orgMode.ts';
-import { useCanManageOrg } from '../lib/orgRole.ts';
-import { unavailableRuntimes, unsandboxedConsequence, unsandboxedRuntimes } from '../lib/sandbox.ts';
-import { copyText } from '../lib/secure.ts';
-import { formatDateTime } from '../lib/time.ts';
-import { unlinkReasonText } from '../lib/unlinkReason.ts';
-import { offlineNotice } from '../lib/workstations.ts';
-
+} from '../ui.tsx';
+import { signInProblems, WorkstationSignIns } from '../WorkstationSignIns.tsx';
+import { AgentToolchains } from './AgentToolchains.tsx';
+import { CheckForUpdates } from './CheckForUpdates.tsx';
+import { ClaudeAccountsTable } from './ClaudeAccountsTable.tsx';
+import { DiskLimits, DiskSpaceStatus } from './DiskSpace.tsx';
+import { ModelProviders } from './ModelProviders.tsx';
+import { OfficeOnlyBadge } from './OfficeOnly.tsx';
+import { OrgSourceFolder } from './OrgSourceFolder.tsx';
+import { RetireWorkstationDialog } from './RetireWorkstationDialog.tsx';
+import { RunnerUpdateBadge } from './RunnerUpdateBadge.tsx';
+import { SafetyChoice } from './SafetyChoice.tsx';
+import { ShiftLimit, ShiftLimitStatus } from './ShiftLimit.tsx';
+import { UninstallPanel } from './UninstallPanel.tsx';
+import { UNINSTALL_WORDS } from './uninstall-words.ts';
+import { WorksFor } from './WorksFor.tsx';
+import { ModelOverrideBadge } from './WorkstationModelSwitch.tsx';
 /** Which workstation rows the user has expanded, remembered per user in this browser (never required: storage may be blocked). */
-function useOpenRows(userId: string | undefined): [Set<string>, (id: string, open: boolean) => void] {
+export function useOpenRows(userId: string | undefined): [Set<string>, (id: string, open: boolean) => void] {
   const key = `${BRAND.storagePrefix}-workstations-open-${userId ?? 'anon'}`;
   const read = useCallback((): Set<string> => {
     try {
@@ -98,189 +83,6 @@ function useOpenRows(userId: string | undefined): [Set<string>, (id: string, ope
       return next;
     });
   return [open, set];
-}
-
-export { OFFLINE_NOTICE_MS, offlineNotice } from '../lib/workstations.ts';
-
-export function pairCommand(code: string, origin: string = location.origin): string {
-  return `guildwise-runner pair --server ${origin} --code ${code} --name "My workstation"`;
-}
-
-export function Workstations() {
-  const q = useWorkstations();
-  const me = useMe();
-  const canManageCloud = useCanManageOrg();
-  const [open, setOpen] = useOpenRows(me.data?.user.id);
-  const [pairOpen, setPairOpen] = useState(false);
-  const [params, setParams] = useSearchParams();
-  const [addOpen, setAddOpen] = useState(() => params.get('add') === '1');
-  // Closing the window drops `?add=1` (replace, so Back does not reopen it and a reload stays closed).
-  const onAddOpenChange = (o: boolean) => {
-    setAddOpen(o);
-    if (!o && params.has('add'))
-      setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete('add');
-          return next;
-        },
-        { replace: true },
-      );
-  };
-  // `?open=<id>` (the Desk's "Turn on ..." link for a DevOps switch) opens that workstation's card
-  const openParam = params.get('open');
-  const openedFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!openParam || openedFor.current === openParam) return;
-    openedFor.current = openParam;
-    setOpen(openParam, true);
-  }, [openParam, setOpen]);
-  // `?devopsRequest=<id>` (a run environment, Ada's report) shows a request: open the workstation it runs on, whose
-  // DevOps panel then expands the request's thread
-  const requestParam = params.get('devopsRequest');
-  const requestWs = useDevOpsRequestWorkstation(requestParam).data;
-  const openedForRequest = useRef<string | null>(null);
-  useEffect(() => {
-    if (!requestWs || openedForRequest.current === requestWs) return;
-    openedForRequest.current = requestWs;
-    setOpen(requestWs, true);
-  }, [requestWs, setOpen]);
-  return (
-    <div className="mx-auto max-w-4xl">
-      <PageHeader
-        title="Workstations"
-        sub="The machines that run your agents."
-        actions={
-          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
-            <Button variant="secondary" className="max-sm:min-h-11" onClick={() => setPairOpen(true)}>
-              Pair with a code
-            </Button>
-            <Button
-              variant="primary"
-              className="max-sm:min-h-11"
-              data-testid="add-workstation-button"
-              onClick={() => setAddOpen(true)}
-            >
-              Add a workstation
-            </Button>
-          </div>
-        }
-      />
-      {me.data?.activeOrg?.simulation && (
-        <div className="mb-4">
-          <Callout tone="warning" role="status" data-testid="simulation-workstations-note">
-            This is a simulation organization. Its agents run on the <strong>Simulated workstation</strong>,
-            which Guildwise hosts. Your own workstations do not receive any work from it.
-          </Callout>
-        </div>
-      )}
-      {q.isPending && <ListSkeleton label="Loading workstations" rows={2} />}
-      {q.isError && <ErrorBox error={q.error} onRetry={() => q.refetch()} />}
-      {q.data?.length === 0 && (
-        <EmptyState
-          icon={Server}
-          title="No workstations paired"
-          description="A workstation is a computer of yours that runs your agents. The guided setup installs everything for you and connects it to your account."
-          data-testid="workstations-empty"
-          action={
-            <Button variant="primary" data-testid="add-workstation-empty" onClick={() => setAddOpen(true)}>
-              Add a workstation
-            </Button>
-          }
-          secondaryAction={
-            <Button variant="ghost" onClick={() => setPairOpen(true)}>
-              Pair with a code
-            </Button>
-          }
-        />
-      )}
-      <ReinstallRequired onReinstall={() => setAddOpen(true)} />
-      <CloudWorkstations canManage={canManageCloud} />
-      {q.data && !me.data?.activeOrg?.simulation && (
-        <NotServedNotice workstations={q.data.filter((w) => w.status === 'active')} />
-      )}
-      <ul className="flex flex-col gap-3">
-        {q.data
-          ?.filter((w) => w.status === 'active')
-          .map((w) => (
-            <WorkstationCard
-              key={w.id}
-              w={w}
-              expanded={open.has(w.id)}
-              onExpandedChange={(v) => setOpen(w.id, v)}
-            />
-          ))}
-      </ul>
-      <StrandedWorkstations />
-      <AddWorkstationWizard
-        open={addOpen}
-        onOpenChange={onAddOpenChange}
-        onPairWithCode={() => setPairOpen(true)}
-      />
-      <PairDialog open={pairOpen} onOpenChange={setPairOpen} />
-    </div>
-  );
-}
-
-/** Owner/Admin: workstations that were unpaired but still hold the organization's agents; retiring one hands them over. */
-function StrandedWorkstations() {
-  const canManage = useCanManageOrg();
-  const homes = useAgentHomes(canManage);
-  const [retire, setRetire] = useState<{ id: string; name: string } | null>(null);
-  const [movingAll, setMovingAll] = useState<{ id: string; name: string } | null>(null);
-  const stranded = (homes.data ?? []).filter((h) => h.status === 'unlinked' && h.agentCount > 0);
-  if (!canManage || (stranded.length === 0 && !movingAll)) return null;
-  // The dialog stays mounted while a move is open: moving the last worker empties the homes row, and the result must stay.
-  return (
-    <section className="mt-6" data-testid="stranded-workstations" aria-labelledby="stranded-title">
-      <h2 id="stranded-title" className="mb-2 text-sm font-medium">
-        Removed workstations with agents
-      </h2>
-      <ul className="flex flex-col gap-2">
-        {stranded.map((h) => (
-          <li
-            key={h.id}
-            className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-          >
-            <span className="flex flex-col gap-0.5">
-              <span>
-                {h.name} ({h.ownerName}), {h.agentCount} {h.agentCount === 1 ? 'agent' : 'agents'}
-              </span>
-              {unlinkReasonText(h.unlinkedBy) && (
-                <span className="text-xs text-muted" data-testid="stranded-reason">
-                  {unlinkReasonText(h.unlinkedBy)}
-                </span>
-              )}
-            </span>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Button
-                size="sm"
-                className="max-sm:min-h-11"
-                aria-label={`Move all agents from ${h.name}`}
-                onClick={() => setMovingAll({ id: h.id, name: h.name })}
-              >
-                Move all agents from this workstation
-              </Button>
-              <Button
-                size="sm"
-                className="max-sm:min-h-11"
-                aria-label={`Hand over agents of ${h.name}`}
-                onClick={() => setRetire({ id: h.id, name: h.name })}
-              >
-                Hand over agents
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <RetireWorkstationDialog workstation={retire} onClose={() => setRetire(null)} />
-      <MoveAllAgentsDialog
-        key={movingAll?.id ?? 'none-all'}
-        source={movingAll}
-        onClose={() => setMovingAll(null)}
-      />
-    </section>
-  );
 }
 
 /** Running shifts of this workstation that belong to no card (DevOps work, chats): each can be stopped here. */
@@ -322,9 +124,15 @@ export function WorkstationCard({
   admin = false,
   expanded: expandedProp,
   onExpandedChange,
+  health,
+  cli = null,
 }: {
   w: WorkstationDto & { ownerEmail?: string };
   admin?: boolean;
+  /** The health report entry of this computer (Settings > Computers): summary rows, checks and the uninstall panel. */
+  health?: HealthComputer;
+  /** The runner's own command prefix on this computer, for the uninstall panel. */
+  cli?: string | null;
   /** Controlled by the page (remembered per user); a card used alone keeps its own state, collapsed at first. */
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
@@ -338,6 +146,7 @@ export function WorkstationCard({
   const homes = useAgentHomes(!admin && !w.connected);
   const holdsAgents = (homes.data ?? []).some((h) => h.id === w.id && h.agentCount > 0);
   const [moveAllOpen, setMoveAllOpen] = useState(false);
+  const offline = health ? isOffline(health, Date.now()) : false;
   const [own, setOwn] = useState(false);
   const expanded = expandedProp ?? own;
   const setExpanded = (v: boolean) => (onExpandedChange ? onExpandedChange(v) : setOwn(v));
@@ -349,7 +158,7 @@ export function WorkstationCard({
     (problems.claude ? 1 : 0) +
     problems.mcp.length;
   return (
-    <li data-testid={`workstation-${w.name}`}>
+    <li id={`computer-${w.id}`} data-testid={`workstation-${w.name}`}>
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
           <button
@@ -422,7 +231,7 @@ export function WorkstationCard({
             <ConnectionDot connected={w.connected} />
             {!admin && (
               <ButtonLink
-                to={`/workstations/${w.id}/devops-log`}
+                to={`/settings/computers/${w.id}/devops-log`}
                 variant="ghost"
                 size="sm"
                 data-testid="workstation-devops-log"
@@ -444,7 +253,7 @@ export function WorkstationCard({
             )}
             {!admin && (
               <ButtonLink
-                to={`/workstations/${w.id}/approvals`}
+                to={`/settings/computers/${w.id}/approvals`}
                 variant="secondary"
                 size="sm"
                 data-testid="workstation-approvals"
@@ -456,7 +265,7 @@ export function WorkstationCard({
             {w.modelOverride && <ModelOverrideBadge label={overrideLabel(w.modelOverride)} />}
             {!admin && (w.heldCount ?? 0) > 0 && (
               <Link
-                to={`/workstations/${w.id}/approvals`}
+                to={`/settings/computers/${w.id}/approvals`}
                 data-testid="workstation-held-count"
                 aria-label={`${w.heldCount} waiting for approval on ${w.name}`}
               >
@@ -480,7 +289,8 @@ export function WorkstationCard({
                 {offlineNotice(w)}
               </span>
             )}
-            {!w.connected && holdsAgents && (
+            {/* an offline computer's panel below offers "Move its work" */}
+            {!w.connected && holdsAgents && !offline && (
               <Button
                 size="sm"
                 className="max-sm:min-h-11"
@@ -511,6 +321,11 @@ export function WorkstationCard({
           </div>
         </div>
         <DiskSpaceStatus w={w} />
+        {health && (offline ? <OfflinePanel c={health} /> : <HealthRows c={health} />)}
+        {health && <ChecksBlock c={health} />}
+        {health && <SafetyButton c={health} offline={offline} />}
+        {/* keyed by the prefix: it arrives after the card, and the choices start from it */}
+        {health?.canManage && <UninstallPanel key={cli ?? ''} c={health} cli={cli} />}
         {expanded && (
           <div id={bodyId} data-testid="workstation-details">
             <WorkstationSignIns w={w} />
@@ -603,7 +418,8 @@ export function WorkstationCard({
                 </div>
               </Disclosure>
             )}
-            {!admin && (
+            {/* without a health entry (it does not work for this organization) the card has no Safety button */}
+            {!admin && !health && (
               <Disclosure summary="Safety settings" data-testid="safety-fold">
                 <SafetyChoice workstationId={w.id} name={w.name} online={w.connected} />
               </Disclosure>
@@ -649,7 +465,11 @@ export function WorkstationCard({
           <li>Its agents wait until you re-home them. To use the machine again, pair it with a new code.</li>
           <li data-testid="unpair-uninstall-note">
             {UNINSTALL_WORDS.dialogNote}{' '}
-            <Link className="underline" to={`/settings/computers#computer-${w.id}`}>
+            <Link
+              className="underline"
+              to={`/settings/computers#computer-${w.id}`}
+              onClick={() => setConfirm(false)}
+            >
               {UNINSTALL_WORDS.dialogLink}
             </Link>
           </li>
@@ -682,77 +502,5 @@ function UnpairImpact({ workstationId }: { workstationId: string }) {
         They are kept. After you unpair, open the project's Environments and choose a computer for each.
       </p>
     </div>
-  );
-}
-
-function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const gen = usePairingCode();
-  const toast = useToast();
-  const [copied, setCopied] = useState(false);
-  const code = gen.data?.code;
-  const cmd = code ? pairCommand(code) : '';
-  const copy = async () => {
-    const ok = await copyText(cmd);
-    setCopied(ok);
-    if (ok) toast.success('Command copied');
-  };
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        onOpenChange(o);
-        if (!o) {
-          gen.reset();
-          setCopied(false);
-        }
-      }}
-      title="Pair with a code"
-      description="Generate a one-time code, then run the command on the machine that will host your agents."
-    >
-      {!code && (
-        <div className="flex flex-col gap-4">
-          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
-            <li>Generate a one-time code.</li>
-            <li>Run the command it shows on the machine that will host your agents.</li>
-            <li>Wait for the connection: this page updates when the runner connects.</li>
-          </ol>
-          <ErrorBox error={gen.error} />
-          <Button
-            variant="primary"
-            onClick={() => gen.mutate()}
-            disabled={gen.isPending}
-            className="self-start"
-          >
-            Generate pairing code
-          </Button>
-        </div>
-      )}
-      {code && (
-        <div className="flex flex-col gap-3">
-          <p
-            className="rounded-card bg-sunken py-4 text-center font-mono text-3xl font-semibold tracking-widest text-fg"
-            data-testid="pairing-code"
-          >
-            {code}
-          </p>
-          <p className="text-sm text-muted">Expires {formatDateTime(gen.data?.expiresAt)}. Shown once.</p>
-          <pre
-            data-testid="pair-command"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
-            tabIndex={0}
-            className="overflow-x-auto rounded-control bg-side p-2 font-mono text-xs text-side-strong"
-          >
-            {cmd}
-          </pre>
-          <Button onClick={copy} className="self-start">
-            {copied ? 'Copied' : 'Copy command'}
-          </Button>
-          <p className="text-xs text-subtle">
-            Then run <code className="font-mono">guildwise-runner start</code>. This page updates when it
-            connects. The older name <code className="font-mono">aom-runner</code> still works too.
-          </p>
-        </div>
-      )}
-    </Dialog>
   );
 }

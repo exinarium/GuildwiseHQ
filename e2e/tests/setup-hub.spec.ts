@@ -49,7 +49,7 @@ test('each step links to the screen that completes it', async ({ page }) => {
   await signIn(page);
   await expect(page).toHaveURL(/\/start$/);
   const hrefs: Record<string, string> = {
-    computer: '/workstations?add=1',
+    computer: '/settings/computers?add=1',
     ai: '/integrations?focus=claude-code',
     code: '/integrations?focus=github',
     project: '/new',
@@ -58,7 +58,7 @@ test('each step links to the screen that completes it', async ({ page }) => {
     await expect(row(page, id)).toHaveAttribute('href', href);
   }
   await row(page, 'computer').click();
-  await expect(page).toHaveURL(/\/workstations\?add=1/);
+  await expect(page).toHaveURL(/\/settings\/computers\?add=1/);
   await expect(page.getByTestId('add-workstation')).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/start$/);

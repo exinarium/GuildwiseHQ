@@ -100,7 +100,7 @@ describe('fix commands and pages', () => {
     expect(fixCommandOf('set-up-docker', 'linux')).toBe('sudo guildwise-admin fix set-up-docker');
     expect(fixCommandOf('sign-in-ai', 'darwin')).toBe('run guildwise-runner connect ai --terminal');
     expect(fixCommandOf('nope', 'linux')).toBeUndefined();
-    expect(fixWebPathOf('create-approval-passkey', 'c1')).toBe('/workstations/c1/approvals');
+    expect(fixWebPathOf('create-approval-passkey', 'c1')).toBe('/settings/computers/c1/approvals');
     expect(fixWebPathOf('nope', 'c1')).toBeUndefined();
   });
 });

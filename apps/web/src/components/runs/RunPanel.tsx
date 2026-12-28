@@ -285,7 +285,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             {env.devopsRequestId && (
               <p className="mt-2">
                 <Link
-                  to={`/workstations?devopsRequest=${env.devopsRequestId}`}
+                  to={`/settings/computers?devopsRequest=${env.devopsRequestId}`}
                   className="text-brand-text underline-offset-2 hover:underline"
                   data-testid="run-devops-link"
                 >
@@ -304,7 +304,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             {env.devopsRequestId && (
               <p className="mt-2">
                 <Link
-                  to={`/workstations?devopsRequest=${env.devopsRequestId}`}
+                  to={`/settings/computers?devopsRequest=${env.devopsRequestId}`}
                   className="text-brand-text underline-offset-2 hover:underline"
                   data-testid="run-devops-link"
                 >

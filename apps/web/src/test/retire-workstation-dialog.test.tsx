@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { RetireWorkstationDialog } from '../components/workstations/RetireWorkstationDialog.tsx';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const USER = ID(1);
@@ -330,7 +330,7 @@ describe('removed workstations with agents (Workstations page)', () => {
   it('a member sees no section', async () => {
     role = 'member';
     wrap(<Workstations />);
-    await screen.findByText('Workstations');
+    await screen.findByText('Computers');
     await waitFor(() => expect(screen.queryByTestId('stranded-workstations')).toBeNull());
     expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith('/api/agents/workstations'))).toBe(false);
   });
