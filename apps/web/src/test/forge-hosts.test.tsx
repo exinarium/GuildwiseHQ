@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { AddRepoForm } from '../components/AddRepoForm.tsx';
 import { RepoAccessControl } from '../components/RepoAccessControl.tsx';
 import { RepoProjectPathControl } from '../components/RepoProjectPathControl.tsx';
 import { RepoProviderControl } from '../components/RepoProviderControl.tsx';
+import { CHECK_ANSWER_TIMEOUT_MS, CHECK_POLL_MS } from '../lib/useAnswerWait.ts';
 import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -57,10 +58,13 @@ const connectedGithub = {
 
 const calls: Array<{ method: string; url: string; body?: unknown }> = [];
 let gitState: unknown = connectedGithub;
+/** The state the repository list request is in when the page reads it. */
+let pickerState = 'done';
 
 beforeEach(() => {
   calls.length = 0;
   gitState = connectedGithub;
+  pickerState = 'done';
   localStorage.clear();
   vi.stubGlobal(
     'fetch',
@@ -95,7 +99,7 @@ beforeEach(() => {
         return json({
           requestId: ID(77),
           provider: 'github',
-          state: 'done',
+          state: pickerState,
           repos: [
             {
               provider: 'github',
@@ -474,5 +478,62 @@ describe('SSH instead of a token', () => {
     await user.click(screen.getByRole('button', { name: 'Add repository' }));
     await waitFor(() => expect(calls.find((c) => c.url.endsWith('/repos'))).toBeTruthy());
     expect(calls.find((c) => c.url.endsWith('/repos'))?.body).toMatchObject({ accessMethod: 'ssh' });
+  });
+});
+
+describe('waiting for the workstation: indicator, answer and time-out', () => {
+  const passTimeOut = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('Check again shows Checking… until the next git report, then "Checked just now."; no report means not answered + Try again', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const recheck = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/git/recheck'));
+    wrap(<Workstations />);
+    await user.click(await screen.findByTestId('workstation-toggle'));
+    const panel = await screen.findByTestId('git-connections');
+    await user.click(within(within(panel).getByTestId('git-azure-devops')).getByRole('button', { name: 'Connect' }));
+    const helper = await screen.findByTestId('connect-azure-devops');
+    await user.click(within(helper).getByRole('button', { name: 'Check again' }));
+    const wait = within(helper).getByTestId('git-check-status-azure-devops');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent('Checking…');
+    expect(within(wait).getByTestId('checking-indicator')).toBeInTheDocument();
+    await waitFor(() => expect(recheck()).toHaveLength(1));
+    expect(within(helper).queryByText(/Checked just now|Asked the workstation/)).toBeNull();
+
+    gitState = { ...connectedGithub, checkedAt: '2026-10-10T08:01:00.000Z' };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_POLL_MS);
+    });
+    await waitFor(() => expect(wait).toHaveTextContent('Checked just now.'));
+
+    await user.click(within(helper).getByRole('button', { name: 'Check again' }));
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(recheck()).toHaveLength(3));
+    expect(wait).toHaveTextContent('Checking…');
+  });
+
+  it('List repositories waits with the indicator; a list that never comes says so and Try again asks again', async () => {
+    pickerState = 'pending';
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const asks = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/git/repos'));
+    wrap(<AddRepoForm projectId={ID(2)} />, { expert: true });
+    await user.click(await screen.findByRole('button', { name: 'Pick from my repositories' }));
+    await user.click(screen.getByRole('button', { name: 'List repositories' }));
+    const wait = await screen.findByTestId('repo-picker-status');
+    await waitFor(() => expect(wait).toHaveTextContent(/Asking GitHub/));
+    expect(screen.getByRole('button', { name: 'List repositories' })).toBeDisabled();
+    await passTimeOut();
+    expect(wait).toHaveTextContent('has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(asks()).toHaveLength(2));
+    pickerState = 'done';
+    expect(await screen.findByText('acme/barcode-camera', {}, { timeout: 4000 })).toBeInTheDocument();
   });
 });

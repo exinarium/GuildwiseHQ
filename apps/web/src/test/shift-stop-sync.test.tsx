@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RepoSyncLine, syncReason, syncText } from '../components/RepoSync.tsx';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 import { lastActivityAt, minutesWord, ShiftClock, ShiftStopControls } from '../components/ShiftStop.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -223,5 +224,45 @@ describe('working branch sync line', () => {
         }) as never,
       )?.text,
     ).not.toMatch(/c\.txt/);
+  });
+});
+
+describe('Sync now waits for the computer', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('shows Syncing… until a new sync report, says so after the time-out, and Try again asks again', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const line = (checkedAt: string) => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <RepoSyncLine sync={sync({ checkedAt })} workstationId={ID(7)} repoId={ID(8)} canSync where="Desk" />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(line('2026-12-28T10:00:00.000Z'));
+    const syncPosts = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/sync'));
+    await user.click(screen.getByTestId('sync-now'));
+    const wait = screen.getByTestId('repo-sync-status');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent('Syncing…');
+    expect(screen.getByTestId('sync-now')).toBeDisabled();
+    await waitFor(() => expect(syncPosts()).toHaveLength(1));
+    // no success before the computer's answer
+    expect(wait).not.toHaveTextContent('Checked just now.');
+    expect(screen.queryByText(/Asked the runner/)).toBeNull();
+
+    view.rerender(line('2026-12-28T10:00:05.000Z'));
+    expect(wait).toHaveTextContent('Checked just now.');
+
+    await user.click(screen.getByTestId('sync-now'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+    expect(wait).toHaveTextContent('has not answered yet.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(syncPosts()).toHaveLength(3));
+    expect(wait).toHaveTextContent('Syncing…');
   });
 });

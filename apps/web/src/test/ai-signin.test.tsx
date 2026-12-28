@@ -2,10 +2,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IntegrationStatus, WorkstationIntegrationsResponse } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 import { AiSignInScreen, Done } from '../pages/ai-signin/AiSignIn.tsx';
 import { foundOffer, reduce, signInMethodOf } from '../pages/ai-signin/flow.ts';
 import { DRAWN, UNDRAWN } from '../pages/ai-signin/words.ts';
@@ -290,5 +291,58 @@ describe('Sign in to your AI', () => {
     expect(screen.getByText(DRAWN.signedInTitle('Claude'))).toBeInTheDocument();
     expect(screen.getByText('Key ending 9f2c · on Sam’s PC')).toBeInTheDocument();
     expect(screen.getByText(DRAWN.signedIn)).toBeInTheDocument();
+  });
+});
+
+describe('making a main account: waiting for the computer', () => {
+  const passTimeOut = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+  const urls = () => fetchMock.mock.calls.map(([u, i]) => `${(i as RequestInit | undefined)?.method ?? 'GET'} ${String(u)}`);
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('a sign-in the computer does not start times out; Try again cancels it, then begins a new one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(data([st('codex', 'not_connected', { signInMethod: 'codex_login' })]));
+    await user.click(screen.getByRole('button', { name: 'Sign in: ChatGPT' }));
+    const wait = await screen.findByTestId('ai-browser-status');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent(DRAWN.waitingFor('ChatGPT'));
+    expect(screen.getByTestId('checking-indicator')).toBeInTheDocument();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Sam’s PC has not answered yet.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(urls().filter((u) => u.endsWith('/sessions'))).toHaveLength(2));
+    const cancelAt = urls().findIndex((u) => u === `POST /api/workstations/${WS}/integrations/sessions/sess-1/cancel`);
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(cancelAt).toBeLessThan(urls().findLastIndex((u) => u.endsWith('/sessions')));
+  });
+
+  it('while the person signs in on the provider page the wait has no time-out', async () => {
+    requests['sess-1'] = req('sess-1', {
+      state: 'awaiting_user',
+      prompt: { url: 'https://auth.openai.com/codex/device', urlHost: 'auth.openai.com', userCode: 'AB12-CD345' },
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(data([st('codex', 'not_connected', { signInMethod: 'codex_login' })]));
+    await user.click(screen.getByRole('button', { name: 'Sign in: ChatGPT' }));
+    expect(await screen.findByText('auth.openai.com')).toBeInTheDocument();
+    await passTimeOut();
+    expect(screen.getByText(DRAWN.waitingFor('ChatGPT'))).toBeInTheDocument();
+    expect(screen.queryByText(/has not answered/)).toBeNull();
+  });
+
+  it('a runtime install keeps the indicator past the time-out (the request expiry ends it)', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(data([st('codex', 'unavailable', { installable: true })]));
+    await user.click(screen.getByRole('button', { name: 'Sign in: ChatGPT' }));
+    const wait = await screen.findByTestId('ai-install-status');
+    await passTimeOut();
+    expect(wait).toHaveAttribute('data-phase', 'waiting');
+    expect(screen.getByTestId('checking-indicator')).toBeInTheDocument();
+    expect(screen.queryByText(/has not answered/)).toBeNull();
   });
 });
