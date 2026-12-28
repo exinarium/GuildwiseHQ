@@ -3,6 +3,7 @@ import { DEVOPS_SCAN_OUTCOMES, devopsScanOffered, isDevopsScan } from '../devops
 import { PLATFORM_DEVOPS_GUARD } from '../platform/devops-guard.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { formatCommandLine } from '../runs/plan.ts';
+import { type RunnerCommandFor, unknownRunnerHint } from '../security/runner-command.ts';
 import { commandForOutcome } from './commands.ts';
 import { renderBindingStandingOrders } from './standing-orders.ts';
 import {
@@ -194,7 +195,13 @@ function renderScanBoundaries(maxShiftMinutes: number): string {
  * Instructions file for a DevOps shift (docs/ARCHITECTURE.md section 16.2): who you are, the role text, the
  * workstation's granted access, and how to end the request. Pure and deterministic.
  */
-export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift): string {
+export function renderDevopsInstructions(
+  brief: ShiftBrief,
+  devops: DevopsShift,
+  /** `runnerCommand`: this workstation's own runner command (the runner passes `cliHint`); unknown gives the placeholder and help. */
+  opts: { runnerCommand?: RunnerCommandFor } = {},
+): string {
+  const cmd = opts.runnerCommand ?? unknownRunnerHint;
   const out: string[] = [];
   out.push('# Who you are');
   out.push(
@@ -231,7 +238,7 @@ export function renderDevopsInstructions(brief: ShiftBrief, devops: DevopsShift)
         'Anything destructive (deleting data, wiping, formatting) or outside this access must NOT be run. Ask for approval instead with `aom devops-approval`; the shift then ends and resumes after the manager approves.',
         'The switches above are enforced on this computer: a command they do not allow is refused, and the refusal says how to ask. Ask with `aom devops-approval --switch install|docker|paths --command "<the exact command>" --action "<what>" --reason "<why>"`: the owner allows that exact command once, or always (the switch goes on).',
         'Tools for the agents: the sandboxed agents only see tools the runner knows. After you install a tool for them, register it with `aom toolchain add <name> --bin <dir> [--read <dir>] [--env KEY=VALUE]` (`aom toolchain list` shows what they have; `remove <name>` undoes it; no credentials in --env). Prefer user-space installs (~/.dotnet, ~/.local, ~/go/sdk, nvm, pyenv/uv, sdkman, mise/asdf) so no sudo is needed and the registered folder is not a system one.',
-        "A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never `gh repo create` yourself). You may fetch, pull and push with the user's git credentials; for a git server on this computer or network use `aom git fetch|push --repo <dir>` (the runner does it for you). To check or set up this workstation's login to a git host use `aom git status` and `aom git connect <provider>`: show the user any URL and code it prints; never ask for or type a token, tell the user to run this workstation's runner command with `git-connect <provider>` (Settings › Computers in the app shows that command) or use the app's Connect helper.",
+        `A new repository (GitHub, GitLab, Azure DevOps or Bitbucket Cloud) is created by the owner's runner after they approve it on the desk: ask with \`aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] --name <name> --private|--public --project <KEY>\` (the name has the host's shape: owner/repo, group/subgroup/project, organization/project/repo, workspace/repo; never \`gh repo create\` yourself). You may fetch, pull and push with the user's git credentials; for a git server on this computer or network use \`aom git fetch|push --repo <dir>\` (the runner does it for you). To check or set up this workstation's login to a git host use \`aom git status\` and \`aom git connect <provider>\`: show the user any URL and code it prints; never ask for or type a token, tell the user to run \`${cmd('git-connect <provider>')}\` or use the app's Connect helper.`,
       ].join('\n'),
     );
   }

@@ -46,8 +46,6 @@ const RULE2_EXCLUDE = [
   /^apps\/web\/src\/whats-new\//,
   /(^|\/)test\//,
   /\.test\.[cm]?[jt]sx?$/,
-  // the preflight fix hints move to the builder in their own change (with the shared fix table and its readers)
-  /^packages\/shared\/src\/preflight\/fixes\.ts$/,
   // the builders
   /^apps\/runner\/src\/policy\/local-command\.ts$/,
   /^apps\/runner\/src\/setup\/short-command\.ts$/,
@@ -143,6 +141,10 @@ describe('runner command texts', () => {
         'packages/shared/src/safety.ts',
         "  readOnly: 'Change it in the terminal: guildwise-runner setup',",
       ),
+    ).toEqual([expect.objectContaining({ rule: 2 })]);
+    // the preflight fix hints are scanned too
+    expect(
+      scanText('packages/shared/src/preflight/fixes.ts', "  'x': 'run guildwise-runner doctor',"),
     ).toEqual([expect.objectContaining({ rule: 2 })]);
   });
 
