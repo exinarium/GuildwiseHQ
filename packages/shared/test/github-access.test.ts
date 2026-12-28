@@ -5,6 +5,7 @@ import {
   GH_CLI_PIN,
   GH_PLATFORMS,
   GitConnectionSchema,
+  type GitHubAccessFacts,
   GitHubAccessFactsSchema,
   GitHubAccessPayloadSchema,
   ghAsset,
@@ -103,5 +104,24 @@ describe('gh pin', () => {
       sha256: 'f'.repeat(64),
     });
     expect(ghAsset('win32', 'x64', pin)).toBeNull();
+  });
+});
+
+describe('the confirmed state of the GitHub access facts', () => {
+  const facts: GitHubAccessFacts = {
+    limit: { mode: 'created', repos: [] },
+    createdCount: 0,
+    owners: ['sam'],
+    connectedVia: 'private',
+  };
+
+  it('parses with confirmed true or false, and without it (a report from an older computer)', () => {
+    expect(GitHubAccessFactsSchema.parse({ ...facts, confirmed: true }).confirmed).toBe(true);
+    expect(GitHubAccessFactsSchema.parse({ ...facts, confirmed: false }).confirmed).toBe(false);
+    expect(GitHubAccessFactsSchema.parse(facts).confirmed).toBeUndefined();
+  });
+
+  it('rejects a confirmed value that is not a boolean, so the report is not stored with a wrong value', () => {
+    expect(GitHubAccessFactsSchema.safeParse({ ...facts, confirmed: 'yes' }).success).toBe(false);
   });
 });

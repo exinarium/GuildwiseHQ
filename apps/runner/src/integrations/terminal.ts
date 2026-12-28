@@ -23,19 +23,25 @@ export function hyperlinks(raw: string): string[] {
   return out;
 }
 
-/** Plain text of a terminal transcript: escapes removed, cursor-to-column treated as a space, column 1 as a new line. */
+/**
+ * Plain text of a terminal transcript: escapes removed, cursor-to-column treated as a space, column 1 as a new line,
+ * any run of carriage returns before a line feed as one line end.
+ */
 export function cleanTerminal(raw: string): string {
-  return raw
-    .replace(OSC, '')
-    .replace(COL, (_m, n: string) => (n === '' || n === '1' ? '\n' : ' '))
-    .replace(CSI, '')
-    .replace(ESC2, '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/\x07/g, '')
-    .split('\n')
-    .map((l) => l.replace(/[ \t]+/g, ' ').trim())
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n');
+  return (
+    raw
+      .replace(OSC, '')
+      .replace(COL, (_m, n: string) => (n === '' || n === '1' ? '\n' : ' '))
+      .replace(CSI, '')
+      .replace(ESC2, '')
+      // Ink ends each drawn line with "\r\r\n": one line end, so a wrapped token or URL has no blank line inside it
+      .replace(/\r*\n|\r/g, '\n')
+      .replace(/\x07/g, '')
+      .split('\n')
+      .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+  );
 }
 
 const URL_CHARS = /^[A-Za-z0-9%&=._~:/?#@!$'()*+,;[\]-]+$/;
