@@ -1,5 +1,11 @@
 import type { IntegrationStatus } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  type AccessStore,
+  type HostAccess,
+  memoryAccessStore,
+  recordSignIn,
+} from '../src/forge/github-access.ts';
 import type { LoginProcess, LoginSpawner } from '../src/integrations/pty.ts';
 import type { LoginSpec, ParseResult, Transcript } from '../src/integrations/session.ts';
 import {
@@ -9,6 +15,7 @@ import {
   type TerminalLoginDeps,
   terminalOwnsSignIn,
 } from '../src/setup/connect-terminal.ts';
+import { askGitHubAccess } from '../src/setup/github-choice.ts';
 
 /** A sign-in CLI the test drives: what it prints, when it ends, what was typed into it. */
 function fakeProcess() {
@@ -242,6 +249,171 @@ describe('connect --terminal', () => {
     expect(d.lines.join('\n')).not.toContain('https://claude.ai');
     expect(d.lines[1]).toMatch(/Claude opens in this terminal/);
     expect(d.lines.at(-1)).toBe('Sign in to your AI … done (signed in for this computer)');
+  });
+});
+
+describe('connect github --terminal (and so the installer): where the team may work', () => {
+  /** The questions wired as `connectCommand` wires them, on a memory record, with scripted answers. */
+  function wired(store: AccessStore, answers: string[], interactive = true) {
+    const p = {
+      text: vi.fn(async () => answers.shift() ?? ''),
+    };
+    const touch = vi.fn();
+    const afterSignIn = vi.fn((fresh: boolean) =>
+      askGitHubAccess(
+        {
+          host: 'github.com',
+          store,
+          prompter: p,
+          out: (l) => lines.push(l),
+          interactive,
+          listRepos: async () => ['sam-k/site'],
+          touch,
+        },
+        fresh,
+      ),
+    );
+    const lines: string[] = [];
+    return { p, touch, afterSignIn, lines };
+  }
+
+  const hostOf = (store: AccessStore): HostAccess => {
+    const r = store.read();
+    if (r.kind !== 'ok') throw new Error('no record');
+    return r.access.hosts['github.com'] as HostAccess;
+  };
+
+  it('installer route: a fresh sign-in asks both questions; answers 1 and 2 give a confirmed record', async () => {
+    const store = memoryAccessStore();
+    const w = wired(store, ['1', '2']);
+    const f = fakeProcess();
+    const d = deps({
+      begin: async () =>
+        deviceSpec(async () => {
+          recordSignIn(store, 'github.com', { login: 'sam-k', id: 7 }, ['sam-k', 'pawsome-studio']);
+          return signedIn('sam-k');
+        }),
+      spawn: () => f.proc,
+      afterSignIn: w.afterSignIn,
+      out: (l) => w.lines.push(l),
+    });
+    const run = runTerminalLogin(d);
+    await tick();
+    f.print('! First copy your one-time code: WDJB-MJHT\n');
+    await tick();
+    f.exit(0);
+    expect(await run).toBe(CONNECT_EXIT.ok);
+    expect(w.afterSignIn).toHaveBeenCalledWith(true);
+    expect(w.p.text).toHaveBeenCalledTimes(2);
+    const h = hostOf(store);
+    expect(h.limit.mode).toBe('created');
+    expect(h.defaultOwner).toBe('pawsome-studio');
+    expect(h.confirmed).toBe(true);
+    expect(w.touch).toHaveBeenCalledTimes(1);
+    const done = w.lines.indexOf('Connect your code … done (signed in as sam-k)');
+    expect(done).toBeGreaterThan(-1);
+    expect(w.lines.indexOf('Where may the team work?')).toBeGreaterThan(done);
+    expect(w.lines).toContain('Create new repositories in');
+  });
+
+  it('installer re-run: already signed in but not confirmed asks both questions', async () => {
+    const store = memoryAccessStore();
+    recordSignIn(store, 'github.com', { login: 'sam-k', id: 7 }, ['sam-k']);
+    const w = wired(store, ['3', '1']);
+    const begin = vi.fn();
+    const d = deps({
+      status: async () => signedIn('sam-k'),
+      begin,
+      afterSignIn: w.afterSignIn,
+      out: (l) => w.lines.push(l),
+    });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.ok);
+    expect(begin).not.toHaveBeenCalled();
+    expect(w.afterSignIn).toHaveBeenCalledWith(false);
+    expect(hostOf(store).limit.mode).toBe('all');
+    expect(hostOf(store).confirmed).toBe(true);
+  });
+
+  it('already signed in and confirmed: one line, nothing asked', async () => {
+    const store = memoryAccessStore();
+    recordSignIn(store, 'github.com', { login: 'sam-k', id: 7 }, ['sam-k']);
+    await wired(store, ['1', '1']).afterSignIn(false);
+    const w = wired(store, ['3', '1']);
+    const d = deps({
+      status: async () => signedIn('sam-k'),
+      afterSignIn: w.afterSignIn,
+      out: (l) => w.lines.push(l),
+    });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.ok);
+    expect(w.p.text).not.toHaveBeenCalled();
+    expect(w.lines).toEqual(['Connect your code … done (already signed in)']);
+  });
+
+  it('skip after a fresh sign-in: the safe default stays unconfirmed and one line says where to choose', async () => {
+    const store = memoryAccessStore();
+    const w = wired(store, ['']);
+    const f = fakeProcess();
+    const d = deps({
+      begin: async () =>
+        deviceSpec(async () => {
+          recordSignIn(store, 'github.com', { login: 'sam-k', id: 7 }, ['sam-k']);
+          return signedIn('sam-k');
+        }),
+      spawn: () => f.proc,
+      afterSignIn: w.afterSignIn,
+      out: (l) => w.lines.push(l),
+    });
+    const run = runTerminalLogin(d);
+    await tick();
+    f.print('code: AAAA-BBBB\n');
+    await tick();
+    f.exit(0);
+    expect(await run).toBe(CONNECT_EXIT.ok);
+    expect(hostOf(store).limit).toEqual({ mode: 'created', repos: [] });
+    expect(hostOf(store).confirmed).toBe(false);
+    expect(w.lines.at(-1)).toBe(
+      'Connect your code … Choose where the team may work later in Settings > Code hosting (for now: only repositories Guildwise creates; new repositories go to sam-k)',
+    );
+  });
+
+  it('no keyboard while already signed in: nothing asked, the later line, exit 0', async () => {
+    const store = memoryAccessStore();
+    recordSignIn(store, 'github.com', { login: 'sam-k', id: 7 }, ['sam-k']);
+    const w = wired(store, ['3', '1'], false);
+    const d = deps({
+      status: async () => signedIn('sam-k'),
+      interactive: false,
+      afterSignIn: w.afterSignIn,
+      out: (l) => w.lines.push(l),
+    });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.ok);
+    expect(w.p.text).not.toHaveBeenCalled();
+    expect(hostOf(store).confirmed).toBe(false);
+    expect(w.lines).toEqual([
+      'Connect your code … done (already signed in)',
+      'Connect your code … Choose where the team may work later in Settings > Code hosting (for now: only repositories Guildwise creates; new repositories go to sam-k)',
+    ]);
+  });
+
+  it('a failure of the questions is one line and never changes the exit code', async () => {
+    const d = deps({
+      status: async () => signedIn('sam-k'),
+      afterSignIn: async () => {
+        throw new Error('the GitHub limit could not be read: bad json.');
+      },
+    });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.ok);
+    expect(d.lines).toEqual([
+      'Connect your code … done (already signed in)',
+      'Connect your code … where the team may work is not saved: the GitHub limit could not be read: bad json. Choose it in Settings > Code hosting.',
+    ]);
+  });
+
+  it('a failed sign-in never asks the questions', async () => {
+    const afterSignIn = vi.fn(async () => undefined);
+    const d = deps({ begin: async () => ({ error: 'gh is missing.', code: 'unavailable' }), afterSignIn });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.failed);
+    expect(afterSignIn).not.toHaveBeenCalled();
   });
 });
 
