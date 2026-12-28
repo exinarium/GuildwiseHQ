@@ -464,6 +464,9 @@ export function EnvironmentDialog({
   const pub = s.publish;
   const written = !!published && pub?.commandId === published && pub.status === 'written';
   const failed = !!published && pub?.commandId === published && pub.status === 'failed';
+  // what the computer does with this save (held for an approval, not connected, no answer, refused, ran out)
+  const wait = published && pub?.commandId === published ? (pub.wait ?? null) : null;
+  const waitShown = wait && wait.state !== 'sending' && wait.state !== 'writing' ? wait : null;
 
   const blockers = answers.runtime === 'docker' && changes.some((c) => c.group === 'question');
   const formReady =
@@ -865,9 +868,18 @@ export function EnvironmentDialog({
             previewError={preview.error}
             changes={changes}
             publishError={publish.error ?? addTarget.error ?? patchTarget.error}
-            saving={publish.isPending || addTarget.isPending || (!!published && !written && !failed)}
+            saving={
+              publish.isPending ||
+              addTarget.isPending ||
+              (!!published &&
+                !written &&
+                !failed &&
+                (!wait || wait.state === 'sending' || wait.state === 'writing'))
+            }
             written={written}
-            failed={failed ? (pub?.error ?? 'The computer could not save the files.') : null}
+            // a refusal or an expiry is told by the wait notice, not twice
+            failed={failed && !waitShown ? (pub?.error ?? 'The computer could not save the files.') : null}
+            wait={waitShown}
             onSave={() => void save()}
             removeFiles={removeFiles}
             onToggleRemove={(path) => {
