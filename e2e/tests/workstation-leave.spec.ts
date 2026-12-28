@@ -16,7 +16,8 @@ test('leave from an unsigned runner is refused and the workstation stays active;
   const admin = await apiAs(ADMIN.email, ADMIN.password);
   await inviteAndAccept(admin, LEAVER);
   const api = await apiAs(LEAVER.email, LEAVER.password);
-  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
   const home = paths.runnerHome('leave-unsigned');
   pairRunner(BASE_URL, code, 'Leave Box', home);
   const list = (await (await api.get('/api/workstations')).json()).workstations as Array<{
