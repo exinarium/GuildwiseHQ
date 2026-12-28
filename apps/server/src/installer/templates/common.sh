@@ -190,6 +190,25 @@ wait_until() {
   return 1
 }
 
+# wait_required <what> <seconds> <check...>: a wait the install cannot go on without (the old runner stopping, the Mac
+# Command Line Tools). It names what, the limit, that it cannot be skipped and that Ctrl+C stops the install; there is no
+# skip key. 0 when the check passed, 1 when the time ran out (the caller stops the install with how to finish it).
+wait_required() {
+  local what="$1" limit="$2" wait_n=0 wait_end
+  wait_end=$((SECONDS + limit))
+  shift 2
+  say "    Waiting for ${what} (at most $(human_secs "${limit}")). This step cannot be skipped; Ctrl+C stops the install."
+  report "${CURRENT_STEP:-installer}" waiting "${what}" "${limit}"
+  while [ "${wait_n}" -lt "${limit}" ] && [ "${SECONDS}" -lt "${wait_end}" ]; do
+    if "$@"; then WAIT_RESULT="done"; return 0; fi
+    sleep 1
+    wait_n=$((wait_n + 1))
+  done
+  if "$@"; then WAIT_RESULT="done"; return 0; fi
+  WAIT_RESULT=timeout
+  return 1
+}
+
 # wait_program <what> <seconds> <outfile> <command...>: runs a program that waits by itself in the background and stops
 # it on S or at the limit. Its output goes to <outfile>, its exit code to WAIT_RC (0 when it was stopped).
 wait_program() {
@@ -800,15 +819,15 @@ stop_legacy_runner() {
   note "Stopping the old runner (process $(printf '%s' "${pids}" | tr '\n' ' ')) ..."
   # shellcheck disable=SC2086 # one process id per word
   kill ${pids} 2>/dev/null || true
-  # A skip only ends the wait: the check below still stops the install while the old runner runs.
-  wait_until "the old runner to stop" 10 "" no_legacy_pids && return 0
+  # The install cannot go on while the old runner runs: no skip key, and the check below stops the install if it still runs.
+  wait_required "the old runner to stop" 10 no_legacy_pids && return 0
   pids="$(legacy_pids)"
   [ -n "${pids}" ] || return 0
   # shellcheck disable=SC2086
   kill -9 ${pids} 2>/dev/null || true
   sleep 1
   pids="$(legacy_pids)"
-  [ -z "${pids}" ] || die "The old runner is still running (process $(printf '%s' "${pids}" | tr '\n' ' '))." "Stop it yourself (or restart the computer), then run the command again. The installer does not go on while it runs."
+  [ -z "${pids}" ] || die "The old runner is still running (process $(printf '%s' "${pids}" | tr '\n' ' ')) after 10 seconds; the install cannot go on while it runs." "Stop the old runner yourself (or restart the computer), then run the installer again."
 }
 
 # write_quarantine_manifest <out file> <paths...>: every file and link with its size and sha256.

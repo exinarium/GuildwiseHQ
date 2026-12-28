@@ -68,9 +68,9 @@ install_xcode_clt() {
   xcode-select --install >/dev/null 2>&1 || true
   interactive || die "The Xcode Command Line Tools are needed; their installer window has opened." "Finish it, then run the command again."
   say "    Finish the Command Line Tools installer window; this step goes on by itself once they are there."
-  # Homebrew, git and Node need them: a skip or the time limit ends at the existing stop.
-  wait_until "the Command Line Tools installer to finish" 1800 "" xcode_clt_ready ||
-    die "The Xcode Command Line Tools are not installed yet." "Finish the Command Line Tools install, then run the command again."
+  # Homebrew, git and Node need them: no skip key, and the time limit ends at the existing stop.
+  wait_required "the Command Line Tools installer to finish" 1800 xcode_clt_ready ||
+    die "The Xcode Command Line Tools are not installed yet (waited 30 minutes); the install cannot go on without them." "Finish the Command Line Tools install (or run \`xcode-select --install\`), then run the installer again."
   step_ok "The Xcode Command Line Tools are installed"
 }
 

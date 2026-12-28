@@ -192,12 +192,6 @@ describe('every wait prints what, the limit and the skip key', () => {
       'the approvals page on this computer to start',
       10,
     ],
-    [
-      'the old runner stopping (W9)',
-      'stop_legacy_services() { :; }; n=0; legacy_pids() { n=$((n+1)); [ "$n" -le 2 ] && echo 4242; return 0; }; kill() { :; }\nstop_legacy_runner',
-      'the old runner to stop',
-      10,
-    ],
   ])('%s', (_name, body, what, limit) => {
     setup = shHome();
     const r = runSh(setup, `${NO_KEY}\nCURRENT_STEP=S\n${body}\necho END`);
@@ -205,21 +199,116 @@ describe('every wait prints what, the limit and the skip key', () => {
     expect(r.stdout).toContain(`Waiting for ${what} (at most`);
     expect(reports(r.log)).toContain(`report S|waiting|${what}|${limit}`);
   });
+});
 
-  it('the Command Line Tools (W12, Mac): a skip ends at the existing stop', () => {
+describe('the two waits the install cannot go on without: no skip key, a clear stop at the limit', () => {
+  /** read_skip_key must never be asked: if it were, S would be "pressed". */
+  const KEY_PRESSED = `${REPORT}\nread_skip_key() { echo "asked for S" >> "$STUB_LOG"; return 0; }`;
+
+  it('the old runner stopping (W9): says it cannot be skipped, ignores S, goes on once it has stopped', () => {
     setup = shHome();
     const r = runSh(
       setup,
-      `${REPORT}\nread_skip_key() { return 0; }\ninteractive() { return 0; }\nOPT_SKIP_BASELINE=0\nxcode-select() { return 1; }\nCURRENT_STEP=X\ninstall_xcode_clt`,
-      { os: 'macos' },
+      `${KEY_PRESSED}
+CURRENT_STEP="Old runner"
+stop_legacy_services() { :; }; kill() { :; }
+# legacy_pids runs in a subshell: count its calls in a file. The process is gone from the fourth call on.
+legacy_pids() { echo x >> "$HOME/pid-calls"; [ "$(wc -l < "$HOME/pid-calls")" -le 3 ] && echo 4242; return 0; }
+stop_legacy_runner; echo "rc=$? result=$WAIT_RESULT"`,
     );
+    expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(
-      'Waiting for the Command Line Tools installer to finish (at most 30 minutes). Press S to skip.',
+      'Waiting for the old runner to stop (at most 10 seconds). This step cannot be skipped; Ctrl+C stops the install.',
     );
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain('Finish the Command Line Tools install, then run the command again.');
+    expect(r.stdout).not.toContain('Press S');
+    expect(r.stdout).toContain('rc=0 result=done');
+    expect(r.log).not.toContain('asked for S');
+    expect(reports(r.log)).toEqual(['report Old runner|waiting|the old runner to stop|10']);
   });
 
+  it('the old runner stopping (W9): at the limit the install stops with how to finish, reported as failed', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `${KEY_PRESSED}
+CURRENT_STEP="Old runner"
+stop_legacy_services() { :; }; legacy_pids() { echo 4242; }; kill() { :; }
+stop_legacy_runner; echo AFTER`,
+    );
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toContain('AFTER');
+    expect(r.stdout).toContain('This step cannot be skipped; Ctrl+C stops the install.');
+    expect(r.stderr).toContain(
+      'The old runner is still running (process 4242) after 10 seconds; the install cannot go on while it runs.',
+    );
+    expect(r.stderr).toContain(
+      'Stop the old runner yourself (or restart the computer), then run the installer again.',
+    );
+    expect(r.log).not.toContain('asked for S');
+    const sent = reports(r.log);
+    expect(sent[0]).toBe('report Old runner|waiting|the old runner to stop|10');
+    expect(sent).toContainEqual(
+      expect.stringMatching(/^report Old runner\|fail\|The old runner is still running/),
+    );
+    expect(sent.some((l) => l.includes('|skipped|'))).toBe(false);
+  });
+
+  it('the Command Line Tools (W12, Mac): says it cannot be skipped, ignores S, goes on once they are there', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `${KEY_PRESSED}
+interactive() { return 0; }
+OPT_SKIP_BASELINE=0
+n=0; xcode-select() { [ "$1" = -p ] || return 0; n=$((n+1)); [ "$n" -ge 4 ]; }
+CURRENT_STEP=X
+install_xcode_clt; echo "rc=$?"`,
+      { os: 'macos' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(
+      'Waiting for the Command Line Tools installer to finish (at most 30 minutes). This step cannot be skipped; Ctrl+C stops the install.',
+    );
+    expect(r.stdout).not.toContain('Press S');
+    expect(r.stdout).toContain('The Xcode Command Line Tools are installed');
+    expect(r.stdout).toContain('rc=0');
+    expect(r.log).not.toContain('asked for S');
+  });
+
+  it('the Command Line Tools (W12, Mac): at the limit the install stops with how to finish, reported as failed', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `${KEY_PRESSED}
+interactive() { return 0; }
+OPT_SKIP_BASELINE=0
+xcode-select() { return 1; }
+CURRENT_STEP=X
+install_xcode_clt; echo AFTER`,
+      { os: 'macos' },
+    );
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toContain('AFTER');
+    expect(r.stdout).toContain(
+      'Waiting for the Command Line Tools installer to finish (at most 30 minutes). This step cannot be skipped; Ctrl+C stops the install.',
+    );
+    expect(r.stderr).toContain(
+      'The Xcode Command Line Tools are not installed yet (waited 30 minutes); the install cannot go on without them.',
+    );
+    expect(r.stderr).toContain(
+      'Finish the Command Line Tools install (or run `xcode-select --install`), then run the installer again.',
+    );
+    expect(r.log).not.toContain('asked for S');
+    const sent = reports(r.log);
+    expect(sent).toContain('report X|waiting|the Command Line Tools installer to finish|1800');
+    expect(sent).toContain(
+      'report X|fail|The Xcode Command Line Tools are not installed yet (waited 30 minutes); the install cannot go on without them.|',
+    );
+    expect(sent.some((l) => l.includes('|skipped|'))).toBe(false);
+  });
+});
+
+describe('the projects wait', () => {
   it('the projects (W6): S stops the wait, the install goes on and the projects carry on by themselves', () => {
     setup = shHome();
     const r = runSh(
