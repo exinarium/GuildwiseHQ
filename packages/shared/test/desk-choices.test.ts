@@ -176,6 +176,25 @@ describe('deskDecisionFor', () => {
     ).toMatchObject({ choiceId: 'approve', by: 'ada' });
   });
 
+  it('marks the ceo_permission and general approval defaults as facts, keeping their default choice', () => {
+    expect(deskDecisionFor(input('approval', 'ceo_permission'))?.recommended).toEqual({
+      choiceId: 'rejected',
+      reason: 'Nothing runs until you allow it.',
+      by: 'rule',
+      fact: true,
+    });
+    expect(deskDecisionFor(input('approval', 'something_new'))?.recommended).toMatchObject({
+      choiceId: 'rejected',
+      fact: true,
+    });
+    expect(deskDecisionFor(input('approval', 'large_merge'))?.recommended?.fact).toBeUndefined();
+    // Ada's own recommendation is advice, never a fact
+    expect(
+      deskDecisionFor(input('approval', 'ceo_permission', { ada: { text: 'Allow', reason: 'Safe.' } }))
+        ?.recommended,
+    ).toEqual({ choiceId: 'approved', reason: 'Safe.', by: 'ada' });
+  });
+
   it("prefers Ada's recommendation over the asker's and the rule", () => {
     const d = deskDecisionFor(
       input('approval', 'requirement_gap', {

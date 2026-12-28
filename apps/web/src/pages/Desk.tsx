@@ -776,13 +776,14 @@ export function DeskListRow({
 }
 
 /**
- * Which one recommendation an open item shows: Ada's own box, the server's recommended line, or the line that says
- * there is none. Never two.
+ * Which one recommendation an open item shows: Ada's own box, the server's recommended line, the line that says there
+ * is none, or that line with the standing fact of the step ('fact': a default that is not advice). Never two.
  */
-export function recommendationShown(item: DeskItemDto): 'ada' | 'line' | 'none' {
+export function recommendationShown(item: DeskItemDto): 'ada' | 'line' | 'fact' | 'none' {
   if (item.ceo?.recommendation) return 'ada';
   const d = item.decision;
-  if (d?.recommended && d.choices.some((c) => c.id === d.recommended?.choiceId)) return 'line';
+  if (d?.recommended && d.choices.some((c) => c.id === d.recommended?.choiceId))
+    return d.recommended.fact ? 'fact' : 'line';
   return 'none';
 }
 
@@ -798,6 +799,7 @@ export function AdaRecommends({ item, box = true }: { item: DeskItemDto; box?: b
   return (
     <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
       {DESK_WORDS.noRecommendation}
+      {shown === 'fact' && ` ${item.decision?.recommended?.reason ?? ''}`}
     </p>
   );
 }

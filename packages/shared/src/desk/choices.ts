@@ -60,6 +60,11 @@ export const DeskRecommendedSchema = z.object({
   reason: z.string().min(1).max(200),
   /** Who recommends: Ada (her recommendation on the item), the asker (--recommend), or the kind's standing default. */
   by: z.enum(['ada', 'asker', 'rule']),
+  /**
+   * A standing default whose reason is a fact about the step ("Nothing runs until you allow it."), not advice: shown as
+   * a plain sentence, never after "Recommended". The choice it names stays the item's default.
+   */
+  fact: z.literal(true).optional(),
 });
 export type DeskRecommended = z.infer<typeof DeskRecommendedSchema>;
 
@@ -121,7 +126,10 @@ export interface DeskDecisionInput {
 }
 
 /** `recommended` null: the kind has no standing recommendation (only Ada or the asker can recommend). */
-type Built = { choices: DeskChoice[]; recommended: { choiceId: string; reason: string } | null };
+type Built = {
+  choices: DeskChoice[];
+  recommended: { choiceId: string; reason: string; fact?: true } | null;
+};
 
 /** One registry entry: the choices of a kind/subkind and its standing recommendation. */
 export interface DeskChoiceSpec {
@@ -179,14 +187,19 @@ function approveReject(
   labels: [string, string],
   def: 'approved' | 'rejected',
   reason: string | ((i: DeskDecisionInput) => string),
+  /** The reason is a fact about the step, not advice (see `DeskRecommendedSchema.fact`). */
+  fact = false,
 ): DeskChoiceSpec {
   return {
     key,
     min: 2,
-    build: (i) => ({
-      choices: [approved(labels[0], !!i.passkey), rejected(labels[1])],
-      recommended: rec(def, typeof reason === 'string' ? reason : reason(i)),
-    }),
+    build: (i) => {
+      const standing = rec(def, typeof reason === 'string' ? reason : reason(i));
+      return {
+        choices: [approved(labels[0], !!i.passkey), rejected(labels[1])],
+        recommended: fact ? { ...standing, fact: true as const } : standing,
+      };
+    },
   };
 }
 
@@ -375,7 +388,7 @@ const SPECS: DeskChoiceSpec[] = [
       };
     },
   },
-  approveReject('ceo_permission', ['Allow', 'Deny'], 'rejected', 'Nothing runs until you allow it.'),
+  approveReject('ceo_permission', ['Allow', 'Deny'], 'rejected', 'Nothing runs until you allow it.', true),
   approveReject(
     'size_exception',
     ['Approve', 'Reject'],
@@ -397,7 +410,13 @@ const SPECS: DeskChoiceSpec[] = [
   approveReject('platform_downtime_approval', ['Approve', 'Reject'], 'approved', PLATFORM_APPROVAL_REASON),
   approveReject('agent_gate', ['Approve', 'Reject'], 'approved', PLATFORM_APPROVAL_REASON),
   approveReject('definition', ['Approve', 'Reject'], 'approved', PLATFORM_APPROVAL_REASON),
-  approveReject('*approval', ['Approve', 'Reject'], 'rejected', 'Nothing changes until you approve it.'),
+  approveReject(
+    '*approval',
+    ['Approve', 'Reject'],
+    'rejected',
+    'Nothing changes until you approve it.',
+    true,
+  ),
   {
     key: 'release_signature',
     min: 2,
@@ -794,6 +813,7 @@ export function deskDecisionFor(input: DeskDecisionInput): DeskItemDecision | nu
       choiceId: (fallback as DeskChoice).id,
       reason: oneLine(standing.reason) || 'Recommended.',
       by: 'rule',
+      ...(standing.fact ? { fact: true as const } : {}),
     },
   };
 }

@@ -24,6 +24,7 @@ const hold = (over: Record<string, unknown> = {}) => ({
   workstationId: WS,
   workstationName: 'Studio',
   kind: 'env.ensure',
+  kindLabel: 'preparing an environment',
   summary: SUMMARY,
   heldAt: '2026-12-28T10:00:00.000Z',
   expiresAt: '2026-12-29T10:00:00.000Z',
@@ -173,4 +174,57 @@ describe('the recommendation line of a step that waits for an approval on a comp
       expect(within(card).queryByTestId('workstation-hold-item')).toBeNull();
     },
   );
+});
+
+describe('the hold badge', () => {
+  it('names the kind of step in plain words, never its code', () => {
+    const card = show(holdItem());
+    expect(within(card).getByTestId('hold-kind')).toHaveTextContent('preparing an environment');
+    expect(within(card).getByTestId('workstation-hold-item').textContent).not.toContain('env.ensure');
+  });
+
+  it('shows no badge rather than the code when the plain label is missing', () => {
+    const card = show(holdItem({ hold: hold({ kindLabel: undefined }) } as unknown as Partial<DeskItemDto>));
+    expect(within(card).queryByTestId('hold-kind')).toBeNull();
+    expect(within(card).getByTestId('workstation-hold-item').textContent).not.toContain('env.ensure');
+  });
+});
+
+describe('a standing default that is a fact about the step, not advice', () => {
+  const approvalItem = (subkind: string) => {
+    const b = { kind: 'approval' as const, subkind, options: [] };
+    return deskItem({
+      id: U(42),
+      ...b,
+      title: 'Ada asks to run a step',
+      blocking: true,
+      attention: 'waiting',
+      decision: deskDecisionFor({
+        ...b,
+        status: 'open',
+        blocking: true,
+        isDecision: true,
+        recommendation: null,
+      }),
+    } as Partial<DeskItemDto>);
+  };
+
+  it.each([
+    ['ceo_permission', 'Nothing runs until you allow it.'],
+    ['something_new', 'Nothing changes until you approve it.'],
+  ])('%s: says it as a plain sentence in the one line, never after "Recommended"', (subkind, fact) => {
+    const card = show(approvalItem(subkind));
+    expect(within(card).getByTestId('desk-no-recommendation')).toHaveTextContent(
+      `Ada has no recommendation for this one. ${fact}`,
+    );
+    expect(within(card).queryByTestId('desk-recommended')).toBeNull();
+    expect(card.textContent).not.toMatch(/Recommended/);
+    expect(within(card).getAllByText(new RegExp(fact.replace('.', '\\.')))).toHaveLength(1);
+  });
+
+  it('a default that is advice still shows as the one Recommended line', () => {
+    const card = show(approvalItem('large_merge'));
+    expect(within(card).getByTestId('desk-recommended')).toHaveTextContent(/^Recommended: /);
+    expect(within(card).queryByTestId('desk-no-recommendation')).toBeNull();
+  });
 });
