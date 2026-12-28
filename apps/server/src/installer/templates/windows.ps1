@@ -907,7 +907,7 @@ if ($virt.State -eq 'off') {
   $script:VirtState = $virt.State
 }
 if ($virt.State -eq 'off') {
-  Stop-Install "Virtualization is off in the BIOS/UEFI of this PC, so WSL2 cannot run. Turn on virtualization (Intel VT-x, AMD-V or SVM) in the BIOS/UEFI settings, restart the PC and run setup again. ($($virt.Detail))" "How to turn it on: $VirtHelp   If the command has expired by then, create a new one on the Add a workstation page."
+  Stop-Install "Virtualization is off in the BIOS/UEFI of this PC, so WSL2 cannot run. Turn on virtualization (Intel VT-x, AMD-V or SVM) in the BIOS/UEFI settings, restart the PC and run setup again. ($($virt.Detail))" "How to turn it on: $VirtHelp   If the command has expired by then, create a new one with Add a computer (Settings > Computers)."
 } elseif ($virt.State -eq 'maybe-off') {
   $msg = "Virtualization looks off in the BIOS/UEFI of this PC ($($virt.Detail)). WSL2 needs it: if setup stops after the restart, turn on Intel VT-x, AMD-V or SVM in the BIOS/UEFI. Help: $VirtHelp"
   Write-Warn $msg

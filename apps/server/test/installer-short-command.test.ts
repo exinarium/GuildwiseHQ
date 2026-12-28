@@ -130,7 +130,9 @@ describe('the installer flow', () => {
     '%s places the short command right after the runner, on every run',
     (file) => {
       const text = readFileSync(join(templates, file), 'utf8');
-      expect(text).toContain('step "Installing the Guildwise app"; place_runner_release; install_short_command\n');
+      expect(text).toContain(
+        'step "Installing the Guildwise app"; place_runner_release; install_short_command\n',
+      );
     },
   );
 

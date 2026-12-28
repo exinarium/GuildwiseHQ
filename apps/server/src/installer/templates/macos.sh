@@ -131,7 +131,7 @@ wait_for_docker_desktop() {
 docker_later_hint() {
   app_install && return 0
   [ "$(policy_value docker 2>/dev/null)" = none ] || return 0
-  warn "The Guildwise app has no Docker. To add it later: install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then on the Computers page (${SERVER_URL}/settings/computers) copy a new macOS command and add  -s -- --docker host --accept-root-equivalent  after  bash, so that it reads  | bash -s -- --docker host --accept-root-equivalent . This Mac stays the same workstation."
+  warn "The Guildwise app has no Docker. To add it later: install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then on the Computers page (${SERVER_URL}/settings/computers) copy a new macOS command and add  -s -- --docker host --accept-root-equivalent  after  bash, so that it reads  | bash -s -- --docker host --accept-root-equivalent . This Mac stays the same computer."
 }
 
 # The browser that makes the PDF copy of a form's answers. Never fatal: the copies stay off until it works.
