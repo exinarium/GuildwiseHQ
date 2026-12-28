@@ -2481,6 +2481,7 @@ cap('workstations and the installer', async () => {
   await pPage.setViewportSize({ width: 1280, height: 1800 });
   await pPage.getByTestId('add-workstation-button').click();
   const wiz = pPage.getByRole('dialog');
+  await wiz.getByTestId('get-install-command').click();
   await expect(wiz.getByTestId('install-command')).toBeVisible();
   await snap(pPage, 'installer-choose', { sel: wiz, crop: { top: 0, height: 330 } });
   const command = (await pPage.getByTestId('install-command').innerText()).trim();

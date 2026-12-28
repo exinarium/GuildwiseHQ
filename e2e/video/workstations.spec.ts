@@ -72,6 +72,7 @@ test('record the workstations video', async ({ browser }) => {
   });
   await narrate('c1-c', async () => {
     await click(page, page.getByTestId('os-linux'));
+    await click(page, page.getByTestId('get-install-command'));
     await expect(page.getByTestId('install-command')).toBeVisible();
     await pause(1200);
     const progress = page.getByTestId('stage-started');
