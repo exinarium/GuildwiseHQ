@@ -327,14 +327,14 @@ export function githubAccessRefusal(error: string | null | undefined): GitHubAcc
   return 'other';
 }
 
-/** `POST /workstations/:id/github-access` answer. `commandId` is optional: an older server does not send it. */
+/** The answer to a GitHub access change. `commandId` is optional: an older server does not send it. */
 export const GitHubAccessRequestDtoSchema = z.object({
   ok: z.boolean(),
   commandId: z.string().optional(),
 });
 export type GitHubAccessRequestDto = z.infer<typeof GitHubAccessRequestDtoSchema>;
 
-/** `GET /workstations/:id/github-access/:commandId`: where one access change is. `reason` only for 'refused'. */
+/** Where one GitHub access change is (read by its command id). `reason` only for 'refused'. */
 export const GitHubAccessStatusDtoSchema = z.object({
   state: z.enum(['pending', 'done', 'refused', 'expired']),
   reason: z.enum(GITHUB_ACCESS_REFUSALS).nullable(),
