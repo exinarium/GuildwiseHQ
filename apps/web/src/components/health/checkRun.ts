@@ -1,10 +1,9 @@
 import type { HealthComputer } from '@aom/shared';
 import { useEffect, useState } from 'react';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../../lib/useAnswerWait.ts';
 
-/** How long the web waits for a computer's answer to "Check again" before it says it has not answered yet. */
-export const CHECK_ANSWER_TIMEOUT_MS = 60_000;
-/** How often an open page reads the report while it waits (a fallback: `preflight.changed` normally brings it). */
-export const CHECK_POLL_MS = 2_000;
+/** The shared wait constants (one definition, in lib/useAnswerWait.ts). */
+export { CHECK_ANSWER_TIMEOUT_MS, CHECK_POLL_MS } from '../../lib/useAnswerWait.ts';
 
 /** The request a computer shows: its id when its runner takes one, else its time. */
 export const requestKey = (c: HealthComputer): string | null => c.check.requestId ?? c.check.requestedAt;
