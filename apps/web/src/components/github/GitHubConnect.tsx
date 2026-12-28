@@ -8,9 +8,12 @@ import {
   useIntegrationRequest,
   useRemoveIntegration,
 } from '../../api/queries/integrations.ts';
+import { githubAccessUnconfirmed } from '../../lib/integrations.ts';
 import { copyText, newId } from '../../lib/secure.ts';
 import { Badge, Button, ErrorBox, useToast } from '../ui.tsx';
 import { GitHubAccessCard } from './GitHubAccessCard.tsx';
+import { GitHubConfirmLine } from './GitHubConfirmLine.tsx';
+import { GITHUB_ACCESS_WORDS as G } from './words.ts';
 
 export type GitHubFailure = 'expired' | 'denied' | 'cancelled' | 'gh_missing' | 'network' | 'other';
 
@@ -104,6 +107,10 @@ export function GitHubConnect({
   const remove = useRemoveIntegration(w.id);
   const recheck = useRecheckGit();
   const [error, setError] = useState<string | null>(null);
+  // the two questions are on screen (after a sign-in, and in Manage); Skip hides them, the line brings them back
+  const [asking, setAsking] = useState(true);
+  // Finish was accepted: the line goes away now, the computer's next report confirms it
+  const [saved, setSaved] = useState(false);
   const host = c?.host ?? 'github.com';
 
   const state = sessionId ? (req.data?.state ?? 'starting') : null;
@@ -116,6 +123,7 @@ export function GitHubConnect({
 
   const start = async () => {
     setError(null);
+    setAsking(true);
     try {
       const r = await begin.mutateAsync({ kind: 'github', instance: host, method: 'device' });
       setSessionId(r.id);
@@ -130,6 +138,7 @@ export function GitHubConnect({
 
   if (connected) {
     const account = req.data?.status?.account ?? c?.account;
+    const unconfirmed = githubAccessUnconfirmed(c) && !saved;
     return (
       <div
         className="mt-2 rounded-control border border-line bg-sunken p-3 text-sm"
@@ -151,7 +160,39 @@ export function GitHubConnect({
         <p className="mt-1 text-xs text-subtle">
           Signed in on {w.name} with GitHub's own sign-in tool. Keys: None.
         </p>
-        {c?.access && <GitHubAccessCard workstationId={w.id} host={host} access={c.access} />}
+        {done && !c?.access && asking && (
+          <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="github-access-waiting">
+            <p className="text-muted">{G.waiting(w.name)}</p>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="github-access-skip"
+              onClick={() => setAsking(false)}
+            >
+              {G.skip}
+            </Button>
+          </div>
+        )}
+        {unconfirmed && (
+          <div className="mt-2">
+            <GitHubConfirmLine
+              hint
+              onClick={() => {
+                if (!asking) setAsking(true);
+                else document.getElementById(`github-access-${w.id}`)?.scrollIntoView?.({ block: 'center' });
+              }}
+            />
+          </div>
+        )}
+        {c?.access && asking && (
+          <GitHubAccessCard
+            workstationId={w.id}
+            host={host}
+            access={c.access}
+            {...(done ? { onSkip: () => setAsking(false) } : {})}
+            onSaved={() => setSaved(true)}
+          />
+        )}
         <div className="mt-2">
           <Button
             size="sm"
