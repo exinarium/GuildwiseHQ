@@ -163,7 +163,7 @@ describe('the one screen: text and edits', () => {
     expect(text).toMatch(/ 3 {2}Docker, for apps your agents build and test \.+ Its own private Docker/);
     expect(text).toMatch(/ 4 {2}Publishing your apps \.+ Ask me first/);
     expect(text).toMatch(/ {6}5a {2}acme-website \(github.com\/acme\/website\) \.+ No/);
-    expect(text).toMatch(/ 6 {2}Video transcripts \(yt-dlp, in the runner's own folder\) \.+ Yes/);
+    expect(text).toMatch(/ 6 {2}Video transcripts \(yt-dlp, in the Guildwise app's own folder\) \.+ Yes/);
     expect(text).not.toContain(ORG_A);
   });
 

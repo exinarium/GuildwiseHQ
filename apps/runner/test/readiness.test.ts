@@ -63,7 +63,7 @@ describe('readinessLines and the exit code', () => {
   it('no projects: one ok line, exit 0', () => {
     const l = readinessLines(true, base());
     expect(l).toEqual([
-      { tag: 'ok', text: expect.stringContaining('projects: none for this workstation yet') },
+      { tag: 'ok', text: expect.stringContaining('projects: none for this computer yet') },
     ]);
     expect(readyExitCode(l)).toBe(0);
   });
@@ -114,7 +114,7 @@ describe('readinessLines and the exit code', () => {
             repos: ['api'],
             state: 'held',
             summary: 'install the dependencies of api',
-            beyond: ['this repository was added after the Standard profile was accepted'],
+            beyond: ['this repository was added after Balanced was accepted'],
             at: '',
           },
         },
@@ -123,7 +123,7 @@ describe('readinessLines and the exit code', () => {
     );
     expect(l[0]?.tag).toBe('held');
     expect(l[0]?.text).toBe(
-      'project api: install the dependencies of api waits for your yes on Approvals on this computer (http://127.0.0.1:47650/): this repository was added after the Standard profile was accepted',
+      'project api: install the dependencies of api waits for your yes on Approvals on this computer (http://127.0.0.1:47650/): this repository was added after Balanced was accepted',
     );
     expect(readyExitCode(l)).toBe(1);
   });
@@ -190,7 +190,7 @@ describe('waitReady', () => {
   it('a wait shorter than the first minute with nothing yet: still preparing, never a false Ready', async () => {
     const r = await run([base()], true, 10_000);
     expect(r.code).toBe(4);
-    expect(r.out.join('\n')).not.toContain('none for this workstation');
+    expect(r.out.join('\n')).not.toContain('none for this computer');
   });
 
   it('without --wait: prints the state as it is now', async () => {
@@ -202,7 +202,7 @@ describe('waitReady', () => {
   it('not connected until the wait ran out: exit 1', async () => {
     const r = await run([base()], false, 9_000);
     expect(r.code).toBe(1);
-    expect(r.out[0]).toContain('FAIL  runner: not connected');
+    expect(r.out[0]).toContain('FAIL  Guildwise app: not connected');
   });
 });
 

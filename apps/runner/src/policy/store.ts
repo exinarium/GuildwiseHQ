@@ -131,7 +131,7 @@ export class PolicyStore {
   private sealError(check: SealCheck, body: Record<string, unknown> | null): string | null {
     if (check === 'ok') return null;
     if (check === 'bad')
-      return `the policy was changed outside the runner (its seal does not match): everything asks until \`${cliHint('policy accept')}\``;
+      return `the policy was changed outside the Guildwise app (its seal does not match): everything asks until \`${cliHint('policy accept')}\``;
     if (check === 'unsealed')
       return `the policy has no seal: everything asks until \`${cliHint('policy accept')}\``;
     // no key: only a policy from before the seal may be adopted, once

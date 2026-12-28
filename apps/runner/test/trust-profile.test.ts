@@ -18,9 +18,11 @@ import { DEFAULT_POLICY, type Policy, PolicySchema } from '../src/policy/schema.
 import { PolicyStore } from '../src/policy/store.ts';
 import {
   inCodeFolder,
+  isStandardAcceptance,
   profileAllows,
   profileOf,
   STANDARD_ACCEPT_PHRASE,
+  STANDARD_ACCEPT_PHRASE_OLD,
   STANDARD_ALLOWS,
   standardContents,
   toolDownloadsAllowed,
@@ -126,12 +128,12 @@ describe('the profile and its one list', () => {
 
   it('Standard: a path outside the code folder is held and the text says exactly what is beyond', () => {
     const h = hold(gateEnvEnsure(STANDARD, env({ allowedPaths: [`${CODE}/ok`, '/opt/foo'] }), ctx));
-    expect(h.beyond).toEqual([`write to /opt/foo is outside the runner code folder (${CODE})`]);
+    expect(h.beyond).toEqual([`write to /opt/foo is outside the Guildwise app's code folder (${CODE})`]);
     const via = gateCommand(STANDARD, 'env.ensure', env({ allowedPaths: ['/opt/foo'] }), ctx);
     expect(via.action === 'hold' && via.detail).toContain(
-      'write to /opt/foo is outside the runner code folder',
+      "write to /opt/foo is outside the Guildwise app's code folder",
     );
-    expect(via.action === 'hold' && via.summary).toContain('beyond Standard: write to /opt/foo');
+    expect(via.action === 'hold' && via.summary).toContain('beyond Balanced: write to /opt/foo');
   });
 
   it('Standard: the code folder itself, and no code folder at all, are held', () => {
@@ -139,7 +141,7 @@ describe('the profile and its one list', () => {
     const none = hold(
       gateEnvEnsure(STANDARD, env({ allowedPaths: [`${CODE}/x`] }), { ...ctx, codeRoots: [] }),
     );
-    expect(none.beyond?.[0]).toContain('no runner code folder');
+    expect(none.beyond?.[0]).toContain('no code folder for the Guildwise app');
     hold(gateEnvEnsure(STANDARD, env({ allowedPaths: [`${CODE}/x`] })));
   });
 
@@ -182,8 +184,8 @@ describe('the profile and its one list', () => {
     expect(via.action).toBe('hold');
     if (via.action !== 'hold') return;
     expect(via.detail).toContain('setup is not finished');
-    expect(via.detail).not.toContain('env.ensure is not part of the Standard profile');
-    expect(via.summary).toContain('beyond Standard: setup is not finished');
+    expect(via.detail).not.toContain('env.ensure is not covered by Balanced');
+    expect(via.summary).toContain('beyond Balanced: setup is not finished');
   });
 
   it('the local toolInstall tick still works first under Strict', () => {
@@ -211,7 +213,7 @@ describe('the other gated actions under both profiles', () => {
     expect(t.action).toBe('hold');
     if (s.action !== 'hold' || t.action !== 'hold') return;
     expect(s.detail).not.toMatch(/Standard/);
-    expect(t.detail).toContain('writing a deploy recipe is not part of the Standard profile');
+    expect(t.detail).toContain('writing a deploy recipe is not covered by Balanced');
     expect(t.commandHash).toBe(s.commandHash);
   });
 
@@ -221,7 +223,7 @@ describe('the other gated actions under both profiles', () => {
     const t = gateDevopsShift(STANDARD, input);
     expect(s.action === 'hold' && s.detail).not.toMatch(/Standard/);
     expect(t.action === 'hold' && t.detail).toContain(
-      'outside the safety box is not part of the Standard profile',
+      'outside the safety box is not covered by Balanced',
     );
     expect(t.action === 'hold' && s.action === 'hold' && t.commandHash === s.commandHash).toBe(true);
     expect(gateDevopsShift(set({ trustProfile: 'standard', devopsRequests: 'auto' }), input)).toEqual({
@@ -274,7 +276,7 @@ describe('the other gated actions under both profiles', () => {
     expect(s.action).toBe('hold');
     expect(t.action).toBe('hold');
     if (t.action === 'hold' && s.action === 'hold') {
-      expect(t.detail).toContain('a deploy is not part of the Standard profile');
+      expect(t.detail).toContain('a deploy is not covered by Balanced');
       expect(t.commandHash).toBe(s.commandHash);
     }
     expect(gateDeploy(STRICT, payload)).toEqual(gateCommand(STRICT, 'deploy.exec', payload));
@@ -322,6 +324,17 @@ describe('tool downloads and Docker', () => {
 
 describe('the sentence to widen', () => {
   it('is fixed text', () => {
-    expect(STANDARD_ACCEPT_PHRASE).toBe('I accept the Standard profile');
+    expect(STANDARD_ACCEPT_PHRASE).toBe('I accept Balanced');
+    expect(STANDARD_ACCEPT_PHRASE_OLD).toBe('I accept the Standard profile');
+  });
+
+  it('accepts the shown sentence and the older one, both exact and case-sensitive; nothing else', () => {
+    expect(isStandardAcceptance('I accept Balanced')).toBe(true);
+    expect(isStandardAcceptance('I accept the Standard profile')).toBe(true);
+    expect(isStandardAcceptance('i accept balanced')).toBe(false);
+    expect(isStandardAcceptance('I accept the standard profile')).toBe(false);
+    expect(isStandardAcceptance('I accept Balanced.')).toBe(false);
+    expect(isStandardAcceptance('I accept Strict')).toBe(false);
+    expect(isStandardAcceptance('')).toBe(false);
   });
 });
