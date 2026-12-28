@@ -62,10 +62,15 @@ const nav = buildNav({ projectKey: 'TOY', canManage: true });
 
 function Where() {
   const l = useLocation();
-  return <p data-testid="where">{l.pathname + l.search + l.hash}</p>;
+  return (
+    <>
+      <p data-testid="where">{l.pathname + l.search + l.hash}</p>
+      <p data-testid="where-state">{JSON.stringify(l.state ?? null)}</p>
+    </>
+  );
 }
 
-function Harness() {
+function Harness({ askCeo }: { askCeo?: { name: string } | undefined }) {
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [path, setPath] = useState<string[]>([]);
@@ -88,6 +93,7 @@ function Harness() {
           footer: nav.footer,
           moved: nav.moved,
           ada: { to: '/ceo-chat' },
+          ...(askCeo ? { askCeo } : {}),
           canCreateProject: true,
           projects: [{ id: U(1), key: 'TOY', name: 'Toy' }],
           projectKey: 'TOY',
@@ -102,11 +108,11 @@ function Harness() {
   );
 }
 
-const setup = () =>
+const setup = (askCeo?: { name: string }) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
-        <Harness />
+        <Harness askCeo={askCeo} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -228,5 +234,143 @@ describe('command palette', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     await user.click(await screen.findByText('New card'));
     expect(screen.getByTestId('where')).toHaveTextContent('/cards/new?project=TOY');
+  });
+});
+
+describe('Ask the CEO from the command palette', () => {
+  const ceoChatOk = (threadId = U(42)) =>
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url) === '/api/ceo/chat' && init?.method === 'POST') return json({ threadId });
+      if (String(url).startsWith('/api/search/cards'))
+        return json({
+          cards: [
+            {
+              id: U(7),
+              ref: 'TOY-7',
+              title: 'Autosave drafts',
+              status: 'queued',
+              projectKey: 'TOY',
+              projectName: 'Toy',
+            },
+          ],
+        });
+      return json({});
+    });
+  const open = async () => {
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    return screen.findByRole('combobox');
+  };
+  const state = () => JSON.parse(screen.getByTestId('where-state').textContent ?? 'null');
+  const asked = () =>
+    fetchMock.mock.calls.filter(([u, i]) => String(u) === '/api/ceo/chat' && i?.method === 'POST').length;
+
+  it('typed text makes "Ask Ada: <text>" the first result, selected, above the matching page', async () => {
+    const user = userEvent.setup();
+    setup({ name: 'Ada' });
+    const input = await open();
+    await user.type(input, 'board');
+    await waitFor(() => expect(screen.getAllByRole('option')[0]).toHaveTextContent('Ask Ada: board'));
+    const opts = screen.getAllByRole('option');
+    expect(opts[0]).toHaveAttribute('aria-selected', 'true');
+    expect(opts.slice(1).some((o) => o.textContent?.startsWith('Board'))).toBe(true);
+  });
+
+  it('a question that matches nothing shows Ask Ada instead of only "Nothing matches"', async () => {
+    const user = userEvent.setup();
+    setup({ name: 'Ada' });
+    const input = await open();
+    await user.type(input, 'zzqx why is it slow?');
+    expect(await screen.findByRole('option', { name: 'Ask Ada: zzqx why is it slow?' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.queryByText('Nothing matches.')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+  });
+
+  it('Enter opens the CEO chat with the typed text prefilled (not sent) and closes the palette', async () => {
+    ceoChatOk();
+    const user = userEvent.setup();
+    setup({ name: 'Ada' });
+    const input = await open();
+    await user.type(input, 'what is blocked today?');
+    await waitFor(() => expect(screen.getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true'));
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(`/ceo-chat/${U(42)}`));
+    expect(state()).toEqual({ ceoPrefill: 'what is blocked today?' });
+    expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument();
+    expect(asked()).toBe(1);
+  });
+
+  it('a click does the same and keeps the text exact: inner spaces, punctuation, non-ASCII and long text', async () => {
+    ceoChatOk();
+    const user = userEvent.setup();
+    setup({ name: 'Ada' });
+    const input = await open();
+    const text = `Ça  va? Größe — 東京, 3 × 4! ${'x'.repeat(3000)}`;
+    fireEvent.change(input, { target: { value: `  ${text}  ` } });
+    await user.click(await screen.findByRole('option', { name: /^Ask Ada: / }));
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(`/ceo-chat/${U(42)}`));
+    expect(state().ceoPrefill).toBe(text);
+    expect(state().ceoPrefill).toHaveLength(text.length);
+  });
+
+  it('shows no Ask item for an empty or blank box', async () => {
+    const user = userEvent.setup();
+    setup({ name: 'Ada' });
+    const input = await open();
+    await screen.findByText('Marlowe');
+    expect(screen.queryByRole('option', { name: /^Ask Ada/ })).not.toBeInTheDocument();
+    await user.type(input, '   ');
+    expect(screen.queryByRole('option', { name: /^Ask Ada/ })).not.toBeInTheDocument();
+  });
+
+  it('shows no Ask item without a CEO to ask (not the Owner, or no live CEO)', async () => {
+    const user = userEvent.setup();
+    setup();
+    const input = await open();
+    await user.type(input, 'workst');
+    await screen.findByRole('option', { name: /^Computers/ });
+    expect(screen.queryByRole('option', { name: /^Ask / })).not.toBeInTheDocument();
+  });
+
+  it("uses the organization's CEO name", async () => {
+    const user = userEvent.setup();
+    setup({ name: 'Margo' });
+    const input = await open();
+    await user.type(input, 'hi');
+    expect(await screen.findByRole('option', { name: 'Ask Margo: hi' })).toBeInTheDocument();
+  });
+
+  it('card results stay below Ask and still open with the arrow keys', async () => {
+    ceoChatOk();
+    const user = userEvent.setup();
+    setup({ name: 'Ada' });
+    const input = await open();
+    await user.type(input, 'autosave');
+    await screen.findByText('Autosave drafts');
+    const opts = screen.getAllByRole('option');
+    expect(opts[0]).toHaveTextContent('Ask Ada: autosave');
+    expect(opts[1]).toHaveTextContent('Autosave drafts');
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(screen.getByTestId('where')).toHaveTextContent('/cards/TOY-7');
+    expect(asked()).toBe(0);
+  });
+
+  it('keeps the palette open with an alert when the chat cannot be opened', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (String(url) === '/api/ceo/chat')
+        return new Response(JSON.stringify({ error: 'boom' }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        });
+      return json({});
+    });
+    const user = userEvent.setup();
+    setup({ name: 'Ada' });
+    const input = await open();
+    await user.type(input, 'hello');
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not open the chat with Ada');
+    expect(screen.getByTestId('command-palette')).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
   });
 });

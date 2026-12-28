@@ -586,7 +586,7 @@ import {
   signArtefact,
   verifyArtefactSignature,
 } from './signing/release-sign.ts';
-import { chromiumPdfRenderer, type PdfRenderer } from './storage/pdf.ts';
+import { chromiumPdfRenderer, type PdfRenderer, pdfRepairable } from './storage/pdf.ts';
 import { StorageService } from './storage/service.ts';
 import { InstalledStore } from './toolbox/installed.ts';
 import { type ComputerLevel, ToolManager } from './toolbox/manager.ts';
@@ -3085,13 +3085,14 @@ export class Runner {
         return;
       }
       if (st.reason === 'unpinned') {
-        this.log.info(`pdf renderer: ${st.detail}; PDF copies of form answers stay off`);
+        this.log.info(`pdf renderer: ${st.detail}${st.internal ? ` (${st.internal})` : ''}`);
         return;
       }
       if (st.reason === 'untrusted') {
         this.log.warn(`pdf renderer: ${st.detail}`);
         return;
       }
+      if (!pdfRepairable(st)) return; // any other reason: never download
       this.log.info('pdf renderer: browser missing, installing the verified copy in the background');
       const t = await (this.opts.pdfBrowserEnsure ?? (() => this.ensurePinnedTool(PLAYWRIGHT_TOOL_ID)))();
       if (abort.signal.aborted) return;

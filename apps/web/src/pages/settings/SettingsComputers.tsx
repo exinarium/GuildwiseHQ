@@ -49,8 +49,21 @@ export function SettingsComputers() {
   const canManageOrg = useCanManageOrg();
   const [open, setOpen] = useOpenRows(me.data?.user?.id);
   const [pairOpen, setPairOpen] = useState(false);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [addOpen, setAddOpen] = useState(() => params.get('add') === '1');
+  // Closing the window drops `?add=1` (replace, so Back does not reopen it and a reload stays closed).
+  const onAddOpenChange = (o: boolean) => {
+    setAddOpen(o);
+    if (!o && params.has('add'))
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('add');
+          return next;
+        },
+        { replace: true },
+      );
+  };
   // `?open=<id>` (the Desk's "Turn on ..." link for a DevOps switch) opens that computer's card
   const openParam = params.get('open');
   const openedFor = useRef<string | null>(null);
@@ -163,7 +176,7 @@ export function SettingsComputers() {
       <StrandedWorkstations />
       <AddWorkstationWizard
         open={addOpen}
-        onOpenChange={setAddOpen}
+        onOpenChange={onAddOpenChange}
         onPairWithCode={() => setPairOpen(true)}
       />
       <PairDialog open={pairOpen} onOpenChange={setPairOpen} />
