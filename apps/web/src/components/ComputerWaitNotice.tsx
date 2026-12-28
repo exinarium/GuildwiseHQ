@@ -16,9 +16,12 @@ export function ComputerWaitNotice({
   saveAgainLabel = 'Save again',
   saveAgainBusy = false,
   closable = false,
+  doing = 'save',
   testId = 'computer-wait',
 }: {
   wait: ComputerWaitDto;
+  /** What the page waits on: a save (nothing written yet) or a look at the computer (try again). */
+  doing?: 'save' | 'look';
   /** What waits, as the start of a sentence ("The steps", "This try", "This update"). */
   subject?: string;
   /** Refused, expired, not connected, no answer: send it once more. */
@@ -61,11 +64,21 @@ export function ComputerWaitNotice({
   }
 
   if (wait.state === 'not_connected' || wait.state === 'no_answer') {
+    const look = doing === 'look';
+    const start =
+      wait.state === 'not_connected'
+        ? `${name ?? (look ? 'The computer' : 'The computer that keeps the project files')} is not connected`
+        : `${name ?? 'The computer'} has not answered for a minute`;
+    const end = look
+      ? wait.state === 'not_connected'
+        ? '. Connect it, then try again.'
+        : '. Check that it is on and connected, then try again.'
+      : wait.state === 'not_connected'
+        ? ', so nothing was written. Connect it, then save again.'
+        : '. Nothing was written yet. Check that it is on and connected, then save again.';
     return (
       <Callout tone="warning" role="status" actions={again} {...common}>
-        {wait.state === 'not_connected'
-          ? `${name ?? 'The computer that keeps the project files'} is not connected, so nothing was written. Connect it, then save again.`
-          : `${name ?? 'The computer'} has not answered for a minute. Nothing was written yet. Check that it is on and connected, then save again.`}
+        {`${start}${end}`}
       </Callout>
     );
   }
