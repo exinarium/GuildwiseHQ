@@ -153,7 +153,7 @@ describe('claude.account.ensure at hello', () => {
     expect(await ensures()).toHaveLength(0);
     const open = await notices('claude_account_login');
     expect(open).toHaveLength(1);
-    expect(open[0]?.title).toMatch(/Update the runner .* account work/);
+    expect(open[0]?.title).toMatch(/Update the Guildwise app .* account work/);
     expect(open[0]?.body).toContain('0.1.33');
   });
 });

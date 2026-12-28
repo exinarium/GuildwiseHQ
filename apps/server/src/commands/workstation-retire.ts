@@ -316,7 +316,7 @@ export async function retireWorkstation(
           c,
           { kind: 'system' },
           'system',
-          `${me?.display_name ?? 'An administrator'} retired ${ws.name}: the ${c.stage} stage restarts from the base branch on any workstation.`,
+          `${me?.display_name ?? 'An administrator'} retired ${ws.name}: the ${c.stage} stage restarts from the base branch on any computer.`,
         ),
       );
     }

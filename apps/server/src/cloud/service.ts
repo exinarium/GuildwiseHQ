@@ -596,8 +596,8 @@ export async function notifyProblem(ctx: Ctx, r: Row, kind: string, text: string
   const title =
     kind === 'billing'
       ? `Codespaces credits ran out for "${r.name}"`
-      : `The cloud workstation "${r.name}" needs attention`;
-  const body = `${text} Agents cannot use this workstation until it runs again. You pay GitHub for Codespaces, not Guildwise: check your GitHub billing, then press "Wake" on the Workstations page.`;
+      : `The cloud computer "${r.name}" needs attention`;
+  const body = `${text} Agents cannot use this computer until it runs again. You pay GitHub for Codespaces, not Guildwise: check your GitHub billing, then press "Wake" on the Computers page.`;
   const deskId = randomUUID();
   await withAppendTx(ctx.pool, async (tx) => {
     await ctx.store.append(

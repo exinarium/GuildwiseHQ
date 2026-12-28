@@ -278,7 +278,7 @@ export async function setWorkstationServing(
         tx,
         { id: a.id },
         actor,
-        `${a.name} lost its workstation: it no longer works for this organization. The card is back in the queue with the last handoff attached.`,
+        `${a.name} lost its computer: it no longer works for this organization. The card is back in the queue with the last handoff attached.`,
       );
       for (const c of released.cardIds) releasedCards.add(c);
       events.push(...released.events);
@@ -335,7 +335,7 @@ export async function setWorkstationServing(
           c,
           { kind: 'system' },
           'system',
-          `The workstation that held this card's work no longer works for this organization: the ${c.stage} stage restarts from the base branch on any workstation.`,
+          `The computer that held this card's work no longer works for this organization: the ${c.stage} stage restarts from the base branch on any computer.`,
         ),
       );
     events.push(

@@ -19,6 +19,7 @@ import { exec, one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { subjectProjectPaused } from '../dispatcher/project-hold.ts';
 import { agentSpecFor, shiftVaults } from '../runner-gateway/brief.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { projectReadRepos } from '../runner-gateway/read-repos.ts';
 import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
 import { buildCeoBrief, ceoReadableText } from './brief.ts';
@@ -258,14 +259,13 @@ async function offlineNotice(
     `INSERT INTO ceo_flags (org_id, flag, value, at) VALUES ($1,'offline_notice','1',$2) ON CONFLICT DO NOTHING`,
     [ceo.orgId, now],
   );
+  const name = await ceoName(ctx.pool, ceo.orgId);
   await notifyOwner(ctx, ceo.orgId, {
     kind: 'urgent',
-    title: block.unreachable
-      ? `Your CEO is offline`
-      : `Your CEO is not running: ${block.reason}`.slice(0, 200),
+    title: block.unreachable ? `${name} is offline` : `${name} is not running: ${block.reason}`.slice(0, 200),
     text: block.unreachable
-      ? `Something urgent is waiting for your CEO, but it cannot work right now (${block.reason}). Items still reach your desk unchanged. Bring the workstation back online, or sign in again if the login expired.`
-      : `Something urgent has been waiting for your CEO for over 30 minutes and no shift was started: ${block.reason}. Items still reach your desk unchanged.`,
+      ? `Something urgent is waiting for ${name}, who cannot work right now (${block.reason}). Items still reach your desk unchanged. Bring the computer back online, or sign in again if the login expired.`
+      : `Something urgent has been waiting for ${name} for over 30 minutes and no shift was started: ${block.reason}. Items still reach your desk unchanged.`,
     subject: 'offline',
   });
 }
@@ -299,10 +299,11 @@ async function failureNotice(
     [orgId, now],
   );
   const reason = lastError ?? 'unknown reason';
+  const name = await ceoName(ctx.pool, orgId);
   await notifyOwner(ctx, orgId, {
     kind: 'urgent',
-    title: `Your CEO cannot start: ${reason}`.slice(0, 200),
-    text: `The last ${streak} shifts of your CEO failed, so nothing it was woken for has been handled. Reason: ${reason}. Items still reach your desk unchanged. The CEO tries again by itself; the Overview shows the last error.`,
+    title: `${name} cannot start: ${reason}`.slice(0, 200),
+    text: `The last ${streak} shifts of ${name} failed, so nothing ${name} was woken for has been handled. Reason: ${reason}. Items still reach your desk unchanged. ${name} tries again by itself; the Overview shows the last error.`,
     subject: 'start_failed',
   });
 }
@@ -314,12 +315,13 @@ async function postMissedScheduledBriefs(ctx: Ctx, orgId: string, now: Date): Pr
     `SELECT id, subject_label, detail FROM ceo_wakes WHERE org_id=$1 AND status='pending' AND reason='scheduled_brief' AND created_at < $2`,
     [orgId, new Date(now.getTime() - FALLBACK_REVIEW_MS)],
   );
+  const name = late.length ? await ceoName(ctx.pool, orgId) : '';
   for (const w of late) {
     const d = (w.detail ?? {}) as { instructions?: string };
     await notifyOwner(ctx, orgId, {
       kind: 'needs_you',
       title: `${w.subject_label || 'A scheduled task'} was not carried out`.slice(0, 200),
-      text: `Your CEO could not run for two hours, so this scheduled task was skipped.\n\nWhat the schedule asked for:\n\n${d.instructions ?? ''}`,
+      text: `${name} could not run for two hours, so this scheduled task was skipped.\n\nWhat the schedule asked for:\n\n${d.instructions ?? ''}`,
       subject: `scheduled_brief:${w.id}`,
     });
     await exec(ctx.pool, `UPDATE ceo_wakes SET status='done', done_at=$2 WHERE id=$1`, [w.id, now]);

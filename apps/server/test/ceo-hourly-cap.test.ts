@@ -95,6 +95,8 @@ describe('the hourly wake limit', () => {
     await clean();
     await failedBatches(5, null);
     expect((await status()).lastError).toBeNull();
-    expect(await q(`SELECT 1 FROM desk_items WHERE title LIKE 'Your CEO cannot start%'`)).toHaveLength(0);
+    expect(
+      await q(`SELECT 1 FROM desk_items WHERE subject_key='ceo_notice:urgent:start_failed'`),
+    ).toHaveLength(0);
   });
 });

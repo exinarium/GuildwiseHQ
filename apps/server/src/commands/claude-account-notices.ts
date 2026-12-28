@@ -143,18 +143,18 @@ export function claudeAccountLoginText(
   const terminal = `Or in a terminal on ${workstation}: \`claude-gw-${account}\` and then \`/login\` (the same as \`CLAUDE_CONFIG_DIR=${dir} claude auth login\`).`;
   if (problem === 'old_runner')
     return {
-      title: `Update the runner on ${workstation} to use Claude account ${account}`,
-      body: `Projects name the Claude account \`${account}\`, but the runner on ${workstation} is too old to use accounts: update the runner to 0.1.33 or later. ${effect}`,
+      title: `Update the Guildwise app on ${workstation} to use Claude account ${account}`,
+      body: `Projects name the Claude account \`${account}\`, but the Guildwise app on ${workstation} is too old to use accounts: update it to 0.1.33 or later. ${effect}`,
     };
   if (problem === 'needs_owner')
     return {
       title: `Claude account ${account} must be set up on ${workstation}`,
-      body: `The runner on ${workstation} may not change your home folder from the web. On that machine run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` and then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
+      body: `The Guildwise app on ${workstation} may not change your home folder from the web. On that computer run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` and then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
     };
   if (problem === 'failed')
     return {
       title: `Claude account ${account} could not be set up on ${workstation}`,
-      body: `${opts.detail ?? 'The runner could not create the account.'} Run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` on ${workstation}, then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
+      body: `${opts.detail ?? 'The Guildwise app could not create the account.'} Run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` on ${workstation}, then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
     };
   const what = problem === 'expired' ? 'login has expired' : 'has not been signed in yet';
   return {

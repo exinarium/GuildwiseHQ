@@ -746,9 +746,9 @@ export async function syncEnvironmentNotice(
             subkind: DESK_SUBKIND.environmentAttention,
             title:
               report.state === 'needs_access'
-                ? `The development environment needs your help on ${ws?.name ?? 'a workstation'}`
-                : `The development environment could not be prepared on ${ws?.name ?? 'a workstation'}`,
-            body: `${report.summary}\n\nCards of this project wait on that workstation until it is ready. Open the project's Development environment, follow the steps, then press Check again.`,
+                ? `The development environment needs your help on ${ws?.name ?? 'a computer'}`
+                : `The development environment could not be prepared on ${ws?.name ?? 'a computer'}`,
+            body: `${report.summary}\n\nCards of this project wait on that computer until it is ready. Open the project's Development environment, follow the steps, then press Check again.`,
             options: [],
             blocking: false,
             pinned: false,

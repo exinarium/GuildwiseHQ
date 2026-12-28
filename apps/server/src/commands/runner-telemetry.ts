@@ -238,7 +238,7 @@ export async function applyRoleSmoke(
               kind: 'alert',
               subkind: DESK_SUBKIND.roleSmokeFailed,
               title: `${failed.map((f) => f.roleKey).join(', ')} cannot work on ${w.name}`,
-              body: `The runner's self-test of ${failed.length === 1 ? 'this role' : 'these roles'} failed on ${w.name} (runner ${msg.runnerVersion}): ${detail}. Those agents get no work on this workstation until the next self-test passes (it runs when the runner starts and after every update).`,
+              body: `The Guildwise app's self-test of ${failed.length === 1 ? 'this role' : 'these roles'} failed on ${w.name} (Guildwise app ${msg.runnerVersion}): ${detail}. Those agents get no work on this computer until the next self-test passes (it runs when the Guildwise app starts and after every update).`,
               options: [],
               blocking: false,
               pinned: false,
