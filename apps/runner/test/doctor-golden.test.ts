@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { evaluateDoctor, exitCodeOf, renderText } from '../src/doctor/run.ts';
 import type { PairingEntry } from '../src/pairings.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import type { Policy } from '../src/policy/schema.ts';
 import { GiB, stubConfig, stubProbes } from './doctor-stub.ts';
+
+// the commands in the lines name the short command of the computer, whoever runs the tests
+beforeEach(() => resetCliHint('guildwise-runner'));
+afterEach(() => resetCliHint());
 
 /**
  * The doctor's text before preflight records, for fixed stubbed computers. The legacy lines are written out from the strings
@@ -218,11 +223,11 @@ describe('doctor text output (golden)', () => {
       'ok    server connection: connected',
       'ok    claude: 2.1.0 (Claude Code)',
       'warn  sandbox: unsandboxed (native Windows)',
-      'warn  windows: Recommended: run the runner inside WSL2, where the Claude Code sandbox works.',
+      'warn  windows: Recommended: run the Guildwise app inside WSL2, where the Claude Code sandbox works.',
       'warn         : In an admin PowerShell: wsl --install -d Ubuntu   (then reboot and create the Linux user)',
       'warn         : In Ubuntu: sudo apt update && sudo apt install -y git gh bubblewrap socat curl',
       'warn         : Install Node 22 (nvm install 22) and Claude Code (npm i -g @anthropic-ai/claude-code), then clone repos under ~/ (not /mnt/c)',
-      'warn         : Install and pair the runner inside Ubuntu (guildwise-runner pair ...), then run it as a systemd user service',
+      'warn         : Install and pair the Guildwise app inside Ubuntu (guildwise-runner pair ...), then run it as a systemd user service',
       'warn         : Full steps: docs/RUNNER.md, "Windows: run the runner inside WSL2"',
       'warn         : Opt-in without sandbox (not recommended): runtimes["claude-code"] { "sandbox": "best_effort", "allowUnsandboxed": true } in config.json',
       'ok    docker: Docker version 27.0.1',
