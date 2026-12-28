@@ -66,7 +66,9 @@ export function renderScreen(c: Choices): string[] {
     out.push(' 5  Install scripts that come with your code projects');
     for (const r of c.repos) out.push(row('      ', r.key, `${r.name} (${r.id})`, r.allow ? 'Yes' : 'No'));
   }
-  out.push(row(' ', '6', "Video transcripts (yt-dlp, in the Guildwise app's own folder)", c.ytdlp ? 'Yes' : 'No'));
+  out.push(
+    row(' ', '6', "Video transcripts (yt-dlp, in the Guildwise app's own folder)", c.ytdlp ? 'Yes' : 'No'),
+  );
   // rows 7 and 8 (tools) are one row: the trusted list installs inside the runner's private space, the organization
   // chooses the rest in Settings > Tools. The policy fields behind it are written exactly as before.
   out.push(

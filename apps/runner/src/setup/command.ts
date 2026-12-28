@@ -90,7 +90,10 @@ export function registerSetupCommand(program: Command): void {
       '--allow-scripts <repos>',
       'repository URLs or names, separated by commas, whose installs may run their scripts (each must be offered)',
     )
-    .option('--with-ytdlp', "install yt-dlp (video transcripts) into the Guildwise app's own folder (the default)")
+    .option(
+      '--with-ytdlp',
+      "install yt-dlp (video transcripts) into the Guildwise app's own folder (the default)",
+    )
     .option('--no-ytdlp', 'do not install yt-dlp')
     .option(
       '--with-playwright-browser',
@@ -125,7 +128,10 @@ export function registerSetupCommand(program: Command): void {
       'accept unsigned updates of the Guildwise app from this exact origin (test machines only; repeatable)',
       collect,
     )
-    .option('--data-dir <path>', 'data folder of the Guildwise app (default: $AOM_RUNNER_HOME or ~/.aom-runner)')
+    .option(
+      '--data-dir <path>',
+      'data folder of the Guildwise app (default: $AOM_RUNNER_HOME or ~/.aom-runner)',
+    )
     .option(
       '--instance <name>',
       'a named instance of the Guildwise app (its own user guildwise-runner-<name>, for example uat or prod); default: the single instance',

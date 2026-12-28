@@ -1693,12 +1693,12 @@ export function shiftLimitSourceOf(value: unknown): ShiftLimitSource | undefined
   const p = ShiftLimitSourceSchema.safeParse(value);
   return p.success ? p.data : undefined;
 }
-/** Plain words for a source, for messages and the Workstations page. */
+/** Plain words for a source, for messages and the Computers page. */
 export const SHIFT_LIMIT_SOURCE_LABEL: Record<ShiftLimitSource, string> = {
-  workstation_setting: 'workstation setting',
+  workstation_setting: 'computer setting',
   platform_cap: 'platform cap',
-  runner_config: 'runner config',
-  local_fallback: 'runner local fallback',
+  runner_config: 'Guildwise app setting',
+  local_fallback: 'Guildwise app fallback',
   pairing_budget: 'shared with other pairings',
 };
 /**

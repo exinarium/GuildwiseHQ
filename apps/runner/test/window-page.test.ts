@@ -300,7 +300,7 @@ describe('rendering [S2]', () => {
     for (const fn of copy.listeners.click ?? []) fn();
     await new Promise((r) => setImmediate(r));
     expect(copied).toEqual(['K7M2-Q9']);
-    const h2 = els.findIndex((e) => e.tagName === 'H2' && e.textContent === 'No installer open?');
+    const h2 = els.findIndex((e) => e.tagName === 'H2' && e.textContent === 'Setup not running?');
     expect(h2).toBeGreaterThanOrEqual(0);
     const cmd = els.findIndex((e) => e.tagName === 'CODE' && e.textContent === p.command);
     expect(cmd).toBeGreaterThan(h2);
@@ -311,9 +311,9 @@ describe('rendering [S2]', () => {
     await new Promise((r) => setImmediate(r));
     expect(copied).toEqual(['K7M2-Q9', p.command]);
     // a note (installer closed, link used) is shown above
-    const [first] = page.pairSteps(p, 'The installer is no longer waiting.');
+    const [first] = page.pairSteps(p, 'Setup is no longer waiting.');
     expect(first?.className).toBe('notice');
-    expect(first?.textContent).toBe('The installer is no longer waiting.');
+    expect(first?.textContent).toBe('Setup is no longer waiting.');
   });
 
   it('the installer opened the page: the check text large, and a not-paired message after a no', () => {
@@ -321,7 +321,7 @@ describe('rendering [S2]', () => {
     const out = { tags: [] as string[], texts: [] as string[] };
     const els = page.installerSteps('3fa9c210', 'waiting');
     for (const el of els) walk(el, out);
-    expect(out.texts.join('\n')).toContain('Your installer asks: Pair the browser that shows');
+    expect(out.texts.join('\n')).toContain('Setup in your terminal asks: Pair the browser that shows');
     expect(els.some((e) => e.className === 'check-text' && e.textContent === '3fa9c210')).toBe(true);
     expect(out.texts.join('\n')).toContain('type yes there');
     const refused = { tags: [] as string[], texts: [] as string[] };
@@ -472,7 +472,7 @@ const checkTextOf = async (spkiB64: string) =>
 describe('the installer-opened page, from start to paired', () => {
   it('shows the check text, waits, and after the terminal yes moves to the signed-in page without a reload', async () => {
     const p = installerPage();
-    await p.until(() => p.app.textContent.includes('Your installer asks'));
+    await p.until(() => p.app.textContent.includes('Setup in your terminal asks'));
     // the token left the address at once, and was sent once, with this browser's key
     expect(p.replaced).toEqual(['/']);
     const pair = p.calls.find((c) => c.path === '/api/pair');
@@ -503,14 +503,14 @@ describe('the installer-opened page, from start to paired', () => {
     p.runner.pairState = 'paired';
     await p.tick();
     await p.until(() => p.app.textContent.includes('What this computer allows'));
-    expect(p.app.textContent).not.toContain('Your installer asks');
+    expect(p.app.textContent).not.toContain('Setup in your terminal asks');
     expect(p.calls.find((c) => c.path === '/api/state')?.auth).toBe('Bearer session-1');
     expect(p.reloads).toEqual([]);
   });
 
   it('a no in the terminal: the page says it was not paired, never signs in, and offers a code instead', async () => {
     const p = installerPage();
-    await p.until(() => p.app.textContent.includes('Your installer asks'));
+    await p.until(() => p.app.textContent.includes('Setup in your terminal asks'));
     p.runner.pairState = 'refused';
     await p.tick();
     await p.until(() => p.app.textContent.includes('This browser was not paired'));
@@ -522,13 +522,11 @@ describe('the installer-opened page, from start to paired', () => {
 
   it('the installer went away: the page falls back to the large code and "No installer open?"', async () => {
     const p = installerPage();
-    await p.until(() => p.app.textContent.includes('Your installer asks'));
+    await p.until(() => p.app.textContent.includes('Setup in your terminal asks'));
     p.runner.pairState = 'none';
     await p.tick();
-    await p.until(() => p.app.textContent.includes('No installer open?'));
-    expect(p.app.textContent).toContain(
-      'The installer is no longer waiting. This browser is not paired yet.',
-    );
+    await p.until(() => p.app.textContent.includes('Setup not running?'));
+    expect(p.app.textContent).toContain('Setup is no longer waiting. This browser is not paired yet.');
     expect(p.app.textContent).toContain('K7M2-Q9');
     // a pairing by the command still opens the page by itself
     p.runner.paired = true;

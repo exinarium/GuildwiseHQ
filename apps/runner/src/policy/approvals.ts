@@ -583,7 +583,8 @@ export class Approvals {
         })
       : ({
           ok: false,
-          reason: "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
+          reason:
+            "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
         } as const);
     if (!check.ok) return this.passkeyRefused(`${r.kind} ${r.id}`, check.reason);
     this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);

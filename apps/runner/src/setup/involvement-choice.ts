@@ -54,7 +54,8 @@ export function readInvolvementChoice(
   try {
     const { check, body } = checkSeal(policyDir, JSON.parse(readFileSync(file, 'utf8')));
     // no key on this machine: nothing seals, so nothing is checked; a key that does not match is a forgery
-    if (check !== 'ok' && check !== 'no_key') throw new Error('not sealed by the Guildwise app on this computer');
+    if (check !== 'ok' && check !== 'no_key')
+      throw new Error('not sealed by the Guildwise app on this computer');
     const rec = InvolvementChoiceRecordSchema.parse(body);
     if (now - rec.createdAt > INVOLVEMENT_CHOICE_TTL_MS) throw new Error('too old');
     return rec;

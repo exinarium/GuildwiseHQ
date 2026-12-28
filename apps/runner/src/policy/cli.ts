@@ -183,9 +183,7 @@ export async function approve(
   const policy = d.store.read();
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
-    throw new Error(
-      `setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`,
-    );
+    throw new Error(`setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`);
   if (opts.pin && !r.pin) throw new Error(`--pin applies to deploys only, not to ${r.kind}`);
   // p8: "Yes, and always for these folders" only on an item that names write folders, for its own organization and
   // DevOps engineer; a full list refuses before anything is approved
@@ -275,9 +273,7 @@ export async function approveGroup(
   const policy = d.store.read();
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
-    throw new Error(
-      `setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`,
-    );
+    throw new Error(`setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`);
   if (opts.pin || opts.alwaysWrites)
     throw new Error(
       `--pin and --always-writes apply to one step, not a group: approve the step itself: ${cliHint('approve <itemId>')} (${g.members.map((m) => m.id).join(', ')})`,
@@ -857,7 +853,9 @@ export function registerPolicyCommands(
     );
   policy
     .command('accept')
-    .description('after a change made outside the Guildwise app (or a lost key): show the file and seal it as it is')
+    .description(
+      'after a change made outside the Guildwise app (or a lost key): show the file and seal it as it is',
+    )
     .action(run(() => policyAccept(make())));
   policy
     .command('record-shared-docker')

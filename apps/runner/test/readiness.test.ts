@@ -62,9 +62,7 @@ describe('settle', () => {
 describe('readinessLines and the exit code', () => {
   it('no projects: one ok line, exit 0', () => {
     const l = readinessLines(true, base());
-    expect(l).toEqual([
-      { tag: 'ok', text: expect.stringContaining('projects: none for this computer yet') },
-    ]);
+    expect(l).toEqual([{ tag: 'ok', text: expect.stringContaining('projects: none for this computer yet') }]);
     expect(readyExitCode(l)).toBe(0);
   });
   it('a ready project: ok with its summary, exit 0', () => {

@@ -222,9 +222,7 @@ describe('the other gated actions under both profiles', () => {
     const s = gateDevopsShift(STRICT, input);
     const t = gateDevopsShift(STANDARD, input);
     expect(s.action === 'hold' && s.detail).not.toMatch(/Standard/);
-    expect(t.action === 'hold' && t.detail).toContain(
-      'outside the safety box is not covered by Balanced',
-    );
+    expect(t.action === 'hold' && t.detail).toContain('outside the safety box is not covered by Balanced');
     expect(t.action === 'hold' && s.action === 'hold' && t.commandHash === s.commandHash).toBe(true);
     expect(gateDevopsShift(set({ trustProfile: 'standard', devopsRequests: 'auto' }), input)).toEqual({
       action: 'run',

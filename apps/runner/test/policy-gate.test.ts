@@ -269,7 +269,7 @@ describe('other held commands', () => {
       /^vault\.configure for 7 vaults \(N0, N1, N2, N3, N4 and 2 more\): new online location /,
     );
     expect(sum('provider.key.reseal', { provider: 'anthropic', orgId: 'o-1', targetKeyId: 'k9' })).toBe(
-      'provider.key.reseal for the anthropic key of organization o-1 to the Guildwise app\'s key k9',
+      "provider.key.reseal for the anthropic key of organization o-1 to the Guildwise app's key k9",
     );
     expect(sum('provider.endpoints.set', { endpoints: ['http://10.0.0.5:11434'] })).toBe(
       'provider.endpoints.set for 1 private endpoint',
@@ -577,6 +577,8 @@ describe('gate-fixes-1 F3: narrowAccess per Docker route', () => {
       docker: 'proxy',
       access: access(true),
     });
-    expect(d.action === 'hold' && d.detail).toMatch(/docker\s+yes, through the Guildwise app's Docker gatekeeper/);
+    expect(d.action === 'hold' && d.detail).toMatch(
+      /docker\s+yes, through the Guildwise app's Docker gatekeeper/,
+    );
   });
 });

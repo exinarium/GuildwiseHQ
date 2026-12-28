@@ -183,9 +183,7 @@ describe('effective shift limit', () => {
       holders,
     });
     const { desk } = await open();
-    expect(within(desk).getByTestId('shift-limit-effective')).toHaveTextContent(
-      '2 of 2 · workstation setting',
-    );
+    expect(within(desk).getByTestId('shift-limit-effective')).toHaveTextContent('2 of 2 · computer setting');
     expect(within(desk).getByTestId('shift-limit-other')).toHaveTextContent('+1 chat/CEO (not counted)');
     expect(within(desk).getByTestId('shift-limit-full')).toHaveTextContent(
       'Full: new shifts wait. Held by GWP-94 (Ada), devops (Anvil).',
@@ -243,7 +241,7 @@ describe('effective shift limit', () => {
       'does not report the limit',
     );
     expect(within(first.desk).getByTestId('shift-limit-effective')).toHaveTextContent(
-      '1 of 4 · runner config',
+      '1 of 4 · Guildwise app setting',
     );
   });
 
