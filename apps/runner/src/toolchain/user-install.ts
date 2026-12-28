@@ -42,9 +42,23 @@ export const TOOLCHAINS_REL = ['.local', 'share', 'guildwise', 'toolchains'] as 
 /** The runner account's home from the password database (never `$HOME`). */
 export const accountHome = (): string => userInfo().homedir;
 
+/** The E2E harness gives each mock runner a tool folder of its own with this variable (mock runners only). */
+export const TOOLCHAINS_ROOT_ENV = 'AOM_RUNNER_TOOLCHAINS_ROOT';
+
+/** The mock runner's own tool folder: set only when `AOM_RUNNER_MOCK=1` and the value is an absolute path. */
+export function mockToolchainsRoot(env: NodeJS.ProcessEnv = process.env): string | null {
+  const v = env[TOOLCHAINS_ROOT_ENV];
+  if (env.AOM_RUNNER_MOCK !== '1' || !v || !isAbsolute(v)) return null;
+  return resolve(v);
+}
+
 /** `<home>/.local/share/guildwise/toolchains`: the only place stack tools are installed. */
-export function toolchainsRoot(home: string = accountHome()): string {
-  return join(home, ...TOOLCHAINS_REL);
+export function toolchainsRoot(home?: string): string {
+  if (home === undefined) {
+    const mock = mockToolchainsRoot();
+    if (mock) return mock;
+  }
+  return join(home ?? accountHome(), ...TOOLCHAINS_REL);
 }
 
 /** tool-pin-lib S2: where downloads are checked and unpacked, next to the tool folder (`<root>.stage`). */

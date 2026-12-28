@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { IN_AGENT_SESSION } from './env.ts';
@@ -12,7 +12,9 @@ import {
   grantDevops,
   killFakeServers,
   ownerSetupBeforeStart,
+  runnerEnv,
   runnerPolicyDir,
+  runnerToolchainsDir,
   writeOwnerPolicy,
 } from './runner.ts';
 
@@ -91,5 +93,24 @@ test('assertRunnerBuilt names the missing runner build', () => {
     assert.doesNotThrow(() => assertRunnerBuilt(bin));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runnerEnv gives each runner a tool folder of its own, never the host one', () => {
+  const prev = process.env.AOM_RUNNER_TOOLCHAINS_ROOT;
+  process.env.AOM_RUNNER_TOOLCHAINS_ROOT = '/caller/value';
+  try {
+    const a = runnerEnv('/tmp/e2e/runner-a').AOM_RUNNER_TOOLCHAINS_ROOT;
+    const b = runnerEnv('/tmp/e2e/runner-b').AOM_RUNNER_TOOLCHAINS_ROOT;
+    assert.equal(a, runnerToolchainsDir('/tmp/e2e/runner-a'));
+    assert.equal(a, '/tmp/e2e/runner-a-toolchains');
+    assert.notEqual(a, b);
+    assert.notEqual(a, join(userInfo().homedir, '.local', 'share', 'guildwise', 'toolchains'));
+    assert.equal(runnerEnv('/tmp/e2e/runner-a').AOM_RUNNER_MOCK, '1');
+    const extra = runnerEnv('/tmp/e2e/runner-a', { AOM_RUNNER_TOOLCHAINS_ROOT: '/x' });
+    assert.equal(extra.AOM_RUNNER_TOOLCHAINS_ROOT, '/x');
+  } finally {
+    if (prev === undefined) delete process.env.AOM_RUNNER_TOOLCHAINS_ROOT;
+    else process.env.AOM_RUNNER_TOOLCHAINS_ROOT = prev;
   }
 });
