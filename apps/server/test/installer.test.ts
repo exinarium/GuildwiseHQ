@@ -323,9 +323,9 @@ describe('progress', () => {
     ).toBe(200);
     expect((await status()).checks.find((c: any) => c.id === 'node')?.state).toBe('optional');
     // a non-string state is still refused
-    expect(
-      (await report({ step: 'x', status: 'info', check: { id: 'node', state: 3 } })).statusCode,
-    ).toBe(400);
+    expect((await report({ step: 'x', status: 'info', check: { id: 'node', state: 3 } })).statusCode).toBe(
+      400,
+    );
   });
 
   it('records a failure and rejects bad reports', async () => {
