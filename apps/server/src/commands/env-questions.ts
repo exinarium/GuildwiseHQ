@@ -198,7 +198,7 @@ export async function environmentQuestionAnswered(
   const key = (item.subject_key as string | null) ?? undefined;
   const data = (item.data ?? {}) as { workstationId?: string; target?: string };
   if (optionId === ENV_OPTION_DEVOPS) {
-    if (!data.workstationId) throw conflict('no_workstation', 'this question names no workstation');
+    if (!data.workstationId) throw conflict('no_workstation', 'this question names no computer');
     const summary =
       `${item.title}${item.doing ? `\nWhat it was doing: ${item.doing}` : ''}${(item.data as { postMerge?: unknown } | null)?.postMerge && item.body ? `\n${String(item.body).slice(0, 4000)}` : ''}\n${by.agent ? by.agent.name : 'Owner'}: ${answer}`.slice(
         0,
@@ -229,7 +229,7 @@ export async function environmentQuestionAnswered(
       if ((err as { code?: string }).code === 'no_devops_agent')
         throw conflict(
           'no_devops_agent',
-          'this workstation has no DevOps engineer: answer with what you did instead',
+          'this computer has no DevOps engineer: answer with what you did instead',
         );
       throw err;
     }

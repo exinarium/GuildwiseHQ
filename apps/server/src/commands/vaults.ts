@@ -314,7 +314,7 @@ export async function resolveVaultConflictIn(
     [workstationId, vaultId],
   );
   if (!wv?.paused)
-    throw conflict('not_in_conflict', 'this vault has no unresolved conflict on that workstation');
+    throw conflict('not_in_conflict', 'this vault has no unresolved conflict on that computer');
   await ctx.store.append(
     [
       {

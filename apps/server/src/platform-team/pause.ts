@@ -75,7 +75,7 @@ async function assertInsidePlatformOrg(
     new HttpError(
       403,
       'outside_platform_org',
-      'the platform team pauses only its own projects and workstations: a client organization is suspended on the platform console',
+      'the platform team pauses only its own projects and computers: a client organization is suspended on the platform console',
     );
   if (!team || (!scope.projectId && !scope.workstationId)) throw refuse();
   if (scope.projectId) {

@@ -103,7 +103,7 @@ export async function requestMailDraft(ctx: Ctx, user: User, by: ThreadRef): Pro
   if (!ba)
     throw conflict(
       'no_ba',
-      'There is no business analyst (BA) to write the draft. Hire a BA under Agents, or write the reply yourself.',
+      'There is no business analyst (BA) to write the draft. Hire a BA on the Team page, or write the reply yourself.',
     );
   const inbox = await one(ctx.pool, 'SELECT project_id FROM mail_inboxes WHERE id=$1', [thread.inbox_id]);
   const projectId = await carrierProject(

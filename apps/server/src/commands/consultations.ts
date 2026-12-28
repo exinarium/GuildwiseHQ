@@ -35,6 +35,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, HttpError, notFound } from '../errors.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
@@ -552,7 +553,10 @@ async function recordGroupTurn(
   },
 ): Promise<{ status: ConsultationStatus; outcome?: ConsultationOutcome; reason?: ConsultationEndReason }> {
   if (c.approval_status === 'pending')
-    throw conflict('consultation_state', "this group waits for Ada's approval; no turn runs before it");
+    throw conflict(
+      'consultation_state',
+      `this group waits for ${await ceoName(tx, c.org_id as string)}'s approval; no turn runs before it`,
+    );
   if (input.op === 'clarify')
     throw conflict('consultation_state', 'in a group, propose (answer or decide), agree or vote no-answer');
   if (input.order && (input.op === 'answer' || input.op === 'decision')) {

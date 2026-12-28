@@ -227,7 +227,9 @@ export function installerRoutes(ctx: Ctx) {
         if (!script) {
           // 200 with a script that says how to get a new link: a 404 under `curl -fsSL | bash` prints only "error 22"
           if (req.query.download)
-            throw notFound('this install link has expired; create a new one on the Workstations page');
+            throw notFound(
+              'this install link has expired; create a new one with Add a computer (Settings › Computers)',
+            );
           return reply
             .header(
               'content-type',

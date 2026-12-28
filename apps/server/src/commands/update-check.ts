@@ -34,7 +34,7 @@ export async function requestUpdateCheck(
   if (!w.connected)
     throw conflict(
       'workstation_offline',
-      'This workstation is offline. Its runner can only be asked while connected.',
+      'This computer is offline. The Guildwise app on it can only be asked while it is connected.',
     );
   const caps = await one<{ capabilities: string[] }>(
     ctx.pool,
@@ -44,7 +44,7 @@ export async function requestUpdateCheck(
   if (!(caps?.capabilities ?? []).includes(RUNNER_UPDATE_CHECK_CAPABILITY))
     throw conflict(
       'update_check_unsupported',
-      'This runner is too old to check on request. It checks for updates by itself once a day.',
+      'This Guildwise app is too old to check on request. It checks for updates by itself once a day.',
     );
   const now = ctx.clock.now();
   // Claim the slot atomically: a second request inside the minute finds the first one's timestamp.

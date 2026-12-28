@@ -14,6 +14,7 @@ import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { orgScope, projectScope, userActor, userScope } from './common.ts';
 import { statusOf } from './org-keys.ts';
 
@@ -156,7 +157,7 @@ export async function createChat(
     if (agent.is_devops)
       throw conflict(
         'devops_via_ceo',
-        'DevOps works through your CEO now: ask the CEO, who delegates to DevOps',
+        `DevOps works through ${await ceoName(tx, agent.org_id)} now: ask ${await ceoName(tx, agent.org_id)}, who passes it on to DevOps`,
       );
     const allowed =
       canDirectAgentInOrg({

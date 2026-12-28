@@ -113,12 +113,12 @@ export async function setRunnerPin(
   req: { workstationId: string | null; version: string | null; reason?: string | undefined },
 ): Promise<{ notified: number }> {
   if (req.version && !(await findRelease(ctx.config, req.version)))
-    throw badRequest('unknown_release', `this server has no runner release ${req.version}`);
+    throw badRequest('unknown_release', `this server has no release ${req.version} of the Guildwise app`);
   // A runner never goes back below the floor (R18-U): such a pin could never be followed, so it is not stored.
   if (req.version && belowPairableFloor(req.version))
     throw conflict(
       RUNNER_PIN_BELOW_FLOOR,
-      `runner ${req.version} is older than the oldest runner ${SIGNED_RUNNERS_SINCE} trusts (${MIN_PAIRABLE_RUNNER}): pin ${MIN_PAIRABLE_RUNNER} or newer, or reinstall the workstation`,
+      `Guildwise app ${req.version} is older than the oldest version ${SIGNED_RUNNERS_SINCE} trusts (${MIN_PAIRABLE_RUNNER}): pin ${MIN_PAIRABLE_RUNNER} or newer, or reinstall the Guildwise app on the computer`,
     );
   const team = await getPlatformTeam(ctx.pool);
   if (!team) throw notFound('no platform team is designated');
@@ -133,7 +133,7 @@ export async function setRunnerPin(
       throw new HttpError(
         403,
         'outside_platform_org',
-        "the platform team pins only its own members' workstations",
+        "the platform team pins only its own members' computers",
       );
     if (req.version)
       await exec(

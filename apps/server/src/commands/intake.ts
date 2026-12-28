@@ -185,7 +185,7 @@ export async function startIntakeIn(
   if (!ba)
     throw conflict(
       'ba_offline',
-      "The BA's workstation is offline, so the conversation cannot start (nothing is queued).",
+      "The BA's computer is offline, so the conversation cannot start (nothing is queued).",
     );
   const intakeId = randomUUID();
   const threadId = randomUUID();

@@ -916,7 +916,7 @@ export async function setReferenceRepos(
       if (v.bad.length > 0)
         throw badRequest(
           'invalid_reference_repo',
-          'a reference repository on a workstation must be a clone reported by one of your own workstations',
+          'a reference repository on a computer must be a clone reported by one of your own computers',
           { workstationRepos: v.bad },
         );
       wsRepos = v.ok;

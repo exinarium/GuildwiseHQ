@@ -62,7 +62,7 @@ async function loadForAction(tx: Tx, user: AuthSession['user'], id: string): Pro
   if (r.ws_user_id !== user.id && !isOrgManager({ orgRole: role })) {
     if (role)
       throw forbidden(
-        "only the workstation's user or an Owner or Admin can cancel or retry this DevOps request",
+        "only the computer's user or an Owner or Admin can cancel or retry this DevOps request",
       );
     throw notFound('request not found');
   }

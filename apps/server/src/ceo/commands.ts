@@ -33,6 +33,7 @@ import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { loadCeo } from './state.ts';
 
 export const isOrgOwner = async (db: Tx | Ctx['pool'], userId: string, orgId: string): Promise<boolean> =>
@@ -50,7 +51,8 @@ export async function pauseCeo(
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
     const role = await orgRoleOf(tx, user.id, orgId);
-    if (!isOrgManager({ orgRole: role })) throw forbidden('only the Owner and Admins can pause the CEO');
+    if (!isOrgManager({ orgRole: role }))
+      throw forbidden(`only the Owner and Admins can pause ${await ceoName(tx, orgId)}`);
     const ceo = await loadCeo(tx, orgId);
     if (!ceo?.enabled) throw conflict('no_ceo', 'there is no CEO');
     if (ceo.paused) return;
@@ -71,7 +73,8 @@ export async function pauseCeo(
 export async function resumeCeo(ctx: Ctx, user: AuthSession['user'], orgId: string): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
     const role = await orgRoleOf(tx, user.id, orgId);
-    if (!isOrgManager({ orgRole: role })) throw forbidden('only the Owner and Admins can resume the CEO');
+    if (!isOrgManager({ orgRole: role }))
+      throw forbidden(`only the Owner and Admins can resume ${await ceoName(tx, orgId)}`);
     const ceo = await loadCeo(tx, orgId);
     if (!ceo?.enabled) throw conflict('no_ceo', 'there is no CEO');
     if (!ceo.paused) return;
@@ -230,7 +233,7 @@ export async function updateCeoPolicy(
     if (loosened.length && !opts.confirmDelegation)
       throw conflict(
         'involvement_unconfirmed',
-        `Giving Ada more freedom needs your confirmation: ${loosened.map(involvementLabel).join(', ')}.`,
+        `Giving ${await ceoName(tx, orgId)} more freedom needs your confirmation: ${loosened.map(involvementLabel).join(', ')}.`,
       );
     const added = next.delegated.filter((k) => !ceo.policy.delegated.includes(k));
     if (added.length && !opts.confirmDelegation)
@@ -603,7 +606,7 @@ export async function undoCeoAction(
           if (!(await vaultRemovalPossible(tx, d)))
             throw conflict(
               'runner_too_old',
-              'cannot undo: the workstation that writes this vault must be updated to remove files',
+              'cannot undo: the Guildwise app on the computer that writes this vault must be updated to remove files',
             );
           events.push({
             streamId: streamId.document(d.id),

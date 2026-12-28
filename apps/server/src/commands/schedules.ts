@@ -358,7 +358,7 @@ async function authorize(
   if (ws) {
     const w = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [ws]);
     if (!w || w.user_id !== user.id)
-      throw forbidden('the workstation is not yours: an action on a workstation runs as its user');
+      throw forbidden('the computer is not yours: an action on a computer runs as its user');
   }
   if (n.trigger.kind === 'event') {
     if (n.trigger.projectId) await loadVisibleProject(tx, user.id, n.trigger.projectId);
@@ -507,7 +507,7 @@ async function validate(
         );
       const { devopsAgentOn } = await import('./devops.ts');
       if (!(await devopsAgentOn(tx, a.workstationId, orgId)))
-        throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
+        throw conflict('no_devops_agent', 'this computer has no DevOps engineer');
       break;
     }
     case 'ba_task':
@@ -626,7 +626,7 @@ async function validateDeliverOutput(
       if (!ws)
         throw badRequest(
           'invalid_workstation',
-          "choose one of the automation owner's workstations for this destination",
+          "choose one of the automation owner's computers for this destination",
         );
       const kind = INTEGRATION_KIND_OF[d.kind];
       const st = await one(
