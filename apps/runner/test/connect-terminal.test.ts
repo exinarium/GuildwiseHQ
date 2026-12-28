@@ -350,7 +350,7 @@ describe('connect --terminal', () => {
       'Waiting for the sign-in link (at most 1 minute). Press S to skip and sign in later.',
     );
     expect(d.lines.at(-1)).toBe(
-      'Sign in to your AI … skipped (you typed s). Sign in later: guildwise-runner connect ai --terminal, or on the Workstations page.',
+      'Sign in to your AI … skipped (you typed s). Sign in later: guildwise-runner connect ai --terminal, or on the Computers page.',
     );
   });
 
@@ -421,6 +421,74 @@ describe('connect --terminal', () => {
     expect(d.lines.join('\n')).not.toContain('https://claude.ai');
     expect(d.lines[1]).toMatch(/Claude opens in this terminal/);
     expect(d.lines.at(-1)).toBe('Sign in to your AI … done (signed in for this computer)');
+  });
+
+  it('AI on a Mac terminal: the wait names its limit, never watches for S, and a time-out goes on like a skip', async () => {
+    const f = fakeProcess();
+    let killed = false;
+    f.proc.kill = () => {
+      killed = true;
+      f.exit(130);
+    };
+    const w = fakeWatch();
+    const confirm = vi.fn(async () => true);
+    const d = deps({
+      target: 'ai',
+      begin: async () => ({
+        cmd: 'claude',
+        args: ['setup-token'],
+        pty: true,
+        terminalHint: 'claude setup-token',
+        parse: () => ({}),
+        finish: async () => ({ kind: 'claude-code', instance: '', state: 'connected' }) as never,
+      }),
+      spawn: () => f.proc,
+      terminalOwnsInput: true,
+      watchSkip: w.make,
+      codeLimitMs: 10,
+      limitMs: 20,
+      confirm,
+    });
+    expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.timeout);
+    expect(killed).toBe(true);
+    expect(w.started()).toBe(0);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(d.lines[2]).toBe(
+      'Waiting for you to sign in to Claude (at most 1 second). S cannot skip while Claude reads this terminal; after that the install goes on and you can sign in later.',
+    );
+    expect(d.lines.join('\n')).not.toContain('Press S');
+    expect(d.lines.at(-1)).toBe(
+      'Sign in to your AI … not signed in within 1 second; skipped. Sign in later: guildwise-runner connect ai --terminal, or on the Computers page.',
+    );
+  });
+
+  it('AI on a Mac terminal: the default limit is the code and approval limits together (11 minutes)', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fakeProcess();
+      const d = deps({
+        target: 'ai',
+        begin: async () => ({
+          cmd: 'claude',
+          args: ['setup-token'],
+          pty: true,
+          terminalHint: 'claude setup-token',
+          parse: () => ({}),
+          finish: async () => ({ kind: 'claude-code', instance: '', state: 'connected' }) as never,
+        }),
+        spawn: () => f.proc,
+        terminalOwnsInput: true,
+      });
+      const run = runTerminalLogin(d);
+      // the 1-minute link limit does not apply: Claude shows the link itself
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(d.lines.some((l) => l.includes('skipped'))).toBe(false);
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(await run).toBe(CONNECT_EXIT.timeout);
+      expect(d.lines[2]).toContain('(at most 11 minutes)');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
