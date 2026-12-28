@@ -19,7 +19,11 @@ type ProbeAsk = ProbeRequest & { workstationId: string };
  * or the computer dropped), or nothing came back within the shared limit (`no_answer`). An answer always wins, so a late
  * one replaces the notice. `retry()` asks the last question again with a new limit.
  */
-export function useProbeFlow(projectId: string, probes: SetupProbeDto[], workstations: SetupWorkstationDto[]) {
+export function useProbeFlow(
+  projectId: string,
+  probes: SetupProbeDto[],
+  workstations: SetupWorkstationDto[],
+) {
   const probe = useProbe(projectId);
   const seq = useRef(0);
   const last = useRef<ProbeAsk | null>(null);
