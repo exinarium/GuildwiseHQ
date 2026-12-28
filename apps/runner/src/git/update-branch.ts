@@ -71,10 +71,12 @@ async function mergeWorkingIntoCardUnheld(
   opts: BranchUpdateOpts,
 ): Promise<BranchUpdateOutcome> {
   const working = opts.workingBranch;
-  if (!isSafeGitRef(working)) return { result: 'failed', reason: `the working branch name ${JSON.stringify(working)} is not safe` };
+  if (!isSafeGitRef(working))
+    return { result: 'failed', reason: `the working branch name ${JSON.stringify(working)} is not safe` };
   if (!(await hasRemote(worktree))) return { result: 'failed', reason: 'the repository has no remote' };
   const branch = (await git(worktree, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
-  if (!branch || !isSafeGitRef(branch)) return { result: 'failed', reason: 'the card worktree is not on a branch' };
+  if (!branch || !isSafeGitRef(branch))
+    return { result: 'failed', reason: 'the card worktree is not on a branch' };
   const head = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
   if (!head) return { result: 'failed', reason: 'the card branch has no commit' };
   // Preconditions: nothing half done and no change to a tracked file, so the move below can never mix with other work.
@@ -83,7 +85,12 @@ async function mergeWorkingIntoCardUnheld(
   if (await mergeInProgress(worktree))
     return { result: 'failed', reason: 'a merge is in progress in the card worktree', from: head };
   const dirty = await dirtyTreeText(worktree);
-  if (dirty) return { result: 'failed', reason: 'the card worktree has uncommitted changes to tracked files', from: head };
+  if (dirty)
+    return {
+      result: 'failed',
+      reason: 'the card worktree has uncommitted changes to tracked files',
+      from: head,
+    };
   const untrackedBefore = await untrackedSet(worktree);
   const clone = await cloneRootOf(worktree);
   if (!clone) return { result: 'failed', reason: 'the card worktree is not in a git clone', from: head };
@@ -98,14 +105,20 @@ async function mergeWorkingIntoCardUnheld(
   } catch (err) {
     if (err instanceof AppIdentityError || err instanceof NoCommitIdentityError)
       outcome = { result: 'failed', reason: err.message.slice(0, 400), from: head };
-    else outcome = { result: 'failed', reason: (err instanceof Error ? err.message : String(err)).slice(0, 400), from: head };
+    else
+      outcome = {
+        result: 'failed',
+        reason: (err instanceof Error ? err.message : String(err)).slice(0, 400),
+        from: head,
+      };
   }
   if (outcome.result === 'merged') return outcome;
   // Postcondition on every other exit: the branch and the worktree are exactly as before.
   const left = await restoreAsBefore(worktree, branch, head, untrackedBefore);
   if (left && outcome.result !== 'failed')
     return { result: 'failed', reason: `the worktree was not left as before: ${left}`, from: head };
-  if (left && outcome.result === 'failed') return { ...outcome, reason: `${outcome.reason}; ${left}`.slice(0, 480) };
+  if (left && outcome.result === 'failed')
+    return { ...outcome, reason: `${outcome.reason}; ${left}`.slice(0, 480) };
   return outcome;
 }
 
@@ -134,10 +147,20 @@ async function mergeInPrivate(
     const tip = refs.tips.get(working) ?? null;
     if (!tip) return { result: 'failed', reason: `origin has no branch ${working}`, from: head };
     if (!(await hasCommitIn(mr, tip)))
-      return { result: 'failed', reason: `origin's ${working} (${short(tip)}) is not here after the fetch`, from: head };
+      return {
+        result: 'failed',
+        reason: `origin's ${working} (${short(tip)}) is not here after the fetch`,
+        from: head,
+      };
     const originHead = refs.head?.branch ?? null;
     const got = await ingest(mr, head, { what: 'the card branch' });
-    if (!got.ok) return { result: 'failed', reason: `the card branch could not be read: ${got.reason}`, from: head, tip };
+    if (!got.ok)
+      return {
+        result: 'failed',
+        reason: `the card branch could not be read: ${got.reason}`,
+        from: head,
+        tip,
+      };
     if (await isAncestorIn(mr, tip, head)) return { result: 'up_to_date', tip, originHead };
     // gate-fixes-4 S4: commits of the card only on the clone's local working branch are never merged in as card content
     const localTips: Record<string, string> = {};
@@ -153,7 +176,12 @@ async function mergeInPrivate(
     // A conflict: nothing is brought into the card worktree (no merge there, no markers, no new files).
     if (tm.kind === 'conflict') return { result: 'conflict', from: head, tip, files: tm.files };
     if (tm.kind === 'error')
-      return { result: 'failed', reason: `the merge could not be made: ${tm.message.slice(0, 300)}`, from: head, tip };
+      return {
+        result: 'failed',
+        reason: `the merge could not be made: ${tm.message.slice(0, 300)}`,
+        from: head,
+        tip,
+      };
     // Resolved before git runs: a selected app that cannot mint throws AppIdentityError and nothing is merged.
     const env = commitEnv(await requireCommitIdentity(worktree, opts.commitAs, opts.postAs));
     await knowClone(worktree);
@@ -181,7 +209,8 @@ async function mergeInPrivate(
       `merge origin's ${working} ${short(tip)} into the card branch (before the build shift)`,
       () => git(worktree, ['merge', '--ff-only', result]),
     );
-    if (!moved.ok) return { result: 'failed', reason: `the card branch was not moved: ${moved.reason}`, from: head, tip };
+    if (!moved.ok)
+      return { result: 'failed', reason: `the card branch was not moved: ${moved.reason}`, from: head, tip };
     if (trustedBefore) await recordTip(worktree, `refs/heads/${branch}`, moved.sha, 'merged');
     return { result: 'merged', from: head, to: moved.sha, tip, originHead };
   });

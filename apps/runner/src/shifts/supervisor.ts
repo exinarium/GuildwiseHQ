@@ -20,10 +20,10 @@ import {
   type AgentRuntimeSpec,
   ASSISTANT_PACK_GENERATOR_PATH,
   BROWSER_SCREENSHOT_SOURCE,
+  type BranchUpdateWire,
   type BriefAttachment,
   type BrokerClone,
   BuildHandoffDataSchema,
-  type BranchUpdateWire,
   baseCommitNote,
   branchUpdateNote,
   buildEvidenceProblem,
@@ -359,7 +359,6 @@ import { isAncestor } from '../git/merged.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
 import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
-import { type BranchUpdateOutcome, mergeWorkingIntoCard } from '../git/update-branch.ts';
 import { getRefJournal } from '../git/ref-journal.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
 import {
@@ -390,6 +389,7 @@ import {
   type SyncMainOutcome,
   syncMainIntoWorking,
 } from '../git/sync-main.ts';
+import { type BranchUpdateOutcome, mergeWorkingIntoCard } from '../git/update-branch.ts';
 import {
   VerdictHeadMovedError,
   VerdictHeadUnknownError,
@@ -9594,7 +9594,12 @@ export function branchUpdateWire(r: BranchUpdateOutcome): BranchUpdateWire {
     case 'merged':
       return { result: 'merged', from: r.from, to: r.to, tip: r.tip };
     case 'conflict':
-      return { result: 'conflict', from: r.from, tip: r.tip, files: r.files.slice(0, 200).map((f) => f.slice(0, 500)) };
+      return {
+        result: 'conflict',
+        from: r.from,
+        tip: r.tip,
+        files: r.files.slice(0, 200).map((f) => f.slice(0, 500)),
+      };
     default:
       return {
         result: 'failed',
