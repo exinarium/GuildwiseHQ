@@ -1,7 +1,9 @@
 import { KeyRound } from 'lucide-react';
 import { useState } from 'react';
-import { useConnect, useOp } from '../../../api/queries/deploy-connect.ts';
-import { Button, Callout, ErrorBox, Spinner } from '../../ui.tsx';
+import { isOpEnd, useConnect, useOp } from '../../../api/queries/deploy-connect.ts';
+import { useAnswerWait } from '../../../lib/useAnswerWait.ts';
+import { WaitStatus } from '../../ui/WaitStatus.tsx';
+import { Button, Callout, ErrorBox } from '../../ui.tsx';
 
 /**
  * "Also add a dedicated Guildwise key (recommended)" for a server this computer already signs in to (design 8, requirement 8):
@@ -35,6 +37,29 @@ export function AddDedicatedKey({
   const connect = useConnect(projectId);
   const op = useOp(projectId, opId);
   const finished = op.data && op.data.state !== 'pending' ? op.data : null;
+  const addWait = useAnswerWait({ done: !!opId && isOpEnd(op.data?.state) });
+  const add = () => {
+    setOpId(null);
+    addWait.start();
+    connect.mutate(
+      {
+        workstationId,
+        method: 'alias',
+        alias,
+        ...((targetId ?? created)
+          ? { targetId: (targetId ?? created) as string }
+          : { newTarget: { name: newTargetName ?? alias, production } }),
+      },
+      {
+        onSuccess: (r) => {
+          setCreated(r.targetId);
+          setOpId(r.commandId);
+          onAdded?.({ targetId: r.targetId });
+        },
+        onError: addWait.cancel,
+      },
+    );
+  };
   if (finished?.ok)
     return (
       <p className="text-sm text-success" role="status" data-testid="dedicated-key-done">
@@ -66,12 +91,14 @@ export function AddDedicatedKey({
         Guildwise's own to the server's list of allowed keys (<code>~/.ssh/authorized_keys</code>, after a
         dated copy). Your keys and your ssh settings stay exactly as they are.
       </p>
-      {opId && !finished && (
-        <div className="mt-2 flex items-center gap-2" role="status">
-          <Spinner inline label="Adding" />
-          Adding the key...
-        </div>
-      )}
+      <WaitStatus
+        phase={addWait.phase === 'answered' ? 'idle' : addWait.phase}
+        label="Adding the key…"
+        computer={workstationName}
+        onTryAgain={add}
+        className="mt-2"
+        data-testid="dedicated-key-status"
+      />
       {finished && !finished.ok && (
         <p className="mt-2 text-danger" data-testid="dedicated-key-error">
           {finished.errorText}
@@ -85,26 +112,8 @@ export function AddDedicatedKey({
         <Button
           size="sm"
           variant="primary"
-          loading={connect.isPending || (!!opId && !finished)}
-          onClick={() =>
-            connect.mutate(
-              {
-                workstationId,
-                method: 'alias',
-                alias,
-                ...((targetId ?? created)
-                  ? { targetId: (targetId ?? created) as string }
-                  : { newTarget: { name: newTargetName ?? alias, production } }),
-              },
-              {
-                onSuccess: (r) => {
-                  setCreated(r.targetId);
-                  setOpId(r.commandId);
-                  onAdded?.({ targetId: r.targetId });
-                },
-              },
-            )
-          }
+          disabled={addWait.phase === 'waiting'}
+          onClick={add}
           data-testid="dedicated-key-add"
         >
           Add the key

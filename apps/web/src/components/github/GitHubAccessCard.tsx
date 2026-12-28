@@ -6,9 +6,14 @@ import {
   type GitHubLimitMode,
 } from '@aom/shared';
 import { useEffect, useRef, useState } from 'react';
-import { useGitReportWait, useRepoPicker, useSetGitHubAccess } from '../../api/queries/forges.ts';
+import {
+  useGitHubAccessStatus,
+  useGitReportWait,
+  useRepoPicker,
+  useSetGitHubAccess,
+} from '../../api/queries/forges.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
-import { HEALTH_WORDS, WAIT_WORDS } from '../health/words.ts';
+import { WAIT_WORDS } from '../health/words.ts';
 import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { Button, ErrorBox } from '../ui.tsx';
 import { GITHUB_ACCESS_WORDS as G } from './words.ts';
@@ -51,7 +56,13 @@ export function GitHubAccessCard({
   const [owner, setOwner] = useState(access.defaultOwner ?? access.owners[0] ?? '');
   const repos = picker.result?.repos ?? [];
   const stamp = useWorkstations().data?.find((x) => x.id === workstationId)?.git?.checkedAt;
-  const wait = useGitReportWait(stamp);
+  // The command of the last Finish: a refusal or an expiry ends the wait with its reason. Without an id (an older
+  // server) or when its status cannot be read, the wait ends only on the next report, as before.
+  const [cmdId, setCmdId] = useState<string | null>(null);
+  const status = useGitHubAccessStatus(workstationId, cmdId).data;
+  const refused = cmdId && status?.state === 'refused' ? (status.reason ?? 'other') : null;
+  const expired = !!cmdId && status?.state === 'expired';
+  const wait = useGitReportWait(stamp, refused !== null || expired);
   const sentRef = useRef<GitHubAccessPayload['limit'] & { owner?: string }>(null);
   const computer = workstationName ?? 'the computer';
   const sent = sentRef.current;
@@ -60,8 +71,15 @@ export function GitHubAccessCard({
     (access.limit.mode === sent.mode &&
       [...access.limit.repos].sort().join('\n') === [...sent.repos].sort().join('\n') &&
       (sent.owner === undefined || access.defaultOwner === sent.owner));
-  const phase = wait.phase === 'answered' && !taken ? 'idle' : wait.phase;
-  const answeredOk = wait.phase === 'answered' && taken;
+  const problem =
+    wait.phase !== 'answered'
+      ? null
+      : refused
+        ? G.accessRefused(computer, refused)
+        : expired || !taken
+          ? WAIT_WORDS.notTaken(computer)
+          : null;
+  const answeredOk = wait.phase === 'answered' && !problem;
   const onAnsweredRef = useRef(onAnswered);
   onAnsweredRef.current = onAnswered;
   useEffect(() => {
@@ -71,10 +89,17 @@ export function GitHubAccessCard({
   const finish = () => {
     const limit = { mode, repos: mode === 'chosen' ? chosen : [] };
     sentRef.current = { ...limit, ...(owner ? { owner } : {}) };
+    setCmdId(null);
     wait.start();
     set.mutate(
       { workstationId, host, limit, ...(owner ? { defaultOwner: owner } : {}) },
-      { onSuccess: () => onSaved?.(), onError: wait.cancel },
+      {
+        onSuccess: (r) => {
+          setCmdId(r?.commandId ?? null);
+          onSaved?.();
+        },
+        onError: wait.cancel,
+      },
     );
   };
 
@@ -173,21 +198,14 @@ export function GitHubAccessCard({
           </Button>
         )}
         <WaitStatus
-          phase={phase}
+          phase={wait.phase}
           label={WAIT_WORDS.saving}
           {...(workstationName ? { computer: workstationName } : {})}
           answered={WAIT_WORDS.savedOn(computer)}
+          problem={problem}
           onTryAgain={finish}
           data-testid="github-access-status"
         />
-        {wait.phase === 'answered' && !taken && (
-          <span className="text-sm text-warning-soft-fg" data-testid="github-access-not-taken">
-            {WAIT_WORDS.notTaken(computer)}{' '}
-            <Button size="sm" variant="secondary" onClick={finish}>
-              {HEALTH_WORDS.tryAgain}
-            </Button>
-          </span>
-        )}
       </div>
       <ErrorBox error={set.error} />
     </div>

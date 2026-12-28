@@ -59,6 +59,15 @@ describe('useAnswerWait', () => {
     act(() => result.current.start());
     expect(result.current.phase).toBe('waiting');
   });
+
+  it('a wait with its own time-out says no answer only after that time', () => {
+    const { result } = renderHook(() => useAnswerWait({ done: false, timeoutMs: 10 * 60_000 }));
+    act(() => result.current.start());
+    act(() => vi.advanceTimersByTime(CHECK_ANSWER_TIMEOUT_MS));
+    expect(result.current.phase).toBe('waiting');
+    act(() => vi.advanceTimersByTime(10 * 60_000 - CHECK_ANSWER_TIMEOUT_MS));
+    expect(result.current.phase).toBe('no_answer');
+  });
 });
 
 describe('useWaitTimeout', () => {
@@ -91,6 +100,24 @@ describe('WaitStatus', () => {
     const onTryAgain = vi.fn();
     render(<WaitStatus phase="no_answer" label="Checking…" computer="Sam’s PC" onTryAgain={onTryAgain} />);
     expect(screen.getByRole('status')).toHaveTextContent('Sam’s PC has not answered yet.');
+    act(() => screen.getByRole('button', { name: 'Try again' }).click());
+    expect(onTryAgain).toHaveBeenCalled();
+  });
+
+  it('an answer that is a problem shows instead of the success text, with Try again, in the same region', () => {
+    const onTryAgain = vi.fn();
+    render(
+      <WaitStatus
+        phase="answered"
+        label="Saving…"
+        answered="Saved on Sam’s PC."
+        problem="Sam’s PC did not take the change."
+        onTryAgain={onTryAgain}
+      />,
+    );
+    const region = screen.getByRole('status');
+    expect(region).toHaveTextContent('Sam’s PC did not take the change.');
+    expect(region).not.toHaveTextContent('Saved on');
     act(() => screen.getByRole('button', { name: 'Try again' }).click());
     expect(onTryAgain).toHaveBeenCalled();
   });
@@ -130,6 +157,10 @@ describe('no listed screen has its own spinner', () => {
     'components/settings/CodeHosting.tsx',
     'components/AddRepoForm.tsx',
     'components/ai-capacity/AccountCapacity.tsx',
+    'components/delivery/connect/ConnectServer.tsx',
+    'components/delivery/connect/PrepareServer.tsx',
+    'components/delivery/connect/KeysList.tsx',
+    'components/delivery/connect/AddDedicatedKey.tsx',
   ];
   it.each(files)('%s', (f) => {
     const src = readFileSync(resolve(__dirname, '..', f), 'utf8');

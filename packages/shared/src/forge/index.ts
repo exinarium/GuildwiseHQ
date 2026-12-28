@@ -300,6 +300,47 @@ export const GitHubAccessPayloadSchema = z.object({
 });
 export type GitHubAccessPayload = z.infer<typeof GitHubAccessPayloadSchema>;
 
+/** Why a computer did not take a GitHub access change (a stable code for the runner's sentence). */
+export const GITHUB_ACCESS_REFUSALS = [
+  'not_connected',
+  'unknown_owner',
+  'unreadable',
+  'unsupported',
+  'other',
+] as const;
+export type GitHubAccessRefusal = (typeof GITHUB_ACCESS_REFUSALS)[number];
+
+const REFUSAL_FRAGMENTS: [string, GitHubAccessRefusal][] = [
+  ['is not connected on this computer', 'not_connected'],
+  ['is not an account or organisation this sign-in can see', 'unknown_owner'],
+  ['limit could not be read', 'unreadable'],
+  ['is not supported by this runner version', 'unsupported'],
+];
+
+/**
+ * Maps the runner's error text for a refused `github.access` to a stable code. Older and newer runners send the same
+ * texts, so this works for both. Unknown text, or none, is 'other'; never throws.
+ */
+export function githubAccessRefusal(error: string | null | undefined): GitHubAccessRefusal {
+  const text = (error ?? '').toLowerCase();
+  for (const [fragment, code] of REFUSAL_FRAGMENTS) if (text.includes(fragment)) return code;
+  return 'other';
+}
+
+/** The answer to a GitHub access change. `commandId` is optional: an older server does not send it. */
+export const GitHubAccessRequestDtoSchema = z.object({
+  ok: z.boolean(),
+  commandId: z.string().optional(),
+});
+export type GitHubAccessRequestDto = z.infer<typeof GitHubAccessRequestDtoSchema>;
+
+/** Where one GitHub access change is (read by its command id). `reason` only for 'refused'. */
+export const GitHubAccessStatusDtoSchema = z.object({
+  state: z.enum(['pending', 'done', 'refused', 'expired']),
+  reason: z.enum(GITHUB_ACCESS_REFUSALS).nullable(),
+});
+export type GitHubAccessStatusDto = z.infer<typeof GitHubAccessStatusDtoSchema>;
+
 export const GitConnectionStateSchema = z.enum(['connected', 'not_connected', 'unavailable']);
 export type GitConnectionState = z.infer<typeof GitConnectionStateSchema>;
 
