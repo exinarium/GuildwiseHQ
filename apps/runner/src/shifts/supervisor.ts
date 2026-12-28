@@ -3020,6 +3020,8 @@ export class ShiftSupervisor {
               ...(msg.postAs && this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
               signOff: this.signOffOn(s),
             });
+            if (r.result === 'failed' && r.detail)
+              this.log.warn(`${msg.brief.card.ref}: branch update before the shift: ${r.detail}`);
             s.branchUpdate = branchUpdateWire(r);
             if (r.result === 'merged' || r.result === 'up_to_date') {
               preShift.base = r.tip;
@@ -3421,7 +3423,11 @@ export class ShiftSupervisor {
       texts.prompt += `\n${mainSyncNote(s.syncMain, s.syncMainOutOfScope)}\n`;
     const offered = updateBranchOffered(msg) && !!s.worktree;
     if (s.branchUpdate && msg.kind === 'card' && s.worktree) {
-      const note = branchUpdateNote(s.branchUpdate, s.worktree.baseBranch, { command: offered });
+      const note = branchUpdateNote(s.branchUpdate, s.worktree.baseBranch, {
+        command: offered,
+        // at build start no merge in progress is the runner's --resolve merge yet
+        merge: { abort: offered, verify: false },
+      });
       if (note) texts.prompt += `\n${note}\n`;
     }
     if (offered && s.worktree) texts.instructions += `\n${updateBranchCommandNote(s.worktree.baseBranch)}\n`;
@@ -6327,6 +6333,11 @@ export class ShiftSupervisor {
         : {}),
       ...(originTips.length ? { originTips } : {}),
       ...(s.originReadError ? { originReadError: s.originReadError } : {}),
+      // the builder text of an unfinished merge names only the commands this shift offers
+      unfinishedMergeCommands: {
+        abort: updateBranchOffered(msg) && !!s.worktree,
+        verify: s.inShiftUpdate?.state === 'merging',
+      },
       ...this.repoGuardInput(s),
       onWarn: (m: string) => {
         this.log.warn(`${msg.brief.card.ref}: ${m}`);
@@ -7389,6 +7400,7 @@ export class ShiftSupervisor {
           postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
           ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
           ...(this.signOffOn(s) ? { signOff: true } : {}),
+          ...(s.inShiftUpdate?.state === 'merging' ? { merging: true } : {}),
           ...(s.session?.writeScope
             ? {
                 scopeCheck: (files: string[]) =>
@@ -7398,6 +7410,7 @@ export class ShiftSupervisor {
         },
         mode,
       );
+      if (r.logDetail) this.log.warn(`${msg.brief.card.ref}: aom git update-branch: ${r.logDetail}`);
       if (r.moved) {
         if (!s.mainShas.includes(r.moved.tip)) s.mainShas.push(r.moved.tip);
         s.baseSha = r.moved.tip;
