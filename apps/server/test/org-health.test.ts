@@ -45,7 +45,9 @@ describe('check state', () => {
     expect(checkStateOf(t0, later, now, { requestId: 'a', answeredId: null })).toBe('checking');
     expect(checkStateOf(t0, later, now, { requestId: 'a', answeredId: 'old' })).toBe('checking');
     expect(checkStateOf(t0, later, now, { requestId: 'a', answeredId: 'a' })).toBe('idle');
-    expect(checkStateOf(t0, later, new Date(t0.getTime() + 3 * 60_000), { requestId: 'a' })).toBe('timed_out');
+    expect(checkStateOf(t0, later, new Date(t0.getTime() + 3 * 60_000), { requestId: 'a' })).toBe(
+      'timed_out',
+    );
     expect(checkStateOf(t0, later, now, { requestId: null })).toBe('idle');
   });
 });

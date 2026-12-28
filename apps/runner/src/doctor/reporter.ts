@@ -45,8 +45,7 @@ export const RECHECK_SETTLE_MS = 1_500;
 /** `report` with the record of the same id replaced (kept in its place), or appended when it had none. */
 export function replaceRecord(report: PreflightReport, record: PreflightCheck): PreflightReport {
   const at = report.checks.findIndex((c) => c.id === record.id);
-  const checks =
-    at < 0 ? [...report.checks, record] : report.checks.map((c, i) => (i === at ? record : c));
+  const checks = at < 0 ? [...report.checks, record] : report.checks.map((c, i) => (i === at ? record : c));
   return { ...report, checks };
 }
 

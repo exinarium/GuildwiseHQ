@@ -124,11 +124,18 @@ describe('re-check after a sign-in or access change', () => {
   };
 
   /** A reporter that already sent its first full report. */
-  async function primed(over: { evaluatePart?: (part: RecheckPart) => Promise<ReturnType<typeof rec>> } = {}) {
+  async function primed(
+    over: { evaluatePart?: (part: RecheckPart) => Promise<ReturnType<typeof rec>> } = {},
+  ) {
     const send = vi.fn();
     const evaluate = vi.fn(async () => full);
     const evaluatePart = vi.fn(over.evaluatePart ?? (async (part: RecheckPart) => fresh[part]));
-    const r = new PreflightReporter({ evaluate, evaluatePart, send, now: () => new Date('2026-12-28T10:00:00Z') });
+    const r = new PreflightReporter({
+      evaluate,
+      evaluatePart,
+      send,
+      now: () => new Date('2026-12-28T10:00:00Z'),
+    });
     await r.runOnce();
     send.mockClear();
     evaluate.mockClear();
@@ -155,11 +162,19 @@ describe('re-check after a sign-in or access change', () => {
       expect(sent.checkedAt).toBe('2026-12-28T10:00:00.000Z');
       // the other records are the last full run's, in their place; the stored report stays complete
       expect(sent.checks).toEqual(full.checks.map((c) => (c.id === id ? fresh[part] : c)));
-      expect(PreflightReportMsgSchema.safeParse({ v: PROTOCOL_VERSION, id: 'm', ts: sent.checkedAt, type: 'preflight.report', ...sent }).success).toBe(true);
+      expect(
+        PreflightReportMsgSchema.safeParse({
+          v: PROTOCOL_VERSION,
+          id: 'm',
+          ts: sent.checkedAt,
+          type: 'preflight.report',
+          ...sent,
+        }).success,
+      ).toBe(true);
     });
   }
 
-  it('a second partial re-check keeps the first one\'s record', async () => {
+  it("a second partial re-check keeps the first one's record", async () => {
     const { r, send } = await primed();
     r.recheck('ai-sign-in');
     await vi.advanceTimersByTimeAsync(RECHECK_SETTLE_MS);

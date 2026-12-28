@@ -36,6 +36,7 @@ import { delegationHandlers } from './handlers-delegation.ts';
 import { deploySetupHandlers } from './handlers-deploy-setup.ts';
 import { extraHandlers } from './handlers-extra.ts';
 import { governanceHandlers } from './handlers-governance.ts';
+import { healthHandlers } from './handlers-health.ts';
 import { packHandlers } from './handlers-packs.ts';
 import { releaseHandlers } from './handlers-releases.ts';
 import { runHandlers } from './handlers-run.ts';
@@ -104,6 +105,7 @@ export const handlers = [
   ...deploySetupHandlers,
   ...releaseHandlers,
   ...runHandlers,
+  ...healthHandlers,
   ...chatHandlers,
   http.get(`${A}/health`, () => HttpResponse.json({ ok: true, db: true })),
   http.post(`${A}/auth/login`, async ({ request }) => {

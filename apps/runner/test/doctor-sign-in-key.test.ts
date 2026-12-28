@@ -25,9 +25,7 @@ describe('signInKeyOf', () => {
   it('does not change on a usage limit, a version or the models', () => {
     const base = signInKeyOf([claude()]);
     expect(
-      signInKeyOf([
-        claude({ usage: 'limited', available: false, limitedUntil: '2026-12-28T18:00:00.000Z' }),
-      ]),
+      signInKeyOf([claude({ usage: 'limited', available: false, limitedUntil: '2026-12-28T18:00:00.000Z' })]),
     ).toBe(base);
     expect(signInKeyOf([claude({ version: '2.0.0', models: [] })])).toBe(base);
   });
