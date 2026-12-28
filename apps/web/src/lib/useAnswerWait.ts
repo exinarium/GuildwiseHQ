@@ -34,12 +34,14 @@ export interface AnswerWait {
  * server or runner time string compared with !==, never ordered) or an end state of the request this wait owns
  * (`done`; the caller clears its old request id in the same click that calls start()). After CHECK_ANSWER_TIMEOUT_MS it
  * turns 'no_answer' but keeps watching: a late answer still turns it 'answered'. `poll` runs every CHECK_POLL_MS while
- * waiting and the page is visible.
+ * waiting and the page is visible. `timeoutMs` replaces the shared time-out for a wait that is known to take longer
+ * (installing software on a server).
  */
 export function useAnswerWait(opts: {
   stamp?: string | null;
   done?: boolean;
   poll?: () => void;
+  timeoutMs?: number;
 }): AnswerWait {
   const [phase, setPhase] = useState<WaitPhase>('idle');
   const [run, setRun] = useState(0);
@@ -51,7 +53,7 @@ export function useAnswerWait(opts: {
   const pollRef = useRef(opts.poll);
   pollRef.current = opts.poll;
 
-  const late = useWaitTimeout(phase === 'waiting' ? `run:${run}` : null);
+  const late = useWaitTimeout(phase === 'waiting' ? `run:${run}` : null, opts.timeoutMs ?? CHECK_ANSWER_TIMEOUT_MS);
   useEffect(() => {
     if (late) setPhase((p) => (p === 'waiting' ? 'no_answer' : p));
   }, [late]);
