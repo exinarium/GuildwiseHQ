@@ -15,6 +15,7 @@ import { GitHubConnect } from '../components/github/GitHubConnect.tsx';
 import { ConnectDialog } from '../components/integrations/ConnectDialog.tsx';
 import { IntegrationTile } from '../components/integrations/IntegrationTile.tsx';
 import { RepoSetupStatus } from '../components/RepoSetupStatus.tsx';
+import { ToastProvider } from '../components/ui.tsx';
 import { githubAccessLink, githubAccessUnconfirmed, githubConnectionOf } from '../lib/integrations.ts';
 import { SettingsCode } from '../pages/settings/SettingsSections.tsx';
 
@@ -94,6 +95,37 @@ beforeEach(() => {
       calls.push({ method, url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
       if (url.endsWith(`/integrations/requests/${SID}`)) return json(session);
       if (url === '/api/workstations') return json({ workstations });
+      if (url === '/api/auth/me') return json({ user: { id: ID(1) }, features: {} });
+      if (url === '/api/integrations/workstations')
+        return json({
+          workstations: (workstations as { id: string; name: string }[]).map((w) => ({
+            id: w.id,
+            name: w.name,
+            connected: true,
+            lastSeenAt: NOW,
+            needsAttention: 0,
+            total: 5,
+          })),
+        });
+      const page = /^\/api\/workstations\/([^/]+)\/integrations$/.exec(url);
+      if (page && method === 'GET') {
+        const w = (workstations as { id: string; name: string }[]).find((x) => x.id === page[1]);
+        return json({
+          workstation: { id: page[1], name: w?.name ?? '' },
+          key: null,
+          serverTime: NOW,
+          runner: {
+            connected: true,
+            version: '1.12.0',
+            integrationsVersion: 1,
+            policy: { allowWeb: true, primaryPairing: true, machineScopeFromWeb: 'primary' },
+          },
+          integrations: [],
+          activeSessions: [],
+          legacy: false,
+        });
+      }
+      if (url === '/api/org/health') return json({ computers: [], devices: { phones: 0, watches: 0 } });
       if (method === 'POST' && url.endsWith('/integrations/sessions'))
         return json({ id: SID, state: 'starting' }, 202);
       if (method === 'POST') return json({ id: 'x', state: 'pending' }, 202);
@@ -400,29 +432,26 @@ describe('setup page: link to the questions', () => {
 });
 
 describe('Settings > Code hosting', () => {
-  it('shows the current answers in s-06 words; the line opens the questions and saving removes it', async () => {
+  it('asks the two questions on the GitHub row of the computer; saving removes the line', async () => {
     const user = userEvent.setup();
     workstations = [station(WS, 'Desk', [conn(access())])];
-    render(tree(client(), <SettingsCode />, '/settings/code'));
-    const box = await screen.findByTestId(`github-summary-${WS}`);
-    expect(box).toHaveTextContent('GitHub · sam-okafor');
-    expect(box).toHaveTextContent('Signed in on Desk with GitHub’s own sign-in tool.');
-    expect(box).toHaveTextContent('Guildwise keeps to');
-    expect(screen.getByTestId('github-summary-limit')).toHaveTextContent(
-      'Only repositories Guildwise creates',
+    render(
+      tree(
+        client(),
+        <ToastProvider>
+          <SettingsCode />
+        </ToastProvider>,
+        '/settings/code',
+      ),
     );
-    expect(screen.getByTestId('github-summary-owner')).toHaveTextContent('Private, in sam-okafor');
-    expect(box).toHaveTextContent('Commits appear asSam Okafor');
-    expect(box).toHaveTextContent('KeysNone.');
-    expect(screen.queryByTestId('github-access')).toBeNull();
-    await user.click(within(box).getByTestId('github-confirm-line'));
-    expect(screen.getByTestId('github-limit-created')).toBeChecked();
+    expect(await screen.findByTestId('github-account')).toHaveTextContent('GitHub · sam-okafor');
+    expect(await screen.findByTestId('github-confirm-line')).toBeInTheDocument();
+    expect(await screen.findByTestId('github-limit-created')).toBeChecked();
     expect(screen.getByTestId('github-default-owner')).toHaveValue('sam-okafor');
     await user.click(screen.getByTestId('github-limit-all'));
     await user.selectOptions(screen.getByTestId('github-default-owner'), 'pawsome-studio');
     await user.click(screen.getByTestId('github-access-save'));
     await waitFor(() => expect(screen.queryByTestId('github-confirm-line')).toBeNull());
-    expect(screen.queryByTestId('github-access')).toBeNull();
     expect(saves()[0]?.body).toEqual({
       host: 'github.com',
       limit: { mode: 'all', repos: [] },
@@ -431,28 +460,33 @@ describe('Settings > Code hosting', () => {
   });
 
   it('a confirmed sign-in has no line and can still be changed', async () => {
-    const user = userEvent.setup();
     workstations = [station(WS, 'Desk', [conn(access({ confirmed: true }))])];
-    render(tree(client(), <SettingsCode />, '/settings/code'));
-    await screen.findByTestId(`github-summary-${WS}`);
+    render(
+      tree(
+        client(),
+        <ToastProvider>
+          <SettingsCode />
+        </ToastProvider>,
+        '/settings/code',
+      ),
+    );
+    expect(await screen.findByTestId('github-access')).toBeInTheDocument();
     expect(screen.queryByTestId('github-confirm-line')).toBeNull();
-    await user.click(screen.getByTestId('github-summary-change'));
-    expect(screen.getByTestId('github-access')).toBeInTheDocument();
   });
 
-  it('the deep link from the setup page opens that computer’s questions', async () => {
-    workstations = [station(WS, 'Desk', [conn(access())]), station(WS2, 'Laptop', [conn(access())])];
-    render(tree(client(), <SettingsCode />, `/settings/code?github=${WS2}`));
-    const box = await screen.findByTestId(`github-summary-${WS2}`);
-    expect(within(box).getByTestId('github-access')).toBeInTheDocument();
-    expect(within(screen.getByTestId(`github-summary-${WS}`)).queryByTestId('github-access')).toBeNull();
-  });
-
-  it('with no GitHub sign-in it keeps the connect line', async () => {
+  it('with no GitHub sign-in the GitHub row offers Connect', async () => {
     workstations = [station(WS, 'Desk', [])];
-    render(tree(client(), <SettingsCode />, '/settings/code'));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/workstations')).toBe(true));
-    expect(screen.getByText('Sign in once. No keys to make.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Connect GitHub' })).toBeInTheDocument();
+    render(
+      tree(
+        client(),
+        <ToastProvider>
+          <SettingsCode />
+        </ToastProvider>,
+        '/settings/code',
+      ),
+    );
+    const row = await screen.findByTestId(`code-${WS}-github`);
+    expect(row).toHaveAttribute('data-state', 'not_connected');
+    expect(within(row).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Connect');
   });
 });

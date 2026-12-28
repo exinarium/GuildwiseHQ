@@ -376,7 +376,7 @@ export function CodeHosting() {
         data-testid="code-empty"
         title={W.noComputerTitle}
         description={W.noComputerBody}
-        action={<ButtonLink to="/workstations?add=1">{W.noComputerAction}</ButtonLink>}
+        action={<ButtonLink to="/settings/computers?add=1">{W.noComputerAction}</ButtonLink>}
       />
     );
   return (

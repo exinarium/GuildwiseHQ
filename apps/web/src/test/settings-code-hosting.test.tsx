@@ -224,7 +224,7 @@ describe('Settings > Code hosting: states', () => {
     expect(await screen.findByTestId('code-empty')).toHaveTextContent('No computer yet');
     expect(screen.getByRole('link', { name: 'Add a computer' })).toHaveAttribute(
       'href',
-      '/workstations?add=1',
+      '/settings/computers?add=1',
     );
   });
 
