@@ -1,3 +1,4 @@
+import { RUNNER_COMMAND_HELP } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -178,6 +179,44 @@ describe('environment panel', () => {
     const both = line({ allowed: false, off: ['project', 'ceiling'] });
     expect(both).toContain('Branch code may use Docker');
     expect(both).toContain('--ceiling-docker');
+  });
+
+  it("the Docker line names the command of the environment's own workstation, with no help line", async () => {
+    routes['GET /api/workstations'] = () =>
+      json({
+        workstations: [
+          workstation({ id: ID(21), name: 'Other', localAuthority: { shortCli: 'guildwise-runner-other' } }),
+          workstation({ localAuthority: { shortCli: 'guildwise-runner-uat' } }),
+        ],
+      });
+    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['ceiling'] } }) as never} />);
+    await waitFor(() =>
+      expect(screen.getByTestId('run-docker')).toHaveTextContent(
+        '`guildwise-runner-uat setup --ceiling-docker on`',
+      ),
+    );
+    expect(screen.getByTestId('run-docker')).not.toHaveTextContent('guildwise-runner-other');
+    expect(screen.queryByTestId('run-docker-help')).toBeNull();
+    expect(within(screen.getByTestId('run-docker')).queryByRole('button')).toBeNull();
+  });
+
+  it('the Docker line shows the placeholder and the help line when that workstation has reported no command', async () => {
+    routes['GET /api/workstations'] = () =>
+      json({
+        workstations: [workstation({ id: ID(21), localAuthority: { shortCli: 'guildwise-runner-uat' } })],
+      });
+    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['project', 'docker_none'] } }) as never} />);
+    expect(await screen.findByTestId('run-docker-help')).toHaveTextContent(RUNNER_COMMAND_HELP);
+    expect(screen.getByTestId('run-docker')).toHaveTextContent('`<runner command> setup --docker <mode>`');
+    expect(screen.getByTestId('run-docker')).not.toHaveTextContent('guildwise-runner-uat');
+    expect(within(screen.getByTestId('run-docker')).queryByRole('button')).toBeNull();
+  });
+
+  it('the Docker line has no help line when only the project switch is off', async () => {
+    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['project'] } }) as never} />);
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/workstations'))).toBe(true));
+    expect(screen.getByTestId('run-docker')).toHaveTextContent('Branch code may use Docker');
+    expect(screen.queryByTestId('run-docker-help')).toBeNull();
   });
 
   it('while it starts it says who is working on it, with no links', () => {

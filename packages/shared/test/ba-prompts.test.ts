@@ -3,9 +3,13 @@ import {
   CardDraftSchema,
   type ChatContext,
   getBuiltinRole,
-  JIRA_SKILL_MD,
+  jiraSkillMd,
+  RUNNER_COMMAND_HELP,
   renderChatInstructions,
+  unknownRunnerHint,
 } from '../src/index.ts';
+
+const k = (s: string): string => `guildwise-runner-uat ${s}`;
 
 const intake: NonNullable<ChatContext['intake']> = {
   intakeId: '0192f3a0-0000-7000-8000-000000000001',
@@ -30,20 +34,36 @@ describe('BA prompts (#47, #49, #52)', () => {
   });
 
   it('the BA reads Jira through the runner and knows jira-connect', () => {
-    const text = `${ba?.instructions}\n${JIRA_SKILL_MD}`;
+    const text = `${ba?.instructions}\n${jiraSkillMd(k)}`;
     expect(text).toContain('aom source read --ref <KEY>');
     expect(text).toContain('aom source attachments <KEY>');
-    expect(text).toContain('runner command with `jira-connect`');
+    expect(text).toContain('ask the manager to run `guildwise-runner-uat jira-connect` on this workstation.');
     expect(text).not.toMatch(/guildwise-runner jira-connect/);
-    expect(JIRA_SKILL_MD).toMatch(/Atlassian MCP server/);
+    expect(jiraSkillMd(k)).toMatch(/Atlassian MCP server/);
+  });
+
+  it('the built-in Jira skill shows the placeholder and the help line when the command is not known', () => {
+    expect(jiraSkillMd(unknownRunnerHint)).toContain(
+      `ask the manager to run \`<runner command> jira-connect (${RUNNER_COMMAND_HELP})\` on this workstation.`,
+    );
+    expect(jiraSkillMd(unknownRunnerHint)).not.toMatch(/guildwise-runner jira-connect/);
   });
 
   it('the intake chat says the same and lists no completionAction in the card draft', () => {
-    const text = renderChatInstructions({ name: 'Bea', roleKey: 'ba', seniority: 'senior' }, {
-      intake,
-    } as ChatContext);
+    const text = renderChatInstructions(
+      { name: 'Bea', roleKey: 'ba', seniority: 'senior' },
+      { intake } as ChatContext,
+      { runnerCommand: k },
+    );
     expect(text).toContain('aom source read --ref <KEY or owner/repo#n>');
-    expect(text).toContain('runner command with `jira-connect`');
+    // intake step 1, the `aom source read` bullet and the built-in skill
+    expect(text).toContain(
+      'If the runner says Jira is not connected, ask the manager to run `guildwise-runner-uat jira-connect` on the workstation. Never invent ticket content.',
+    );
+    expect(text).toContain(
+      'if the runner says Jira is not connected, ask the manager to run `guildwise-runner-uat jira-connect` on the workstation.\n',
+    );
+    expect(text).toContain('ask the manager to run `guildwise-runner-uat jira-connect` on this workstation.');
     expect(text).not.toMatch(/guildwise-runner jira-connect/);
     expect(text).toMatch(/Do not read source code and never ask the manager for repository/);
     expect(text).not.toMatch(/completion action \(pr, push_branch or merge/);
