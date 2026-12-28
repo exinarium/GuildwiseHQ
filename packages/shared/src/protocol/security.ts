@@ -195,7 +195,7 @@ export type SetupOffersWire = z.infer<typeof SetupOffersWireSchema>;
 /** `hello.local` (additive): how this runner's local commands start, and its approvals page port or why it did not start. */
 export const HelloLocalSchema = z.object({
   /** The full form (`sudo -u <runner user> -H <home>/.local/bin/guildwise-runner`): an older server accepts only this. */
-  cli: z.string().max(400).refine(localCliOk, 'not a local CLI'),
+  cli: z.string().max(400).refine(localCliOk, 'not a local CLI').optional(),
   /**
    * The per-runner short command (`guildwise-runner[-<instance>]`), present only when the runner found the installer's
    * root-owned command for its user in /usr/local/bin. Additive: a bad value is dropped, not the whole hello.

@@ -58,6 +58,7 @@ import {
   DEPLOY_SETUP_V2_CAPABILITY,
   DESIGN_REVIEW_CAPABILITY,
   DEVOPS_PARK_FEATURE,
+  SHORT_CLI_FEATURE,
   DEVOPS_RECHECK_AFTER_MS,
   DEVOPS_RECHECK_EVERY_MS,
   DEVOPS_STATE_CAPABILITY,
@@ -501,7 +502,7 @@ import {
 } from './policy/gate.ts';
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
-import { localCommand, runnerCli } from './policy/local-command.ts';
+import { currentCliContext, detectShortCli, localCommand, runnerCli } from './policy/local-command.ts';
 import { type MaintenanceKind, maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
@@ -1041,12 +1042,30 @@ export class Runner {
   runningShifts(): Array<{ shiftId: string; startedAt: string }> {
     return this.supervisor.activeShifts().map((s) => ({ shiftId: s.shiftId, startedAt: s.startedAt }));
   }
-  private cliText?: string;
+  private cliText?: string | null;
+  private shortCliText?: string | null;
 
-  /** The CLI part of every copy-paste command (`sudo -u <user> -H <home>/.local/bin/guildwise-runner`, ...). */
-  localCliText(): string {
+  /** The full CLI part of every copy-paste command (`sudo -u <user> -H <home>/.local/bin/guildwise-runner`, ...). */
+  localCliText(): string | null {
     if (this.cliText === undefined) this.cliText = runnerCli(this.authority?.policy());
     return this.cliText;
+  }
+
+  /** The installer's short command for this runner (`guildwise-runner-uat`) when it is in place, else null. */
+  localShortCli(): string | null {
+    if (this.shortCliText === undefined) this.shortCliText = detectShortCli(currentCliContext());
+    return this.shortCliText;
+  }
+
+  /** Read again at every hello: an installer update that adds the short command is seen on the next connect. */
+  private refreshCli(): void {
+    this.cliText = undefined;
+    this.shortCliText = undefined;
+  }
+
+  /** The prefix of the commands sent with held items and steps: the short command only when the server accepts it. */
+  private sentCli(): string | null {
+    return (this.serverFeatures.has(SHORT_CLI_FEATURE) ? this.localShortCli() : null) ?? this.localCliText();
   }
   private readonly narrowing: NarrowingStore;
   /** The deploy targets seen at the gate (display only: names for the per-target commit binding). */
@@ -1153,7 +1172,7 @@ export class Runner {
       },
       defer: (r) => this.deferForRecheck(r),
       // easy-runner-setup: every held item and local step carries the exact copy-paste command
-      cli: this.localCliText(),
+      cli: () => this.sentCli(),
       windowPort: () => (this.windowState?.error ? undefined : this.windowState?.port),
       // passkey approvals are bound to this pairing's workstation, and written to the local audit log
       workstationId: opts.config.workstationId,
@@ -3688,14 +3707,19 @@ export class Runner {
         ...build,
       };
     await this.scan();
+    this.refreshCli();
+    const cli = this.localCliText();
+    const shortCli = this.localShortCli();
     return {
       ...(proof ? { release: proof } : {}),
       ...build,
       // always sent (true or false): the server then knows grants are held locally (W7 `localAuthority`)
       setupPending: setupPending(this.authority.policy()),
-      // easy-runner-setup: how this runner's copy-paste commands start, and its approvals page (or why it did not start)
+      // easy-runner-setup: how this runner's copy-paste commands start (the full form, and the short command when it
+      // is in place), and its approvals page (or why it did not start)
       local: {
-        cli: this.localCliText(),
+        ...(cli ? { cli } : {}),
+        ...(shortCli ? { shortCli } : {}),
         ...(this.windowState?.port && !this.windowState.error ? { windowPort: this.windowState.port } : {}),
         ...(this.windowState?.error ? { windowError: this.windowState.error.slice(0, 200) } : {}),
       },
@@ -6456,7 +6480,7 @@ export class Runner {
       at: new Date().toISOString(),
     });
     const command =
-      sw === 'allowInstall' ? localCommand(this.localCliText(), 'devops install', ['on']) : null;
+      sw === 'allowInstall' ? localCommand(this.sentCli(), 'devops install', ['on']) : null;
     this.log.info(
       `DevOps request ${requestId.slice(0, 8)} waits: "${label}" is off for this workstation. Turn it on on the Workstations page${command ? `, or run on this computer: ${command}` : ''}. It continues by itself once the switch is on.`,
     );

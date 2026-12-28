@@ -8,7 +8,7 @@ import type { OfficeKeyAnswer, OfficeKeyInput } from '../direct/office-key.ts';
 import type { Logger } from '../log.ts';
 import type { SeenTarget } from '../policy/deploy-targets-seen.ts';
 import type { HeldRecord, HeldStore } from '../policy/held.ts';
-import { localCommand, runnerCli } from '../policy/local-command.ts';
+import { localCommand, runnerPrefix } from '../policy/local-command.ts';
 import { CHANGED_AFTER_SHOWN } from '../policy/passkey.ts';
 import type { PasskeyStore } from '../policy/passkey-store.ts';
 import { type PolicyStore, policyDir } from '../policy/store.ts';
@@ -55,7 +55,7 @@ import { completeRegistration, failReason, localOrigin, registrationOptions } fr
  *                                     // the same HeldStore state change `guildwise-runner approve|deny` makes
  *                                     // (e.g. `(id, s, x) => held.decide(id, s, 'local', x)`); the Approvals tick runs it
  *   dir?: string;                     // the policy dir (default policyDir(): per instance)
- *   cli?: string;                     // the CLI part of shown commands (default runnerCli(policy): WSL-aware)
+ *   cli?: string;                     // the CLI part of shown commands (default runnerPrefix(policy): the short command, else the WSL-aware full form)
  *   now?: () => number;
  *   portRange?: [number, number];     // tests only (default 47600-47699)
  * }
@@ -347,7 +347,8 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
   const now = deps.now ?? Date.now;
   const log = deps.log;
   // review S4: from the policy setup wrote, so under WSL the page's own commands are `wsl -d <distro> -u <user> --`
-  const cli = deps.cli ?? runnerCli(deps.policy.get());
+  // the page is local (no server grammar involved): the short command when it is in place
+  const cli = deps.cli ?? runnerPrefix(deps.policy.get());
   const instanceName = instanceLabel(deps.instance);
   const devices = new DeviceStore(dir, now);
   const localPasskeys = new LocalPasskeyStore(dir, now);
