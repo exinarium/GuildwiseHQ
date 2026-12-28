@@ -34,6 +34,19 @@ const B64URL_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,1023}$/;
 /** `K7M2-Q9`: no 0/O, 1/I. */
 export const PAIR_CODE_RE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{2}$/;
 /**
+ * The pairing code in what a person typed or pasted: the bare code, or the whole command the page shows. Quotes are
+ * dropped, the words uppercased, and the last word that is a whole code wins (the code is the command's last word; an
+ * instance name never is a whole code). Null when there is none.
+ */
+export function pairCodeFrom(input: string): string | null {
+  let last: string | null = null;
+  for (const w of input.replace(/["'`]/g, '').split(/\s+/)) {
+    const u = w.toUpperCase();
+    if (PAIR_CODE_RE.test(u)) last = u;
+  }
+  return last;
+}
+/**
  * An `https://` or `ssh://` repository URL with no characters a shell would interpret. A user part may be a bare name
  * (`ssh://git@host/...`); a `user:password@` part is refused ([`urlHasPassword`]).
  */

@@ -108,7 +108,8 @@ import { WorkstationApprovals } from './pages/WorkstationApprovals.tsx';
 import { WorkstationDevopsLog } from './pages/WorkstationDevopsLog.tsx';
 
 /**
- * `/`: a new organization (setup open, no project yet) goes to the setup hub; everyone else gets Home.
+ * `/`: a person who was never shown the setup and whose organization has no project goes to the setup hub once
+ * (the hub's `landOnStart`, kept per person on the server); everyone else gets Home.
  */
 export function RootRedirect({ children }: { children?: ReactNode }) {
   const setup = useSetupChecklist();

@@ -464,6 +464,20 @@ export class RunnerGateway {
         ctx.services.runners.close(p.workstationId, WS_CLOSE.forbidden, UNPAIRED_CLOSE_REASON);
         return;
       }
+      case 'WorkstationOrgServingSet': {
+        // On or off, the workstation's local step notices follow the organizations it serves (after the commit, so a
+        // sync problem never fails the pairing, hire or invitation that started the serving).
+        const p = (e.event as EventOf<'WorkstationOrgServingSet'>).payload;
+        void this.handlers.resyncLocalSteps(p.workstationId);
+        return;
+      }
+      case 'AgentHired':
+      case 'AgentRehomed': {
+        const p = e.event.payload as { workstationId?: string | null; fromWorkstationId?: string | null };
+        for (const id of new Set([p.workstationId, p.fromWorkstationId].filter((x): x is string => !!x)))
+          void this.handlers.resyncLocalSteps(id);
+        return;
+      }
       case 'ClaimReleased': {
         const p = (e.event as EventOf<'ClaimReleased'>).payload;
         let reason: StopReason | null = null;

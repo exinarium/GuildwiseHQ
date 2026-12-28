@@ -21,6 +21,7 @@ import {
   type WindowOffers,
 } from './api.ts';
 import { audit } from './audit.ts';
+import { INSTALL_TOKEN_RE, InstallerPairStore } from './installer-pair.ts';
 import { LocalPasskeyStore } from './local-passkeys.ts';
 import {
   changeHashOf,
@@ -351,6 +352,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
   const cli = deps.cli ?? runnerPrefix(deps.policy.get());
   const instanceName = instanceLabel(deps.instance);
   const devices = new DeviceStore(dir, now);
+  const installer = new InstallerPairStore(dir, now);
   const localPasskeys = new LocalPasskeyStore(dir, now);
   const assets = loadAssets(log);
 
@@ -410,7 +412,10 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
           passkeyHost: localOrigin(port),
         });
       if (path === '/api/challenge') return send(res, 200, sessions.challenge());
-    } else if (path === '/api/pair' && readPort(dir) !== port) {
+    } else if (
+      (path === '/api/pair' || path === '/api/pair/state' || path === '/api/pair/known') &&
+      readPort(dir) !== port
+    ) {
       // `approvals port` moved the page: until the restart this old port pairs nothing (a key paired here would survive)
       return send(res, 409, {
         error: 'The approvals page moved to another port. Restart the runner and open the new link.',
@@ -427,23 +432,57 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
         throw err;
       }
       const body = parseJson(raw);
-      const keys = body && typeof body === 'object' ? Object.keys(body) : [];
-      const spki = (body as { spki?: unknown } | null)?.spki;
-      if (typeof spki !== 'string' || keys.length !== 1) return send(res, 400, { error: 'send {spki}' });
+      const keys = body && typeof body === 'object' ? Object.keys(body).sort().join(',') : '';
+      const b = (body ?? {}) as { spki?: unknown; install?: unknown };
+      // {spki}, or {spki, install} from the page the installer opened (the one-time token of its link)
+      const withInstall = keys === 'install,spki';
+      if (
+        typeof b.spki !== 'string' ||
+        (keys !== 'spki' && !withInstall) ||
+        (withInstall && (typeof b.install !== 'string' || !INSTALL_TOKEN_RE.test(b.install)))
+      )
+        return send(res, 400, { error: 'send {spki}' });
       let rec: ReturnType<DeviceStore['addPending']>;
       try {
-        rec = devices.addPending(spki, String(req.headers['user-agent'] ?? 'unknown browser'));
+        rec = devices.addPending(b.spki, String(req.headers['user-agent'] ?? 'unknown browser'));
       } catch {
         return send(res, 400, { error: 'not an ECDSA P-256 public key' });
       }
-      audit(dir, log, { action: 'pair.request', target: `fingerprint ${rec.fingerprint}` }, now);
+      // the token is never logged: only whether this request is the one the waiting installer asks about
+      const bind = withInstall ? installer.bind(b.install, { code: rec.code, keyHash: rec.keyHash }) : 'none';
+      audit(
+        dir,
+        log,
+        {
+          action: 'pair.request',
+          target: `fingerprint ${rec.fingerprint}${bind === 'ok' ? ' (installer)' : ''}`,
+        },
+        now,
+      );
       return send(res, 200, {
         code: rec.code,
         fingerprint: rec.fingerprint,
         command:
           localCommand(cli, 'approvals pair', [rec.code]) ?? `${cliHint(`approvals pair ${rec.code}`)}`,
         expiresAt: rec.expiresAt,
+        installer: bind === 'ok' ? 'waiting' : 'none',
+        ...(bind === 'used' ? { installNote: 'used' } : {}),
       });
+    } else if (path === '/api/pair/state') {
+      // the page asks how its own request stands with the waiting installer (the code is no secret; only a state)
+      let raw: string;
+      try {
+        raw = await readBody(req, PAIR_BODY_MAX);
+      } catch (err) {
+        if (err instanceof TooLarge) {
+          res.setHeader('Connection', 'close');
+          return send(res, 413, { error: 'too large' });
+        }
+        throw err;
+      }
+      const code = (parseJson(raw) as { code?: unknown } | null)?.code;
+      if (typeof code !== 'string') return send(res, 400, { error: 'send {code}' });
+      return send(res, 200, { state: installer.view(code) });
     } else if (path === '/api/session') {
       const body = await jsonBody(req, res);
       if (body === undefined) return;
@@ -487,6 +526,17 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
     const who = sessions.check(bearer(req));
     if (!who) return send(res, 401, { error: 'not signed in' });
     const device = who.type === 'device' ? who.keyHash : `passkey:${who.credentialId}`;
+    if (method === 'POST' && path === '/api/pair/known') {
+      // a browser that is already paired opened the installer's link: tell the waiting installer, so it does not wait
+      const body = await jsonBody(req, res);
+      if (body === undefined) return;
+      if (who.type !== 'device') return send(res, 403, { error: 'refused' });
+      const r = installer.bind((body as { install?: unknown } | null)?.install, {
+        known: true,
+        keyHash: who.keyHash,
+      });
+      return send(res, 200, { ok: r === 'ok' });
+    }
     if (method === 'GET' && path === '/api/state')
       return send(res, 200, buildState(ctx, who.type === 'passkey' ? 'setup-passkey' : 'paired-browser'));
     if (method === 'POST' && path === '/api/change') {

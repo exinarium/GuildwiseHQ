@@ -447,10 +447,7 @@ export class RunnerHandlers {
         );
         this.ack(conn, msg);
         // A20: a local-step notice for the cause that is now parked would be a second Desk item: drop it
-        if (msg.reason === 'devops_blocked' || msg.devopsBlocked)
-          void this.syncLocalSteps(conn).catch((err) =>
-            this.ctx.log.warn({ err }, 'local step notices not synced'),
-          );
+        if (msg.reason === 'devops_blocked' || msg.devopsBlocked) void this.queueLocalStepSync(conn);
         // Commands the rejection queued go out now that it has committed: the stop of a broken test environment (and its
         // new start), env.ensure for an empty repository (uat-runner-fixes-3). One call per workstation.
         const deliverTo = new Set(result?.deliverTo ?? []);
@@ -1480,6 +1477,7 @@ export class RunnerHandlers {
     conn.startupRefused = msg.startupRefused ?? undefined;
     conn.heldItems = [];
     conn.localSteps = [];
+    conn.localStepsReported = false;
     conn.local = msg.local ?? undefined;
     conn.localPolicy = msg.setupPending !== undefined || msg.startupRefused !== undefined;
     conn.helloShiftIds = msg.activeShifts.map((s) => s.shiftId);
@@ -2079,18 +2077,42 @@ export class RunnerHandlers {
         if (changed) this.ctx.services.dispatcher.trigger();
       })
       .catch((err) => this.ctx.log.warn({ err }, 'local holds not synced'));
-    if (msg.steps !== undefined) conn.localSteps = msg.steps;
+    if (msg.steps !== undefined) {
+      conn.localSteps = msg.steps;
+      conn.localStepsReported = true;
+    }
     // easy-runner-setup: each step and each held item with a command becomes a desk notice (no mail); the card that
     // waits gets it. Commands already passed the shared grammar in the schema; an invalid one was dropped there.
-    void this.syncLocalSteps(conn).catch((err) =>
-      this.ctx.log.warn({ err }, 'local step notices not synced'),
-    );
+    void this.queueLocalStepSync(conn);
     // A24: one persisted hold and one Desk item per held item. Reports are applied in order, one after the other.
     const ws = { id: conn.workstationId, userId: conn.userId };
     const items = msg.items;
     conn.heldSync = (conn.heldSync ?? Promise.resolve())
       .then(() => syncWorkstationHolds(this.ctx, ws, items))
       .catch((err) => this.ctx.log.warn({ err }, 'workstation holds not synced'));
+  }
+
+  /**
+   * Local step notice syncs of one connection run one after the other. Each run reads `conn.localSteps` when it starts,
+   * so an older list can never commit after a newer one.
+   */
+  private queueLocalStepSync(conn: RunnerConn): Promise<void> {
+    const next = (conn.localStepSync ?? Promise.resolve())
+      .then(() => this.syncLocalSteps(conn))
+      .catch((err) => this.ctx.log.warn({ err }, 'local step notices not synced'));
+    conn.localStepSync = next;
+    return next;
+  }
+
+  /**
+   * The workstation started (or stopped) serving an organization: raise, keep or close its local step notices from the
+   * list its runner last reported on this connection. Nothing when the runner is offline or has not reported yet (its
+   * next `approvals.held` syncs with the new organizations).
+   */
+  async resyncLocalSteps(workstationId: string): Promise<void> {
+    const conn = this.ctx.services.runners.get(workstationId);
+    if (!conn || !conn.localStepsReported) return;
+    await this.queueLocalStepSync(conn);
   }
 
   private async syncLocalSteps(conn: RunnerConn): Promise<void> {

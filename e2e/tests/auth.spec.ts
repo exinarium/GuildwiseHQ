@@ -56,7 +56,7 @@ test('AC1: the owner invites an admin who accepts via the mailed link and logs i
   await mp.getByLabel('Email').fill(MEMBER.email);
   await mp.getByLabel('Password').fill(MEMBER.password);
   await mp.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(mp).toHaveURL(/\/(start|desk|projects)/);
+  await expect(mp).toHaveURL(/\/(start|desk|projects)?$/);
   await mp.goto('/desk');
   await expect(mp.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(mp.getByTestId('org-role')).toContainText('Admin');

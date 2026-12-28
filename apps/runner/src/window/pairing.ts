@@ -229,6 +229,12 @@ export class DeviceStore {
     return dev;
   }
 
+  /** Removes a waiting request (a refused installer pairing): its code no longer pairs anything. */
+  dropPending(code: string): void {
+    const c = code.trim().toUpperCase();
+    if (PAIR_CODE_RE.test(c)) rmSync(join(this.pendingDir, `${c}.json`), { force: true });
+  }
+
   // ------------------------------------------------------------ paired browsers
 
   devices(): PairedDevice[] {

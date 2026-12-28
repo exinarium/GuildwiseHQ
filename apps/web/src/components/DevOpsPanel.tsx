@@ -417,7 +417,7 @@ function RequestThread({ id }: { id: string }) {
             <pre
               // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
               tabIndex={0}
-              className="mt-1 overflow-x-auto rounded bg-side p-2 text-xs text-side-strong"
+              className="mt-1 overflow-x-auto rounded bg-ink p-2 text-xs text-ink-strong"
             >
               {request.approval.commands.join('\n')}
             </pre>

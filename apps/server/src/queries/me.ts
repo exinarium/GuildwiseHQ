@@ -86,6 +86,7 @@ export async function buildMe(
       ...toUserDto(u as Record<string, any>),
       tour: tourOf(ctx, u as Record<string, any>),
       whatsNewSeen: ((u as Record<string, any>).whats_new_seen as string[] | null) ?? [],
+      setupStartSeen: (u as Record<string, any>).setup_start_seen_at != null,
     },
     account: { kind: session.user.kind === 'super_admin' ? 'super_admin' : 'user' },
     isAdmin: activeOrg ? activeOrg.role === 'owner' || activeOrg.role === 'admin' : false,

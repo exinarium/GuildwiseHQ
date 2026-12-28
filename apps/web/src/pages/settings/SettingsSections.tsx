@@ -1,10 +1,7 @@
-import { useSearchParams } from 'react-router';
-import { useWorkstations } from '../../api/queries/workstations.ts';
-import { GitHubAccessSummary } from '../../components/github/GitHubAccessSummary.tsx';
 import { SECTION_WORDS as S } from '../../components/health/words.ts';
+import { CodeHosting } from '../../components/settings/CodeHosting.tsx';
 import { MorePagesPanel } from '../../components/settings/MorePagesPanel.tsx';
 import { ButtonLink, PageHeader } from '../../components/ui.tsx';
-import { githubConnectionOf } from '../../lib/integrations.ts';
 import { OrgSettings } from '../OrgSettings.tsx';
 
 /** A section's drawn title, subtitle and button over today's screen (the drawn bodies come with their own work). */
@@ -57,23 +54,11 @@ export function SettingsAi() {
   );
 }
 
-/** s-06: each computer's GitHub sign-in with its answers; today's connect line when none is signed in. */
+/** s-06 */
 export function SettingsCode() {
-  const [search] = useSearchParams();
-  const ws = useWorkstations();
-  const github = (ws.data ?? []).flatMap((w) => {
-    const c = githubConnectionOf(w);
-    return c?.state === 'connected' && c.access ? [{ w, c }] : [];
-  });
   return (
     <Frame title={S.codeTitle} sub={S.codeSub}>
-      {github.length === 0 ? (
-        <Today text={S.codeBody} to="/integrations" label={S.codeConnect} />
-      ) : (
-        github.map(({ w, c }) => (
-          <GitHubAccessSummary key={w.id} w={w} c={c} initialOpen={search.get('github') === w.id} />
-        ))
-      )}
+      <CodeHosting />
     </Frame>
   );
 }

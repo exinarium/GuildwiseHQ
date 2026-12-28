@@ -1,4 +1,4 @@
-import type { HomeSummary } from '@aom/shared';
+import type { HomeSummary, SetupHub, SetupHubStep } from '@aom/shared';
 import { QueryClient } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
@@ -22,13 +22,39 @@ const q = (data: any): Q => ({ data, isPending: false, isError: false, refetch: 
 const pending = (): Q => ({ data: undefined, isPending: true, isError: false, refetch: vi.fn() });
 const failed = (): Q => ({ data: undefined, isPending: false, isError: true, refetch: vi.fn() });
 
-const state: { desk: Q; summary: Q; projects: Q; mobile: boolean; role: string } = {
+const state: {
+  desk: Q;
+  summary: Q;
+  projects: Q;
+  mobile: boolean;
+  role: string;
+  setupHub: SetupHub | null;
+} = {
   desk: q(null),
   summary: q(null),
   projects: q([]),
   mobile: false,
   role: 'owner',
+  setupHub: null,
 };
+
+const hubStep = (id: SetupHubStep['id'], done: boolean): SetupHubStep => ({
+  id,
+  optional: false,
+  state: done ? 'done' : 'todo',
+  reason: null,
+  actionable: true,
+  link: null,
+  values: {},
+});
+const setupHubAt = (doneCount: number): SetupHub => ({
+  steps: (['computer', 'ai', 'code', 'project'] as const).map((id, i) => hubStep(id, i < doneCount)),
+  doneCount,
+  requiredCount: 4,
+  allRequiredDone: doneCount === 4,
+  resumeAt: doneCount === 4 ? null : (['computer', 'ai', 'code', 'project'] as const)[doneCount]!,
+  landOnStart: false,
+});
 
 const ORG = '0192f3a0-0000-7000-8000-00000000aaaa';
 const OTHER_ORG = '0192f3a0-0000-7000-8000-00000000bbbb';
@@ -46,7 +72,13 @@ vi.mock('../api/queries/desk.ts', () => ({ useDesk: () => state.desk }));
 vi.mock('../api/queries/home.ts', () => ({ useHomeSummary: () => state.summary }));
 vi.mock('../api/queries/projects.ts', () => ({ useProjects: () => state.projects }));
 vi.mock('../hooks/useIsMobile.ts', () => ({ useIsMobile: () => state.mobile }));
-vi.mock('../components/setup/FinishSetupCard.tsx', () => ({ FinishSetupCard: () => null }));
+vi.mock('../components/setup/FinishSetupCard.tsx', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../components/setup/FinishSetupCard.tsx')>();
+  return {
+    ...actual,
+    FinishSetupCard: () => <actual.FinishSetupCardView hub={state.setupHub} />,
+  };
+});
 vi.mock('../components/Face.tsx', () => ({
   AgentAvatar: ({ name }: { name: string }) => <span>{name[0]}</span>,
 }));
@@ -113,6 +145,7 @@ const show = () =>
 beforeEach(() => {
   state.role = 'owner';
   state.mobile = false;
+  state.setupHub = null;
   state.desk = q(deskOf([]));
   state.summary = q(busy);
   state.projects = q([project(1, 'GWP', 'Guildwise')]);
@@ -129,6 +162,27 @@ describe('Home', () => {
     expect(screen.queryByTestId('home-projects')).toBeNull();
     expect(screen.queryByTestId('home-live')).toBeNull();
     expect(screen.queryByText('Nothing needs you.')).toBeNull();
+  });
+
+  it('empty organization with the setup open: Finish setting up (back to the setup) and Start your first project', () => {
+    state.projects = q([]);
+    state.summary = q({ ...busy, agents: { working: 0, total: 0, workingNames: [] } });
+    state.setupHub = setupHubAt(1);
+    show();
+    const card = screen.getByTestId('finish-setup-card');
+    expect(within(card).getByText('Finish setting up')).toBeInTheDocument();
+    expect(within(card).getByTestId('finish-setup-count')).toHaveTextContent('1 of 4 steps done');
+    expect(within(card).getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '/start');
+    expect(screen.getByTestId('home-empty')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Start your first project' })).toHaveAttribute('href', '/new');
+  });
+
+  it('with the setup complete there is no Finish setting up; a project shows Home as before', () => {
+    state.setupHub = setupHubAt(4);
+    show();
+    expect(screen.queryByTestId('finish-setup-card')).toBeNull();
+    expect(screen.queryByTestId('home-empty')).toBeNull();
+    expect(screen.getByTestId('home-projects')).toBeInTheDocument();
   });
 
   it('empty organization seen by a Member: the card without "Start your first project"', () => {

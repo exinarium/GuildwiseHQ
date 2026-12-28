@@ -27,9 +27,12 @@ test('an organization with no project and setup open: / goes to the setup hub, n
   await expect(page.getByTestId('home-hero')).toHaveCount(0);
 });
 
-test('/home follows the same landing as /', async () => {
+test('after the first visit /home shows the empty Home with Finish setting up, no redirect', async () => {
   await page.goto('/home');
-  await expect(page).toHaveURL(/\/start$/);
+  await expect(page).not.toHaveURL(/\/start/);
+  await expect(page.getByTestId('home-empty')).toBeVisible();
+  await expect(page.getByTestId('finish-setup-card')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Start your first project' })).toBeVisible();
 });
 
 test('the summary of a new organization has no agent working and no card done', async () => {

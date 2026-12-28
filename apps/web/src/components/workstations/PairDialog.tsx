@@ -64,7 +64,7 @@ export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             data-testid="pair-command"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
             tabIndex={0}
-            className="overflow-x-auto rounded-control bg-side p-2 font-mono text-xs text-side-strong"
+            className="overflow-x-auto rounded-control bg-ink p-2 font-mono text-xs text-ink-strong"
           >
             {cmd}
           </pre>
