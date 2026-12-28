@@ -6,11 +6,13 @@ import {
   ForgeRepoListSchema,
   type GitAccessMethod,
   type GitHubAccessPayload,
+  type GitHubAccessRequestDto,
+  GitHubAccessStatusDtoSchema,
   type GitSshPayload,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useAnswerWait, useWaitTimeout, type WaitPhase } from '../../lib/useAnswerWait.ts';
+import { CHECK_POLL_MS, useAnswerWait, useWaitTimeout, type WaitPhase } from '../../lib/useAnswerWait.ts';
 import { get, patch, post } from '../client.ts';
 
 /** "Check again": the workstation re-reads its git logins and reports them (the Workstations list refreshes). */
@@ -65,11 +67,28 @@ export function useRepoPicker(workstationId: string | undefined, provider: Conne
  * A wait for the workstation's next git report (a "Check again", an SSH action, a GitHub access change): answered when
  * the report stamp `git.checkedAt` changed since the click. Reads the Workstations list again while it waits.
  */
-export function useGitReportWait(stamp: string | null | undefined) {
+export function useGitReportWait(stamp: string | null | undefined, done?: boolean) {
   const qc = useQueryClient();
   return useAnswerWait({
     stamp: stamp ?? null,
+    ...(done !== undefined ? { done } : {}),
     poll: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
+  });
+}
+
+/**
+ * Where one GitHub access change is (pending, done, refused with a reason code, expired), read every CHECK_POLL_MS
+ * until it ends. No command id (an older server) reads nothing; a 404 or any error stops reading, so the wait goes on
+ * with the report stamp alone.
+ */
+export function useGitHubAccessStatus(workstationId: string, commandId: string | null) {
+  return useQuery({
+    enabled: !!commandId,
+    queryKey: ['github-access-status', workstationId, commandId],
+    queryFn: () => get(`/workstations/${workstationId}/github-access/${commandId}`, GitHubAccessStatusDtoSchema),
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.error || (q.state.data && q.state.data.state !== 'pending') ? false : CHECK_POLL_MS,
   });
 }
 
@@ -209,9 +228,9 @@ export function usePrepareRelease(projectId: string) {
 export function useSetGitHubAccess() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { workstationId: string } & GitHubAccessPayload) => {
+    mutationFn: (v: { workstationId: string } & GitHubAccessPayload): Promise<GitHubAccessRequestDto> => {
       const { workstationId, ...body } = v;
-      return post(`/workstations/${workstationId}/github-access`, body);
+      return post<GitHubAccessRequestDto>(`/workstations/${workstationId}/github-access`, body);
     },
     onSuccess: () => {
       for (const ms of [1500, 4000, 8000])
