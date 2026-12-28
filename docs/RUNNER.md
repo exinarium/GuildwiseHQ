@@ -3593,6 +3593,11 @@ the worktree has changes, the runner posts a card note ("The shift ended without
 in the worktree", up to 30 files with their `git status` codes, and the leftovers commit it made) before it sends
 `shift.ended`. The work itself was already kept by the shift-end auto-commit; the note makes it visible to the next shift
 and the owner. Read-only roles (reviewer, ...) leave nothing behind and get no note.
+The leftovers commit is also refused as `branch_gone` when the worktree's `HEAD` points at a card branch that is gone from
+the clone (another process removed it) while the branch had commits before: a commit then would start a branch without
+history. Nothing is touched. When the runner's own tip record (or the shift's start commit) still exists in the clone, the
+branch is put back on it first (created only while absent, no file touched) and the normal checks and commit follow. A new,
+empty repository with no commit anywhere still gets its first commit.
 The leftovers commit is refused (nothing is committed, reset, restored or deleted; the changes stay uncommitted) when it
 deletes more than 25 tracked files, or more than 10% of them from 5 deleted files on, or when its tree equals the tree
 of one of the last 1000 earlier commits. The runner then logs a WARN and posts a second card note ("The runner did not
@@ -4305,6 +4310,8 @@ The architect (built-in role `architect`, claims every `investigate*` stage) is 
   the box on read-only folders (`scripts/`, `package.json`, the other `SANDBOX_STUB_NAMES`) and leave half-done files.
   Every git step runs in the runner process, outside the box.
   - Default: `mergeWorkingIntoCard`, the same function as the build-start update (reflog `(aom git update-branch)`).
+    A committed empty sandbox placeholder on the card branch (`.github`, `scripts`, ...) that the working branch replaces with
+    a folder is dropped by the merge itself; a file with content, or an empty file that is not a placeholder name, stays a conflict.
     Already up to date: it says so and makes no commit. Moved: it prints the old and the new commit. A conflict changes
     nothing (no merge in progress, no files of the working branch left) and lists the files, with `--resolve` as the next
     step, or, when a file is one the box cannot write, says the conflict cannot be resolved in this shift. Uncommitted
