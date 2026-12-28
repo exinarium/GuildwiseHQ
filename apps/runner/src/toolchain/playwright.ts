@@ -285,7 +285,13 @@ export function completeChromiumMarkers(browsersPath: string, revision: string):
 }
 
 export type RunnerChromiumStatus =
-  | { supported: false; reason: string }
+  | {
+      supported: false;
+      /** version: no verified Chromium for the bundled Playwright; platform: none for this computer. */
+      cause: 'version' | 'platform';
+      /** Internal, for the runner log only (never shown to a person). */
+      reason: string;
+    }
   | {
       supported: true;
       version: string;
@@ -305,9 +311,17 @@ export function runnerChromiumStatus(
   o: { root?: string; platform?: Platform; arch?: string; version?: string | null } = {},
 ): RunnerChromiumStatus {
   const version = o.version === undefined ? runnerPlaywrightVersion() : o.version;
-  if (!version) return { supported: false, reason: "the runner's playwright-core version is unknown" };
+  if (!version)
+    return { supported: false, cause: 'version', reason: "the runner's playwright-core version is unknown" };
   const b = chromiumBuildFor(version, o.platform ?? (process.platform as Platform), o.arch ?? process.arch);
-  if (!b.ok) return { supported: false, reason: b.message };
+  if (!b.ok)
+    return b.reason === 'platform'
+      ? { supported: false, cause: 'platform', reason: b.message }
+      : {
+          supported: false,
+          cause: 'version',
+          reason: `playwright-core ${version} has no pinned Chromium build in this runner version`,
+        };
   const browsersPath = playwrightBrowsersPath(o.root);
   return {
     supported: true,

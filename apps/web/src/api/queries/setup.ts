@@ -26,6 +26,9 @@ export function useSetupChecklist(enabled = true, opts: { live?: boolean } = {})
   });
 }
 
+/** Setup pages inside the shell: the first tour never opens on them (the person is in the middle of setting up). */
+const SETUP_FLOW = /^\/(start(\/|$)|new(\/|$))/;
+
 /**
  * The setup hub was shown to this person: `/` stops sending them to `/start` by itself (kept on the server, so it
  * holds on every device). The cache says so at once; a refetch already under way is cancelled first, so it cannot
@@ -49,15 +52,16 @@ export function useMarkSetupStartSeen() {
 }
 
 /**
- * Whether the first-login tour must wait on this address: `/` is Home for a set-up organization but sends a new one
- * on to the bare setup hub, so the tour waits there until that is decided (the setup is loaded) and while the
- * organization is about to leave for `/start`. Anywhere else, and on Home once it stays, the tour may open.
+ * Whether the first-login tour must wait on this address: it opens only on the normal menu. It waits on the setup
+ * pages (`/start/*`, and `/new*` while the first project is being set up), on every address while the setup is not
+ * known yet, and on every address while the setup is still the organization's next step (`hub.landOnStart`), so a
+ * person who leaves the setup page for, say, the add-a-computer window does not get the tour on top of it.
  */
 export function holdTourAt(
   pathname: string,
   setup: { isPending: boolean; data?: { hub: { landOnStart: boolean } | null } },
 ): boolean {
-  if (pathname !== '/') return false;
+  if (SETUP_FLOW.test(pathname)) return true;
   if (setup.isPending && !setup.data) return true;
   return !!setup.data?.hub?.landOnStart;
 }

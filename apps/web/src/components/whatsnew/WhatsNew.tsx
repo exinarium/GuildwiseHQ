@@ -80,7 +80,7 @@ export function WhatsNewHost() {
   const tour = useTour();
   const mark = useMarkWhatsNewSeen();
   const pending = useMemo(() => (me.data ? unseenFor(me.data) : []), [me.data]);
-  const tourBusy = tour.active || (tour.available && tour.status === 'new');
+  const tourBusy = tour.active || tour.offering || (tour.available && tour.status === 'new');
   const enabled = me.data?.features.whatsNew === true && !tourBusy;
   if (!enabled || pending.length === 0) return null;
   return <WhatsNewDialog open entries={pending} onClose={() => mark.mutate(pending.map((e) => e.id))} />;

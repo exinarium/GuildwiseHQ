@@ -38,7 +38,6 @@ export const PAGE_HELP_ALIAS: Record<string, string> = {
   '/journeys/instances/:id': '/journeys',
   '/workstations/:id/integrations': '/integrations',
   '/start/ai': '/integrations',
-  '/settings/computers': '/settings',
   '/settings/ai': '/settings',
   '/settings/code': '/settings',
   '/settings/more': '/settings',

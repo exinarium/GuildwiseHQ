@@ -1,7 +1,7 @@
 ---
 title: Workstations and the installer
 summary: What a workstation is, the Add a workstation wizard, installing by hand, Claude sign-in, Windows and connecting git hosts.
-keywords: [workstation, installer, runner, WSL2, setup, wizard, credentials, src folder, windows task, jira, jira-connect, git host, git-connect, ssh, ssh key, github, gitlab, bitbucket, azure devops, plain git, connect]
+keywords: [workstation, installer, runner, WSL2, setup, wizard, credentials, src folder, windows task, jira, jira-connect, git host, git-connect, ssh, ssh key, github, gitlab, bitbucket, azure devops, plain git, connect, uninstall, remove, uninstalling]
 order: 18
 ---
 
@@ -349,6 +349,43 @@ Under **Workstations → Model providers**, the workstation's owner can turn on 
 If a workstation goes away (you sold the computer, decommissioned a server), go to **Workstations** and click **Unpair** on its card, then confirm.
 
 Its runner token stops working and the runner shuts down, cards claimed there go back to the queue, and its agents stay on it until you retire it or move them. To use the machine again, pair it with a new code.
+
+Unpairing does not remove Guildwise from the computer: see [Uninstalling](#uninstalling).
+
+## Uninstalling {#uninstalling}
+
+Unpairing or retiring a computer here does not remove Guildwise from it. One command on the computer removes the runner and everything it owns: its own user and home folder, its service, its private Docker, its certificate copy, its group and its root-owned tools. **Settings > Computers** shows the command for each of your computers under **Remove Guildwise from this computer**, with a **Copy** button.
+
+Run the line for your system on the computer:
+
+- **Linux, macOS**: `sudo /usr/local/lib/guildwise/guildwise-admin uninstall`
+- **Named runner** (installed with `--instance uat`): `sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat uninstall`
+- **Runner that works as you** (installed with `--runner-user current`): `sudo /usr/local/lib/guildwise/guildwise-admin uninstall --user <your user name>`
+- **Windows** (in PowerShell, as the Windows user who set up Guildwise): `wsl -d guildwise-runner -u root -- /usr/local/lib/guildwise/guildwise-admin uninstall`
+
+- **It asks first.** It lists what it will remove and what stays, then asks you to type `UNINSTALL`. Add `--dry-run` to only see the list; nothing changes.
+- **Work that exists only on this computer.** It names agents working now, commits that are not pushed and unsaved files in the runner's clones, and stops unless you also type `LOSE WORK`. Push or finish that work first.
+- **What stays.** Homebrew, Node, git, Docker Desktop, Claude Code and your other programs, and your own folders. Another named runner on the computer and the tools it still needs are not touched. For a runner that works as your own user, only its own files and service go; you and your home folder stay. If you installed it with a different data folder, add `--data-dir <that folder>`.
+- **Only an administrator can start it.** On Linux and macOS it needs your administrator password; agents and the runner's own user cannot run it.
+- **Interrupted?** Run it again: it finishes what was left. Afterwards you can install again on the same computer, also with the same instance name ([Reinstalling a runner](#reinstall)).
+
+**Then retire the computer here.** The command stops Guildwise and forgets the pairing on the computer, but it cannot tell Guildwise, also when the server could not be reached. It prints which computer to retire. Go to **Workstations** and click **Retire** on that computer ([Retiring a workstation](#retiring)), so its agents and cards move on.
+
+**Windows: more steps.** When the command has finished:
+
+- Remove the runner's own Linux with `wsl --unregister guildwise-runner`. This deletes everything still inside it; your own Linux distributions are never touched. If you set Guildwise up with the terminal installer, it ran inside your Ubuntu: skip this step, Ubuntu stays, without Guildwise.
+- Delete the task that kept it running: `Unregister-ScheduledTask -TaskName "Guildwise HQ runner" -Confirm:$false`, or delete **Guildwise HQ runner** in Task Scheduler.
+- If nothing else needs it, remove the line `vmIdleTimeout=-1` from `%USERPROFILE%\.wslconfig`.
+
+### Removing the Guildwise app {#uninstall-app}
+
+Removing the app does not remove Guildwise from the computer: run the command above first.
+
+- **macOS**: Quit Guildwise from the menu bar, then drag **Guildwise** from **Applications** to the Bin. If it is still listed under System Settings > General > Login Items, remove it there.
+- **Windows**: Quit Guildwise from the system tray, then open **Settings > Apps > Installed apps** (Apps & features), find **Guildwise** and choose **Uninstall**.
+- **Linux**: Quit Guildwise from the tray, then run `sudo apt remove guildwise` (the .deb, Ubuntu and Debian) or `sudo dnf remove guildwise` (the .rpm, Fedora). Delete `~/.config/autostart/guildwise.desktop` so it no longer starts at login.
+
+On Windows without WSL, only the app is removed this way.
 
 ## Retiring a workstation {#retiring}
 
