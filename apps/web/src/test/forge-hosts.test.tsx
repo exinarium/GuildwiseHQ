@@ -1,9 +1,9 @@
-import type { WorkstationDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useWorkstations } from '../api/queries/workstations.ts';
 import { AddRepoForm } from '../components/AddRepoForm.tsx';
 import { ConnectHelper, connectionOf, SshPanel } from '../components/GitConnections.tsx';
 import { RepoAccessControl } from '../components/RepoAccessControl.tsx';
@@ -367,10 +367,12 @@ describe('SSH instead of a token', () => {
     checkedAt: AT,
   });
 
-  const sshPanel = () => {
-    const w = station(gitState) as never as WorkstationDto;
-    return wrap(<SshPanel w={w} provider="bitbucket-cloud" c={connectionOf(w, 'bitbucket-cloud')} />);
-  };
+  /** The panel as Settings, Code hosting shows it: fed with the workstation as the list query has it now. */
+  function LiveSshPanel() {
+    const w = useWorkstations().data?.[0];
+    return w ? <SshPanel w={w} provider="bitbucket-cloud" c={connectionOf(w, 'bitbucket-cloud')} /> : null;
+  }
+  const sshPanel = () => wrap(<LiveSshPanel />);
 
   it('the SSH panel shows the public key and where to add it, and asks the workstation to prepare and check', async () => {
     gitState = sshState({
@@ -502,13 +504,10 @@ describe('waiting for the workstation: indicator, answer and time-out', () => {
   it('Check again shows Checking… until the next git report, then "Checked just now."; no report means not answered + Try again', async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const recheck = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/git/recheck'));
-    wrap(<Workstations />);
-    await user.click(await screen.findByTestId('workstation-toggle'));
-    const panel = await screen.findByTestId('git-connections');
-    await user.click(
-      within(within(panel).getByTestId('git-azure-devops')).getByRole('button', { name: 'Connect' }),
-    );
+    wrap(<ConnectHelper provider="azure-devops" workstationId={station(gitState).id} />);
     const helper = await screen.findByTestId('connect-azure-devops');
+    // the name of the computer is known before the check starts
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/workstations')).toBe(true));
     await user.click(within(helper).getByRole('button', { name: 'Check again' }));
     const wait = within(helper).getByTestId('git-check-status-azure-devops');
     expect(wait).toHaveAttribute('role', 'status');
