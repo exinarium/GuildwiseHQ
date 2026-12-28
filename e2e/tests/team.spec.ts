@@ -1,4 +1,4 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, paths, TEAMER } from '../support/env.ts';
@@ -12,6 +12,16 @@ let api: APIRequestContext;
 let page: Page;
 let workstationId: string;
 let projectId: string;
+
+/**
+ * The visible tile of a role in the hire sheet. Its radio is visually hidden: a forced click on the input lands on
+ * whatever tile covers its spot once the sheet has scrolled, so the tile (its label) is clicked instead.
+ */
+const roleTile = (sheet: Locator, name: RegExp) =>
+  sheet
+    .locator('label')
+    .filter({ has: page.getByRole('radio', { name }) })
+    .first();
 
 const setRuntimes = (accounts: object[]) =>
   q('UPDATE workstations SET runtimes=$2::jsonb WHERE id=$1', [
@@ -81,10 +91,9 @@ test('the hire sheet shows only role, name and project; three fields hire with d
   await expect(sheet.getByText('Works on')).toBeVisible();
   await expect(sheet.getByTestId('hire-more')).not.toHaveAttribute('open', '');
   await expect(sheet.getByLabel('Effort')).toBeHidden();
-  await sheet
-    .getByRole('radio', { name: /Tester/ })
-    .first()
-    .check({ force: true });
+  const tester = sheet.getByRole('radio', { name: /Tester/ }).first();
+  await roleTile(sheet, /Tester/).click();
+  await expect(tester).toBeChecked();
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -104,7 +113,7 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   // the sheet can re-render right after it opens; retry until the role is really chosen
   const builder = sheet.getByRole('radio', { name: /Builder/ }).first();
   await expect(async () => {
-    await builder.check({ force: true });
+    await roleTile(sheet, /Builder/).click();
     await expect(builder).toBeChecked({ timeout: 1000 });
   }).toPass();
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
@@ -344,10 +353,7 @@ test('write limit: the hire dialog disables the architect on a not-working runti
   const more = sheet.getByText('More roles', { exact: true });
   if (await more.isVisible()) await more.click();
   await expect(async () => {
-    await sheet
-      .getByRole('radio', { name: /Architect/ })
-      .first()
-      .check({ force: true });
+    await roleTile(sheet, /Architect/).click();
     await expect(sheet.getByRole('radio', { name: /Architect/ }).first()).toBeChecked({ timeout: 1000 });
   }).toPass();
   await sheet.getByLabel('Name', { exact: true }).fill('Wlui');

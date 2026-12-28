@@ -300,6 +300,8 @@ const config = defineConfig({
     { name: 'installer', testMatch: 'installer.spec.ts', dependencies: ['org-chart'] },
     // The setup scripts the desktop app runs speak plain words; their step titles keep the desktop keys.
     { name: 'plain-words-installer', testMatch: 'plain-words-installer.spec.ts' },
+    // the CEO notice and e-mail name the CEO as the customer named it (Ada by default), in plain words
+    { name: 'plain-words-ceo-name', testMatch: 'plain-words-ceo-name.spec.ts', dependencies: ['auth'] },
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
     // the desktop app's window against the app API and the app-mode installer (makes its own account)
     { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
