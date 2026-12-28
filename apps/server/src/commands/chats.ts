@@ -154,11 +154,13 @@ export async function createChat(
     const agent = await one(tx, `SELECT * FROM agents WHERE id=$1 AND status <> 'retired'`, [req.agentId]);
     if (!agent) throw notFound('agent not found');
     // The DevOps engineer works through the CEO now (docs/design/ceo-front-door.md section 8): no new DevOps chats.
-    if (agent.is_devops)
+    if (agent.is_devops) {
+      const ceo = await ceoName(tx, agent.org_id);
       throw conflict(
         'devops_via_ceo',
-        `DevOps works through ${await ceoName(tx, agent.org_id)} now: ask ${await ceoName(tx, agent.org_id)}, who passes it on to DevOps`,
+        `DevOps works through ${ceo} now: ask ${ceo}, who passes it on to DevOps`,
       );
+    }
     const allowed =
       canDirectAgentInOrg({
         orgRole: await orgRoleOf(tx, user.id, agent.org_id),

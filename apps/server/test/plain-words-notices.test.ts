@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAIN_ACCOUNT, ORG_ACCOUNT } from '@aom/shared';
+import { MAIN_ACCOUNT, ORG_ACCOUNT, SETUP_SCAN_CAPABILITY } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { claudeAccountLoginText, claudeAccountUsageText } from '../src/commands/claude-account-notices.ts';
 import { blockedText } from '../src/commands/devops.ts';
@@ -11,6 +11,7 @@ import {
   providerAccountLoginText,
   providerAccountUsageText,
 } from '../src/commands/provider-account-notices.ts';
+import { scanBlockedReason } from '../src/commands/setup-proposals.ts';
 import {
   claudeAuthText,
   claudeUsageText,
@@ -296,7 +297,6 @@ describe('error messages the web shows use the plain words', () => {
   /** Shown by the Guildwise app on the /api/runner routes, not by the web: each stays, with the reason. */
   const KEPT: Array<[file: string, text: string, why: string]> = [
     ['routes/card-attachments.ts', 'this workstation was unpaired', 'runnerOf(): the runner token check'],
-    ['routes/installer.ts', 'runner', '/api/runner/release* and refuseLegacy(): read by the Guildwise app'],
   ];
   /** The /api/runner routes of the installer file start here; the browser download above stays in scope. */
   const RUNNER_ROUTES_FROM = /\/\/ The legacy update paths/;
@@ -338,6 +338,37 @@ describe('error messages the web shows use the plain words', () => {
       }
     }
     expect(found).toEqual([]);
+  });
+
+  it('the scan refusals, returned first and thrown later as conflict(why.code, why.message), name the Guildwise app', () => {
+    const w = { name: 'laptop', connected: true, capabilities: [], has_devops: true, clones: 1 };
+    const old = scanBlockedReason(w as never);
+    expect(old).toEqual({
+      code: 'scan_not_supported',
+      message: 'Guildwise on laptop is too old for scans: update the Guildwise app on that computer',
+    });
+    const reasons = [
+      old,
+      scanBlockedReason({ ...w, capabilities: [SETUP_SCAN_CAPABILITY] } as never, 'deploy'),
+      scanBlockedReason({ ...w, connected: false } as never),
+      scanBlockedReason({ ...w, capabilities: [SETUP_SCAN_CAPABILITY], has_devops: false } as never),
+      scanBlockedReason({ ...w, capabilities: [SETUP_SCAN_CAPABILITY], clones: 0 } as never),
+    ];
+    expect(reasons.every((r) => r !== null)).toBe(true);
+    expect(reasons.map((r) => r?.message).filter((m) => m && hasOldWord(m))).toEqual([]);
+  });
+
+  it('the deploy refusals deployWorkstation returns as ws.error (thrown with a 409) name the computer', () => {
+    const src = readFileSync(join(SRC, 'delivery/runs.ts'), 'utf8');
+    const start = src.indexOf('export async function deployWorkstation(');
+    const body = src.slice(start, src.indexOf('\n}\n', start));
+    const errors = [...body.matchAll(/error: ([`'][^`']*[`'])/g)].map((m) => clean(m[1] ?? ''));
+    expect(errors).toContain("'the computer that holds the local vault is gone'");
+    expect(errors).toContain("'no computer of the project can deploy'");
+    expect(body).toContain('error: NOT_SERVING');
+    const notServing = resolverFor(src)('NOT_SERVING') ?? '';
+    expect(notServing).toContain('on the Computers page');
+    expect([...errors, notServing].filter(hasOldWord)).toEqual([]);
   });
 
   /** Every source file of the web-facing modules (the CEO gateway answers agents, so it is not listed). */
