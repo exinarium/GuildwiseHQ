@@ -486,6 +486,7 @@ export async function runBacklogTriage(
     [run.projectId, run.runKey],
   );
   if (items.length) {
+    const name = await ceoName(db, run.orgId);
     const facts = await loadFacts(db, run, items);
     const ds = items.map((it) => {
       const item = facts.get(it.id) as TriageItemFacts;
@@ -518,6 +519,7 @@ export async function runBacklogTriage(
         ownersOwn: isOwnersOwn(item),
         ownerCorrected: corrected,
         ownerKept: !!last && last.state === 'owner_kept' && item.updatedAt.getTime() <= last.at.getTime(),
+        ceoName: name,
       });
       const base: Recorded = {
         verdict: d.verdict,

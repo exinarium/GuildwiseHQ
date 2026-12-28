@@ -49,7 +49,7 @@ export function decidedMailBlocks(
   if (!d.decided.length) return [...out, w(DECIDED_FOR_YOU.empty)];
   out.push({
     list: d.decided.map((e) => {
-      const chip = chipText(e);
+      const chip = chipText(e, ceoName);
       return `${e.what} — ${e.why}${chip ? ` (${chip})` : ''}${e.reversible ? '' : ` (${DECIDED_FOR_YOU.cantUndoChip})`}`;
     }),
   });

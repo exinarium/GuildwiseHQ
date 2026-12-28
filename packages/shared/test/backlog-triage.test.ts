@@ -207,6 +207,13 @@ describe('triageGate', () => {
     expect(g({ level: 'hands_on' }).state).toBe('suggested');
     expect(g({ level: 'hands_on', reserved: { why: 'x', hardNever: true } }).state).toBe('suggested');
   });
+  it('a setting that keeps it from the CEO names the configured name, Ada by default', () => {
+    expect(g({ classMode: () => 'never', ceoName: 'Cora' })).toEqual({
+      state: 'suggested',
+      why: 'your setting keeps this from Cora',
+    });
+    expect(g({ classMode: () => 'never' }).why).toBe('your setting keeps this from Ada');
+  });
   it('acts at the other levels', () => {
     expect(g().state).toBe('act');
     expect(g({ level: 'hands_off', verdict: 'release_now' }).state).toBe('act');

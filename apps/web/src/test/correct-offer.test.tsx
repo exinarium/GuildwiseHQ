@@ -79,6 +79,23 @@ describe('Correct this: the way back for a decision that cannot be undone', () =
     );
   });
 
+  it('names the CEO by the configured name in the words of a decision that cannot be undone', async () => {
+    stubApi('owner', [['GET /api/ceo/corrections/offer', () => ({ offer: null })]]);
+    const { dialog } = await open({
+      actionId: U(41),
+      label: 'Merge TOY-1',
+      involvementDecisionId: U(42),
+      irreversible: true,
+      ceoName: 'Cora',
+    } as Parameters<typeof CorrectButton>[0]['target']);
+    expect(within(dialog).getByTestId('correct-cant-undo')).toHaveTextContent(
+      "This can't be undone. Tell Cora what you would have done; Cora will do that next time.",
+    );
+    expect(within(dialog).getByTestId('correct-will-remember')).toHaveTextContent(
+      'Cora will remember: Ask me first',
+    );
+  });
+
   it('ticking sends compensate and the done view shows the card that was made', async () => {
     const calls = stubApi('owner', [
       ['GET /api/ceo/corrections/offer', () => ({ offer: offerOf() })],

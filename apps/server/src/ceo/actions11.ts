@@ -72,7 +72,7 @@ const ciFixCard: ActionDef<z.infer<typeof CiFixP>> = {
               payload: {
                 deskItemId: alert.id,
                 resolution: 'acknowledged',
-                note: `Fix card ${refs} filed by Ada`,
+                note: `Fix card ${refs} filed by ${await ceoName(env.ctx.pool, env.orgId)}`,
                 by: ceoBy(env),
               },
             },

@@ -185,7 +185,7 @@ describe('operator wakes for unclaimed cards', () => {
     expect(row).toMatchObject({
       status: 'open',
       outcome: 'woke_ada',
-      did: 'Ada already knew of it: no new wake.',
+      did: 'Ada Prime already knew of it: no new wake.',
     });
   });
 

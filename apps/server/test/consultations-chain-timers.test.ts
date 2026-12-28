@@ -314,7 +314,7 @@ describe('the question clock: a question Ada missed goes to a colleague before t
       [streamId.desk(id)],
     );
     expect(esc[0]!.payload.note).toMatch(
-      /Ada could not take it at \d\d:\d\d; Ivan was asked at \d\d:\d\d and did not answer by \d\d:\d\d/,
+      /Ada Prime could not take it at \d\d:\d\d; Ivan was asked at \d\d:\d\d and did not answer by \d\d:\d\d/,
     );
     expect(esc[0]!.payload.routedAgentId).toBeUndefined();
   });

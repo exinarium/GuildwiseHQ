@@ -105,6 +105,8 @@ export interface DeskDecisionInput {
   askerName?: string | null;
   /** Ada's recommendation on the item. */
   ada?: { option?: string | null; text?: string | null; reason?: string | null } | null;
+  /** The CEO's configured name, for the reasons that name the CEO (Ada when not given). */
+  ceoName?: string | null;
   /** Approving needs the owner's passkey (from the server's existing rules). */
   passkey?: boolean;
   /** The live data the defaults quote (CI repositories, a release version, a hold that cannot be relayed). */
@@ -153,6 +155,8 @@ const ownJudgement = () =>
 const rec = (choiceId: string, reason: string) => ({ choiceId, reason });
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+/** The CEO's configured name, Ada when none is set. */
+const ceoNameOf = (i: DeskDecisionInput): string => str(i.ceoName) ?? 'Ada';
 
 function storedOptions(input: DeskDecisionInput): DeskChoice[] {
   return input.options.map((o) =>
@@ -280,7 +284,7 @@ const SPECS: DeskChoiceSpec[] = [
     'ceo_recommendation',
     ['Do it', 'Not now'],
     'approved',
-    (i) => str(i.data?.reason)?.split('\n')[0] ?? 'Ada proposes this; the reason is above.',
+    (i) => str(i.data?.reason)?.split('\n')[0] ?? `${ceoNameOf(i)} proposes this; the reason is above.`,
   ),
   approveReject(
     'taste_rule',
@@ -765,7 +769,7 @@ export function deskDecisionFor(input: DeskDecisionInput): DeskItemDecision | nu
   if (built.choices.length === 0) return null;
   const ada = choiceOfRecommendation(built.choices, input.ada);
   if (ada) {
-    const reason = oneLine(input.ada?.reason ?? '') || 'Ada recommends this.';
+    const reason = oneLine(input.ada?.reason ?? '') || `${ceoNameOf(input)} recommends this.`;
     return { choices: built.choices, recommended: { choiceId: ada.id, reason, by: 'ada' } };
   }
   const asker = input.recommendation ? built.choices.find((ch) => ch.id === input.recommendation) : undefined;

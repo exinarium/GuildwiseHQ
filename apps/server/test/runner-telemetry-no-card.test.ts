@@ -85,7 +85,9 @@ describe('runner telemetry never becomes card text', () => {
     const bug = (await q('SELECT * FROM platform_bugs'))[0];
     expect(bug?.signature).toBe(runnerBugSignature(poisoned.signature));
     expect(bug?.signature).toMatch(/^runner:[0-9a-f]{16}$/);
-    expect(cards[0]?.title).toBe('[Guildwise app error] Guildwise app Error at aom-runner.mjs:10 (version unknown, linux)');
+    expect(cards[0]?.title).toBe(
+      '[Guildwise app error] Guildwise app Error at aom-runner.mjs:10 (version unknown, linux)',
+    );
     expect(bug?.diagnostics.topFrames).toEqual(['aom-runner.mjs:10', 'main.mjs:5']);
 
     // nowhere in the cards, bugs, desk, threads or events

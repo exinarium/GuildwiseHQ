@@ -43,6 +43,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { dependencyRefs, orderGate } from '../dispatcher/dependencies.ts';
 import { conflict } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName, DEFAULT_CEO_NAME } from '../push/ceo-name.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { annotatedGapItems } from './agent-test-runs.ts';
 import { addBacklogItemIn } from './backlog.ts';
@@ -126,10 +127,10 @@ export const gateWaiver = (g: MergeGate): 'large' | 'high_risk' | 'involvement' 
         ? 'involvement'
         : null;
 
-/** The thread text of a merge that skipped the desk approval. */
-export const waiverText = (w: 'large' | 'high_risk' | 'involvement'): string =>
+/** The thread text of a merge that skipped the desk approval; `ceoName` is the CEO's configured name. */
+export const waiverText = (w: 'large' | 'high_risk' | 'involvement', ceoName = DEFAULT_CEO_NAME): string =>
   w === 'involvement'
-    ? 'merged without asking you: your involvement level lets Ada and the team merge reviewed work'
+    ? `merged without asking you: your involvement level lets ${ceoName} and the team merge reviewed work`
     : w === 'high_risk'
       ? 'merged without owner approval: the project turned off owner approval for high-risk cards'
       : 'merged without manager approval (project setting)';
@@ -630,7 +631,7 @@ export async function finalizeTail(
   card: Row,
   action: CompletionAction,
   who: { requestedBy: string; actor: AppendInput['actor']; by: string },
-  text: (waiver: 'large' | 'high_risk' | 'involvement' | null) => string,
+  text: (waiver: 'large' | 'high_risk' | 'involvement' | null, ceoName: string) => string,
   opts: { expectedSha?: string | undefined; now: Date },
 ): Promise<{
   state: 'awaiting_approval' | 'running' | 'checking';
@@ -641,6 +642,8 @@ export async function finalizeTail(
   const scope = projectScope(card.org_id, card.project_id);
   const gate = await mergeGate(tx, card, action);
   const waiver = gateWaiver(gate);
+  // The involvement waiver names the CEO by the configured name.
+  const name = waiver === 'involvement' ? await ceoName(tx, card.org_id) : DEFAULT_CEO_NAME;
   if (gate === 'approval') {
     const approval = mergeApprovalEvents(card, action, {
       requestedBy: who.requestedBy,
@@ -667,7 +670,7 @@ export async function finalizeTail(
             requestedBy: who.requestedBy,
             actor: who.actor,
             waiver,
-            text: text(waiver),
+            text: text(waiver, name),
             expectedSha: opts.expectedSha,
           },
           opts.now,
@@ -700,7 +703,7 @@ export async function finalizeTail(
         actor: who.actor,
         scope,
       },
-      cardMessage(card, { kind: 'system' }, 'system', text(waiver)),
+      cardMessage(card, { kind: 'system' }, 'system', text(waiver, name)),
       ...(routeNote ? [cardMessage(card, { kind: 'system' }, 'system', `${card.ref}: ${routeNote}.`)] : []),
       ...involvement,
       ...arming,
@@ -727,7 +730,7 @@ async function involvementMergeDecision(tx: Tx, card: Row, action: CompletionAct
         level,
         what: `Merged ${card.ref ?? 'a card'} (${action}) without asking you`,
         why: high
-          ? 'The card changes sensitive code; your involvement settings let Ada and the team merge it after the full review.'
+          ? `The card changes sensitive code; your involvement settings let ${await ceoName(tx, card.org_id)} and the team merge it after the full review.`
           : 'A large merge is reported, not asked, at your involvement level; the full review had already run.',
         subject: { kind: 'card', id: card.id, label: String(card.title ?? card.ref ?? '').slice(0, 300) },
         change: { kind: 'card_diff', cardId: card.id },
@@ -841,8 +844,8 @@ export async function requestFinalize(
       card,
       action,
       { requestedBy: user.id, actor: userActor(user.id), by: user.displayName },
-      (waiver) =>
-        `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
+      (waiver, name) =>
+        `Finalize (${action}) requested by ${user.displayName}${waiver ? `: ${waiverText(waiver, name)}` : ''}.`,
       { expectedSha: check.expectedSha, now: ctx.clock.now() },
     );
     events.push(...tail.events);
@@ -1204,7 +1207,8 @@ export async function resolveRequirementGapIn(
     fresh,
     action,
     { requestedBy: user.id, actor: userActor(user.id), by: who },
-    (waiver) => `Finalize (${action}) requested by ${who}${waiver ? `: ${waiverText(waiver)}` : ''}.`,
+    (waiver, name) =>
+      `Finalize (${action}) requested by ${who}${waiver ? `: ${waiverText(waiver, name)}` : ''}.`,
     { expectedSha: check.expectedSha, now: ctx.clock.now() },
   );
   await ctx.store.append([...events, ...tail.events], { tx });

@@ -40,6 +40,24 @@ describe('operatorGate', () => {
     expect(operatorGate(base({ kind: 'release_backlog', hardNever: true })).do).toBe('desk');
   });
 
+  it('the reasons the owner reads name the CEO by the configured name, Ada by default', () => {
+    expect(operatorGate(base({ kind: 'stuck', level: 'hands_on', ceoName: 'Cora' }))).toEqual({
+      do: 'report',
+      why: 'you are at Hands-on: Cora waits for you',
+    });
+    expect(operatorGate(base({ kind: 'stuck', classMode: 'never', ceoName: 'Cora' }))).toEqual({
+      do: 'report',
+      why: 'your setting for this action keeps it from Cora',
+    });
+    expect(operatorGate(base({ kind: 'ci_red', classMode: 'recommend', ceoName: 'Cora' }))).toEqual({
+      do: 'report',
+      why: 'your setting for this action keeps it from Cora',
+    });
+    expect(operatorGate(base({ kind: 'stuck', level: 'hands_on' }))).toMatchObject({
+      why: 'you are at Hands-on: Ada waits for you',
+    });
+  });
+
   it('Hands-on gets no new action', () => {
     const kinds: OperatorKind[] = ['stuck', 'environment', 'ci_red', 'pin_lag', 'draft_ready'];
     for (const kind of kinds) expect(operatorGate(base({ kind, level: 'hands_on' })).do).toBe('report');
