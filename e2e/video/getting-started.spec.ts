@@ -1,6 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
 import { paths } from '../support/env.ts';
+import { openDeskItem } from '../support/ui.ts';
 import { caption, click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, BA_ANSWER, BA_QUESTION, CHAPTERS, DESK_QUESTION } from './narration/getting-started.ts';
@@ -283,6 +284,7 @@ test('record the getting-started video', async ({ browser }) => {
       180_000,
     );
     await click(page, nav(page, /^Desk/));
+    await openDeskItem(page, DESK_QUESTION.title, { click: (row) => click(page, row) });
     await expect(item).toBeVisible();
     await item.scrollIntoViewIfNeeded();
   });

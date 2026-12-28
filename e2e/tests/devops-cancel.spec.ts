@@ -21,7 +21,7 @@ import {
   startRunner,
 } from '../support/runner.ts';
 import { stepUp } from '../support/step-up.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import { expandWorkstation, expectNotOnDesk, openDeskItem } from '../support/ui.ts';
 
 // Cancel and Retry of a DevOps request. Each request here asks to "delete ..." something, which needs a yes: it never
 // runs on its own. It waits either for an approval (needs_approval, with a Desk item) or, on a workstation where DevOps
@@ -431,8 +431,24 @@ test('@ui AC8: a Member sees no Cancel or Retry on the Desk or the Workstations 
   browser,
 }) => {
   const mp = await (await browser.newContext({ storageState: await member.storageState() })).newPage();
+  const deskItems = await q<{ id: string; title: string }>(
+    `SELECT id, title FROM desk_items WHERE status='open' AND data->>'devopsRequestId'=$1`,
+    [openForRights],
+  );
   await mp.goto('/desk');
   await expect(mp.locator('main')).toBeVisible();
+  await expect(mp.getByTestId('desk-list').or(mp.getByTestId('desk-empty'))).toBeVisible();
+  const deskItem = deskItems[0];
+  if (deskItem) {
+    // the request has a Desk item: when the Member's Desk lists it, open it and look for the buttons inside it
+    if ((await mp.getByTestId(`desk-card-${deskItem.id}`).count()) > 0) {
+      const opened = await openDeskItem(mp, deskItem.title);
+      await expect(opened.getByTestId(`devops-cancel-${openForRights}`)).toHaveCount(0);
+      await expect(opened.getByTestId(`devops-retry-${openForRights}`)).toHaveCount(0);
+    } else {
+      await expectNotOnDesk(mp, deskItem.title);
+    }
+  }
   await expect(mp.getByTestId(`devops-cancel-${openForRights}`)).toHaveCount(0);
   await mp.goto('/workstations');
   await expect(mp.locator('main')).toBeVisible();
@@ -478,7 +494,7 @@ test('@ui AC1: Cancel on the Desk item of a request closes it', async ({ browser
     return;
   }
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: desk[0]?.title as string });
+  const item = await openDeskItem(page, desk[0]?.title as string);
   await expect(item).toBeVisible();
   await expect(item.getByTestId(`devops-retry-${id}`)).toHaveCount(0);
   await confirmCancel(page, item, id);

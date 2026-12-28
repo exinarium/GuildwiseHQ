@@ -163,7 +163,9 @@ test('80% notice: one desk item for the Owner, and a budget signal for the BA re
   );
   expect(items[0]?.title).toMatch(/BUD has used 80% of its monthly budget/);
   await page.goto('/desk');
-  await expect(page.getByText('BUD has used 80% of its monthly budget')).toBeVisible();
+  await expect(
+    page.getByTestId('desk-list').getByText('BUD has used 80% of its monthly budget'),
+  ).toBeVisible();
   // the reporter's detector turns it into a signal on its next sweep
   await waitFor(
     'a budget signal',
