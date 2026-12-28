@@ -184,7 +184,8 @@
     failedNoAuthenticator:
       'This computer has no Windows Hello or Touch ID. Plug in a security key, then try again.',
     failedRefused: 'This computer did not accept it. Nothing was saved.',
-    tryAgain: 'Go back to the app and try again, or run: guildwise-runner approvals passkey add',
+    tryAgain:
+      'Go back to the app and try again, or add one in a terminal with the runner command of this computer and: approvals passkey add',
     sectionTitle: 'Approval passkey',
     sectionEmpty: 'No approval passkey on this computer.',
   };
@@ -256,7 +257,7 @@
           status: 403,
           data: {
             error:
-              'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal: guildwise-runner setup',
+              'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal with the runner command of this computer and: setup',
           },
         };
     }
@@ -1206,7 +1207,7 @@
         ? null
         : h('p', {
             class: 'muted',
-            text: `${passkeyWords.sectionEmpty} Create one with: guildwise-runner approvals passkey add`,
+            text: `${passkeyWords.sectionEmpty} Create one in a terminal with the runner command of this computer and: approvals passkey add`,
           }),
       (a.approvalPasskeys || []).map((k) =>
         h(

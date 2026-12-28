@@ -28,7 +28,7 @@ const PLACE: Record<DevOpsCancelSource, string> = {
   desk: 'from the Desk',
   list: 'from the DevOps requests list',
   approvals: 'from the Approvals page',
-  workstation: 'on the workstation with guildwise-runner deny',
+  workstation: 'on the workstation with its runner command (deny)',
   devops: 'by the DevOps engineer',
   ceo: 'by Ada, who filed it',
   system: 'by the server',

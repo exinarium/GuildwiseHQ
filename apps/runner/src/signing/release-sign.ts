@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ReleaseSignPayload, ReleaseSignResult } from '@aom/shared';
 import { z } from 'zod';
+import { cliHint } from '../policy/local-command.ts';
 import type { SigningKey } from '../policy/schema.ts';
 import { policyDir, writeFileAtomic } from '../policy/store.ts';
 import { minisigKeyId, verifyMinisign } from '../update/minisign.ts';
@@ -92,7 +93,7 @@ export async function signArtefact(o: {
     );
   if (!o.interactive && secretKeyKind(key.keyFile) !== 'plain')
     throw new Error(
-      `key ${key.keyId} needs a passphrase: approve it at the keyboard (guildwise-runner approve)`,
+      `key ${key.keyId} needs a passphrase: approve it at the keyboard (${cliHint('approve')})`,
     );
   const work = mkdtempSync(join(tmpdir(), 'aom-sign-'));
   try {

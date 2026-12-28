@@ -24,6 +24,12 @@ import { GitHubConnect } from './github/GitHubConnect.tsx';
 import { HEALTH_WORDS, WAIT_WORDS } from './health/words.ts';
 import { WaitStatus } from './ui/WaitStatus.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
+import {
+  RunnerCommand,
+  runnerCommandHelp,
+  runnerCommandString,
+  useWorkstationCli,
+} from './workstations/RunnerCommand.tsx';
 
 /**
  * The host's own "add an SSH key" page. GitHub's new-key page takes no key in its address, so the key is copied first
@@ -105,7 +111,9 @@ export function ConnectHelper({
     wait.start();
     recheck.mutate(workstationId, { onError: wait.cancel });
   };
-  const cmd = connectCommand(provider);
+  const cw = useWorkstationCli(workstationId);
+  const cmd = connectCommand(provider, cw?.localAuthority);
+  const help = runnerCommandHelp(cw);
   return (
     <div
       className="mt-2 rounded-control border border-line bg-sunken p-3 text-sm"
@@ -137,16 +145,23 @@ export function ConnectHelper({
         </p>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <code className="rounded bg-surface px-2 py-1 font-mono text-xs break-all">{cmd}</code>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={async () => {
-              if (await copyText(cmd)) toast.success('Command copied');
-            }}
-          >
-            Copy
-          </Button>
+          {help ? null : (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={async () => {
+                if (await copyText(cmd)) toast.success('Command copied');
+              }}
+            >
+              Copy
+            </Button>
+          )}
         </div>
+        {help ? (
+          <p className="mb-2 text-muted" data-testid={`runner-command-help-${provider}`}>
+            {help.trim()}
+          </p>
+        ) : null}
         <ol className="mb-3 list-none space-y-1 text-muted">
           {connectSteps(provider, host).map((s) => (
             <li key={s}>{s}</li>
@@ -213,7 +228,7 @@ export function SshPanel({
   const [repoUrl, setRepoUrl] = useState('');
   const base = { workstationId: w.id, provider, ...(host ? { host } : {}) };
   const check = ssh?.check;
-  const cmd = `guildwise-runner git-connect ${provider} --ssh`;
+  const cmd = runnerCommandString(w, `git-connect ${provider} --ssh`);
   const keyOk = key !== 'path' || keyPath.trim().length > 0;
   return (
     <div
@@ -328,6 +343,7 @@ export function SshPanel({
         Prefer the terminal? Run <code className="font-mono">{cmd}</code> on the workstation (add{' '}
         <code className="font-mono">--key-file &lt;path&gt;</code> or{' '}
         <code className="font-mono">--agent</code>, and <code className="font-mono">--check</code> to test).
+        {runnerCommandHelp(w)}
       </p>
       <WaitStatus
         phase={wait.phase}
@@ -361,8 +377,8 @@ export function GitConnectionsPanel({ w }: { w: WorkstationDto }) {
       </p>
       {!w.git || w.git.connections.length === 0 ? (
         <p className="text-subtle">
-          Not reported yet (needs a current runner). Run{' '}
-          <code className="font-mono text-xs">guildwise-runner git-connect github</code> to set one up.
+          Not reported yet (needs a current runner). Run <RunnerCommand w={w} sub="git-connect github" /> to
+          set one up.
         </p>
       ) : null}
       <ul className="flex flex-col gap-2">

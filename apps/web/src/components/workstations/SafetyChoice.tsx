@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { errorMessage } from '../../api/client.ts';
 import { useRequestSafetyChange, useWorkstationSafety } from '../../api/queries/safety.ts';
 import { Button, Callout, Dialog, ListSkeleton } from '../ui.tsx';
+import { runnerCommandHelp, runnerCommandString, useWorkstationCli } from './RunnerCommand.tsx';
 
 const W = SAFETY_CHOICE_WORDS;
 const S = SAFETY_STATE_WORDS;
@@ -105,6 +106,10 @@ export function SafetyChoice({
 }) {
   const q = useWorkstationSafety(workstationId);
   const req = useRequestSafetyChange(workstationId);
+  // that computer's own setup command (short, full, or the placeholder with the help line when it reported none)
+  const ws = useWorkstationCli(workstationId);
+  const setupCommand = runnerCommandString(ws, 'setup');
+  const setupHelp = runnerCommandHelp(ws).trim();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<SafetyPreset | null>(null);
   const [edits, setEdits] = useState<Edits>({});
@@ -179,6 +184,8 @@ export function SafetyChoice({
             state={state}
             name={name}
             online={online}
+            setupCommand={setupCommand}
+            setupHelp={setupHelp}
             picked={picked}
             setPicked={setPicked}
             edits={edits}
@@ -188,7 +195,18 @@ export function SafetyChoice({
         )}
         <div className="mt-3 space-y-2">
           {!online && <Callout tone="warning">{S.offline(name)}</Callout>}
-          {state?.canChange === 'terminal' && <Callout tone="info">{S.terminalOnly(name)}</Callout>}
+          {state?.canChange === 'terminal' && (
+            <Callout tone="info">
+              <span className="block" data-testid="safety-terminal-only">
+                {S.terminalOnly(name, setupCommand)}
+              </span>
+              {setupHelp && (
+                <span className="block text-muted" data-testid="safety-terminal-help">
+                  {setupHelp}
+                </span>
+              )}
+            </Callout>
+          )}
           {waiting && (
             <p role="status" data-testid="safety-waiting">
               {S.waiting(name)}
@@ -213,6 +231,8 @@ export function SafetyChoice({
 
 function SafetySheet({
   state,
+  setupCommand,
+  setupHelp,
   picked,
   setPicked,
   edits,
@@ -222,6 +242,10 @@ function SafetySheet({
   state: SafetyState;
   name: string;
   online: boolean;
+  /** That computer's setup command, for the settings only the terminal changes. */
+  setupCommand: string;
+  /** The help line when that command is not known, else ''. */
+  setupHelp: string;
   picked: SafetyPreset | null;
   setPicked: (p: SafetyPreset) => void;
   edits: Edits;
@@ -267,7 +291,9 @@ function SafetySheet({
                   {!s.editable || s.id === 'profile' ? (
                     <span>
                       {row?.value ?? ''}
-                      {!s.editable && <span className="block text-xs text-muted">{S.readOnly}</span>}
+                      {!s.editable && (
+                        <span className="block text-xs text-muted">{S.readOnly(setupCommand)}</span>
+                      )}
                     </span>
                   ) : controls ? (
                     controls.map((c) => (
@@ -313,6 +339,11 @@ function SafetySheet({
           })}
         </tbody>
       </table>
+      {setupHelp && SAFETY_SETTINGS.some((s) => !s.editable) && (
+        <p className="text-xs text-muted" data-testid="safety-readonly-help">
+          {setupHelp}
+        </p>
+      )}
     </div>
   );
 }

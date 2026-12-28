@@ -1,5 +1,5 @@
 import type { IntegrationStatus } from '@aom/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   type AccessStore,
   type HostAccess,
@@ -8,6 +8,7 @@ import {
 } from '../src/forge/github-access.ts';
 import type { LoginProcess, LoginSpawner } from '../src/integrations/pty.ts';
 import type { LoginSpec, ParseResult, Transcript } from '../src/integrations/session.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import {
   aiSignInMethod,
   CONNECT_EXIT,
@@ -90,6 +91,10 @@ function deps(over: Partial<TerminalLoginDeps>): TerminalLoginDeps & { lines: st
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+// the hints come from the one builder (cliHint): here a runner whose short command is in place
+beforeAll(() => resetCliHint('guildwise-runner-uat'));
+afterAll(() => resetCliHint());
+
 describe('connect --terminal', () => {
   it('GitHub: shows the code and link, waits for the approval, then says done', async () => {
     const f = fakeProcess();
@@ -152,7 +157,7 @@ describe('connect --terminal', () => {
     expect(await run).toBe(CONNECT_EXIT.timeout);
     expect(confirm).not.toHaveBeenCalled();
     expect(d.lines.at(-1)).toBe(
-      'Connect your code … no approval within 1 second; skipped. Connect it later: guildwise-runner connect github --terminal, or in the app under Settings > Code hosting.',
+      'Connect your code … no approval within 1 second; skipped. Connect it later: guildwise-runner-uat connect github --terminal, or in the app under Settings > Code hosting.',
     );
   });
 
@@ -177,7 +182,7 @@ describe('connect --terminal', () => {
       'Waiting for GitHub to give a sign-in code (at most 1 second). Press S to skip and connect your code later.',
     );
     expect(d.lines.at(-1)).toBe(
-      'Connect your code … GitHub did not answer within 1 second. Connect it later: guildwise-runner connect github --terminal, or in the app under Settings > Code hosting.',
+      'Connect your code … GitHub did not answer within 1 second. Connect it later: guildwise-runner-uat connect github --terminal, or in the app under Settings > Code hosting.',
     );
   });
 
@@ -231,7 +236,7 @@ describe('connect --terminal', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(w.stops.length).toBeGreaterThan(0);
     expect(d.lines.at(-1)).toBe(
-      'Connect your code … skipped (you pressed S). Connect it later: guildwise-runner connect github --terminal, or in the app under Settings > Code hosting.',
+      'Connect your code … skipped (you pressed S). Connect it later: guildwise-runner-uat connect github --terminal, or in the app under Settings > Code hosting.',
     );
   });
 
@@ -305,7 +310,7 @@ describe('connect --terminal', () => {
     expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.noTty);
     expect(begin).not.toHaveBeenCalled();
     expect(d.lines).toEqual([
-      'Sign in to your AI … waiting: sign in later with guildwise-runner connect ai --terminal',
+      'Sign in to your AI … waiting: sign in later with guildwise-runner-uat connect ai --terminal',
     ]);
   });
 
@@ -390,7 +395,7 @@ describe('connect --terminal', () => {
       'Waiting for the sign-in link (at most 1 minute). Press S to skip and sign in later.',
     );
     expect(d.lines.at(-1)).toBe(
-      'Sign in to your AI … skipped (you typed s). Sign in later: guildwise-runner connect ai --terminal, or on the Computers page.',
+      'Sign in to your AI … skipped (you typed s). Sign in later: guildwise-runner-uat connect ai --terminal, or on the Computers page.',
     );
   });
 
@@ -498,7 +503,7 @@ describe('connect --terminal', () => {
     );
     expect(d.lines.join('\n')).not.toContain('Press S');
     expect(d.lines.at(-1)).toBe(
-      'Sign in to your AI … not signed in within 1 second; skipped. Sign in later: guildwise-runner connect ai --terminal, or on the Computers page.',
+      'Sign in to your AI … not signed in within 1 second; skipped. Sign in later: guildwise-runner-uat connect ai --terminal, or on the Computers page.',
     );
   });
 

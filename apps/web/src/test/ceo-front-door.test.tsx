@@ -155,13 +155,64 @@ describe('the CEO chat: model switch', () => {
 describe('the CEO chat: full power, queue, permissions, confirmations', () => {
   it.each([
     ['on', 'Full power is on'],
-    ['off', 'Full power is off on Pieter laptop: run `guildwise-runner ceo full-power on` there'],
+    ['off', 'Full power is off on Pieter laptop: run `guildwise-runner-uat ceo full-power on` there'],
     ['unknown', 'Messages wait until it is back'],
     ['unbound', 'Add a workstation to talk to Cora'],
   ] as const)('says what full power %s means', async (st, text) => {
-    stubApi('owner', chatRoutes(state({ fullPower: { state: st, workstationName: 'Pieter laptop' } })));
+    stubApi('owner', [
+      ...chatRoutes(state({ fullPower: { state: st, workstationName: 'Pieter laptop' } })),
+      // the CEO's workstation (U(90)) has its short command; another workstation has a different one
+      [
+        'GET /api/workstations',
+        () => ({
+          workstations: [
+            {
+              id: U(91),
+              userId: U(1),
+              name: 'Other',
+              status: 'active',
+              connected: true,
+              runtimes: [],
+              repos: [],
+              localAuthority: {
+                localPolicy: true,
+                setupPending: false,
+                startupRefused: null,
+                held: [],
+                shortCli: 'guildwise-runner',
+              },
+            },
+            {
+              id: U(90),
+              userId: U(1),
+              name: 'Pieter laptop',
+              status: 'active',
+              connected: true,
+              runtimes: [],
+              repos: [],
+              localAuthority: {
+                localPolicy: true,
+                setupPending: false,
+                startupRefused: null,
+                held: [],
+                shortCli: 'guildwise-runner-uat',
+              },
+            },
+          ],
+        }),
+      ],
+    ]);
     wrap(<ChatPanel threadId={THREAD} />);
-    expect(await screen.findByTestId('full-power')).toHaveTextContent(text);
+    await waitFor(() => expect(screen.getByTestId('full-power')).toHaveTextContent(text));
+    expect(screen.getByTestId('full-power')).not.toHaveTextContent('Settings › Computers');
+  });
+
+  it('full power off on a workstation whose command is not known shows the placeholder and the help', async () => {
+    stubApi('owner', chatRoutes(state({ fullPower: { state: 'off', workstationName: 'Pieter laptop' } })));
+    wrap(<ChatPanel threadId={THREAD} />);
+    const line = await screen.findByTestId('full-power');
+    expect(line).toHaveTextContent('run `<runner command> ceo full-power on` there');
+    expect(line).toHaveTextContent('Settings › Computers shows the exact command of each computer.');
   });
 
   it('shows the queued banner and, for a message that waited too long, Send and Drop', async () => {

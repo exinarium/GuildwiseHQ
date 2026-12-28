@@ -29,6 +29,15 @@ const station = (git: unknown) => ({
   pairedAt: AT,
   shifts: { running: 0, limit: 4 },
   git,
+  // The short command is in place on this computer: the pages show it.
+  localAuthority: {
+    localPolicy: true,
+    setupPending: false,
+    startupRefused: null,
+    held: [],
+    cli: 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner',
+    shortCli: 'guildwise-runner',
+  },
 });
 
 const connectedGithub = {
@@ -142,7 +151,9 @@ describe('Workstations page: git hosts', () => {
       within(within(panel).getByTestId('git-azure-devops')).getByRole('button', { name: 'Connect' }),
     );
     const helper = await screen.findByTestId('connect-azure-devops');
-    expect(helper).toHaveTextContent('guildwise-runner git-connect azure-devops');
+    expect(within(helper).getByText(/git-connect azure-devops/).textContent).toBe(
+      'guildwise-runner git-connect azure-devops --organization <your-organization>',
+    );
     expect(helper).toHaveTextContent('2026-12-01');
     expect(within(helper).queryByLabelText(/token|password/i)).toBeNull();
     await user.click(within(helper).getByRole('button', { name: 'Check again' }));
@@ -356,7 +367,10 @@ describe('SSH instead of a token', () => {
     );
     expect(panel).toHaveTextContent('Personal settings, SSH keys');
     expect(within(panel).getByTestId('ssh-detail-bitbucket-cloud')).toHaveTextContent('refused the key');
-    expect(panel).toHaveTextContent('guildwise-runner git-connect bitbucket-cloud --ssh');
+    expect(panel).toHaveTextContent(
+      'Run guildwise-runner git-connect bitbucket-cloud --ssh on the workstation',
+    );
+    expect(panel).not.toHaveTextContent('Settings › Computers');
     // The page never offers a field for the private key itself.
     expect(within(panel).queryByLabelText(/passphrase|private key content/i)).toBeNull();
 

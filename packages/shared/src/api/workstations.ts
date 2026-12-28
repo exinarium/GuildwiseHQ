@@ -123,6 +123,8 @@ export const WorkstationDtoSchema = z.object({
       steps: z.array(LocalStepSchema).optional(),
       /** The CLI prefix of this runner's commands (`sudo -u guildwise-runner -H <path>`), when it reported one. */
       cli: z.string().nullable().optional(),
+      /** The runner's short command in /usr/local/bin (`guildwise-runner-uat`), when it reported one in place. */
+      shortCli: z.string().nullable().optional(),
       /** The approvals page on the workstation (`http://127.0.0.1:<port>/`), when it runs. */
       windowPort: z.number().int().nullable().optional(),
       /** Why the approvals page did not start (another program uses its port). */
