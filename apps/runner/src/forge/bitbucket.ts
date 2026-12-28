@@ -1,4 +1,5 @@
 import type { GitConnection, RepoRef } from '@aom/shared';
+import { cliHint } from '../policy/local-command.ts';
 import { errText, ForgeHttpError, ForgeUnavailableError, isHttps, jsonCall, tokenHelperEnv } from './http.ts';
 import type {
   BranchRules,
@@ -10,7 +11,6 @@ import type {
   OpenChangeInput,
   RemoteRepo,
 } from './types.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 const API = 'https://api.bitbucket.org/2.0';
 /** The git username Bitbucket Cloud expects with an API token as the password. */
@@ -70,8 +70,7 @@ export class BitbucketCloudForge implements Forge {
         ...base,
         state: 'connected',
         method: 'token',
-        detail:
-          `Pushing works. No Atlassian e-mail is saved, so pull requests cannot be opened: run \`${cliHint('git-connect bitbucket-cloud')}\` again.`,
+        detail: `Pushing works. No Atlassian e-mail is saved, so pull requests cannot be opened: run \`${cliHint('git-connect bitbucket-cloud')}\` again.`,
       };
     // `/user` needs the account scope, which the documented token (repository and pull request scopes) may lack, so a
     // refusal there is re-checked with a call those scopes allow before the token is called bad.

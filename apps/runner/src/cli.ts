@@ -106,6 +106,7 @@ import {
   writeDockerChoice,
 } from './policy/docker-env.ts';
 import { HeldStore } from './policy/held.ts';
+import { cliHint } from './policy/local-command.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
 import { decideStartup, probeHost, STARTUP_REFUSED_EXIT } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
@@ -162,7 +163,6 @@ import {
   startPasskeyRegistration,
 } from './window/cli.ts';
 import { type OfficeWindowDeps, startApprovalsWindow } from './window/server.ts';
-import { cliHint } from './policy/local-command.ts';
 
 const dataDirOpt = [
   '--data-dir <path>',
@@ -1784,9 +1784,7 @@ async function accountsLogin(key: string, opts: { dataDir?: string; pairing?: st
   const { env } = headlessAdapters(paths);
   const account = env.claudeAccounts?.get(key);
   if (!account?.configDir)
-    throw new Error(
-      `No config-dir account "${key}" here. Run \`${cliHint(`accounts add ${key}`)}\` first.`,
-    );
+    throw new Error(`No config-dir account "${key}" here. Run \`${cliHint(`accounts add ${key}`)}\` first.`);
   const clean: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: account.configDir };
   delete clean.CLAUDE_CODE_OAUTH_TOKEN;
   delete clean.ANTHROPIC_API_KEY;
@@ -1811,8 +1809,7 @@ function accountsRemove(key: string, opts: { dataDir?: string; pairing?: string 
 
 /** `aom-runner integrations allow-web on|off`: the local switch for credentials and sign-ins submitted from the web. */
 function integrationsAllowWeb(value: string, opts: { dataDir?: string; pairing?: string }): void {
-  if (value !== 'on' && value !== 'off')
-    throw new Error(`use: ${cliHint('integrations allow-web on|off')}`);
+  if (value !== 'on' && value !== 'off') throw new Error(`use: ${cliHint('integrations allow-web on|off')}`);
   const { root, entries } = selectPairings(opts);
   for (const e of entries) {
     const file = entryConfigPath(root, e);

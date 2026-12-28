@@ -2,8 +2,8 @@ import { existsSync, rmSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { ConnectableForge } from '@aom/shared';
 import { type ZodType, z } from 'zod';
-import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
 
 /** A token held on this workstation. `user` is the git username (or the e-mail for Bitbucket Cloud). */
 export interface StoredToken {

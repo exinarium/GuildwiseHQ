@@ -1,7 +1,8 @@
 import type { IntegrationStatus } from '@aom/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LoginProcess, LoginSpawner } from '../src/integrations/pty.ts';
 import type { LoginSpec, ParseResult, Transcript } from '../src/integrations/session.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import {
   aiSignInMethod,
   CONNECT_EXIT,
@@ -81,6 +82,10 @@ function deps(over: Partial<TerminalLoginDeps>): TerminalLoginDeps & { lines: st
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+// the hints come from the one builder (cliHint): here a runner whose short command is in place
+beforeAll(() => resetCliHint('guildwise-runner-uat'));
+afterAll(() => resetCliHint());
+
 describe('connect --terminal', () => {
   it('GitHub: shows the code and link, waits for the approval, then says done', async () => {
     const f = fakeProcess();
@@ -139,7 +144,7 @@ describe('connect --terminal', () => {
     expect(code).toBe(CONNECT_EXIT.timeout);
     expect(d.lines.some((l) => l.startsWith('Connect your code … failed: '))).toBe(true);
     expect(d.lines.at(-1)).toBe(
-      'Connect your code … waiting: sign in later with guildwise-runner connect github --terminal',
+      'Connect your code … waiting: sign in later with guildwise-runner-uat connect github --terminal',
     );
   });
 
@@ -157,7 +162,7 @@ describe('connect --terminal', () => {
     expect(await runTerminalLogin(d)).toBe(CONNECT_EXIT.noTty);
     expect(begin).not.toHaveBeenCalled();
     expect(d.lines).toEqual([
-      'Sign in to your AI … waiting: sign in later with guildwise-runner connect ai --terminal',
+      'Sign in to your AI … waiting: sign in later with guildwise-runner-uat connect ai --terminal',
     ]);
   });
 

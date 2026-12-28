@@ -11,8 +11,8 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { ClaudeAccountEnsurePayload, ClaudeAccountEnsureResult } from '@aom/shared';
 import { type ClaudeAccountConfig, loadConfig, type RunnerConfig, saveConfig } from '../config.ts';
-import { type ClaudeAccountRegistry, displayDir, expandHome } from './claude-accounts.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { type ClaudeAccountRegistry, displayDir, expandHome } from './claude-accounts.ts';
 
 /**
  * Provisioning an additional Claude account on this workstation (docs/design/claude-accounts.md section 2.3, owner

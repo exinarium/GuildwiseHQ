@@ -6,8 +6,8 @@ import {
   type IntegrationStatus,
 } from '@aom/shared';
 import { runSshAction, sshInfo } from '../forge/ssh.ts';
-import { type AdapterEnv, baseStatus, type IntegrationAdapter, type Outcome } from './types.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { type AdapterEnv, baseStatus, type IntegrationAdapter, type Outcome } from './types.ts';
 
 /**
  * SSH keys as a status wrapper around the existing `git.ssh` action: the Integrations page shows the public key and the last
@@ -83,8 +83,7 @@ export class SshIntegration implements IntegrationAdapter {
 
   async remove(instance: string): Promise<Outcome> {
     return {
-      error:
-        `SSH keys are managed from Workstations, Git hosts (or \`${cliHint('git-connect <provider> --ssh-key')}\`).`,
+      error: `SSH keys are managed from Workstations, Git hosts (or \`${cliHint('git-connect <provider> --ssh-key')}\`).`,
       code: 'unsupported',
       status: await this.status(instance),
     };

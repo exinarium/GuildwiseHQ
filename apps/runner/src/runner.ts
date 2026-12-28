@@ -58,7 +58,6 @@ import {
   DEPLOY_SETUP_V2_CAPABILITY,
   DESIGN_REVIEW_CAPABILITY,
   DEVOPS_PARK_FEATURE,
-  SHORT_CLI_FEATURE,
   DEVOPS_RECHECK_AFTER_MS,
   DEVOPS_RECHECK_EVERY_MS,
   DEVOPS_STATE_CAPABILITY,
@@ -174,6 +173,7 @@ import {
   type ServerToRunner,
   SHIFT_LIMIT_CAPABILITY,
   SHIFT_LIMIT_REPORT_CAPABILITY,
+  SHORT_CLI_FEATURE,
   type ShiftLimitSetting,
   type ShiftLimitSource,
   SIGN_OFF_CAPABILITY,
@@ -502,7 +502,13 @@ import {
 } from './policy/gate.ts';
 import { type HeldRecord, HeldStore } from './policy/held.ts';
 import { sealMarkerFor } from './policy/integrity.ts';
-import { cliHint, currentCliContext, detectShortCli, localCommand, runnerCli } from './policy/local-command.ts';
+import {
+  cliHint,
+  currentCliContext,
+  detectShortCli,
+  localCommand,
+  runnerCli,
+} from './policy/local-command.ts';
 import { type MaintenanceKind, maintenanceRefusal } from './policy/maintenance.ts';
 import {
   MAINTENANCE_LOG_CURSOR,
@@ -3123,9 +3129,7 @@ export class Runner {
         );
     })().catch(() => {
       if (!abort.signal.aborted)
-        this.log.warn(
-          `pdf renderer: background install failed (run \`${cliHint('pdf-renderer install')}\`)`,
-        );
+        this.log.warn(`pdf renderer: background install failed (run \`${cliHint('pdf-renderer install')}\`)`);
     });
     this.pdfRepairRun = { abort, done };
   }
@@ -6479,8 +6483,7 @@ export class Runner {
       summary: plainText(msg.devops?.summary ?? parsed.data.action).slice(0, 300),
       at: new Date().toISOString(),
     });
-    const command =
-      sw === 'allowInstall' ? localCommand(this.sentCli(), 'devops install', ['on']) : null;
+    const command = sw === 'allowInstall' ? localCommand(this.sentCli(), 'devops install', ['on']) : null;
     this.log.info(
       `DevOps request ${requestId.slice(0, 8)} waits: "${label}" is off for this workstation. Turn it on on the Workstations page${command ? `, or run on this computer: ${command}` : ''}. It continues by itself once the switch is on.`,
     );

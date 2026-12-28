@@ -287,7 +287,17 @@ Setup line 11 (opt-in) pre-installs Playwright Chromium for E2E tests.
 
 The installer can download the browser end-to-end tests use (Playwright Chromium, about 100 MB) while it sets up the computer: it is line 11 on the screen of choices, No unless you choose it (or pass `--with-playwright-browser`). On yes it goes into the runner's shared browser cache, checked against a pinned checksum, the same way the development environment check installs it, so the first tester shift does not wait and a later Check again downloads nothing. If Chromium's system libraries are missing, setup shows one message with the install command for the machine owner and still finishes; Guildwise installs no system packages. With No, the environment check installs the browser when a project needs it. The line appears only where this runner version has a pinned browser for your platform.
 
+## The runner command {#runner-command}
+
+Each runner on a computer has its own short command: `guildwise-runner` for the single runner, `guildwise-runner-<name>` for a named runner (for example `guildwise-runner-uat`). The installer places it in `/usr/local/bin`, owned by root, on Linux and macOS. It runs the runner as its own user and gives nobody new rights. Type it as yourself, for example `guildwise-runner-uat approvals passkey add`.
+
+A computer the installer has not updated yet has no short command. There, use the full form with the runner user and its home: `sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner <command>` on Linux, `sudo -u guildwise-runner -H /var/guildwise-runner/.local/bin/guildwise-runner <command>` on macOS (for a named runner, `guildwise-runner-<name>` as the user and in the home folder). Do not type `sudo -u <runner user> -H guildwise-runner …`: sudo does not find the program by that name. Run the installer again to add the short command.
+
+Settings › Computers and the Approvals page of each computer show the exact command of that computer and runner. The commands in this help use the short form of the single runner.
+
 ## Approvals on the workstation {#approvals}
+
+The commands below use the short command; see [The runner command](#runner-command) for a named runner or a computer not updated yet.
 
 The runner no longer believes everything the server sends. Some things are held until you say yes on the machine, in a terminal:
 

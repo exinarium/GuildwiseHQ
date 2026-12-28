@@ -1,8 +1,8 @@
 import { normalizeRemoteUrl, urlHasPassword } from '@aom/shared';
+import { cliHint } from '../policy/local-command.ts';
 import type { Policy } from '../policy/schema.ts';
 import type { RepoOffer, SetupOffer } from './offers.ts';
 import { type DockerMode, SetupError, type SetupOptions } from './options.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /**
  * The installer's one screen of choices (easy-runner-setup), as a pure model: the items, their safe defaults, the edits,

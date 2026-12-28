@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { delimiter, join } from 'node:path';
 import { adminCommand } from '../setup/admin-command.ts';
+import { cliHint } from './local-command.ts';
 import type { Policy } from './schema.ts';
 import { writeFileAtomic } from './store.ts';
-import { cliHint } from './local-command.ts';
 
 /**
  * The runner's Docker (DESIGN deps-without-sudo §3), applied to the runner's own environment in `start()` before

@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { normalizeRemoteUrl, parseRemote, type ReviewerTokenFact } from '@aom/shared';
 import { type ZodType, z } from 'zod';
-import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
 
 /** A comment-only token for one repository's pull requests. Held on this workstation only. */
 export interface StoredReviewerToken {

@@ -13,10 +13,10 @@ import {
   sshHostFor,
 } from '@aom/shared';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
+import { cliHint } from '../policy/local-command.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { ensureSshKey, sshKeyPathFor } from './connect.ts';
 import type { GitAuth } from './types.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /**
  * SSH as an alternative to API tokens (docs/BACKLOG.md item 6).

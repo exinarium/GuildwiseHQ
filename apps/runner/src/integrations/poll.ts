@@ -9,8 +9,8 @@ import { z } from 'zod';
 import type { AppTokenSource } from '../external/app-token.ts';
 import { type Exec, runGh } from '../external/github.ts';
 import { type JiraProvider, jiraOf } from '../external/jira-store.ts';
-import { redactSecrets } from '../secrets/redact.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { redactSecrets } from '../secrets/redact.ts';
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 

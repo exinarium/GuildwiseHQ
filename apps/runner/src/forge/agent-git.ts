@@ -7,12 +7,12 @@ import {
   type IpcRpcResponse,
 } from '@aom/shared';
 import { execa } from 'execa';
+import { cliHint } from '../policy/local-command.ts';
 import { redact } from '../secrets/redact.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { describeConnection, touchRecheck } from './connect.ts';
 import { gitConnections } from './index.ts';
 import type { ForgeEnv } from './types.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /** A browser or device-code login that keeps running after we answered (the user finishes it in their browser). */
 export interface LoginProcess {

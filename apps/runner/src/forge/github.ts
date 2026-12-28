@@ -1,6 +1,7 @@
 import type { GitConnection, MergedChange, OpenChange, PrRepoVisibility, RepoRef } from '@aom/shared';
 import { normalizeRemoteUrl, PrRepoVisibilitySchema } from '@aom/shared';
 import { AppIdentityError, appIdentityWire, inContext } from '../git/identity.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { githubApiBase } from '../review/review-poster.ts';
 import { APP_GIT_MARKER } from './app-repos.ts';
 import { errText, ForgeUnavailableError, isHttps, tokenHelperEnv } from './http.ts';
@@ -20,7 +21,6 @@ import type {
   OpenChangeInput,
   RemoteRepo,
 } from './types.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /** One row of `gh pr list --json number,url,title,author,headRefName,baseRefName,createdAt`. */
 interface GhPr {
@@ -136,8 +136,7 @@ export class GitHubForge implements Forge {
       return {
         ...base,
         state: 'unavailable',
-        detail:
-          `The GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run \`${cliHint('git-connect github')}\`.`,
+        detail: `The GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run \`${cliHint('git-connect github')}\`.`,
       };
     if (who.exitCode !== 0)
       return {

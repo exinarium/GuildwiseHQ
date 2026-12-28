@@ -1,5 +1,6 @@
 import type { ProjectRepoDto } from '@aom/shared';
 import { Badge } from './ui.tsx';
+import { RunnerCommand } from './workstations/RunnerCommand.tsx';
 
 /**
  * Whether reviewers can post on a PR-only repository: a workstation must hold a comment-only token. Text only, with no
@@ -24,7 +25,7 @@ export function RepoReviewerTokenStatus({ repo }: { repo: ProjectRepoDto }) {
       {missing && (
         <p className="text-subtle">
           DevOps sets a comment-only token on the workstation:{' '}
-          <code>guildwise-runner reviewer-token set {'<remote url>'}</code>. The token stays on the
+          <RunnerCommand w={null} sub="reviewer-token set <remote url>" />. The token stays on the
           workstation.
         </p>
       )}

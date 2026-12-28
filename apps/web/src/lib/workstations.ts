@@ -1,4 +1,5 @@
 import type { WorkstationDto } from '@aom/shared';
+import { anyRunnerCommand } from '../components/workstations/RunnerCommand.tsx';
 
 /** Offline this long and the card says so plainly (UAT 1.10.0 finding 4: a runner offline all day looked like a grey dot). */
 export const OFFLINE_NOTICE_MS = 5 * 60_000;
@@ -19,5 +20,5 @@ export function offlineNotice(
       : mins < 48 * 60
         ? `${Math.floor(mins / 60)} hours`
         : `${Math.floor(mins / 1440)} days`;
-  return `Not connected for ${span}. The runner on this computer is not reaching the server, so nothing runs here. On the computer, run \`guildwise-runner doctor\` to see why; restarting the computer also restarts the runner.`;
+  return `Not connected for ${span}. The runner on this computer is not reaching the server, so nothing runs here. On the computer, run \`${anyRunnerCommand('doctor')}\` to see why; restarting the computer also restarts the runner.`;
 }

@@ -7,9 +7,9 @@ import {
   type JiraStatus,
   type PostResult,
 } from '@aom/shared';
+import { cliHint } from '../policy/local-command.ts';
 import { PostError, SourceReadError } from './github.ts';
 import { type JiraProvider, jiraOf } from './jira-store.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /**
  * `readSource` reads a ticket (fields, description, comments) through Jira's REST API with the runner's own saved

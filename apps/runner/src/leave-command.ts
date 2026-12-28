@@ -5,9 +5,9 @@ import { toLeaveUrl } from './connection/client.ts';
 import { LEAVE_TIMEOUT_MS, type LeaveResult, leaveServer } from './connection/leave.ts';
 import { entryConfigPath, findPairing, loadIndex } from './pairings.ts';
 import { resolveDataDir } from './paths.ts';
+import { cliHint } from './policy/local-command.ts';
 import { currentReleaseProof } from './update/proof.ts';
 import { RUNNER_VERSION } from './version.ts';
-import { cliHint } from './policy/local-command.ts';
 
 /** The longest `--timeout` the leave command accepts (seconds). */
 export const MAX_LEAVE_TIMEOUT_SEC = 60;

@@ -20,9 +20,9 @@ import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 import { ensureLocalBranch } from '../git/local-branch.ts';
 import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
 import { httpsRetryFor } from '../git/submodule-https-retry.ts';
+import { cliHint } from '../policy/local-command.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { RemoteAccess } from './remote-access.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /** `https://github.com/acme/My-App.git` -> `My-App`; null when nothing safe is left. */
 export function dirNameFromUrl(url: string): string | null {
@@ -208,8 +208,7 @@ export class RepoCloner {
       return {
         ok: false,
         state: 'needs_manager',
-        error:
-          `this workstation has no repository folder: run \`${cliHint('repos add <path>')}\` and try again`,
+        error: `this workstation has no repository folder: run \`${cliHint('repos add <path>')}\` and try again`,
       };
     mkdirSync(rootDir, { recursive: true });
     const root = realpathSync(rootDir);

@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ReleaseSignPayload, ReleaseSignResult } from '@aom/shared';
 import { z } from 'zod';
+import { cliHint } from '../policy/local-command.ts';
 import type { SigningKey } from '../policy/schema.ts';
 import { policyDir, writeFileAtomic } from '../policy/store.ts';
 import { minisigKeyId, verifyMinisign } from '../update/minisign.ts';
 import { insideRoot } from './release-prepare.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /**
  * Release signing on the workstation that holds the key (R30, route 1). Only the key's PATH is ever stored

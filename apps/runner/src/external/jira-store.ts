@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { type JiraConfig, JiraConfigSchema } from '../config.ts';
-import { SealedFile, type SealedRead, unreadableMessage } from '../secrets/sealed-file.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { SealedFile, type SealedRead, unreadableMessage } from '../secrets/sealed-file.ts';
 
 /**
  * Jira credentials of this workstation (docs/RUNNER.md "Jira on the runner"). `aom-runner jira-connect` writes them to

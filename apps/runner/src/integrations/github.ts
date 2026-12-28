@@ -13,6 +13,7 @@ import {
   privateGhSignOut,
 } from '../forge/private-gh.ts';
 import { privateGhFor } from '../forge/repo-limit.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { registerSecret, unregisterSecret } from '../secrets/redact.ts';
 import type { LoginSpec, ParseResult, Transcript } from './session.ts';
 import { findUrl } from './terminal.ts';
@@ -23,7 +24,6 @@ import {
   type IntegrationFailure,
   type Outcome,
 } from './types.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,198}$/;
 

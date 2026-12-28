@@ -12,8 +12,8 @@ import {
   seal,
   writeSealMarker,
 } from './integrity.ts';
-import { DEFAULT_POLICY, POLICY_FILE, POLICY_FILE_MODE, type Policy, PolicySchema } from './schema.ts';
 import { cliHint } from './local-command.ts';
+import { DEFAULT_POLICY, POLICY_FILE, POLICY_FILE_MODE, type Policy, PolicySchema } from './schema.ts';
 
 /**
  * Where `policy.json` lives (R18-S): `~/.config/aom-runner/`, outside the runner's data directory so a pairing or a

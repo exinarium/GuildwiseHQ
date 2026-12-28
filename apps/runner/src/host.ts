@@ -12,10 +12,10 @@ import {
   setDisabled,
 } from './pairings.ts';
 import { runnerPaths } from './paths.ts';
+import { cliHint } from './policy/local-command.ts';
 import { Runner, type RunnerOptions } from './runner.ts';
 import { clearUnpairedState } from './unpaired.ts';
 import type { UpdateStatus } from './update/updater.ts';
-import { cliHint } from './policy/local-command.ts';
 
 export interface HostOptions {
   root: string;

@@ -588,10 +588,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
           ? `  video transcripts yt-dlp installed in the runner's own folder (${r.detail})`
           : `  video transcripts yt-dlp not installed: ${r.detail}. Later: ${setupHint(deps, 'extras install yt-dlp')}`,
       );
-    } else
-      say(
-        `  video transcripts run later: ${setupHint(deps, 'extras install yt-dlp')}`,
-      );
+    } else say(`  video transcripts run later: ${setupHint(deps, 'extras install yt-dlp')}`);
   } else say('  video transcripts off (yt-dlp not installed)');
   // item 11: the end-to-end test browser in the shared browser cache (opt-in; never a package install, never a failure)
   if (choices.e2eBrowserSupported) {

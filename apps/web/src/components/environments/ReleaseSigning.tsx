@@ -7,6 +7,7 @@ import {
   useUploadSignature,
 } from '../../api/queries/release-signing.ts';
 import { Button, ErrorBox, Spinner } from '../ui.tsx';
+import { anyRunnerCommand } from '../workstations/RunnerCommand.tsx';
 
 /** A target that takes only a signed runner and has no signature for this release yet (the Release button waits for it). */
 export const waitsForSignature = (t: ReleaseSigningTarget) => !!t.signing?.required && t.state !== 'signed';
@@ -29,7 +30,7 @@ export function runnerLine(t: ReleaseSigningTarget): string {
     case 'prepare_failed':
       return `Runner: waiting for signature. Packaging failed${t.error ? `: ${t.error}` : ''}.`;
     case 'signing':
-      return 'Runner: waiting for signature. Approve it on the workstation that holds the key: guildwise-runner approve.';
+      return `Runner: waiting for signature. Approve it on the workstation that holds the key: ${anyRunnerCommand('approve')}.`;
     case 'sign_failed':
       return `Runner: waiting for signature. Not signed on the workstation${t.error ? `: ${t.error}` : ''}.`;
     default:
@@ -161,7 +162,7 @@ function TargetSigning({
               Sign on the workstation
             </Button>
             <span className="ml-2 text-xs text-muted">
-              then approve it there with guildwise-runner approve
+              then approve it there with {anyRunnerCommand('approve')}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">

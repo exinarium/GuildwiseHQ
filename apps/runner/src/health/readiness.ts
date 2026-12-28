@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { EnvironmentReport, RepoCloneResult } from '@aom/shared';
-import { writeFileAtomic } from '../policy/store.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { writeFileAtomic } from '../policy/store.ts';
 
 /**
  * What this computer did to prepare the projects since the runner connected: the clones and the environment checks

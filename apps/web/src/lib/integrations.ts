@@ -11,6 +11,7 @@ import {
   type WorkstationIntegrationsResponse,
 } from '@aom/shared';
 import { BRAND } from '../brand.ts';
+import { anyRunnerCommand } from '../components/workstations/RunnerCommand.tsx';
 
 /** Link to a tile of the Integrations page (`focus=<kind>[:<instance>]`, `connect=1` opens the Connect dialog). */
 export function integrationsLink(
@@ -70,7 +71,8 @@ export function blockReason(
     return `Update to runner >= ${instance !== '' && kind.minRunnerForInstance ? kind.minRunnerForInstance : kind.minRunner} to connect from here; until then run ${integrationCli(kind, instance)}`;
   if (!runner.connected) return `${ctx.workstationName} is offline.`;
   const p = runner.policy;
-  if (p && !p.allowWeb) return 'Turned off on this workstation (guildwise-runner integrations allow-web on)';
+  if (p && !p.allowWeb)
+    return `Turned off on this workstation (${anyRunnerCommand('integrations allow-web on')})`;
   if (scope === 'machine' && p && (!p.primaryPairing || p.machineScopeFromWeb === 'never'))
     return 'This sign-in is shared by every pairing on this machine; connect it from the machine’s primary pairing or from a terminal.';
   return null;

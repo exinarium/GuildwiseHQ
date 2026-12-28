@@ -42,5 +42,7 @@ export function runnerCommandText(
 ): { text: string; known: boolean } {
   if (!SUB_RE.test(sub)) throw new Error(`runner subcommand has characters a shell would interpret: ${sub}`);
   const prefix = runnerCliPrefix(info);
-  return prefix ? { text: `${prefix} ${sub}`, known: true } : { text: `${RUNNER_COMMAND_PLACEHOLDER} ${sub}`, known: false };
+  return prefix
+    ? { text: `${prefix} ${sub}`, known: true }
+    : { text: `${RUNNER_COMMAND_PLACEHOLDER} ${sub}`, known: false };
 }

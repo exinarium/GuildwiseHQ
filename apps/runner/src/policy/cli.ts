@@ -37,6 +37,7 @@ import * as grants from './grants.ts';
 import { GROUP_ID, type HeldRecord, HeldStore, HeldVersionMismatch, heldVersion } from './held.ts';
 import { groupDetail, groupsOf, type HeldGroupView } from './held-groups.ts';
 import { POLICY_KEY_FILE, sealMarkerFor } from './integrity.ts';
+import { cliHint } from './local-command.ts';
 import { MAINTENANCE_WORDS, maintenanceSince, switchMaintenance } from './maintenance.ts';
 import { PasskeyStore } from './passkey-store.ts';
 import { PIN_COMMIT_ALL, type Policy, pinsCommitFor } from './schema.ts';
@@ -50,7 +51,6 @@ import {
   rememberWriteFolders,
   writeFoldersRoom,
 } from './write-folders.ts';
-import { cliHint } from './local-command.ts';
 
 /**
  * The CLI of the local authority (R18-S, R18-D, R22, R30): the only writer of policy.json besides W9's `setup`. Every

@@ -15,6 +15,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { useSetReviewSettings } from '../api/queries/projects.ts';
 import { Badge, Button, Callout, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
+import { anyRunnerCommand } from './workstations/RunnerCommand.tsx';
 
 interface Row {
   key: number;
@@ -57,7 +58,7 @@ function StatusLine({ label, status, testId }: { label: string; status: FeatureS
   );
 }
 
-const STATUS_COMMAND = 'guildwise-runner status-token github';
+const STATUS_COMMAND = `${anyRunnerCommand('status-token github')}`;
 
 /**
  * One read-only line on the hard size check: whether the status is posted on pull requests, and why it is not when a

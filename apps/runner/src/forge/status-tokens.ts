@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { type ZodType, z } from 'zod';
-import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
 
 /** A "size check status token" (a fine-grained token with Commit statuses: write only). Held on this workstation only. */
 export interface StoredStatusToken {

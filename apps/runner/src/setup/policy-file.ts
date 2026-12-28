@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { assertNotAgentSession, checkSeal, keyLost, readPolicyKey, seal } from '../policy/integrity.ts';
+import { cliHint } from '../policy/local-command.ts';
 import {
   DEFAULT_POLICY,
   POLICY_FILE,
@@ -8,7 +9,6 @@ import {
   type Policy,
   PolicySchema,
 } from '../policy/schema.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /** `~/.config/aom-runner/policy.json` of the account the runner runs as (R18-S). */
 export function policyPath(home: string): string {

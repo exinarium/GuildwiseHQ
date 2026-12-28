@@ -77,7 +77,11 @@ export function currentCliContext(env: NodeJS.ProcessEnv = process.env): LocalCl
  * A full local command: `<cli> <verb words> <args>`. Returns null when the result does not match the shared grammar
  * (an argument that would need quoting, an option-looking value, a wrong type): nothing unsafe is ever shown.
  */
-export function localCommand(cli: string | null | undefined, verb: string, args: readonly string[] = []): string | null {
+export function localCommand(
+  cli: string | null | undefined,
+  verb: string,
+  args: readonly string[] = [],
+): string | null {
   if (!cli) return null;
   const cmd = [cli, verb, ...args].join(' ');
   return localCommandOk(cmd) ? cmd : null;

@@ -1,7 +1,7 @@
+import { cliHint } from '../../policy/local-command.ts';
 import type { PasskeyOfferRecord } from '../../policy/passkey-store.ts';
 import type { Policy } from '../../policy/schema.ts';
 import { type Evaluated, single } from '../types.ts';
-import { cliHint } from '../../policy/local-command.ts';
 
 export const PASSKEY_TITLE = 'Approval passkey';
 

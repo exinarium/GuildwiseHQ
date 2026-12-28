@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { type GitConnection, parseRemote, type RepoRef } from '@aom/shared';
+import { cliHint } from '../policy/local-command.ts';
 import { errText, ForgeHttpError, ForgeUnavailableError, isHttps, jsonCall, tokenHelperEnv } from './http.ts';
 import type {
   BranchRules,
@@ -11,7 +12,6 @@ import type {
   OpenChangeInput,
   RemoteRepo,
 } from './types.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 const API = 'api-version=7.1';
 /** Azure DevOps resource id for Entra access tokens (`az account get-access-token --resource`). */

@@ -49,7 +49,9 @@ describe('runnerCommandText', () => {
   it('shows a placeholder, never a bare program name, when unknown', () => {
     const r = runnerCommandText(null, 'doctor');
     expect(r).toEqual({ text: `${RUNNER_COMMAND_PLACEHOLDER} doctor`, known: false });
-    expect(RUNNER_COMMAND_HELP).toMatch(/sudo -u <runner user> -H <its home>\/\.local\/bin\/guildwise-runner/);
+    expect(RUNNER_COMMAND_HELP).toMatch(
+      /sudo -u <runner user> -H <its home>\/\.local\/bin\/guildwise-runner/,
+    );
   });
 
   it('refuses a subcommand with shell characters', () => {
@@ -72,6 +74,7 @@ describe('hello.local.shortCli', () => {
   it('matches the runner user names', () => {
     for (const n of ['guildwise-runner', 'guildwise-runner-uat', 'guildwise-runner-a1'])
       expect(SHORT_CLI_RE.test(n), n).toBe(true);
-    for (const n of ['guildwise-runner-', 'root', 'guildwise-runner-Uat']) expect(SHORT_CLI_RE.test(n), n).toBe(false);
+    for (const n of ['guildwise-runner-', 'root', 'guildwise-runner-Uat'])
+      expect(SHORT_CLI_RE.test(n), n).toBe(false);
   });
 });

@@ -4,10 +4,10 @@ import { adminDirOf, currentUser, instanceOfUser } from '../setup/admin-command.
 import { SHARED_SOCKET_RE } from '../setup/options.ts';
 import { writeDockerChoice } from './docker-env.ts';
 import { assertNotAgentSession } from './integrity.ts';
+import { cliHint } from './local-command.ts';
 import { SHARED_HOST_RE } from './schema.ts';
 import { type DockerSocketFact, type HostFacts, probeHost } from './startup.ts';
 import type { PolicyStore } from './store.ts';
-import { cliHint } from './local-command.ts';
 
 /**
  * installer-policy-seal: `guildwise-runner policy record-shared-docker`. The runner records the accepted shared rootless

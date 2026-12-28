@@ -10,8 +10,8 @@ import {
 } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Policy } from './schema.ts';
 import { cliHint } from './local-command.ts';
+import type { Policy } from './schema.ts';
 
 /**
  * The start-up check (R18-P, R21): at start and again after `welcome`. A runner whose user is root-equivalent (uid 0,
@@ -113,8 +113,7 @@ export type StartupDecision =
   | { action: 'warn'; reasons: string[] }
   | { action: 'refuse'; reason: string };
 
-export const STARTUP_FIX =
-  `reinstall with the dedicated runner user (--runner-user dedicated), or confirm on the machine with \`${cliHint('setup')}\` (typed confirmation)`;
+export const STARTUP_FIX = `reinstall with the dedicated runner user (--runner-user dedicated), or confirm on the machine with \`${cliHint('setup')}\` (typed confirmation)`;
 
 export function decideStartup(i: {
   facts: HostFacts;

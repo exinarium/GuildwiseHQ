@@ -10,6 +10,7 @@ import {
   ownerSignInDirs,
 } from '../devops/home-secrets.ts';
 import { commonDirFence, gitWriteScope, protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
+import { cliHint } from '../policy/local-command.ts';
 import {
   TEST_SERVICE_ROLES,
   TEST_SERVICES_SETTING,
@@ -23,7 +24,6 @@ import {
   scanMasksFor,
   secretReadDenies,
 } from './read-only-dirs.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /**
  * What an agent session may touch, expressed in Claude Code's own settings (verified against

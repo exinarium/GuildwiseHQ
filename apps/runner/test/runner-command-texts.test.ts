@@ -120,14 +120,20 @@ describe('runner command texts', () => {
 
   it('fails on a planted broken text', () => {
     expect(
-      scanText('apps/web/src/pages/Planted.tsx', "const t = 'Run `guildwise-runner passkey trust` on the computer';"),
+      scanText(
+        'apps/web/src/pages/Planted.tsx',
+        "const t = 'Run `guildwise-runner passkey trust` on the computer';",
+      ),
     ).toHaveLength(1);
     expect(
-      scanText('docs/PLANTED.md', 'Run `sudo -u guildwise-runner-uat -H guildwise-runner approvals passkey add`.'),
+      scanText(
+        'docs/PLANTED.md',
+        'Run `sudo -u guildwise-runner-uat -H guildwise-runner approvals passkey add`.',
+      ),
     ).toEqual([expect.objectContaining({ rule: 1 })]);
-    expect(scanText('apps/server/src/installer/templates/common.sh', '  say "Run guildwise-runner doctor"')).toHaveLength(
-      1,
-    );
+    expect(
+      scanText('apps/server/src/installer/templates/common.sh', '  say "Run guildwise-runner doctor"'),
+    ).toHaveLength(1);
   });
 
   it('does not flag working forms, comments or the runner user name', () => {
@@ -138,7 +144,9 @@ describe('runner command texts', () => {
       ),
     ).toEqual([]);
     expect(scanText('apps/runner/src/x.ts', '// guildwise-runner setup writes the policy')).toEqual([]);
-    expect(scanText('apps/runner/src/x.ts', "const t = 'runs as guildwise-runner and keeps its files';")).toEqual([]);
+    expect(
+      scanText('apps/runner/src/x.ts', "const t = 'runs as guildwise-runner and keeps its files';"),
+    ).toEqual([]);
     expect(scanText('apps/runner/src/x.ts', 'const t = `${cliHint("setup")}`;')).toEqual([]);
     expect(
       scanText(

@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { macBoxMissing, SANDBOX_EXEC } from '../box/macos-launch.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { type RunnerChromiumStatus, runnerChromiumStatus } from '../toolchain/playwright.ts';
 import { toolchainsRoot } from '../toolchain/user-install.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /** Where the runner's verified Chromium is, or why there is none (the PDF renderer and the browser tool share it). */
 export type RunnerBrowserBuild =

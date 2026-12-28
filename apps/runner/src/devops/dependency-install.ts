@@ -15,6 +15,7 @@ import { basename, delimiter, dirname, isAbsolute, join, posix, resolve, sep } f
 import { type IpcRpcResponse, parseYamlDocumentsLimited, parseYamlLimited } from '@aom/shared';
 import { underRoot } from '../box/folder-check.ts';
 import { allowScriptsHint } from '../policy/installs.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { maskedPaths, SERVICE_HOME, sandboxCommand } from '../runs/sandbox.ts';
 import { HOST_LOCALE_CA_ENV } from '../runs/sandbox-env.ts';
 import { startEgressProxy } from '../sandbox/egress-proxy.ts';
@@ -22,7 +23,6 @@ import { cacheEnv, ensureSharedCaches } from '../sandbox/sandbox.ts';
 import { BREW_BIN_DIRS, type Executor, userBinDirs } from '../toolchain/exec.ts';
 import { pnpmRefusal, pnpmVersionAt, pnpmVulnerable } from '../toolchain/pnpm.ts';
 import { NO_PM_SWITCH } from './install-env.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 /**
  * A project package install for a card's worktree, run by the DevOps side of the runner (owner 2026-11-21: "Devops is

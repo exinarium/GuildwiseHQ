@@ -10,6 +10,7 @@ import {
   useWakeCloud,
 } from '../../api/queries/cloud.ts';
 import { Badge, Button, Callout, ConfirmDialog, Dialog, Panel, Select, TextInput, useToast } from '../ui.tsx';
+import { anyRunnerCommand } from './RunnerCommand.tsx';
 
 const STATE_LABEL: Record<
   CloudWorkstation['state'],
@@ -141,7 +142,7 @@ function CloudCard({ c, canManage }: { c: CloudWorkstation; canManage: boolean }
             Last step: sign in to Claude on the server. Connect with SSH and run{' '}
             <code className="rounded bg-sunken px-1">
               {c.authMode === 'api_key'
-                ? 'read -rs K; printf %s "$K" | guildwise-runner auth api-key'
+                ? `read -rs K; printf %s "$K" | ${anyRunnerCommand('auth api-key')}`
                 : 'claude'}
             </code>
             . Guildwise never sees it. A VPS is always on; start and stop it at your VPS company.

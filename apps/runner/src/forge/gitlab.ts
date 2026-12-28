@@ -1,4 +1,5 @@
 import type { GitConnection, RepoRef } from '@aom/shared';
+import { cliHint } from '../policy/local-command.ts';
 import {
   errText,
   ForgeHttpError,
@@ -20,7 +21,6 @@ import type {
   OpenChangeInput,
   RemoteRepo,
 } from './types.ts';
-import { cliHint } from '../policy/local-command.ts';
 
 interface GlProject {
   path_with_namespace: string;

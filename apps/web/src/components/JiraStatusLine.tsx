@@ -2,6 +2,7 @@ import type { WorkstationDto } from '@aom/shared';
 import { Link } from 'react-router';
 import { integrationsLink } from '../lib/integrations.ts';
 import { Badge } from './ui.tsx';
+import { RunnerCommand } from './workstations/RunnerCommand.tsx';
 
 /**
  * Jira on this workstation (docs/RUNNER.md "Jira on the runner"): whether the runner holds credentials that Jira accepts.
@@ -44,7 +45,7 @@ export function JiraStatusLine({ w }: { w: WorkstationDto }) {
         <p className="mt-2 text-subtle">
           {s?.state === 'refused' && s.detail ? `${s.detail}. ` : ''}
           Agents read the files attached to a Jira ticket through this runner. On the workstation run{' '}
-          <code className="font-mono text-xs">guildwise-runner jira-connect</code>; the API token stays there.
+          <RunnerCommand w={null} sub="jira-connect" />; the API token stays there.
         </p>
       )}
     </div>

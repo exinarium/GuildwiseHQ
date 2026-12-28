@@ -120,7 +120,9 @@ describe.each([
     expect(admin.runnerCmd(m.sys, L, u, 'setup')).toBe(`${L.user} setup`);
     // another runner user on the same computer never gets this runner's command
     const other = { ...u, name: `${u.name}-x` };
-    expect(admin.runnerCmd(m.sys, L, other, 'setup')).toMatch(/^sudo -u \S+ -H \/\S+\/\.local\/bin\/guildwise-runner setup$/);
+    expect(admin.runnerCmd(m.sys, L, other, 'setup')).toMatch(
+      /^sudo -u \S+ -H \/\S+\/\.local\/bin\/guildwise-runner setup$/,
+    );
   });
 
   it('creates a missing /usr/local/bin root-owned 0755 and writes the command root-owned 0755', async () => {

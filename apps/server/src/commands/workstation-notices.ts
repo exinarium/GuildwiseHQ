@@ -9,9 +9,9 @@ import {
   localCommandOk,
   McpServerInfoSchema,
   mcpSignInInstruction,
-  streamId,
   type RunnerCliInfo,
   runnerCommandText,
+  streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';

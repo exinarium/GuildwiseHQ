@@ -32,8 +32,8 @@ import {
   SAFETY_STATE_FEATURE,
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
-  streamId,
   SHORT_CLI_FEATURE,
+  streamId,
   TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';

@@ -11,6 +11,7 @@ import { useClaudeAccount, useSetClaudeAccount } from '../api/queries/projects.t
 import { focusOf, integrationsLink } from '../lib/integrations.ts';
 import { formatUntil } from './UsageLimitBanner.tsx';
 import { Badge, Button, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
+import { anyRunnerCommand } from './workstations/RunnerCommand.tsx';
 
 const MAIN = '';
 const NEW = '__new__';
@@ -48,12 +49,12 @@ export function stationStatus(
     case 'needs_owner':
       return {
         tone: 'bad',
-        text: `Needs setup on the machine: run "guildwise-runner accounts add ${key}" and then "guildwise-runner accounts login ${key}".`,
+        text: `Needs setup on the machine: run "${anyRunnerCommand(`accounts add ${key}`)}" and then "${anyRunnerCommand(`accounts login ${key}`)}".`,
       };
     case 'failed':
       return {
         tone: 'bad',
-        text: `Could not be set up. Run "guildwise-runner accounts add ${key}" on the machine.`,
+        text: `Could not be set up. Run "${anyRunnerCommand(`accounts add ${key}`)}" on the machine.`,
       };
     case 'awaiting_login':
       return {

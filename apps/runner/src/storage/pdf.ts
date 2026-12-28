@@ -1,6 +1,6 @@
 import { resolveRunnerBrowser } from '../browser/status.ts';
-import type { RunnerChromiumStatus } from '../toolchain/playwright.ts';
 import { cliHint } from '../policy/local-command.ts';
+import type { RunnerChromiumStatus } from '../toolchain/playwright.ts';
 
 /** Why a PDF copy could not be made. The code is all that is ever logged or returned: never the HTML. */
 export type PdfFailure = 'pdf_unavailable' | 'pdf_failed' | 'pdf_timeout';

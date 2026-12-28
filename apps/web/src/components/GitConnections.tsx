@@ -20,6 +20,7 @@ import { copyText } from '../lib/secure.ts';
 import { GitHubConfirmLine } from './github/GitHubConfirmLine.tsx';
 import { GitHubConnect } from './github/GitHubConnect.tsx';
 import { Badge, Button, ErrorBox, TextInput, useToast } from './ui.tsx';
+import { anyRunnerCommand, RunnerCommand } from './workstations/RunnerCommand.tsx';
 
 /**
  * The host's own "add an SSH key" page. GitHub's new-key page takes no key in its address, so the key is copied first
@@ -177,7 +178,7 @@ export function SshPanel({
   const [repoUrl, setRepoUrl] = useState('');
   const base = { workstationId: w.id, provider, ...(host ? { host } : {}) };
   const check = ssh?.check;
-  const cmd = `guildwise-runner git-connect ${provider} --ssh`;
+  const cmd = `${anyRunnerCommand(`git-connect ${provider} --ssh`)}`;
   const keyOk = key !== 'path' || keyPath.trim().length > 0;
   return (
     <div
@@ -345,8 +346,8 @@ export function GitConnectionsPanel({ w }: { w: WorkstationDto }) {
       </p>
       {!w.git || w.git.connections.length === 0 ? (
         <p className="text-subtle">
-          Not reported yet (needs a current runner). Run{' '}
-          <code className="font-mono text-xs">guildwise-runner git-connect github</code> to set one up.
+          Not reported yet (needs a current runner). Run <RunnerCommand w={null} sub="git-connect github" />{' '}
+          to set one up.
         </p>
       ) : null}
       <ul className="flex flex-col gap-2">
