@@ -1039,7 +1039,7 @@ export function blockedText(
   return {
     title: `DevOps is waiting: "${label}" is off on ${workstationName}`,
     body: [
-      `${agentName} needs "${label}" for this request, and that switch is off for the workstation ${workstationName}. The request waits (nothing is retried) and continues by itself once the switch is on.`,
+      `${agentName} needs "${label}" for this request, and that switch is off for the computer ${workstationName}. The request waits (nothing is retried) and continues by itself once the switch is on.`,
       `Turn it on: Workstations page, ${workstationName}, DevOps engineer, tick "${label}".`,
       ...(command && sw === 'allowInstall'
         ? [
@@ -2091,7 +2091,7 @@ export function cardFenceNotice(shift: Row, violations: { rule: string; detail: 
           kind: 'alert',
           subkind: DESK_SUBKIND.devopsCardWorktree,
           title: 'DevOps changed a card worktree: check it by hand',
-          body: `The DevOps engineer changed a card's working folder, which it never may. The workstation undid what it could, but not everything: please look at the folder named below before the card goes on.\n\n${v.detail.slice(0, 3000)}`,
+          body: `The DevOps engineer changed a card's working folder, which it never may. The Guildwise app undid what it could, but not everything: please look at the folder named below before the card goes on.\n\n${v.detail.slice(0, 3000)}`,
           options: [],
           blocking: false,
           pinned: true,

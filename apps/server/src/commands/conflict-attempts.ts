@@ -230,7 +230,7 @@ export async function hygieneConflictEvents(
       kind: 'escalation',
       subkind: DESK_SUBKIND.conflictUnresolved,
       title: `${repo.name}: ${wb} and its remote still conflict`,
-      body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine ${wb} with its remote and could not.\n\n${detail}\n\norigin/${wb} may also have been rewritten (force-pushed) in a way the runner could not recognise. Someone has to combine them in ${repo.localPath}.`,
+      body: `DevOps tried ${MAX_CONFLICT_ATTEMPTS} times to combine ${wb} with its remote and could not.\n\n${detail}\n\norigin/${wb} may also have been rewritten (force-pushed) in a way the Guildwise app could not recognise. Someone has to combine them in ${repo.localPath}.`,
       pinned: true,
       choices: repoConflictChoices(),
     });
@@ -413,7 +413,7 @@ async function noEngineerConflictEvents(
     kind: 'escalation',
     subkind: DESK_SUBKIND.conflictUnresolved,
     title: `${repo.name}: ${wb} and its remote conflict`,
-    body: `Routine repository housekeeping could not combine ${wb} with its remote and forced nothing.\n\n${detail}\n\nThere is no DevOps engineer for this organization on that workstation, so nobody was asked. Someone has to combine them in ${repo.localPath}; the next routine run syncs again once it is resolved.`,
+    body: `Routine repository housekeeping could not combine ${wb} with its remote and forced nothing.\n\n${detail}\n\nThere is no DevOps engineer for this organization on that computer, so nobody was asked. Someone has to combine them in ${repo.localPath}; the next routine run syncs again once it is resolved.`,
     pinned: true,
   });
 }

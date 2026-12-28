@@ -1416,7 +1416,7 @@ async function pauseLaneEvents(
 }
 
 const pausedBody = (why: string) =>
-  `${why}. The waiting cards stay in the queue; nothing lands untested. Fix the merge-check service on the workstation (or raise its limit), then resume.`;
+  `${why}. The waiting cards stay in the queue; nothing lands untested. Fix the merge-check service on the computer (or raise its limit), then resume.`;
 
 /**
  * One open Desk item per lane (DevOps fixes the service or raises the limit; the answer resumes it). An open item with
@@ -1481,8 +1481,7 @@ const resolveItem = (lane: Lane, deskItemId: string, note: string): AppendInput 
   scope: projectScope(lane.orgId, lane.projectId),
 });
 
-const WORKSTATION_BACK_NOTE =
-  'The workstation offers the merge check again; the waiting cards are tested now.';
+const WORKSTATION_BACK_NOTE = 'The computer offers the merge check again; the waiting cards are tested now.';
 
 /**
  * Held cards are told on the Desk (one item per lane, cause no_workstation); when nothing in the lane can move the lane
@@ -1497,14 +1496,14 @@ async function tellBlocked(ctx: Ctx, tx: Tx, lane: Lane, state: LaneBlockage): P
   }
   const wsIds = [...new Set(state.blocked.map((e) => e.workstation_id as string))];
   const wss = await rows(tx, 'SELECT id, name FROM workstations WHERE id = ANY($1::uuid[])', [wsIds]);
-  const names = wsIds.map((id) => wss.find((w) => w.id === id)?.name ?? 'a removed workstation').join(', ');
+  const names = wsIds.map((id) => wss.find((w) => w.id === id)?.name ?? 'a removed computer').join(', ');
   const refs = state.blocked.map((e) => e.card_ref as string);
   const listed =
     refs.slice(0, MAX_LISTED_CARDS).join(', ') +
     (refs.length > MAX_LISTED_CARDS ? ` and ${refs.length - MAX_LISTED_CARDS} more` : '');
   const repo = await one(tx, 'SELECT name FROM project_repos WHERE id=$1', [lane.repoId]);
   const note = `${names} is offline or no longer offers the merge check (${MERGE_CHECK_CAPABILITY}); waiting: ${listed}`;
-  const body = `The merge check queue of ${repo?.name ?? 'the repository'} on ${lane.branch} cannot go on with ${listed}: ${names} is offline or no longer offers the merge check (${MERGE_CHECK_CAPABILITY}). A card branch is only on its home workstation, so no other workstation can test these cards. Nothing lands untested. When ${names} is back with the merge-check service, the lane goes on by itself and this item closes.`;
+  const body = `The merge check queue of ${repo?.name ?? 'the repository'} on ${lane.branch} cannot go on with ${listed}: ${names} is offline or no longer offers the merge check (${MERGE_CHECK_CAPABILITY}). A card branch is only on its home computer, so no other computer can test these cards. Nothing lands untested. When ${names} is back with the merge-check service, the lane goes on by itself and this item closes.`;
   const events = state.canMove
     ? await ensurePauseItem(tx, lane, 'no_workstation', body)
     : await pauseLaneEvents(tx, lane, 'no_workstation', note, body);
@@ -2325,7 +2324,7 @@ async function reportStalledEntries(ctx: Ctx): Promise<void> {
             kind: 'alert',
             subkind: MERGE_CHECK_STALLED_SUBKIND,
             title: `${e.card_ref} has made no merge-check progress for ${hours} hours`,
-            body: `${e.card_ref} waits in the merge check queue of ${lane.branch} (status ${e.status}) and nothing in its lane moved for ${hours} hours.${e.note ? ` Last note: ${e.note}.` : ''} Home workstation: ${ws?.name ?? 'unknown'}. Nothing lands untested; this item closes by itself once the entry moves.`,
+            body: `${e.card_ref} waits in the merge check queue of ${lane.branch} (status ${e.status}) and nothing in its lane moved for ${hours} hours.${e.note ? ` Last note: ${e.note}.` : ''} Home computer: ${ws?.name ?? 'unknown'}. Nothing lands untested; this item closes by itself once the entry moves.`,
             projectId: lane.projectId,
             cardId: e.card_id,
             data: { mergeCheck: { repoId: lane.repoId, branch: lane.branch, entryId: e.id } },

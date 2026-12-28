@@ -380,7 +380,7 @@ export function mergeApprovalEvents(
             kind: 'approval',
             subkind: DESK_SUBKIND.largeMerge,
             title: `Approve merge of ${card.ref}: ${card.title}`,
-            body: `${gatedLanding ? `The agent that built ${card.ref} is set to ask before its work lands. ` : ''}${isHighRisk(card) ? `${card.ref} was rated HIGH risk by the reviewer (${riskOf(card)?.analysis.slice(0, 600) ?? ''}). ` : ''}${card.ref} is a ${card.risk_tier === 'large' ? 'large change (two reviewers approved)' : 'change'}. ${action === 'merge' ? `Approving merges ${card.branch_name} into the working branch (${card.base_branch ?? 'main'}); the runner does it, then a full E2E suite runs on the result.` : `Approving lets the runner land it as a ${action === 'pr' ? 'pull request' : 'pushed branch'}.`}`,
+            body: `${gatedLanding ? `The agent that built ${card.ref} is set to ask before its work lands. ` : ''}${isHighRisk(card) ? `${card.ref} was rated HIGH risk by the reviewer (${riskOf(card)?.analysis.slice(0, 600) ?? ''}). ` : ''}${card.ref} is a ${card.risk_tier === 'large' ? 'large change (two reviewers approved)' : 'change'}. ${action === 'merge' ? `Approving merges ${card.branch_name} into the working branch (${card.base_branch ?? 'main'}); the Guildwise app does it, then a full E2E suite runs on the result.` : `Approving lets the Guildwise app land it as a ${action === 'pr' ? 'pull request' : 'pushed branch'}.`}`,
             options: [],
             blocking: false,
             pinned: true,

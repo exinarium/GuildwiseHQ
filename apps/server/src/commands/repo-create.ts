@@ -666,7 +666,7 @@ export async function applyRepoCreateResult(
               kind: 'alert',
               subkind: DESK_SUBKIND.repoCreateFailed,
               title: `Could not create repository ${req.name}`,
-              body: `${failure}\n\nNothing was added to project ${req.project_key}. Once this is fixed, retry here (the same request is run again on your workstation) or dismiss this and ask the agent to request it again.`,
+              body: `${failure}\n\nNothing was added to project ${req.project_key}. Once this is fixed, retry here (the same request is run again on your computer) or dismiss this and ask the agent to request it again.`,
               options: [
                 { id: 'retry', label: 'Retry' },
                 { id: 'dismiss', label: 'Dismiss' },

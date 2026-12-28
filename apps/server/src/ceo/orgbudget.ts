@@ -1,6 +1,7 @@
 import type { Ctx } from '../context.ts';
 import { inCurrency, monthOf, orgCostCtx } from '../costs/index.ts';
 import { exec, one } from '../db/sql.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { notifyOwner } from './notify.ts';
 import type { CeoState } from './state.ts';
 
@@ -52,22 +53,24 @@ export async function checkOrgBudget(
     await fn();
   };
   if (state.percent >= 80)
-    await once(`orgbudget80:${state.month}`, () =>
-      notifyOwner(ctx, ceo.orgId, {
+    await once(`orgbudget80:${state.month}`, async () => {
+      const name = await ceoName(ctx.pool, ceo.orgId);
+      return notifyOwner(ctx, ceo.orgId, {
         kind: 'needs_you',
         title: `The organization used ${state.percent}% of its monthly budget`,
-        text: `Spending this month is at ${state.percent}% of the budget you set for the organization. At 100% the CEO only writes the daily report and answers in chat until next month, or until you raise the budget on the CEO page.`,
+        text: `Spending this month is at ${state.percent}% of the budget you set for the organization. At 100% ${name} only writes the daily report and answers in chat until next month, or until you raise the budget on the CEO page.`,
         subject: `orgbudget80:${state.month}`,
-      }),
-    );
+      });
+    });
   if (state.percent >= 100)
-    await once(`orgbudget100:${state.month}`, () =>
-      notifyOwner(ctx, ceo.orgId, {
+    await once(`orgbudget100:${state.month}`, async () => {
+      const name = await ceoName(ctx.pool, ceo.orgId);
+      return notifyOwner(ctx, ceo.orgId, {
         kind: 'urgent',
-        title: 'The organization budget is used up: the CEO is in minimal mode',
-        text: 'The monthly organization budget is used up. The CEO now only writes the daily report and answers in chat. Project budgets and agents are not affected by this setting. Raise the budget on the CEO page to let it act again.',
+        title: `The organization budget is used up: ${name} is in minimal mode`,
+        text: `The monthly organization budget is used up. ${name} now only writes the daily report and answers in chat. Project budgets and the team are not affected by this setting. Raise the budget on the CEO page to let ${name} act again.`,
         subject: `orgbudget100:${state.month}`,
-      }),
-    );
+      });
+    });
   return { minimal: state.percent >= 100, state };
 }

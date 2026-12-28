@@ -128,3 +128,68 @@ describe('error messages the web shows use the plain words', () => {
     );
   });
 });
+
+describe('every desk and push notice the server raises uses the plain words', () => {
+  const SRC = join(import.meta.dirname, '../src');
+  /**
+   * Texts written for agents (packs, the gateways, the CEO's own tools) are not for people; a data migration ran once
+   * in the past and raises nothing new.
+   */
+  const AGENT_FACING =
+    /^(assistant|runner-gateway|public-api|browser-gateway|data-migrations)\/|^ceo\/(gateway|diagnostics|actions)/;
+  /** A file that raises a notice for a person. */
+  const RAISES = /\b(DeskItemCreated|raiseOrCoalesce|notifyUsers|notifyOwner)\b/;
+  /** Kept as they are: an end-to-end test looks for this exact title. */
+  const KEPT = ['waits for a workstation`'];
+
+  /** The literal text of each `title:` / `body:` property, without interpolations and the commands it shows. */
+  const literals = (src: string): string[] => {
+    const lines = src.split('\n');
+    const out: string[] = [];
+    lines.forEach((line, i) => {
+      const m = /^\s*(title|body):\s*(.*)$/.exec(line);
+      if (!m) return;
+      // a value that starts on the next lines (a ternary or a concatenation) is read up to its end
+      let value = m[2] ?? '';
+      for (let j = i + 1; j < lines.length && !/,\s*$/.test(value); j++) value += `\n${lines[j]}`;
+      if (!/[`'"]/.test(value)) return;
+      out.push(value);
+    });
+    return out;
+  };
+  const clean = (v: string) => {
+    let s = v.replace(/\\`[^`\\]*\\`/g, '…');
+    for (let k = 0; k < 4; k++) s = s.replace(/\$\{[^{}]*\}/g, '…');
+    return s;
+  };
+
+  it('no title or body literal names a workstation, the runner, the installer, a sandbox or "your CEO"', () => {
+    const files = (readdirSync(SRC, { recursive: true }) as string[]).filter(
+      (f) => f.endsWith('.ts') && !AGENT_FACING.test(f),
+    );
+    const found: string[] = [];
+    for (const f of files) {
+      const src = readFileSync(join(SRC, f), 'utf8');
+      if (!RAISES.test(src)) continue;
+      for (const v of literals(src)) {
+        if (KEPT.some((k) => v.includes(k))) continue;
+        const text = clean(v);
+        // only the quoted parts: identifiers such as ws.runner_version or workstationName are code, not words
+        const quoted = (text.match(/`[^`]*`|'[^'\n]*'|"[^"\n]*"/g) ?? []).join(' ');
+        if (OLD_WORDS.test(quoted)) found.push(`${f}: ${v.trim().slice(0, 120)}`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
+  it('the scan catches an old word and leaves commands and interpolations alone', () => {
+    const src = [
+      "  title: 'Approvals page could not start on a workstation',",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text being scanned
+      '  body: `Run \\`guildwise-runner approvals port\\` on ${workstation} (${ws.runner_version}).`,',
+    ].join('\n');
+    const [title, body] = literals(src).map(clean);
+    expect(title).toMatch(OLD_WORDS);
+    expect(body).not.toMatch(OLD_WORDS);
+  });
+});

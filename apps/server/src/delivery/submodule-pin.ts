@@ -91,7 +91,7 @@ export async function requestSubmodulePin(
         subkind: 'submodule_pin',
         subjectKey: pinSubject(p.projectId, p.deployRepo.id),
         title: `${project.key}: the ${source.name} pin in ${p.deployRepo.name} was not updated`,
-        body: `A card merged into ${source.name}. ${p.deployRepo.name} was deployed as it is, because the runner on its workstation (${holders[0]?.runner_version ?? 'unknown version'}) is older than ${MIN_RUNNER_FOR_SUBMODULE_PIN} and cannot move a submodule pin. Update the runner, or move the pin by hand.`,
+        body: `A card merged into ${source.name}. ${p.deployRepo.name} was deployed as it is, because the Guildwise app on its computer (${holders[0]?.runner_version ?? 'unknown version'}) is older than ${MIN_RUNNER_FOR_SUBMODULE_PIN} and cannot move a submodule pin. Update the Guildwise app, or move the pin by hand.`,
         data: { projectId: p.projectId, repoId: p.deployRepo.id, sourceRepoId: source.id },
       });
     return 'unsupported';
@@ -209,7 +209,7 @@ export async function applySubmodulePinResult(
     subkind: 'submodule_pin',
     subjectKey: pinSubject(projectId, repoId),
     title: `${project.key}: the pin in ${repo?.name ?? 'the deploy repository'} could not be updated`,
-    body: `A card merged, but ${repo?.name ?? 'the deploy repository'} could not be pointed at the merge, so ${envs.join(', ') || 'the environment'} was not deployed (it would run code that does not match the merge). ${why}${r?.protectedBranch ? ' The working branch is protected: let the runner push to it, or move the pin by hand.' : ''}`,
+    body: `A card merged, but ${repo?.name ?? 'the deploy repository'} could not be pointed at the merge, so ${envs.join(', ') || 'the environment'} was not deployed (it would run code that does not match the merge). ${why}${r?.protectedBranch ? ' The working branch is protected: let the Guildwise app push to it, or move the pin by hand.' : ''}`,
     data: {
       projectId,
       repoId,

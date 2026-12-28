@@ -2155,7 +2155,7 @@ async function raiseRejectionStormItem(
       kind: 'alert',
       subkind: 'worktree_rejections',
       title: `${card.ref} keeps being turned away: ${rejection.reason.replaceAll('_', ' ')}`,
-      body: `The runner rejected the shifts of ${card.ref} (${card.title}) ${streak} times in a row for the same reason: ${rejection.detail}. The dispatcher holds the card back for longer after each rejection. Fix the cause on the workstation (the repository, its worktree, the runtime), or release the back-off on the card page to retry now.`,
+      body: `The Guildwise app turned down the shifts of ${card.ref} (${card.title}) ${streak} times in a row for the same reason: ${rejection.detail}. The dispatcher holds the card back for longer after each rejection. Fix the cause on the computer (the repository, its worktree, the runtime), or release the back-off on the card page to retry now.`,
       cardId: card.id,
       projectId: card.project_id,
       data: { reason: rejection.reason, detail: rejection.detail },
