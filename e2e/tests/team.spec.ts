@@ -228,7 +228,10 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
   await expect(page.getByTestId('estimate-note').first()).toBeVisible();
   await expect(page.getByTestId('shift-limit-link').first()).toHaveAttribute('href', /\/workstations\?open=/);
   await page.getByTestId('change-plan').first().click();
-  await page.getByTestId('plan-picker').getByRole('radio', { name: /Claude Max 5x/ }).check();
+  await page
+    .getByTestId('plan-picker')
+    .getByRole('radio', { name: /Claude Max 5x/ })
+    .check();
   await page.getByTestId('plan-picker').getByRole('button', { name: 'Save' }).click();
   await expect(page.getByTestId('account-plan-line').first()).toContainText(
     'Claude Max 5x · 3 agents at once',
