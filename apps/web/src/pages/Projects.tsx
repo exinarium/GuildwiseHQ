@@ -65,8 +65,8 @@ import {
   OfficeRefusalNotice,
 } from '../components/workstations/OfficeOnly.tsx';
 import { departmentsOf, inDepartment } from '../lib/designer.ts';
-import { integrationsLink } from '../lib/integrations.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { CONNECT_IT, keepHere, NOT_CONNECTED_CALLOUT } from '../words/local-code.ts';
 import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words.ts';
@@ -548,7 +548,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
             <legend className="mb-1.5 text-sm font-medium text-fg">Code lives in</legend>
             <p className="-mt-1 text-sm text-muted" data-testid="github-not-connected">
               {NOT_CONNECTED_CALLOUT}{' '}
-              <Link className="underline" to={integrationsLink(keepers[0]?.id, 'github', { connect: true })}>
+              <Link className="underline" to={serviceLink(keepers[0]?.id, 'github', { connect: true })}>
                 {CONNECT_IT}
               </Link>
             </p>

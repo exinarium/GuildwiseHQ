@@ -43,14 +43,14 @@ export function requestRotatedToken(opts: {
       }
     });
     ws.on('unexpected-response', (_req, res) =>
-      done(new Error(`the server rejected the runner token (HTTP ${res.statusCode})`)),
+      done(new Error(`the server rejected the token of this computer (HTTP ${res.statusCode})`)),
     );
     ws.on('error', (err) => done(err));
     ws.on('close', (code) =>
       done(
         new Error(
           code === WS_CLOSE.unauthorized || code === WS_CLOSE.forbidden
-            ? 'the server rejected the runner token'
+            ? 'the server rejected the token of this computer'
             : `connection closed (${code}) before a new token arrived`,
         ),
       ),

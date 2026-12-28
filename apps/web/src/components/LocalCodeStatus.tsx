@@ -1,7 +1,7 @@
 import type { ProjectRepoDto } from '@aom/shared';
 import { Link } from 'react-router';
 import { useMoveRepoToHost } from '../api/queries/projects.ts';
-import { integrationsLink } from '../lib/integrations.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import {
   CODE_ON_COMPUTER_TEXT,
   CONNECT_GITHUB,
@@ -57,10 +57,7 @@ export function LocalCodeStatus({
       {status === 'waiting_for_host' && (
         <p role="status" data-testid="move-waiting">
           <span className="font-medium text-fg">{WAITING_FOR_SIGN_IN}</span>{' '}
-          <Link
-            className="underline"
-            to={integrationsLink(repo.local.workstationId, 'github', { connect: true })}
-          >
+          <Link className="underline" to={serviceLink(repo.local.workstationId, 'github', { connect: true })}>
             {CONNECT_GITHUB}
           </Link>
         </p>

@@ -1,6 +1,6 @@
 import { aiPlanTableOf } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -11,6 +11,7 @@ import {
   ComputerPlans,
   RunOutCard,
 } from '../components/ai-capacity/AccountCapacity.tsx';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 import { AiPlans } from '../pages/AiPlans.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
 
@@ -121,6 +122,37 @@ describe('AccountCapacity', () => {
     ).toBeInTheDocument();
   });
 
+  it('waits with the Checking indicator; after the time-out says so, Try again asks again, a late report still shows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      capacity = { org: { state: 'unknown' }, accounts: [] };
+      wrap(<AccountCapacity scope="claude-code" workstationId={WS} />);
+      const wait = await screen.findByTestId('account-capacity-status');
+      expect(wait).toHaveAttribute('role', 'status');
+      expect(wait).toHaveTextContent('Checking…');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+      });
+      expect(wait).toHaveTextContent('The computer has not answered yet.');
+      const before = fetchMock.mock.calls.filter(([u]) => String(u) === '/api/ai-capacity').length;
+      await userEvent
+        .setup({ advanceTimers: vi.advanceTimersByTime })
+        .click(screen.getByRole('button', { name: 'Try again' }));
+      expect(wait).toHaveTextContent('Checking…');
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.filter(([u]) => String(u) === '/api/ai-capacity').length).toBeGreaterThan(
+          before,
+        ),
+      );
+      capacity = { org: { state: 'known', seats: 10, label: 'Claude' }, accounts: [acct()] };
+      expect(
+        await screen.findByText('Room for about 10 agents at once', undefined, { timeout: 4000 }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('matches the account on the computer it was signed in on', async () => {
     capacity = {
       org: { state: 'known', seats: 3, label: 'Claude' },
@@ -160,7 +192,7 @@ describe('RunOutCard and ChoosePlanLink', () => {
     wrap(<ChoosePlanLink />);
     expect(await screen.findByRole('link', { name: 'Choose your plan' })).toHaveAttribute(
       'href',
-      '/integrations',
+      '/settings/ai',
     );
   });
 });

@@ -20,10 +20,12 @@ import {
   type AgentRuntimeSpec,
   ASSISTANT_PACK_GENERATOR_PATH,
   BROWSER_SCREENSHOT_SOURCE,
+  type BranchUpdateWire,
   type BriefAttachment,
   type BrokerClone,
   BuildHandoffDataSchema,
   baseCommitNote,
+  branchUpdateNote,
   buildEvidenceProblem,
   busiestLine,
   CHECKS_BUDGET_MS,
@@ -104,6 +106,7 @@ import {
   takesShiftSlot,
   UNLIMITED_SHIFTS,
   unfinishedOnly,
+  updateBranchCommandNote,
   uuidv7,
   type VaultWriteCommand,
   WRITE_PLACES_NOTE,
@@ -116,6 +119,7 @@ import {
 import { formatLimitTime } from '../adapters/claude-usage-limit.ts';
 import {
   dropWorktreeHolder,
+  heldByShift,
   holdWorktree,
   otherShiftsUse,
   removeSandboxStubs,
@@ -341,6 +345,15 @@ import {
   revParse,
 } from '../git/git.ts';
 import {
+  type ForeignSource,
+  type GitOperation,
+  halfDoneNote,
+  type SettleResult,
+  settleDidSomething,
+  settleHalfDone,
+  startSettleHook,
+} from '../git/half-done.ts';
+import {
   AppIdentityError,
   type AppTokenProbe,
   appIdentityWire,
@@ -354,7 +367,7 @@ import { droppedNote } from '../git/local-only.ts';
 import { cloneRootOf, gitIn, hasCommitIn, ingest, originRefsIn, withMergeRepo } from '../git/merge-repo.ts';
 import { isAncestor } from '../git/merged.ts';
 import { originTipsSeen } from '../git/origin-seen.ts';
-import { liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
+import { latestTip, liveWriter, recordTip, writerStart } from '../git/pushable-tips.ts';
 import { dropLocalOnlyCommits, type RebaseOpts } from '../git/rebase.ts';
 import { getRefJournal } from '../git/ref-journal.ts';
 import { finishPrepProposal } from '../git/release-prep-proposal.ts';
@@ -386,6 +399,13 @@ import {
   type SyncMainOutcome,
   syncMainIntoWorking,
 } from '../git/sync-main.ts';
+import {
+  type BranchUpdateOutcome,
+  mergeWorkingIntoCard,
+  type UpdateBranchCommandResult,
+  updateBranchInShift,
+} from '../git/update-branch.ts';
+import { restoreBranch, vanishedBranch } from '../git/vanished-branch.ts';
 import {
   VerdictHeadMovedError,
   VerdictHeadUnknownError,
@@ -505,6 +525,7 @@ import {
   type AutoCommitResult,
   autoCommit,
   autoCommitRefusedNote,
+  branchGoneRefusal,
   describeRefusal,
   identityOfEnv,
   refusalAdvice,
@@ -1052,6 +1073,10 @@ const ticketOf = (msg: ShiftStartMsg): string | null => {
   return typeof k === 'string' && TICKET_KEY.test(k.trim()) ? k.trim() : null;
 };
 
+/** The architect's investigate shift resolves a conflicted merge of the main branch: its merge in progress is kept. */
+const keepsMainMerge = (msg: ShiftStartMsg): boolean =>
+  msg.agent.roleKey === 'architect' && msg.brief.shift.stage.startsWith('investigate');
+
 type DockerGate = { upstream: string; instance: string; containerEgress: boolean };
 /** gate-fixes-1 F3: see `ActiveShift.docker`. */
 export type DockerDecision =
@@ -1209,8 +1234,20 @@ interface ActiveShift {
    * from `syncMain`, which goes on the wire as it is (its `result` is then `skipped_conflict`).
    */
   syncMainOutOfScope?: string[];
+  /** What bringing the card branch up to date with origin's working branch did (`prepare.updateBranch`). */
+  branchUpdate?: BranchUpdateWire;
+  /**
+   * The builder's `aom git update-branch` this shift: the branch moved (`done`), or `--resolve` left the merge of origin's
+   * `target` for the builder (`merging`, `aom git verify-merge` finishes it). Kept apart from `branchUpdate` (the wire value).
+   */
+  inShiftUpdate?: InShiftUpdate;
   /** `origin/<main>` SHAs merged into the card branch this shift: the guard exempts what those merges brought in. */
   mainShas: string[];
+  /**
+   * What the start of the shift found and settled in a reused worktree (a half-finished rebase or merge, another
+   * branch's files): posted on the card after `shift.accepted` and named in the instructions. In memory only.
+   */
+  startSettle?: Array<{ note: string; keptAt?: string | undefined; operation?: GitOperation | undefined }>;
   /** Shas of the card's base and working branch (local and origin/): merges of them are exempt in the guard. */
   baseTips: string[];
   /** gate-fixes-4 F2: origin's tip of the card's base when the shift started (Rule B), the "Base commit" agents get. */
@@ -1350,6 +1387,7 @@ interface PersistedShift {
   baseTips?: string[];
   baseSha?: string;
   baseFromOrigin?: boolean;
+  inShiftUpdate?: InShiftUpdate;
   originHead?: string | null;
   originStartTips?: Record<string, string | null>;
   originHeadWhy?: string;
@@ -1618,6 +1656,7 @@ export class ShiftSupervisor {
       baseTips?: string[];
       baseSha?: string;
       baseFromOrigin?: boolean;
+      inShiftUpdate?: InShiftUpdate;
       originHead?: string | null;
       originStartTips?: Record<string, string | null>;
       originHeadWhy?: string;
@@ -1758,6 +1797,7 @@ export class ShiftSupervisor {
       baseTips: resume?.baseTips ? [...resume.baseTips] : [],
       ...(resume?.baseSha ? { baseSha: resume.baseSha } : {}),
       ...(resume?.baseFromOrigin ? { baseFromOrigin: true } : {}),
+      ...(resume?.inShiftUpdate ? { inShiftUpdate: { ...resume.inShiftUpdate } } : {}),
       ...(resume && resume.originHead !== undefined ? { originHead: resume.originHead } : {}),
       ...(resume?.originStartTips ? { originStartTips: { ...resume.originStartTips } } : {}),
       ...(resume?.originHeadWhy ? { originHeadWhy: resume.originHeadWhy } : {}),
@@ -1947,6 +1987,7 @@ export class ShiftSupervisor {
             ...(rec.baseTips ? { baseTips: rec.baseTips } : {}),
             ...(rec.baseSha ? { baseSha: rec.baseSha } : {}),
             ...(rec.baseFromOrigin ? { baseFromOrigin: true } : {}),
+            ...(rec.inShiftUpdate ? { inShiftUpdate: rec.inShiftUpdate } : {}),
             ...(rec.originHead !== undefined ? { originHead: rec.originHead } : {}),
             ...(rec.originStartTips ? { originStartTips: rec.originStartTips } : {}),
             ...(rec.originHeadWhy ? { originHeadWhy: rec.originHeadWhy } : {}),
@@ -2218,6 +2259,7 @@ export class ShiftSupervisor {
         ...(s.baseTips.length ? { baseTips: s.baseTips } : {}),
         ...(s.baseSha ? { baseSha: s.baseSha } : {}),
         ...(s.baseFromOrigin ? { baseFromOrigin: true } : {}),
+        ...(s.inShiftUpdate ? { inShiftUpdate: s.inShiftUpdate } : {}),
         ...(s.originHead !== undefined ? { originHead: s.originHead } : {}),
         ...(s.originStartTips ? { originStartTips: s.originStartTips } : {}),
         ...(s.originHeadWhy ? { originHeadWhy: s.originHeadWhy } : {}),
@@ -2898,6 +2940,26 @@ export class ShiftSupervisor {
           roots: [paths.worktrees],
           auth: this.shiftAuth(msg),
           ledger: this.ledger,
+          // a worktree an earlier shift left mid-rebase (detached) or mid-merge is settled before it is reused; never under
+          // a resumed shift or another shift working there
+          ...(!s.resumed
+            ? {
+                settle: startSettleHook({
+                  shiftId: msg.shiftId,
+                  keepMerge: keepsMainMerge(msg),
+                  onSettled: (r, note) => {
+                    this.log.warn(
+                      `${msg.brief.card.ref} shift ${msg.shiftId}: ${note.split('\n').join(' ')}`,
+                    );
+                    this.addProgress(s, 'status', note.split('\n')[0] ?? note);
+                    s.startSettle = [
+                      ...(s.startSettle ?? []),
+                      { note, keptAt: r.keptAt, operation: r.operation },
+                    ];
+                  },
+                }),
+              }
+            : {}),
           // Bring the local working branch up to date with the fetch just made (only the project's own working branch).
           ...(this.deps.syncAfterFetch && msg.worktree.baseBranch === msg.brief.project.workingBranch
             ? {
@@ -2910,6 +2972,16 @@ export class ShiftSupervisor {
               }
             : {}),
         });
+        // a reused worktree: another branch's files a failed rebase or merge left, and any operation still in progress
+        // (the architect's merge of the main branch stays), go before anything else works on it
+        if (!s.resumed && !s.worktree.created) {
+          const settled = await this.settleWorktree(s, 'shift_start');
+          if (settled)
+            s.startSettle = [
+              ...(s.startSettle ?? []),
+              { note: settled.note, keptAt: settled.result.keptAt, operation: settled.result.operation },
+            ];
+        }
         if (msg.prepare.rebase && !s.resumed && !msg.worktree.stack) {
           const from = (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim();
           s.rebased = ['rebased', 'merged'].includes(
@@ -2929,6 +3001,43 @@ export class ShiftSupervisor {
           );
           if (s.rebased)
             preShift.moved = { from, to: (await git(s.worktree.path, ['rev-parse', 'HEAD'])).stdout.trim() };
+        } else if (msg.prepare.updateBranch && !s.resumed && !msg.worktree.stack) {
+          // Bring the card branch up to date with origin's working branch (a merge, outside the box): only when the
+          // server asked, never while another shift works in the worktree or the previous one may still be ending.
+          const path = s.worktree.path;
+          const skip =
+            waited === 'timeout'
+              ? 'the previous shift of the card was still ending'
+              : heldByShift(path)
+                ? 'another shift works in this worktree'
+                : repairHolds(path)
+                  ? 'a repair is running in this worktree'
+                  : null;
+          if (skip) s.branchUpdate = { result: 'skipped', reason: skip };
+          else {
+            const r = await mergeWorkingIntoCard(path, {
+              workingBranch: msg.prepare.updateBranch.workingBranch,
+              commitAs: msg.commitAs ?? null,
+              postAs: boundPostAsFor(msg.postAs, msg.worktree.remoteUrlNormalized, this.deps.appProbe),
+              ...(msg.postAs && this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
+              signOff: this.signOffOn(s),
+            });
+            if (r.result === 'failed' && r.detail)
+              this.log.warn(`${msg.brief.card.ref}: branch update before the shift: ${r.detail}`);
+            s.branchUpdate = branchUpdateWire(r);
+            if (r.result === 'merged' || r.result === 'up_to_date') {
+              preShift.base = r.tip;
+              preShift.originHead = r.originHead;
+            }
+            if (r.result === 'merged') {
+              s.rebased = true;
+              preShift.moved = { from: r.from, to: r.to };
+            }
+            if (r.result === 'conflict' || r.result === 'failed')
+              this.log.warn(
+                `${msg.brief.card.ref}: the card branch was not brought up to date with origin's ${msg.prepare.updateBranch.workingBranch}: ${r.result === 'conflict' ? `conflict in ${r.files.slice(0, 10).join(', ')}` : r.reason}`,
+              );
+          }
         }
         if (sync && s.worktree.created) await this.finishMainSync(s, sync);
         else await this.resumeMainMerge(s);
@@ -2999,7 +3108,9 @@ export class ShiftSupervisor {
         this.addProgress(
           s,
           'status',
-          `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
+          s.branchUpdate?.result === 'merged'
+            ? `the runner merged origin's ${s.worktree.baseBranch}${base} into the card branch: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`
+            : `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
         );
       }
       // GWP-358 gap 4: a read-only shift's repository is pinned from the clone the runner owns before anything is read
@@ -3083,6 +3194,9 @@ export class ShiftSupervisor {
       if (msg.kind === 'devops') this.log.info(devopsAcceptLine(msg, Date.now() - s.startedAt.getTime()));
     }
     this.persist(s);
+
+    // what the start settled in the reused worktree (a half-finished rebase or merge, another branch's files): on the card
+    for (const st of s.startSettle ?? []) await this.submit(s, { kind: 'comment', note: st.note });
 
     // A DevOps shift's slow preparation (the conflict's scratch clone, the card worktree snapshot) runs after the
     // accept, before the agent. A resumed or re-check shift sends no accept but needs both all the same.
@@ -3179,6 +3293,9 @@ export class ShiftSupervisor {
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
     if (msg.kind === 'card' && s.worktree && s.baseSha)
       texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
+    for (const st of s.startSettle ?? [])
+      if (st.keptAt)
+        texts.instructions += `\nThe runner ${st.operation ? `aborted a half-finished ${st.operation}` : "restored another branch's files"} left in this worktree; the worktree as it was is kept at \`${st.keptAt}\` (\`git diff HEAD ${st.keptAt}\` shows it).\n`;
     // The skills, playbooks and personas the role lists, as a name-and-description index (`aom skill show <key>` loads one).
     // The project's own skills and subagents (`.agents/skills`, `.claude/skills`, `.claude/agents` of its checkout) join the
     // registry for this project; what changed since the last look is reported so the registry page lists it.
@@ -3306,6 +3423,16 @@ export class ShiftSupervisor {
     }
     if (s.syncMain && msg.kind === 'card')
       texts.prompt += `\n${mainSyncNote(s.syncMain, s.syncMainOutOfScope)}\n`;
+    const offered = updateBranchOffered(msg) && !!s.worktree;
+    if (s.branchUpdate && msg.kind === 'card' && s.worktree) {
+      const note = branchUpdateNote(s.branchUpdate, s.worktree.baseBranch, {
+        command: offered,
+        // at build start no merge in progress is the runner's --resolve merge yet
+        merge: { abort: offered, verify: false },
+      });
+      if (note) texts.prompt += `\n${note}\n`;
+    }
+    if (offered && s.worktree) texts.instructions += `\n${updateBranchCommandNote(s.worktree.baseBranch)}\n`;
     // lean team: the tester runs the E2E specs of the areas the card touches, not the whole suite.
     if (msg.kind === 'card' && msg.brief.e2e) {
       const areas = await e2eAreasSection(msg.brief, s.worktree?.path ?? null).catch(() => undefined);
@@ -3759,6 +3886,7 @@ export class ShiftSupervisor {
         ...(s.worktree?.createdBranch ? { branchCreated: s.worktree.createdBranch } : {}),
         ...(s.originBranches ? { originBranches: s.originBranches } : {}),
         ...(s.syncMain ? { syncMain: s.syncMain } : {}),
+        ...(s.branchUpdate ? { branchUpdate: s.branchUpdate } : {}),
         ...(s.worktreePrep
           ? {
               worktreePrep: {
@@ -3913,11 +4041,19 @@ export class ShiftSupervisor {
       await removeSandboxStubs(s.worktree.path).catch(() => []);
 
     if (msg.worktree && s.worktree && msg.agent.permissions.mayCommit) {
+      // A rebase, merge, cherry-pick or revert left half done (or another branch's files a failed one left) goes first:
+      // kept under a set-aside ref, aborted and restored, so neither the discard nor the leftovers commit sees its files.
+      // A card branch that is gone from the clone is looked at first: nothing below may commit onto it.
+      const branchGone = await this.cardBranchGone(s);
+      const settled = branchGone ? null : await this.settleWorktree(s, 'shift_end');
+      if (settled) await this.submit(s, { kind: 'comment', note: settled.note });
       // A guard rejection leaves the agent's out-of-scope edits in the worktree: discard them, never commit them.
-      await discardTestArtifacts(s.worktree.path);
-      let holdCommit: string[] = [];
+      if (!branchGone) await discardTestArtifacts(s.worktree.path);
+      // a clean-up that could not finish holds the leftovers commit (nothing of the operation may be committed)
+      let holdCommit: string[] = settled?.result.problems.length ? ['(half-finished git operation)'] : [];
+      if (branchGone) holdCommit = [...holdCommit, '(card branch gone)'];
       // (not while a main-branch merge waits for the architect: discarding paths would wreck the merge state)
-      if (s.startSha && !(await mergeInProgress(s.worktree.path))) {
+      if (!branchGone && s.startSha && !(await mergeInProgress(s.worktree.path))) {
         await this.recordBaseTips(s, true);
         const input = await this.guardInput(s, s.worktree.path, s.startSha);
         // a committing role that may not move its branch (tester, writer, ...) never rewrites it below its restore point:
@@ -3931,7 +4067,7 @@ export class ShiftSupervisor {
             `kept ${r.kept.length} out-of-scope paths of shift ${msg.shiftId} that are not its own changes: ${r.kept.slice(0, 10).join(', ')}`,
           );
         if (r.skipped) {
-          holdCommit = await uncommittedOutOfScope(input);
+          holdCommit = [...holdCommit, ...(await uncommittedOutOfScope(input))];
           const why =
             r.skipped.reason === 'history_unreadable'
               ? `The out-of-scope discard was skipped: the shift's commits could not be read in the runner's private repository (${r.skipped.why ?? 'unknown reason'}). Nothing was reverted.`
@@ -5179,6 +5315,14 @@ export class ShiftSupervisor {
           s.msg.agent.isDevops === true
         )
           return this.devopsGit(s, req.method, req.params);
+        if (req.method === 'git.update_branch') return this.updateBranchGit(s, req.params);
+        // the builder finishing the merge `aom git update-branch --resolve` left
+        if (
+          req.method === 'git.verify_merge' &&
+          s.inShiftUpdate?.state === 'merging' &&
+          !(s.msg.kind === 'card' && s.msg.brief.shift.stage.startsWith('investigate'))
+        )
+          return this.updateBranchGit(s, { mode: 'verify' });
         if (
           req.method === 'git.push' ||
           req.method === 'git.fetch' ||
@@ -5497,6 +5641,56 @@ export class ShiftSupervisor {
   }
 
   /** The leftovers commit of a shift: a refusal (mass deletion, tree revert) is logged and noted on the card once. */
+  /**
+   * The last known commits of the card branch from the runner's own records, best first: its private tip record and the
+   * shift's start. Never the worktree's reflog (the agent session can write it).
+   */
+  private async trustedCardTips(s: ActiveShift): Promise<string[]> {
+    const wt = s.worktree;
+    if (!wt) return [];
+    const recorded = (await latestTip(wt.path, `refs/heads/${wt.branchName}`))?.sha;
+    const start = s.startSha;
+    if (!recorded || !start || recorded === start) return [recorded ?? start].filter((x): x is string => !!x);
+    // the record wins when the shift's start is the same commit or an ancestor of it
+    const startIsOlder =
+      (await git(wt.path, ['merge-base', '--is-ancestor', start, recorded])).exitCode === 0;
+    return startIsOlder ? [recorded, start] : [start, recorded];
+  }
+
+  /**
+   * Shift end: a card branch that is gone from the clone is put back on its last recorded commit, or the shift's
+   * leftovers are held back (and the refusal is noted once). Returns true when nothing may be committed.
+   */
+  private async cardBranchGone(s: ActiveShift): Promise<boolean> {
+    const wt = s.worktree;
+    if (!wt) return false;
+    const trusted = await this.trustedCardTips(s);
+    const gone = await vanishedBranch(wt.path, trusted);
+    if (!gone) return false;
+    if (
+      gone.restorable &&
+      (await restoreBranch(wt.path, gone.branch, gone.restorable, 'card branch put back')).ok
+    ) {
+      this.log.warn(
+        `${s.msg.brief.card.ref}: the card branch ${gone.branch} was gone from the clone; put back on ${gone.restorable.slice(0, 8)}`,
+      );
+      return false;
+    }
+    const f = branchGoneRefusal(gone);
+    this.log.warn(
+      `refused to auto-commit the leftovers of shift ${s.msg.shiftId} (${f.reason}): ${gone.branch}`,
+    );
+    const key = `${f.reason}:${f.tree}`;
+    if (!s.autoCommitRefusals.has(key)) {
+      s.autoCommitRefusals.add(key);
+      await this.submit(s, {
+        kind: 'comment',
+        note: autoCommitRefusedNote(f, { shiftId: s.msg.shiftId, branch: wt.branchName, where: 'shift_end' }),
+      });
+    }
+    return true;
+  }
+
   private async leftoversCommit(s: ActiveShift, where: 'shift_end' | 'report'): Promise<AutoCommitResult> {
     const wt = s.worktree;
     if (!wt) return { committed: false, skipped: 'clean' };
@@ -5505,7 +5699,25 @@ export class ShiftSupervisor {
       ticket: ticketOf(s.msg),
       env: s.env,
       signOff: this.signOffOn(s),
+      mergeWaits: keepsMainMerge(s.msg),
+      foreignSources: await this.foreignSourcesOf(s),
+      cardBranch: { trusted: await this.trustedCardTips(s), restore: true },
     });
+    if (r.committed && r.restored) {
+      const sha7 = r.restored.sha.slice(0, 7);
+      this.log.warn(
+        `${s.msg.brief.card.ref}: the card branch ${r.restored.branch} was gone; put back on ${sha7}`,
+      );
+      await this.submit(s, {
+        kind: 'comment',
+        note:
+          `The card branch \`${r.restored.branch}\` was gone from the clone; the runner put it back on ${sha7} (its last recorded commit) and committed the work on top. ` +
+          `Commits made in this shift after ${sha7} are not separate commits any more; their files are in that commit.` +
+          (r.restored.hint && r.restored.hint !== r.restored.sha
+            ? ` The worktree's own history ended at ${r.restored.hint.slice(0, 7)}.`
+            : ''),
+      });
+    }
     if (r.refused) {
       const f = r.refused;
       this.log.warn(
@@ -5523,6 +5735,59 @@ export class ShiftSupervisor {
       this.log.warn(`could not auto-commit the leftovers of shift ${s.msg.shiftId}`);
     }
     return r;
+  }
+
+  /**
+   * The commits whose files a failed rebase or merge may have left in the worktree: the base, working and main tips
+   * (shift start, origin, local). Session-writable refs are fine for this: a planted ref can only make the session's own
+   * files be set aside (kept recoverable), never let another branch's files in.
+   */
+  private async foreignSourcesOf(s: ActiveShift): Promise<ForeignSource[]> {
+    const wt = s.worktree;
+    if (!wt) return [];
+    const names = [wt.baseBranch, s.msg.brief.project.workingBranch, s.msg.worktree?.mainBranch].filter(
+      (b): b is string => !!b && b !== wt.branchName,
+    );
+    const refs = [...new Set(names)].flatMap((b) => [`refs/heads/${b}`, `refs/remotes/origin/${b}`]);
+    const local: string[] = [];
+    for (const ref of refs) {
+      const r = await git(wt.path, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]);
+      if (r.exitCode === 0 && r.stdout.trim()) local.push(r.stdout.trim());
+    }
+    const tips = await this.originTipsFor(s).catch(() => [] as string[]);
+    const shas = [...new Set([...(s.baseSha ? [s.baseSha] : []), ...tips, ...local])];
+    return shas.map((sha) => ({ sha }));
+  }
+
+  /**
+   * A half-finished rebase, merge, cherry-pick or revert (or another branch's files a failed one left) taken out of the
+   * worktree: kept under a set-aside ref, aborted, restored. Never while another shift works in the worktree. What was
+   * found and done goes to the log and the shift's activity; the card note is returned for the caller to post.
+   */
+  private async settleWorktree(
+    s: ActiveShift,
+    where: 'shift_end' | 'shift_start',
+  ): Promise<{ result: SettleResult; note: string } | null> {
+    const wt = s.worktree;
+    if (!wt || otherShiftsUse(wt.path, s.msg.shiftId)) return null;
+    const result = await settleHalfDone(wt.path, {
+      branch: wt.branchName,
+      sources: await this.foreignSourcesOf(s),
+      keepMerge: keepsMainMerge(s.msg),
+      shiftId: s.msg.shiftId,
+    }).catch((err) => {
+      const r: SettleResult = {
+        aborted: false,
+        setAside: [],
+        problems: [`the clean-up failed: ${String(err)}`],
+      };
+      return r;
+    });
+    if (!settleDidSomething(result)) return null;
+    const note = halfDoneNote(result, { branch: wt.branchName, where, shiftId: s.msg.shiftId });
+    this.log.warn(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${note.split('\n').join(' ')}`);
+    this.addProgress(s, 'status', note.split('\n')[0] ?? note);
+    return { result, note };
   }
 
   /** The guard accepted the runner's own moves of the card branch: one line on the card thread, once per move. */
@@ -6139,6 +6404,11 @@ export class ShiftSupervisor {
         : {}),
       ...(originTips.length ? { originTips } : {}),
       ...(s.originReadError ? { originReadError: s.originReadError } : {}),
+      // the builder text of an unfinished merge names only the commands this shift offers
+      unfinishedMergeCommands: {
+        abort: updateBranchOffered(msg) && !!s.worktree,
+        verify: s.inShiftUpdate?.state === 'merging',
+      },
       ...this.repoGuardInput(s),
       onWarn: (m: string) => {
         this.log.warn(`${msg.brief.card.ref}: ${m}`);
@@ -6224,7 +6494,7 @@ export class ShiftSupervisor {
       return;
     }
     // A conflict: the architect resolves it in this shift; no one else can.
-    if (msg.agent.roleKey === 'architect' && msg.brief.shift.stage.startsWith('investigate')) {
+    if (keepsMainMerge(msg)) {
       s.mainShas.push(r.main);
       s.syncMain = { result: 'conflict_in_card', files: r.files };
       return;
@@ -6240,8 +6510,9 @@ export class ShiftSupervisor {
   private async resumeMainMerge(s: ActiveShift): Promise<void> {
     const wt = s.worktree?.path;
     if (!wt || !(await mergeInProgress(wt))) return;
+    // only the architect's merge of the main branch is exempt in the guard (an agent's own merge never is)
     const sha = (await git(wt, ['rev-parse', 'MERGE_HEAD'])).stdout.trim();
-    if (sha && !s.mainShas.includes(sha)) s.mainShas.push(sha);
+    if (keepsMainMerge(s.msg) && sha && !s.mainShas.includes(sha)) s.mainShas.push(sha);
     if (s.msg.agent.roleKey === 'architect' && !s.syncMain) {
       const files = (await git(wt, ['diff', '--name-only', '--diff-filter=U'])).stdout
         .split('\n')
@@ -7154,6 +7425,88 @@ export class ShiftSupervisor {
       baseBranch: wt.baseBranch,
     }).catch(() => ({ from: current, to: tip }));
     if (!moved) s.restoreSha = tip;
+  }
+
+  /**
+   * `aom git update-branch [--resolve | --abort]` (and `aom git verify-merge` after `--resolve`): the builder's update of
+   * the card branch with origin's working branch, run by the runner outside the box. Allowed only when the server offered
+   * it (`prepare.updateBranchCommand`) without a refusal, for a role that commits and edits, never for a stacked card.
+   */
+  private async updateBranchGit(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
+    const { msg } = s;
+    const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
+    const refusal = updateBranchRefusal(msg);
+    if (refusal) return denied(refusal);
+    if (!s.worktree) return denied('this shift has no card worktree');
+    const wt = s.worktree;
+    const offer = msg.kind === 'card' ? msg.prepare.updateBranchCommand : undefined;
+    const working = offer?.workingBranch ?? wt.baseBranch;
+    const mode = params.mode;
+    let r: UpdateBranchCommandResult;
+    if (mode === 'verify') {
+      const target = s.inShiftUpdate?.target;
+      const v = await architectVerifyMerge({
+        worktree: wt.path,
+        branchName: wt.branchName,
+        ref: msg.brief.card.ref,
+        recordMainSha: () => undefined,
+        startMainSha: () => target,
+      });
+      r = { reply: v.ok ? { ok: true, message: `The merge of origin's ${working} is complete.` } : v };
+      if (v.ok && s.inShiftUpdate && target) {
+        s.inShiftUpdate = { ...s.inShiftUpdate, state: 'done' };
+        s.baseSha = target;
+        await this.recordBaseTips(s, true);
+        this.persist(s);
+      }
+    } else {
+      if (mode !== 'update' && mode !== 'resolve' && mode !== 'abort')
+        return denied('usage: aom git update-branch [--resolve | --abort]');
+      r = await updateBranchInShift(
+        {
+          worktree: wt.path,
+          workingBranch: working,
+          ref: msg.brief.card.ref,
+          commitAs: msg.commitAs ?? null,
+          postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
+          ...(this.shiftAuth(msg) ? { auth: this.shiftAuth(msg) } : {}),
+          ...(this.signOffOn(s) ? { signOff: true } : {}),
+          ...(s.inShiftUpdate?.state === 'merging' ? { merging: true } : {}),
+          ...(s.session?.writeScope
+            ? {
+                scopeCheck: (files: string[]) =>
+                  outsideScope(wt.path, s.session?.writeScope ?? { dirs: [], files: [] }, files),
+              }
+            : {}),
+        },
+        mode,
+      );
+      if (r.logDetail) this.log.warn(`${msg.brief.card.ref}: aom git update-branch: ${r.logDetail}`);
+      if (r.moved) {
+        if (!s.mainShas.includes(r.moved.tip)) s.mainShas.push(r.moved.tip);
+        s.baseSha = r.moved.tip;
+        s.inShiftUpdate = { from: r.moved.from, target: r.moved.tip, state: 'done' };
+        await this.recordBaseTips(s, true);
+        this.persist(s);
+      } else if (r.merging) {
+        if (!s.mainShas.includes(r.merging.tip)) s.mainShas.push(r.merging.tip);
+        s.inShiftUpdate = { from: r.merging.from, target: r.merging.tip, state: 'merging' };
+        this.persist(s);
+      } else if (r.aborted && s.inShiftUpdate?.state === 'merging') {
+        const target = s.inShiftUpdate.target;
+        s.mainShas = s.mainShas.filter((x) => x !== target);
+        delete s.inShiftUpdate;
+        this.persist(s);
+      }
+    }
+    this.addProgress(
+      s,
+      'status',
+      r.moved
+        ? `aom git update-branch: moved ${r.moved.from.slice(0, 7)} → ${r.moved.to.slice(0, 7)}`
+        : `aom git ${mode === 'verify' ? 'verify-merge' : 'update-branch'}: ${r.reply.ok ? 'done' : 'refused'}`,
+    );
+    return r.reply.ok ? { ok: true, result: { message: r.reply.message } } : denied(r.reply.error);
   }
 
   /** `aom git push|fetch|merge-main|verify-merge`: the architect's runner-run git (investigate stages only). */
@@ -9538,6 +9891,30 @@ function architectFields(data: InvestigationData): Partial<InvestigationData> {
 }
 
 /** The note the architect's prompt gets about the merge of the latest main branch. */
+/** `shift.started.branchUpdate` of an update outcome (within the wire's limits). */
+export function branchUpdateWire(r: BranchUpdateOutcome): BranchUpdateWire {
+  switch (r.result) {
+    case 'up_to_date':
+      return { result: 'up_to_date', tip: r.tip };
+    case 'merged':
+      return { result: 'merged', from: r.from, to: r.to, tip: r.tip };
+    case 'conflict':
+      return {
+        result: 'conflict',
+        from: r.from,
+        tip: r.tip,
+        files: r.files.slice(0, 200).map((f) => f.slice(0, 500)),
+      };
+    default:
+      return {
+        result: 'failed',
+        reason: r.reason.slice(0, 500),
+        ...(r.from ? { from: r.from } : {}),
+        ...(r.tip ? { tip: r.tip } : {}),
+      };
+  }
+}
+
 export function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>, outOfScope?: string[]): string {
   switch (sync.result) {
     case 'conflict_in_card':
@@ -9653,3 +10030,32 @@ function extraWritableGlobsOf(msg: ActiveShift['msg']): string[] {
     ? [...(inv.folder ? [`${inv.folder}/**`] : []), inv.reportPath]
     : [];
 }
+
+/** The builder's in-shift `aom git update-branch` state (see `ActiveShift.inShiftUpdate`). */
+export interface InShiftUpdate {
+  from: string;
+  target: string;
+  state: 'merging' | 'done';
+}
+
+/**
+ * Why `aom git update-branch` is refused in this shift (null: allowed): the server's offer and refusal
+ * (`prepare.updateBranchCommand`), a role that may not commit and edit, and a stacked card.
+ */
+export function updateBranchRefusal(msg: ShiftStartMsg): string | null {
+  if (msg.kind !== 'card') return '`aom git update-branch` is for a card shift';
+  if (!msg.agent.permissions.mayCommit || !msg.agent.permissions.allowedTools.includes('edit'))
+    return '`aom git update-branch` is not available to a read-only role';
+  const offer = msg.prepare.updateBranchCommand;
+  if (!offer) return '`aom git update-branch` is not available in this shift: the server did not offer it';
+  if (offer.refused === 'stacked' || msg.worktree?.stack)
+    return `This card is built on another card's branch; it is never merged with ${offer.workingBranch} and moves with its base card. Work on the branch as it is.`;
+  if (offer.refused === 'reviewed')
+    return 'The review verdict has been given on this card. The reviewed commit is the one that lands, so the branch is not updated.';
+  if (offer.refused === 'stage') return '`aom git update-branch` is for the build stage.';
+  if (offer.refused) return '`aom git update-branch` is not available for this card in this stage.';
+  return null;
+}
+
+/** The shift's instructions name `aom git update-branch`: offered, not refused, and allowed for this role. */
+export const updateBranchOffered = (msg: ShiftStartMsg): boolean => updateBranchRefusal(msg) === null;

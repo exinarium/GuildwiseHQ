@@ -88,7 +88,7 @@ describe("Ada's repair (repair.run, caller ceo)", () => {
 
   it("the owner's consent line of the maintenance permission names Ada's repairs", () => {
     const line = MAINTENANCE_WORDS.line('Acme');
-    expect(line).toContain('lets Ada run a named repair of a card branch or worktree');
+    expect(line).toContain('lets your CEO run a named repair of a card branch or worktree');
     expect(line).toContain('only when DevOps is stuck, offline or itself the problem');
   });
 

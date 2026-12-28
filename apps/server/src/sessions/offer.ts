@@ -64,9 +64,9 @@ function harnessProblem(rt: RuntimeReport, runtime: string): string | null {
   if (rt.available !== false) return null;
   if (rt.auth === 'expired')
     return runtime === OPENCODE_RUNTIME
-      ? 'opencode has no provider key on this workstation: add one under Workstations > Model providers (or ask an Owner or Admin to share the organization’s)'
+      ? 'opencode has no provider key on this workstation: add one under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)'
       : runtime === GEMINI_RUNTIME
-        ? 'the Gemini CLI is not signed in on this workstation (sign in with Google as the runner user, or add a Google Gemini key under Model providers)'
+        ? 'the Gemini CLI is not signed in on this workstation (sign in with Google as the runner user, or add a Google Gemini key under Settings > AI accounts > Model keys)'
         : `${short} is not signed in on this workstation: run \`codex login\` as the runner user`;
   return `${short} cannot run on this workstation: ${rt.sandboxReason ?? 'it is unavailable'}`;
 }
@@ -95,7 +95,7 @@ export function runtimeProblem(
     const keys = reports.find((r) => r.id === DIRECT_RUNTIME)?.keys;
     if (!keys) return null; // an older runner does not report its keys: the runner says it itself
     const label = PROVIDER_KEY_LABEL[provider] ?? provider;
-    return `${label} is not set up on this workstation${orgId ? ' for this organization' : ''}: add its key under Workstations > Model providers (or ask an Owner or Admin to share the organization’s)`;
+    return `${label} is not set up on this workstation${orgId ? ' for this organization' : ''}: add its key under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)`;
   };
   if (RUNTIME_GUARANTEES[choice.runtime]) {
     const rt = reports.find((r) => r.id === choice.runtime);
@@ -111,7 +111,7 @@ export function runtimeProblem(
     if (!q) return null;
     const rt = reports.find((r) => r.id === 'claude-code');
     if (rt && !rt.backends?.some((b) => b.id === q.backend))
-      return `${PROVIDER_KEY_LABEL[q.backend] ?? q.backend} is not set up on this workstation: add its credentials under Workstations > Model providers (or ask an Owner or Admin to share the organization’s)`;
+      return `${PROVIDER_KEY_LABEL[q.backend] ?? q.backend} is not set up on this workstation: add its credentials under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)`;
     return keyProblem();
   }
   // Only the direct-model runtime is judged below. Another runtime the workstation does not have is reported by its runner in its own
@@ -125,7 +125,7 @@ export function runtimeProblem(
   const label = directProvider(d.provider)?.label ?? d.provider;
   const providers = rt.available === false ? [] : (rt.providers ?? []);
   if (!providers.some((p) => p.id === d.provider))
-    return `${label} is not set up on this workstation: add its API key under Workstations > Model providers`;
+    return `${label} is not set up on this workstation: add its API key under Settings > AI accounts > Model keys`;
   if (!isKnownChoice(choice, providers))
     return `${label} does not offer the model "${d.model}" on this workstation`;
   return keyProblem();

@@ -715,6 +715,89 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
  * gate-fixes-4 F2: the "Base commit" section of a card shift's instructions. The base is origin's tip as a sha (Rule B),
  * never the name of the local branch: the clone's local `<base>` can hold commits that are not on origin.
  */
+/** What bringing the card branch up to date before the shift did (`shift.started.branchUpdate`). */
+export interface BranchUpdateNoteInput {
+  result: 'merged' | 'up_to_date' | 'conflict' | 'skipped' | 'failed';
+  from?: string;
+  to?: string;
+  tip?: string;
+  files?: string[];
+  reason?: string;
+}
+
+/** How the builder resolves a branch that conflicts with origin's working branch (one place for this sentence). */
+export function branchUpdateResolveText(tip: string): string {
+  return `merge \`${tip}\` into the branch, fix the conflicted files so both sides keep their intent, commit the merge`;
+}
+
+/**
+ * The shift text about the card branch being brought up to date with origin's `base` before the shift: the move
+ * (`merged`), the conflict to resolve first, or why it could not be done. Empty for `up_to_date` and `skipped`.
+ */
+export function branchUpdateNote(
+  u: BranchUpdateNoteInput,
+  base: string,
+  o: { command?: boolean; merge?: UnfinishedMergeCommands } = {},
+): string {
+  const s = (sha?: string) => (sha ?? '').slice(0, 7);
+  if (u.result === 'merged' && u.from && u.to)
+    return [
+      '## Branch brought up to date',
+      `Before this shift the runner merged origin's \`${base}\`${u.tip ? ` (\`${s(u.tip)}\`)` : ''} into your card branch: the branch was moved from commit \`${s(u.from)}\` to commit \`${s(u.to)}\`. The code that landed on \`${base}\` since your branch was cut is in it now; read the changes that touch your card before you build on them.`,
+    ].join('\n');
+  if (u.result === 'conflict') {
+    const files = (u.files ?? []).slice(0, 50).map((f) => `- \`${f}\``);
+    const more = (u.files?.length ?? 0) > 50 ? [`- and ${(u.files?.length ?? 0) - 50} more`] : [];
+    const tip = s(u.tip) || `origin/${base}`;
+    return [
+      `## Your branch is behind origin's \`${base}\``,
+      `Merging origin's \`${base}\`${u.tip ? ` (\`${tip}\`)` : ''} into your card branch conflicts in:`,
+      ...files,
+      ...more,
+      `The runner left the branch as it was${u.from ? ` (\`${s(u.from)}\`)` : ''}, with nothing half done. Resolve the conflict first: ${o.command ? UPDATE_BRANCH_RESOLVE_STEPS : branchUpdateResolveText(tip)}, then do the card's work.`,
+    ].join('\n');
+  }
+  if (u.result === 'failed') {
+    const text = `The runner could not bring your branch up to date with origin's \`${base}\`: ${u.reason ?? 'unknown reason'}.`;
+    if (!/merge is in progress/.test(u.reason ?? '')) return text;
+    return `${text} A merge is in progress in your work copy: ${unfinishedMergeSteps(o.merge ?? { abort: false, verify: false })}.`;
+  }
+  return '';
+}
+
+/** The commands this shift offers for a merge in progress (the runner computes them per shift). */
+export interface UnfinishedMergeCommands {
+  /** `aom git update-branch --abort` works (the server offered the command, not refused). */
+  abort: boolean;
+  /** `aom git verify-merge` finishes it (the merge is the runner's `aom git update-branch --resolve` merge). */
+  verify: boolean;
+}
+
+/** What the builder can do about a merge in progress, naming only commands that work in this shift. */
+export function unfinishedMergeSteps(o: UnfinishedMergeCommands): string {
+  const finish = `fix the conflicted files so both sides keep their intent, \`git add\` them, \`git commit --no-edit\`${o.verify ? ', then `aom git verify-merge`' : ''}`;
+  return o.abort
+    ? `finish it (${finish}) or undo it with \`aom git update-branch --abort\``
+    : `finish it: ${finish}. If you cannot finish it in this shift, say what blocks you with \`aom question\``;
+}
+
+/** How the builder resolves a conflict with the working branch when `aom git update-branch` is offered. */
+const UPDATE_BRANCH_RESOLVE_STEPS =
+  'run `aom git update-branch --resolve`, fix the conflicted files so both sides keep their intent, `git add` them, `git commit --no-edit`, `aom git verify-merge`';
+
+/**
+ * The shift text naming `aom git update-branch` (`prepare.updateBranchCommand` offered and not refused). The runner adds
+ * it, so an older runner never names the command.
+ */
+export function updateBranchCommandNote(base: string): string {
+  return [
+    '## Bringing the branch up to date',
+    `- To bring the card branch up to date with origin's \`${base}\` during this shift, commit your work and run \`aom git update-branch\`. The runner merges it outside your sandbox, so folders that are read-only for you (such as \`scripts/\`) are no problem, and it prints the old and new commit.`,
+    `- Use it instead of \`git rebase\` or \`git merge\` with \`${base}\`: those fail in the sandbox on read-only folders and leave half-done files behind.`,
+    '- On a conflict nothing is changed and the conflicting files are listed. `aom git update-branch --resolve` starts the merge with only the conflicts left for you: fix them, `git add` them, `git commit --no-edit`, then `aom git verify-merge`. `aom git update-branch --abort` undoes any merge or rebase in progress.',
+  ].join('\n');
+}
+
 export function baseCommitNote(sha: string, base: string): string {
   return [
     '## Base commit',

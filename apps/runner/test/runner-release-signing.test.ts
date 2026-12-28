@@ -158,7 +158,7 @@ describe('release.sign answers', () => {
       held.items.find((i) => i.kind === 'release.sign')?.id as string,
     );
     const denied = await h.server.waitFor('command.result', (m) => m.commandId === 's-denied');
-    expect(denied).toMatchObject({ ok: false, error: 'denied on the workstation' });
+    expect(denied).toMatchObject({ ok: false, error: 'denied on the computer' });
   });
 
   it('only a file under <data dir>/release-prep is ever signed', async () => {

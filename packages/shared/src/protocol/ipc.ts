@@ -352,6 +352,8 @@ export const RpcMethodSchema = z.enum([
   'git.push',
   'git.fetch',
   'git.merge_main',
+  /** The builder: bring the card branch up to date with origin's working branch (`aom git update-branch`). */
+  'git.update_branch',
   'git.verify_merge',
   /** DevOps repository hygiene, answered by the runner itself: the shifts with a running worktree, and a pull request's state. */
   'hygiene.busy_worktrees',

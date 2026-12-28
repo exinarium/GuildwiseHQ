@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, test } from '@playwright/test';
 import { apiAs, storagePath } from '../support/api.ts';
 import { pool, q } from '../support/db.ts';
-import { MEMBER } from '../support/env.ts';
+import { BASE_URL, MEMBER } from '../support/env.ts';
 import { addVirtualAuthenticator } from '../support/passkey.ts';
 
 // GWP-258 (C4): Settings > Phones and watches, adding a phone by scanning a code, the wrist policy, quiet hours.
@@ -246,7 +246,7 @@ test('a device can be removed', async ({ page }) => {
 });
 
 test('a stale session cannot make a code without "Confirm it\'s you"', async () => {
-  const anon = await (await import('@playwright/test')).request.newContext({ baseURL: process.env.BASE_URL });
+  const anon = await (await import('@playwright/test')).request.newContext({ baseURL: BASE_URL });
   const r = await anon.post('/api/devices/pairings');
   expect([401, 403]).toContain(r.status());
   await anon.dispose();

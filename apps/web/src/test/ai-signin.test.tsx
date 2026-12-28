@@ -2,13 +2,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { IntegrationStatus, WorkstationIntegrationsResponse } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 import { AiSignInScreen, Done } from '../pages/ai-signin/AiSignIn.tsx';
 import { foundOffer, reduce, signInMethodOf } from '../pages/ai-signin/flow.ts';
 import { DRAWN, UNDRAWN } from '../pages/ai-signin/words.ts';
+
+vi.mock('../lib/runner-seal.ts', async (orig) => ({
+  ...(await orig<typeof import('../lib/runner-seal.ts')>()),
+  sealIntegration: async () => 'sealed-envelope',
+}));
 
 const WS = '0192f3a0-0000-7000-8000-0000000000c1';
 const NOW = '2026-12-16T10:00:00.000Z';
@@ -53,6 +59,7 @@ beforeEach(() => {
     const m = /\/requests\/([^/]+)$/.exec(u);
     if (m?.[1])
       return json(requests[m[1]] ?? { id: m[1], state: 'pending', prompt: null, status: null, error: null });
+    if (u.includes('/ai-capacity')) return json({ org: { state: 'unknown' }, accounts: [] });
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -290,5 +297,158 @@ describe('Sign in to your AI', () => {
     expect(screen.getByText(DRAWN.signedInTitle('Claude'))).toBeInTheDocument();
     expect(screen.getByText('Key ending 9f2c · on Sam’s PC')).toBeInTheDocument();
     expect(screen.getByText(DRAWN.signedIn)).toBeInTheDocument();
+  });
+});
+
+describe('making a main account: waiting for the computer', () => {
+  const passTimeOut = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+  const urls = () =>
+    fetchMock.mock.calls.map(([u, i]) => `${(i as RequestInit | undefined)?.method ?? 'GET'} ${String(u)}`);
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('a sign-in the computer does not start times out; Try again cancels it, then begins a new one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(data([st('codex', 'not_connected', { signInMethod: 'codex_login' })]));
+    await user.click(screen.getByRole('button', { name: 'Sign in: ChatGPT' }));
+    const wait = await screen.findByTestId('ai-browser-status');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent(DRAWN.waitingFor('ChatGPT'));
+    expect(screen.getByTestId('checking-indicator')).toBeInTheDocument();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Sam’s PC has not answered yet.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(urls().filter((u) => u.endsWith('/sessions'))).toHaveLength(2));
+    const cancelAt = urls().findIndex(
+      (u) => u === `POST /api/workstations/${WS}/integrations/sessions/sess-1/cancel`,
+    );
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(cancelAt).toBeLessThan(urls().findLastIndex((u) => u.endsWith('/sessions')));
+  });
+
+  it('while the person signs in on the provider page the wait has no time-out', async () => {
+    requests['sess-1'] = req('sess-1', {
+      state: 'awaiting_user',
+      prompt: {
+        url: 'https://auth.openai.com/codex/device',
+        urlHost: 'auth.openai.com',
+        userCode: 'AB12-CD345',
+      },
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(data([st('codex', 'not_connected', { signInMethod: 'codex_login' })]));
+    await user.click(screen.getByRole('button', { name: 'Sign in: ChatGPT' }));
+    expect(await screen.findByText('auth.openai.com')).toBeInTheDocument();
+    await passTimeOut();
+    expect(screen.getByText(DRAWN.waitingFor('ChatGPT'))).toBeInTheDocument();
+    expect(screen.queryByText(/has not answered/)).toBeNull();
+  });
+
+  const withKey = (d: WorkstationIntegrationsResponse) =>
+    ({ ...d, key: { kid: 'k1' } }) as unknown as WorkstationIntegrationsResponse;
+  const codeSession = (updatedAt: string) =>
+    req('sess-1', {
+      kind: 'claude-code',
+      method: 'claude_login',
+      state: 'awaiting_code',
+      updatedAt,
+      prompt: { url: 'https://claude.ai/oauth', urlHost: 'claude.ai' },
+    });
+  const sendCode = async (user: ReturnType<typeof userEvent.setup>) => {
+    const field = await screen.findByLabelText(UNDRAWN.pasteCode('Claude'));
+    await user.type(field, 'abc-123');
+    await user.click(screen.getByRole('button', { name: UNDRAWN.continue }));
+    await waitFor(() => expect(urls().some((u) => u.endsWith('/sessions/sess-1/input'))).toBe(true));
+  };
+
+  it('a pasted code the computer does not take times out with Try again', async () => {
+    requests['sess-1'] = codeSession(NOW);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(withKey(data([st('claude-code', 'not_connected', { signInMethod: 'claude_login' })])));
+    await user.click(screen.getByRole('button', { name: 'Sign in: Claude' }));
+    // waiting for the person to paste: no time-out
+    await screen.findByLabelText(UNDRAWN.pasteCode('Claude'));
+    await passTimeOut();
+    expect(screen.queryByText(/has not answered/)).toBeNull();
+    await sendCode(user);
+    const wait = screen.getByTestId('ai-browser-status');
+    expect(wait).toHaveTextContent(DRAWN.waitingFor('Claude'));
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Sam’s PC has not answered yet.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('a rejected code (the session changed, back at the code field) has no time-out', async () => {
+    requests['sess-1'] = codeSession(NOW);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(withKey(data([st('claude-code', 'not_connected', { signInMethod: 'claude_login' })])));
+    await user.click(screen.getByRole('button', { name: 'Sign in: Claude' }));
+    await sendCode(user);
+    // the computer answered: the code was wrong, the person types it again
+    requests['sess-1'] = codeSession('2026-12-16T10:00:05.000Z');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    await passTimeOut();
+    expect(screen.queryByText(/has not answered/)).toBeNull();
+    expect(screen.getByText(DRAWN.waitingFor('Claude'))).toBeInTheDocument();
+  });
+
+  it('an API key the computer does not take: no success before the answer, then a time-out and Try again back to the key form', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(withKey(data([])));
+    await user.click(screen.getByRole('button', { name: 'Paste key: An API key' }));
+    await user.type(screen.getByLabelText(UNDRAWN.keyTitle), 'sk-test-1234');
+    await user.click(screen.getByRole('button', { name: UNDRAWN.saveKey }));
+    const wait = await screen.findByTestId('ai-key-status');
+    await waitFor(() => expect(wait).toHaveAttribute('data-phase', 'waiting'));
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent(DRAWN.waitingFor('Claude'));
+    expect(screen.getByRole('button', { name: UNDRAWN.saveKey })).toBeDisabled();
+    expect(screen.queryByText(DRAWN.signedInTitle('Claude'))).toBeNull();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Sam’s PC has not answered yet.');
+    expect(screen.queryByText(DRAWN.signedInTitle('Claude'))).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByTestId('ai-key-status')).toHaveAttribute('data-phase', 'idle');
+    expect(screen.getByLabelText(UNDRAWN.keyTitle)).toHaveValue('');
+    expect(screen.queryByText(/has not answered/)).toBeNull();
+  });
+
+  it('an API key the computer takes shows the success only after the answer', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(withKey(data([])));
+    await user.click(screen.getByRole('button', { name: 'Paste key: An API key' }));
+    await user.type(screen.getByLabelText(UNDRAWN.keyTitle), 'sk-test-1234');
+    await user.click(screen.getByRole('button', { name: UNDRAWN.saveKey }));
+    await screen.findByTestId('checking-indicator');
+    expect(screen.queryByText(DRAWN.signedInTitle('Claude'))).toBeNull();
+    const post = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/connect'));
+    const id = (JSON.parse(String((post?.[1] as RequestInit | undefined)?.body)) as { requestId: string })
+      .requestId;
+    requests[id] = req(id, {
+      op: 'connect',
+      kind: 'claude-code',
+      method: 'api_key',
+      state: 'done',
+      status: st('claude-code', 'connected', { method: 'api_key', keyEnding: '1234' }),
+    });
+    expect(await screen.findByText(DRAWN.signedInTitle('Claude'), {}, { timeout: 4000 })).toBeInTheDocument();
+  });
+
+  it('a runtime install keeps the indicator past the time-out (the request expiry ends it)', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    show(data([st('codex', 'unavailable', { installable: true })]));
+    await user.click(screen.getByRole('button', { name: 'Sign in: ChatGPT' }));
+    const wait = await screen.findByTestId('ai-install-status');
+    await passTimeOut();
+    expect(wait).toHaveAttribute('data-phase', 'waiting');
+    expect(screen.getByTestId('checking-indicator')).toBeInTheDocument();
+    expect(screen.queryByText(/has not answered/)).toBeNull();
   });
 });

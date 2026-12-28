@@ -1,5 +1,6 @@
 import type { HealthComputer, OrgHealthResponse, PreflightCheck } from '@aom/shared';
 import { HttpResponse, http } from 'msw';
+import { newId } from '../lib/secure.ts';
 import { db } from './db.ts';
 
 /**
@@ -91,7 +92,7 @@ export const healthHandlers = [
   http.post(`${A}/org/health/check`, () => {
     const ws = db.workstations[0];
     if (!ws) return HttpResponse.json({ requested: 0, skipped: 0 }, { status: 202 });
-    const requestId = crypto.randomUUID();
+    const requestId = newId();
     state.requestedAt = new Date().toISOString();
     state.requestId = requestId;
     asked++;

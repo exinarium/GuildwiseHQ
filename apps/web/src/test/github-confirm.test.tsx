@@ -10,7 +10,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitConnectionsPanel } from '../components/GitConnections.tsx';
+import { GitHubAfterSignIn } from '../components/github/GitHubAfterSignIn.tsx';
 import { GitHubConnect } from '../components/github/GitHubConnect.tsx';
 import { ConnectDialog } from '../components/integrations/ConnectDialog.tsx';
 import { IntegrationTile } from '../components/integrations/IntegrationTile.tsx';
@@ -241,21 +241,15 @@ describe('Workstations page: GitHub sign-in asks both questions', () => {
     expect(screen.queryByTestId('github-confirm-line')).toBeNull();
   });
 
-  it('the Git hosts row shows the line for an unconfirmed connection and it opens the questions', async () => {
-    const user = userEvent.setup();
-    const w = station(WS, 'Desk', [conn(access())]);
-    const view = render(tree(client(), <GitConnectionsPanel w={w as never} />));
-    const row = screen.getByTestId('git-github');
-    await user.click(within(row).getByTestId('github-confirm-line'));
-    expect(within(row).getByTestId('github-access')).toBeInTheDocument();
-    view.unmount();
-    render(
-      tree(
-        client(),
-        <GitConnectionsPanel w={station(WS, 'Desk', [conn(access({ confirmed: true }))]) as never} />,
-      ),
-    );
-    expect(screen.queryByTestId('github-confirm-line')).toBeNull();
+  it('with focusAccess, scrolls the questions into view once', () => {
+    const before = Element.prototype.scrollIntoView;
+    const spy = vi.fn();
+    Element.prototype.scrollIntoView = spy;
+    const view = render(tree(client(), <GitHubConnect w={W} c={conn(access())} focusAccess />));
+    expect(screen.getByTestId('github-access')).toBeInTheDocument();
+    view.rerender(tree(client(), <GitHubConnect w={W} c={conn(access())} focusAccess />));
+    expect(spy).toHaveBeenCalledTimes(1);
+    Element.prototype.scrollIntoView = before;
   });
 });
 
@@ -488,5 +482,45 @@ describe('Settings > Code hosting', () => {
     const row = await screen.findByTestId(`code-${WS}-github`);
     expect(row).toHaveAttribute('data-state', 'not_connected');
     expect(within(row).getByTestId(`code-${WS}-github-toggle`)).toHaveTextContent('Connect');
+  });
+});
+
+describe('after the sign-in: a refused GitHub access change', () => {
+  it('shows the reason in plain words and keeps the questions open (onDone is not called)', async () => {
+    const CMD = ID(777);
+    workstations = [station(WS, 'Sam’s PC', [conn(access())])];
+    const inner = (globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>).bind(
+      globalThis,
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET';
+        if (method === 'POST' && url.endsWith(`/workstations/${WS}/github-access`)) {
+          calls.push({ method, url });
+          return json({ ok: true, commandId: CMD }, 202);
+        }
+        if (url.endsWith(`/workstations/${WS}/github-access/${CMD}`))
+          return json({ state: 'refused', reason: 'not_connected' });
+        return inner(url, init);
+      }),
+    );
+    const onDone = vi.fn();
+    render(
+      tree(
+        client(),
+        <GitHubAfterSignIn workstationId={WS} workstationName="Sam’s PC" host="github.com" onDone={onDone} />,
+      ),
+    );
+    await userEvent.click(await screen.findByTestId('github-access-save'));
+    const region = screen.getByTestId('github-access-status');
+    await waitFor(() =>
+      expect(region).toHaveTextContent(
+        'GitHub is not connected on Sam’s PC. Connect it again, then try again.',
+      ),
+    );
+    expect(region).not.toHaveTextContent('has not answered');
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.getByTestId('github-access')).toBeInTheDocument();
   });
 });

@@ -57,7 +57,7 @@ export async function fetchRelease(
   const url = new URL('/api/runner/release', serverUrl);
   if (version) url.searchParams.set('version', version);
   const res = await f(url, { signal: AbortSignal.timeout(timeoutMs) });
-  if (!res.ok) throw new Error(`the server answered HTTP ${res.status} for the runner release`);
+  if (!res.ok) throw new Error(`the server answered HTTP ${res.status} for the Guildwise app release`);
   return RunnerReleaseResponseSchema.parse(await res.json());
 }
 
@@ -149,7 +149,7 @@ export async function fetchVerifiedRelease(
     };
     paused = legacy.autoUpdatePaused;
     url = new URL(legacy.url, serverUrl).toString();
-  } else throw new Error(`the server answered HTTP ${m.status} for the runner release`);
+  } else throw new Error(`the server answered HTTP ${m.status} for the Guildwise app release`);
   const verdict = verifyUpdate({
     fetched,
     current: opts.current,
@@ -204,7 +204,7 @@ export function untar(archive: string, into: string): Promise<void> {
     p.on('close', (code) =>
       code === 0
         ? resolve()
-        : reject(new Error(`could not unpack the runner (tar exit ${code}): ${err.slice(0, 200)}`)),
+        : reject(new Error(`could not unpack the Guildwise app (tar exit ${code}): ${err.slice(0, 200)}`)),
     );
   });
 }
@@ -249,7 +249,9 @@ export async function stageRelease(
     mkdirSync(unpacked);
     await (deps.unpack ?? untar)(file, unpacked);
     if (!existsSync(join(unpacked, 'aom-runner', 'dist', 'aom-runner.mjs')))
-      throw new Error('the downloaded archive does not hold a runner (no aom-runner/dist/aom-runner.mjs)');
+      throw new Error(
+        'the downloaded archive does not hold the Guildwise app (no aom-runner/dist/aom-runner.mjs)',
+      );
     writeFileSync(join(unpacked, '.sha256'), release.sha256);
     // The verified manifest and signature go with the version: the signed-release proof this version sends in `hello`.
     if (release.proof) {

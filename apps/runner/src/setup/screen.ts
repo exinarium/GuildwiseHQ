@@ -39,7 +39,7 @@ export function renderScreen(c: Choices): string[] {
       ' ',
       '0',
       'How much DevOps may do without asking',
-      c.trustProfile === 'standard' ? 'Standard' : 'Strict (asks for everything)',
+      c.trustProfile === 'standard' ? 'Balanced' : 'Strict (asks for everything)',
     ),
   );
   if (c.orgs.length > 0) {
@@ -66,7 +66,9 @@ export function renderScreen(c: Choices): string[] {
     out.push(' 5  Install scripts that come with your code projects');
     for (const r of c.repos) out.push(row('      ', r.key, `${r.name} (${r.id})`, r.allow ? 'Yes' : 'No'));
   }
-  out.push(row(' ', '6', "Video transcripts (yt-dlp, in the runner's own folder)", c.ytdlp ? 'Yes' : 'No'));
+  out.push(
+    row(' ', '6', "Video transcripts (yt-dlp, in the Guildwise app's own folder)", c.ytdlp ? 'Yes' : 'No'),
+  );
   // rows 7 and 8 (tools) are one row: the trusted list installs inside the runner's private space, the organization
   // chooses the rest in Settings > Tools. The policy fields behind it are written exactly as before.
   out.push(
@@ -103,7 +105,7 @@ export function renderScreen(c: Choices): string[] {
       row(
         ' ',
         E2E_BROWSER_KEY,
-        `Browser for end-to-end tests (Playwright Chromium, about ${E2E_BROWSER_SIZE}, runner's own folder)`,
+        `Browser for end-to-end tests (Playwright Chromium, about ${E2E_BROWSER_SIZE}, the Guildwise app's own folder)`,
         c.e2eBrowserInstalled ? 'Installed' : c.e2eBrowser ? 'Yes' : 'No',
       ),
     );
@@ -141,7 +143,7 @@ export async function editItem(
   const org = c.orgs.find((o) => o.key === key);
   if (org) {
     if (!org.agentId) {
-      say(`${org.orgName} has no DevOps helper on this workstation yet.`);
+      say(`${org.orgName} has no DevOps helper on this computer yet.`);
       return c;
     }
     const helper = org.agentName ? ` "${org.agentName}"` : '';
@@ -201,7 +203,7 @@ export async function editItem(
         c,
         '7',
         await p.confirm(
-          "May the DevOps helpers install the tools your projects need (Node, Python and the like), in the runner's own folder and never system-wide? The Standard profile installs tools from the trusted list without asking; your organization chooses the rest in Settings, Tools. With No, a request that needs another tool waits until you allow it.",
+          "May the DevOps helpers install the tools your projects need (Node, Python and the like), in the Guildwise app's own folder and never system-wide? Balanced installs tools from the trusted list without asking; your organization chooses the rest in Settings, Tools. With No, a request that needs another tool waits until you allow it.",
           c.devopsInstall,
         ),
       );
@@ -210,7 +212,7 @@ export async function editItem(
         c,
         '8',
         await p.confirm(
-          "May DevOps download the tools your projects need without asking you each time? Only downloads with a published checksum, into the runner's own folder, never system-wide. Anything else still asks you first.",
+          "May DevOps download the tools your projects need without asking you each time? Only downloads with a published checksum, into the Guildwise app's own folder, never system-wide. Anything else still asks you first.",
           c.toolInstall,
         ),
       );
@@ -254,7 +256,7 @@ export async function editItem(
         c,
         E2E_BROWSER_KEY,
         await p.confirm(
-          `Download the browser that end-to-end tests use (Playwright Chromium, about ${E2E_BROWSER_SIZE}) into the runner's own folder now, so the first tester shift does not wait for it? With No, the environment check installs it later when a project needs it.`,
+          `Download the browser that end-to-end tests use (Playwright Chromium, about ${E2E_BROWSER_SIZE}) into the Guildwise app's own folder now, so the first tester shift does not wait for it? With No, the environment check installs it later when a project needs it.`,
           c.e2eBrowser,
         ),
       );

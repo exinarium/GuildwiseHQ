@@ -528,7 +528,7 @@ github-access.json              where the team may work on GitHub, the repositor
 
 ### GitHub sign-in with the runner's own gh
 
-**Connect GitHub** (web, Workstations > Git hosts) runs `gh auth login --web --insecure-storage` with the runner's own gh and `GH_CONFIG_DIR=<data dir>/secrets/gh`. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` from the environment are never passed on, and `gh auth setup-git` is never run, so a `gh` you installed yourself and its login (in `~/.config/gh` or the keyring) stay exactly as they were, after connect and after disconnect. The installer puts the pinned release in `tools/gh/<version>` (a failure there is one warning; the runner installs it at start and before sign-in). While a platform has no pinned digest nothing is downloaded and the sign-in shows that the tool is missing.
+**Connect GitHub** (web, Settings > Code hosting) runs `gh auth login --web --insecure-storage` with the runner's own gh and `GH_CONFIG_DIR=<data dir>/secrets/gh`. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` from the environment are never passed on, and `gh auth setup-git` is never run, so a `gh` you installed yourself and its login (in `~/.config/gh` or the keyring) stay exactly as they were, after connect and after disconnect. The installer puts the pinned release in `tools/gh/<version>` (a failure there is one warning; the runner installs it at start and before sign-in). While a platform has no pinned digest nothing is downloaded and the sign-in shows that the tool is missing.
 
 With no `github-access.json` (or no github.com entry in it) the runner works as before: the system `gh` and the old `git-connect github`. Once GitHub is connected this way, every create, clone, fetch and push to github.com (the runner's own, and agent and DevOps shell commands such as `git push` or `gh repo clone`) is checked against the limit first, without a network call, and refused when the repository is outside it or the limit file cannot be read. `guildwise-runner doctor` prints a `github` line: signed in, not installed, not signed in or sign-in expired.
 
@@ -1640,6 +1640,7 @@ aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host 
 aom git status [<provider>] | aom git connect <provider> [--host <h>]   # DevOps only: check or start this workstation's git host login
 aom git fetch|push --repo <dir> [<refspec>...]   # DevOps: the runner runs fetch or push in a registered clone (also for a git server on this computer or network)
 aom git fetch | merge-main | verify-merge   # architect only (investigate stages): the runner fetches origin, merges the latest main, checks a conflict resolution (`aom git push` is refused: agents never push)
+aom git update-branch [--resolve | --abort]   # builder (build stage): the runner brings the card branch up to date with origin's working branch outside the sandbox; use it instead of git rebase or git merge
 aom design --report <path> --summary "<text>" [--tests-only]   # architect: hand the designed card to build (outcome handoff); --tests-only: the Build stage goes to the tester
 aom design|design revise ... --size <n> --path "<folder or file>"... [--risk low|medium|high] [--seam "<title>: <folder>, <folder>"...]   # architect: size estimate in the project unit, paths touched, declared risk (only raises), split seams (2-8, needed when over budget)
 aom risk large --reason "<why>"                       # planner, architect: mark the card large (BA also small)
@@ -3592,6 +3593,11 @@ the worktree has changes, the runner posts a card note ("The shift ended without
 in the worktree", up to 30 files with their `git status` codes, and the leftovers commit it made) before it sends
 `shift.ended`. The work itself was already kept by the shift-end auto-commit; the note makes it visible to the next shift
 and the owner. Read-only roles (reviewer, ...) leave nothing behind and get no note.
+The leftovers commit is also refused as `branch_gone` when the worktree's `HEAD` points at a card branch that is gone from
+the clone (another process removed it) while the branch had commits before: a commit then would start a branch without
+history. Nothing is touched. When the runner's own tip record (or the shift's start commit) still exists in the clone, the
+branch is put back on it first (created only while absent, no file touched) and the normal checks and commit follow. A new,
+empty repository with no commit anywhere still gets its first commit.
 The leftovers commit is refused (nothing is committed, reset, restored or deleted; the changes stay uncommitted) when it
 deletes more than 25 tracked files, or more than 10% of them from 5 deleted files on, or when its tree equals the tree
 of one of the last 1000 earlier commits. The runner then logs a WARN and posts a second card note ("The runner did not
@@ -4284,6 +4290,54 @@ The architect (built-in role `architect`, claims every `investigate*` stage) is 
   card branch is cut normally and takes the merge inside its worktree: clean, or a conflict left for the architect, or
   aborted (`skipped_conflict`) when the shift is not the architect's. The result is reported in `shift.started.syncMain`.
   Never on reuse, never for a resumed shift; an absent `mainBranch` is resolved from `origin/HEAD`.
+- **Bring the card branch up to date before a build** (`git/update-branch.ts` `mergeWorkingIntoCard`,
+  `prepare.updateBranch`). The server asks for it on build claims (a first build on a branch the design cut earlier, a
+  rework, a branch left in the clone); never for a stacked card, a card in another card's worktree, a read-only
+  checkout, a classic card after its review verdict, or when the pre-shift rebase runs. The runner skips it for a
+  resumed shift, when another shift works in the worktree, a repair holds it, or the previous shift of the card was
+  still ending. It runs outside the box: origin's tip (ls-remote, Rule B) is merged into the card head in the private
+  merge repository, with the commit-as identity and sign-off, and the branch moves by compare-and-swap. A branch that
+  already contains the tip is left alone. A conflict touches nothing in the worktree (no merge in progress, no markers,
+  no files); the shift still starts and its text lists the files and asks the builder to resolve them first. A dirty
+  tracked tree, a merge or rebase in progress, commits only on the local working branch or a missing identity leave the
+  branch as it is (`failed`, the reason is in the shift text). After a move the shift text says from which commit to
+  which, and the "Base commit" is the merged tip. The result is reported in `shift.started.branchUpdate` (the server
+  posts a card message on a conflict). Older runners ignore the field; a runner never does this without it. During the
+  shift the builder can do the same with `aom git update-branch` (below).
+- **`aom git update-branch [--resolve | --abort]`** (rpc `git.update_branch`, `git/update-branch.ts`
+  `updateBranchInShift`, `prepare.updateBranchCommand`). The builder's one command to bring the card branch up to date
+  with origin's working branch during a shift; the builder uses it instead of `git rebase` or `git merge`, which fail in
+  the box on read-only folders (`scripts/`, `package.json`, the other `SANDBOX_STUB_NAMES`) and leave half-done files.
+  Every git step runs in the runner process, outside the box.
+  - Default: `mergeWorkingIntoCard`, the same function as the build-start update (reflog `(aom git update-branch)`).
+    A committed empty sandbox placeholder on the card branch (`.github`, `scripts`, ...) that the working branch replaces with
+    a folder is dropped by the merge itself; a file with content, or an empty file that is not a placeholder name, stays a conflict.
+    Already up to date: it says so and makes no commit. Moved: it prints the old and the new commit. A conflict changes
+    nothing (no merge in progress, no files of the working branch left) and lists the files, with `--resolve` as the next
+    step, or, when a file is one the box cannot write, says the conflict cannot be resolved in this shift. Uncommitted
+    tracked changes or a merge or rebase in progress refuse it (commit first; `--abort`).
+  - `--resolve`: `mergeMainIntoCard` with the working branch as main: the runner writes every file that merges cleanly and
+    leaves only the conflicted ones for the builder (`git add`, `git commit --no-edit`, then `aom git verify-merge`, which
+    serves this merge too). A conflict in a file the box cannot write undoes the merge (`aborted_out_of_scope`).
+  - `--abort`: undoes a merge or rebase in progress and checks nothing of it is left; untracked files are never removed.
+  - On a move the runner advances the shift's base (`baseSha`, the main SHAs the guard exempts, the base tips), so what
+    the working branch brought in (an E2E spec, for instance) never counts as the builder's change. The state
+    (`ActiveShift.inShiftUpdate`) is persisted with the shift.
+  - The server decides at claim (`claim.ts` `updateBranchCommand`): offered for a card worktree that is not read-only;
+    `refused` is `stacked` (built on another card's branch, or in another card's worktree), `reviewed` (a classic card
+    after its review verdict: the reviewed commit is the one that lands) or `stage` (not the build stage). The runner
+    answers a refusal, an absent offer (an older server) or a role that may not commit and edit with a clear message.
+  - The shift instructions name the command (`updateBranchCommandNote`) only when it is offered and allowed, and the
+    build-start conflict note then says `aom git update-branch --resolve` instead of a merge in the box. An older runner
+    drops the unknown `prepare` key and its instructions stay as they were.
+  - When the working branch adds the first file under a protected name (such as `scripts/` or `.github/`), the runner
+    takes the sandbox's empty placeholder for that name out of the way (`placeholdersInTheWay`, `setPlaceholdersAside`).
+    Placeholders for names that still do not exist stay. If the update cannot be done, it stops with one line (git's own
+    text goes to the runner log only), and the work copy, placeholders included (`putPlaceholdersBack`), is as before.
+    `--resolve` (`mergeMainIntoCard`) does the same.
+  - Texts about a merge in progress (the guard's `merge_unresolved`, the build-start note, the command's replies) name
+    `--abort` and `verify-merge` only when they work in the shift (`unfinishedMergeSteps`, `GuardInput.unfinishedMergeCommands`);
+    otherwise they name `git add`, `git commit --no-edit` and `aom question`.
 - **Reports.** `aom design` / `aom investigate` send the outcome with `InvestigationData`. The runner commits leftovers,
   then checks the report: in the repository it must be a file inside the worktree (no symlink out), committed, and free of
   obvious secrets (`scanReportForSecrets`); the commit is attached. For the vault location the file is read from the

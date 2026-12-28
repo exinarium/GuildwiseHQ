@@ -841,7 +841,7 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     expect(r.tools[0]).toMatchObject({ tool: 'Node.js', status: 'needs_access' });
     expect(r.tools[0]?.detail).toContain('Node.js 22.23 is pinned');
     expect(r.tools[0]?.fix).toContain('Turn on "Install packages and tools"');
-    expect(r.tools[0]?.fix).toContain('Workstations page');
+    expect(r.tools[0]?.fix).toContain("this computer's DevOps engineer (website, Computers page)");
     expect(r.tools[0]?.fix).not.toContain('Or do it yourself');
     expect(installer.calls).toEqual([]);
   });
@@ -889,7 +889,7 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     const denied = await run(async () => ({ ok: false, cause: 'permission denied on /x' }));
     expect(denied).toMatchObject({
       status: 'failed',
-      detail: 'the runner user may not use Docker (permission denied)',
+      detail: "the Guildwise app's user may not use Docker (permission denied)",
     });
     expect(denied?.fix).toContain('set up by the installer: re-run it');
 
