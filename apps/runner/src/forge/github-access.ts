@@ -40,6 +40,11 @@ export const HostAccessSchema = z.object({
   owners: z.array(z.string()).optional(),
   defaultOwner: z.string().optional(),
   commitAs: z.object({ name: z.string(), email: z.string(), source: z.enum(['profile', 'user']) }).optional(),
+  /**
+   * The person answered both questions (the limit and the default owner). Missing means not confirmed, so records
+   * written before this field load unchanged.
+   */
+  confirmed: z.boolean().optional(),
   updatedAt: z.string(),
 });
 export type HostAccess = z.infer<typeof HostAccessSchema>;
@@ -163,7 +168,13 @@ export const sameRepo = (a: string, b: string): boolean =>
   a.replace(/\.git$/i, '').toLowerCase() === b.replace(/\.git$/i, '').toLowerCase();
 
 function emptyHost(now: string): HostAccess {
-  return { connected: false, limit: { ...DEFAULT_LIMIT, repos: [] }, created: [], updatedAt: now };
+  return {
+    connected: false,
+    limit: { ...DEFAULT_LIMIT, repos: [] },
+    created: [],
+    confirmed: false,
+    updatedAt: now,
+  };
 }
 
 /** Reads, changes and writes one host's entry. Refuses (throws) when the record is unreadable. */
@@ -194,7 +205,11 @@ export function recordCreated(store: AccessStore, host: string, repo: RepoId): v
   });
 }
 
-/** Sign-in finished: connected, account, the default limit when new, the default owner when none. */
+/**
+ * Sign-in finished: connected, account, the default limit when new, the default owner when none. A new host is not
+ * confirmed. A re-sign-in keeps an earlier confirmed choice only for the same account and while the default owner is
+ * still one the sign-in can see; otherwise the answers are not the person's any more.
+ */
 export function recordSignIn(
   store: AccessStore,
   host: string,
@@ -202,20 +217,26 @@ export function recordSignIn(
   owners: string[],
   commitAs?: { name: string; email: string },
 ): HostAccess {
-  return updateHost(store, host, (h) => ({
-    ...h,
-    connected: true,
-    account,
-    owners,
-    defaultOwner:
-      h.defaultOwner && owners.some((o) => o.toLowerCase() === h.defaultOwner?.toLowerCase())
-        ? h.defaultOwner
-        : account.login,
-    ...(h.commitAs ? {} : commitAs ? { commitAs: { ...commitAs, source: 'profile' as const } } : {}),
-  }));
+  return updateHost(store, host, (h) => {
+    const keepOwner =
+      !!h.defaultOwner && owners.some((o) => o.toLowerCase() === h.defaultOwner?.toLowerCase());
+    const sameAccount = h.account?.id === account.id;
+    return {
+      ...h,
+      connected: true,
+      account,
+      owners,
+      defaultOwner: keepOwner ? h.defaultOwner : account.login,
+      confirmed: h.confirmed === true && keepOwner && sameAccount,
+      ...(h.commitAs ? {} : commitAs ? { commitAs: { ...commitAs, source: 'profile' as const } } : {}),
+    };
+  });
 }
 
-/** Disconnect: not connected, the limit back to the default, no default owner; a profile identity is dropped. */
+/**
+ * Disconnect: not connected, the limit back to the default, no default owner, not confirmed; a profile identity is
+ * dropped.
+ */
 export function recordDisconnect(store: AccessStore, host: string): HostAccess | null {
   const r = store.read();
   if (r.kind === 'none' || (r.kind === 'ok' && !r.access.hosts[normHost(host)])) return null;
@@ -225,6 +246,7 @@ export function recordDisconnect(store: AccessStore, host: string): HostAccess |
       ...rest,
       connected: false,
       limit: { ...DEFAULT_LIMIT, repos: [] },
+      confirmed: false,
       ...(commitAs && commitAs.source === 'user' ? { commitAs } : {}),
     };
   });
@@ -258,6 +280,7 @@ export function accessFacts(read: AccessRead, host = 'github.com'): GitHubAccess
     owners: (h.owners ?? []).slice(0, 50),
     ...(h.commitAs ? { commitAs: h.commitAs } : {}),
     connectedVia: 'private',
+    confirmed: h.confirmed === true,
   };
 }
 
@@ -270,7 +293,8 @@ export function widensLimit(before: RepoLimit, after: RepoLimit): boolean {
 
 /**
  * `github.access`: a new limit and/or default owner. Refused when the host is not connected or the owner is not one the
- * sign-in can see. Repositories keep their known GitHub ids when they stay chosen.
+ * sign-in can see. Repositories keep their known GitHub ids when they stay chosen. A change that carries both the limit
+ * and the default owner confirms the record; a change that carries only one leaves the confirmed state as it is.
  */
 export function applyAccessChange(
   store: AccessStore,
@@ -303,10 +327,12 @@ export function applyAccessChange(
         }
       : undefined;
     if (limit) widened = widensLimit(cur.limit, limit);
+    const answersBoth = !!limit && !!change.defaultOwner;
     return {
       ...cur,
       ...(limit ? { limit } : {}),
       ...(change.defaultOwner ? { defaultOwner: change.defaultOwner } : {}),
+      ...(answersBoth ? { confirmed: true } : {}),
     };
   });
   return { ok: true, entry, widened };
