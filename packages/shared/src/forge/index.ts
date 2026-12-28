@@ -233,6 +233,26 @@ export const GITHUB_LIMIT_LABELS: Record<GitHubLimitMode, string> = {
   all: 'All my repositories',
 };
 
+/** The words of "where the team may work" (GW2-02 fr-17), shared by the web card and the terminal. */
+export const GITHUB_ACCESS_WORDS = {
+  question: 'Where may the team work?',
+  subline:
+    'Your GitHub sign-in can reach all your repositories. This sets which ones Guildwise lets the team touch. You can change it any time.',
+  recommended: 'Recommended',
+  limitLines: {
+    created: 'Safest start. Your existing code is untouched.',
+    chosen: 'Pick from your repositories next.',
+    all: 'Includes ones you create later.',
+  } satisfies Record<GitHubLimitMode, string>,
+  ownerQuestion: 'Create new repositories in',
+  personal: 'personal',
+  organization: 'organization',
+  ownerHint: 'Some organizations ask an owner to approve GitHub’s sign-in tool once.',
+  notConfirmed: 'Choose where the team may work',
+  settingsPlace: 'Settings > Code hosting',
+  decideLater: 'Decide later',
+} as const;
+
 const GH_OWNER = z
   .string()
   .max(100)
