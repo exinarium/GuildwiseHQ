@@ -221,10 +221,10 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
       >
         <p className="text-sm text-muted">
           The tester can run integration and end-to-end tests against a running copy of each card's branch.
-          When this is on, a card waits in Test while the Guildwise app starts its commit on the card's computer
-          (from the saved run plan above), the tester runs the suites against it, and the copy is stopped when
-          the tester gives its verdict. It is off until you switch it on; with it off, cards skip the Test
-          step. Builders and reviewers still run unit tests only.
+          When this is on, a card waits in Test while the Guildwise app starts its commit on the card's
+          computer (from the saved run plan above), the tester runs the suites against it, and the copy is
+          stopped when the tester gives its verdict. It is off until you switch it on; with it off, cards skip
+          the Test step. Builders and reviewers still run unit tests only.
         </p>
         <Select
           label="Run integration tests"
@@ -241,8 +241,8 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
         </Select>
         {mode === 'local' && !canProvision && (
           <Callout tone="warning">
-            None of the project's computers has a Guildwise app that can start test environments yet. Update the
-            runner on the computer that has a tester; until then the tester works as before.
+            None of the project's computers has a Guildwise app that can start test environments yet. Update
+            the Guildwise app on the computer that has a tester; until then the tester works as before.
           </Callout>
         )}
         {mode === 'remote' && (
@@ -450,14 +450,14 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
         <fieldset className="flex flex-col gap-3" data-testid="checks-settings">
           <legend className="text-sm font-medium">Checks</legend>
           <p className="text-xs text-subtle">
-            The Guildwise app runs every confirmed check over the whole repository at each handoff of a builder, a
-            tester and a writer, and refuses the handoff while a check finds a problem in any file, or cannot
-            run (an error or a timeout). Proposed checks do not run until you confirm them.
+            The Guildwise app runs every confirmed check over the whole repository at each handoff of a
+            builder, a tester and a writer, and refuses the handoff while a check finds a problem in any file,
+            or cannot run (an error or a timeout). Proposed checks do not run until you confirm them.
           </p>
           {!canRunChecks && (
             <Callout tone="warning">
-              None of the project's computers has a Guildwise app that runs checks at the handoff yet. Update the
-              runner on the computer that has a builder; until then handoffs are not checked.
+              None of the project's computers has a Guildwise app that runs checks at the handoff yet. Update
+              the Guildwise app on the computer that has a builder; until then handoffs are not checked.
             </Callout>
           )}
           {rows
@@ -585,11 +585,11 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
         <fieldset className="flex flex-col gap-3" data-testid="unit-settings">
           <legend className="text-sm font-medium">Unit tests</legend>
           <p className="text-xs text-subtle">
-            At a builder's handoff the Guildwise app runs the unit tests of the files the card changed, with the
-            handoff command ({'{files}'} is replaced by those files), and refuses the handoff while one fails
-            or cannot run. A suite without a handoff command is not run at handoff: it runs at regression. On
-            regression and full suite cards the runner runs every confirmed unit suite whole. Proposed suites
-            do not run until you confirm them.
+            At a builder's handoff the Guildwise app runs the unit tests of the files the card changed, with
+            the handoff command ({'{files}'} is replaced by those files), and refuses the handoff while one
+            fails or cannot run. A suite without a handoff command is not run at handoff: it runs at
+            regression. On regression and full suite cards the Guildwise app runs every confirmed unit suite
+            whole. Proposed suites do not run until you confirm them.
           </p>
           {rows
             .filter((r) => r.kind === 'unit')

@@ -32,7 +32,7 @@ export function ConcurrencyCapPanel({
       </h2>
       <p className="text-sm text-muted">
         By default every agent allowed on this project may work it at the same time. Set a limit to keep the
-        project from taking over your agents (or your budget): once that many shifts run on it, its other
+        project from taking over your whole team (or your budget): once that many shifts run on it, its other
         cards wait in the queue.
       </p>
       <form

@@ -86,9 +86,9 @@ export function OrgProvidersBody() {
   return (
     <div className="flex flex-col gap-4">
       <Callout tone="info">
-        A key is encrypted in your browser for the Guildwise app on each computer and kept only there. Guildwise's
-        servers store the encrypted copies and pass them on; they never see the key or your model traffic.
-        Revoking a key removes it from every computer.
+        A key is encrypted in your browser for the Guildwise app on each computer and kept only there.
+        Guildwise's servers store the encrypted copies and pass them on; they never see the key or your model
+        traffic. Revoking a key removes it from every computer.
       </Callout>
       <ErrorBox error={list.error} onRetry={() => list.refetch()} />
       {list.isPending ? (
@@ -380,7 +380,7 @@ function WorkstationList({ p }: { p: OrgProvider }) {
           open
           onOpenChange={(o) => !o && setApproving(null)}
           title={`Share the ${p.label} key with ${approving.target.name}?`}
-          description={`${approving.source.name} will encrypt the key for ${approving.target.name}'s runner, identified by the key id ${approving.target.keyId ?? '?'}. Only share it if that is the workstation you mean.`}
+          description={`${approving.source.name} will encrypt the key for the Guildwise app on ${approving.target.name}, identified by the key id ${approving.target.keyId ?? '?'}. Only share it if that is the computer you mean.`}
           confirmLabel="Approve and share"
           tone="primary"
           onConfirm={() => {
@@ -509,8 +509,8 @@ function SetKeyDialog({
           <legend className="text-sm font-medium text-fg">Computers that get the key</legend>
           {targets.length === 0 && (
             <p className="text-sm text-muted">
-              No computer of the organization's members can take an organization key yet (the Guildwise app needs
-              to be updated and connected once).
+              No computer of the organization's members can take an organization key yet (the Guildwise app
+              needs to be updated and connected once).
             </p>
           )}
           {targets.map((t) => (
