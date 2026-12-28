@@ -1,6 +1,6 @@
 ### Installing a workstation: if something goes wrong
 Installer troubleshooting: expired links, restart, permissions, git version, sandbox.
-- It says the link has expired or the pairing code was refused: For safety the command works for 30 minutes and its pairing code can be used once. Open Workstations, click Add a workstation and copy the new command. Only the newest command works: starting the wizard again cancels the earlier one.
+- It says the link has expired or the pairing code was refused: For safety the command works for 30 minutes and its pairing code can be used once. Open Settings > Computers, click Add a computer and copy the new command. Only the newest command works: starting the wizard again cancels the earlier one.
 - This page keeps saying "Waiting for you to run the command": The installer has not reported in yet. Check that you ran the command on the computer that will host your agents, and that it can open this site in a browser (a company firewall or VPN may block it). If the installer printed an error, the line starting with [x] says what to fix.
 - Windows asked me to restart: With the Guildwise app: Windows asks for permission once, only to turn on one Windows feature, and needs at most one restart.
 - It says virtualization is off in the BIOS/UEFI (Windows): WSL2 runs Ubuntu in a small virtual machine, so the PC must have virtualization turned on in its firmware.
@@ -14,6 +14,6 @@ Installer troubleshooting: expired links, restart, permissions, git version, san
 - Docker or yt-dlp show a warning: Both are optional. Docker is only needed if your testers run containers; yt-dlp lets agents read video transcripts. For yt-dlp, run guildwise-runner extras install yt-dlp on the workstation (the installer's line 6 does the same).…
 - The Approvals page says it is not signed in, or asks me to pair: This browser is not signed in to this runner, was forgotten, or the page moved to a new port.
 - The command asks for a password: sudo asks for your own password on that computer, the one you use to sign in to it. Nothing shows while you type. It is not a Guildwise password.
-- The Approvals link does not open on Windows: The link opens only in a browser on the same computer as the runner, and on Windows the runner lives inside WSL. Use the copy-paste commands from the Workstations page instead.
+- The Approvals link does not open on Windows: The link opens only in a browser on the same computer as the runner, and on Windows the runner lives inside WSL. Use the copy-paste commands from the Computers page instead.
 - Approvals page could not start: another program uses port N: Stop the other program, or run guildwise-runner approvals port <new number> on that computer and pair the browser again.
 - I still need help: If the workstation is already paired, Ask DevOps on it can often fix the problem for you. Otherwise use Contact us and say which system you use and which step stopped. The form attaches the details we need. For a server or Codespace, see Cloud workstations.
