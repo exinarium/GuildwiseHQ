@@ -323,7 +323,7 @@ for (const c of ALL) {
 // Settings > Computers, the safety sheet: what can be changed only in the terminal names the command of that computer
 // (`guildwise-runner setup` would set up the default runner, or nothing on a computer the installer has not updated)
 test('AC1/AC2/AC3: the safety sheet of a named runner and of a computer not updated yet names that computer its own setup command', async () => {
-  for (const c of [UAT, MAC]) {
+  for (const c of [LINUX, UAT, MAC]) {
     await reportTerminalOnly(pcOf(c));
     const card = await openCard(c);
     await card.getByRole('button', { name: 'Safety settings' }).click();
@@ -338,6 +338,78 @@ test('AC1/AC2/AC3: the safety sheet of a named runner and of a computer not upda
     const rows = d.getByText(/^Change it in the terminal: /);
     for (const t of await rows.allInnerTexts())
       expect.soft(t, `terminal-only row of ${c.name}`).toBe(`Change it in the terminal: ${c.prefix} setup`);
+    await expect(d.getByTestId('safety-terminal-help')).toHaveCount(0);
+    await expect(d.getByTestId('safety-readonly-help')).toHaveCount(0);
+    await d.getByRole('button', { name: 'Close' }).first().click();
+  }
+});
+
+// The run panel's Docker line (a test copy on that computer, Docker off for its limit and its setup) says where to
+// change it with that computer's own setup command; for an older runner the placeholder, never the bare program name.
+// The test copy is stored the way the runner's `run.status` leaves it; nothing is started.
+test('AC1/AC2/AC4: the Docker line of a test copy names the setup command of the computer it runs on', async () => {
+  const proj = await api.post('/api/projects', { data: { key: 'RCMD', name: 'Runner command' } });
+  expect(proj.status(), await proj.text()).toBe(201);
+  const projectId = (await proj.json()).project.id as string;
+  const orgId = (await q<{ org_id: string }>('SELECT org_id FROM projects WHERE id=$1', [projectId]))[0]!
+    .org_id;
+  const envs: string[] = [];
+  try {
+    for (const c of ALL) {
+      const id = randomUUID();
+      envs.push(id);
+      await q(
+        `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, state, branch_key, created_at,
+           updated_at, healthy_at, docker)
+         VALUES ($1, $2, $3, $4, 'test', 'healthy', $5, now(), now(), now(), $6::jsonb)`,
+        [
+          id,
+          orgId,
+          projectId,
+          pcOf(c).workstationId,
+          `rcmd-${id}`,
+          JSON.stringify({ allowed: false, off: ['ceiling', 'setup'] }),
+        ],
+      );
+    }
+    for (const c of ALL) {
+      const card = await openCard(c);
+      const line = card.getByTestId('run-docker');
+      await expect(line).toHaveCount(1);
+      const p = c.prefix ?? '<runner command>';
+      await expect(line).toContainText(`\`${p} setup --ceiling-docker on\``);
+      await expect(line).toContainText(`finish \`${p} setup\` on the workstation`);
+      const text = await line.innerText();
+      // never the broken form, never the bare program name of an older runner, never another computer's command
+      expect(text).not.toMatch(/sudo\s+-u\s+\S+\s+-H\s+guildwise-runner(\s|$)/);
+      if (!c.prefix)
+        expect(showsCommand(text, 'guildwise-runner'), `${c.name} shows the bare name`).toBe(false);
+      for (const other of othersOf(c))
+        expect(showsCommand(text, other), `${c.name} shows ${other}`).toBe(false);
+    }
+  } finally {
+    await q('DELETE FROM run_environments WHERE id = ANY($1::uuid[])', [envs]);
+  }
+});
+
+// AC4: an older runner that reported no command, or only the bare program name, never gets a bare
+// `guildwise-runner setup` on the safety sheet: the placeholder and the help line that says how to find the command
+test('AC4: the safety sheet of an older runner shows the placeholder and the help line, never the bare setup command', async () => {
+  for (const c of [OLD, BARE]) {
+    await reportTerminalOnly(pcOf(c));
+    const card = await openCard(c);
+    await card.getByRole('button', { name: 'Safety settings' }).click();
+    const d = page.getByRole('dialog');
+    await expect(d).toBeVisible();
+    await expect(d.getByTestId('safety-terminal-only')).toHaveText(
+      `Change it in the terminal on ${c.name}: <runner command> setup`,
+    );
+    await expect(d.getByTestId('safety-terminal-help')).toContainText(HELP);
+    await expect(
+      d.getByText('Change it in the terminal: <runner command> setup', { exact: true }),
+    ).toHaveCount(3);
+    await expect(d.getByTestId('safety-readonly-help')).toContainText(HELP);
+    await expect(d.getByText('guildwise-runner setup')).toHaveCount(0);
     await d.getByRole('button', { name: 'Close' }).first().click();
   }
 });
