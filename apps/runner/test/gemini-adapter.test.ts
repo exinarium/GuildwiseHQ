@@ -1109,6 +1109,43 @@ describe('the Gemini adapter (fake binary)', () => {
       expect(accounts.main.auth.state).toBe('expired');
     });
 
+    it('a session busy during the sign-out leaves no copy behind, and signing in again works at once', async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      const { ev } = await signOutDuring(w, {
+        lines: REAL_LINES,
+        refreshTo: j({ access_token: 'refreshed', refresh_token: 'r', expiry_date: Date.now() + 3_600_000 }),
+      });
+      expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      const dir = join(geminiHomeOf(w.sb), '.gemini');
+      expect(existsSync(join(dir, 'oauth_creds.json'))).toBe(false);
+      expect(existsSync(join(dir, 'gemini-credentials.json'))).toBe(false);
+      // signed in again: the next shift gets a copy of the new sign-in
+      const fresh = j({ access_token: 'new-login', expiry_date: 2 });
+      writeFileSync(w.loginFile, fresh);
+      w.fake.set({ lines: REAL_LINES });
+      const again = await w.start();
+      expect(again.ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+      expect(readFileSync(join(dir, 'oauth_creds.json'), 'utf8')).toBe(fresh);
+    });
+
+    it('a terminal sign-out removes every agent’s copy before the not-signed-in refusal', async () => {
+      const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
+      await w.start();
+      const mine = join(geminiHomeOf(w.sb), '.gemini', 'oauth_creds.json');
+      const agents = dirname(dirname(geminiHomeOf(w.sb)));
+      const other = join(agents, 'ag-other', 'gemini', '.gemini');
+      mkdirSync(other, { recursive: true });
+      writeFileSync(join(other, 'gemini-credentials.json'), readFileSync(w.loginFile));
+      const named = join(agents, 'ag-other', 'gemini-acct-k', '.gemini');
+      mkdirSync(named, { recursive: true });
+      writeFileSync(join(named, 'oauth_creds.json'), readFileSync(w.loginFile));
+      rmSync(w.loginFile);
+      await expect(w.start()).rejects.toThrow(/sign/i);
+      expect(existsSync(mine)).toBe(false);
+      expect(existsSync(join(other, 'gemini-credentials.json'))).toBe(false);
+      expect(existsSync(join(named, 'oauth_creds.json'))).toBe(true);
+    });
+
     it('preparing a session without the owner’s sign-in removes the agent’s old copy', async () => {
       const w = await world({ login: j({ access_token: 'a', expiry_date: 1 }), mode: { lines: REAL_LINES } });
       await w.start();
