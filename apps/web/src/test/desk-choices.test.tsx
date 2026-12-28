@@ -95,6 +95,8 @@ describe('a waiting item with an Ada note keeps its choices on the Desk', () => 
     expect(within(card).getByTestId('desk-recommended')).toHaveTextContent(
       'Recommended: Send to the BA to rework the card.',
     );
+    // one recommendation line only: never also "Ada has no recommendation"
+    expect(within(card).queryByTestId('desk-no-recommendation')).toBeNull();
     expect(within(card).getByLabelText(/Try again as it is/)).toBeInTheDocument();
     expect(within(card).getByLabelText(/Cancel the card/)).toBeInTheDocument();
     expect(within(card).getByLabelText(/Send to the BA/)).toBeChecked();
@@ -134,6 +136,8 @@ describe('a waiting item with an Ada note keeps its choices on the Desk', () => 
     ]);
     const card = await screen.findByTestId(`desk-card-${U(2)}`);
     expect(within(card).getByTestId('desk-recommended')).toHaveTextContent('Recommended: Keep it open.');
+    // one recommendation line only: never also "Ada has no recommendation"
+    expect(within(card).queryByTestId('desk-no-recommendation')).toBeNull();
     expect(within(card).getByRole('button', { name: /Finish anyway/ })).toBeEnabled();
     expect(within(card).getByRole('button', { name: /Keep it open/ })).toBeEnabled();
   });

@@ -12,7 +12,11 @@ export const WorkstationHoldDtoSchema = z.object({
   holdId: z.string(),
   workstationId: z.uuid(),
   workstationName: z.string(),
+  /** The runner's kind code (`env.ensure`); never shown to a person, see `kindLabel`. */
   kind: z.string(),
+  /** The kind in plain words ("preparing an environment"), for the badge. */
+  kindLabel: z.string().optional(),
+  /** What the step does, with the project's name in place of its id. */
   summary: z.string(),
   heldAt: IsoTime,
   expiresAt: IsoTime,
