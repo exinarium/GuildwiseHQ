@@ -77,7 +77,8 @@ describe('NoClaudeSetup', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
+        if ((init?.method ?? 'GET') !== 'GET')
+          calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
         return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
       }),
     );
