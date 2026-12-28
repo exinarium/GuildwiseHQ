@@ -81,7 +81,18 @@ import {
   type LaunchedHarness,
   launchInHarnessSandbox,
 } from './harness-session.ts';
-import type { LoginAccountRegistry } from './login-accounts.ts';
+import { GEMINI_DEF, type LoginAccountRegistry } from './login-accounts.ts';
+import {
+  CROSSED_SIGN_OUT,
+  copyGeneration,
+  dropSignedOutCopies,
+  harvestBlocked,
+  mainSignedOut,
+  noteMainSignedIn,
+  removeMainCopiesLocked,
+  setCopyGeneration,
+  signOutGeneration,
+} from './login-copies.ts';
 import { withFileLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';
 import type {
@@ -1779,20 +1790,54 @@ export class GeminiAdapter implements RuntimeAdapter {
     return withAuthLock(() => withFileLock(`${f}.aom-lock`, fn));
   }
 
-  private prepareLogin(ghome: string, account?: string): Promise<void> {
+  /**
+   * The main sign-in is gone (signed out in a terminal, or its files deleted): every agent's copy of it goes, under the login's
+   * locks, before any session can start with one (a key session too: it leaves the copy alone otherwise).
+   */
+  private async dropCopiesIfSignedOut(account?: string): Promise<void> {
+    if ((account && account !== 'main') || !this.paths) return;
+    const dir = this.loginDir();
+    if (!mainSignedOut('gemini', dir)) return;
+    await dropSignedOutCopies('gemini', {
+      mainFile: dir,
+      locks: GEMINI_DEF.lockFiles(dir),
+      agentsRoot: this.paths.agents,
+      log: this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)),
+    });
+  }
+
+  /** Main account: returns the sign-out generation the session starts in (for its harvest). */
+  private prepareLogin(ghome: string, account?: string): Promise<number | undefined> {
     return this.locked(() => {
       const src = this.loginFile(account);
       const dir = dotGemini(ghome);
+      const main = !account || account === 'main';
+      if (main && this.paths && mainSignedOut('gemini', this.loginDir())) {
+        // signed out: no agent keeps a copy of the old login
+        removeMainCopiesLocked('gemini', this.paths.agents);
+        for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
+        return undefined;
+      }
       if (!src) {
         // signed out (for instance from the page): no copy of the old login stays in the agent's home
         for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
-        return;
+        return undefined;
       }
+      let gen: number | undefined;
+      if (main) {
+        noteMainSignedIn('gemini');
+        gen = signOutGeneration('gemini');
+      }
+      // a copy written before a sign-out is never kept, whatever its expiry
+      const was = copyGeneration(ghome);
+      const crossed = gen !== undefined && was !== undefined && was !== gen;
+      if (gen !== undefined) setCopyGeneration(ghome, gen);
       const name = src.endsWith('oauth_creds.json') ? 'oauth_creds.json' : 'gemini-credentials.json';
       const dest = join(dir, name);
       // keep a copy that an earlier session of this agent already refreshed
       // (but not one that fails the checks of a login coming back: a private copy an agent edited is replaced by the owner's)
       if (
+        !crossed &&
         existsSync(dest) &&
         geminiLoginFreshness(dest) > geminiLoginFreshness(src) &&
         !geminiLoginProblem(
@@ -1802,20 +1847,33 @@ export class GeminiAdapter implements RuntimeAdapter {
         )
       ) {
         registerGeminiLoginSecrets(dest);
-        return;
+        return gen;
       }
       for (const n of LOGIN_FILES) rmSync(join(dir, n), { force: true });
       writePrivate(dest, readFileSync(src, 'utf8'));
       registerGeminiLoginSecrets(dest);
+      return gen;
     }, account);
   }
 
   /**
    * After a session: a refreshed login (a later expiry) goes back to the owner's file, in the form it is kept in. What the session
    * left in the agent's home is checked first (`geminiLoginProblem`): a file an agent wrote cannot overwrite the owner's login.
+   * Main account, first: a session that ran across a sign-out (`gen` is the generation it started in) hands nothing back.
    */
-  private harvestLogin(ghome: string, account?: string): Promise<void> {
+  private harvestLogin(ghome: string, account?: string, gen?: number): Promise<void> {
     return this.locked(() => {
+      if ((!account || account === 'main') && this.paths) {
+        const why = harvestBlocked('gemini', {
+          mainFile: this.loginDir(),
+          agentsRoot: this.paths.agents,
+          gen,
+          home: ghome,
+        });
+        if (why === 'crossed')
+          (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(CROSSED_SIGN_OUT);
+        if (why) return;
+      }
       const src = this.loginFile(account);
       if (!src) return;
       const dir = dotGemini(ghome);
@@ -1942,6 +2000,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
+    await this.dropCopiesIfSignedOut(input.account);
     const sel = this.assertCanRun(input.orgId, input.account);
     const own = openSessionDir(
       join(geminiHomeOf(input.sandbox), AOM_SESSIONS_DIR),
@@ -1993,7 +2052,7 @@ export class GeminiAdapter implements RuntimeAdapter {
     dropOwn: () => void,
   ): Promise<RuntimeSession> {
     const { ghome, policyFile } = home;
-    if (sel.via === 'login') await this.prepareLogin(ghome, input.account);
+    const gen = sel.via === 'login' ? await this.prepareLogin(ghome, input.account) : undefined;
     const includeDirs = [
       ...new Set([...(('addDirs' in input ? input.addDirs : []) ?? []), ...(input.readDirs ?? [])]),
     ];
@@ -2111,6 +2170,7 @@ export class GeminiAdapter implements RuntimeAdapter {
         loginPaths,
         dropOwn,
         releaseStart,
+        gen,
       );
     } catch (err) {
       releaseStart();
@@ -2129,6 +2189,8 @@ export class GeminiAdapter implements RuntimeAdapter {
     loginPaths: string[],
     dropOwn: () => void,
     releaseStart: () => void,
+    /** The sign-out generation the session started in (main login), for its harvest. */
+    gen?: number,
   ): Promise<RuntimeSession> {
     const seatbelt = harnessBoxFor(this.platform()) === 'seatbelt';
     const signInType = sel.via === 'login' ? 'oauth-personal' : 'gemini-api-key';
@@ -2204,7 +2266,7 @@ export class GeminiAdapter implements RuntimeAdapter {
           } else if (code === 0 && parser.usage().outputTokens > 0) this.authBad.delete(k);
           if (usageLimit && sel.via === 'login')
             this.host.accounts?.get(k)?.usage.markLimited(usageLimit.until);
-          if (sel.via === 'login') await this.harvestLogin(ghome, input.account);
+          if (sel.via === 'login') await this.harvestLogin(ghome, input.account, gen);
         } catch {
           // best effort
         } finally {

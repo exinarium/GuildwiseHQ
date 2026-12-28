@@ -21,7 +21,8 @@ import {
   setMainLoginDir,
   unregisterLoginAccount,
 } from '../adapters/login-accounts.ts';
-import { withFileLock } from '../adapters/login-lock.ts';
+import { noteMainSignedOut, removeMainCopiesLocked } from '../adapters/login-copies.ts';
+import { withFileLocks } from '../adapters/login-lock.ts';
 import {
   ensureCodexMainOwnedDir,
   isUnder,
@@ -122,13 +123,6 @@ const lstatOrUndefined = (f: string): Stats | undefined => {
     return undefined;
   }
 };
-
-/** Runs `fn` holding each lock folder in turn (fixed order); each waits a bounded time and then goes on, so it never hangs. */
-function withLocks<T>(locks: string[], fn: () => T | Promise<T>): Promise<T> {
-  const [first, ...rest] = locks;
-  if (!first) return Promise.resolve(fn());
-  return withFileLock(first, () => withLocks(rest, fn));
-}
 
 /** The login registries and the programs, as the runner knows them. */
 export interface LoginRuntimeHandle {
@@ -277,9 +271,13 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
         status: { ...status, signOut: why },
       };
     }
+    let copies = 0;
     try {
-      await withLocks(this.def.lockFiles(a.folder), () => {
+      await withFileLocks(this.def.lockFiles(a.folder), () => {
         for (const f of files) rmSync(f, { force: true });
+        // the agents' private copies of this sign-in go in the same step, under the same locks (no prepare or harvest between)
+        noteMainSignedOut(this.def.runtime, true);
+        copies = removeMainCopiesLocked(this.def.runtime, this.env.paths.agents);
       });
     } catch {
       // an fs error names the path: never passed on
@@ -291,7 +289,7 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     }
     a.auth.markNone();
     a.watchedMtime = 0;
-    this.env.log?.info(`${this.kind} main account: signed out from the page`);
+    this.env.log?.info(`${this.kind} main account: signed out from the page, ${copies} agent copies removed`);
     h.registry.refresh();
     await h.afterChange();
     return this.status('');

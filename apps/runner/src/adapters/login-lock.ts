@@ -40,3 +40,10 @@ export async function withFileLock<T>(
     if (held) rmSync(lockDir, { recursive: true, force: true });
   }
 }
+
+/** Runs `fn` holding each lock folder in turn (fixed order); each waits a bounded time and then goes on, so it never hangs. */
+export function withFileLocks<T>(locks: readonly string[], fn: () => T | Promise<T>): Promise<T> {
+  const [first, ...rest] = locks;
+  if (!first) return Promise.resolve().then(fn);
+  return withFileLock(first, () => withFileLocks(rest, fn));
+}

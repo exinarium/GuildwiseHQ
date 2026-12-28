@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { type IntegrationKindId, type IntegrationSessionMsg, sealForRunner } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { codexMainFolder } from '../src/adapters/codex.ts';
@@ -377,6 +377,39 @@ describe('signing the main ChatGPT (Codex) or Gemini sign-in out from the page',
     expect(everythingSaid(t, [out])).not.toMatch(
       new RegExp(`${ACCESS}|${REFRESH}|oauth_creds|gemini-credentials|${folder.replaceAll('/', '\\/')}`),
     );
+  });
+
+  it('the agents’ private copies go in the same sign-out; named accounts and other runtimes stay', async () => {
+    const t = setup({ mode: 'dedicated' });
+    writeSecretCodexLogin(join(t.dir, '.codex'));
+    writeSecretGeminiLogin(join(t.dir, '.gemini'));
+    const agent = (id: string, ...p: string[]) => join(t.paths.agents, id, ...p);
+    const put = (f: string, text: string) => {
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, text);
+    };
+    for (const id of ['ag1', 'ag2']) {
+      put(agent(id, 'codex', 'auth.json'), '{"tokens":{"access_token":"x"}}');
+      put(agent(id, 'gemini', '.gemini', 'oauth_creds.json'), '{"access_token":"y"}');
+      put(agent(id, 'gemini', '.gemini', 'gemini-credentials.json'), '{"token":"z"}');
+    }
+    put(agent('ag1', 'codex-acct-k', 'auth.json'), '{"tokens":{"access_token":"n"}}');
+    const out = await remove(t, 'codex', 'm1');
+    expect(out.error).toBeUndefined();
+    for (const id of ['ag1', 'ag2']) {
+      expect(existsSync(agent(id, 'codex', 'auth.json'))).toBe(false);
+      // Gemini is still signed in: its copies stay
+      expect(existsSync(agent(id, 'gemini', '.gemini', 'oauth_creds.json'))).toBe(true);
+    }
+    expect(readFileSync(agent('ag1', 'codex-acct-k', 'auth.json'), 'utf8')).toBe(
+      '{"tokens":{"access_token":"n"}}',
+    );
+    expect(t.logLines.join('\n')).toContain('2 agent copies removed');
+    expect((await remove(t, 'gemini', 'm2')).error).toBeUndefined();
+    for (const id of ['ag1', 'ag2']) {
+      expect(existsSync(agent(id, 'gemini', '.gemini', 'oauth_creds.json'))).toBe(false);
+      expect(existsSync(agent(id, 'gemini', '.gemini', 'gemini-credentials.json'))).toBe(false);
+    }
   });
 
   it('runner as the person’s own user: nothing is removed, and the reason and one step are given before and on refusal', async () => {

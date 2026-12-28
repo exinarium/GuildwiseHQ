@@ -1362,6 +1362,8 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
           ]
         : []),
       ...(card && msg.syncMain ? await mainSyncEvents(tx, ws, card, msg.syncMain) : []),
+      // The card branch could not be brought up to date with the working branch (a conflict): a note on the card.
+      ...(card && msg.branchUpdate?.result === 'conflict' ? [branchUpdateConflictMessage(card, msg)] : []),
       // The runner could not fully prepare the new card worktree (submodules, dependencies): a note on the card.
       ...(card && msg.worktreePrep && !msg.worktreePrep.ok
         ? [
@@ -1702,6 +1704,20 @@ export async function applyShiftSession(
       },
     ],
     { tx },
+  );
+}
+
+/** `shift.started.branchUpdate` with a conflict: the card thread says which files and that the builder resolves it first. */
+export function branchUpdateConflictMessage(card: Row, msg: RunnerToServerOf<'shift.started'>): AppendInput {
+  const u = msg.branchUpdate!;
+  const files = u.files ?? [];
+  const working = msg.worktree?.baseBranch ?? 'the working branch';
+  return cardMessage(
+    card,
+    { kind: 'system' },
+    'system',
+    `The card branch could not be brought up to date with origin's ${working}${u.tip ? ` ${u.tip.slice(0, 9)}` : ''}: the merge conflicts${files.length ? ` in ${files.slice(0, 10).join(', ')}${files.length > 10 ? ` and ${files.length - 10} more` : ''}` : ''}. The branch was left${u.from ? ` at ${u.from.slice(0, 9)}` : ' as it was'}; the builder resolves the conflict first.`,
+    { branchUpdate: u },
   );
 }
 
