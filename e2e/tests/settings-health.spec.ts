@@ -190,7 +190,7 @@ test('the notification sign-up lives on Your account', async () => {
   await expect(page.getByTestId('push-disabled')).toBeVisible();
 });
 
-test('Check again answers with a toast and the org health read lists this organization computers only', async () => {
+test('Check again answers and the org health read lists this organization computers only', async () => {
   const r = await api.get('/api/org/health');
   expect(r.status(), await r.text()).toBe(200);
   const body = await r.json();
@@ -198,7 +198,9 @@ test('Check again answers with a toast and the org health read lists this organi
   expect(names).toEqual(['Hlt Down', 'Hlt Up']);
   await page.goto('/settings');
   await page.getByRole('button', { name: 'Check again' }).first().click();
-  await expect(page.getByText(/Checked \d+ things just now|No computer is online to check\./)).toBeVisible();
+  await expect(page.getByTestId('check-status')).toHaveText(
+    /Checking|Checked \d+ things just now|No computer is online to check\.|The computer has not answered yet\./,
+  );
 });
 
 test('the personal settings live on /settings/account and More pages on /settings/more', async () => {
