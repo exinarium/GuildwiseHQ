@@ -124,7 +124,7 @@ export class JiraAdapter implements ExternalAdapter {
     const c = this.creds();
     if (!c)
       throw new PostError(
-        `no Jira credentials on this workstation: run \`${cliHint('jira-connect')}\` (the API token stays on this machine), then retry`,
+        `no Jira credentials on this computer: run \`${cliHint('jira-connect')}\` (the API token stays on this computer), then retry`,
       );
     const { base, auth } = c;
     return {
