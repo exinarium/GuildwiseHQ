@@ -114,7 +114,7 @@ export function DiskLimits({ w }: { w: WorkstationDto }) {
       )}
       {set.error && <ErrorBox error={set.error} />}
       {d.supported === false && (
-        <p className="text-xs text-warning">Update the runner on this computer to use disk limits.</p>
+        <p className="text-xs text-warning">Update the Guildwise app on this computer to use disk limits.</p>
       )}
     </form>
   );

@@ -5,7 +5,7 @@ const SOURCE_NAME = { guildwise: 'Guildwise CI', hosted: 'GitHub Actions' } as c
 
 /**
  * What a failed regression run's failures were compared with in CI on the same commit (GWP-385): the counts, the
- * "Sandbox only" list (tests CI passed on that commit, so no bug card was filed) with links to the CI run, and which CI
+ * "Only on the computer" list (tests CI passed on that commit, so no bug card was filed) with links to the CI run, and which CI
  * sources had a result.
  */
 export function CiComparisonBlock({
@@ -23,7 +23,7 @@ export function CiComparisonBlock({
       <p className="flex flex-wrap items-center gap-1.5 font-medium text-fg">
         Compared with CI on {comparison.commit.slice(0, 12)}
         <Badge>Filed: {counts.filed}</Badge>
-        <Badge>Sandbox only: {counts.sandboxOnly}</Badge>
+        <Badge>Only on the computer: {counts.sandboxOnly}</Badge>
         <Badge>Not filed for other reasons: {other}</Badge>
       </p>
       {comparison.sources.length > 0 && (
@@ -39,7 +39,7 @@ export function CiComparisonBlock({
       {comparison.sandboxOnly.length > 0 && (
         <details>
           <summary className="cursor-pointer font-medium text-fg">
-            Sandbox only ({comparison.sandboxOnly.length})
+            Only on the computer ({comparison.sandboxOnly.length})
           </summary>
           <ul>
             {comparison.sandboxOnly.map((i) => (

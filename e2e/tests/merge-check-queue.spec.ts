@@ -892,7 +892,7 @@ test('a lane whose workstation stops offering the check: the running job ends at
   expect(cancels.map((c) => c.payload.jobId)).toContain(held.jobId);
   const open = await openPauseItems();
   expect(open).toHaveLength(1);
-  expect(open[0]?.title).toBe('The merge check of main waits for a workstation');
+  expect(open[0]?.title).toBe('The merge check of main waits for a computer');
   expect(open[0]?.body).toContain(x.ref);
   expect(open[0]?.body).toContain('Merge Check Box');
   expect(open[0]?.body).toContain('merge-check:1');

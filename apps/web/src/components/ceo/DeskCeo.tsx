@@ -336,7 +336,7 @@ export function DecidedForYouSection({
         <ul className="mt-1 divide-y divide-line">
           {entries.map((e) => {
             const href = changeHref(e);
-            const chip = chipText(e);
+            const chip = chipText(e, name);
             return (
               <li
                 key={e.decisionId}
@@ -365,6 +365,7 @@ export function DecidedForYouSection({
                       target={{
                         ...(e.actionId ? { actionId: e.actionId } : {}),
                         involvementDecisionId: e.decisionId,
+                        ceoName: name,
                         ...(e.reversible ? {} : { irreversible: true }),
                         label: e.what,
                         ...(e.undoable && !e.undone ? { undoLabel: '' } : {}),

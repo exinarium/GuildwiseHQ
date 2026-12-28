@@ -26,7 +26,7 @@ describe('LocalCommand', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     render(<LocalCommand command={`${CLI} approve abcdef1234`} kind="held" windowPort={47613} />);
     expect(screen.getByTestId('local-command-text').textContent).toBe(`${CLI} approve abcdef1234`);
-    expect(screen.getByText(/waits for your yes on the workstation/)).toBeTruthy();
+    expect(screen.getByText(/waits for your yes on the computer/)).toBeTruthy();
     await userEvent.click(screen.getByTestId('local-command-copy'));
     expect(writeText).toHaveBeenCalledWith(`${CLI} approve abcdef1234`);
     expect(screen.getByTestId('approvals-link').getAttribute('href')).toBe('http://127.0.0.1:47613/');

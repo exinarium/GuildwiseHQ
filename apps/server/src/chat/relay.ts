@@ -723,7 +723,7 @@ export class ChatRelay {
         subject: `ceo-queue:${msg.threadId}`,
         state: turnId,
         title: 'Queued',
-        body: `Queued: ${row.name} answers when ${ws?.name ?? 'the workstation'} is back`,
+        body: `Queued: ${row.name} answers when ${ws?.name ?? 'the computer'} is back`,
         url: '/ceo',
         priority: 'normal',
         orgId: row.org_id,

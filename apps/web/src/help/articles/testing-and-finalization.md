@@ -104,7 +104,7 @@ Before a regression files a bug card for a failing **unit test file**, the serve
 
 - **Two sources.** Guildwise CI results for that commit, and GitHub Actions runs for it (a push or a manual `ci.yml` run, or a pull request run whose base is an ancestor of the commit). The GitHub connection needs the `actions:read` permission; without it, or on another git host, the result is "no CI result" and cards are filed.
 - **Per test file.** CI logs are read for each test file's result. A job that passed without showing that file never suppresses a card.
-- **Sandbox only.** When CI ran the same file on the same commit, it passed and skipped nothing, no card is filed. The failure is listed under **Sandbox only** with a link to the CI run, with counts of filed, sandbox-only and not-filed failures, below the **Excluded** list.
+- **Only on the computer.** When CI ran the same file on the same commit, it passed and skipped nothing, no card is filed. The failure is listed under **Only on the computer** with a link to the CI run, with counts of filed failures, failures only on the computer and failures not filed, below the **Excluded** list.
 - **Filed cards say why.** A filed card carries one line: *CI also failed*, *CI does not run this test* (also when CI skipped part of the file) or *no CI result for this commit* (CI still running, never run, or not readable).
 - **Always filed.** End-to-end failures, unit suites that gave no result, and any failure with a missing or ambiguous CI result are filed.
 - **The run stays failed** when only sandbox-only failures remain, and the regression loop does not wait on bug cards that do not exist.

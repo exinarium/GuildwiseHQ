@@ -144,7 +144,7 @@ describe('a question that stops a card gets a first action within 15 minutes, at
     await questionClockStep(ctx(), w.t.clock.now());
     row = await logRow(`question:${item}`);
     expect(row).toMatchObject({ first_action: 'ada:answer', outcome: 'acted' });
-    expect(row.why).toBe('Ada acted on the question (answer)');
+    expect(row.why).toBe('Ada Prime acted on the question (answer)');
     expect(
       Math.round((new Date(row.first_action_at).getTime() - new Date(row.first_seen_at).getTime()) / 60_000),
     ).toBe(6);
@@ -174,7 +174,7 @@ describe('a question that stops a card gets a first action within 15 minutes, at
     expect(d?.triage).toBe('released');
     const row = await logRow(`question:${item}`);
     expect(row.first_action).toBe('passed_on:system');
-    expect(row.why).toMatch(/Ada could not take it within 15 minutes/);
+    expect(row.why).toMatch(/Ada Prime could not take it within 15 minutes/);
     expect(
       new Date(row.first_action_at).getTime() - new Date(row.first_seen_at).getTime(),
     ).toBeLessThanOrEqual(15 * 60_000);

@@ -182,31 +182,36 @@ export type LocalStepKind = (typeof LOCAL_STEP_KINDS)[number];
  * allows, and that it is typed on the workstation.
  */
 export const LOCAL_STEP_TEXT: Readonly<Record<LocalStepKind | 'held', string>> = {
-  held: 'This waits for your yes on the workstation. Paste the command there; it shows exactly what will run and asks you once more. Not needed any more? Press Cancel on this item, or run the deny command shown here on that computer.',
+  held: 'This waits for your yes on the computer. Paste the command there; it shows exactly what will run and asks you once more. Not needed any more? Press Cancel on this item, or run the deny command shown here on that computer.',
   'devops.grant':
-    'This lets the DevOps helper of this organisation install tools and run commands on the workstation, outside the safety box.',
+    'This lets the DevOps helper of this organisation install tools and run commands on the computer, outside the safety box.',
   'repo.scripts':
-    'This lets this code project run its own install scripts on the workstation. They run outside the safety box.',
-  'formatter.pin': 'This approves the release formatting settings of this project on the workstation.',
+    'This lets this code project run its own install scripts on the computer. They run outside the safety box.',
+  'formatter.pin': 'This approves the release formatting settings of this project on the computer.',
   'passkey.trust':
-    'This lets your passkey approve routine items from the website, after you trust it once on the workstation.',
-  setup: 'The workstation has not finished its first-time questions. Run this once on the workstation.',
+    'This lets your passkey approve routine items from the website, after you trust it once on the computer.',
+  setup: 'The computer has not finished its first-time questions. Run this once on the computer.',
   'signing.key':
-    'This registers your release signing key on the workstation. Replace <key-file> with the path of the key file.',
-  'extras.ytdlp': 'This installs the video transcript tool (yt-dlp) in the runner’s own folder.',
+    'This registers your release signing key on the computer. Replace <key-file> with the path of the key file.',
+  'extras.ytdlp': 'This installs the video transcript tool (yt-dlp) in the Guildwise app’s own folder.',
   'toolchain.approve':
-    'The DevOps helper installed a tool for the other helpers. Run this on the workstation to see exactly what it adds and allow it.',
+    'The DevOps helper installed a tool for the other helpers. Run this on the computer to see exactly what it adds and allow it.',
   'toolchain.trust':
-    "A tool folder changed outside Guildwise's own installs, so the helpers stopped using it. Run this on the workstation to see what changed and allow it again.",
+    "A tool folder changed outside Guildwise's own installs, so the helpers stopped using it. Run this on the computer to see what changed and allow it again.",
   'devops.ceiling':
     'DevOps asked for more than the limit you set on this computer (Docker, a folder, or internet for test containers). It runs without it. This needs a change on your computer: open Approvals on this computer, section “The most DevOps may get”, and raise the limit there. Only that page changes it.',
   'devops.box':
     'DevOps cannot work on this computer yet, because its safety box cannot start here. Nothing was run. The line above says why (often: bubblewrap is too old; Ubuntu 24.04 and newer have a recent enough one). Fix that on the computer, then run this there.',
   'scratch.git':
-    'An agent’s scratch folder holds a .git with real content, so the runner did not remove it. It can stop that agent’s shifts. Check the folder named above on the computer, then move or delete it.',
+    'An agent’s scratch folder holds a .git with real content, so the Guildwise app did not remove it. It can stop that agent’s shifts. Check the folder named above on the computer, then move or delete it.',
   'devops.install':
-    'This lets the DevOps helpers install the tools your projects need, in the runner’s own folder. It turns on “Install packages and tools” for this workstation.',
+    'This lets the DevOps helpers install the tools your projects need, in the Guildwise app’s own folder. It turns on “Install packages and tools” for this computer.',
 };
+
+/** The reason a runner gives when a held command was refused on the computer (the server recognises it). */
+export const HELD_DENIED_REASON = 'denied on the computer';
+/** The reason a runner gives when a held command was not approved in time (the server recognises it). */
+export const HELD_EXPIRED_REASON = 'not approved on the computer within 24 hours';
 
 /** The section of the local approvals page that sets the most DevOps may get (the only place that changes it). */
 export const CEILING_SECTION = 'Approvals on this computer > The most DevOps may get';

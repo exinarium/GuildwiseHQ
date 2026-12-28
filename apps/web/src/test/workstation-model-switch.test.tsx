@@ -33,7 +33,8 @@ const stubFetch = () =>
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
+      if ((init?.method ?? 'GET') !== 'GET')
+        calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
       return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
     }),
   );
@@ -68,7 +69,7 @@ describe('WorkstationModelSwitch', () => {
   it('off: says the CEO runs restricted and DevOps works on a gateway or on Bedrock', () => {
     wrap(<WorkstationModelSwitch w={ws()} backends={backends} canEdit />);
     const text = document.body.textContent ?? '';
-    expect(text).toContain('The CEO runs restricted on it');
+    expect(text).toContain('On it, your CEO runs restricted');
     expect(text).toContain('DevOps works on a gateway, on Bedrock or on Vertex AI');
     expect(text).not.toContain('not on Bedrock');
   });
@@ -81,7 +82,7 @@ describe('WorkstationModelSwitch', () => {
   it('the badge names the backend and model', () => {
     wrap(<ModelOverrideBadge label="Gateway / qwen3-coder" testId="agent-workstation-override" />);
     expect(screen.getByTestId('agent-workstation-override').textContent).toBe(
-      'Workstation override: Gateway / qwen3-coder',
+      'Computer override: Gateway / qwen3-coder',
     );
   });
 });

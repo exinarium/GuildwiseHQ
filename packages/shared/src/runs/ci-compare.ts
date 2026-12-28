@@ -145,7 +145,7 @@ export function sandboxOnlyItems(compared: readonly CiComparison[]): SandboxOnly
   );
 }
 
-/** Markdown lines of the "Sandbox only" section, one per failure. */
+/** Markdown lines of the "Only on the computer" section, one per failure. */
 export function renderSandboxOnlySection(items: readonly SandboxOnlyItem[]): string[] {
   return items.map(
     (i) =>
@@ -161,10 +161,10 @@ export interface CiCounts {
   mismatch?: number;
 }
 
-/** `Filed: N · Sandbox only: M · Not filed for other reasons: K (already open: a, past the limit: b)`. */
+/** `Filed: N · Only on the computer: M · Not filed for other reasons: K (already open: a, past the limit: b)`. */
 export function renderCiCounts(c: CiCounts): string {
   const other = c.alreadyOpen + c.overLimit + (c.mismatch ?? 0);
-  return `Filed: ${c.filed} · Sandbox only: ${c.sandboxOnly} · Not filed for other reasons: ${other} (already open: ${c.alreadyOpen}, past the limit: ${c.overLimit})`;
+  return `Filed: ${c.filed} · Only on the computer: ${c.sandboxOnly} · Not filed for other reasons: ${other} (already open: ${c.alreadyOpen}, past the limit: ${c.overLimit})`;
 }
 
 /** The line a filed bug card carries: which CI case applied. */

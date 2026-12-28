@@ -77,7 +77,7 @@ describe('DevOps approvals on a member workstation (G-Q8)', () => {
     );
     expect(first.request.status).toBe('needs_approval');
     expect(first.request.approval).toMatchObject({ resolution: null, managerApproved: true });
-    expect(first.messages.at(-1).body).toContain("workstation's user");
+    expect(first.messages.at(-1).body).toContain('the person whose computer it is');
     // the same person cannot approve twice
     expect(
       (await a.as(a.admin, 'POST', `/api/devops/requests/${id}/resolve`, { resolution: 'approved' })).status,

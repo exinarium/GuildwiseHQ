@@ -188,7 +188,7 @@ describe('O3: a Codespace enrols only with the GitHub login it was created with'
 });
 
 describe('O3: a new workstation mails its owner', () => {
-  const pairMails = () => sent.filter((m) => m.subject === 'A new workstation was added to your account');
+  const pairMails = () => sent.filter((m) => m.subject === 'A new computer was added to your account');
   /** The mail goes out after the pairing committed, not awaited: wait for it, or give it time before saying "none". */
   const mailsAfter = (n: number, count: number) =>
     until(
@@ -297,7 +297,7 @@ describe('O3: a new workstation mails its owner', () => {
             .some(
               (l) =>
                 l.includes('notification mail was not sent') &&
-                l.includes('A new workstation was added to your account'),
+                l.includes('A new computer was added to your account'),
             ),
         5000,
         'the logged mail failure',

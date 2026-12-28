@@ -84,7 +84,7 @@ function KeyLine({ keyId, name, w }: { keyId: string | null; name: string; w: Ru
     );
   return (
     <p className="text-sm text-muted" data-testid="key-line">
-      Secrets are encrypted in this browser for this workstation, key{' '}
+      Secrets are encrypted in this browser for this computer, key{' '}
       <code className="font-mono text-xs">{keyId}</code>. <RunnerCommand w={w} sub="doctor" /> shows the same
       id.
     </p>
@@ -149,7 +149,7 @@ export function Integrations() {
               label={page.runner.connected ? 'Online' : 'Offline'}
             />
             <span data-testid="runner-version">
-              {page.runner.version ? `runner ${page.runner.version}` : 'runner version unknown'}
+              {page.runner.version ? `Guildwise app ${page.runner.version}` : 'Guildwise app version unknown'}
             </span>
           </span>
         }
@@ -158,13 +158,13 @@ export function Integrations() {
         <KeyLine keyId={page.key?.keyId ?? null} name={page.workstation.name} w={cliW} />
         {old && (
           <Callout tone="warning" data-testid="old-runner-banner">
-            Update to runner &gt;= {minRunner} to connect from here; until then run the command shown under
-            &ldquo;From a terminal&rdquo; on each tile. The states below are read-only.
+            Update the Guildwise app to {minRunner} or newer to connect from here; until then run the command
+            shown under &ldquo;From a terminal&rdquo; on each tile. The states below are read-only.
           </Callout>
         )}
         {!old && page.runner.policy && !page.runner.policy.allowWeb && (
           <Callout tone="info" data-testid="web-off-banner">
-            Turned off on this workstation (<RunnerCommand w={cliW} sub="integrations allow-web on" />)
+            Turned off on this computer (<RunnerCommand w={cliW} sub="integrations allow-web on" />)
           </Callout>
         )}
         {offline && !old && (

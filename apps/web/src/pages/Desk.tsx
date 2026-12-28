@@ -775,13 +775,50 @@ export function DeskListRow({
   );
 }
 
-/** Ada's recommendation as stored on the item, or one muted line when there is none (never an empty box). */
+/**
+ * Which one recommendation an open item shows: Ada's own box, the server's recommended line, the line that says there
+ * is none, or that line with the standing fact of the step ('fact': a default that is not advice). Never two.
+ */
+export function recommendationShown(item: DeskItemDto): 'ada' | 'line' | 'fact' | 'none' {
+  if (item.ceo?.recommendation) return 'ada';
+  const d = item.decision;
+  if (d?.recommended && d.choices.some((c) => c.id === d.recommended?.choiceId))
+    return d.recommended.fact ? 'fact' : 'line';
+  return 'none';
+}
+
+/**
+ * Ada's recommendation as stored on the item, or one muted line when nobody recommends (never an empty box). Nothing
+ * when the recommended line shows the server's recommendation instead.
+ */
 export function AdaRecommends({ item, box = true }: { item: DeskItemDto; box?: boolean }) {
-  if (item.ceo?.recommendation) return box ? <CeoRecommendation item={item} /> : null;
-  if (item.status !== 'open') return null;
+  const shown = recommendationShown(item);
+  if (shown === 'ada') return box ? <CeoRecommendation item={item} /> : null;
+  if (item.status !== 'open' || shown === 'line') return null;
+  if (item.subkind === DESK_SUBKIND.workstationHold) return <HoldNoRecommendation item={item} />;
   return (
     <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
       {DESK_WORDS.noRecommendation}
+      {shown === 'fact' && ` ${item.decision?.recommended?.reason ?? ''}`}
+    </p>
+  );
+}
+
+/** A step that waits for an approval on a computer, with no recommendation: what it does, and that nothing runs yet. */
+function HoldNoRecommendation({ item }: { item: DeskItemDto }) {
+  const h = item.hold;
+  const computer =
+    h?.workstationName ?? (typeof item.data?.workstationName === 'string' ? item.data.workstationName : null);
+  const what = (h?.summary ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.\s]+$/, '')
+    .slice(0, 300);
+  return (
+    <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
+      {DESK_WORDS.holdNoRecommendation}{' '}
+      {what && `${DESK_WORDS.holdWhatItDoes(what, h?.card?.ref ?? null, computer)} `}
+      {DESK_WORDS.holdNothingRuns(computer)}
     </p>
   );
 }
@@ -2003,13 +2040,14 @@ function localStepBlock(item: { subkind?: string | null; data?: { command?: stri
 /** The one recommended choice of an open item and its one-line reason (who recommends: Ada, the asker or the rule). */
 export function RecommendedLine({ item }: { item: DeskItemDto }) {
   const d = item.decision;
-  if (!d) return null;
-  const choice = d.choices.find((c) => c.id === d.recommended.choiceId);
+  const rec = d?.recommended;
+  if (!d || !rec || recommendationShown(item) !== 'line') return null;
+  const choice = d.choices.find((c) => c.id === rec.choiceId);
   if (!choice) return null;
   const who =
-    d.recommended.by === 'ada'
+    rec.by === 'ada'
       ? 'Ada recommends'
-      : d.recommended.by === 'asker'
+      : rec.by === 'asker'
         ? `Recommended by ${item.askedBy.agentName ?? item.askedBy.userName ?? 'the asker'}`
         : 'Recommended';
   return (
@@ -2017,7 +2055,7 @@ export function RecommendedLine({ item }: { item: DeskItemDto }) {
       <span className="font-medium text-fg">
         {who}: {choice.label}.
       </span>{' '}
-      {d.recommended.reason}
+      {rec.reason}
     </p>
   );
 }

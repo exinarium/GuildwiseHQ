@@ -28,7 +28,7 @@ export function brokenCheckAlertBody(
   if (c.status === 'timeout') {
     // GWP-744: the machine load and the busiest shifts at the timeout, when the runner sent them
     const m = finalLoad(c);
-    return `"${c.name}" timed out on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it finishes in time. A run that times out at its own limit is already retried once with twice its limit (at most ${CHECK_TIMEOUT_MAX_MIN} min). If the workstation is busy, raise the check's time limit (${checkTimeLimitHint(c.kind ?? 'check')}) or the "Handoff budget cap (minutes)" in the same dialog; or unconfirm the check.${m ? ` ${loadAtTimeoutText(m)}` : ''}`;
+    return `"${c.name}" timed out on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it finishes in time. A run that times out at its own limit is already retried once with twice its limit (at most ${CHECK_TIMEOUT_MAX_MIN} min). If the computer is busy, raise the check's time limit (${checkTimeLimitHint(c.kind ?? 'check')}) or the "Handoff budget cap (minutes)" in the same dialog; or unconfirm the check.${m ? ` ${loadAtTimeoutText(m)}` : ''}`;
   }
   return `"${c.name}" cannot run on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it runs. Fix the tool or the command, or unconfirm the check (Environments > Test copies > Tests and settings).`;
 }
@@ -61,7 +61,7 @@ export async function handoffRefusalEvents(
       )?.name;
       ws0.loaded = true;
     }
-    return ws0.name ?? 'a workstation';
+    return ws0.name ?? 'a computer';
   };
   // GWP-744: a timeout on an overloaded machine is an environment problem of the workstation, not a broken check: one
   // open notice per workstation (the card's "environment problem" label), never the "cannot run" alert
@@ -128,7 +128,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** The title of the workstation's "overloaded during handoff checks" notice (one open item per workstation). */
 export const overloadedAlertTitle = (wsName: string): string =>
-  `Workstation "${wsName}" was overloaded during handoff checks`;
+  `Computer "${wsName}" was overloaded during handoff checks`;
 
 /** The body of that notice: the load, the busiest shifts and what happened to the check. */
 export function overloadedAlertBody(c: CheckEvidence, cardRef: string): string {
@@ -137,7 +137,7 @@ export function overloadedAlertBody(c: CheckEvidence, cardRef: string): string {
     ? ` after waiting ${plural(Math.max(1, Math.round(c.load.waitedMs / 60_000)), 'minute')} for the load to drop`
     : '';
   const retried = c.timeoutRetry?.retryLimitMin ? ` It was retried once${waited} and timed out again.` : '';
-  return `${m ? `${overloadedText(m)} ` : ''}The handoff of ${cardRef} was refused because "${c.name}" timed out.${retried} This is an environment problem on the workstation, not a failing check. Stop or slow down the busiest shift if it should not use the whole machine.`;
+  return `${m ? `${overloadedText(m)} ` : ''}The handoff of ${cardRef} was refused because "${c.name}" timed out.${retried} This is an environment problem on the computer, not a failing check. Stop or slow down the busiest shift if it should not use the whole machine.`;
 }
 
 async function overloadedAlert(

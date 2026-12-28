@@ -34,7 +34,7 @@ describe('office work only: the Windows installer render', () => {
     expect(ps).toContain("$OfficeNodeX64Sha256 = ''");
     expect(ps).toContain("$OfficeNodeArm64Url = ''");
     expect(fn(ps, 'Show-NeedsYou')).toContain(
-      "This server's runner release cannot install office work only yet.",
+      "This server's release of the Guildwise app cannot install office work only yet.",
     );
   });
 
@@ -148,7 +148,7 @@ describe('office work only: the Windows installer script', () => {
     const remove = ps.indexOf('\nRemove-OfficeAutostart');
     expect(wslOn).toBeGreaterThan(0);
     expect(remove).toBeGreaterThan(wslOn);
-    expect(remove).toBeLessThan(ps.indexOf("Start-Step 'Looking for an older runner'"));
+    expect(remove).toBeLessThan(ps.indexOf("Start-Step 'Looking for an older Guildwise app'"));
   });
 
   it('hands the office workstation over to the Linux runner, so the same workstation becomes a full one', () => {
@@ -160,7 +160,7 @@ describe('office work only: the Windows installer script', () => {
     // its path travels to Ubuntu in WSLENV (translated), before the Linux installer runs
     const handOver = ps.indexOf('$OfficeProof = Export-OfficePairing');
     const linux = ps.indexOf("& wsl.exe -d $Distro -u $LinuxUser --cd '~' -- bash -c \"echo $runB64");
-    expect(handOver).toBeGreaterThan(ps.indexOf("Start-Step 'Running the Linux installer inside Ubuntu'"));
+    expect(handOver).toBeGreaterThan(ps.indexOf("Start-Step 'Running the Linux setup inside Ubuntu'"));
     expect(handOver).toBeLessThan(linux);
     const between = ps.slice(handOver, linux);
     expect(between).toContain('$env:GUILDWISE_PREVIOUS_FILE = $OfficeProof');
@@ -192,10 +192,12 @@ describe('office work only: the waits for the page and the AI key (the same word
     const office = fn(ps, 'Install-Office');
     expect(ps).toContain('$OfficePageWaitSeconds = 60');
     expect(ps).toContain('$OfficeKeyWaitSeconds = 900');
-    expect(office).toContain('Wait-Until "the runner\'s page on this PC to start" $OfficePageWaitSeconds {');
+    expect(office).toContain(
+      'Wait-Until "the Guildwise app\'s page on this PC to start" $OfficePageWaitSeconds {',
+    );
     expect(office).toContain('} -Required');
     expect(office).toContain(
-      'Stop-Office "The runner\'s page on this PC did not start within $(Format-Seconds $OfficePageWaitSeconds)."',
+      'Stop-Office "The Guildwise app\'s page on this PC did not start within $(Format-Seconds $OfficePageWaitSeconds)."',
     );
     expect(office).toContain('then open $keyLauncher to add your AI API key.');
     expect(office).not.toContain("Stop-Office 'This PC did not connect.' }\n  Start-Process");

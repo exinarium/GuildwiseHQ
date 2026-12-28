@@ -110,7 +110,7 @@ async function ownWorkstation(ctx: Ctx, userId: string, workstationId: string) {
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, userId],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
 }
 
 /** "Check again": the runner re-reads its logins and reports them. */

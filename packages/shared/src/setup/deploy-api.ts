@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ComputerWaitDtoSchema } from '../api/workstation-holds.ts';
 import { ChangeGroupSchema } from '../delivery/changes.ts';
 import { DeployKeyDtoSchema } from '../delivery/connect.ts';
 import { ProposalMergeInfoSchema } from '../delivery/environments.ts';
@@ -104,6 +105,11 @@ export const PublishStatusDtoSchema = z.object({
   status: z.enum(['pending', 'written', 'failed']),
   error: z.string().nullable(),
   at: z.iso.datetime(),
+  /**
+   * What the computer does with the save while it is `pending` (sending, held, writing, not connected, no answer), or
+   * why it `failed` when it was refused or ran out. Null when there is nothing to say. Older servers: absent.
+   */
+  wait: ComputerWaitDtoSchema.nullable().optional(),
 });
 
 export const SetupStateDtoSchema = z.object({

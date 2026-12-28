@@ -232,17 +232,17 @@ export function runnerReinstallMail(opts: {
   const origin = opts.origin.replace(/\/+$/, '');
   return brandedMail({
     to: opts.to,
-    subject: `Reinstall the runner on ${opts.workstations.length === 1 ? opts.workstations[0] : `${opts.workstations.length} workstations`}`,
-    preheader: 'This server now accepts only signed runners: your old runner was removed.',
-    heading: 'Your workstation needs a fresh runner install',
+    subject: `Reinstall the Guildwise app on ${opts.workstations.length === 1 ? opts.workstations[0] : `${opts.workstations.length} computers`}`,
+    preheader: 'This server now accepts only signed releases of the Guildwise app: your old one was removed.',
+    heading: 'Your computer needs a fresh install of the Guildwise app',
     origin,
     body: [
-      `Hi ${opts.displayName}, this ${PRODUCT} server now accepts only signed runners from ${SIGNED_RUNNERS_SINCE} on, so it unpaired the workstations below. Their old runner can no longer connect or update itself.`,
-      { facts: opts.workstations.map((w) => ['Workstation', w] as [string, string]) },
-      'Open the Computers page and add the workstation again: the installer stops the old runner, moves its files into a quarantine folder and installs the signed runner. Never reuse the old runner’s files. If you had given the old runner sudo, change your computer password.',
+      `Hi ${opts.displayName}, this ${PRODUCT} server now accepts only signed releases of the Guildwise app from ${SIGNED_RUNNERS_SINCE} on, so it unpaired the computers below. Their old Guildwise app can no longer connect or update itself.`,
+      { facts: opts.workstations.map((w) => ['Computer', w] as [string, string]) },
+      'Open the Computers page and add the computer again: setup stops the old Guildwise app, moves its files into a quarantine folder and installs the signed one. Never reuse the old files. If you had given the old app sudo, change your computer password.',
     ],
     cta: { label: 'Open the Computers page', url: `${origin}/settings/computers` },
-    note: 'You get this once, because a workstation of yours ran an unsigned or outdated runner.',
+    note: 'You get this once, because a computer of yours ran an unsigned or outdated Guildwise app.',
   });
 }
 

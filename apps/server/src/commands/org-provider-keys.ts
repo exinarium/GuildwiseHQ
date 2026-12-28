@@ -105,7 +105,7 @@ type Target = Awaited<ReturnType<typeof targetWorkstations>>[number];
 
 async function targetOf(db: Queryable, orgId: string, workstationId: string): Promise<Target> {
   const t = (await targetWorkstations(db, orgId)).find((x) => x.id === workstationId);
-  if (!t) throw notFound('workstation not found in this organization');
+  if (!t) throw notFound('computer not found in this organization');
   return t;
 }
 
@@ -331,7 +331,7 @@ export async function setOrgProviderKey(
     const wanted = new Set<string>();
     for (const s of req.shares) {
       const t = targets.find((x) => x.id === s.workstationId);
-      if (!t) throw notFound('workstation not found in this organization');
+      if (!t) throw notFound('computer not found in this organization');
       assertSealableTo(t, s.keyId);
       if (wanted.has(s.workstationId))
         throw badRequest('duplicate_workstation', 'a workstation appears twice');
@@ -833,7 +833,7 @@ export async function evaluateProviderCap(
                   : `The organization's ${label} key has used ${pct}% of its monthly cap`,
               body:
                 level === 'paused'
-                  ? `${money(st.spendMicros)} of the ${money(cap)} cap is spent this month. Agents and sessions that would use the organization's ${label} key do not start, and running ones on that key are stopped; work on a workstation's own key goes on. Raise the cap or override it for this month under Settings > Model providers, or it resets on ${resets}.${unknown}`
+                  ? `${money(st.spendMicros)} of the ${money(cap)} cap is spent this month. Agents and sessions that would use the organization's ${label} key do not start, and running ones on that key are stopped; work on a computer's own key goes on. Raise the cap or override it for this month under Settings > Model providers, or it resets on ${resets}.${unknown}`
                   : `${money(st.spendMicros)} of the ${money(cap)} cap is spent this month. At 100% runs on the organization's ${label} key are stopped and do not start. It resets on ${resets}.${unknown}`,
               options: [],
               blocking: false,

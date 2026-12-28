@@ -2,6 +2,8 @@ import {
   type ApprovalPasskeyPayload,
   CEILING_SECTION,
   ceilingPageUrl,
+  HELD_DENIED_REASON,
+  HELD_EXPIRED_REASON,
   type HeldItem,
   type LocalStep,
   type LocalStepKind,
@@ -738,11 +740,11 @@ export class Approvals {
       if (this.running.has(r.id)) continue;
       if (r.state === 'denied') {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'denied on the computer', { denied: true });
+        this.deps.refuse(r, HELD_DENIED_REASON, { denied: true });
         this.deps.log.info(`held ${r.kind} ${r.id} denied on the workstation`);
       } else if (r.state === 'held' && Date.parse(r.expiresAt) <= now) {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'not approved on the computer within 24 hours');
+        this.deps.refuse(r, HELD_EXPIRED_REASON);
         this.deps.log.info(`held ${r.kind} ${r.id} expired`);
       } else if (r.state === 'approved') {
         if (this.deps.defer?.(r)) continue;

@@ -33,7 +33,7 @@ export async function setTargetSecret(
       workstationId,
       user.id,
     ]);
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     if (!((target.secret_names ?? []) as string[]).includes(body.name))
       throw unprocessable(
         'unknown_secret_name',

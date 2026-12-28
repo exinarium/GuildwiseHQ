@@ -20,6 +20,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
+import { ceoName } from '../push/ceo-name.ts';
 
 /**
  * The approval of a group an agent asked for (docs/investigations/GWP-644-*.md 4.5). Approval only gates dispatch: the
@@ -99,7 +100,14 @@ export async function decideGroup(
       ],
       { tx },
     );
-    await endConsultation(ctx, tx, id, 'no_answer', 'group_refused', `Ada refused the group: ${d.reason}`);
+    await endConsultation(
+      ctx,
+      tx,
+      id,
+      'no_answer',
+      'group_refused',
+      `${await ceoName(tx, c.org_id as string)} refused the group: ${d.reason}`,
+    );
     return { applied: true, status: 'refused' };
   }
   return fallBack(ctx, tx, c, d.why, at);
@@ -149,10 +157,11 @@ async function fallBack(
   const first = (await participantsOf(tx, id)).find((a) => a !== c.asker_agent_id);
   if (!first) return { applied: false, decidedAs: 'pending', problem: 'the group names no colleague' };
   const firstName = await nameOf(tx, first);
+  const ceo = await ceoName(tx, c.org_id as string);
   const whyText =
     why === 'no_ada'
-      ? 'no active Ada'
-      : `Ada did not decide within ${CONSULT_CHAIN.groupApprovalMinutes} minutes`;
+      ? `no active ${ceo}`
+      : `${ceo} did not decide within ${CONSULT_CHAIN.groupApprovalMinutes} minutes`;
   // End the group first: it no longer counts against the organization's open limit.
   await endConsultation(
     ctx,

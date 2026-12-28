@@ -1,4 +1,5 @@
 import type { ProbeReport, planChanges } from '@aom/shared';
+import type { ReactNode } from 'react';
 import { FoundChanges } from '../delivery/setup/FoundChanges.tsx';
 import { Button, Callout, Select, TextArea, TextInput } from '../ui.tsx';
 import { type Answers, missingShared, type NativeAnswers, restartWords, type Stack } from './answers.ts';
@@ -16,6 +17,7 @@ export function DockerDetails({
   changes,
   onCheckUrl,
   checking,
+  checkNotice,
   healthOptions = [],
   projectId,
   signedRunner = false,
@@ -31,6 +33,8 @@ export function DockerDetails({
   changes: ReturnType<typeof planChanges>;
   onCheckUrl: (url: string) => void;
   checking: boolean;
+  /** Check this address got no answer from the computer, with Try again. */
+  checkNotice?: ReactNode;
   /** Addresses worth trying for a server (its address, the port the app publishes, the usual health paths). */
   healthOptions?: string[];
 }) {
@@ -150,6 +154,7 @@ export function DockerDetails({
           status={status}
           onCheckUrl={onCheckUrl}
           checking={checking}
+          checkNotice={checkNotice}
           options={healthOptions}
           live={answers.role === 'live' || server}
         />
@@ -189,6 +194,7 @@ function HealthField({
   status,
   onCheckUrl,
   checking,
+  checkNotice,
   options = [],
   live = false,
 }: {
@@ -198,6 +204,7 @@ function HealthField({
   status: number | null | undefined;
   onCheckUrl: (url: string) => void;
   checking: boolean;
+  checkNotice?: ReactNode;
   options?: string[];
   live?: boolean;
 }) {
@@ -246,6 +253,7 @@ function HealthField({
           </Button>
         )}
       </div>
+      {checkNotice && <div className="mt-2">{checkNotice}</div>}
       {!answers.healthUrl.trim() && (
         <p className="mt-2 text-sm font-medium text-warning" role="alert" data-testid="health-none-warning">
           {live
@@ -266,6 +274,7 @@ export function NativeDetails({
   urls,
   onCheckUrl,
   checking,
+  checkNotice,
 }: {
   answers: Answers;
   set: (p: Partial<Answers>) => void;
@@ -274,6 +283,8 @@ export function NativeDetails({
   urls: Array<{ url: string; status: number | null }>;
   onCheckUrl: (url: string) => void;
   checking: boolean;
+  /** Check this address got no answer from the computer, with Try again. */
+  checkNotice?: ReactNode;
 }) {
   const n = answers.native;
   const where = answers.hosting === 'ssh' ? 'the server' : 'this computer';
@@ -533,6 +544,7 @@ export function NativeDetails({
           status={undefined}
           onCheckUrl={onCheckUrl}
           checking={checking}
+          checkNotice={checkNotice}
         />
       </div>
     </section>

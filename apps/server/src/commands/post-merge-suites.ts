@@ -91,7 +91,7 @@ const lock = (tx: Queryable, repoId: string, branch: string) =>
   exec(tx, 'SELECT pg_advisory_xact_lock(hashtext($1))', [lockKey(repoId, branch)]);
 
 const NO_WORKSTATION =
-  'no workstation of the project can run the unit suites after a merge (it needs an up-to-date runner)';
+  'no computer of the project can run the unit suites after a merge (it needs an up-to-date Guildwise app)';
 
 /** Queues the run of a merge (or folds it into the waiting one); sends it at once when nothing runs. */
 export async function queuePostMergeRun(ctx: Ctx, m: PostMergeMerge): Promise<void> {
@@ -454,8 +454,8 @@ export async function applyPostMergeRunResult(
         status: 'not_run',
         reasonKind: 'runner_error',
         reason: !ok
-          ? `the workstation could not run it: ${error ?? 'unknown error'}`
-          : "the workstation's answer could not be read",
+          ? `the computer could not run it: ${error ?? 'unknown error'}`
+          : "the computer's answer could not be read",
         ranCommit: null,
         suites: [],
         images: [],
@@ -595,7 +595,7 @@ export async function sweepStalePostMergeRuns(ctx: Ctx): Promise<number> {
     [now],
   );
   for (const r of stale) {
-    const computer = r.workstation_name ?? 'the workstation';
+    const computer = r.workstation_name ?? 'the computer';
     const pickedUp = r.command_status && (r.command_status !== 'pending' || r.command_attempts > 0);
     await finishAndNext(
       ctx,

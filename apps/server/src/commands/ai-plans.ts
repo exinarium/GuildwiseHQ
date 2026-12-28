@@ -140,7 +140,7 @@ export async function setAiPlanChoice(
       `SELECT ai_plan_choices FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
       [workstationId, user.id],
     );
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     const k = `${req.scope}|${req.account}`;
     const cur = ws.ai_plan_choices && Object.hasOwn(ws.ai_plan_choices, k) ? ws.ai_plan_choices[k] : null;
     if ((cur ?? null) === req.planId) return;

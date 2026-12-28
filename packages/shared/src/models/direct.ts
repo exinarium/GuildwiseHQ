@@ -77,7 +77,7 @@ export const DIRECT_PROVIDERS: readonly DirectProviderDef[] = [
     needsBaseUrl: false,
     keyOptional: false,
     dataNote:
-      "Calls go from this workstation straight to Anthropic's API with your own key. Guildwise never sees the key or the traffic.",
+      "Calls go from this computer straight to Anthropic's API with your own key. Guildwise never sees the key or the traffic.",
     models: [
       { id: 'claude-haiku-5-5', label: 'Claude Haiku', tier: 'small' },
       { id: 'claude-sonnet-5-5', label: 'Claude Sonnet', tier: 'medium' },
@@ -91,7 +91,7 @@ export const DIRECT_PROVIDERS: readonly DirectProviderDef[] = [
     needsBaseUrl: false,
     keyOptional: false,
     dataNote:
-      "Calls go from this workstation straight to OpenAI's API with your own key. Guildwise never sees the key or the traffic.",
+      "Calls go from this computer straight to OpenAI's API with your own key. Guildwise never sees the key or the traffic.",
     models: [
       {
         id: 'gpt-5-nano',
@@ -126,7 +126,7 @@ export const DIRECT_PROVIDERS: readonly DirectProviderDef[] = [
     needsBaseUrl: false,
     keyOptional: false,
     dataNote:
-      "Calls go from this workstation straight to Google's Gemini API with your own key. Guildwise never sees the key or the traffic.",
+      "Calls go from this computer straight to Google's Gemini API with your own key. Guildwise never sees the key or the traffic.",
     models: [
       {
         id: 'gemini-2.5-flash-lite',
@@ -157,7 +157,7 @@ export const DIRECT_PROVIDERS: readonly DirectProviderDef[] = [
     baseUrlHint:
       'For example https://openrouter.ai/api/v1, http://localhost:11434/v1 (Ollama) or your LiteLLM URL',
     dataNote:
-      'Calls go from this workstation straight to the endpoint you enter (OpenRouter, Ollama, LiteLLM, LM Studio, ...). That endpoint and whatever it forwards to are outside Guildwise.',
+      'Calls go from this computer straight to the endpoint you enter (OpenRouter, Ollama, LiteLLM, LM Studio, ...). That endpoint and whatever it forwards to are outside Guildwise.',
     models: [],
   },
 ];

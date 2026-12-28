@@ -105,7 +105,8 @@ describe('regression failures compared with CI on the same commit (GWP-385)', ()
     const msg = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE 'Suite failed%'`, [
       run.id,
     ]);
-    expect(msg[0]!.body).toContain('Sandbox only:');
+    expect(msg[0]!.body).toContain('Only on the computer: 1 ·');
+    expect(msg[0]!.body).not.toContain('Sandbox only');
     expect(msg[0]!.body).toContain(`(CI passed: Server tests, ${url})`);
   });
 
@@ -156,6 +157,6 @@ describe('regression failures compared with CI on the same commit (GWP-385)', ()
     const msg = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE 'Suite failed%'`, [
       run.id,
     ]);
-    expect(msg[0]!.body).toContain('Suite failed only in the sandbox: 2 failures passed in CI');
+    expect(msg[0]!.body).toContain('Suite failed only on the computer: 2 failures passed in CI');
   });
 });

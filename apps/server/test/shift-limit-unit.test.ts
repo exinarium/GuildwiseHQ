@@ -97,7 +97,7 @@ describe('shiftCapMessage', () => {
       ],
     });
     expect(text).toBe(
-      'Waiting: workstation Studio is at its shift limit (4, computer setting; 4 running). Slots held by GWP-94 (Ada), devops (Anvil). The card is back in the queue.',
+      'Waiting: computer Studio is at its shift limit (4, computer setting; 4 running). Slots held by GWP-94 (Ada), devops (Anvil). The card is back in the queue.',
     );
   });
   it('an unknown source is shown as sent; no limit reads as such', async () => {
@@ -108,7 +108,7 @@ describe('shiftCapMessage', () => {
       holders: [],
     });
     expect(text).toBe(
-      'Waiting: workstation Studio is at its shift limit (no limit, later; 0 running). The card is back in the queue.',
+      'Waiting: computer Studio is at its shift limit (no limit, later; 0 running). The card is back in the queue.',
     );
   });
 });

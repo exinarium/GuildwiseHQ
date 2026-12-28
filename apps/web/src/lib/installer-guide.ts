@@ -15,10 +15,10 @@ export const LINUX_FLAVOURS: Array<{ value: LinuxFlavour; label: string; note: s
   {
     value: 'ubuntu',
     label: 'Ubuntu / Debian',
-    note: 'The installer uses apt to add git, bubblewrap and socat.',
+    note: 'Setup uses apt to add git, bubblewrap and socat.',
   },
-  { value: 'fedora', label: 'Fedora', note: 'The installer uses dnf to add git, bubblewrap and socat.' },
-  { value: 'arch', label: 'Arch', note: 'The installer uses pacman to add git, bubblewrap and socat.' },
+  { value: 'fedora', label: 'Fedora', note: 'Setup uses dnf to add git, bubblewrap and socat.' },
+  { value: 'arch', label: 'Arch', note: 'Setup uses pacman to add git, bubblewrap and socat.' },
 ];
 
 /** Best guess of the visitor's system from the browser (the wizard lets them change it). */
@@ -51,11 +51,11 @@ const terminal: Record<InstallerOs, string> = {
 
 const permission: Record<InstallerOs, string> = {
   windows:
-    'Windows asks once whether the installer may make changes: answer Yes. It turns on Linux inside Windows (WSL2) and installs Ubuntu. If Windows asks to restart, say yes: the installer carries on by itself when you sign in again.',
+    'Windows asks once whether setup may make changes: answer Yes. It turns on Linux inside Windows (WSL2) and installs Ubuntu. If Windows asks to restart, say yes: setup carries on by itself when you sign in again.',
   linux:
-    'It may ask for your password once to install git and the sandbox tools. Nothing is typed on screen while you enter it; that is normal.',
+    'It may ask for your password once to install git and the tools for the private space. Nothing is typed on screen while you enter it; that is normal.',
   macos:
-    'It may ask for your Mac password once to install Homebrew, the standard tool installer for Macs. Nothing shows while you type it; that is normal.',
+    'It may ask for your Mac password once to install Homebrew, the usual way to add tools on a Mac. Nothing shows while you type it; that is normal.',
 };
 
 export function guideSteps(os: InstallerOs): GuideStep[] {
@@ -79,14 +79,14 @@ export function guideSteps(os: InstallerOs): GuideStep[] {
     steps.push({
       id: 'user',
       title: 'Choose an Ubuntu name and password',
-      body: 'Only if asked. They are for the Linux inside your PC, not your Windows login. Write the password down: you need it when the installer adds tools.',
+      body: 'Only if asked. They are for the Linux inside your PC, not your Windows login. Write the password down: you need it when setup adds tools.',
       art: 'user',
     });
   steps.push(
     {
       id: 'signin',
       title: 'Sign in to Claude when asked',
-      body: 'Your agents run on Claude. A Claude subscription (Pro, Max, Team) signs in with your Claude account in a browser and counts against your plan. An API key is billed per use. The installer explains both; pick whichever your organization uses.',
+      body: 'Your team works with Claude. A Claude subscription (Pro, Max, Team) signs in with your Claude account in a browser and counts against your plan. An API key is billed per use. Setup explains both; pick whichever your organization uses.',
       art: 'login',
     },
     {
@@ -99,33 +99,33 @@ export function guideSteps(os: InstallerOs): GuideStep[] {
   return steps;
 }
 
-/** What the installer changes on the computer, for people who want to know before they run it. */
+/** What setup changes on the computer, for people who want to know before they run it. */
 export function whatItDoes(os: InstallerOs): string[] {
   const common = [
-    'Downloads the runner from this server and checks its checksum.',
+    'Downloads the Guildwise app from this server and checks its checksum.',
     'Pairs it with your account using a one-time code that expires in 30 minutes.',
     'Asks which folders hold your code (suggests ~/src).',
-    'Starts the runner as a background service that comes back after a restart.',
-    `Runs the runner health check (${anyRunnerCommand('doctor')}) and reports it to this page.`,
+    'Starts the Guildwise app as a background service that comes back after a restart.',
+    `Runs the health check (${anyRunnerCommand('doctor')}) and reports it to this page.`,
   ];
   if (os === 'windows')
     return [
       'Turns on WSL2 and installs Ubuntu if they are missing (may restart Windows once).',
-      'Sets systemd=true in Ubuntu, vmIdleTimeout=-1 in .wslconfig and adds a "Guildwise HQ runner" task so Ubuntu stays running (and removes the older "WSL Boot" task).',
-      'Then runs the Linux installer inside Ubuntu: Node 22, git, Claude Code, bubblewrap and socat, and (if you accept it on the one screen of choices) yt-dlp in the runner’s own folder; Docker only if you choose it.',
+      'Sets systemd=true in Ubuntu, vmIdleTimeout=-1 in .wslconfig and adds a start-up task named "Guildwise HQ runner" so Ubuntu stays running (and removes the older "WSL Boot" task).',
+      'Then runs the Linux setup inside Ubuntu: Node 22, git, Claude Code, bubblewrap and socat, and (if you accept it on the one screen of choices) yt-dlp in the Guildwise app’s own folder; Docker only if you choose it.',
       ...common,
     ];
   if (os === 'macos')
     return [
       'Installs Homebrew if missing (it asks first), then Node 22 and git.',
-      'Installs Claude Code. The one screen of choices then offers yt-dlp (in the runner’s own folder) and Docker.',
+      'Installs Claude Code. The one screen of choices then offers yt-dlp (in the Guildwise app’s own folder) and Docker.',
       ...common.slice(0, -2),
-      'Installs a launchd agent so the runner starts at login and restarts if it stops.',
+      'Installs a launchd agent so the Guildwise app starts at login and restarts if it stops.',
       common[4] as string,
     ];
   return [
     'Installs git, bubblewrap and socat with your package manager (asks for your password).',
-    'Installs Node 22 (with nvm) and Claude Code. The one screen of choices then offers yt-dlp (in the runner’s own folder) and Docker.',
+    'Installs Node 22 (with nvm) and Claude Code. The one screen of choices then offers yt-dlp (in the Guildwise app’s own folder) and Docker.',
     ...common.slice(0, -2),
     'Installs a systemd user service and turns on lingering so it keeps running when you log out.',
     common[4] as string,

@@ -128,8 +128,8 @@ export function SettingsComputers() {
       />
       {simulation && (
         <Callout tone="warning" role="status" data-testid="simulation-workstations-note">
-          This is a simulation organization. Its agents run on the <strong>Simulated workstation</strong>,
-          which Guildwise hosts. Your own computers do not receive any work from it.
+          This is a simulation organization. Its team works on a simulated computer that Guildwise hosts. Your
+          own computers do not receive any work from it.
         </Callout>
       )}
       {q.isPending && <ListSkeleton label="Loading computers" rows={2} />}

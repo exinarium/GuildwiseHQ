@@ -595,7 +595,7 @@ export function renderFloorReportFallback(d: FloorDigest): string {
   }
   const localHolds = d.localHolds ?? [];
   if (localHolds.length) {
-    out.push('', '## Waiting for approval on a workstation (over 1 hour)');
+    out.push('', '## Waiting for approval on a computer (over 1 hour)');
     out.push(
       list(
         localHolds.map(

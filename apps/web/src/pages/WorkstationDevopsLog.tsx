@@ -11,10 +11,10 @@ export function WorkstationDevopsLog() {
   const log = useWorkstationDevopsLog(id);
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4">
-      <PageHeader title="DevOps commands" back={{ to: '/settings/computers', label: 'Workstations' }} />
+      <PageHeader title="DevOps commands" back={{ to: '/settings/computers', label: 'Computers' }} />
       <DevopsCommandLog
-        title="Commands on this workstation"
-        intro="Every command a DevOps session ran here, for every organization it serves, and the ones the runner refused. Only you see this log."
+        title="Commands on this computer"
+        intro="Every command a DevOps session ran here, for every organization it serves, and the ones the Guildwise app refused. Only you see this log."
         query={log}
         showWorkstation={false}
       />

@@ -18,7 +18,7 @@ export function StrandedWorkstations() {
   return (
     <section className="mt-6" data-testid="stranded-workstations" aria-labelledby="stranded-title">
       <h2 id="stranded-title" className="mb-2 text-sm font-medium">
-        Removed workstations with agents
+        Removed computers that still have agents
       </h2>
       <ul className="flex flex-col gap-2">
         {stranded.map((h) => (
@@ -43,7 +43,7 @@ export function StrandedWorkstations() {
                 aria-label={`Move all agents from ${h.name}`}
                 onClick={() => setMovingAll({ id: h.id, name: h.name })}
               >
-                Move all agents from this workstation
+                Move all agents from this computer
               </Button>
               <Button
                 size="sm"

@@ -203,5 +203,5 @@ export function answerChoicesOf(item: Pick<DeskItemDto, 'options' | 'decision'>)
 
 /** The recommended choice id of an item: the server's decision first, then the asker's option. */
 export function recommendedChoiceIdOf(item: Pick<DeskItemDto, 'recommendation' | 'decision'>): string | null {
-  return item.decision?.recommended.choiceId ?? item.recommendation ?? null;
+  return item.decision?.recommended?.choiceId ?? item.recommendation ?? null;
 }

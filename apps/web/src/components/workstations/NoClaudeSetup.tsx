@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useSetProviderKey } from '../../api/queries/providers.ts';
 import { useSetModelOverride } from '../../api/queries/workstations.ts';
 import { canSealHere } from '../../lib/secure.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import {
   type CredentialDraft,
   CredentialFields,
@@ -38,7 +39,7 @@ export function NoClaudeSetup({ w, canEdit }: { w: WorkstationDto; canEdit: bool
   return (
     <div className="mt-3" data-testid="no-claude-callout">
       <Callout tone="info">
-        No Claude account on this workstation. Your agents can run on another provider or on a model server of
+        No Claude account on this computer. Your team can work on another provider or on a model server of
         your own instead.{' '}
         {!open && (
           <Button size="sm" data-testid="no-claude-open" onClick={() => setOpen(true)}>
@@ -55,6 +56,7 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
   const setKey = useSetProviderKey(w.id);
   const setOverride = useSetModelOverride(w.id);
   const toast = useToast();
+  const ceoName = useCeoName();
   const [choice, setChoice] = useState<Choice>('local');
   const [draft, setDraft] = useState<CredentialDraft>(() => ({
     ...emptyDraft(),
@@ -93,7 +95,7 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
       data-testid="no-claude-dialog"
     >
       <fieldset className="flex flex-col gap-1 text-sm">
-        <legend className="mb-1 text-xs font-medium text-subtle">Which AI should your agents use?</legend>
+        <legend className="mb-1 text-xs font-medium text-subtle">Which AI should your team use?</legend>
         <label className="flex items-center gap-2">
           <input
             type="radio"
@@ -120,7 +122,7 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
       <SecureContextNotice />
       <CredentialFields id="gateway" draft={draft} onChange={setDraft} testPrefix="no-claude" />
       <p className="text-xs text-muted">
-        The first model id is the one the agents run on. Every agent on this workstation, the CEO and the
+        The first model id is the one the agents run on. Every agent on this computer, {ceoName} and the
         DevOps engineer included, then runs on this model. Each agent's own model is kept and comes back when
         you turn the switch off.
       </p>
@@ -130,7 +132,7 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
           size="sm"
           loading={busy}
           disabled={!!problem || !canSealHere() || !w.connected}
-          title={problem ?? (w.connected ? undefined : 'The workstation is offline')}
+          title={problem ?? (w.connected ? undefined : 'The computer is offline')}
           data-testid="no-claude-save"
           onClick={save}
         >

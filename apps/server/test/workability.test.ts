@@ -133,7 +133,7 @@ describe('card workability (could any agent ever take the current stage)', () =>
     await q('DELETE FROM workstation_repos WHERE workstation_id=$1', [w.workstationId]);
     const wk = await detail(card.id);
     expect(wk).toMatchObject({ ok: false, level: 'waiting' });
-    expect(wk.reason).toMatch(/^Waiting: no workstation with an eligible builder holds repo /);
+    expect(wk.reason).toMatch(/^Waiting: no computer with an eligible builder holds repo /);
     await q(
       `INSERT INTO workstation_repos (workstation_id, project_repo_id, local_path, reported_at) VALUES ($1,$2,'/tmp/x',now())`,
       [w.workstationId, w.repoId],

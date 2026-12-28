@@ -232,7 +232,7 @@ test('Unpair: asks first, then the workstation is gone, its runner stops by itse
   const exited = new Promise<number | null>((resolve) => runner.once('exit', (code) => resolve(code)));
   await page.getByRole('button', { name: 'Unpair Polish Box' }).click();
   const confirm = page.getByRole('dialog', { name: 'Unpair Polish Box?' });
-  await expect(confirm).toContainText('runner token stops working');
+  await expect(confirm).toContainText('access key stops working');
   expect((await (await api.get('/api/workstations')).json()).workstations).toHaveLength(1);
   await confirm.getByRole('button', { name: 'Unpair' }).click();
   await expect(page.getByTestId('workstation-Polish Box')).toHaveCount(0);

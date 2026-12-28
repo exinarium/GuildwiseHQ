@@ -470,7 +470,7 @@ export async function checkAgentMove(
           : `${w.name} does not work for this organization: only ${member.display_name} can switch it on (Works for on their Workstations page).`,
       );
   }
-  if (!w || !w.in_org) throw notFound('workstation not found in this organization', 'workstation_not_found');
+  if (!w || !w.in_org) throw notFound('computer not found in this organization', 'workstation_not_found');
   if (w.id === a.workstation_id) throw conflict('same_workstation', `${a.name} already works on ${w.name}`);
   if (a.is_devops) {
     const cur = a.workstation_id
@@ -706,10 +706,10 @@ export async function moveAllAgents(
   opts: { dryRun?: boolean } = {},
 ): Promise<MoveAllAgentsResponse> {
   if (sourceId === req.targetWorkstationId)
-    throw badRequest('same_workstation', 'pick another workstation than the one the agents are on');
+    throw badRequest('same_workstation', 'pick another computer than the one the agents are on');
   const dryRun = opts.dryRun === true;
   const all = isOrgManager({ orgRole: who.role });
-  const notFoundWs = () => notFound('workstation not found in this organization', 'workstation_not_found');
+  const notFoundWs = () => notFound('computer not found in this organization', 'workstation_not_found');
 
   const src = await one(ctx.pool, `SELECT id, name, status, connected FROM workstations WHERE id=$1`, [
     sourceId,

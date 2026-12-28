@@ -152,7 +152,7 @@ export class Reaper {
           ctx.services.dispatcher.cooldown.set(shift.agent_id, ctx.clock.now().getTime() + 30_000);
           await ctx.store.append(
             await endDevopsShift(tx, shift, 'rejected', {
-              finalText: 'The runner did not accept the DevOps shift within 30 seconds.',
+              finalText: 'The Guildwise app did not accept the DevOps shift within 30 seconds.',
             }),
             { tx },
           );
@@ -173,7 +173,7 @@ export class Reaper {
           await endReleasePrepShift(ctx, tx, shift, 'rejected', {
             rejection: {
               reason: 'not_accepted',
-              detail: 'the runner did not accept the shift within 30 seconds',
+              detail: 'the Guildwise app did not accept the shift within 30 seconds',
             },
           });
           return;
@@ -183,7 +183,7 @@ export class Reaper {
           ctx.log.warn({ shiftId: shift.id }, 'the runner did not accept the CEO shift within 30 seconds');
           await ctx.store.append(
             await endCeoShift(tx, shift, 'rejected', {
-              error: 'the runner did not accept the shift within 30 seconds',
+              error: 'the Guildwise app did not accept the shift within 30 seconds',
               at: ctx.clock.now(),
             }),
             { tx },
@@ -201,7 +201,7 @@ export class Reaper {
               tx,
               card,
               'runner_rejected',
-              'The runner did not accept the shift within 30 seconds; the card is back in the queue.',
+              'The Guildwise app did not accept the shift within 30 seconds; the card is back in the queue.',
               'rejected',
             ),
             { tx },
@@ -232,7 +232,7 @@ export class Reaper {
             tx,
             card,
             'lease_expired',
-            'Released after the workstation was offline for 1h; the last handoff is attached.',
+            'Released after the computer was offline for 1h; the last handoff is attached.',
             'lost',
           ),
           { tx },

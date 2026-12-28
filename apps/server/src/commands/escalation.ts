@@ -15,6 +15,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName, DEFAULT_CEO_NAME } from '../push/ceo-name.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { laneResumedEvents, MERGE_CHECK_PAUSED_SUBKIND } from './merge-check-queue.ts';
 import type { ReportResult, WsRef } from './shifts.ts';
@@ -402,9 +403,9 @@ export const adaMissedOf = (item: Row): AdaMissed | null =>
 const hhmm = (d: Date): string => d.toISOString().slice(11, 16);
 
 /** "Ada could not take it at 10:12; Ivan was asked at 10:12 and did not answer by 10:32". */
-export const adaMissedNote = (m: AdaMissed, now: Date): string => {
+export const adaMissedNote = (m: AdaMissed, now: Date, ceoName = DEFAULT_CEO_NAME): string => {
   const at = hhmm(new Date(m.at));
-  return `Ada could not take it at ${at}; ${m.colleagueName ?? 'a colleague'} was asked at ${at} and did not answer by ${hhmm(now)}`;
+  return `${ceoName} could not take it at ${at}; ${m.colleagueName ?? 'a colleague'} was asked at ${at} and did not answer by ${hhmm(now)}`;
 };
 
 /** `QuestionEscalated` plus a note on the card thread. `by` is the agent passing it on (null: the system). */
@@ -437,7 +438,7 @@ export async function escalateEvents(
             payload: {
               deskItemId: item.id,
               resolution: 'dismissed',
-              note: `Not passed on: ${note}. An agreed order that could not be applied is Ada's to handle; the owner is not asked.`,
+              note: `Not passed on: ${note}. An agreed order that could not be applied is for ${await ceoName(tx, item.org_id)} to handle; the owner is not asked.`,
               by: by ? { kind: 'agent', agentId: by.id } : { kind: 'system' },
             },
           },
@@ -459,7 +460,10 @@ export async function escalateEvents(
   // GWP-615 (4.10): Ada already missed this question and a colleague was asked in her place; when the colleague passes
   // it on, it goes straight to the owner's Desk (not back to Ada), naming who was asked and when.
   const missed = adaMissedOf(item);
-  const text = missed && !opts.toDesk ? `${note} (${adaMissedNote(missed, ctx.clock.now())})` : note;
+  const text =
+    missed && !opts.toDesk
+      ? `${note} (${adaMissedNote(missed, ctx.clock.now(), await ceoName(tx, item.org_id))})`
+      : note;
   const route: Route =
     opts.toDesk || missed
       ? { routedTo: 'manager', level: 'desk' }

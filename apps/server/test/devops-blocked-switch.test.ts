@@ -482,7 +482,9 @@ describe('gate-fixes-1 F3: a boxed request’s Docker opens only by the switch (
     expect(ap).toMatchObject({ blockedBy: 'allowDocker', onceOffered: false, commands: [] });
     const item = await itemOf(ap.deskItemId);
     expect(item.data).toMatchObject({ allowOnce: false, allowAlways: true, devopsSwitch: 'allowDocker' });
-    expect(item.body).toContain("Turn it on to let this request use Docker through the runner's gatekeeper");
+    expect(item.body).toContain(
+      "Turn it on to let this request use Docker through the Guildwise app's gatekeeper",
+    );
     expect(item.body).not.toContain('Allow once');
     for (const body of [{ resolution: 'approved', scope: 'once' }, { resolution: 'approved' }]) {
       const res = await w.t.req('POST', `/api/devops/requests/${id}/resolve`, {

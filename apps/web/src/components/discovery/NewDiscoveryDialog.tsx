@@ -40,6 +40,7 @@ export function NewDiscoveryDialog({
   const create = useCreateDiscovery();
   const projects = useProjects();
   const ceo = useCeoStatus(open);
+  const ceoName = ceo.data?.agent?.name ?? 'your CEO';
   const workstations = useWorkstations({ enabled: open });
   const wsList = workstations.data ?? [];
   const runtimes = [
@@ -162,7 +163,7 @@ export function NewDiscoveryDialog({
         </Select>
         {ceoAvailable && (
           <Select
-            label="CEO"
+            label={ceoName}
             value={ceoMode}
             onChange={(e) => setCeoMode(e.target.value as DiscoveryCeoMode)}
             hint={CEO_MODE_HELP[ceoMode]}
@@ -176,7 +177,7 @@ export function NewDiscoveryDialog({
         )}
         {prepMode && (
           <TextInput
-            label="CEO pre-draft turns"
+            label={`Answers ${ceoName} drafts first`}
             type="number"
             min={DISCOVERY_PREP_TURN_CAP_MIN}
             max={DISCOVERY_PREP_TURN_CAP_MAX}
@@ -186,7 +187,7 @@ export function NewDiscoveryDialog({
             error={
               prepOk ? undefined : `Between ${DISCOVERY_PREP_TURN_CAP_MIN} and ${DISCOVERY_PREP_TURN_CAP_MAX}`
             }
-            hint="How many answers the CEO drafts on its own before you review them."
+            hint={`How many answers ${ceoName} drafts on its own before you review them.`}
             data-testid="prep-cap"
           />
         )}
@@ -244,7 +245,7 @@ export function NewDiscoveryDialog({
         </div>
         <ModelSelect
           label="Facilitator model (optional)"
-          hint="Any model your workstation offers, a direct API provider included."
+          hint="Any model your computer offers, a direct API provider included."
           value={model}
           onChange={setModel}
           runtimes={runtimes}

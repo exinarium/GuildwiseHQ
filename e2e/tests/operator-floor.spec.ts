@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { apiAs, inviteAndAccept } from '../support/api.ts';
+import { addProjectRepo, apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q } from '../support/db.ts';
 import { ADMIN, BASE_URL, DATABASE_URL, ROOT, runEmail } from '../support/env.ts';
 
@@ -59,18 +59,11 @@ const newProject = async (key: string) => {
   const proj = await api.post('/api/projects', { data: { key, name: `Floor ${key}` } });
   expect(proj.status(), await proj.text()).toBe(201);
   const projectId = (await proj.json()).project.id as string;
-  const repoId = (
-    await q<{ id: string }>(
-      `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, forge_kind)
-       VALUES (gen_random_uuid(),$1,$2,$3,$4,'main','github') RETURNING id`,
-      [
-        projectId,
-        key.toLowerCase(),
-        `git@github.com:acme/${key.toLowerCase()}.git`,
-        `github.com/acme/${key.toLowerCase()}`,
-      ],
-    )
-  )[0]!.id;
+  const repoId = await addProjectRepo(api, projectId, {
+    name: key.toLowerCase(),
+    remoteUrl: `git@github.com:acme/${key.toLowerCase()}.git`,
+    workingBranch: 'main',
+  });
   return { projectId, repoId };
 };
 

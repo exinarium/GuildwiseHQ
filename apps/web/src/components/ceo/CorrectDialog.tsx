@@ -21,6 +21,8 @@ export interface CorrectTarget {
   irreversible?: boolean;
   /** "Do this instead": other answers the decision could have taken. */
   instead?: { label: string; action: string; params: Record<string, unknown> }[];
+  /** The CEO's configured name, for the words that name the CEO (Ada when not given). */
+  ceoName?: string;
 }
 
 /**
@@ -113,7 +115,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         <div className="flex flex-col gap-3">
           {(target.irreversible || offer) && (
             <p className="text-sm text-muted" data-testid="correct-cant-undo">
-              {withCeoName(DECIDED_FOR_YOU.cantUndoLead, ceoName)}
+              {withCeoName(DECIDED_FOR_YOU.cantUndoLead, target.ceoName ?? ceoName)}
             </p>
           )}
           <TextArea
@@ -125,7 +127,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
           />
           {target.involvementDecisionId && text.trim().length >= 3 && (
             <p className="text-sm text-muted" data-testid="correct-will-remember">
-              {withCeoName(DECIDED_FOR_YOU.willRemember, ceoName)}
+              {withCeoName(DECIDED_FOR_YOU.willRemember, target.ceoName ?? ceoName)}
               {text.trim()}
             </p>
           )}

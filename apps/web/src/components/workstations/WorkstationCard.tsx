@@ -192,13 +192,13 @@ export function WorkstationCard({
               <span className="block text-lg font-semibold text-fg">{w.name}</span>
               <span
                 className="block text-sm break-words text-muted"
-                title={w.runnerBuiltAt ? `Runner build packaged ${w.runnerBuiltAt}` : undefined}
+                title={w.runnerBuiltAt ? `Guildwise app build packaged ${w.runnerBuiltAt}` : undefined}
               >
                 {[
                   w.platform,
                   w.hostname,
                   w.runnerVersion &&
-                    `runner ${w.runnerVersion}${w.runnerBuild ? ` (build ${w.runnerBuild})` : ''}`,
+                    `Guildwise app ${w.runnerVersion}${w.runnerBuild ? ` (build ${w.runnerBuild})` : ''}`,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -213,7 +213,7 @@ export function WorkstationCard({
             {w.runnerPin && (
               <Badge
                 tone="amber"
-                title={`Safe mode: the platform team pinned this runner to ${w.runnerPin.version}${w.runnerPin.reason ? ` (${w.runnerPin.reason})` : ''}. It does not follow newer releases until the pin is removed.`}
+                title={`Safe mode: the platform team pinned the Guildwise app on this computer to ${w.runnerPin.version}${w.runnerPin.reason ? ` (${w.runnerPin.reason})` : ''}. It does not follow newer releases until the pin is removed.`}
                 data-testid="runner-pin"
               >
                 Pinned to {w.runnerPin.version}
@@ -222,7 +222,7 @@ export function WorkstationCard({
             {(w.platformPauses ?? 0) > 0 && (
               <Badge
                 tone="amber"
-                title="The platform team paused new work on this workstation while a bug is fixed."
+                title="The platform team paused new work on this computer while a bug is fixed."
                 data-testid="platform-paused"
               >
                 Paused by platform team
@@ -231,7 +231,7 @@ export function WorkstationCard({
             {!expanded && warnings > 0 && (
               <Badge
                 tone="amber"
-                title="Something on this workstation needs attention (sandbox, sign-in). Show the details."
+                title="Something on this computer needs attention (private space, sign-in). Show the details."
               >
                 <TriangleAlert aria-hidden="true" className="mr-1 size-3" />
                 {warnings} {warnings === 1 ? 'warning' : 'warnings'}
@@ -311,7 +311,7 @@ export function WorkstationCard({
                 aria-label={`Move all agents from ${w.name}`}
                 onClick={() => setMoveAllOpen(true)}
               >
-                Move all agents from this workstation
+                Move all agents from this computer
               </Button>
             )}
             {canRetire && (
@@ -346,7 +346,7 @@ export function WorkstationCard({
             {unsandboxedRuntimes(w.runtimes).map((r) => (
               <div key={r.id} className="mt-2" data-testid={`sandbox-warning-${r.id}`}>
                 <SandboxWarning testId="sandbox-warning">
-                  The {r.id} runtime on {w.name} runs agents without an OS sandbox
+                  On {w.name}, the {r.id} runtime runs agents without a private space
                   {r.sandboxReason ? ` (${r.sandboxReason})` : ''}: {unsandboxedConsequence(r.sandboxReason)}
                 </SandboxWarning>
               </div>
@@ -381,7 +381,7 @@ export function WorkstationCard({
                   title={
                     admin
                       ? undefined
-                      : 'Change the limit below, or set maxConcurrentShifts in the runner config.json'
+                      : "Change the limit below, or set maxConcurrentShifts in the Guildwise app's config.json"
                   }
                 >
                   {w.shifts
@@ -460,7 +460,7 @@ export function WorkstationCard({
         open={confirm}
         onOpenChange={setConfirm}
         title={`Unpair ${w.name}?`}
-        description="The machine stops working for you: its runner token is revoked and its runner shuts down."
+        description="This computer stops working for you: the Guildwise app on it loses its access and shuts down."
         confirmLabel="Unpair"
         pending={unpair.isPending}
         onConfirm={() =>
@@ -473,10 +473,13 @@ export function WorkstationCard({
         }
       >
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-          <li>Its runner token stops working. The runner exits with a message that it was unpaired.</li>
+          <li>Its access key stops working: the Guildwise app there stops and says it was unpaired.</li>
           <li>Cards claimed there go back to the queue and its running shifts stop.</li>
           <li>DevOps requests waiting for it fail with that reason.</li>
-          <li>Its agents wait until you re-home them. To use the machine again, pair it with a new code.</li>
+          <li>
+            Its agents wait until you give them a new home. To use this computer again, pair it with a new
+            code.
+          </li>
           <li data-testid="unpair-uninstall-note">
             {UNINSTALL_WORDS.dialogNote}{' '}
             <Link

@@ -14,6 +14,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { escalateStalled } from '../dispatcher/questions.ts';
+import { ceoName, DEFAULT_CEO_NAME } from '../push/ceo-name.ts';
 import { designHoldsKeptForAda } from './design-hold.ts';
 import { releaseHeldEvents } from './held-release.ts';
 import { activeCeoOrgs } from './operator.ts';
@@ -106,7 +107,7 @@ async function orgClock(ctx: Ctx, orgId: string, now: Date, run: QuestionClockRu
           ...(step === 'nudge'
             ? {
                 outcome: 'woke_ada' as const,
-                did: 'Asked Ada to answer or pass it on: the 15-minute rule is running.',
+                did: `Asked ${await ceoName(db, orgId)} to answer or pass it on: the 15-minute rule is running.`,
                 why: `no first action after ${QUESTION_CLOCK.nudgeMinutes} minutes`,
               }
             : {}),
@@ -221,13 +222,13 @@ const outcomeOf = (label: string): OperatorOutcome =>
 const QUESTION_RULE_WHY = `a question that stops a card gets a first action within ${QUESTION_CLOCK.firstActionMinutes} minutes, at any hour`;
 
 /** Why the first action counts, for the report: every entry carries a reason. */
-export const firstActionWhy = (label: string): string => {
+export const firstActionWhy = (label: string, ceoName = DEFAULT_CEO_NAME): string => {
   if (label === 'with_owner') return 'the question was asked on your Desk: it is yours to answer';
   if (label === 'answered') return 'the question was answered';
   if (label.startsWith('taken_by:')) return `${label.slice('taken_by:'.length)} took the question`;
   if (label === 'passed_on:escalated') return 'the question went up the chain';
   if (label === 'passed_on:owner') return 'the question was passed to you';
-  if (label.startsWith('ada:')) return `Ada acted on the question (${label.slice('ada:'.length)})`;
+  if (label.startsWith('ada:')) return `${ceoName} acted on the question (${label.slice('ada:'.length)})`;
   return 'the question was passed on';
 };
 
@@ -241,7 +242,7 @@ async function recordFirstAction(ctx: Ctx, rowId: string, item: Row, first: Firs
     firstAction: first.label,
     outcome: outcomeOf(first.label),
     did: line,
-    why: first.why ?? firstActionWhy(first.label),
+    why: first.why ?? firstActionWhy(first.label, await ceoName(ctx.pool, item.org_id)),
   });
   const cardId = item.card_id ?? item.affected_card_ids?.[0];
   if (!cardId) return;
@@ -317,7 +318,7 @@ async function passOn(
   if (item.held_for && item.triage === 'pending') {
     // A design approval kept for Ada at Hands-off is not a question and never goes to the owner this way.
     if ((await designHoldsKeptForAda(ctx.pool, [item.id])).size > 0) return null;
-    const why = `Ada could not take it within ${QUESTION_CLOCK.firstActionMinutes} minutes: ${await ceoBusyReason(ctx, orgId, ceoAgentId, now)}`;
+    const why = `${await ceoName(ctx.pool, orgId)} could not take it within ${QUESTION_CLOCK.firstActionMinutes} minutes: ${await ceoBusyReason(ctx, orgId, ceoAgentId, now)}`;
     return withAppendTx(ctx.pool, async (tx) => {
       // GWP-615 (4.10, the owner's note): the colleague who knows most is asked before the owner. Owner-only questions
       // and questions nobody can take are released to the Desk as before.

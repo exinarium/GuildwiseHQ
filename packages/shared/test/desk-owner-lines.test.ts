@@ -97,6 +97,35 @@ describe('each line says what it is, what Ada advises and what happens if the ow
       '2. GWP-123 approve design: "Sign-in page". Ada advises: Approve (covers all criteria). If you wait: the build of GWP-123 does not start (waiting 2 days).',
     );
   });
+  it('a standing fact is said as a plain sentence, not as advice', () => {
+    const decision = {
+      choices: [
+        {
+          id: 'approved',
+          label: 'Allow',
+          effect: { via: 'resolve', resolution: 'approved' },
+          passkey: false,
+          note: 'none',
+        },
+        {
+          id: 'rejected',
+          label: 'Deny',
+          effect: { via: 'resolve', resolution: 'rejected' },
+          passkey: false,
+          note: 'none',
+        },
+      ],
+      recommended: {
+        choiceId: 'rejected',
+        reason: 'Nothing runs until you allow it.',
+        by: 'rule',
+        fact: true,
+      },
+    } as const;
+    const line = adviceLine(decision as never);
+    expect(line).toBe(`${DESK_CHAT_WORDS.noAdvice} Nothing runs until you allow it.`);
+    expect(line).not.toMatch(/advises/);
+  });
   it('no advice, and the passkey and Desk-only tails', () => {
     expect(adviceLine(null)).toBe(DESK_CHAT_WORDS.noAdvice);
     expect(waitingLine(1, item(), NOW, { passkeyOnly: true, deskOnly: false, link: '/desk/x' })).toContain(

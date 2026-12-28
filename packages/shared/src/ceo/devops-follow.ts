@@ -107,7 +107,7 @@ export const isDevopsFollowTerminal = (s: DevopsRequestStatus): boolean =>
 export function repairGround(f: DevopsFollowFacts, now: Date): { ground: RepairGround; why: string } | null {
   if (!f.runnerConnected) return null;
   if (!f.devopsAvailable)
-    return { ground: 'offline', why: 'no DevOps engineer is available on the workstation' };
+    return { ground: 'offline', why: 'no DevOps engineer is available on the computer' };
   if (f.status === 'queued' && minutes(f.createdAt, now) >= DEVOPS_FOLLOW.queuedOfflineMinutes)
     return {
       ground: 'offline',

@@ -1805,7 +1805,7 @@ export class DiscoveryService {
         kind: 'alert',
         subkind: 'handoff_needs_ba',
         title: 'Hire a business analyst (BA): a PRD is waiting to be handed over',
-        body: `The PRD of "${t.title}" was handed off, but the organization has no BA. Hire one with the built-in BA role: the intake starts when the BA's workstation is online.`,
+        body: `The PRD of "${t.title}" was handed off, but the organization has no BA. Hire one with the built-in BA role: the intake starts when the BA's computer is online.`,
         data: { threadId: t.id, role: 'ba' },
         projectId: t.project_id ?? undefined,
         actor: SYSTEM_ACTOR,

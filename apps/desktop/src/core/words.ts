@@ -28,7 +28,7 @@ export const WORDS = {
   installFailed: 'Setting up this computer did not finish.', // undrawn
   installNoServer: 'The server did not answer. Check the server address and try again.', // undrawn
   badCode: 'Check the server address and the pairing code.', // undrawn
-  runnerNoAnswer: 'The runner did not answer.', // undrawn
+  runnerNoAnswer: 'Guildwise did not answer.', // undrawn
   trayNoteLinux: 'Closing this window keeps Guildwise running in the system tray.', // undrawn
   start: 'Start',
   stop: 'Stop',
@@ -37,10 +37,10 @@ export const WORDS = {
   quit: 'Quit',
   online: 'Online',
   fixPromptMac: 'Enter your password once, to fix what this computer needs.', // undrawn
-  installPromptMac: "Enter your password once, to create the agents' separate account.",
+  installPromptMac: "Enter your password once, to create your team's separate account.",
   installNoteWindows: 'Asked once. Used to turn on one Windows feature and nothing else.',
   linkPairing: 'Connecting…', // undrawn
-  linkFallback: 'Type the code from the Workstations page instead.', // undrawn
+  linkFallback: 'Type the code from the Computers page instead.', // undrawn
   linkConfirmBody: 'Only connect to a server you use.', // undrawn
   cancel: 'Cancel', // undrawn
   // updates (design 6.5)
@@ -51,7 +51,7 @@ export const WORDS = {
   updateRefusedTitle: 'An update was refused.', // undrawn
   updateFailedTitle: 'The update did not install.', // undrawn
   checkAgain: 'Check again', // undrawn
-  updatesPaused: 'Updates are paused by the platform administrator.', // undrawn: the runner's wording
+  updatesPaused: 'Updates are paused by the platform administrator.', // undrawn: the same wording as the Guildwise app's own
 } as const;
 
 /** The approval passkey row (fr-07 draws "Create with Windows Hello"; the rest is undrawn). */
@@ -78,7 +78,7 @@ export const passkeyWords = {
       case 'unsupported':
         return 'This computer has no passkey to use. Nothing was saved.'; // undrawn
       case 'unavailable':
-        return 'The runner did not answer. Nothing was saved.'; // undrawn
+        return 'Guildwise did not answer. Nothing was saved.'; // undrawn
       default:
         return 'The passkey was refused. Nothing was saved.'; // undrawn
     }
@@ -99,7 +99,7 @@ export const linkWords = {
       case 'relink':
         return 'Nothing was changed. Use a download link or pairing code made while signed in to the same account.'; // undrawn
       case 'signed':
-        return 'This server accepts only signed runners. Set up this computer again from the Workstations page.'; // undrawn
+        return 'This server accepts only signed versions of the Guildwise app. Set up this computer again from the Computers page.'; // undrawn
       default:
         return 'This download link did not work.'; // undrawn
     }
@@ -113,12 +113,12 @@ export function stepTitle(step: PreflightStepId, os: OsKind, organization?: stri
       return os === 'win32' ? 'Check this PC' : 'Check this computer';
     case 'separation':
       return os === 'win32'
-        ? 'Turn on the Windows feature that keeps agents separate'
+        ? 'Turn on the Windows feature that keeps your team separate'
         : os === 'darwin'
-          ? 'Create a separate account for the agents'
-          : 'Install the sandbox and a separate account for the agents';
+          ? 'Create a separate account for your team'
+          : 'Install the tools and the separate account that keep your team apart';
     case 'private-space':
-      return "Build the agents' private space";
+      return "Build your team's private space";
     case 'safety':
       return 'Choose how careful to be';
     case 'passkey':
@@ -138,8 +138,8 @@ export function stepSentence(step: PreflightStepId, os: OsKind): string | undefi
       return undefined;
     case 'separation':
       return os === 'win32'
-        ? 'Agents work in their own Linux space. They cannot see your documents or your Windows files.'
-        : 'Agents cannot see your documents or your own account.';
+        ? 'Your team works in its own private space, in Linux. It cannot see your documents or your Windows files.'
+        : 'Your team cannot see your documents or your own account.';
     case 'private-space':
       return 'A locked room on this computer for code and tools.';
     case 'safety':

@@ -583,6 +583,6 @@ describe('directories and the runner restart', () => {
     const line = (
       await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND data->>'restart'='true'`, [threadId])
     )[0]!;
-    expect(line.body).toContain('restarted (runner 0.0.0-test)');
+    expect(line.body).toContain('restarted (Guildwise app 0.0.0-test)');
   });
 });

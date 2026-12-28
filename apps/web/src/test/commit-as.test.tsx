@@ -48,7 +48,7 @@ describe('Commit as (project settings)', () => {
   it('shows the effective identity and where it comes from', async () => {
     wrap(<CommitAsPanel projectId={PROJECT} canEdit />);
     expect(await screen.findByTestId('commit-identities')).toHaveTextContent(
-      "web on Desk: Commits are made as Pieter Jordaan <pieter@example.test> (from the workstation's global git config).",
+      "web on Desk: Commits are made as Pieter Jordaan <pieter@example.test> (from the computer's global git config).",
     );
   });
 

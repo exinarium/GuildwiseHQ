@@ -132,9 +132,9 @@ test('Retire works on the Computers page itself: the computer is retired and lea
   await page.goto('/settings/computers');
   await expect(page).toHaveURL(/\/settings\/computers$/);
   await page.getByRole('button', { name: 'Retire Redirect Spare', exact: true }).click();
-  const form = page.getByRole('form', { name: 'Retire workstation' });
+  const form = page.getByRole('form', { name: 'Retire computer' });
   await expect(form).toBeVisible();
-  await expect(form.getByTestId('retire-no-agents')).toContainText('This workstation has no agents');
+  await expect(form.getByTestId('retire-no-agents')).toContainText('No agents work on this computer');
   await form.getByRole('button', { name: 'Retire', exact: true }).click();
   await expect(page.getByText('Redirect Spare retired', { exact: true })).toBeVisible();
   const [retired] = await q<{ status: string }>('SELECT status FROM workstations WHERE id=$1', [spareId]);

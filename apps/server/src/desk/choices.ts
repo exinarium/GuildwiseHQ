@@ -32,6 +32,7 @@ export function deskDecisionOf(r: Row, live: DeskDecisionLive = {}): DeskItemDec
     recommendationReason: typeof data.recommendationReason === 'string' ? data.recommendationReason : null,
     askerName: r.agent_name ?? r.asked_by_user_name ?? r.asked_by_role ?? null,
     ada: ceo ? { option: ceo.option ?? null, text: ceo.text ?? null, reason: ceo.reason ?? null } : null,
+    ceoName: typeof r.ceo_name === 'string' ? r.ceo_name : null,
     passkey: live.passkey === true,
     data,
     releaseVersion: live.releaseVersion ?? null,
