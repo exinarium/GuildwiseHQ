@@ -344,6 +344,14 @@ import {
   revParse,
 } from '../git/git.ts';
 import {
+  type ForeignSource,
+  type GitOperation,
+  halfDoneNote,
+  type SettleResult,
+  settleDidSomething,
+  settleHalfDone,
+} from '../git/half-done.ts';
+import {
   AppIdentityError,
   type AppTokenProbe,
   appIdentityWire,
@@ -379,14 +387,6 @@ import {
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
-import {
-  type ForeignSource,
-  type GitOperation,
-  halfDoneNote,
-  type SettleResult,
-  settleDidSomething,
-  settleHalfDone,
-} from '../git/half-done.ts';
 import { addSignOff, sealBranch } from '../git/sign-off.ts';
 import { resetSubmoduleDrift, submoduleResetNote } from '../git/submodule-drift.ts';
 import { fillSubmodules, redactGitError, type SubmoduleFill } from '../git/submodule-fill.ts';
@@ -2935,9 +2935,14 @@ export class ShiftSupervisor {
                   });
                   if (settleDidSomething(r)) {
                     const note = halfDoneNote(r, { branch, where: 'shift_start', shiftId: msg.shiftId });
-                    this.log.warn(`${msg.brief.card.ref} shift ${msg.shiftId}: ${note.split('\n').join(' ')}`);
+                    this.log.warn(
+                      `${msg.brief.card.ref} shift ${msg.shiftId}: ${note.split('\n').join(' ')}`,
+                    );
                     this.addProgress(s, 'status', note.split('\n')[0] ?? note);
-                    s.startSettle = [...(s.startSettle ?? []), { note, keptAt: r.keptAt, operation: r.operation }];
+                    s.startSettle = [
+                      ...(s.startSettle ?? []),
+                      { note, keptAt: r.keptAt, operation: r.operation },
+                    ];
                   }
                 },
               }
@@ -5673,7 +5678,11 @@ export class ShiftSupervisor {
       keepMerge: keepsMainMerge(s.msg),
       shiftId: s.msg.shiftId,
     }).catch((err) => {
-      const r: SettleResult = { aborted: false, setAside: [], problems: [`the clean-up failed: ${String(err)}`] };
+      const r: SettleResult = {
+        aborted: false,
+        setAside: [],
+        problems: [`the clean-up failed: ${String(err)}`],
+      };
       return r;
     });
     if (!settleDidSomething(result)) return null;

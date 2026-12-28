@@ -137,7 +137,8 @@ async function pendingTree(worktree: string, gitPrefix: string[]): Promise<strin
     else if ((await git(worktree, ['read-tree', 'HEAD'], { env })).exitCode !== 0) return null;
     const stubs = await sandboxStubNoise(worktree);
     if (
-      (await git(worktree, [...gitPrefix, 'add', '-A', '--', '.', ...excludeStubs(stubs)], { env })).exitCode !== 0
+      (await git(worktree, [...gitPrefix, 'add', '-A', '--', '.', ...excludeStubs(stubs)], { env }))
+        .exitCode !== 0
     )
       return null;
     const wt = await git(worktree, ['write-tree'], { env });
@@ -250,7 +251,8 @@ async function snapshot(
     { env: SET_ASIDE_IDENTITY },
   );
   const sha = c.stdout.trim();
-  if (c.exitCode !== 0 || !sha) return { error: `git commit-tree failed: ${c.stderr.trim().split('\n')[0] ?? ''}` };
+  if (c.exitCode !== 0 || !sha)
+    return { error: `git commit-tree failed: ${c.stderr.trim().split('\n')[0] ?? ''}` };
   const ref = `refs/guildwise/set-aside/${safeRefPart(o.shiftId.slice(0, 8))}/${safeRefPart(o.branch)}-${sha.slice(0, 10)}`;
   const u = await git(worktree, ['update-ref', ref, sha]);
   if (u.exitCode !== 0) return { error: `git update-ref failed: ${u.stderr.trim().split('\n')[0] ?? ''}` };
@@ -332,7 +334,9 @@ async function settleLocked(worktree: string, o: SettleOptions, prefix: string[]
     found ? `aborting a ${found.op}` : 'restoring files of another branch',
   );
   if ('error' in kept) {
-    result.problems.push(`the worktree could not be kept before changing it (${kept.error}); nothing was changed`);
+    result.problems.push(
+      `the worktree could not be kept before changing it (${kept.error}); nothing was changed`,
+    );
     return result;
   }
   result.keptAt = kept.ref;
@@ -360,12 +364,15 @@ async function settleLocked(worktree: string, o: SettleOptions, prefix: string[]
       env: LITERAL,
     });
     if (r.exitCode !== 0)
-      result.problems.push(`git restore of ${tracked.length} files failed: ${r.stderr.trim().split('\n')[0] ?? ''}`);
+      result.problems.push(
+        `git restore of ${tracked.length} files failed: ${r.stderr.trim().split('\n')[0] ?? ''}`,
+      );
   }
   if (added.length) {
     await git(worktree, ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...added], { env: LITERAL });
     const left = added.filter((p) => !unlinkAdded(worktree, p));
-    if (left.length) result.problems.push(`these new files could not be removed: ${left.slice(0, 10).join(', ')}`);
+    if (left.length)
+      result.problems.push(`these new files could not be removed: ${left.slice(0, 10).join(', ')}`);
   }
   result.setAside = foreign;
   result.head = await resolveSha(worktree, 'HEAD');
@@ -384,7 +391,9 @@ export function halfDoneNote(
   o: { branch: string; where: 'shift_end' | 'shift_start'; shiftId: string },
 ): string {
   const when =
-    o.where === 'shift_end' ? `At the end of shift ${o.shiftId.slice(0, 8)}` : `At the start of shift ${o.shiftId.slice(0, 8)}`;
+    o.where === 'shift_end'
+      ? `At the end of shift ${o.shiftId.slice(0, 8)}`
+      : `At the start of shift ${o.shiftId.slice(0, 8)}`;
   const lines: string[] = [];
   const target = r.target ? ` (${r.operation === 'rebase' ? 'onto' : 'of'} ${r.target.slice(0, 7)})` : '';
   if (r.operation)
@@ -410,7 +419,7 @@ export function halfDoneNote(
     );
   else
     lines.push(
-      'Uncommitted changes that are the agent\'s own stay in the worktree. To bring the branch up to date, ask the runner; do not rebase or merge in the sandbox.',
+      "Uncommitted changes that are the agent's own stay in the worktree. To bring the branch up to date, ask the runner; do not rebase or merge in the sandbox.",
     );
   return lines.join('\n');
 }

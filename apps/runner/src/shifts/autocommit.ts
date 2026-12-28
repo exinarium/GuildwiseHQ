@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { excludeStubs, sandboxStubNoise, statusLinesWithoutStubs } from '../adapters/sandbox-placeholders.ts';
 import { git } from '../git/git.ts';
-import { type ForeignSource, type GitOperation, foreignPaths, operationInProgress } from '../git/half-done.ts';
+import {
+  type ForeignSource,
+  foreignPaths,
+  type GitOperation,
+  operationInProgress,
+} from '../git/half-done.ts';
 import { installDirsOf, withInstallOutputIgnored } from '../git/install-output.ts';
 import { addSignOff } from '../git/sign-off.ts';
 
@@ -345,12 +350,12 @@ async function commitLeftovers(input: AutoCommitInput, prefix: string[]): Promis
         reason === 'foreign_content'
           ? foreign
           : reason === 'install_output'
-          ? p.installDirs
-          : reason === 'embedded_repo'
-            ? p.embeddedRepos
-            : reason === 'mass_addition'
-              ? p.addedPaths
-              : null;
+            ? p.installDirs
+            : reason === 'embedded_repo'
+              ? p.embeddedRepos
+              : reason === 'mass_addition'
+                ? p.addedPaths
+                : null;
       return {
         committed: false,
         refused: {

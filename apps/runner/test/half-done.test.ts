@@ -41,7 +41,8 @@ const tryGit = (dir: string, args: string[]) => {
   }
 };
 const head = (dir: string) => sh(dir, 'git', ['rev-parse', 'HEAD']);
-const filesOf = (dir: string, rev: string) => sh(dir, 'git', ['show', '--name-only', '--format=', rev]).split('\n');
+const filesOf = (dir: string, rev: string) =>
+  sh(dir, 'git', ['show', '--name-only', '--format=', rev]).split('\n');
 
 /**
  * main: a.txt, b.txt, scripts/run.sh. card (checked out): adds card.txt and changes a.txt. Then main moves on: changes

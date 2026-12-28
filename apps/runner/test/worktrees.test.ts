@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { WorktreeSpec } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { computeDiffStats, riskTier } from '../src/git/diffstat.ts';
+import { operationInProgress, settleHalfDone } from '../src/git/half-done.ts';
 import { scanRepos } from '../src/git/repo-scan.ts';
 import {
   BaseBranchMissingError,
@@ -64,6 +65,44 @@ describe('worktrees', () => {
     });
     expect(reused.created).toBe(false);
     expect(reused.headSha).toBe(sh(path, 'git', ['rev-parse', 'HEAD']));
+  });
+
+  it('a worktree left mid-rebase is settled by the settle hook and reused (without it the reuse fails)', async () => {
+    const repo = makeRepo();
+    const path = join(tmp(), 'wt-mid-rebase');
+    await ensureWorktree({ repoPath: repo.clone, roots: ['/'], spec: spec(), defaultPath: path });
+    const start = sh(path, 'git', ['rev-parse', 'HEAD']);
+    sh(path, 'git', ['branch', 'other']);
+    writeFileSync(join(path, 'f.txt'), 'card\n');
+    sh(path, 'git', ['add', '-A']);
+    sh(path, 'git', ['commit', '-qm', 'card']);
+    const tip = sh(path, 'git', ['rev-parse', 'HEAD']);
+    sh(path, 'git', ['checkout', '-q', 'other']);
+    writeFileSync(join(path, 'f.txt'), 'other\n');
+    sh(path, 'git', ['add', '-A']);
+    sh(path, 'git', ['commit', '-qm', 'other']);
+    sh(path, 'git', ['checkout', '-q', 'aom/toy-1-add-greeting']);
+    expect(() => sh(path, 'git', ['rebase', 'other'])).toThrow();
+    expect(start).not.toBe(tip);
+    const reuse = {
+      repoPath: repo.clone,
+      roots: ['/'],
+      spec: spec({ mode: 'reuse', path }),
+      defaultPath: path,
+    };
+    await expect(ensureWorktree(reuse)).rejects.toThrow(/detached/);
+    const settled: string[] = [];
+    const reused = await ensureWorktree({
+      ...reuse,
+      settle: async (p: string, branch: string) => {
+        settled.push(branch);
+        return settleHalfDone(p, { branch, sources: [], keepMerge: false, shiftId: 'shift-1234' });
+      },
+    });
+    expect(settled).toEqual(['aom/toy-1-add-greeting']);
+    expect(reused).toMatchObject({ created: false, headSha: tip });
+    expect(sh(path, 'git', ['symbolic-ref', 'HEAD'])).toBe('refs/heads/aom/toy-1-add-greeting');
+    expect(await operationInProgress(path)).toBeNull();
   });
 
   it('create is idempotent (retry after a rejected first shift)', async () => {
