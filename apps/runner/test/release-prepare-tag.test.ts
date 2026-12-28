@@ -116,7 +116,7 @@ describe('release.prepare at a tag', () => {
   it('refuses a manifest whose source commit differs from the checked-out runner source', async () => {
     const { x, d, tagCommit } = fixture('f'.repeat(40));
     await expect(run(d, x, payload({ tag: 'v1.2.3', tagCommit, commit: tagCommit }))).rejects.toThrow(
-      /the package step reports source f{40}, but the runner source is at [0-9a-f]{40}/,
+      /the package step reports source f{40}, but the source of the Guildwise app is at [0-9a-f]{40}/,
     );
   });
 

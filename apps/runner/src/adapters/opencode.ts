@@ -882,7 +882,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const p = this.providers(orgId, { provider: id, account }).find((x) => x.id === id);
     if (!p)
       throw new Error(
-        `${id || 'the provider'} is not set up on this workstation: add its key under Workstations > Model providers (or ask an Owner or Admin to share the organization's)`,
+        `${id || 'the provider'} is not set up on this workstation: add its key under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
       );
     return p;
   }
@@ -1165,7 +1165,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const id = agent.model.split('/')[0] ?? '';
     const p = this.providers(agent.orgId, { provider: id, account: agent.account }).find((x) => x.id === id);
     if (!p || !opencodeRoute(p))
-      return `${id || 'the provider'} is not set up on this workstation for DevOps: add its key or endpoint under Workstations > Model providers (the safety box never holds a key)`;
+      return `${id || 'the provider'} is not set up on this workstation for DevOps: add its key or endpoint under Settings > AI accounts > Model keys (the safety box never holds a key)`;
     // GWP-564: the same dry check as the boxed start: the audited model route must be buildable
     const why = this.modelRouteProblem(p, agent.model);
     if (why) return `${id} cannot be carried by the runner's audited model route for DevOps: ${why}`;

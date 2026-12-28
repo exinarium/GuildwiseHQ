@@ -22,6 +22,7 @@ import {
   resolveDefaultBranch,
   revParse,
 } from './git.ts';
+import { operationInProgress } from './half-done.ts';
 import { branchNowhereMessage, ensureLocalBranch } from './local-branch.ts';
 import { ingest, pushFrom, withMergeRepo } from './merge-repo.ts';
 import { isAncestor } from './merged.ts';
@@ -87,6 +88,11 @@ export interface EnsureWorktreeInput {
   onFetched?: (base: string) => Promise<void>;
   /** The runner's card branch ledger (T1): a card branch created here is recorded. A failed write never fails this. */
   ledger?: BranchLedger;
+  /**
+   * Called for an existing worktree with a rebase, merge, cherry-pick or revert in progress, before it is checked to be
+   * on its branch: the runner aborts the operation (and keeps what was there). Errors are ignored.
+   */
+  settle?: (path: string, branch: string) => Promise<unknown>;
 }
 
 /** Credentials for git against the repository's host (clone, push). */
@@ -249,6 +255,11 @@ async function ensureWorktreeLocked(input: EnsureWorktreeInput): Promise<Worktre
     created,
     headSha: await gitOk(path, ['rev-parse', 'HEAD']),
   });
+
+  // A worktree left with a rebase (detached HEAD), merge, cherry-pick or revert in progress is settled first, so it is
+  // back on its branch and reused (else every later shift fails here).
+  if (input.settle && existsSync(join(path, '.git')) && (await operationInProgress(path)))
+    await input.settle(path, branch).catch(() => undefined);
 
   if (await isWorktreeOn(path, branch)) return result(false);
 

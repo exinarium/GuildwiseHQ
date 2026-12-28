@@ -26,6 +26,7 @@ import {
   type ShiftBrief,
 } from '@aom/shared';
 import type { DevopsGuardInput } from '../adapters/types.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { versionPinnedToolNames } from '../toolchain/stacks.ts';
 
 type ShiftStartMsg = ServerToRunnerOf<'shift.start'>;
@@ -175,7 +176,7 @@ function rawShiftTexts(
   const devops = devopsOf(msg);
   if (devops) {
     return {
-      instructions: renderDevopsInstructions(brief, devops),
+      instructions: renderDevopsInstructions(brief, devops, { runnerCommand: cliHint }),
       prompt: renderDevopsPrompt(devops, brokerClones ? { brokerClones } : {}),
     };
   }

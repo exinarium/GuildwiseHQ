@@ -91,7 +91,7 @@ export function describeProviderError(provider: string, err: unknown): string {
   const e = err as { statusCode?: number; status?: number; message?: string; name?: string } | undefined;
   const status = e?.statusCode ?? e?.status;
   if (status === 401 || status === 403)
-    return `${label} refused the API key (HTTP ${status}). Check the key under Workstations > Model providers.`;
+    return `${label} refused the API key (HTTP ${status}). Check the key under Settings > AI accounts > Model keys.`;
   if (status === 404)
     return `${label} does not know this model (HTTP 404). Pick another model or check the endpoint.`;
   if (status === 429)
@@ -415,7 +415,7 @@ export class DirectModelAdapter implements RuntimeAdapter {
     const cfg = this.deps.store.get(choice.provider, o.orgId);
     if (!cfg) {
       fail(
-        `${directProvider(choice.provider)?.label ?? choice.provider} is not set up on this workstation: add its key under Workstations > Model providers`,
+        `${directProvider(choice.provider)?.label ?? choice.provider} is not set up on this workstation: add its key under Settings > AI accounts > Model keys`,
       );
       return session;
     }

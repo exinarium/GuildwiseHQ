@@ -85,7 +85,7 @@ describe('cancelling a held DevOps request', () => {
     const r = holdRequest(t.approvals, REQ);
     t.held.decide(r.id, 'denied', 'local');
     await t.approvals.tick();
-    expect(refused).toEqual([{ id: r.id, why: 'denied on the workstation', opts: { denied: true } }]);
+    expect(refused).toEqual([{ id: r.id, why: 'denied on the computer', opts: { denied: true } }]);
   });
 });
 

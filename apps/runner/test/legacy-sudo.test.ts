@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import { RunnerKeys } from '../src/secrets/keys.ts';
 import { legacyDockerNote, removeLegacySudoVault } from '../src/secrets/legacy-sudo.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
@@ -61,9 +62,14 @@ describe('removeLegacySudoVault (deps-without-sudo §6)', () => {
   it('says once that narrow mode was removed for an old policy.json', () => {
     const dir = tmp('aom-legacy-');
     writeFileSync(join(dir, 'policy.json'), '{"docker":"narrow"}');
-    expect(legacyDockerNote(join(dir, 'policy.json'))).toContain(
-      'narrow mode was removed: run guildwise-runner setup',
-    );
+    resetCliHint('guildwise-runner');
+    try {
+      expect(legacyDockerNote(join(dir, 'policy.json'))).toBe(
+        'narrow mode was removed: run guildwise-runner setup (the Guildwise app has no Docker until then)',
+      );
+    } finally {
+      resetCliHint();
+    }
     writeFileSync(join(dir, 'policy.json'), '{"docker":"rootless"}');
     expect(legacyDockerNote(join(dir, 'policy.json'))).toBeNull();
     expect(legacyDockerNote(join(dir, 'missing.json'))).toBeNull();

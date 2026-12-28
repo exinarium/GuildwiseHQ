@@ -1,12 +1,18 @@
-import type { DeskItemDto, IntegrationStatus } from '@aom/shared';
+import { type DeskItemDto, type IntegrationStatus, integrationKind } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useWorkstationIntegrations } from '../api/queries/integrations.ts';
+import { ConnectAnother } from '../components/integrations/ConnectAnother.tsx';
+import { IntegrationTile } from '../components/integrations/IntegrationTile.tsx';
 import { JiraStatusLine } from '../components/JiraStatusLine.tsx';
 import { McpServersPanel } from '../components/McpServersPanel.tsx';
 import { RepoProviderControl } from '../components/RepoProviderControl.tsx';
+import { computersRedirect } from '../lib/computers.ts';
+import { instancesOf, type PageCtx, parseFocus, runnerCanWeb } from '../lib/integrations.ts';
+import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
 import { DeskItem } from '../pages/Desk.tsx';
 import { Integrations, IntegrationsIndex } from '../pages/Integrations.tsx';
 
@@ -98,6 +104,7 @@ interface Server {
   calls: Array<{ method: string; url: string; body?: unknown; raw?: string }>;
   chooser: unknown[];
   workstations: unknown[];
+  pageStatus?: number;
 }
 let server: Server;
 
@@ -161,7 +168,10 @@ beforeEach(() => {
         });
       if (url === '/api/integrations/workstations') return json({ workstations: server.chooser });
       if (url === '/api/workstations') return json({ workstations: server.workstations });
-      if (url === `/api/workstations/${WS}/integrations`) return json(server.page);
+      if (url === `/api/workstations/${WS}/integrations`)
+        return server.pageStatus
+          ? json({ error: { code: 'not_found', message: 'Not found' } }, server.pageStatus)
+          : json(server.page);
       if (url === `/api/workstations/${WS}/ai-runtimes`)
         return json({
           workstationId: WS,
@@ -204,10 +214,63 @@ const wrap = (el: React.ReactElement, path = '/') =>
     </QueryClientProvider>,
   );
 
-const page = (search = '') =>
+/**
+ * The Claude and code-host tiles of one computer, as Settings > AI accounts and Code hosting render them in their rows
+ * (the same IntegrationTile and Connect dialog); `tileFocus` opens one as their deep links do.
+ */
+function SettingsTiles({ tileFocus }: { tileFocus?: string }) {
+  const q = useWorkstationIntegrations(WS);
+  if (!q.data) return null;
+  const ctx: PageCtx = {
+    workstationId: WS,
+    workstationName: q.data.workstation.name,
+    page: q.data,
+    runner: null,
+  };
+  const f = parseFocus(tileFocus ?? null);
+  return (
+    <div>
+      {(['claude-code', 'github', 'gitlab', 'bitbucket-cloud', 'azure-devops', 'ssh'] as const).map((kid) => {
+        const kind = integrationKind(kid);
+        if (!kind) return null;
+        return (
+          <div key={kid}>
+            {instancesOf(kind, q.data.integrations).map((r) => {
+              const hit = f?.kind === kid && (f.instance === r.instance || !f.instance);
+              return (
+                <IntegrationTile
+                  key={r.instance}
+                  ctx={ctx}
+                  kind={kind}
+                  instance={r.instance}
+                  status={'kind' in r ? r : undefined}
+                  highlight={hit}
+                  openConnect={hit}
+                />
+              );
+            })}
+            {typeof kind.instances === 'object' && kid !== 'ssh' && runnerCanWeb(q.data, kind) && (
+              <ConnectAnother ctx={ctx} kind={kind} />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const page = (search = '', tileFocus?: string) =>
   wrap(
     <Routes>
-      <Route path="/settings/computers/:id/integrations" element={<Integrations />} />
+      <Route
+        path="/settings/computers/:id/integrations"
+        element={
+          <>
+            <Integrations />
+            <SettingsTiles {...(tileFocus ? { tileFocus } : {})} />
+          </>
+        }
+      />
     </Routes>,
     `/settings/computers/${WS}/integrations${search}`,
   );
@@ -273,6 +336,10 @@ describe('Integrations page: tiles', () => {
       within(screen.getByTestId('tile-ssh:github@github.com')).getByTestId('tile-badge'),
     ).toHaveTextContent('Tool missing');
     expect(screen.getByTestId('tile-ssh:github@github.com')).toHaveTextContent('ssh-ed25519 AAAA');
+    // SSH keys are managed on Settings > Code hosting, not on the Computers page
+    expect(
+      within(screen.getByTestId('tile-ssh:github@github.com')).getByTestId('ssh-manage').getAttribute('href'),
+    ).toBe(`/settings/code?computer=${WS}&service=ssh`);
     expect(
       within(screen.getByTestId('tile-mcp:plugin_atlassian_atlassian')).getByTestId('tile-badge'),
     ).toHaveTextContent('Needs sign-in');
@@ -289,11 +356,11 @@ describe('Integrations page: tiles', () => {
   it('keeps the group order and shows the terminal command under "From a terminal"', async () => {
     server.workstations = [knownWorkstation()];
     page();
-    await screen.findByTestId('group-ai');
+    await screen.findByTestId('group-tracker');
     const ids = [...document.querySelectorAll('section[data-testid^="group-"]')].map((e) =>
       e.getAttribute('data-testid'),
     );
-    expect(ids).toEqual(['group-ai', 'group-git', 'group-tracker', 'group-mcp']);
+    expect(ids).toEqual(['group-tracker', 'group-mcp', 'group-delivery']);
     await waitFor(() =>
       expect(within(screen.getByTestId('tile-jira')).getByTestId('tile-terminal')).toHaveTextContent(
         `${FULL} jira-connect`,
@@ -309,6 +376,127 @@ describe('Integrations page: tiles', () => {
     expect(within(terminal).getByTestId('tile-terminal-help')).toHaveTextContent('Settings › Computers');
     expect(within(terminal).queryByRole('button', { name: 'Copy' })).toBeNull();
     expect(terminal).not.toHaveTextContent(/(^|[^-])guildwise-runner jira-connect/);
+  });
+});
+
+describe('Integrations page: only services with no other home', () => {
+  it('shows trackers, MCP servers and delivery, and no code-host or AI setup', async () => {
+    wrap(
+      <Routes>
+        <Route path="/settings/computers/:id/integrations" element={<Integrations />} />
+      </Routes>,
+      `/settings/computers/${WS}/integrations`,
+    );
+    await screen.findByTestId('group-tracker');
+    expect(screen.getByTestId('group-mcp')).toBeInTheDocument();
+    const delivery = screen.getByTestId('group-delivery');
+    expect(within(delivery).getByTestId('tile-whatsapp')).toBeInTheDocument();
+    expect(within(delivery).getByTestId('tile-google-sheets')).toBeInTheDocument();
+    for (const gone of ['group-ai', 'group-git', 'ai-section']) expect(screen.queryByTestId(gone)).toBeNull();
+    for (const kind of ['claude-code', 'github', 'gitlab', 'bitbucket-cloud', 'azure-devops', 'codex'])
+      expect(document.querySelector(`[data-testid^="tile-${kind}"]`)).toBeNull();
+  });
+
+  it('shows the code-host and AI status with a link to the Settings page', async () => {
+    server.page = makePage({
+      integrations: [
+        status({ kind: 'github', instance: 'github.com', account: 'sam' }),
+        status({ kind: 'gitlab', instance: 'gitlab.com', state: 'refused' }),
+      ],
+    });
+    wrap(
+      <Routes>
+        <Route path="/settings/computers/:id/integrations" element={<Integrations />} />
+      </Routes>,
+      `/settings/computers/${WS}/integrations`,
+    );
+    const code = await screen.findByTestId('setup-lives-in-code');
+    expect(code).toHaveAttribute('data-state', 'attention');
+    expect(within(code).getByTestId('setup-lives-in-code-line')).toHaveTextContent(
+      'Needs attention: GitLab.',
+    );
+    expect(within(code).getByTestId('setup-lives-in-code-link')).toHaveAttribute(
+      'href',
+      `/settings/code?computer=${WS}`,
+    );
+    const ai = screen.getByTestId('setup-lives-in-ai');
+    expect(within(ai).getByTestId('setup-lives-in-ai-link')).toHaveAttribute(
+      'href',
+      `/settings/ai?computer=${WS}`,
+    );
+    // the back link names the merged page
+    expect(screen.getByRole('link', { name: 'Computers' })).toHaveAttribute('href', '/settings/computers');
+  });
+
+  it('?focus=whatsapp&connect=1 opens the WhatsApp Connect dialog', async () => {
+    page('?focus=whatsapp&connect=1');
+    expect(await screen.findByTestId('connect-dialog-whatsapp')).toBeInTheDocument();
+  });
+});
+
+describe('Old Integrations addresses for code hosts and AI accounts', () => {
+  const Where = () => {
+    const l = useLocation();
+    return <p data-testid="where">{`${l.pathname}${l.search}`}</p>;
+  };
+  /** The router's `/workstations/*` element. */
+  const ToComputers = () => {
+    const { pathname, search, hash } = useLocation();
+    return <Navigate to={computersRedirect(pathname, search, hash)} replace />;
+  };
+  const go = (path: string) =>
+    wrap(
+      <Routes>
+        <Route path="/workstations/*" element={<ToComputers />} />
+        <Route path="/settings/computers/:id/integrations" element={<Integrations />} />
+        <Route path="/integrations" element={<IntegrationsIndex />} />
+        <Route path="/settings/code" element={<Where />} />
+        <Route path="/settings/ai" element={<Where />} />
+      </Routes>,
+      path,
+    );
+
+  it.each([
+    [
+      `/settings/computers/${WS}/integrations?focus=github&connect=1`,
+      `/settings/code?computer=${WS}&service=github&connect=1`,
+    ],
+    [
+      `/workstations/${WS}/integrations?focus=github&connect=1`,
+      `/settings/code?computer=${WS}&service=github&connect=1`,
+    ],
+    [
+      `/settings/computers/${WS}/integrations?focus=gitlab%3Agit.example.com`,
+      `/settings/code?computer=${WS}&service=gitlab%3Agit.example.com`,
+    ],
+    [
+      `/settings/computers/${WS}/integrations?focus=codex%3Awork&connect=1`,
+      `/settings/ai?computer=${WS}&service=codex%3Awork&connect=1`,
+    ],
+    ['/integrations?focus=claude-code', '/settings/ai?service=claude-code'],
+    [`/settings/computers/${WS}/integrations#group-git`, `/settings/code?computer=${WS}`],
+    [`/settings/computers/${WS}/integrations#group-ai`, `/settings/ai?computer=${WS}`],
+  ])('%s goes to %s, with no request for the old page first', async (from, to) => {
+    go(from);
+    expect(await screen.findByTestId('where')).toHaveTextContent(to);
+    expect(server.calls.some((c) => c.url.endsWith(`/workstations/${WS}/integrations`))).toBe(false);
+    expect(server.calls.some((c) => c.url.endsWith('/ai-runtimes'))).toBe(false);
+  });
+
+  it.each(['?focus=jira', '?focus=mcp%3Ax', '?focus=whatsapp', ''])(
+    'Integrations%s stays on Integrations',
+    async (search) => {
+      go(`/settings/computers/${WS}/integrations${search}`);
+      expect(await screen.findByTestId('group-tracker')).toBeInTheDocument();
+      expect(screen.queryByTestId('where')).toBeNull();
+    },
+  );
+
+  it("another member's computer shows the server's answer, as before (no redirect leaks a page)", async () => {
+    server.pageStatus = 404;
+    go(`/settings/computers/${WS}/integrations`);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByTestId('group-tracker')).toBeNull();
   });
 });
 
@@ -727,11 +915,11 @@ describe('Chooser and deep links', () => {
     createdAt: NOW,
   } as unknown as DeskItemDto;
 
-  it('Desk notices get "Sign in from the web" pointing at the tile', () => {
+  it('Desk notices get "Sign in from the web": Claude on Settings > AI accounts, MCP on Integrations', () => {
     const a = wrap(<DeskItem item={{ ...deskBase, data: { workstationId: WS } } as never} />);
     expect(screen.getByTestId('desk-sign-in-web')).toHaveAttribute(
       'href',
-      `/settings/computers/${WS}/integrations?focus=claude-code&connect=1`,
+      `/settings/ai?computer=${WS}&service=claude-code&connect=1`,
     );
     a.unmount();
     wrap(
@@ -750,7 +938,7 @@ describe('Chooser and deep links', () => {
     );
   });
 
-  it("the notice for a project account points at that account's tile", () => {
+  it('the notice for a project account points at that account on Settings > AI accounts', () => {
     wrap(
       <DeskItem
         item={
@@ -763,7 +951,7 @@ describe('Chooser and deep links', () => {
       />,
     );
     expect(screen.getByTestId('desk-sign-in-web').getAttribute('href')).toBe(
-      `/settings/computers/${WS}/integrations?focus=claude-code%3Awork&connect=1`,
+      `/settings/ai?computer=${WS}&service=claude-code%3Awork&connect=1`,
     );
   });
 
@@ -796,7 +984,7 @@ describe('Chooser and deep links', () => {
     );
   });
 
-  it('RepoProviderControl offers "Connect on the Integrations page" and keeps the CLI line under "From a terminal"', async () => {
+  it('RepoProviderControl links the Connect to Settings > Code hosting and keeps the CLI line under "From a terminal"', async () => {
     const user = userEvent.setup();
     server.workstations = [
       {
@@ -832,9 +1020,8 @@ describe('Chooser and deep links', () => {
     );
     await user.click(await screen.findByRole('button', { name: 'Connect' }));
     const link = await screen.findByTestId('connect-on-integrations-github');
-    expect(link.getAttribute('href')).toContain(
-      `/settings/computers/${WS}/integrations?focus=github&connect=1`,
-    );
+    expect(link.getAttribute('href')).toBe(`/settings/code?computer=${WS}&service=github&connect=1`);
+    expect(link).toHaveTextContent('Connect in Settings, Code hosting');
     await waitFor(() =>
       expect(screen.getByTestId('from-terminal-github')).toHaveTextContent(`${FULL} git-connect github`),
     );
@@ -848,5 +1035,119 @@ describe('Chooser and deep links', () => {
     expect(screen.getByTestId('jira-open-integrations').getAttribute('href')).toBe(
       `/settings/computers/${WS}/integrations?focus=jira&connect=1`,
     );
+  });
+});
+
+describe('Waiting for the workstation: indicator, answer and time-out', () => {
+  const posts = (end: string) => server.calls.filter((c) => c.method === 'POST' && c.url.endsWith(end));
+  const passTimeOut = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('Test shows the indicator from the click, the result only once the request ended, Try again after the time-out', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    server.page = makePage({ integrations: [status({ kind: 'jira', account: 'Me' })] });
+    page();
+    const tile = await screen.findByTestId('tile-jira');
+    await user.click(within(tile).getByRole('button', { name: 'Test' }));
+    const wait = within(tile).getByTestId('tile-action-status');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent(/Testing with/);
+    expect(within(wait).getByTestId('checking-indicator')).toBeInTheDocument();
+    await waitFor(() => expect(posts('/integrations/test')).toHaveLength(1));
+    expect(within(tile).getByRole('button', { name: 'Test' })).toBeDisabled();
+    expect(within(tile).queryByTestId('tile-action-result')).toBeNull();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    expect(within(tile).queryByTestId('tile-action-result')).toBeNull();
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(posts('/integrations/test')).toHaveLength(2));
+    expect(wait).toHaveTextContent(/Testing with/);
+
+    server.requests.set(
+      ID(901),
+      req(ID(901), { op: 'test', state: 'done', status: status({ kind: 'jira' }) }),
+    );
+    expect(await within(tile).findByTestId('tile-action-result', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(wait).toHaveAttribute('data-phase', 'idle');
+  });
+
+  it('a token connect the workstation does not answer says so; Try again brings back the empty form', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page();
+    const tile = await screen.findByTestId('tile-jira');
+    await user.click(within(tile).getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByTestId('connect-dialog-jira');
+    await user.type(within(dialog).getByLabelText('Jira base URL'), 'https://acme.atlassian.net');
+    await user.type(within(dialog).getByLabelText(/Atlassian e-mail address/), 'me@acme.com');
+    await user.type(within(dialog).getByLabelText('API token'), 'tok');
+    await user.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    const wait = within(dialog).getByTestId('connect-wait-status');
+    await waitFor(() => expect(wait).toHaveTextContent(/Checking with Jira/));
+    expect(within(dialog).getByRole('button', { name: 'Connect' })).toBeDisabled();
+    expect(within(dialog).queryByTestId('connect-result')).toBeNull();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    expect(within(dialog).getByLabelText('API token')).toHaveValue('');
+    expect(within(dialog).getByLabelText('API token')).toBeEnabled();
+    expect(wait).toHaveAttribute('data-phase', 'idle');
+  });
+
+  it('a sign-in stuck while the workstation prepares it times out; Try again cancels it, then begins a new one', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page();
+    const tile = await screen.findByTestId('tile-github:github.com');
+    await user.click(within(tile).getByRole('button', { name: 'Connect' }));
+    const dialog = await screen.findByTestId('connect-dialog-github');
+    await user.click(within(dialog).getByRole('button', { name: 'Start sign-in' }));
+    const wait = await screen.findByTestId('sign-in-wait-status');
+    expect(wait).toHaveTextContent('Preparing the sign-in on Desk…');
+    expect(within(wait).getByTestId('checking-indicator')).toBeInTheDocument();
+
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(posts('/integrations/sessions')).toHaveLength(2));
+    const cancelAt = server.calls.findIndex((c) => c.url.endsWith(`/sessions/${ID(900)}/cancel`));
+    const secondAt = server.calls.findLastIndex((c) => c.url.endsWith('/integrations/sessions'));
+    expect(cancelAt).toBeGreaterThan(-1);
+    expect(cancelAt).toBeLessThan(secondAt);
+  });
+
+  it('while the person signs in on the provider page there is no time-out', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    page();
+    const tile = await screen.findByTestId('tile-github:github.com');
+    await user.click(within(tile).getByRole('button', { name: 'Connect' }));
+    await user.click(
+      within(await screen.findByTestId('connect-dialog-github')).getByRole('button', {
+        name: 'Start sign-in',
+      }),
+    );
+    server.requests.set(
+      ID(900),
+      req(ID(900), {
+        op: 'session',
+        kind: 'github',
+        state: 'awaiting_user',
+        prompt: {
+          url: 'https://github.com/login/device',
+          urlHost: 'github.com',
+          userCode: 'ABCD-1234',
+          inputKind: 'none',
+        },
+      }),
+    );
+    await screen.findByTestId('session-code', {}, { timeout: 4000 });
+    await passTimeOut();
+    const wait = screen.getByTestId('sign-in-wait-status');
+    expect(wait).toHaveAttribute('data-phase', 'idle');
+    expect(wait).not.toHaveTextContent('has not answered');
   });
 });

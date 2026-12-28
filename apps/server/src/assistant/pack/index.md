@@ -134,10 +134,10 @@ The help topics. A line without a mark is an in-app help article; a line marked 
 - Automations and integrations: Creating automations (formerly schedules), triggers and actions, feeds, how scans work, integrations and webhooks.
 - Budgets and costs: Where spend shows, monthly budgets, budget limit handling, override and currency.
 - Organization chart and design: The org chart, custom roles, custom workflows and departments.
-- Workstations and the installer: What a workstation is, the Add a workstation wizard, installing by hand, Claude sign-in, Windows and connecting git hosts.
+- Workstations and the installer: What a workstation is, the Add a workstation wizard, installing by hand, Claude sign-in, Windows and where to connect code hosts.
 - Cloud workstations (VPS and Codespaces): Run your agents on a server (VPS over SSH) or a GitHub Codespace instead of your own computer, with automatic pairing, sleeping when idle…
 - Installing a workstation: if something goes wrong: Installer troubleshooting: expired links, restart, permissions, git version, sandbox.
-- Integrations: Connect Claude, git hosts, Jira and MCP servers from the web.
+- Integrations: Connect issue trackers, MCP servers and delivery services from the web.
 - Converting a project: Converting from research to code or another workflow, what is kept, and the conversion process.
 - Chat with agents: Starting a chat with an agent, threads, asking the BA and archiving chats.
 - Writing to us: How to contact us, where to see your requests, what we receive with your message.

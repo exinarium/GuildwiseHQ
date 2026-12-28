@@ -1,11 +1,11 @@
 import {
-  PREFLIGHT_FIX_HINTS,
+  fixHintOf,
   PREFLIGHT_FIXES,
   PREFLIGHT_STATES_FEATURE,
   PREFLIGHT_STATES_V1,
-  type PreflightFixId,
+  RUNNER_COMMAND_HELP,
 } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { gpgInstallHint } from '../src/doctor/legacy.ts';
 import { reportForServer } from '../src/doctor/reporter.ts';
 import {
@@ -17,6 +17,7 @@ import {
   statesOf,
 } from '../src/doctor/run.ts';
 import { legacyOkOf, prefixOf, stateOfLegacy } from '../src/doctor/types.ts';
+import { cliHint, resetCliHint } from '../src/policy/local-command.ts';
 import type { Policy } from '../src/policy/schema.ts';
 import { stubConfig, stubProbes } from './doctor-stub.ts';
 
@@ -28,6 +29,9 @@ const offPolicy = () => ({ docker: 'none', passkeys: [] }) as unknown as Policy;
 
 const records = async (over: Partial<DoctorProbes>) =>
   buildReport(await evaluateDoctor(stubProbes(over))).checks;
+
+// the fix lines read the memoised runner command: forget what a test set
+afterEach(() => resetCliHint());
 
 describe('legacy states', () => {
   it('maps a warning to needs_you only with a fix, off to optional', () => {
@@ -226,7 +230,7 @@ describe('needs you is a real action', () => {
         if (c.state !== 'needs_you') continue;
         expect(c.fixId, c.id).toBeDefined();
         expect(PREFLIGHT_FIXES[c.fixId as string], c.id).toBeDefined();
-        expect(PREFLIGHT_FIX_HINTS[c.fixId as PreflightFixId], c.id).toBeTruthy();
+        expect(fixHintOf(c.fixId as string, cliHint), c.id).toBeTruthy();
       }
     }
   });
@@ -245,10 +249,34 @@ describe('needs you is a real action', () => {
     const evals = await evaluateDoctor(
       stubProbes({ ai: { runtimes: ['claude-code'], status: async () => ({ state: 'not_connected' }) } }),
     );
+    const full = 'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner';
+    resetCliHint(full);
     const text = renderText(evals, 'darwin');
     const i = text.findIndex((l) => l.includes('AI account'));
-    expect(text[i + 1]).toBe('      to fix: run guildwise-runner connect ai --terminal');
-    expect(renderText(evals)).not.toContain('      to fix: run guildwise-runner connect ai --terminal');
+    expect(text[i + 1]).toBe(`      to fix: run ${full} connect ai --terminal`);
+    expect(renderText(evals)).not.toContain(`      to fix: run ${full} connect ai --terminal`);
+  });
+
+  it("the fix line names this runner's short command when it is in place", async () => {
+    const evals = await evaluateDoctor(
+      stubProbes({ ai: { runtimes: ['claude-code'], status: async () => ({ state: 'not_connected' }) } }),
+    );
+    resetCliHint('guildwise-runner-uat');
+    const text = renderText(evals, 'darwin');
+    const i = text.findIndex((l) => l.includes('AI account'));
+    expect(text[i + 1]).toBe('      to fix: run guildwise-runner-uat connect ai --terminal');
+  });
+
+  it('the fix line shows the placeholder and the help line when the command is not known', async () => {
+    const evals = await evaluateDoctor(
+      stubProbes({ ai: { runtimes: ['claude-code'], status: async () => ({ state: 'not_connected' }) } }),
+    );
+    resetCliHint(null);
+    const text = renderText(evals, 'darwin');
+    const i = text.findIndex((l) => l.includes('AI account'));
+    expect(text[i + 1]).toBe(
+      `      to fix: run <runner command> connect ai --terminal (${RUNNER_COMMAND_HELP})`,
+    );
   });
 });
 

@@ -467,9 +467,11 @@ describe('docker rootless|host|shared|none (deps-without-sudo §3)', () => {
     expect(ask).toBeLessThan(join_);
     expect(f.calls[join_]).toEqual({ cmd: 'usermod', args: ['-aG', 'docker-svc', 'guildwise-runner'] });
     expect(readFileSync(file, 'utf8')).toBe(sealed);
-    expect(f.out.join('\n')).toContain("Runners that share a daemon can each control the other's containers");
     expect(f.out.join('\n')).toContain(
-      "Then record it in the runner's sealed policy, as guildwise-runner: sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner policy record-shared-docker",
+      "App users that share a daemon can each control the other's containers",
+    );
+    expect(f.out.join('\n')).toContain(
+      'Then record it in the sealed policy of the Guildwise app, as guildwise-runner: sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner policy record-shared-docker',
     );
     // no policy yet: root creates none
     const fresh = sharedMachine({ rootless: true });
@@ -679,7 +681,7 @@ describe('verify: root-owned install, no sudoers rule, root PATH [rv6-1]', () =>
     expect(await admin.main(['verify'], f.sys)).toBe(1);
     const e = f.err.join('\n');
     expect(e).toContain('/usr/local/lib/guildwise/docker/dockerd is writable by group or others');
-    expect(e).toContain("root's PATH includes the runner's HOME");
+    expect(e).toContain("root's PATH includes the app user's HOME");
     const g = installed();
     g.sys.rootUid = 12345;
     expect(await admin.main(['verify'], g.sys)).toBe(1);
@@ -765,7 +767,7 @@ describe('verify: root-owned install, no sudoers rule, root PATH [rv6-1]', () =>
     );
     expect(await admin.main(['verify'], f.sys)).toBe(1);
     const e = f.err.join('\n');
-    expect(e).toContain('/etc/sudoers.d/guildwise-runner-docker gives the runner sudo');
+    expect(e).toContain('/etc/sudoers.d/guildwise-runner-docker gives the Guildwise app sudo');
     expect(e).not.toContain('other-user');
     expect(e).toContain('/home/guildwise-runner/bin');
   });

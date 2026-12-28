@@ -1,9 +1,11 @@
 import {
+  chmodSync,
   closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmdirSync,
   statSync,
@@ -23,6 +25,9 @@ import { git } from '../git/git.ts';
  * (empty) before a read-only shift and removes the ones it made when the shift ends.
  *
  * Verified against Claude Code 2.1.300 with `apps/runner/test/claude-sandbox-real.test.ts` (real binary, real bwrap).
+ *
+ * When a branch update brings in the first file under a protected name, `placeholdersInTheWay`, `setPlaceholdersAside`
+ * and `putPlaceholdersBack` take only that name's empty placeholder out of git's way and put it back if the update stops.
  */
 export const SANDBOX_PROTECTED_FILES = [
   '.gitconfig',
@@ -200,6 +205,15 @@ export function otherShiftsUse(cwd: string, shiftId: string): boolean {
   return !!s && [...s].some((id) => id !== shiftId);
 }
 
+/**
+ * Does a shift or chat other than `shiftId` work in `cwd`? The runner's own git work (`runner:` holders, such as the
+ * hold `ensureWorktree` takes while it prepares the worktree) does not count.
+ */
+export function otherShiftsWork(cwd: string, shiftId: string): boolean {
+  const s = worktreeUsers.get(resolve(cwd));
+  return !!s && [...s].some((id) => id !== shiftId && !id.startsWith('runner:'));
+}
+
 const isDir = (p: string): boolean => {
   try {
     return lstatSync(p).isDirectory();
@@ -310,6 +324,157 @@ export async function placeholderPathsBetween(
   const emptyOrAbsent = (m: Map<string, string>, p: string) => !m.has(p) || m.get(p) === EMPTY_BLOB;
   for (const p of candidates) if (emptyOrAbsent(ba, p) && emptyOrAbsent(bb, p)) out.add(p);
   return out;
+}
+
+/** A sandbox placeholder taken out of the way of a merge: its name, kind and mode, to put back the same. */
+export interface PlaceholderAside {
+  name: string;
+  kind: 'file' | 'dir';
+  mode: number;
+}
+
+/** What each root stub name is at `rev`: `blob` or `tree` (absent: not in the map). */
+async function stubEntriesAt(
+  rev: string,
+  run: (args: string[]) => Promise<{ stdout: string; exitCode?: number }>,
+): Promise<Map<string, 'blob' | 'tree' | 'commit'>> {
+  const m = new Map<string, 'blob' | 'tree' | 'commit'>();
+  const r = await run(['ls-tree', '-z', rev, '--', ...SANDBOX_STUB_NAMES]);
+  if (r.exitCode !== undefined && r.exitCode !== 0)
+    throw new Error(`the tree of ${rev.slice(0, 12)} could not be read`);
+  for (const e of r.stdout.split('\0')) {
+    const x = /^\d+ (blob|tree|commit) [0-9a-f]{40,64}\t(.+)$/.exec(e);
+    if (x && isSandboxStubName(x[2] as string)) m.set(x[2] as string, x[1] as 'blob' | 'tree' | 'commit');
+  }
+  return m;
+}
+
+const isEmptyDir = (p: string): boolean => {
+  try {
+    return lstatSync(p).isDirectory() && readdirSync(p).length === 0;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Of the protected names (SANDBOX_STUB_NAMES) that `head` does not have and `incoming` (the merge result, or the tip
+ * merged) does, what stands at that name in `cwd`:
+ * - `aside`: a placeholder in git's way: an empty untracked regular file (any incoming entry), or an empty folder where
+ *   `incoming` has a file.
+ * - `blocked`: anything else in git's way: a non-empty or tracked file, a symbolic link, or a non-empty folder where
+ *   `incoming` has a file. It is never touched.
+ * A folder where `incoming` has a folder is not in the way (git merges into it). `run` reads the trees (the private
+ * merge repository, or `cwd` itself).
+ */
+export async function placeholdersInTheWay(
+  cwd: string,
+  head: string,
+  incoming: string,
+  run: (args: string[]) => Promise<{ stdout: string; exitCode?: number }>,
+): Promise<{ aside: string[]; blocked: string[] }> {
+  const aside: string[] = [];
+  const blocked: string[] = [];
+  const [atHead, atIncoming] = [await stubEntriesAt(head, run), await stubEntriesAt(incoming, run)];
+  for (const [name, type] of atIncoming) {
+    if (atHead.has(name)) continue;
+    const p = join(cwd, name);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(p);
+    } catch {
+      continue; // nothing there: nothing in the way
+    }
+    if (st.isDirectory()) {
+      if (type === 'tree') continue;
+      (isEmptyDir(p) ? aside : blocked).push(name);
+      continue;
+    }
+    if (!st.isFile() || st.size !== 0) {
+      blocked.push(name);
+      continue;
+    }
+    // a tracked file (even an empty one) is the project's own
+    if ((await git(cwd, ['ls-files', '--error-unmatch', '--', name])).exitCode === 0) blocked.push(name);
+    else aside.push(name);
+  }
+  return { aside, blocked };
+}
+
+/** Makes the placeholder again at its name (never over an existing name), with its old mode. */
+function makePlaceholder(cwd: string, a: PlaceholderAside): void {
+  const p = join(cwd, a.name);
+  if (a.kind === 'dir') mkdirSync(p, a.mode & 0o777);
+  else closeSync(openSync(p, 'wx', a.mode & 0o777));
+  chmodSync(p, a.mode & 0o777); // the umask may have taken bits off
+}
+
+/**
+ * Removes the given placeholders (only while each is still an empty file or empty folder, never through a symbolic
+ * link) and records each one. Throws nothing. A name that cannot be removed is returned in `failed`, and those already
+ * removed are put back before returning.
+ */
+export function setPlaceholdersAside(
+  cwd: string,
+  names: string[],
+): { aside: PlaceholderAside[]; failed: string[]; notBack?: string[] } {
+  const aside: PlaceholderAside[] = [];
+  for (const name of names) {
+    const p = join(cwd, name);
+    try {
+      const st = lstatSync(p);
+      if (st.isFile() && st.size === 0) {
+        unlinkSync(p);
+        aside.push({ name, kind: 'file', mode: st.mode });
+      } else if (st.isDirectory() && readdirSync(p).length === 0) {
+        rmdirSync(p);
+        aside.push({ name, kind: 'dir', mode: st.mode });
+      } else throw new Error('not a placeholder');
+    } catch {
+      const notBack = putPlaceholdersBack(cwd, aside);
+      return { aside: [], failed: [name], ...(notBack.length ? { notBack } : {}) };
+    }
+  }
+  return { aside, failed: [] };
+}
+
+/** Removes `p` when it is a folder holding only empty folders (deepest first, each only while empty). */
+function removeEmptyTree(p: string): boolean {
+  try {
+    if (!lstatSync(p).isDirectory()) return false;
+    for (const e of readdirSync(p)) if (!removeEmptyTree(join(p, e))) return false;
+    rmdirSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Puts back each placeholder whose name is absent now. An empty folder left at the name (git clean removed the files
+ * under it) counts as absent and is removed first, deepest first, only while empty. A name that exists with content
+ * now (the merge brought it in) is left alone: no placeholder is needed. Returns the names that could not be put back.
+ */
+export function putPlaceholdersBack(cwd: string, aside: PlaceholderAside[]): string[] {
+  const failed: string[] = [];
+  for (const a of aside) {
+    const p = join(cwd, a.name);
+    let st: ReturnType<typeof lstatSync> | null = null;
+    try {
+      st = lstatSync(p);
+    } catch {}
+    if (st) {
+      if (!st.isDirectory()) continue; // a file is there: the merge brought it in
+      if (a.kind === 'dir' && isEmptyDir(p)) continue; // as it was
+      if (!removeEmptyTree(p)) continue; // a folder with content: the merge brought it in
+    }
+    try {
+      makePlaceholder(cwd, a);
+    } catch {
+      failed.push(a.name);
+    }
+  }
+  return failed;
 }
 
 /** `:(exclude,top)` pathspecs for the given placeholders (none: an empty list). */

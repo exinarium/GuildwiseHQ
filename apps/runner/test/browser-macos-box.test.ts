@@ -24,6 +24,7 @@ import type { BrowserPage } from '../src/browser/rpc.ts';
 import type { BrowserScope } from '../src/browser/scope.ts';
 import { BrowserService, type BrowserShiftContext } from '../src/browser/service.ts';
 import { type BrowserToolStatus, browserBoxTools, browserToolStatus } from '../src/browser/status.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 
 const input = {
   browserDir: '/Users/dev/.local/share/guildwise/toolchains/playwright-browsers/chromium_headless_shell-1254',
@@ -134,6 +135,9 @@ describe('the macOS browser profile', () => {
 });
 
 describe('browser tool status on macOS', () => {
+  // the install hint names the short command of the computer, whoever runs the tests
+  beforeEach(() => resetCliHint('guildwise-runner'));
+  afterEach(() => resetCliHint());
   const mac = browserBoxTools(
     'darwin',
     () => null,

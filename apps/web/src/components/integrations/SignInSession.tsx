@@ -1,6 +1,7 @@
 import { type IntegrationKind, isTerminalSessionState } from '@aom/shared';
 import { useEffect, useRef, useState } from 'react';
 import {
+  computerWaitKey,
   integrationErrorMessage,
   isRequestTerminal,
   useCancelIntegrationSession,
@@ -10,7 +11,9 @@ import {
 import type { PageCtx } from '../../lib/integrations.ts';
 import { sealIntegration } from '../../lib/runner-seal.ts';
 import { canSealHere, copyText } from '../../lib/secure.ts';
+import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { Button, Callout, ErrorBox, TextInput, useToast } from '../ui.tsx';
 
 /** The runner accepts at most three pastes per session (`claude mcp login` keeps asking after a wrong address). */
@@ -50,6 +53,7 @@ export function SignInSession({
   sessionId,
   onClose,
   connectedExtra,
+  onRetry,
 }: {
   ctx: PageCtx;
   kind: IntegrationKind;
@@ -58,6 +62,8 @@ export function SignInSession({
   onClose: () => void;
   /** Shown under the "Connected" result (GitHub: the two questions). Close still leaves. */
   connectedExtra?: React.ReactNode;
+  /** Begins a new sign-in once the stuck one was cancelled; without it only "Cancel sign-in" is offered. */
+  onRetry?: () => void;
 }) {
   const toast = useToast();
   const req = useIntegrationRequest(ctx.workstationId, sessionId);
@@ -86,6 +92,27 @@ export function SignInSession({
   const sentState = sentAt.current !== null && r?.updatedAt === sentAt.current;
   const retry = attempt > 1 && state === 'awaiting_code' && !sentState && !send.isPending && !sealing;
   const isRedirect = prompt?.inputKind === 'redirect_url';
+  // The time-out applies only while the computer must act (preparing, taking a pasted code, finishing); while the
+  // person signs in on the provider's page the session's own countdown covers the wait.
+  const waitKey = terminal
+    ? null
+    : sentState
+      ? `${sessionId}:sent:${attempt}`
+      : computerWaitKey(sessionId, state);
+  const late = useWaitTimeout(waitKey);
+  const waitLabel = sentState
+    ? `Sent. Waiting for ${ctx.workstationName}…`
+    : state === 'completing'
+      ? `Checking with ${kind.label}…`
+      : `Preparing the sign-in on ${ctx.workstationName}…`;
+  const tryAgain = async () => {
+    try {
+      await cancel.mutateAsync();
+    } catch {
+      // the session may have ended already; the new sign-in is what matters
+    }
+    onRetry?.();
+  };
   const label =
     prompt?.inputLabel ?? (isRedirect ? 'The address you landed on' : 'The code from the sign-in page');
 
@@ -133,7 +160,6 @@ export function SignInSession({
           aria-current={step === 1 ? 'step' : undefined}
         >
           <p className="font-medium">1. Open this link</p>
-          {state === 'starting' && <p className="text-subtle">Preparing the sign-in on the workstation...</p>}
           {url && (
             <div className="mt-1 flex flex-col gap-2">
               {prompt?.urlHost && (
@@ -216,12 +242,17 @@ export function SignInSession({
                   type="submit"
                   variant="primary"
                   className="self-start"
-                  loading={sealing || send.isPending}
-                  disabled={!value.trim() || sentState || attempt > MAX_PASTES || !canSealHere()}
+                  disabled={
+                    !value.trim() ||
+                    sentState ||
+                    sealing ||
+                    send.isPending ||
+                    attempt > MAX_PASTES ||
+                    !canSealHere()
+                  }
                 >
                   {sealing ? `Encrypting for ${ctx.workstationName}...` : 'Send'}
                 </Button>
-                {sentState && <p className="text-subtle">Sent. Waiting for the workstation...</p>}
               </form>
             )}
           </li>
@@ -232,9 +263,15 @@ export function SignInSession({
           aria-current={step === 3 ? 'step' : undefined}
         >
           <p className="font-medium">{prompt?.inputKind === 'none' ? '2' : '3'}. Finishing</p>
-          {state === 'completing' && <p className="text-subtle">Checking with {kind.label}...</p>}
         </li>
       </ol>
+      <WaitStatus
+        phase={waitKey ? (late ? 'no_answer' : 'waiting') : 'idle'}
+        label={waitLabel}
+        computer={ctx.workstationName}
+        {...(onRetry ? { onTryAgain: () => void tryAgain() } : {})}
+        data-testid="sign-in-wait-status"
+      />
 
       {state === 'connected' && (
         <Callout tone="success" role="status" data-testid="session-result">
@@ -261,7 +298,7 @@ export function SignInSession({
         ) : (
           <Button
             variant="ghost"
-            loading={cancel.isPending}
+            disabled={cancel.isPending}
             onClick={() => cancel.mutate(undefined, { onSuccess: () => void req.refetch() })}
           >
             Cancel sign-in

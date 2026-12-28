@@ -214,12 +214,12 @@ describe('AC2: after a sealed install, a hand edit is still a broken seal', () =
     obj.acceptRootEquivalent = true;
     writeFileSync(m.store().file, JSON.stringify(obj, null, 2));
     const r = m.store().read();
-    expect(r.error).toMatch(/changed outside the runner/);
+    expect(r.error).toMatch(/changed outside the Guildwise app/);
     expect(r.policy).toEqual(DEFAULT_POLICY);
-    await expect(m.setup({})).rejects.toThrow(/changed outside the runner/);
-    await expect(record(m)).rejects.toThrow(/changed outside the runner/);
+    await expect(m.setup({})).rejects.toThrow(/changed outside the Guildwise app/);
+    await expect(record(m)).rejects.toThrow(/changed outside the Guildwise app/);
     // nothing re-sealed it
-    expect(m.store().read().error).toMatch(/changed outside the runner/);
+    expect(m.store().read().error).toMatch(/changed outside the Guildwise app/);
   });
 
   it('a root write over the sealed file (what guildwise-admin did before) is detected the same way', async () => {
@@ -227,8 +227,8 @@ describe('AC2: after a sealed install, a hand edit is still a broken seal', () =
     const obj = JSON.parse(readFileSync(m.store().file, 'utf8'));
     obj.sharedDocker = { ...obj.sharedDocker, acceptedAt: new Date(0).toISOString() };
     writeFileSync(m.store().file, JSON.stringify(obj, null, 2));
-    expect(m.store().read().error).toMatch(/changed outside the runner/);
-    await expect(record(m)).rejects.toThrow(/changed outside the runner/);
+    expect(m.store().read().error).toMatch(/changed outside the Guildwise app/);
+    await expect(record(m)).rejects.toThrow(/changed outside the Guildwise app/);
   });
 });
 
@@ -465,9 +465,9 @@ describe('the registered verb on a tampered file and in an agent session (REVIEW
     writeFileSync(m.store().file, tampered);
     const r = await viaCli(m);
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/changed outside the runner/);
+    expect(r.err).toMatch(/changed outside the Guildwise app/);
     expect(readFileSync(m.store().file, 'utf8')).toBe(tampered);
-    expect(m.store().read().error).toMatch(/changed outside the runner/);
+    expect(m.store().read().error).toMatch(/changed outside the Guildwise app/);
   });
 
   it('in an agent session: exit 1, nothing written', async () => {

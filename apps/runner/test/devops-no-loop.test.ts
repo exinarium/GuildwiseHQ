@@ -85,7 +85,7 @@ describe('a local no (REVIEW S1)', () => {
     const item = held.items.find((i) => i.kind === 'devops.task');
     new HeldStore(a.dir).decide(item?.id as string, 'denied', 'local');
     const rejected = await h.server.waitFor('shift.rejected', (m) => m.shiftId === start.shiftId);
-    expect(rejected).toMatchObject({ refusedLocally: true, detail: 'denied on the workstation' });
+    expect(rejected).toMatchObject({ refusedLocally: true, detail: 'denied on the computer' });
   });
 
   it('Rework 2: a new shift of a request refused here (the reconnect race) is refused at once, with no new held item', async () => {

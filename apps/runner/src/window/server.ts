@@ -418,7 +418,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
     ) {
       // `approvals port` moved the page: until the restart this old port pairs nothing (a key paired here would survive)
       return send(res, 409, {
-        error: 'The approvals page moved to another port. Restart the runner and open the new link.',
+        error: 'The approvals page moved to another port. Restart the Guildwise app and open the new link.',
       });
     } else if (path === '/api/pair') {
       let raw: string;
@@ -576,7 +576,7 @@ export async function startApprovalsWindow(deps: ApprovalsWindowDeps): Promise<A
       readPort(dir) !== port
     )
       return send(res, 409, {
-        error: 'The approvals page moved to another port. Restart the runner and start again.',
+        error: 'The approvals page moved to another port. Restart the Guildwise app and start again.',
       });
     if (path === '/api/passkey/register/options') {
       const p = localPasskeys.pendingByToken(b.token);

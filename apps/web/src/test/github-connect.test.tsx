@@ -1,6 +1,6 @@
 import type { GitConnection } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,8 @@ const json = (body: unknown, status = 200) =>
 
 let session: Record<string, unknown>;
 let calls: { method: string; url: string; body?: unknown }[];
+/** The stamp of the workstation's last git report, as the workstation list carries it. */
+let gitCheckedAt = NOW;
 
 const sessionReq = (over: Record<string, unknown>) => ({
   id: SID,
@@ -39,6 +41,7 @@ const sessionReq = (over: Record<string, unknown>) => ({
 
 beforeEach(() => {
   calls = [];
+  gitCheckedAt = NOW;
   session = sessionReq({});
   vi.stubGlobal(
     'fetch',
@@ -46,6 +49,10 @@ beforeEach(() => {
       const method = init.method ?? 'GET';
       calls.push({ method, url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
       if (url.endsWith(`/integrations/requests/${SID}`)) return json(session);
+      if (url === '/api/workstations')
+        return json({
+          workstations: [{ ...W, status: 'active', git: { connections: [], checkedAt: gitCheckedAt } }],
+        });
       if (method === 'POST' && url.endsWith('/integrations/sessions'))
         return json({ id: SID, state: 'starting' }, 202);
       if (method === 'POST') return json({ id: 'x', state: 'pending' }, 202);
@@ -206,5 +213,193 @@ describe('GitHubAccessCard (where the team may work)', () => {
         defaultOwner: 'pawsome-studio',
       });
     });
+  });
+});
+
+describe('GitHubAccessCard: Finish waits for the computer', () => {
+  const access = (mode: 'created' | 'all', owner = 'sam-okafor') => ({
+    limit: { mode, repos: [] },
+    createdCount: 1,
+    defaultOwner: owner,
+    owners: ['sam-okafor', 'pawsome-studio'],
+    commitAs: {
+      name: 'Sam Okafor',
+      email: '7+sam-okafor@users.noreply.github.com',
+      source: 'profile' as const,
+    },
+    connectedVia: 'private' as const,
+  });
+  const conn = (a: ReturnType<typeof access>): GitConnection => ({
+    provider: 'github',
+    host: 'github.com',
+    state: 'connected',
+    account: 'sam-okafor',
+    checkedAt: NOW,
+    access: a,
+  });
+  const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (client: QueryClient, c: GitConnection) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <GitHubConnect w={W} c={c} />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+
+  it('shows Saving… and "Saved on" only once the report carries the sent access', async () => {
+    const client = qc();
+    const view = render(tree(client, conn(access('created'))));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/workstations')).toBe(true));
+    await userEvent.click(screen.getByTestId('github-limit-all'));
+    await userEvent.click(screen.getByTestId('github-access-save'));
+    const wait = screen.getByTestId('github-access-status');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent('Saving…');
+    expect(screen.getByTestId('github-access-save')).toBeDisabled();
+    expect(screen.queryByText(/Asked the workstation/)).toBeNull();
+    expect(wait).not.toHaveTextContent('Saved on');
+
+    gitCheckedAt = '2026-12-16T10:01:00.000Z';
+    view.rerender(tree(client, conn(access('all'))));
+    await waitFor(() => expect(wait).toHaveTextContent('Saved on Sam’s PC.'), { timeout: 5000 });
+  });
+
+  it('a report with other access says the computer did not take the change and offers Try again', async () => {
+    const client = qc();
+    const view = render(tree(client, conn(access('created'))));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/workstations')).toBe(true));
+    await userEvent.click(screen.getByTestId('github-limit-all'));
+    await userEvent.click(screen.getByTestId('github-access-save'));
+    gitCheckedAt = '2026-12-16T10:01:00.000Z';
+    view.rerender(tree(client, conn(access('created'))));
+    const notTaken = screen.getByTestId('github-access-status');
+    await waitFor(() => expect(notTaken).toHaveTextContent('Sam’s PC did not take the change.'), {
+      timeout: 5000,
+    });
+    expect(notTaken).not.toHaveTextContent('Saved on');
+    await userEvent.click(within(notTaken).getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url.endsWith(`/workstations/${WS}/github-access`))).toHaveLength(2),
+    );
+  });
+});
+
+describe('GitHubAccessCard: the status of the change', () => {
+  const CMD = '0192f3a0-0000-7000-8000-000000000777';
+  const access = (mode: 'created' | 'all') => ({
+    limit: { mode, repos: [] },
+    createdCount: 1,
+    defaultOwner: 'sam-okafor',
+    owners: ['sam-okafor', 'pawsome-studio'],
+    connectedVia: 'private' as const,
+  });
+  const conn = (a: ReturnType<typeof access>): GitConnection => ({
+    provider: 'github',
+    host: 'github.com',
+    state: 'connected',
+    account: 'sam-okafor',
+    checkedAt: NOW,
+    access: a,
+  });
+  /** What the server answers: the POST (with or without a command id) and the status GET. */
+  let post: unknown;
+  let status: { body: unknown; code: number };
+  beforeEach(() => {
+    post = { ok: true, commandId: CMD };
+    status = { body: { state: 'pending', reason: null }, code: 200 };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const method = init.method ?? 'GET';
+        calls.push({ method, url, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
+        if (url === '/api/workstations')
+          return json({
+            workstations: [{ ...W, status: 'active', git: { connections: [], checkedAt: gitCheckedAt } }],
+          });
+        if (method === 'POST' && url.endsWith(`/workstations/${WS}/github-access`)) return json(post, 202);
+        if (url.endsWith(`/workstations/${WS}/github-access/${CMD}`)) return json(status.body, status.code);
+        return json({});
+      }),
+    );
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (client: QueryClient, c: GitConnection) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <GitHubConnect w={W} c={c} />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const finish = async () => {
+    await userEvent.click(screen.getByTestId('github-limit-all'));
+    await userEvent.click(screen.getByTestId('github-access-save'));
+  };
+  const statusReads = () => calls.filter((c) => c.url.endsWith(`/github-access/${CMD}`)).length;
+  const posts = () =>
+    calls.filter((c) => c.method === 'POST' && c.url.endsWith(`/workstations/${WS}/github-access`));
+
+  it('a refusal shows its reason in plain words at once, never the time-out, and Try again sends again', async () => {
+    status.body = { state: 'refused', reason: 'unknown_owner' };
+    render(tree(qc(), conn(access('created'))));
+    await finish();
+    const region = screen.getByTestId('github-access-status');
+    await waitFor(() =>
+      expect(region).toHaveTextContent(
+        'Sam’s PC cannot create repositories in that account. Choose another one.',
+      ),
+    );
+    expect(region).not.toHaveTextContent('has not answered');
+    expect(region).not.toHaveTextContent('Saved on');
+    expect(region).not.toHaveTextContent('unknown_owner');
+    await userEvent.click(within(region).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+  });
+
+  it('a taken change shows "Saved on" once the report carries it', async () => {
+    const client = qc();
+    const view = render(tree(client, conn(access('created'))));
+    await finish();
+    status.body = { state: 'done', reason: null };
+    gitCheckedAt = '2026-12-16T10:01:00.000Z';
+    view.rerender(tree(client, conn(access('all'))));
+    const region = screen.getByTestId('github-access-status');
+    await waitFor(() => expect(region).toHaveTextContent('Saved on Sam’s PC.'), { timeout: 5000 });
+  });
+
+  it('a computer that does not answer shows the time-out and Try again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(tree(qc(), conn(access('created'))));
+    await finish();
+    await waitFor(() => expect(statusReads()).toBeGreaterThan(0));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    const region = screen.getByTestId('github-access-status');
+    await waitFor(() => expect(region).toHaveTextContent('Sam’s PC has not answered yet.'));
+    expect(within(region).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
+  it('an older server without a command id reads no status and times out as before, without an error', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    post = { ok: true };
+    render(tree(qc(), conn(access('created'))));
+    await finish();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    const region = screen.getByTestId('github-access-status');
+    await waitFor(() => expect(region).toHaveTextContent('Sam’s PC has not answered yet.'));
+    expect(statusReads()).toBe(0);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a status that is not found stops reading and the wait times out as before', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    status = { body: { error: 'not found' }, code: 404 };
+    render(tree(qc(), conn(access('created'))));
+    await finish();
+    await waitFor(() => expect(statusReads()).toBe(1));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    const region = screen.getByTestId('github-access-status');
+    await waitFor(() => expect(region).toHaveTextContent('Sam’s PC has not answered yet.'));
+    expect(statusReads()).toBe(1);
   });
 });

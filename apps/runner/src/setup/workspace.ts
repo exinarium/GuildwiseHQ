@@ -19,7 +19,7 @@ export function clonesDir(home: string, mode: 'dedicated' | 'current'): string {
 export function ensureClonesDir(dir: string): number {
   const st = lstatSync(dir, { throwIfNoEntry: false });
   if (st?.isSymbolicLink())
-    throw new Error(`${dir} is a symlink: the runner's clones folder must be a real folder`);
+    throw new Error(`${dir} is a symlink: the Guildwise app's clones folder must be a real folder`);
   if (st && !st.isDirectory()) throw new Error(`${dir} exists and is not a folder`);
   if (!st) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const cur = lstatSync(dir).mode & 0o7777;
