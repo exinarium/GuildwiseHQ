@@ -19,6 +19,7 @@ import {
 import { gateCommand } from '../src/policy/gate.ts';
 import { heldDeployTargetId } from '../src/policy/grants.ts';
 import { capDetail, HeldStore } from '../src/policy/held.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import { PasskeyStore } from '../src/policy/passkey-store.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { FIXTURES } from './minisign-helper.ts';
@@ -437,11 +438,16 @@ describe('local grants are written only by the CLI (R18-S)', () => {
       { orgId: ORG, orgName: 'Acme', role: 'owner', devopsAgentId: AGENT },
       { orgId: OTHER, orgName: 'Beta', role: 'member' },
     ];
-    devopsList(t.cli);
+    resetCliHint('guildwise-runner-uat');
+    try {
+      devopsList(t.cli);
+    } finally {
+      resetCliHint();
+    }
     const text = t.out.join('\n');
     expect(text).toContain(`Acme  organization ${ORG}  (the server says you are owner)`);
     expect(text).toContain(`DevOps engineer: agent ${AGENT}`);
-    expect(text).toContain(`to grant: guildwise-runner devops grant ${ORG} --agent ${AGENT}`);
+    expect(text).toContain(`to grant: guildwise-runner-uat devops grant ${ORG} --agent ${AGENT}`);
     expect(text).toContain(`Beta  organization ${OTHER}`);
     expect(text).toContain('none on this workstation yet');
     t.out.length = 0;

@@ -334,3 +334,4 @@ export function parseMinisignPublicKey(line: string): { keyId: string; publicKey
 export * from './approval-challenge.ts';
 export * from './local-steps.ts';
 export * from './redact-shapes.ts';
+export * from './runner-command.ts';

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { type ZodType, z } from 'zod';
+import { cliHint } from '../policy/local-command.ts';
 import { SealedFile, unreadableMessage } from '../secrets/sealed-file.ts';
 
 /** A "size check status token" (a fine-grained token with Commit statuses: write only). Held on this workstation only. */
@@ -13,7 +14,7 @@ export interface StoredStatusToken {
 
 export const STATUS_TOKENS_UNREADABLE = unreadableMessage(
   'status tokens',
-  'Set the status token again with `guildwise-runner status-token github`.',
+  `Set the status token again with \`${cliHint('status-token github')}\`.`,
 );
 
 /**

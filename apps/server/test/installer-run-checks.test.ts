@@ -222,7 +222,8 @@ describe('fix_hint in the terminal installer', () => {
     setup = shHome();
     const r = runSh(
       setup,
-      `unset APPROVALS_URL\nfor id in ${manual.join(' ')}; do fix_hint manual "$id"; echo; done`,
+      // with the short command in place the installer's command is the one of the shared table
+      `unset APPROVALS_URL\nSHORT_COMMAND=guildwise-runner\nfor id in ${manual.join(' ')}; do fix_hint manual "$id"; echo; done`,
     );
     const out = r.stdout.split('\n');
     manual.forEach((id, i) => {
@@ -231,6 +232,14 @@ describe('fix_hint in the terminal installer', () => {
       expect(line, id).not.toContain('see this check on the install page');
       expect(plain(line), id).toBe(plain(PREFLIGHT_FIX_HINTS[id as PreflightFixId]));
     });
+  });
+
+  it('without the short command the hint shows the full command of this computer, never a bare one', () => {
+    setup = shHome();
+    const r = runSh(setup, 'unset APPROVALS_URL\nSHORT_COMMAND=\nfix_hint manual free-disk-space');
+    expect(r.stdout).toMatch(
+      /^To do: free some disk space, then run \/\S+\/\.local\/bin\/guildwise-runner doctor$/,
+    );
   });
 
   it('prints the guildwise-admin command for an administrator fix', () => {

@@ -99,6 +99,28 @@ describe('local command grammar [S3]', () => {
     expect(localCliOk(`${CLI} setup`)).toBe(false);
   });
 
+  it('accepts the per-runner short command and refuses sudo or wsl with a bare program name', () => {
+    for (const c of ['guildwise-runner', 'guildwise-runner-uat']) {
+      expect(localCliOk(c), c).toBe(true);
+      expect(LOCAL_CLI_RE.test(c), c).toBe(true);
+      expect(localCommandOk(`${c} approve a1b2c3d4e5`), c).toBe(true);
+    }
+    for (const c of [
+      'sudo -u guildwise-runner -H guildwise-runner',
+      'sudo -u guildwise-runner-uat -H guildwise-runner',
+      'sudo -u guildwise-runner-uat -H guildwise-runner-uat',
+      'wsl -d Ubuntu -- guildwise-runner',
+      'guildwise-runner-UAT',
+      'guildwise-runner-',
+      'guildwise-runner-uat-',
+      'other-runner',
+    ]) {
+      expect(localCliOk(c), c).toBe(false);
+      expect(LOCAL_CLI_RE.test(c), c).toBe(false);
+    }
+    expect(localCommandOk('sudo -u guildwise-runner-uat -H guildwise-runner approve a1b2c3d4e5')).toBe(false);
+  });
+
   it('has a plain sentence for each kind and falls back to the held one', () => {
     expect(localStepText('devops.grant')).toMatch(/DevOps helper/);
     expect(localStepText('deploy.exec')).toBe(localStepText('held'));

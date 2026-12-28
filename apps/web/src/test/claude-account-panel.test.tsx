@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ClaudeAccountPanel, emailMismatch } from '../components/ClaudeAccountPanel.tsx';
+import { ClaudeAccountPanel, emailMismatch, stationStatus } from '../components/ClaudeAccountPanel.tsx';
 import { ClaudeAccountsTable } from '../components/workstations/ClaudeAccountsTable.tsx';
 
 const PROJECT = '0192f3a0-0000-7000-8000-000000000001';
@@ -58,10 +58,14 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 
 let current: ProjectClaudeAccountsView;
+/** The workstation list: what each workstation reported about its runner command. */
+let workstations: unknown[] = [];
 const fetchMock = vi.fn();
 beforeEach(() => {
   current = view();
+  workstations = [];
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
+    if (String(url) === '/api/workstations') return json({ workstations });
     if (
       String(url).endsWith('/claude-accounts') &&
       (!init || init.method === undefined || init.method === 'GET')
@@ -167,7 +171,25 @@ describe('Claude account panel (project settings)', () => {
         }),
       ],
     });
+    const FULL = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
+    workstations = [
+      {
+        id: '0192f3a0-0000-7000-8000-0000000000c6',
+        userId: '0192f3a0-0000-7000-8000-0000000000c9',
+        name: 'Locked',
+        status: 'active',
+        connected: true,
+        runtimes: [],
+        repos: [],
+        localAuthority: { localPolicy: true, setupPending: false, startupRefused: null, held: [], cli: FULL },
+      },
+    ];
     renderPanel(project({ claudeAccount: { key: 'work', fallbackToMain: false } }));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('claude-account-station-0192f3a0-0000-7000-8000-0000000000c6'),
+      ).toHaveTextContent(`run "${FULL} accounts add work" and then "${FULL} accounts login work".`),
+    );
     const rows = await screen.findAllByTestId(/^claude-account-station-/);
     const text = (name: string) => rows.find((r) => r.textContent?.startsWith(name))?.textContent ?? '';
     expect(text('Desktop')).toMatch(/Ready \(a@x.test, claude_team\)/);
@@ -175,7 +197,16 @@ describe('Claude account panel (project settings)', () => {
     expect(text('Server')).toMatch(/Sign-in needed: the account has not been signed in yet/);
     expect(text('Cloud')).toMatch(/Provisioning/);
     expect(text('Old')).toMatch(/Runner too old: update it to 0.1.33/);
-    expect(text('Locked')).toMatch(/guildwise-runner accounts add work/);
+    expect(text('Locked')).not.toMatch(/Settings › Computers/);
+    // a workstation whose command is not known: the placeholder and the help, never a bare program name
+    expect(text('Desktop')).not.toMatch(/accounts add/);
+    const unknown = stationStatus(
+      ws({ workstationId: '0192f3a0-0000-7000-8000-0000000000c7', name: 'New', provisioning: 'failed' }),
+      'work',
+    );
+    expect(unknown.text).toBe(
+      'Could not be set up. Run "<runner command> accounts add work" on the machine. The runner command is guildwise-runner (guildwise-runner-<name> for a named runner) once the installer has updated the computer. Before that it is sudo -u <runner user> -H <its home>/.local/bin/guildwise-runner. Settings › Computers shows the exact command of each computer.',
+    );
 
     const server = rows.find((r) => r.textContent?.startsWith('Server')) as HTMLElement;
     expect(within(server).getByTestId('claude-account-signin')).toHaveAttribute(

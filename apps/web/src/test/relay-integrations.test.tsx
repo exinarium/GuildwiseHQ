@@ -17,6 +17,18 @@ let integrations: Row[];
 let statuses: Row[];
 let sent: { url: string; method: string; body: unknown }[];
 let n: number;
+/** The user's workstations (what each reported about its runner command). */
+let stations: Row[];
+const station = (id: string, local: Row) => ({
+  id,
+  userId: ID(1),
+  name: `ws ${id.slice(-2)}`,
+  status: 'active',
+  connected: true,
+  runtimes: [],
+  repos: [],
+  localAuthority: { localPolicy: true, setupPending: false, startupRefused: null, held: [], ...local },
+});
 const dto = (id: string, kind: string, label: string, status = 'active'): Row => ({
   id,
   orgId: ID(1),
@@ -43,6 +55,7 @@ beforeEach(() => {
   n = 100;
   integrations = [];
   statuses = [];
+  stations = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -51,6 +64,7 @@ beforeEach(() => {
       if (method !== 'GET') sent.push({ url, method, body });
       if (url === '/api/relay/integrations' && method === 'GET') return json({ integrations });
       if (url === '/api/relay/integrations/status') return json({ statuses });
+      if (url === '/api/workstations') return json({ workstations: stations });
       if (url === '/api/relay/integrations' && method === 'POST') {
         const row = dto(ID(++n), body.kind, body.label);
         integrations.push(row);
@@ -157,17 +171,21 @@ describe('creating, rotating and revoking', () => {
       // every kind gets the serve command; WhatsApp also the runner command for the secrets
       const id = (integrations.at(-1) as Row).id;
       const dialog = within(screen.getByRole('dialog'));
+      // no workstation is known here: the placeholder command, the help line and no Copy button
+      const testId = kind === 'whatsapp_cloud' ? 'relay-whatsapp-command' : 'relay-serve-command';
       if (kind === 'whatsapp_cloud') {
         expect(dialog.queryByTestId('relay-serve-command')).toBeNull();
-        expect(dialog.getByTestId('relay-whatsapp-command')).toHaveTextContent(
-          `guildwise-runner whatsapp-connect ${id}`,
+        expect(dialog.getByTestId('relay-whatsapp-command').textContent).toBe(
+          `<runner command> whatsapp-connect ${id}`,
         );
       } else {
-        expect(dialog.getByTestId('relay-serve-command')).toHaveTextContent(
-          `guildwise-runner relay add ${id} --kind ${kind}`,
+        expect(dialog.getByTestId('relay-serve-command').textContent).toBe(
+          `<runner command> relay add ${id} --kind ${kind}`,
         );
         expect(dialog.queryByTestId('relay-whatsapp-command')).toBeNull();
       }
+      expect(dialog.getByTestId(`${testId}-help`)).toHaveTextContent('Settings › Computers');
+      expect(dialog.getByTestId(testId).parentElement?.querySelector('button')).toBeNull();
       // closing removes the address from the page for good, and the list has the new row
       await user.click(screen.getByTestId('relay-url-done'));
       await waitFor(() => expect(screen.queryByTestId('relay-url')).toBeNull());
@@ -227,11 +245,21 @@ describe('no provider secret anywhere', () => {
   it('points the WhatsApp setup steps at the runner command', async () => {
     integrations = [dto(ID(10), 'whatsapp_cloud', 'Shop')];
     statuses = [live(ID(10))];
+    // the only workstation, updated by the installer: its short command shows
+    stations = [
+      station(ID(70), {
+        cli: 'sudo -u guildwise-runner-uat -H /var/guildwise-runner-uat/.local/bin/guildwise-runner',
+        shortCli: 'guildwise-runner-uat',
+      }),
+    ];
     renderTab(false);
     await screen.findByTestId(`relay-row-${ID(10)}`);
-    expect(screen.getByTestId('relay-whatsapp-command')).toHaveTextContent(
-      `guildwise-runner whatsapp-connect ${ID(10)}`,
+    await waitFor(() =>
+      expect(screen.getByTestId('relay-whatsapp-command').textContent).toBe(
+        `guildwise-runner-uat whatsapp-connect ${ID(10)}`,
+      ),
     );
+    expect(screen.queryByTestId('relay-whatsapp-command-help')).toBeNull();
     expect(screen.getByTestId('relay-setup-steps')).toHaveTextContent('never here');
   });
 });

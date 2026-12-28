@@ -47,10 +47,32 @@ describe('the tour steps', () => {
       'settings',
       'palette',
       'page-help',
-      'ask-devops',
       'help',
       'done',
     ]);
+  });
+
+  it('has no step about an Ask DevOps button, and every step points at an element the shell has', () => {
+    const shell = new Set(['palette', 'page-help', 'user-menu']);
+    const tours: Array<[TourRole, string[]]> = [
+      ['manager', ALL_NAV],
+      ['member', MEMBER_NAV],
+      ['guest', MEMBER_NAV],
+      ['platform', []],
+    ];
+    for (const [role, nav] of tours) {
+      for (const s of tourSteps(role, new Set(nav))) {
+        expect(s.id).not.toBe('ask-devops');
+        expect(s.target).not.toBe('ask-devops');
+        expect(`${s.title} ${s.body}`).not.toMatch(/Ask DevOps/i);
+        if (!s.target) continue;
+        const ok =
+          shell.has(s.target) ||
+          (s.target.startsWith('nav-') && nav.includes(s.target.slice(4))) ||
+          (role === 'platform' && s.target.startsWith('platform-'));
+        expect(ok, `${role}: ${s.id} -> ${s.target}`).toBe(true);
+      }
+    }
   });
 
   it('pages that left the main menu have no step of their own; the Help step points at the account menu that holds Help', () => {
@@ -91,7 +113,6 @@ describe('the tour steps', () => {
       'settings',
       'palette',
       'page-help',
-      'ask-devops',
       'help',
       'done',
     ]);
@@ -168,7 +189,7 @@ describe('the tour steps', () => {
     expect(health).not.toMatch(/Add a workstation/);
   });
 
-  it('the texts describe the 2.0 screens: Home, Settings, Ask DevOps and Help', () => {
+  it('the texts describe the 2.0 screens: Home, Settings and Help', () => {
     const by = (id: string) => tourSteps('manager', new Set(ALL_NAV)).find((s) => s.id === id);
     const home = by('home')?.body ?? '';
     expect(home).not.toMatch(/board of the project/);
@@ -176,10 +197,7 @@ describe('the tour steps', () => {
     expect(home).toMatch(/current project/);
     expect(by('settings')?.body).toMatch(/More pages/);
     expect(by('settings')?.body).toMatch(/Computers, AI accounts/);
-    const ask = by('ask-devops');
-    expect(ask?.target).toBe('ask-devops');
-    expect(ask?.body).not.toMatch(/Ask followed by/);
-    expect(ask?.body).toMatch(/wrench/);
+    expect(by('ask-devops')).toBeUndefined();
     const help = by('help');
     expect(help?.body).toMatch(/account menu/);
     expect(help?.body).not.toMatch(/Help is under Settings/);
@@ -524,15 +542,7 @@ describe('the first-login tour', () => {
 
 /** Every target of the manager tour on the page except the ones listed (a feature this server does not have). */
 function mountWithout(absent: string[]) {
-  const targets = [
-    'nav-home',
-    'nav-desk',
-    'nav-projects',
-    'nav-settings',
-    'palette',
-    'page-help',
-    'ask-devops',
-  ];
+  const targets = ['nav-home', 'nav-desk', 'nav-projects', 'nav-settings', 'palette', 'page-help'];
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter>
@@ -594,6 +604,55 @@ describe('a step whose element is not on the page', () => {
     await waitFor(() => expect(title()).toBe('Home'), { timeout: 3000 });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(puts.at(-1)).toEqual({ status: 'in_progress', step: 2 });
+  });
+});
+
+describe('progress saved before the Ask DevOps step was removed', () => {
+  it('a user saved on the old Ask DevOps step resumes on Help and can finish', async () => {
+    // The old step sat just before Help, so its saved index is Help's index now.
+    const old = tourSteps('manager', NAV).findIndex((s) => s.id === 'help');
+    me = makeMe({ status: 'dismissed', step: old });
+    const user = userEvent.setup();
+    mountWithout([]);
+    await user.click(await screen.findByText('resume'));
+    await screen.findByRole('dialog');
+    expect(title()).toBe('Help centre');
+    await user.click(screen.getByTestId('tour-next'));
+    expect(title()).toBe('You are set');
+    await user.click(screen.getByTestId('tour-next'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(puts.at(-1)?.status).toBe('completed');
+  });
+
+  it('no shown step title is Ask DevOps or empty, from the first step to Finish', async () => {
+    me = makeMe({ status: 'dismissed', step: 0 });
+    const user = userEvent.setup();
+    mountWithout([]);
+    await user.click(await screen.findByText('resume'));
+    await screen.findByRole('dialog');
+    const titles: string[] = [];
+    while (screen.queryByRole('dialog')) {
+      titles.push(title() ?? '');
+      await user.click(screen.getByTestId('tour-next'));
+    }
+    expect(titles.length).toBeGreaterThan(1);
+    for (const t of titles) {
+      expect(t.trim()).not.toBe('');
+      expect(t).not.toMatch(/Ask DevOps/i);
+    }
+    expect(puts.at(-1)?.status).toBe('completed');
+  });
+
+  it('a saved step past the end resumes on the last step and Finish completes', async () => {
+    me = makeMe({ status: 'in_progress', step: 99 });
+    const user = userEvent.setup();
+    mountWithout([]);
+    await user.click(await screen.findByText('resume'));
+    await screen.findByRole('dialog');
+    expect(title()).toBe('You are set');
+    await user.click(screen.getByTestId('tour-next'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(puts.at(-1)?.status).toBe('completed');
   });
 });
 
@@ -823,7 +882,7 @@ describe('a reload in the middle of the tour', () => {
 
 describe('while the getting-started video shows the screens before 2.0 (hidden)', () => {
   beforeEach(() => markOld());
-  /** The tour of `mount()`: video, welcome, home, desk, projects, settings, palette, page help, Ask DevOps, Help, done. */
+  /** The tour of `mount()`: video, welcome, home, desk, projects, settings, palette, page help, Help, done. */
   const shownTotal = tourSteps('manager', NAV).length - 1;
 
   const expectNoVideo = () => {

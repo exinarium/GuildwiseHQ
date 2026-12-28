@@ -105,14 +105,16 @@ test('the default view switches to Business at once although a repository and a 
   expect(repos.filter((r) => !r.removedAt)).toHaveLength(1);
 });
 
-test('in the Business view test environments and releases are tucked away with a gentle note; workstations and Ask for technical help stay', async () => {
+test('in the Business view test environments and releases are tucked away with a gentle note; workstations stay, the top bar has no Ask button and the palette keeps Ask for technical help', async () => {
   await page.goto('/settings/more');
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await expect(page.getByTestId('settings-link-releases')).toHaveCount(0);
   await expect(page.getByTestId('settings-link-organization')).toBeVisible();
   await expect(page.getByTestId('settings-link-workstations')).toBeVisible();
-  await expect(page.getByTestId('ask-devops-button')).toBeVisible();
-  await expect(page.getByTestId('ask-devops-button')).toHaveAttribute('aria-label', 'Ask for technical help');
+  await expect(page.getByTestId('ask-devops-button')).toHaveCount(0);
+  await page.keyboard.press('Control+k');
+  await expect(page.getByTestId('command-palette').getByText('Ask for technical help...')).toBeVisible();
+  await page.keyboard.press('Escape');
   for (const url of ['/delivery/releases', '/p/BIZ/environments']) {
     await page.goto(url);
     await expect(page.getByTestId('not-available-business')).toContainText(

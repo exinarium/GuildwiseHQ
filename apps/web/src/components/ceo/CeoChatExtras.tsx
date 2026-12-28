@@ -14,16 +14,27 @@ import { Reword } from '../../components/Reword.tsx';
 import { useCanManageOrg } from '../../lib/orgRole.ts';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 import { Button, Callout, ErrorBox, TextInput } from '../ui.tsx';
+import {
+  type RunnerCliSource,
+  runnerCommandHelp,
+  runnerCommandString,
+  useWorkstationCli,
+} from '../workstations/RunnerCommand.tsx';
 import { UndoButton } from './UndoButton.tsx';
 
 /** The full-power status line (chat header and CEO Overview). */
-export function fullPowerText(fp: CeoChatStateDto['fullPower'], ceoName: string): string {
+export function fullPowerText(
+  fp: CeoChatStateDto['fullPower'],
+  ceoName: string,
+  /** The CEO's workstation (what it reported), for its own runner command. */
+  w: RunnerCliSource = null,
+): string {
   const ws = fp.workstationName ?? 'its workstation';
   switch (fp.state) {
     case 'on':
       return `Full power is on: ${ceoName} works as you on ${ws}.`;
     case 'off':
-      return `Full power is off on ${ws}: run \`guildwise-runner ceo full-power on\` there. Until then ${ceoName} answers with restricted tools.`;
+      return `Full power is off on ${ws}: run \`${runnerCommandString(w, 'ceo full-power on')}\` there. Until then ${ceoName} answers with restricted tools.${runnerCommandHelp(w)}`;
     case 'unknown':
       return `${ws} is offline, so full power cannot be checked. Messages wait until it is back.`;
     default:
@@ -34,14 +45,18 @@ export function fullPowerText(fp: CeoChatStateDto['fullPower'], ceoName: string)
 export function FullPowerLine({
   fullPower,
   ceoName,
+  workstationId = null,
 }: {
   fullPower: CeoChatStateDto['fullPower'];
   ceoName: string;
+  /** The CEO's workstation, for its own runner command. */
+  workstationId?: string | null;
 }) {
   const tone = fullPower.state === 'on' ? 'text-success-soft-fg' : 'text-warning-soft-fg';
+  const w = useWorkstationCli(workstationId);
   return (
     <p className={`text-xs ${tone}`} data-testid="full-power" data-state={fullPower.state}>
-      {fullPowerText(fullPower, ceoName)}
+      {fullPowerText(fullPower, ceoName, w)}
     </p>
   );
 }

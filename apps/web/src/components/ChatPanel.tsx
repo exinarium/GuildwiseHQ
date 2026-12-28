@@ -250,7 +250,13 @@ export function ChatPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="chat-panel">
       {keyChat && <KeyChatBanner apiKey={keyChat} />}
-      {isCeo && ceoState && <FullPowerLine fullPower={ceoState.fullPower} ceoName={ceoState.agentName} />}
+      {isCeo && ceoState && (
+        <FullPowerLine
+          fullPower={ceoState.fullPower}
+          ceoName={ceoState.agentName}
+          workstationId={ceoState.workstation?.id ?? null}
+        />
+      )}
       {isCeo && <QueuedBanner state={ceoState} notice={queuedNotice} />}
       {offline && !isCeo && !keyChat && (
         <Callout tone="warning" role="alert" data-testid="chat-offline">

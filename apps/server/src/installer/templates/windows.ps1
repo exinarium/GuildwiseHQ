@@ -41,6 +41,90 @@ function Wait-Close {
   if (-not $script:AppMode) { Read-Host 'Press Enter to close this window' | Out-Null }
 }
 
+# ---- waits: what it waits for, the longest it waits, and the key that skips it (the same words as the Linux installer) --
+# A skip (S) and a time limit both end the wait and the installer goes on; the summary lists how to finish it later.
+# Ctrl+C still stops the whole installation.
+$script:Skipped = @()
+
+# Format-Seconds 30 -> '30 seconds'; 60 -> '1 minute'; 900 -> '15 minutes'
+function Format-Seconds([int]$Seconds) {
+  if ($Seconds -ge 60 -and $Seconds % 60 -eq 0) {
+    $m = $Seconds / 60
+    if ($m -eq 1) { return '1 minute' }
+    return "$m minutes"
+  }
+  if ($Seconds -eq 1) { return '1 second' }
+  return "$Seconds seconds"
+}
+
+# A person at this window's keyboard: not the app's hidden window, not GUILDWISE_YES=1, a console host whose input is not
+# redirected. Never throws.
+function Test-Keyboard {
+  if ($script:AppMode -or $env:GUILDWISE_YES -eq '1') { return $false }
+  try { return ($Host.Name -eq 'ConsoleHost' -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) }
+  catch { return $false }
+}
+
+# $true when S was pressed since the last look. Never waits and never throws; without a keyboard always $false.
+function Read-SkipKey {
+  if (-not (Test-Keyboard)) { return $false }
+  try {
+    while ([Console]::KeyAvailable) {
+      if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::S) { return $true }
+    }
+  } catch { }
+  return $false
+}
+
+# Keys typed before a wait (for example during the pairing) must not skip it.
+function Clear-SkipKeys {
+  if (-not (Test-Keyboard)) { return }
+  try { while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) } } catch { }
+}
+
+# Wait-Until <what> <seconds> <check> [-Every <s>] [-Step <name>] [-Required]: runs the check about every -Every seconds
+# until it returns $true ('done'), S is pressed ('skipped') or the time runs out ('timeout'). The first line says what it
+# waits for, the longest it waits and the key that skips it; -Required says instead that it cannot be skipped and reads no
+# key. Counts rounds as well as the clock, so a stubbed Start-Sleep cannot make it endless.
+# The check runs in a child scope of the caller: give it a hashtable to fill, and do not name its variables like these
+# parameters.
+function Wait-Until([string]$What, [int]$Seconds, [scriptblock]$Check, [int]$Every = 1, [string]$Step = $script:CurrentStep, [switch]$Required) {
+  $limit = Format-Seconds $Seconds
+  if ($Required) { Write-Host "    Waiting for $What (at most $limit). This step cannot be skipped; Ctrl+C stops the install." }
+  else { Clear-SkipKeys; Write-Host "    Waiting for $What (at most $limit). Press S to skip." }
+  Send-Report $Step 'waiting' $What -LimitSeconds $Seconds
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $nextCheck = 0.0
+  $rounds = 0
+  while ($clock.Elapsed.TotalSeconds -lt $Seconds -and $rounds -lt ($Seconds * 4)) {
+    if ($clock.Elapsed.TotalSeconds -ge $nextCheck) {
+      if (& $Check) { return 'done' }
+      $nextCheck = $clock.Elapsed.TotalSeconds + $Every
+    }
+    if (-not $Required -and (Read-SkipKey)) { return 'skipped' }
+    Start-Sleep -Milliseconds 250
+    $rounds++
+  }
+  if (& $Check) { return 'done' }
+  return 'timeout'
+}
+
+# Write-Skipped <why> <how to finish later> <label> [-Step]: a step that did not happen; the installer goes on.
+function Write-Skipped([string]$Why, [string]$Later, [string]$Label, [string]$Step = $script:CurrentStep) {
+  Write-Host "    [-]  Skipped ($Why). Later: $Later" -ForegroundColor Yellow
+  $script:Skipped += "${Label}: $Later"
+  Send-Report $Step 'skipped' $Why
+  # the app knows start/ok/warn only
+  Write-AppEvent @{ type = 'step'; step = $Step; status = 'warn'; detail = "Skipped ($Why). Later: $Later" }
+}
+
+# The steps that were skipped (S or a time limit) and how to finish each one later.
+function Write-SkippedList {
+  if ($script:Skipped.Count -eq 0) { return }
+  Write-Host '  Not finished yet; you can finish each one later:'
+  foreach ($s in $script:Skipped) { Write-Host "    - $s" }
+}
+
 function Write-Info([string]$Text) { Write-Host "    $Text" -ForegroundColor DarkGray }
 function Write-Good([string]$Text) { Write-Host "    [ok] $Text" -ForegroundColor Green }
 function Write-Warn([string]$Text) {
@@ -48,12 +132,14 @@ function Write-Warn([string]$Text) {
   Write-AppEvent @{ type = 'step'; step = $script:CurrentStep; status = 'warn'; detail = $Text }
 }
 
-function Send-Report([string]$Step, [string]$Status, [string]$Detail = '', [string]$Reason = '') {
+function Send-Report([string]$Step, [string]$Status, [string]$Detail = '', [string]$Reason = '', [int]$LimitSeconds = 0) {
   if (-not $SessionToken) { return }
   try {
     if ($Detail.Length -gt 400) { $Detail = $Detail.Substring(0, 400) }
     $report = @{ step = $Step; status = $Status; detail = $Detail }
     if ($Reason) { $report.reason = $Reason }
+    # the longest a wait lasts (the install page shows it): only with waiting
+    if ($Status -eq 'waiting' -and $LimitSeconds -gt 0 -and $LimitSeconds -le 86400) { $report.limitSeconds = $LimitSeconds }
     $body = $report | ConvertTo-Json -Compress
     Invoke-RestMethod -Method Post -Uri "$ServerUrl/install/$SessionToken/progress" -ContentType 'application/json' -Body $body -TimeoutSec 6 | Out-Null
   } catch { }
@@ -219,6 +305,9 @@ function Format-WslFailure([string]$Lead, [string]$Output = '') {
 $AdminHelp = "$ServerUrl/help/install-troubleshooting#administrator-rights"
 $OfficeHelp = "$ServerUrl/help/install-troubleshooting#office-work-only"
 $OfficeDir = Join-Path $WorkDir 'office'
+# The longest the office install waits: for the runner's page to start, and for the AI key on that page.
+$OfficePageWaitSeconds = 60
+$OfficeKeyWaitSeconds = 900
 $OfficeRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $OfficeRunName = 'GuildwiseHQOffice'
 
@@ -319,13 +408,14 @@ function Show-NeedsYou([string]$Reason) {
   }
 }
 
-function Stop-Office([string]$What) {
+function Stop-Office([string]$What, [string]$Todo = '') {
   if ($script:AppMode) {
     Write-AppEvent @{ type = 'failed'; step = 'office'; detail = $What; help = $OfficeHelp }
     exit 1
   }
   Write-Host ''
   Write-Host "[x] $What" -ForegroundColor Red
+  if ($Todo) { Write-Host "    $Todo" }
   Send-Report 'office' 'fail' $What
   Send-Report 'summary' 'done' "failed: $What"
   Write-Host "    Help: $OfficeHelp"
@@ -400,37 +490,57 @@ function Install-Office([string]$Reason) {
   Set-Content -Path $launcher -Encoding ASCII -Value "@echo off`r`n`"$nodeExe`" `"$cli`" start"
   Set-ItemProperty -Path $OfficeRunKey -Name $OfficeRunName -Value "cmd.exe /c start `"`" /min `"$launcher`"" -ErrorAction Stop
   Start-Process -FilePath 'explorer.exe' -ArgumentList "`"$launcher`""
-  # 5. the AI key, on the runner's own page on this PC (the key never goes to the server)
+  # how to add (or change) the AI key later: opens the key page with the token of the runner that runs now
+  $keyLauncher = Join-Path $OfficeDir 'add-ai-key.cmd'
+  Set-Content -Path $keyLauncher -Encoding ASCII -Value (@(
+      '@echo off', 'set PORT=', 'set TOKEN=',
+      'set /p PORT=<"%USERPROFILE%\.config\aom-runner\window\port"',
+      'set /p TOKEN=<"%USERPROFILE%\.config\aom-runner\office-token"',
+      "if not defined TOKEN (echo The $AppName runner is not running. Sign out of Windows and in again, then open this file again.& pause& exit /b 1)",
+      'start "" "http://127.0.0.1:%PORT%/office#%TOKEN%"'
+    ) -join "`r`n")
+  # 5. the runner's own page on this PC; the install needs it for the key, so it cannot be skipped
   $policy = Join-Path $env:USERPROFILE '.config\aom-runner'
-  $port = ''; $token = ''
-  for ($i = 0; $i -lt 60 -and -not ($port -and $token); $i++) {
-    Start-Sleep -Seconds 1
-    $port = (Get-Content (Join-Path $policy 'window\port') -ErrorAction SilentlyContinue | Select-Object -First 1)
-    $token = (Get-Content (Join-Path $policy 'office-token') -ErrorAction SilentlyContinue | Select-Object -First 1)
+  $page = @{ Port = ''; Token = '' }
+  $found = Wait-Until "the Guildwise app's page on this PC to start" $OfficePageWaitSeconds {
+    $page.Port = [string](Get-Content (Join-Path $policy 'window\port') -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $page.Token = [string](Get-Content (Join-Path $policy 'office-token') -ErrorAction SilentlyContinue | Select-Object -First 1)
+    return [bool]($page.Port -and $page.Token)
+  } -Required
+  if ($found -ne 'done') {
+    Stop-Office "The Guildwise app's page on this PC did not start within $(Format-Seconds $OfficePageWaitSeconds)." "Restart this PC (the Guildwise app starts when you sign in), then open $keyLauncher to add your AI API key."
   }
-  if (-not ($port -and $token)) { Stop-Office 'This PC did not connect.' }
-  Start-Process "http://127.0.0.1:$port/office#$token"
+  Complete-OfficeKey $page.Port $page.Token $keyLauncher
+}
+
+# The AI key, on the runner's own page on this PC (the key never goes to the server). S or the time limit does not end
+# the install: it finishes as ready and says how to add the key later.
+function Complete-OfficeKey([string]$Port, [string]$Token, [string]$Launcher) {
+  Start-Process "http://127.0.0.1:$Port/office#$Token"
   Send-Report 'office-key' 'needs_you' 'Paste key'
-  Write-Host 'Enter your AI API key on the page that opened in your browser. This window waits for it.'
+  Write-Host 'Enter your AI API key on the page that opened in your browser.'
   # 6. wait until the key is stored and the runner is connected
-  for ($i = 0; $i -lt 180; $i++) {
-    Start-Sleep -Seconds 5
+  $key = @{ State = $null }
+  $result = Wait-Until 'your AI API key on that page' $OfficeKeyWaitSeconds {
     try {
-      $st = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/office/state" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 5
-      if ($st.keyStored -and $st.connected) {
-        Complete-Step "$($st.pc) is connected for office work only"
-        Send-Report 'summary' 'done' 'success'
-        Write-Host ''
-        Write-Host "$AppName is ready for office work only." -ForegroundColor Green
-        Write-Host "  Open $ServerUrl/settings/computers and meet your office agent."
-        Write-Host '  Code projects need the Linux feature: run the same command again once it can run on this PC.'
-        Write-AppEvent @{ type = 'done'; detail = 'office' }
-        Wait-Close
-        return
-      }
+      $st = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/office/state" -Headers @{ Authorization = "Bearer $Token" } -TimeoutSec 5
+      if ($st.keyStored -and $st.connected) { $key.State = $st; return $true }
     } catch { }
+    return $false
+  } -Every 5 -Step 'office-key'
+  if ($result -eq 'done') { Complete-Step "$($key.State.pc) is connected for office work only" }
+  else {
+    $why = if ($result -eq 'skipped') { 'you pressed S' } else { "nothing came within $(Format-Seconds $OfficeKeyWaitSeconds)" }
+    Write-Skipped $why "open $Launcher (it opens the AI key page on this PC)" 'Add your AI API key' -Step 'office-key'
   }
-  Stop-Office 'No key was entered in time. Run the same command again to carry on.'
+  Send-Report 'summary' 'done' 'success'
+  Write-Host ''
+  Write-Host "$AppName is ready for office work only." -ForegroundColor Green
+  Write-SkippedList
+  Write-Host "  Open $ServerUrl/settings/computers and meet your office agent."
+  Write-Host '  Code projects need the Linux feature: run the same command again once it can run on this PC.'
+  Write-AppEvent @{ type = 'done'; detail = 'office' }
+  Wait-Close
 }
 
 # The office runner's command line (node + the newest unpacked release), or $null when this PC never ran office work only.

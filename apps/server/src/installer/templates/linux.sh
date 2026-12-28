@@ -220,7 +220,7 @@ install_pdf_renderer() {
   if [ "$rc" = 0 ]; then good "PDF renderer installed for ${RUNNER_NAME}"; return; fi
   # exit 2: nothing a person can repair here
   if [ "$rc" = 2 ]; then step_warn "PDF copies of form answers are not available on this computer until Guildwise is updated."; return; fi
-  step_warn "Could not install the PDF renderer. PDF copies of form answers stay off until \`guildwise-runner pdf-renderer install\` succeeds."
+  step_warn "Could not install the PDF renderer. PDF copies of form answers stay off until \`$(runner_cmd) pdf-renderer install\` succeeds."
 }
 
 xdg_runtime() {
@@ -367,12 +367,12 @@ main() {
   step "Installing the Guildwise app"; place_runner_release; install_short_command
   step "Installing Claude Code"; if [ -n "${RUNNER_AS}" ]; then install_claude_for_runner; else install_claude_code; fi
   step "Pairing with ${APP_NAME}"; pair_runner
+  step "Choosing your code folder"; add_repo_folders
+  step "Setting local permissions"; set_local_permissions
   step "Installing GitHub's sign-in tool"; install_gh
   step "Installing the PDF renderer"; install_pdf_renderer
-  step "Choosing your code folder"; add_repo_folders
   step "Sign in to your AI"; sign_in_to_claude
   step "Connect your code"; connect_code
-  step "Setting local permissions"; set_local_permissions
   step "Starting the Guildwise app and checking everything"
   install_service
   if wait_until_connected; then good "The Guildwise app is connected to ${SERVER_URL}"; report "Connected" ok "Guildwise app connected"; open_approvals_page

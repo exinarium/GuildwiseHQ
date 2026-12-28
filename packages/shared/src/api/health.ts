@@ -42,10 +42,22 @@ export const HealthComputerSchema = z.object({
   lastSeenAt: IsoTime.nullable(),
   runnerVersion: z.string().nullable(),
   /** null: no report yet. */
-  preflight: z.object({ checkedAt: IsoTime, checks: z.array(PreflightCheckSchema) }).nullable(),
+  preflight: z
+    .object({
+      checkedAt: IsoTime,
+      checks: z.array(PreflightCheckSchema),
+      /** The "Check again" request this report (or an earlier one) answered; null: none, or an older runner. */
+      answersRequestId: z.uuid().nullable().optional(),
+    })
+    .nullable(),
   /** `unsupported`: the runner on it predates the preflight report; `unknown`: it never connected. */
   preflightSupport: z.enum(['yes', 'unsupported', 'unknown']),
-  check: z.object({ state: HealthCheckStateSchema, requestedAt: IsoTime.nullable() }),
+  check: z.object({
+    state: HealthCheckStateSchema,
+    requestedAt: IsoTime.nullable(),
+    /** The id of the last "Check again"; null for a runner without `preflight-request:1`. */
+    requestId: z.uuid().nullable().optional(),
+  }),
   /** When the next check report is due (may be past: overdue). null: not connected, or its runner cannot report. */
   checksExpectedAt: IsoTime.nullable().optional(),
   agentsWorking: z.number().int(),

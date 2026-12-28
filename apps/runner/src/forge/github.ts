@@ -1,6 +1,7 @@
 import type { GitConnection, MergedChange, OpenChange, PrRepoVisibility, RepoRef } from '@aom/shared';
 import { normalizeRemoteUrl, PrRepoVisibilitySchema } from '@aom/shared';
 import { AppIdentityError, appIdentityWire, inContext } from '../git/identity.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { githubApiBase } from '../review/review-poster.ts';
 import { APP_GIT_MARKER } from './app-repos.ts';
 import { errText, ForgeUnavailableError, isHttps, tokenHelperEnv } from './http.ts';
@@ -135,14 +136,13 @@ export class GitHubForge implements Forge {
       return {
         ...base,
         state: 'unavailable',
-        detail:
-          'The GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run `guildwise-runner git-connect github`.',
+        detail: `The GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run \`${cliHint('git-connect github')}\`.`,
       };
     if (who.exitCode !== 0)
       return {
         ...base,
         state: 'not_connected',
-        detail: `Run \`gh auth login --web${this.host !== 'github.com' ? ` --hostname ${this.host}` : ''}\` (or \`guildwise-runner git-connect github\`) on this workstation.`,
+        detail: `Run \`gh auth login --web${this.host !== 'github.com' ? ` --hostname ${this.host}` : ''}\` (or \`${cliHint('git-connect github')}\`) on this workstation.`,
       };
     return { ...base, state: 'connected', method: 'cli', account: who.stdout.trim().slice(0, 200) };
   }

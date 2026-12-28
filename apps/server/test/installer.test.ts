@@ -301,6 +301,41 @@ describe('progress', () => {
     ).toBe(404);
   });
 
+  it('stores waiting (with its time limit), skipped and off; the limit only with waiting', async () => {
+    const s = await ok<any>(
+      t.req('POST', '/api/workstations/installers', { cookie: user.cookie, body: { os: 'linux' } }),
+      201,
+    );
+    const token = /\/install\/([^/]+)\//.exec(s.oneLiner)?.[1] as string;
+    const report = (body: unknown) =>
+      t.app.inject({ method: 'POST', url: `/install/${token}/progress`, payload: body as object });
+    await report({ step: 'installer', status: 'start', detail: 'linux' });
+    await report({ step: 'Checking Docker', status: 'off', detail: '--docker none' });
+    await report({ step: 'Connect your code', status: 'start' });
+    const w = await report({
+      step: 'Connect your code',
+      status: 'waiting',
+      detail: "GitHub's sign-in code",
+      limitSeconds: 30,
+    });
+    expect(w.statusCode).toBe(200);
+    await report({
+      step: 'Connect your code',
+      status: 'skipped',
+      detail: 'GitHub did not answer',
+      limitSeconds: 30,
+    });
+    expect((await report({ step: 'X', status: 'waiting', limitSeconds: 1.5 })).statusCode).toBe(400);
+    const st = await ok<any>(t.req('GET', `/api/workstations/installers/${s.id}`, { cookie: user.cookie }));
+    expect(st.steps.map((x: any) => [x.step, x.status, x.limitSeconds])).toEqual([
+      ['installer', 'start', undefined],
+      ['Checking Docker', 'off', undefined],
+      ['Connect your code', 'start', undefined],
+      ['Connect your code', 'waiting', 30],
+      ['Connect your code', 'skipped', undefined],
+    ]);
+  });
+
   it('keeps the latest result per computer check, in the order they were first reported', async () => {
     const s = await ok<any>(
       t.req('POST', '/api/workstations/installers', { cookie: user.cookie, body: { os: 'linux' } }),
