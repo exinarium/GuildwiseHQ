@@ -737,7 +737,7 @@ export function branchUpdateResolveText(tip: string): string {
 export function branchUpdateNote(
   u: BranchUpdateNoteInput,
   base: string,
-  o: { command?: boolean } = {},
+  o: { command?: boolean; merge?: UnfinishedMergeCommands } = {},
 ): string {
   const s = (sha?: string) => (sha ?? '').slice(0, 7);
   if (u.result === 'merged' && u.from && u.to)
@@ -757,9 +757,28 @@ export function branchUpdateNote(
       `The runner left the branch as it was${u.from ? ` (\`${s(u.from)}\`)` : ''}, with nothing half done. Resolve the conflict first: ${o.command ? UPDATE_BRANCH_RESOLVE_STEPS : branchUpdateResolveText(tip)}, then do the card's work.`,
     ].join('\n');
   }
-  if (u.result === 'failed')
-    return `The runner could not bring your branch up to date with origin's \`${base}\`: ${u.reason ?? 'unknown reason'}.`;
+  if (u.result === 'failed') {
+    const text = `The runner could not bring your branch up to date with origin's \`${base}\`: ${u.reason ?? 'unknown reason'}.`;
+    if (!/merge is in progress/.test(u.reason ?? '')) return text;
+    return `${text} A merge is in progress in your work copy: ${unfinishedMergeSteps(o.merge ?? { abort: false, verify: false })}.`;
+  }
   return '';
+}
+
+/** The commands this shift offers for a merge in progress (the runner computes them per shift). */
+export interface UnfinishedMergeCommands {
+  /** `aom git update-branch --abort` works (the server offered the command, not refused). */
+  abort: boolean;
+  /** `aom git verify-merge` finishes it (the merge is the runner's `aom git update-branch --resolve` merge). */
+  verify: boolean;
+}
+
+/** What the builder can do about a merge in progress, naming only commands that work in this shift. */
+export function unfinishedMergeSteps(o: UnfinishedMergeCommands): string {
+  const finish = `fix the conflicted files so both sides keep their intent, \`git add\` them, \`git commit --no-edit\`${o.verify ? ', then `aom git verify-merge`' : ''}`;
+  return o.abort
+    ? `finish it (${finish}) or undo it with \`aom git update-branch --abort\``
+    : `finish it: ${finish}. If you cannot finish it in this shift, say what blocks you with \`aom question\``;
 }
 
 /** How the builder resolves a conflict with the working branch when `aom git update-branch` is offered. */
