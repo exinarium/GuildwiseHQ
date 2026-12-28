@@ -376,7 +376,7 @@ describe('Settings > Ada: who can change it', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('Your CEO is being set up.')).toBeInTheDocument();
+    expect(await screen.findByText('Cora is being set up.')).toBeInTheDocument();
     expect(screen.queryByRole('radio')).toBeNull();
   });
 });

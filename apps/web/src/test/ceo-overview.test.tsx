@@ -38,7 +38,7 @@ describe('the CEO page: overview', () => {
       'Add a workstation to talk to Cora',
     );
     expect(screen.getByRole('tab', { name: 'Authority' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Workstations' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Computers' })).toBeInTheDocument();
     expect(screen.getByTestId('ceo-pause')).toBeInTheDocument();
   });
 

@@ -44,6 +44,7 @@ import { RecommendationList, RoleUpdates } from '../components/hr/Recommendation
 import { SandboxWarning } from '../components/SandboxWarning.tsx';
 import { ShiftClock, ShiftStopControls } from '../components/ShiftStop.tsx';
 import { PlaybookGrants } from '../components/slash/PlaybookGrants.tsx';
+import { MANAGE } from '../components/team/words.ts';
 import {
   Badge,
   Button,
@@ -146,7 +147,7 @@ export function Agents() {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        title="Agents"
+        title={MANAGE}
         sub={`Performance over the last ${board.data?.windowDays ?? 30} days, each against the average of the agents in the role.`}
         actions={
           <>

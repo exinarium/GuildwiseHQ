@@ -11,7 +11,7 @@ export const SAFETY_CHOICE_WORDS = {
   balanced: {
     name: 'Balanced',
     chip: 'Most people choose this',
-    text: 'Agents may install tools from a trusted list and run tests in containers. Anything that reaches outside the private space asks you first.',
+    text: 'Your team may install tools from a trusted list and run tests in containers. Anything that reaches outside its private space asks you first.',
   },
   strict: {
     name: 'Strict',

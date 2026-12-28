@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import { UserCog } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { useCeoStatus } from '../api/queries/ceo.ts';
@@ -59,21 +60,21 @@ export function Ceo() {
         ...(owner ? [{ id: 'tasks', label: 'Tasks' }] : []),
         { id: 'topics', label: 'Topics' },
         { id: 'activity', label: 'Activity log' },
-        { id: 'workstations', label: 'Workstations' },
+        { id: 'workstations', label: 'Computers' },
       ]
     : [{ id: 'overview', label: 'Overview' }];
   const wanted = params.get('tab') ?? 'overview';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : 'overview';
-  const name = s.agent?.name ?? 'CEO';
+  const name = s.agent?.name ?? DEFAULT_CEO_NAME;
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col">
       <PageHeader
-        title={s.hired ? name : 'CEO'}
+        title={name}
         sub={
           s.hired
-            ? 'Your chief executive: it handles the desk and the floor inside the limits you set.'
-            : 'Your CEO is being set up.'
+            ? `Your chief executive: ${name} handles the desk and the floor inside the limits you set.`
+            : `${name} is being set up.`
         }
       />
       {tabs.length > 1 && (

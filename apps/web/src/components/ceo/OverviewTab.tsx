@@ -1,4 +1,4 @@
-import type { CeoStatusDto } from '@aom/shared';
+import { type CeoStatusDto, DEFAULT_CEO_NAME } from '@aom/shared';
 import { usePauseCeo, useResumeCeo } from '../../api/queries/ceo.ts';
 import { money } from '../../lib/money.ts';
 import { formatDateTime } from '../../lib/time.ts';
@@ -46,10 +46,10 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
   // Every organization has its CEO from the day it is created; this is only the moment between the two.
   if (!s.hired || !s.agent || s.state === 'none')
     return (
-      <Panel title="Your CEO is being set up">
+      <Panel title={`${DEFAULT_CEO_NAME} is being set up`}>
         <p className="text-base text-muted">
-          Every organization has a chief executive agent. It is created with the organization: reload this
-          page in a moment.
+          Every organization has a chief executive, {DEFAULT_CEO_NAME}, created with the organization. Reload
+          this page in a moment.
         </p>
       </Panel>
     );

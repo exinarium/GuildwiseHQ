@@ -27,6 +27,7 @@ import {
   setGoWith,
   setSwitch,
   INVOLVEMENT_VALUE_WORDS as V,
+  withCeoName,
   INVOLVEMENT_EXTRA as X,
 } from '@aom/shared';
 import { Lock } from 'lucide-react';
@@ -46,6 +47,7 @@ import {
   useToast,
 } from '../ui.tsx';
 import { LevelChangeDialog } from './LevelChangeDialog.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 const UNDO_MS = 30_000;
 const VALUE_OPTIONS: Array<{ value: SwitchValue; label: string }> = [
@@ -55,6 +57,7 @@ const VALUE_OPTIONS: Array<{ value: SwitchValue; label: string }> = [
 
 /** Settings > Ada > How involved you are (GW2-07 8.2, board inv-03): the level, what comes to you and go-with. */
 export function InvolvementTab() {
+  const ceoName = useCeoName();
   const q = useCeoPolicy();
   const save = useSaveCeoPolicy();
   const toast = useToast();
@@ -63,7 +66,8 @@ export function InvolvementTab() {
   const [goWithAsk, setGoWithAsk] = useState(false);
 
   if (q.isPending) return <PageSkeleton label="Loading" />;
-  if (q.error instanceof ApiError && q.error.status === 404) return <Callout tone="info">{X.noCeo}</Callout>;
+  if (q.error instanceof ApiError && q.error.status === 404)
+    return <Callout tone="info">{withCeoName(X.noCeo, ceoName)}</Callout>;
   if (!q.data) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
 
   const saved = q.data.policy;

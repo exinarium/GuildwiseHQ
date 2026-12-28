@@ -1864,7 +1864,7 @@ export function agentAnswerLabel(
 ): string | null {
   if (!item.answeredByAgentName) return null;
   return item.answeredByAgentRole === 'ceo'
-    ? `CEO decision · ${item.answeredByAgentName}`
+    ? `Decided by ${item.answeredByAgentName}`
     : `Answered by ${item.answeredByAgentName}${item.answeredByAgentRole ? ` (${item.answeredByAgentRole})` : ''}`;
 }
 
