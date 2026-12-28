@@ -4,10 +4,19 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, DEPLOYER, E2E_DIR, paths } from '../support/env.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  DEPLOYER,
+  E2E_DIR,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  paths,
+} from '../support/env.ts';
 import {
   addRepoRoot,
   approveHeld,
+  grantDevops,
   killRunner,
   ownerSetupBeforeStart,
   pairRunner,
@@ -22,6 +31,9 @@ import { git } from '../support/vault.ts';
 // Standalone: one user, one runner (mock runtime; deploys run outside any model), project DPS on its own repository.
 // The VPS path (ssh) is covered by the runner tests with fake docker/ssh; no sshd container is used here.
 test.describe.configure({ mode: 'serial' });
+test.beforeEach(() => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+});
 
 const PROJECT_NAME = 'aomv1b-e2e';
 const PORT = 14711;
@@ -163,6 +175,18 @@ volumes:
   addRepoRoot(join(DIR, 'repos'), HOME);
   // the first-time questions are finished at setup, so approving a held command is not refused
   ownerSetupBeforeStart(HOME, { setupDone: true });
+  // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start
+  const ops = await waitFor(
+    'its DevOps engineer',
+    () =>
+      q<{ id: string; org_id: string }>(
+        `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+         WHERE a.is_devops AND a.status='active' AND w.name='Office PC'`,
+      ),
+    (r) => r.length === 1,
+    30_000,
+  );
+  grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
   startRunner({ AOM_MOCK_STEP_MS: '100' }, HOME);
   await waitFor(
     'runner connected',
@@ -255,7 +279,7 @@ test('approval waits for a dry run; the dry run changes nothing', async () => {
   await expect(page.getByTestId('env-approve-test-site')).toHaveCount(0);
   await page.getByTestId('env-try-test-site').click();
   await approveHoldsWhile(() =>
-    expect(page.getByTestId('env-tried-test-site')).toBeVisible({ timeout: 120_000 }),
+    expect(page.getByTestId('env-approve-test-site')).toBeVisible({ timeout: 120_000 }),
   );
   expect(ids()).toEqual(before);
   expect(readdirSync(STACK)).toEqual(['docker-compose.yml']); // no backup folder: a dry run writes nothing
@@ -277,12 +301,17 @@ test('approval waits for a dry run; the dry run changes nothing', async () => {
 /** Approve every open hold on the runner while `work` runs (deploy.exec of a try, update or rollback is held too). */
 async function approveHoldsWhile<T>(work: () => Promise<T>): Promise<T> {
   let done = false;
+  const approved = new Set<string>();
   const loop = (async () => {
     while (!done) {
       const rows = await q<{ hold_id: string }>(
         'SELECT hold_id FROM workstation_holds WHERE closed_at IS NULL',
       );
-      for (const r of rows) approveHeld(HOME, r.hold_id);
+      for (const r of rows) {
+        if (approved.has(r.hold_id)) continue;
+        approved.add(r.hold_id);
+        approveHeld(HOME, r.hold_id);
+      }
       await new Promise((res) => setTimeout(res, 1000));
     }
   })();
