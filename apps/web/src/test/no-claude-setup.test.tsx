@@ -98,6 +98,14 @@ describe('NoClaudeSetup', () => {
     });
   });
 
+  it('asks which AI the team should use', async () => {
+    wrap(<NoClaudeSetup w={ws('none')} canEdit />);
+    await userEvent.click(screen.getByTestId('no-claude-open'));
+    const dialog = screen.getByTestId('no-claude-dialog');
+    expect(dialog).toHaveTextContent('Which AI should your team use?');
+    expect(dialog).not.toHaveTextContent(/your agents/);
+  });
+
   it('an API-key provider needs the key', async () => {
     wrap(<NoClaudeSetup w={ws('none')} canEdit />);
     await userEvent.click(screen.getByTestId('no-claude-open'));

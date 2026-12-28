@@ -95,7 +95,7 @@ export function NoClaudeSetupForm({ w, onClose }: { w: WorkstationDto; onClose: 
       data-testid="no-claude-dialog"
     >
       <fieldset className="flex flex-col gap-1 text-sm">
-        <legend className="mb-1 text-xs font-medium text-subtle">Which AI should your agents use?</legend>
+        <legend className="mb-1 text-xs font-medium text-subtle">Which AI should your team use?</legend>
         <label className="flex items-center gap-2">
           <input
             type="radio"

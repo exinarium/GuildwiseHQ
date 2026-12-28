@@ -22,6 +22,7 @@ import { useRemoveProviderKey, useSetProviderKey } from '../../api/queries/provi
 import { mainSignOut } from '../../lib/ai-accounts.ts';
 import type { PageCtx } from '../../lib/integrations.ts';
 import { canSealHere, newId } from '../../lib/secure.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import {
   type CredentialDraft,
   CredentialFields,
@@ -299,6 +300,7 @@ function AccountRow({
   openOnArrival: boolean;
 }) {
   const toast = useToast();
+  const ceoName = useCeoName();
   const scope = tile.id as AccountScope;
   const kind = tile.integrationKind ? integrationKind(tile.integrationKind) : undefined;
   const [signIn, setSignIn] = useState(false);
@@ -439,7 +441,7 @@ function AccountRow({
         open={promote}
         onOpenChange={setPromote}
         title={`Make ${a.key} the main ${tile.label} account?`}
-        description={`${a.key} takes the place of the main account and the main account becomes ${a.key}: nothing is lost, and doing it again undoes it. Work that uses the main account (the CEO, DevOps, chats, projects without an account) moves with it.${
+        description={`${a.key} takes the place of the main account and the main account becomes ${a.key}: nothing is lost, and doing it again undoes it. Work that uses the main account (${ceoName}, DevOps, chats, projects without an account) moves with it.${
           scope === 'claude-code'
             ? ' Only the Claude sign-in changes places (plugin sign-ins and settings stay), and the computer must be idle: no agent working.'
             : ''

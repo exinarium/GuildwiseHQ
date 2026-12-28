@@ -16,6 +16,8 @@ import { AccountSharing, AiTile, PromoteError } from '../components/integrations
 import { ToastProvider } from '../components/ui.tsx';
 import { type PageCtx, parseFocus } from '../lib/integrations.ts';
 
+vi.mock('../components/ceo/useCeoName.ts', () => ({ useCeoName: () => 'Cora' }));
+
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const WS = ID(10);
 const NOW = '2026-10-14T10:00:00.000Z';
@@ -375,6 +377,8 @@ describe('Integrations > AI runtime: sign in', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('TOY (main account)');
     expect(dialog).toHaveTextContent('WEB (work)');
+    expect(dialog).toHaveTextContent('Work that uses the main account (Cora, DevOps, chats');
+    expect(dialog).not.toHaveTextContent('the CEO');
     expect(dialog).not.toHaveTextContent('OTH');
     expect(dialog).not.toHaveTextContent('KEY');
   });
