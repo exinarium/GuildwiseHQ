@@ -135,10 +135,20 @@ async function buildAndFinalize(c: { id: string; ref: string }): Promise<void> {
     (x) => x?.stage === 'pre_review' || x?.stage === 'review',
     120_000,
   );
-  const move = await api.post(`/api/cards/${c.id}/move`, {
-    data: { toStage: 'finalize', reason: 'review and test done elsewhere' },
-  });
-  expect(move.ok(), await move.text()).toBeTruthy();
+  // the BA refuses an unreviewed lean landing: wait for the reviewer's approval of the built commit first
+  await waitFor(
+    `${c.ref} reviewed`,
+    async () => (await q<any>('SELECT stage, reviewed_sha FROM cards WHERE id=$1', [c.id]))[0],
+    (x) => Boolean(x?.reviewed_sha) || x?.stage === 'finalize',
+    120_000,
+  );
+  const now = (await q<any>('SELECT stage FROM cards WHERE id=$1', [c.id]))[0];
+  if (now?.stage !== 'finalize') {
+    const move = await api.post(`/api/cards/${c.id}/move`, {
+      data: { toStage: 'finalize', reason: 'test done elsewhere' },
+    });
+    expect(move.ok(), await move.text()).toBeTruthy();
+  }
   await waitFor(
     `${c.ref} finalized`,
     async () => (await q<any>('SELECT status FROM cards WHERE id=$1', [c.id]))[0],
