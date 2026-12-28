@@ -16,7 +16,13 @@ import {
   SMTP_URL,
 } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  approveHeld,
+  killRunner,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
@@ -203,6 +209,8 @@ test('setup: a runner with the organization vault, a personal vault with files, 
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Ranking Box', HOME);
+  // the owner's setup choices before the runner's first start
+  if (!IN_AGENT_SESSION) ownerSetupBeforeStart(HOME, { setupDone: true });
   startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
   await waitFor(
     'workstation connected',
@@ -328,6 +336,18 @@ test('the runner merges the personal vault: files under personal/, the interest 
     30_000,
   );
   startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
+  // a merge from another vault can bring any path, also a deploy recipe, so it always waits for a yes on the computer itself
+  const holds = await waitFor(
+    'the vault merge is held on the computer',
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT h.hold_id FROM workstation_holds h JOIN workstations w ON w.id = h.workstation_id
+          WHERE h.kind='vault.delivery' AND h.closed_at IS NULL AND w.name='Ranking Box'`,
+      ),
+    (r) => r.length === 1,
+    60_000,
+  );
+  approveHeld(HOME, holds[0]!.hold_id);
   await waitFor(
     'the merge reached the organization vault',
     async () => originHas(orgVault, 'personal/projects/cabin/PROJECT.md'),
