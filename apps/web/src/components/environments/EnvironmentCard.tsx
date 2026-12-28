@@ -19,8 +19,8 @@ import { useApproveRecipe, useDeploy } from '../../api/queries/delivery.ts';
 import { useCheckTarget } from '../../api/queries/deploy-connect.ts';
 import { openMove, useMoves } from '../../api/queries/deploy-move.ts';
 import { useProbe, useSaveAgain, useSaveSetupDraft, useSetupDryRun } from '../../api/queries/deploy-setup.ts';
-import { ComputerWaitNotice } from '../ComputerWaitNotice.tsx';
 import { type EnvStatusDto, statusKey } from '../../api/queries/environments.ts';
+import { ComputerWaitNotice } from '../ComputerWaitNotice.tsx';
 import { lastManualCheckText } from '../delivery/CiManualActions.tsx';
 import { ConnectServer } from '../delivery/connect/ConnectServer.tsx';
 import { needsReconnect, ReachabilityChip } from '../delivery/connect/ReachabilityChip.tsx';
@@ -175,7 +175,8 @@ export function EnvironmentCard({
   const saveAgain = useSaveAgain(projectId);
   // the last save of this draft was refused on the computer, or its approval ran out: say so and offer it once more
   const saveWait = s.publish?.wait;
-  const saveLost = draft && (saveWait?.state === 'refused' || saveWait?.state === 'expired') ? saveWait : null;
+  const saveLost =
+    draft && (saveWait?.state === 'refused' || saveWait?.state === 'expired') ? saveWait : null;
   // a run of this environment the computer holds for an approval (an update, a try, a rollback)
   const runWait = status?.computerWait ?? null;
 
@@ -309,7 +310,13 @@ export function EnvironmentCard({
         {runWait && (runWait.state === 'held' || runWait.state === 'writing') && (
           <ComputerWaitNotice
             wait={runWait}
-            subject={runWait.what === 'try' ? 'The try steps' : runWait.what === 'rollback' ? 'The rollback steps' : 'The update steps'}
+            subject={
+              runWait.what === 'try'
+                ? 'The try steps'
+                : runWait.what === 'rollback'
+                  ? 'The rollback steps'
+                  : 'The update steps'
+            }
             testId={`env-computer-wait-${env.name}`}
           />
         )}

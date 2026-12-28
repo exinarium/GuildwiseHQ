@@ -171,7 +171,8 @@ function EnvironmentsBody({
   const dirty = !!s.draft?.setup && JSON.stringify(s.draft.setup) !== JSON.stringify(s.current.setup);
   // a save the computer holds, cannot take or refused: the notice says what to do (instead of a bare spinner)
   const publishWaitShown =
-    !!s.publish?.wait && ['held', 'not_connected', 'no_answer', 'refused', 'expired'].includes(s.publish.wait.state);
+    !!s.publish?.wait &&
+    ['held', 'not_connected', 'no_answer', 'refused', 'expired'].includes(s.publish.wait.state);
   const questions = s.proposal?.proposal.questions ?? [];
   const blocking = blockingQuestions(questions);
   const empty = items.length === 0 && !s.current.custom;
@@ -404,17 +405,17 @@ function EnvironmentsBody({
         </Callout>
       )}
       {s.publish?.wait && publishWaitShown && (
-          <ComputerWaitNotice
-            wait={s.publish.wait}
-            testId="setup-publish-wait"
-            onSaveAgain={
-              s.canEdit && s.draft && s.publish.wait.state !== 'held'
-                ? () => void saveAgain.run(s.draft?.setup)
-                : undefined
-            }
-            saveAgainBusy={saveAgain.isPending}
-          />
-        )}
+        <ComputerWaitNotice
+          wait={s.publish.wait}
+          testId="setup-publish-wait"
+          onSaveAgain={
+            s.canEdit && s.draft && s.publish.wait.state !== 'held'
+              ? () => void saveAgain.run(s.draft?.setup)
+              : undefined
+          }
+          saveAgainBusy={saveAgain.isPending}
+        />
+      )}
       {s.publish?.status === 'failed' && !publishWaitShown && (
         <Callout
           tone="danger"

@@ -24,7 +24,8 @@ export interface PublishView {
 }
 
 export const NOT_PICKED_UP = 'The computer did not pick this up in time. Save again.';
-export const SAVE_REFUSED = 'The save was refused on the computer. Nothing was written. Save again to send it once more.';
+export const SAVE_REFUSED =
+  'The save was refused on the computer. Nothing was written. Save again to send it once more.';
 export const SAVE_EXPIRED =
   'The approval on the computer ran out after 24 hours. Nothing was written. Save again to send it once more.';
 

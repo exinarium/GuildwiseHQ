@@ -470,8 +470,10 @@ export async function holdDtosByDeskItem(
 }
 
 /** The rule of every hold view (Desk, card page, approvals page): only the computer's owner sees what it holds. */
-export const maySeeComputerHolds = (viewerId: string | null | undefined, ownerId: string | null | undefined): boolean =>
-  !!viewerId && !!ownerId && viewerId === ownerId;
+export const maySeeComputerHolds = (
+  viewerId: string | null | undefined,
+  ownerId: string | null | undefined,
+): boolean => !!viewerId && !!ownerId && viewerId === ownerId;
 
 /** The newest hold of a command, as a page that waits on it may show it. */
 export interface CommandHold {
@@ -483,7 +485,8 @@ export interface CommandHold {
 
 /** The first-time questions on that computer are not finished (its runner reported the `setup` local step). */
 export const setupPendingOn = (runners: RunnerRegistry, workstationId: string): boolean =>
-  runners.isOnline(workstationId) && !!runners.get(workstationId)?.localSteps?.some((s) => s.kind === 'setup');
+  runners.isOnline(workstationId) &&
+  !!runners.get(workstationId)?.localSteps?.some((s) => s.kind === 'setup');
 
 /** What a page may show of the computer a command waits on when it holds nothing for it (name, connected). */
 export async function waitComputer(

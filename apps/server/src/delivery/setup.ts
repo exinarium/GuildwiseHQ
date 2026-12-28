@@ -118,7 +118,8 @@ async function publishOf(ctx: Ctx, viewerId: string, lp: StoredPublish): Promise
     [lp.commandId],
   );
   const runners = ctx.services.runners;
-  const hold = (await holdsForCommands(ctx.pool, runners, viewerId, [lp.commandId])).get(lp.commandId) ?? null;
+  const hold =
+    (await holdsForCommands(ctx.pool, runners, viewerId, [lp.commandId])).get(lp.commandId) ?? null;
   const wsId = cmd?.workstation_id ?? null;
   const pending = lp.status === 'pending' && !hold;
   return publishView({

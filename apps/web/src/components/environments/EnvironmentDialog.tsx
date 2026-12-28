@@ -871,7 +871,10 @@ export function EnvironmentDialog({
             saving={
               publish.isPending ||
               addTarget.isPending ||
-              (!!published && !written && !failed && (!wait || wait.state === 'sending' || wait.state === 'writing'))
+              (!!published &&
+                !written &&
+                !failed &&
+                (!wait || wait.state === 'sending' || wait.state === 'writing'))
             }
             written={written}
             // a refusal or an expiry is told by the wait notice, not twice
