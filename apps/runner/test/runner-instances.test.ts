@@ -272,7 +272,7 @@ describe('two instances side by side (Linux)', () => {
     expect(f.calls).toContainEqual({ cmd: 'groupadd', args: ['--system', 'guildwise-readers-uat'] });
     expect(f.calls).toContainEqual({ cmd: 'usermod', args: ['-aG', 'guildwise-readers-uat', 'alice'] });
     expect(await adm(['readers', 'add', 'guildwise-runner-prod', '--instance', 'uat'], f.sys)).toBe(1);
-    expect(f.err.join('\n')).toContain("runners never read each other's clones");
+    expect(f.err.join('\n')).toContain("app users never read each other's clones");
   });
 
   it('apply --instance: the dedicated user and service of that instance; current mode is refused', async () => {
@@ -284,7 +284,7 @@ describe('two instances side by side (Linux)', () => {
     expect(
       await adm(['apply', '--instance', 'uat', '--runner-user', 'current', '--user', 'alice'], g.sys),
     ).toBe(1);
-    expect(g.err.join('\n')).toContain('--instance needs the dedicated runner user');
+    expect(g.err.join('\n')).toContain('--instance needs its own app user');
   });
 
   it('verify reports a sudoers file left for its own instance only', async () => {
@@ -292,7 +292,9 @@ describe('two instances side by side (Linux)', () => {
     mkdirSync(join(f.root, '/etc/sudoers.d'), { recursive: true });
     writeFileSync(join(f.root, '/etc/sudoers.d/guildwise-runner-uat_docker'), 'x\n');
     await adm(['verify', '--instance', 'uat'], f.sys);
-    expect(f.err.join('\n')).toContain('/etc/sudoers.d/guildwise-runner-uat_docker gives the runner sudo');
+    expect(f.err.join('\n')).toContain(
+      '/etc/sudoers.d/guildwise-runner-uat_docker gives the Guildwise app sudo',
+    );
     const before = f.err.length;
     await adm(['verify', '--instance', 'prod'], f.sys);
     expect(f.err.slice(before).join('\n')).not.toContain('guildwise-runner-uat_docker');
@@ -309,11 +311,11 @@ describe('migrate-user per instance', () => {
     const before = f.err.length;
     expect(await adm(['migrate-user', '--instance', 'uat', '--from', 'alice'], f.sys)).toBe(1);
     // got past the marker check: the default runner's marker is not the instance's
-    expect(f.err.slice(before).join('\n')).toContain('no runner data at /home/alice/.aom-runner');
+    expect(f.err.slice(before).join('\n')).toContain('no Guildwise app data at /home/alice/.aom-runner');
     expect(await adm(['migrate-user', '--instance', 'uat', '--from', 'guildwise-runner-prod'], f.sys)).toBe(
       1,
     );
-    expect(f.err.join('\n')).toContain("one runner's data is never moved into another");
+    expect(f.err.join('\n')).toContain('the data of one Guildwise app is never moved into another');
     expect(
       await adm(
         ['migrate-user', '--instance', 'uat', '--from', 'alice', '--to', 'guildwise-runner-prod'],
@@ -405,7 +407,10 @@ describe('the runner side: setup and the start-up check', () => {
         policy: { ...uatPolicy, startupRefusal: true, acceptRootEquivalent: true },
         serverRequiresSigned: false,
       }),
-    ).toMatchObject({ action: 'refuse', reason: expect.stringContaining("another runner instance's files") });
+    ).toMatchObject({
+      action: 'refuse',
+      reason: expect.stringContaining('the files of another Guildwise app on this computer'),
+    });
     expect(
       decideStartup({
         facts: clean,
