@@ -261,6 +261,39 @@ test('a failing check shows its one fix, the fix opens the right screen, and pas
   await expect(page.getByRole('heading', { name: 'Code hosting', exact: true })).toBeVisible();
 });
 
+test('a stored report with Off (optional) lines and a state this server does not know loads, and none of them is a problem', async () => {
+  const checks = [
+    { id: 'sandbox', title: 'Private space', detail: 'The private space is ready.', state: 'ok' },
+    { id: 'ai-runtime-sign-in', title: 'Claude', detail: 'Signed in.', state: 'ok' },
+    { id: 'git-host-sign-in', title: 'Code hosting sign-in', detail: 'GitHub is signed in.', state: 'ok' },
+    { id: 'docker-daemon', title: 'Docker', detail: 'Docker is off on this computer.', state: 'optional' },
+    {
+      id: 'yt-dlp',
+      title: 'Video downloader',
+      detail: 'From a newer runner.',
+      state: 'a-state-from-the-future',
+    },
+  ];
+  await q(
+    `UPDATE workstations SET preflight=$2::jsonb, preflight_checked_at=now(), preflight_requested_at=NULL,
+            connected=true, last_seen_at=$3::timestamptz WHERE id=$1`,
+    [ws.up, JSON.stringify(checks), await serverNow()],
+  );
+  const res = await page.request.get('/api/org/health');
+  expect(res.status()).toBe(200);
+  const body = JSON.stringify(await res.json());
+  expect(body).toContain('"optional"');
+  expect(body).not.toContain('a-state-from-the-future');
+  await page.goto('/settings');
+  await expect(page.getByText('Could not check')).toHaveCount(0);
+  const lines = page.getByTestId('health-lines');
+  await expect(lines).toBeVisible();
+  await expect(lines.locator('li', { hasText: 'Code hosting' })).toHaveAttribute('data-tone', 'ok');
+  await expect(
+    lines.locator('li[data-tone="failing"]').filter({ hasText: /Docker|Video downloader/ }),
+  ).toHaveCount(0);
+});
+
 /** Store a runner report on the online computer whose code hosting record is `git`, the rest green. */
 async function reportCodeHosting(git: Record<string, string>): Promise<void> {
   const checks = [
