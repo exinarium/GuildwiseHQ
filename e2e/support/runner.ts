@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
+import { test } from '@playwright/test';
 import { E2E_DIR, IN_AGENT_SESSION, paths, ROOT } from './env.ts';
 import { withWaitBudget } from './wait-budget.ts';
 
@@ -173,6 +174,7 @@ export function addRepoRoot(dir: string, home = paths.runnerData): void {
 
 export function startRunner(extraEnv: Record<string, string> = {}, home = paths.runnerData): ChildProcess {
   assertRunnerBuilt();
+  stopOtherSpecsRunners();
   const out = openSync(logFile(home), 'a');
   const child = spawn('node', [paths.runnerBin, 'start', '--mock', '--data-dir', home], {
     env: runnerEnv(home, extraEnv),
@@ -181,7 +183,7 @@ export function startRunner(extraEnv: Record<string, string> = {}, home = paths.
   });
   closeSync(out);
   current.set(home, child);
-  recordPid(home, child.pid);
+  recordPid(home, child.pid, specFile());
   return child;
 }
 
@@ -194,6 +196,7 @@ export function startScriptedCiRunner(
   extraEnv: Record<string, string>,
   home = paths.runnerData,
 ): ChildProcess {
+  stopOtherSpecsRunners();
   const tsxCli = join(
     dirname(createRequire(join(ROOT, 'package.json')).resolve('tsx/package.json')),
     'dist',
@@ -208,7 +211,7 @@ export function startScriptedCiRunner(
   });
   closeSync(out);
   current.set(home, child);
-  recordPid(home, child.pid);
+  recordPid(home, child.pid, specFile());
   return child;
 }
 
@@ -222,7 +225,91 @@ export function killRunner(signal: NodeJS.Signals = 'SIGKILL', home = paths.runn
     /* already gone */
   }
   current.delete(home);
+  forgetPid(home);
 }
+
+const sleepSync = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+/** A live (not zombie) process in the group: a stopped child of this very process stays a zombie until it is reaped. */
+const groupAlive = (pgid: number): boolean => {
+  try {
+    process.kill(-pgid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform !== 'linux') return true;
+  try {
+    for (const name of readdirSync('/proc')) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        // "pid (comm) state ppid pgrp ...": comm may hold spaces and brackets, so read after the last ")"
+        const rest = readFileSync(`/proc/${name}/stat`, 'utf8').split(') ').pop()?.split(' ') ?? [];
+        if (rest[0] !== 'Z' && Number(rest[2]) === pgid) return true;
+      } catch {
+        /* gone meanwhile */
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+/**
+ * Stop the runner of `home` and wait until its whole process group is gone (SIGTERM, then SIGKILL after `graceMs`), then
+ * forget its pid. Synchronous, because it also runs from a process 'exit' handler. A runner that is ending its shift may
+ * still run the end-of-shift branch check, so it must be gone before the next spec makes branches. `graceMs` is a
+ * cleanup limit, not a test time limit.
+ */
+export function stopRunnerSync(home: string, graceMs = 15_000): void {
+  const pid = current.get(home)?.pid ?? readPids()[home];
+  if (!pid) return;
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    /* already gone */
+  }
+  for (const until = Date.now() + graceMs; groupAlive(pid) && Date.now() < until; ) sleepSync(100);
+  if (groupAlive(pid)) {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+    for (let i = 0; i < 50 && groupAlive(pid); i++) sleepSync(100);
+  }
+  current.delete(home);
+  forgetPid(home);
+}
+
+/** The spec file that is running now ('unknown' outside a test or hook). */
+function specFile(): string {
+  try {
+    return test.info().file;
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Every runner another spec file left behind (also after its failure or a crashed worker) is stopped, and waited for,
+ * before this spec starts a runner: all runners share the toy clone, and a runner that sees a card branch another runner
+ * made during its own shift removes it. The default-home runner (`paths.runnerData`) is left out on purpose: it belongs
+ * to the M1 chain across files (pairing, core-loop, desk, chat ...), which manages it with `stopRunnerAndWait`.
+ */
+export function stopOtherSpecsRunners(): void {
+  const me = specFile();
+  for (const [home, owner] of Object.entries(readAll().owners ?? {}))
+    if (home !== paths.runnerData && owner !== me) stopRunnerSync(home);
+}
+
+// Each Playwright project is one spec file here, in its own worker, and the worker is replaced after a failed test, so
+// the worker's exit is the end of the spec: the runners it started stop with it (the default-home runner lives on, see
+// stopOtherSpecsRunners). If a project ever matches several files, stopOtherSpecsRunners still covers the gap.
+process.once('exit', () => {
+  for (const home of [...current.keys()]) if (home !== paths.runnerData) stopRunnerSync(home);
+});
 
 type ApiGet = { get(url: string): Promise<{ json(): Promise<unknown> }> };
 
@@ -258,7 +345,11 @@ export function killAllRunners(signal: NodeJS.Signals = 'SIGTERM'): void {
 
 /** Global teardown: the policy folders of every runner a spec started (they live as long as the run, restarts need them). */
 export function removeRunnerPolicyDirs(): void {
-  const homes = new Set([...current.keys(), ...Object.keys(readPids())]);
+  const homes = new Set([
+    ...current.keys(),
+    ...Object.keys(readPids()),
+    ...Object.keys(readAll().owners ?? {}),
+  ]);
   for (const h of homes) rmSync(runnerPolicyDir(h), { recursive: true, force: true });
 }
 
@@ -270,10 +361,19 @@ function readPids(): Record<string, number> {
   return { ...(all.runners ?? {}), ...(all.runner ? { [paths.runnerData]: all.runner } : {}) };
 }
 
-function recordPid(home: string, pid: number | undefined): void {
+function recordPid(home: string, pid: number | undefined, owner: string): void {
   const all = readAll();
   if (home === paths.runnerData) all.runner = pid;
   else all.runners = { ...(all.runners ?? {}), [home]: pid };
+  all.owners = { ...(all.owners ?? {}), [home]: owner };
+  writeFileSync(paths.pids, JSON.stringify(all));
+}
+
+/** Drop the pid of `home`; its owner stays, so the global teardown still knows the home (policy folder). */
+function forgetPid(home: string): void {
+  const all = readAll();
+  if (home === paths.runnerData) delete all.runner;
+  else if (all.runners) delete all.runners[home];
   writeFileSync(paths.pids, JSON.stringify(all));
 }
 
