@@ -1,4 +1,5 @@
 import type { IntegrationSessionMsg, IntegrationStatus } from '@aom/shared';
+import { type RunnerUserMode, signInRoute } from '../integrations/ai-connect.ts';
 import type { LoginSpawner } from '../integrations/pty.ts';
 import { LoginSession, type LoginSpec } from '../integrations/session.ts';
 import type { IntegrationFailure } from '../integrations/types.ts';
@@ -17,6 +18,17 @@ export const CONNECT_EXIT = { ok: 0, failed: 2, timeout: 3, noTty: 4 } as const;
 
 export const MAX_TRIES = 3;
 
+/** The one AI sign-in method `connect ai --terminal` starts: the one that can work for this mode and platform. */
+export const aiSignInMethod = (mode: RunnerUserMode, platform: NodeJS.Platform): string =>
+  signInRoute('claude-code', mode, platform).method;
+
+/** Whether the AI CLI runs on this very terminal: macOS with a person at it (input and output both a terminal). */
+export const terminalOwnsSignIn = (
+  platform: NodeJS.Platform,
+  stdinTty: boolean,
+  stdoutTty: boolean,
+): boolean => platform === 'darwin' && stdinTty && stdoutTty;
+
 export interface TerminalLoginDeps {
   target: ConnectTarget;
   /** Whether it is already signed in (asks nothing then). */
@@ -34,6 +46,11 @@ export interface TerminalLoginDeps {
   limitMs?: number;
   /** The integration instance the sign-in is for (GitHub: the host `begin` signs in to); default github.com, or '' for the AI. */
   instance?: string;
+  /**
+   * The CLI runs on this very terminal and reads the code itself (macOS: `script` on the person's terminal): the link is
+   * not printed again and nothing is read here, so two readers never fight over one terminal.
+   */
+  terminalOwnsInput?: boolean;
 }
 
 const signedInDetail = (target: ConnectTarget, st: IntegrationStatus): string =>
@@ -85,7 +102,12 @@ async function oneTry(d: TerminalLoginDeps, step: string): Promise<{ code: numbe
   let asking = false;
   let waitingShown = false;
   let session: LoginSession | undefined;
+  if (d.terminalOwnsInput)
+    d.out(
+      `${step} … Claude opens in this terminal: open the link it shows on any phone or computer, sign in, and paste the code there`,
+    );
   const onMsg = (m: IntegrationSessionMsg): void => {
+    if (d.terminalOwnsInput) return;
     const p = m.prompt;
     if (p?.url && !shown) {
       shown = p.url;

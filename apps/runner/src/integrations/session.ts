@@ -31,6 +31,8 @@ export interface Transcript {
   /** Clean text printed after the last paste was written. */
   sinceInput: string;
   inputs: number;
+  /** The process has ended: a token at the very end of the output is complete (set only in the last look). */
+  ended?: boolean;
 }
 
 export interface LoginSpec {
@@ -45,6 +47,8 @@ export interface LoginSpec {
   /** Called when the login ended: save the result and return the new status, or the reason it failed. */
   finish(r: {
     exitCode: number | null;
+    /** The signal that ended the process, when the spawner knows it. */
+    signal?: string | undefined;
     transcript: Transcript;
     secrets: string[];
   }): Promise<IntegrationStatus | { error: string }>;
@@ -198,18 +202,24 @@ export class LoginSession {
   private async complete(code: number | null): Promise<void> {
     if (this.settled) return;
     this.state = 'completing';
-    const t = this.transcript();
+    const t: Transcript = { ...this.transcript(), ended: true };
     // the token may have been printed after the first look: parse once more
     let secrets = this.secrets;
     try {
-      const again = this.spec.parse(this.transcript());
+      const again = this.spec.parse(t);
       secrets = [...new Set([...secrets, ...(again.secrets ?? [])])];
       if (again.failed && code !== 0) return void this.fail(again.failed);
     } catch {
       // keep what was found
     }
     try {
-      const res = await this.spec.finish({ exitCode: code, transcript: t, secrets });
+      const signal = this.proc?.signal?.();
+      const res = await this.spec.finish({
+        exitCode: code,
+        ...(signal ? { signal } : {}),
+        transcript: t,
+        secrets,
+      });
       if (isStatus(res)) {
         this.status = res;
         this.end('connected');

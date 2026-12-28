@@ -88,6 +88,8 @@ export interface AdapterEnv {
   touchRecheck(): void;
   /** The runner-user mode of this install (`dedicated` OS user, or the `current` user); absent: `current`. */
   runnerUserMode?(): RunnerUserMode;
+  /** The platform the sign-ins run on; absent: this computer's (`process.platform`). Tests inject it. */
+  platform?: NodeJS.Platform;
   /** Sign-ins of the logged-in user found on this computer (facts only); absent: none. */
   foundSignIns?(): Promise<FoundSignIns>;
   /** Installs a missing AI runtime for the runner user; absent: this runner cannot install from the app. */
