@@ -292,7 +292,7 @@ describe('the estimate note', () => {
     );
     expect(
       screen.getByRole('link', { name: 'Set how many agents this computer runs at once' }),
-    ).toHaveAttribute('href', `/workstations?open=${WS}`);
+    ).toHaveAttribute('href', `/settings/computers?open=${WS}#computer-${WS}`);
   });
 
   it('shows once under a computer’s accounts', async () => {

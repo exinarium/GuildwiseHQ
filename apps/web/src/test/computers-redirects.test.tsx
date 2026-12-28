@@ -59,7 +59,8 @@ describe('no link to /workstations', () => {
   const DIRS = ['apps/web/src', 'apps/server/src', 'apps/desktop/src'];
   const SKIP =
     /(\/test\/|\.test\.|\/mocks\/|apps\/web\/src\/api\/|apps\/web\/src\/router\.tsx$|apps\/web\/src\/lib\/computers\.ts$|apps\/web\/src\/help\/pageHelp\.ts$)/;
-  const LINK = /(?<=['"`(}\s=])\/workstations(?![\w.-])/;
+  // A path after a quote, bracket, space or `=`, or after a server address variable (`$ServerUrl/…`, `${SERVER_URL}/…`).
+  const LINK = /(?<=['"`(}\s=]|Url|URL)\/workstations(?![\w.-])/;
   const API = /(\b(get|post|put|del|patch)\b[^\n]*\(\s*[`'"]|\/api\/[\w/:-]*)$/;
   function* files(dir: string): Generator<string> {
     for (const name of readdirSync(dir)) {
@@ -69,6 +70,20 @@ describe('no link to /workstations', () => {
       else if (/\.(ts|tsx|md|sh|ps1|cjs)$/.test(name)) yield p;
     }
   }
+
+  it('recognises page links in code, markdown and installer text, and leaves API calls alone', () => {
+    const isLink = (line: string) => {
+      const m = LINK.exec(line);
+      return !!m && !API.test(line.slice(0, m.index));
+    };
+    expect(isLink('to={`/workstations?open=${id}`}')).toBe(true);
+    expect(isLink('on the [Workstations](/workstations) page')).toBe(true);
+    expect(isLink('Write-Host "  Open $ServerUrl/workstations to see this PC"')).toBe(true);
+    expect(isLink('say "Next: open ${SERVER_URL}/workstations"')).toBe(true);
+    expect(isLink("api.get(`/workstations/${id}/providers`)")).toBe(false);
+    expect(isLink("fetch('/api/workstations')")).toBe(false);
+    expect(isLink('see [Workstations](/help/workstations-and-installer)')).toBe(false);
+  });
 
   it('in the app, the Desk, help, e-mails, the setup page, the installer and the desktop app', () => {
     const found: string[] = [];
