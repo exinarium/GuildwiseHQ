@@ -44,6 +44,7 @@ export function ChatPanel({
   online,
   initialMessage,
   initialDraft,
+  initialDraftKey,
 }: {
   threadId: string;
   /** For conversations that are not in the chat list (the BA's intake chat). */
@@ -53,6 +54,8 @@ export function ChatPanel({
   initialMessage?: string;
   /** Put in the composer for the user to review and send (a prefilled request to the CEO). */
   initialDraft?: string;
+  /** Changes when a new prefill arrives for the same thread (the chat is already open), so the composer takes it. */
+  initialDraftKey?: string;
 }) {
   const chatQuery = useChat(threadId);
   const chat = chatQuery.data;
@@ -68,7 +71,7 @@ export function ChatPanel({
   const ceoName = useCeoName(retiredDevops || retiredBaReports);
   const messages = useThreadMessages(threadId);
   const qc = useQueryClient();
-  const [draft, setDraft, marks] = useDraft(threadId, initialDraft);
+  const [draft, setDraft, marks] = useDraft(threadId, initialDraft, initialDraftKey);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   /** null = idle; otherwise the turn being answered (no segments yet = waiting for the first token). */

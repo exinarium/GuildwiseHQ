@@ -75,7 +75,7 @@ When the four are done the page says **You are set up.** and offers **Go to Home
 The left side of the app holds the main menu. From the top:
 
 - The organization switcher, which lets you change organizations if you belong to several.
-- **Ask Ada or search**: opens the command palette (Ctrl K).
+- **Ask Ada or search**: opens the command palette (Ctrl K), where you can search or ask Ada (Owner).
 - **New project** (Owner and Admin) or **New card** (everyone else).
 - **Home**, **Desk** (questions waiting for you, with their number), **Projects** (every project, with its board, backlog and settings) and **Team** (your agents: hire one at a time, by role).
 - **Business**: **Journeys** and **Apps & forms**.
@@ -92,6 +92,8 @@ On a phone, the bar at the bottom has **Home**, **Projects**, **Ada** (the Owner
 Press **Ctrl K** (Windows, Linux) or **Cmd K** (macOS) anywhere in the app to open the command palette: a search box that finds pages, actions and help topics.
 
 Type what you are looking for: "board", "new card", "contact", or the name of a project, card or agent. It finds every page, also the ones under Settings > More pages, by its new and its old name: "Workstations" finds Computers, "Agents" finds Team and "Forms" finds Apps & forms. Results appear as you type and include actions, pages, projects, cards, agents and desk items. Press Enter to go to the first result, or use the arrow keys to pick one.
+
+As the Owner, once you type something the first result is **Ask Ada: <your text>**. Press Enter (or click it) to open Ada's chat with your text in the message box, ready to send: it is not sent until you send it. To open a search result instead, pick it with the arrow keys or click it.
 
 ## Keyboard shortcuts {#keyboard-shortcuts}
 

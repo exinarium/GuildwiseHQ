@@ -96,12 +96,12 @@ test('Ctrl+K jumps to a card, g d goes to the desk, ? lists the shortcuts', asyn
   await expect(palette).toBeVisible();
   await palette.getByRole('combobox').fill('hotfix');
   await expect(palette.getByText('Urgent hotfix')).toBeVisible();
-  await page.keyboard.press('Enter');
+  await palette.getByRole('option', { name: /Urgent hotfix/ }).click();
   await expect(page).toHaveURL(/\/cards\/POL-1$/);
 
   await page.keyboard.press('Control+k');
   await page.getByTestId('command-palette').getByRole('combobox').fill('Pia');
-  await expect(page.getByTestId('command-palette').getByText('Pia')).toBeVisible();
+  await expect(page.getByTestId('command-palette').getByText('Pia', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('command-palette')).toHaveCount(0);
 
