@@ -53,22 +53,18 @@ test('a new user is shown the tour on the first login, and Skip keeps it away on
 
   // the tourist's organization has no project and setup is open: sign-in ends on the setup hub
   await expect(page).toHaveURL(/\/start$/);
-  // the hub is a bare frame: no tour there; setup is still the next step, so no tour on any other route either
-  await expect(page.getByTestId('tour')).toHaveCount(0);
-  await page.goto('/desk');
-  await expect(page.getByTestId('palette-button')).toBeVisible();
-  await page.waitForTimeout(1500);
+  // the hub is a bare frame: no tour there, and none over the add-a-computer window it links to
   await expect(page.getByTestId('tour')).toHaveCount(0);
   await page.goto('/settings/computers?add=1');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.waitForTimeout(1500);
   await expect(page.getByTestId('tour')).toHaveCount(0);
   expect((await tourRow())?.tour_status).toBe('new');
-  // setup done (a project exists): the tour opens on the normal menu
-  await finishSetup();
+  // the setup page was shown once, so it no longer holds the tour: it opens on the normal menu, even with setup open
   await page.goto('/desk');
   const tour = page.getByTestId('tour');
   await expect(tour).toBeVisible();
+  await finishSetup();
   // the version-1 getting-started video is hidden: the tour opens on Welcome, and no video is shown
   await expect(page.getByTestId('tour-title')).toHaveText('Welcome to Guildwise HQ');
   await expect(page.getByTestId('tour-progress')).toHaveText(/Step 1 of \d+/);
