@@ -299,7 +299,7 @@ export function MobileTabBar({
                 className={chooserRow}
               >
                 <MessagesSquare aria-hidden="true" className="size-5 shrink-0 text-muted" />
-                <ChooserText title={`New chat with ${ceoName}`} sub="Ask or tell your CEO something." />
+                <ChooserText title={`New chat with ${ceoName}`} sub={`Ask or tell ${ceoName} something.`} />
               </button>
             </li>
           )}

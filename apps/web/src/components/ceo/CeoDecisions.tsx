@@ -1,4 +1,4 @@
-import { COMPENSATION_WORDS, type CompensationResult, type DeskItemDto } from '@aom/shared';
+import { COMPENSATION_WORDS, type CompensationResult, DEFAULT_CEO_NAME, type DeskItemDto } from '@aom/shared';
 import { Bot, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -84,7 +84,7 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
   if (!c) return null;
   const chip = reviewChip(c);
   const reply = c.ceoReply ?? null;
-  const ceoName = item.ceoDecision?.ceoName ?? 'the CEO';
+  const ceoName = item.ceoDecision?.ceoName ?? DEFAULT_CEO_NAME;
   const proposed = c.proposedCards ?? [];
   return (
     <div
@@ -233,7 +233,7 @@ export function CeoDecisionItem({
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <Badge tone="violet" icon={<Bot aria-hidden="true" />}>
-          <span data-testid="ceo-decision-badge">CEO decision · {d.ceoName ?? 'CEO'}</span>
+          <span data-testid="ceo-decision-badge">Decided by {d.ceoName ?? DEFAULT_CEO_NAME}</span>
         </Badge>
         {onQuestion && (
           <span className="text-xs text-subtle" data-testid="ceo-decision-resolved">
@@ -462,7 +462,7 @@ export function CeoDecisionCard({
     >
       <span className="min-w-0 flex-1">
         <Badge tone="violet" icon={<Bot aria-hidden="true" />}>
-          CEO decision · {d?.ceoName ?? 'CEO'}
+          Decided by {d?.ceoName ?? DEFAULT_CEO_NAME}
         </Badge>
         <span className="mt-1.5 line-clamp-2 block text-base font-semibold [overflow-wrap:anywhere] text-fg">
           {d?.decision ?? item.title}

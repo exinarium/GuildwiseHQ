@@ -22,6 +22,7 @@ export function useNav() {
     features: org?.features ?? {},
     business,
     terms,
+    ceoName: org?.ceoName ?? undefined,
   });
   return { ...nav, project, canManage, business };
 }

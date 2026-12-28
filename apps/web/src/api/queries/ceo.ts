@@ -13,6 +13,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put, qs } from '../client.ts';
 
+import { meKey } from './auth.ts';
 import { setupKey } from './setup.ts';
 
 export const ceoKey = ['ceo'] as const;
@@ -83,6 +84,8 @@ function useCeoMutation<V, R>(fn: (v: V) => Promise<R>, extra: string[] = []) {
     mutationFn: fn,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ceoKey });
+      // The CEO's name is shown in texts everywhere and comes with `me`: a rename shows at once.
+      void qc.invalidateQueries({ queryKey: meKey });
       for (const key of extra) void qc.invalidateQueries({ queryKey: [key] });
     },
   });

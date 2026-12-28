@@ -86,13 +86,13 @@ function show(
 }
 
 describe('the desk: CEO decisions', () => {
-  it('lists them in their own section with the question, the decision, the reason and "CEO decision · name"', async () => {
+  it('lists them in their own section with the question, the decision, the reason and "Decided by name"', async () => {
     show('owner', [decision(1), decision(2), deskItem({ id: U(5), title: 'Tabs or spaces?' })]);
     const section = await screen.findByTestId('ceo-decisions');
     expect(within(section).getByRole('heading', { name: /CEO decisions/ })).toBeInTheDocument();
     await userEvent.click(within(section).getByTestId(`desk-card-${U(61)}`));
     const first = await screen.findByTestId(`desk-item-${U(61)}`);
-    expect(within(first).getByTestId('ceo-decision-badge')).toHaveTextContent('CEO decision · Johnny');
+    expect(within(first).getByTestId('ceo-decision-badge')).toHaveTextContent('Decided by Johnny');
     expect(within(first).getByTestId('ceo-decision-asked')).toHaveTextContent(
       'Keep dev as the working branch (1)?',
     );
@@ -303,7 +303,7 @@ describe('the desk: CEO decisions', () => {
     setMobile(true);
     show('owner', [decision(1), decision(2)]);
     const card = await screen.findByTestId(`desk-card-${U(61)}`);
-    expect(card).toHaveTextContent('CEO decision · Johnny');
+    expect(card).toHaveTextContent('Decided by Johnny');
     expect(await screen.findByTestId('ceo-decisions-ack-all')).toBeInTheDocument();
     await userEvent.click(card);
     const sheet = await screen.findByTestId('desk-item-view');

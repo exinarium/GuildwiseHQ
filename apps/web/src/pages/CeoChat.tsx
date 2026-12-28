@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import { History, MessageSquareOff, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
@@ -40,7 +41,7 @@ export function CeoChat() {
   const [notice, setNotice] = useState<string | null>(null);
   const asked = useRef(false);
   const hired = !!status.data?.hired && !!status.data.agent;
-  const ceoName = status.data?.agent?.name ?? 'your CEO';
+  const ceoName = status.data?.agent?.name ?? DEFAULT_CEO_NAME;
   usePageTitle(`Chat with ${ceoName}`);
 
   // Find (or create) the standing chat once; `/ceo-chat` then goes to it.

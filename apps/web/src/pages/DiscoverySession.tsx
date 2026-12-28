@@ -1,4 +1,8 @@
-import type { AnswerQuestionRequest, ResolveDiscoveryProposalRequest } from '@aom/shared';
+import {
+  type AnswerQuestionRequest,
+  DEFAULT_CEO_NAME,
+  type ResolveDiscoveryProposalRequest,
+} from '@aom/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Compass, Pause, Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -196,15 +200,15 @@ export function DiscoverySession() {
         </Callout>
       )}
       {s.config.ceoPrep?.state === 'running' && (
-        <Callout tone="info" role="status" title={`${s.ceoName ?? 'The CEO'} is preparing`}>
-          {`The CEO and the analyst are working through the questions first (${s.config.ceoPrep.turns} of at most ${s.config.ceoPrep.cap} answers). You review every answer afterwards.`}
+        <Callout tone="info" role="status" title={`${s.ceoName ?? DEFAULT_CEO_NAME} is preparing`}>
+          {`${s.ceoName ?? DEFAULT_CEO_NAME} and the analyst are working through the questions first (${s.config.ceoPrep.turns} of at most ${s.config.ceoPrep.cap} answers). You review every answer afterwards.`}
         </Callout>
       )}
       {s.config.ceoPrep?.state === 'review' && toReview.length > 0 && (
         <Callout
           tone="info"
           role="status"
-          title={`Review ${toReview.length} CEO answer${toReview.length === 1 ? '' : 's'}`}
+          title={`Review ${toReview.length} answer${toReview.length === 1 ? '' : 's'} from ${s.ceoName ?? DEFAULT_CEO_NAME}`}
         >
           Confirm, edit or override each one below. Nothing counts as your answer until you do.
         </Callout>

@@ -4,6 +4,7 @@ import {
   chipText,
   choiceLabel,
   DECIDED_FOR_YOU,
+  DEFAULT_CEO_NAME,
   type DecidedEntry,
   type DeskItemDto,
   withCeoName,
@@ -22,7 +23,7 @@ import { RepeatsSection } from './RepeatsSection.tsx';
 import { TopicsReportSection } from './TopicReview.tsx';
 import { UndoButton } from './UndoButton.tsx';
 
-export const ceoName = (item: Pick<DeskItemDto, 'ceo'>): string => item.ceo?.agentName ?? 'The CEO';
+export const ceoName = (item: Pick<DeskItemDto, 'ceo'>): string => item.ceo?.agentName ?? DEFAULT_CEO_NAME;
 
 /** "Answered by <name>: <reason> (confidence NN%)" with an Undo for the Owner while it can still be undone. */
 export function CeoAnswered({ item }: { item: DeskItemDto }) {

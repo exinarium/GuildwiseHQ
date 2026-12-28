@@ -44,6 +44,7 @@ export function meFor(role: 'owner' | 'admin' | 'member') {
       planName: 'Business',
       banners: [],
       features: {},
+      ceoName: 'Cora',
     },
     orgs: [],
     visibleProjectIds: [],

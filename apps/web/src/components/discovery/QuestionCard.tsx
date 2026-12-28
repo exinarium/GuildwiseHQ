@@ -1,4 +1,5 @@
 import type { AnswerQuestionRequest, QuestionDto } from '@aom/shared';
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import { Bookmark, CircleHelp, SkipForward } from 'lucide-react';
 import { useState } from 'react';
 import { answerText, SOURCE_LABEL } from '../../lib/discovery.ts';
@@ -65,7 +66,7 @@ export function QuestionCard({
     );
   const proposed = q.proposed;
   const review = q.status === 'proposed';
-  const who = proposed?.byName ?? ceoName ?? 'The CEO';
+  const who = proposed?.byName ?? ceoName ?? DEFAULT_CEO_NAME;
   return (
     <li
       data-testid="question-card"

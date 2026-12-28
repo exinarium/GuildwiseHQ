@@ -14,12 +14,15 @@ export const DECIDED_FOR_YOU = {
   remember: 'Just remember for next time',
   willRemember: 'Ada will remember: ',
   cantUndoChip: "Can't be undone",
-  cantUndoLead: "This can't be undone. Tell Ada what you would have done, and she will do that next time.",
+  cantUndoLead: "This can't be undone. Tell Ada what you would have done, and Ada will do that next time.",
   handledHeading: 'Handled by the team',
 } as const;
 
-/** The CEO's real name in place of "Ada" in the words above. */
-export const withCeoName = (s: string, name: string): string => (name ? s.replaceAll('Ada', name) : s);
+/** The CEO's name when the organization has not given its CEO another name. */
+export const DEFAULT_CEO_NAME = 'Ada';
+
+/** The CEO's real name in place of the whole word "Ada" (never inside a word such as "Adapter"). */
+export const withCeoName = (s: string, name: string): string => (name ? s.replace(/\bAda\b/g, name) : s);
 
 export const DecidedSubjectSchema = z.object({
   kind: z.string(),

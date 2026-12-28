@@ -1,4 +1,5 @@
 import type { DiscoveryProposalDto, DiscoveryStateDto, QuestionDto, ThreadMessageDto } from '@aom/shared';
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 
 export const formatUsd = (n: number): string => `$${n < 10 ? n.toFixed(2) : n.toFixed(n < 100 ? 1 : 0)}`;
 
@@ -39,7 +40,7 @@ export function waitingText(
     case 'facilitator':
       return `${s.facilitatorName} is working`;
     case 'ceo':
-      return `${s.ceoName ?? 'The CEO'} is working on a proposed answer`;
+      return `${s.ceoName ?? DEFAULT_CEO_NAME} is working on a proposed answer`;
     case 'review':
       return "Review the CEO's answers";
     case 'paused':

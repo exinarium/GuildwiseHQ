@@ -4,6 +4,7 @@ import {
   chipText,
   clonePolicy,
   DECIDED_FOR_YOU,
+  DEFAULT_CEO_NAME,
   DEFAULT_CEO_POLICY,
   type DecidedEntry,
   evaluatePolicy,
@@ -82,6 +83,15 @@ const entry = (over: Partial<DecidedEntry> = {}): DecidedEntry => ({
 describe('the Decided for you words and links', () => {
   it('names the CEO in the words', () => {
     expect(withCeoName(DECIDED_FOR_YOU.empty, 'Cora')).toBe('Cora decided nothing for you yesterday.');
+  });
+  it('swaps only the whole word Ada, and keeps the text when no name is given', () => {
+    expect(DEFAULT_CEO_NAME).toBe('Ada');
+    expect(withCeoName("Ada's note on the Adapter", 'Max')).toBe("Max's note on the Adapter");
+    expect(withCeoName('Adaptive Ada', 'Max')).toBe('Adaptive Max');
+    expect(withCeoName('Ada decided.', '')).toBe('Ada decided.');
+    expect(withCeoName(DECIDED_FOR_YOU.cantUndoLead, 'Max')).toBe(
+      "This can't be undone. Tell Max what you would have done, and Max will do that next time.",
+    );
   });
   it('has a chip for each basis', () => {
     expect(chipText(entry())).toBe('Go with your recommendations');

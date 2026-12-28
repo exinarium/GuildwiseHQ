@@ -1,8 +1,9 @@
-import { type CompensationResult, DECIDED_FOR_YOU } from '@aom/shared';
+import { type CompensationResult, DECIDED_FOR_YOU, withCeoName } from '@aom/shared';
 import { useState } from 'react';
 import { useCorrectCeo, useCorrectionOffer } from '../../api/queries/ceo-chat.ts';
 import { Button, Callout, Dialog, ErrorBox, TextArea } from '../ui.tsx';
 import { CompensationOfferBox, CompensationResultView } from './CompensationOffer.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /** What is being corrected: one of the ids, plus words for the dialog. */
 export interface CorrectTarget {
@@ -28,6 +29,7 @@ export interface CorrectTarget {
  * an inverse. The server writes the memory at once.
  */
 export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onClose: () => void }) {
+  const ceoName = useCeoName();
   const correct = useCorrectCeo();
   const [text, setText] = useState('');
   const [makeRule, setMakeRule] = useState(true);
@@ -111,7 +113,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         <div className="flex flex-col gap-3">
           {(target.irreversible || offer) && (
             <p className="text-sm text-muted" data-testid="correct-cant-undo">
-              {DECIDED_FOR_YOU.cantUndoLead}
+              {withCeoName(DECIDED_FOR_YOU.cantUndoLead, ceoName)}
             </p>
           )}
           <TextArea
@@ -123,7 +125,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
           />
           {target.involvementDecisionId && text.trim().length >= 3 && (
             <p className="text-sm text-muted" data-testid="correct-will-remember">
-              {DECIDED_FOR_YOU.willRemember}
+              {withCeoName(DECIDED_FOR_YOU.willRemember, ceoName)}
               {text.trim()}
             </p>
           )}
