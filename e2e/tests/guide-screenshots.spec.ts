@@ -2798,7 +2798,7 @@ cap('release 1.5.0 screens', async () => {
 
   await open(pPage, '/workstations');
   await pPage.getByRole('button', { name: "Retire Pieter's studio laptop", exact: true }).click();
-  const retire = pPage.getByRole('form', { name: 'Retire workstation' });
+  const retire = pPage.getByRole('form', { name: 'Retire computer' });
   await expect(retire.getByTestId('retire-agents')).toContainText('3 agents');
   await expect(retire.getByLabel('Move to', { exact: true })).toBeVisible();
   await snap(pPage, 'ws-retire', { sel: pPage.getByRole('dialog') });

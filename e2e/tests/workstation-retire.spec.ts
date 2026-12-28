@@ -90,7 +90,7 @@ const eventsOf = (type: string, stream: string) =>
 async function openRetire(name: string) {
   await page.goto('/workstations');
   await page.getByRole('button', { name: `Retire ${name}`, exact: true }).click();
-  const form = page.getByRole('form', { name: 'Retire workstation' });
+  const form = page.getByRole('form', { name: 'Retire computer' });
   await expect(form).toBeVisible();
   return form;
 }
@@ -190,7 +190,7 @@ test('AC1/AC2/AC5: retire with "move to Y" in the dialog: every agent is on Y, t
   await expect(list).toContainText('2 agents to hand over');
   await expect(list).toContainText('Alder');
   await expect(list).toContainText('Aspen');
-  await expect(form.getByRole('radio', { name: /Move its agents to another workstation/ })).toBeChecked();
+  await expect(form.getByRole('radio', { name: /Move its agents to another computer/ })).toBeChecked();
   const select = form.getByRole('combobox', { name: 'Move to' });
   const offered = (await select.locator('option').allInnerTexts()).join('\n');
   expect(offered).toContain('Ret New');
@@ -228,7 +228,7 @@ test('AC1/AC2/AC5: retire with "needs a new home": every agent is needs_rehome a
 
 test('an empty workstation retires directly', async () => {
   const form = await openRetire('Ret Empty');
-  await expect(form.getByTestId('retire-no-agents')).toContainText('This workstation has no agents');
+  await expect(form.getByTestId('retire-no-agents')).toContainText('No agents work on this computer');
   await expect(form.getByRole('radio')).toHaveCount(0);
   await form.getByRole('button', { name: 'Retire', exact: true }).click();
   await expect(page.getByText('Ret Empty retired', { exact: true })).toBeVisible();
@@ -242,10 +242,10 @@ test('a removed workstation that still holds agents is listed and its agents are
   expect(await agentRow(agents.fir)).toMatchObject({ workstation_id: ws.gone });
   await page.goto('/workstations');
   const section = page.getByTestId('stranded-workstations');
-  await expect(section).toContainText('Removed workstations with agents');
+  await expect(section).toContainText('Removed computers that still have agents');
   await expect(section).toContainText('Ret Gone');
   await section.getByRole('button', { name: 'Hand over agents of Ret Gone' }).click();
-  const form = page.getByRole('form', { name: 'Retire workstation' });
+  const form = page.getByRole('form', { name: 'Retire computer' });
   await expect(form.getByTestId('retire-unpair-note')).toHaveCount(0);
   await expect(form.getByTestId('retire-agents')).toContainText('Fir');
   await form.getByRole('combobox', { name: 'Move to' }).selectOption(ws.target);
