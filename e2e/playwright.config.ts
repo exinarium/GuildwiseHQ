@@ -229,6 +229,10 @@ const config = defineConfig({
     },
     // Settings "Is everything working?": overview lines, Computers, an offline computer and moving its work (paired mock computers).
     { name: 'settings-health', testMatch: 'settings-health.spec.ts', dependencies: ['auth'] },
+    // Settings > AI accounts: each own computer's Claude, ChatGPT, Gemini and model keys; offline and error states.
+    { name: 'settings-ai-accounts', testMatch: 'settings-ai-accounts.spec.ts', dependencies: ['auth'] },
+    // Disconnect of the main ChatGPT / Gemini sign-in: the confirmation, the refusal note, the row after.
+    { name: 'settings-ai-disconnect', testMatch: 'settings-ai-disconnect.spec.ts', dependencies: ['auth'] },
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run
     // with the mocked web app (playwright.environments-msw.config.ts).
     { name: 'environments', testMatch: 'environments.spec.ts', dependencies: ['pairing'] },
@@ -303,6 +307,8 @@ const config = defineConfig({
     // the one safety choice on Settings > Computers: a scripted computer reports its preset and twelve settings and answers
     // the relayed change (own owner, a same-organization admin)
     { name: 'safety-choice', testMatch: 'safety-choice.spec.ts', dependencies: ['auth'] },
+    // the runner command each computer reports (short, full, none): every page shows that computer's own working command
+    { name: 'runner-command', testMatch: 'runner-command.spec.ts', dependencies: ['auth'] },
     // fr-06 in the desktop app's window: the one safety choice against the runner's app API (the runner's answers played)
     { name: 'desktop-safety', testMatch: 'desktop-safety.spec.ts' },
     { name: 'maintenance-permission', testMatch: 'maintenance-permission.spec.ts', dependencies: ['auth'] },

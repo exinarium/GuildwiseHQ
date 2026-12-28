@@ -3,6 +3,7 @@ import {
   type ApprovalItemDto,
   localStepText,
   type PasskeyRelayDto,
+  type WorkstationDto,
   type WorkstationPasskeyDto,
 } from '@aom/shared';
 import { type PublicKeyCredentialCreationOptionsJSON, startRegistration } from '@simplewebauthn/browser';
@@ -34,6 +35,7 @@ import {
   TextInput,
 } from '../components/ui.tsx';
 import { GroupSteps } from '../components/WorkstationHoldDeskItem.tsx';
+import { RunnerCommand, runnerCommandString } from '../components/workstations/RunnerCommand.tsx';
 import { requestCode } from '../lib/approval-challenge.ts';
 
 /*
@@ -82,9 +84,9 @@ export function WorkstationApprovals() {
         The workstation decides what runs on it. A passkey can approve only routine things: a redeploy at a
         new commit, a recipe change, internet for test services, an environment check that only installs
         checksum-verified tools or script-free dependencies, and a group made only of these. It works only
-        after you trust it on that workstation with <code>guildwise-runner passkey trust</code>, and each
+        after you trust it on that workstation with <RunnerCommand w={ws} sub="passkey trust" />, and each
         approval is bound to that workstation and that exact request. Everything else needs{' '}
-        <code>guildwise-runner approve</code> on the workstation itself.
+        <RunnerCommand w={ws} sub="approve" testId="runner-command-approve" /> on the workstation itself.
       </Callout>
       <div className="flex flex-col gap-5">
         <HeldPanel id={id} approvals={approvals} rpId={passkeys.data?.rpId} support={support} />
@@ -106,6 +108,7 @@ function HeldPanel({
   support: string | null;
 }) {
   const { approve, busy, error } = usePasskeyHeldApproval(id, rpId);
+  const ws = useWorkstations().data?.find((w) => w.id === id);
 
   const data = approvals.data;
   return (
@@ -138,6 +141,7 @@ function HeldPanel({
               error={error?.itemId === item.id ? error.message : null}
               support={support}
               windowPort={data.windowPort ?? null}
+              ws={ws}
               onApprove={() => void approve(item)}
             />
           ))}
@@ -195,6 +199,7 @@ function HeldRow({
   error,
   support,
   windowPort,
+  ws,
   onApprove,
 }: {
   item: ApprovalItemDto;
@@ -203,6 +208,7 @@ function HeldRow({
   error: string | null;
   support: string | null;
   windowPort: number | null;
+  ws: WorkstationDto | undefined;
   onApprove: () => void;
 }) {
   return (
@@ -242,7 +248,7 @@ function HeldRow({
           testId={`local-command-${item.id}`}
           fallback={
             <p className="text-sm text-muted" data-testid={`local-only-${item.id}`}>
-              Confirm on the workstation: <code>guildwise-runner approve {item.id}</code>
+              Confirm on the workstation: <RunnerCommand w={ws} sub={`approve ${item.id}`} />
             </p>
           }
         />
@@ -294,6 +300,7 @@ function PasskeysPanel({
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState<WorkstationPasskeyDto | null>(null);
   const [removing, setRemoving] = useState<WorkstationPasskeyDto | null>(null);
+  const ws = useWorkstations().data?.find((w) => w.id === id);
 
   async function onAdd(e: FormEvent) {
     e.preventDefault();
@@ -358,8 +365,8 @@ function PasskeysPanel({
           )}
           {added && (
             <Callout tone="success" role="status" data-testid="passkey-added">
-              Added. The workstation does not trust it yet: run <code>guildwise-runner passkey trust</code> on
-              the workstation and trust the passkey whose id starts with{' '}
+              Added. The workstation does not trust it yet: run <RunnerCommand w={ws} sub="passkey trust" />{' '}
+              on the workstation and trust the passkey whose id starts with{' '}
               <code>{shortId(added.credentialId)}</code>.
             </Callout>
           )}
@@ -386,7 +393,7 @@ function PasskeysPanel({
         open={!!removing}
         onOpenChange={(o) => !o && setRemoving(null)}
         title={`Remove ${removing?.name ?? 'this passkey'}?`}
-        description="The workstation is told to drop it if it has not trusted it yet. A passkey it already trusts stays until you run guildwise-runner passkey remove on the workstation."
+        description={`The workstation is told to drop it if it has not trusted it yet. A passkey it already trusts stays until you run ${runnerCommandString(ws, 'passkey remove')} on the workstation.`}
         confirmLabel="Remove"
         pending={remove.isPending}
         onConfirm={() => {

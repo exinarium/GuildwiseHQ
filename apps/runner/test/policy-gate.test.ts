@@ -11,6 +11,7 @@ import {
   narrowAccess,
   rememberVaultRemotes,
 } from '../src/policy/gate.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import { passkeyMayApprove } from '../src/policy/passkey-kinds.ts';
 import { DEFAULT_POLICY, type Policy, PolicySchema } from '../src/policy/schema.ts';
 
@@ -473,6 +474,8 @@ describe('release.prepare prompt (R30, review round 2)', () => {
 
 describe('DevOps task prompt shows the grant (round-1 should-fix 4)', () => {
   it('lists the shift kind and the access as it applies here', () => {
+    // the opt-out hint shows this computer's runner command; pin it so a full `sudo -u ...` form cannot match /sudo/
+    resetCliHint('guildwise-runner');
     const d = gateDevopsShift(set({ devops: { agents: { [ORG]: AGENT } } }), {
       orgId: ORG,
       agentId: AGENT,
@@ -485,6 +488,7 @@ describe('DevOps task prompt shows the grant (round-1 should-fix 4)', () => {
     expect(d.action === 'hold' && d.detail).toMatch(/docker\s+asked, NOT allowed here/);
     expect(d.action === 'hold' && d.detail).toMatch(/installs\s+yes/);
     expect(d.action === 'hold' && d.detail).toMatch(/paths\s+\/srv\/app/);
+    resetCliHint();
   });
 });
 

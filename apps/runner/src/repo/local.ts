@@ -5,6 +5,7 @@ import { execa } from 'execa';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 import { commitEnv, resolveCommitIdentity } from '../git/identity.ts';
 import { localOriginsRoot } from '../git/local-origin.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /**
  * `repo.create_local`: the project's code starts in a git repository on this computer, with no git host. A bare
@@ -67,7 +68,7 @@ export class LocalRepoCreator {
     if (!root)
       return {
         ok: false,
-        error: 'this workstation has no repository root: run `guildwise-runner repos add <path>` first',
+        error: `this workstation has no repository root: run \`${cliHint('repos add <path>')}\` first`,
       };
     if (!existsSync(root)) return { ok: false, error: `the repository root ${root} does not exist` };
     const realRoot = realpathSync(root);

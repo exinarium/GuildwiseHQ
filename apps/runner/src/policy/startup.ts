@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { cliHint } from './local-command.ts';
 import type { Policy } from './schema.ts';
 
 /**
@@ -112,8 +113,7 @@ export type StartupDecision =
   | { action: 'warn'; reasons: string[] }
   | { action: 'refuse'; reason: string };
 
-export const STARTUP_FIX =
-  'reinstall with the dedicated runner user (--runner-user dedicated), or confirm on the machine with `guildwise-runner setup` (typed confirmation)';
+export const STARTUP_FIX = `reinstall with the dedicated runner user (--runner-user dedicated), or confirm on the machine with \`${cliHint('setup')}\` (typed confirmation)`;
 
 export function decideStartup(i: {
   facts: HostFacts;
