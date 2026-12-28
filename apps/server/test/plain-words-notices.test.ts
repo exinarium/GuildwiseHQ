@@ -142,8 +142,6 @@ describe('every desk and push notice the server raises uses the plain words', ()
     /^(assistant|runner-gateway|public-api|browser-gateway|data-migrations)\/|^ceo\/(gateway|diagnostics|actions)/;
   /** A file that raises a notice for a person. */
   const RAISES = /\b(DeskItemCreated|raiseOrCoalesce|notifyUsers|notifyOwner)\b/;
-  /** Kept as they are: an end-to-end test looks for this exact title. */
-  const KEPT = ['waits for a workstation`'];
 
   /** How far the brackets of a piece of code are open (strings included: their brackets come in pairs too). */
   const depth = (code: string) => (code.match(/[([{]/g) ?? []).length - (code.match(/[)\]}]/g) ?? []).length;
@@ -212,7 +210,6 @@ describe('every desk and push notice the server raises uses the plain words', ()
       const src = readFileSync(join(SRC, f), 'utf8');
       if (!RAISES.test(src)) continue;
       for (const v of literals(src)) {
-        if (KEPT.some((k) => v.includes(k))) continue;
         const text = clean(v);
         // only the quoted parts: identifiers such as ws.runner_version or workstationName are code, not words
         const quoted = (text.match(/`[^`]*`|'[^'\n]*'|"[^"\n]*"/g) ?? []).join(' ');

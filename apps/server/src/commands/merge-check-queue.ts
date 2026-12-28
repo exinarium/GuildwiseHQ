@@ -1442,7 +1442,7 @@ async function ensurePauseItem(tx: Tx, lane: Lane, cause: PauseCause, body: stri
         subjectKey,
         title:
           cause === 'no_workstation'
-            ? `The merge check of ${lane.branch} waits for a workstation`
+            ? `The merge check of ${lane.branch} waits for a computer`
             : `The merge check of ${lane.branch} is paused`,
         body,
         options: [{ id: 'fixed', label: 'It is fixed: test again' }],
