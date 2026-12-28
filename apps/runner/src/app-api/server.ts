@@ -15,6 +15,7 @@ import {
   type PasskeyRegistration,
   type PasskeyStart,
   PasskeyStartRequestSchema,
+  v1Report,
 } from '@aom/shared';
 
 /**
@@ -163,7 +164,15 @@ export function createAppApi(deps: AppApiDeps): { server: Server; handle: typeof
     }
     try {
       if (req.method === 'GET' && path === 'status') return send(res, 200, await deps.status());
-      if (req.method === 'GET' && path === 'checks') return send(res, 200, await checksOnce());
+      if (req.method === 'GET' && path === 'checks') {
+        // The optional and warning states only for an app that asks for them (an older app's parse would fail).
+        const checks = await checksOnce();
+        return send(
+          res,
+          200,
+          url.searchParams.get('states') === '2' ? checks : { ...checks, report: v1Report(checks.report) },
+        );
+      }
       if (req.method === 'POST' && path === 'fix') {
         const parsed = FixRequestSchema.safeParse(body);
         if (!parsed.success) return send(res, 400, { error: 'bad request' });

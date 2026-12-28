@@ -55,7 +55,7 @@ function setup(
   const fetch: Fetch = async (url, init) => {
     let r: { status: number; body: unknown } = { status: 404, body: {} };
     if (url.endsWith('/app/v1/status')) r = { status: 200, body: STATUS };
-    else if (url.endsWith('/app/v1/checks')) r = { status: 200, body: CHECKS };
+    else if (url.endsWith('/app/v1/checks?states=2')) r = { status: 200, body: CHECKS };
     else if (url.endsWith('/app/v1/safety')) r = safety;
     else if (init.method === 'POST' && url.endsWith('/app/v1/safety/choose')) {
       posts.push(JSON.parse(init.body ?? '{}'));

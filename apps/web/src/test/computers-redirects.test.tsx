@@ -56,7 +56,7 @@ describe('old /workstations addresses', () => {
 /** No page link to the old address is left (API paths `/api/workstations…` and client calls stay). */
 describe('no link to /workstations', () => {
   const ROOT = join(__dirname, '../../../..');
-  const DIRS = ['apps/web/src', 'apps/server/src', 'apps/desktop/src'];
+  const DIRS = ['apps/web/src', 'apps/server/src', 'apps/desktop/src', 'packages/shared/src'];
   const SKIP =
     /(\/test\/|\.test\.|\/mocks\/|apps\/web\/src\/api\/|apps\/web\/src\/router\.tsx$|apps\/web\/src\/lib\/computers\.ts$|apps\/web\/src\/help\/pageHelp\.ts$)/;
   // A path after a quote, bracket, space or `=`, or after a server address variable (`$ServerUrl/…`, `${SERVER_URL}/…`).

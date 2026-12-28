@@ -1,4 +1,18 @@
-import { PREFLIGHT_FIRST_DELAY_MS, PREFLIGHT_INTERVAL_MS, type PreflightReport } from '@aom/shared';
+import {
+  PREFLIGHT_FIRST_DELAY_MS,
+  PREFLIGHT_INTERVAL_MS,
+  PREFLIGHT_STATES_FEATURE,
+  type PreflightReport,
+  v1Report,
+} from '@aom/shared';
+
+/**
+ * The report as this server can read it: the full states for a server that announced `PREFLIGHT_STATES_FEATURE`, the
+ * v1 states for any other (an older server rejects the whole report on a state it does not know).
+ */
+export function reportForServer<R extends PreflightReport>(report: R, features: ReadonlySet<string>): R {
+  return features.has(PREFLIGHT_STATES_FEATURE) ? report : v1Report(report);
+}
 
 /** The first report goes out a minute after `welcome`, then every six hours (shared with the server's health page). */
 export { PREFLIGHT_FIRST_DELAY_MS, PREFLIGHT_INTERVAL_MS };

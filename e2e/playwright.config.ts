@@ -218,6 +218,7 @@ const config = defineConfig({
     { name: 'deploy-move', testMatch: 'deploy-move.spec.ts', dependencies: ['auth'] },
     // Retiring a workstation with agent handover: its own Owner (paired mock workstations, no runner process), an Admin and a Member.
     { name: 'workstation-retire', testMatch: 'workstation-retire.spec.ts', dependencies: ['auth'] },
+    { name: 'workstation-leave', testMatch: 'workstation-leave.spec.ts', dependencies: ['auth'] },
     { name: 'workstation-disk-guard', testMatch: 'workstation-disk-guard.spec.ts', dependencies: ['auth'] },
     {
       name: 'workstation-model-switch',

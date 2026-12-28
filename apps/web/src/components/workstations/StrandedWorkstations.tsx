@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAgentHomes } from '../../api/queries/agent-move.ts';
 import { useCanManageOrg } from '../../lib/orgRole.ts';
+import { unlinkReasonText } from '../../lib/unlinkReason.ts';
 import { MoveAllAgentsDialog } from '../agents/MoveAllAgentsDialog.tsx';
 import { Button } from '../ui.tsx';
 import { RetireWorkstationDialog } from './RetireWorkstationDialog.tsx';
@@ -25,8 +26,15 @@ export function StrandedWorkstations() {
             key={h.id}
             className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
           >
-            <span>
-              {h.name} ({h.ownerName}), {h.agentCount} {h.agentCount === 1 ? 'agent' : 'agents'}
+            <span className="flex flex-col gap-0.5">
+              <span>
+                {h.name} ({h.ownerName}), {h.agentCount} {h.agentCount === 1 ? 'agent' : 'agents'}
+              </span>
+              {unlinkReasonText(h.unlinkedBy) && (
+                <span className="text-xs text-muted" data-testid="stranded-reason">
+                  {unlinkReasonText(h.unlinkedBy)}
+                </span>
+              )}
             </span>
             <div className="flex flex-col gap-2 sm:flex-row">
               <Button

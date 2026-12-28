@@ -35,7 +35,7 @@ function setup(o: { involvement: unknown; answer?: { status: number; body: unkno
   const fetch: Fetch = async (url, init) => {
     let r: { status: number; body: unknown } = { status: 404, body: {} };
     if (url.endsWith('/app/v1/status')) r = { status: 200, body: STATUS };
-    else if (url.endsWith('/app/v1/checks')) r = { status: 200, body: CHECKS };
+    else if (url.endsWith('/app/v1/checks?states=2')) r = { status: 200, body: CHECKS };
     else if (url.endsWith('/app/v1/involvement')) r = { status: 200, body: involvement };
     else if (init.method === 'POST') {
       posts.push({ url: url.slice(url.indexOf('/app/v1/')), body: JSON.parse(init.body ?? '{}') });

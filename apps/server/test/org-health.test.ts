@@ -70,6 +70,27 @@ describe('organization health', () => {
     expect(c.preflight.checks.map((x: any) => x.id)).toEqual(['sandbox', 'git-host-sign-in']);
   });
 
+  it('serves a stored report with the optional, warning and an unknown state (never a 500)', async () => {
+    await reset();
+    const checks = [
+      { id: 'docker-daemon', title: 'Docker', detail: 'Off.', state: 'optional' },
+      { id: 'pinned-fetch', title: 'Pinned downloads', detail: 'gpg is missing.', state: 'warning' },
+      { id: 'claude-cli', title: 'AI sign-in', detail: 'Sign in.', state: 'needs_you', fixId: 'sign-in-ai' },
+      { id: 'repos', title: 'Repositories', detail: 'Later.', state: 'some-newer-state' },
+    ];
+    await q(`UPDATE workstations SET preflight=$1::jsonb, preflight_checked_at=now() WHERE id=$2`, [
+      JSON.stringify(checks),
+      w.workstationId,
+    ]);
+    const c = await mine();
+    expect(c.preflight.checks.map((x: any) => [x.id, x.state])).toEqual([
+      ['docker-daemon', 'optional'],
+      ['pinned-fetch', 'warning'],
+      ['claude-cli', 'needs_you'],
+      ['repos', 'optional'],
+    ]);
+  });
+
   it('asks connected capable computers once a minute on Check again', async () => {
     await q(`DELETE FROM runner_commands`);
     await q(`UPDATE workstations SET preflight_requested_at=NULL`);

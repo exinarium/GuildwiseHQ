@@ -234,9 +234,14 @@ test('the computer check list follows the installer live: waiting, passed, faile
   await expect(page.getByTestId('check-approval-passkey')).not.toContainText('Failed');
   await page.screenshot({ path: join(paths.vaults, 'installer-checks.png'), fullPage: true });
 
-  // an invalid check (bad id, unknown state) is rejected and changes nothing
+  // a bad id is rejected and changes nothing
   expect((await reportCheck(token, 'Bad Id!', 'ok', 'x')).status).toBe(400);
-  expect((await reportCheck(token, 'git', 'nonsense', 'x')).status).toBe(400);
+  await expect(page.getByTestId('computer-checks').locator('li')).toHaveCount(3);
+  // a state this server does not know (a newer runner) is accepted and shown as optional, never as a problem
+  expect((await reportCheck(token, 'git', 'nonsense', 'x')).status).toBe(200);
+  await expect(page.getByTestId('check-git')).toHaveAttribute('data-state', 'optional');
+  await expect(page.getByTestId('check-git')).not.toContainText('Failed');
+  await expect(page.getByTestId('check-git')).not.toContainText('Needs you');
   await expect(page.getByTestId('computer-checks').locator('li')).toHaveCount(3);
 });
 

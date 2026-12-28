@@ -33,6 +33,25 @@ describe('ComputerChecklist', () => {
     }
   });
 
+  it('shows an optional check as Off with its sentence and no danger colour, a warning as Warning', () => {
+    render(
+      <ComputerChecklist
+        checks={[
+          check('docker-daemon', 'optional', 'Off: this runner does not use Docker.'),
+          check('repos', 'optional', 'No projects yet.'),
+          check('sealing-key', 'warning', 'No key file.'),
+        ]}
+      />,
+    );
+    const docker = screen.getByTestId('check-docker-daemon');
+    expect(docker).toHaveTextContent('Off');
+    expect(docker).not.toHaveTextContent('Needs you');
+    expect(docker.querySelector('.text-danger')).toBeNull();
+    expect(screen.getByTestId('check-repos')).toHaveTextContent('No projects yet.');
+    expect(screen.getByTestId('check-sealing-key')).toHaveTextContent('Warning');
+    expect(screen.getByTestId('check-sealing-key').querySelector('.text-danger')).toBeNull();
+  });
+
   it('updates in place when a failed check is fixed', () => {
     const { rerender } = render(<ComputerChecklist checks={[check('sandbox', 'failed', 'Cannot start.')]} />);
     expect(screen.getByTestId('check-sandbox')).toHaveTextContent('Failed');

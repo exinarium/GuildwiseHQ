@@ -337,7 +337,7 @@ import { markOverrideRequestSent, pendingOverrideRequest } from './direct/backen
 import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';
 import { realDoctorProbes } from './doctor/probes.ts';
-import { PreflightReporter } from './doctor/reporter.ts';
+import { PreflightReporter, reportForServer } from './doctor/reporter.ts';
 import { buildReport, evaluateDoctor } from './doctor/run.ts';
 import { type AppTokenSource, brokerTokenSource } from './external/app-token.ts';
 import { ExternalAdapters } from './external/index.ts';
@@ -1073,7 +1073,7 @@ export class Runner {
         buildReport(
           await evaluateDoctor(realDoctorProbes({ root: this.paths.root, paths: this.paths, others: [] })),
         ),
-      send: (report) => this.client.send('preflight.report', report),
+      send: (report) => this.client.send('preflight.report', reportForServer(report, this.serverFeatures)),
       log: this.log,
     });
     this.readiness = new ReadinessLog(this.paths.readiness);

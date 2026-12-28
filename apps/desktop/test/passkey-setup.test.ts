@@ -64,7 +64,7 @@ function setup(
     if (url.endsWith('/passkey') || url.includes('/passkey/')) calls.push(call);
     let r: Reply;
     if (url.endsWith('/app/v1/status')) r = { status: 200, body: STATUS };
-    else if (url.endsWith('/app/v1/checks')) r = { status: 200, body: current };
+    else if (url.endsWith('/app/v1/checks?states=2')) r = { status: 200, body: current };
     else if (init.method === 'POST' && url.endsWith('/app/v1/passkey'))
       r = startReplies[Math.min(starts++, startReplies.length - 1)] as Reply;
     else if (init.method === 'GET' && url.includes('/app/v1/passkey/'))

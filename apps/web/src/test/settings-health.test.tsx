@@ -64,6 +64,30 @@ describe('buildHealthLines', () => {
     expect(lines[5]?.detail).toBe('Created on Studio');
   });
 
+  it('counts off (optional) records as nothing to do, and a warning as a waiting line, never failing', () => {
+    const off = (id: string, title: string, detail: string) => ({
+      id,
+      title,
+      detail,
+      state: 'optional' as const,
+    });
+    const quiet = computer();
+    quiet.preflight?.checks.splice(
+      3,
+      1,
+      off('docker-daemon', 'Docker', 'Off: this runner does not use Docker.'),
+      off('repos', 'Repositories', 'No projects yet.'),
+      off('pinned-fetch', 'Pinned downloads', 'gpg is not installed.'),
+    );
+    const lines = buildHealthLines(data([quiet]), NOW);
+    expect(lines.every((l) => l.tone === 'ok' && !l.fix)).toBe(true);
+    const warned = computer();
+    warned.preflight?.checks.push({ id: 'sealing-key', title: 'Sealing key', detail: 'x', state: 'warning' });
+    const tones = buildHealthLines(data([warned]), NOW).map((l) => l.tone);
+    expect(tones).toContain('waiting');
+    expect(tones).not.toContain('failing');
+  });
+
   it('gives a failing line exactly one fix (s-02)', () => {
     const c = computer();
     c.preflight?.checks.splice(2, 1, {

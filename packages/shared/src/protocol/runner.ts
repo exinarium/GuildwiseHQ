@@ -254,6 +254,11 @@ export const WS_CLOSE = { unauthorized: 4401, forbidden: 4403, superseded: 4409 
 /** The close reason of a 4403 sent because the workstation was unpaired in the web app: the runner then stops cleanly. */
 export const UNPAIRED_CLOSE_REASON = 'workstation unpaired';
 export const HEARTBEAT_SEC = 15;
+/**
+ * Path of the one-shot leave socket: the runner says its computer leaves (on uninstall) and the server unlinks it. Same
+ * subprotocol and Authorization header as `/api/runner/ws`; the socket is never registered and never given work.
+ */
+export const RUNNER_LEAVE_PATH = '/api/runner/leave';
 
 const msg = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
   z.object({
@@ -2290,7 +2295,34 @@ export const HelloSchema = msg('hello', {
   setupPending: z.boolean().optional(),
   /** easy-runner-setup: the CLI prefix of this runner's copy-paste commands and its approvals page (or why it did not start). */
   local: HelloLocalSchema.optional().catch(undefined),
+  /**
+   * This connection only says the computer leaves (sent on `RUNNER_LEAVE_PATH` only); it runs nothing. The runner socket
+   * refuses a hello that carries it.
+   */
+  purpose: z.literal('leave').optional(),
 });
+/** Runner -> server, leave socket only: unlink this workstation (after a signed hello with purpose 'leave'). */
+export const WorkstationLeaveSchema = msg('workstation.leave', {});
+/** Why the leave socket refused (a string on the wire, so a newer reason never fails an older runner's parse). */
+export const LEAVE_REFUSALS = [
+  'hello_first',
+  'not_leave_hello',
+  'not_signed',
+  'not_a_runner',
+  'server_error',
+] as const;
+export type LeaveRefusal = (typeof LEAVE_REFUSALS)[number];
+/** Server -> runner, leave socket only: the answer to `workstation.leave`; the server closes the socket after it. */
+export const WorkstationLeftSchema = msg('workstation.left', {
+  ok: z.boolean(),
+  /** ok: the workstation was already unlinked before this request. */
+  alreadyUnlinked: z.boolean().optional(),
+  /** Not ok: why (`LEAVE_REFUSALS`). */
+  reason: z.string().max(80).optional(),
+});
+/** What the leave socket accepts from the runner. Never part of `RunnerToServerSchema`. */
+export const LeaveRunnerToServerSchema = z.discriminatedUnion('type', [HelloSchema, WorkstationLeaveSchema]);
+export type WorkstationLeft = z.infer<typeof WorkstationLeftSchema>;
 export const OutboxFlushedSchema = msg('outbox.flushed', {});
 export const HeartbeatSchema = msg('heartbeat', {
   activeShifts: z.array(z.string()),
@@ -2391,6 +2423,11 @@ export const PreflightReportMsgSchema = msg('preflight.report', {
   checkedAt: z.iso.datetime(),
 });
 export type PreflightReportMsg = z.infer<typeof PreflightReportMsgSchema>;
+/**
+ * Announced in `welcome.features` by a server that reads the `optional` and `warning` check states. A runner sends any
+ * other server its report through `v1Report` (an older server rejects the whole report on an unknown state).
+ */
+export const PREFLIGHT_STATES_FEATURE = 'preflight-states:2';
 /** Announced in `hello.capabilities` by a runner with the tool manager (trusted list, per-tool Desk requests). */
 export const TOOL_MANAGER_CAPABILITY = 'tool-manager:1';
 /** Announced in `welcome.features` by a server that sends the organization's tool policy with install requests. */

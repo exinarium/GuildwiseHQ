@@ -18,6 +18,7 @@ import {
 import { blockReason, type PageCtx } from '../../lib/integrations.ts';
 import { sealIntegration } from '../../lib/runner-seal.ts';
 import { canSealHere, newId } from '../../lib/secure.ts';
+import { GitHubAfterSignIn } from '../github/GitHubAfterSignIn.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
 import { Button, Callout, Dialog, ErrorBox, TextInput } from '../ui.tsx';
 import { SignInSession } from './SignInSession.tsx';
@@ -198,6 +199,16 @@ export function ConnectDialog({
   };
 
   const title = `Connect ${kind.label}${instance && multi ? ` (${instance})` : ''}`;
+  // GitHub: the two questions straight after the sign-in (Skip and Close leave; nothing is sent)
+  const afterSignIn =
+    kind.id === 'github' ? (
+      <GitHubAfterSignIn
+        workstationId={ctx.workstationId}
+        workstationName={ctx.workstationName}
+        host={multi ? instance : ''}
+        onDone={() => onOpenChange(false)}
+      />
+    ) : null;
   const failed = rState === 'failed' || rState === 'expired';
 
   return (
@@ -217,12 +228,14 @@ export function ConnectDialog({
             instance={multi ? instance : ''}
             sessionId={sessionId}
             onClose={() => onOpenChange(false)}
+            connectedExtra={afterSignIn}
           />
         ) : rState === 'done' ? (
           <>
             <Callout tone="success" role="status" data-testid="connect-result">
               Connected{result.data?.status?.account ? ` as ${result.data.status.account}` : ''}.
             </Callout>
+            {afterSignIn}
             <div className="flex justify-end">
               <Button variant="primary" onClick={() => onOpenChange(false)}>
                 Close
