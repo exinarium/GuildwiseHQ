@@ -1,6 +1,6 @@
 import { CheckCircle2, ChevronRight, CircleAlert, CircleDashed, Clock } from 'lucide-react';
 import { Link } from 'react-router';
-import { Button, ButtonLink, cx } from '../ui.tsx';
+import { Button, ButtonLink, CheckingIndicator, cx } from '../ui.tsx';
 import { type HealthLine, SECTION_PATH } from './lines.ts';
 
 const ICON = {
@@ -18,10 +18,15 @@ export function HealthLines({
 }: {
   lines: HealthLine[];
   onCheckAgain: () => void;
+  /** A "Check again" is running: its buttons wait and the list is busy. */
   checking: boolean;
 }) {
   return (
-    <ul className="divide-y divide-line rounded-[10px] border border-line" data-testid="health-lines">
+    <ul
+      className="divide-y divide-line rounded-[10px] border border-line"
+      data-testid="health-lines"
+      aria-busy={checking}
+    >
       {lines.map((l) => (
         <li
           key={l.key}
@@ -32,9 +37,14 @@ export function HealthLines({
           {ICON[l.tone]}
           <div className="min-w-0 flex-1">
             <div className="font-medium">{l.title}</div>
-            <div className={cx('text-sm', l.tone === 'failing' ? 'text-danger' : 'text-subtle')}>
-              {l.detail}
-            </div>
+            {l.checking ? (
+              // the page's status area speaks for the check: the lines do not announce each
+              <CheckingIndicator announce={false} label={l.detail} data-testid={`health-checking-${l.key}`} />
+            ) : (
+              <div className={cx('text-sm', l.tone === 'failing' ? 'text-danger' : 'text-subtle')}>
+                {l.detail}
+              </div>
+            )}
           </div>
           {l.fix ? (
             l.fix.to ? (

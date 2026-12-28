@@ -48,6 +48,7 @@ import {
 } from '../ui.tsx';
 import { supportsBackends } from '../workstations/ModelProviders.tsx';
 import { NoClaudeSetup } from '../workstations/NoClaudeSetup.tsx';
+import { RunnerCommand } from '../workstations/RunnerCommand.tsx';
 import {
   install,
   lastKnown,
@@ -450,7 +451,12 @@ function OwnComputerAi({
   const online = page ? page.runner.connected : summary.connected;
   const old = !!page && (page.legacy || page.runner.integrationsVersion === null);
   const ctx: PageCtx | null = page
-    ? { workstationId: summary.id, workstationName: page.workstation.name, page }
+    ? {
+        workstationId: summary.id,
+        workstationName: page.workstation.name,
+        page,
+        runner: w?.localAuthority ?? null,
+      }
     : null;
   const facts = aiServiceFacts(page?.integrations, d.data?.tiles);
   return (
@@ -485,7 +491,7 @@ function OwnComputerAi({
             )}
             {!old && page.runner.policy && !page.runner.policy.allowWeb && (
               <Callout tone="info" data-testid="ai-web-off">
-                {webOffNote}
+                {webOffNote} (<RunnerCommand w={w ?? null} sub="integrations allow-web on" />)
               </Callout>
             )}
             <PromoteError lastPromote={d.data?.lastPromote ?? null} />

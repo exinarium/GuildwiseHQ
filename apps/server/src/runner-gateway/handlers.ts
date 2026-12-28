@@ -32,6 +32,7 @@ import {
   SAFETY_STATE_FEATURE,
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
+  SHORT_CLI_FEATURE,
   streamId,
   TOOL_POLICY_FEATURE,
 } from '@aom/shared';
@@ -1627,6 +1628,7 @@ export class RunnerHandlers {
         RELAY_FORGE_HINT_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
         TOOL_POLICY_FEATURE,
+        SHORT_CLI_FEATURE,
         DISK_GUARD_FEATURE,
       ],
       // The owner's low-disk limits (null: not chosen; the runner's config or the default applies).

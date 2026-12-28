@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { delimiter, join } from 'node:path';
 import { adminCommand } from '../setup/admin-command.ts';
+import { cliHint } from './local-command.ts';
 import type { Policy } from './schema.ts';
 import { writeFileAtomic } from './store.ts';
 
@@ -236,5 +237,5 @@ export function writeDockerChoice(
 /** A notice when the sealed mode differs from the one last accepted; null otherwise. */
 export function dockerChoiceNotice(rec: DockerChoice | null, p: DockerFields): string | null {
   if (!rec || rec.docker === p.docker) return null;
-  return `the Docker choice changed from ${rec.docker} to ${p.docker} since ${rec.by} on ${rec.at}, without a change accepted in setup; check it, then run guildwise-runner setup to confirm it`;
+  return `the Docker choice changed from ${rec.docker} to ${p.docker} since ${rec.by} on ${rec.at}, without a change accepted in setup; check it, then run ${cliHint('setup')} to confirm it`;
 }

@@ -2443,6 +2443,11 @@ export const TOOL_MANAGER_CAPABILITY = 'tool-manager:1';
 /** Announced in `welcome.features` by a server that sends the organization's tool policy with install requests. */
 export const TOOL_POLICY_FEATURE = 'tool-policy:1';
 /**
+ * Announced in `welcome.features` by a server whose local-command grammar accepts the per-runner short command
+ * (`guildwise-runner-uat approve <id>`). The runner puts the short prefix into held items and local steps only then.
+ */
+export const SHORT_CLI_FEATURE = 'short-cli:1';
+/**
  * `tool.request` (acked): the runner asks on the Desk before installing a tool. No URL and no path: the server only
  * names the tool; the runner installs only a request it raised itself.
  */

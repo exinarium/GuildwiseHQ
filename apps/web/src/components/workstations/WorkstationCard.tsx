@@ -16,6 +16,7 @@ import { offlineNotice } from '../../lib/workstations.ts';
 import { MoveAllAgentsDialog } from '../agents/MoveAllAgentsDialog.tsx';
 import { DevOpsPanel } from '../DevOpsPanel.tsx';
 import { ChecksBlock, HealthRows, OfflinePanel, SafetyButton } from '../health/ComputerHealth.tsx';
+import type { CheckPhase } from '../health/checkRun.ts';
 import { isOffline } from '../health/lines.ts';
 import { JiraStatusLine } from '../JiraStatusLine.tsx';
 import { ApprovalsLink } from '../LocalCommand.tsx';
@@ -136,11 +137,14 @@ export function WorkstationCard({
   onExpandedChange,
   health,
   cli = null,
+  checkPhase = 'idle',
 }: {
   w: WorkstationDto & { ownerEmail?: string };
   admin?: boolean;
   /** The health report entry of this computer (Settings > Computers): summary rows, checks and the uninstall panel. */
   health?: HealthComputer;
+  /** Whether a check of this computer is running (`useCheckPhases`): shown on its checks. */
+  checkPhase?: CheckPhase;
   /** The runner's own command prefix on this computer, for the uninstall panel. */
   cli?: string | null;
   /** Controlled by the page (remembered per user); a card used alone keeps its own state, collapsed at first. */
@@ -332,7 +336,7 @@ export function WorkstationCard({
         </div>
         <DiskSpaceStatus w={w} />
         {health && (offline ? <OfflinePanel c={health} /> : <HealthRows c={health} />)}
-        {health && <ChecksBlock c={health} />}
+        {health && <ChecksBlock c={health} phase={checkPhase} />}
         {health && <SafetyButton c={health} offline={offline} />}
         {/* keyed by the prefix: it arrives after the card, and the choices start from it */}
         {health?.canManage && <UninstallPanel key={cli ?? ''} c={health} cli={cli} />}

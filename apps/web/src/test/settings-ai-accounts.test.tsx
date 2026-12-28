@@ -29,8 +29,8 @@ interface Srv {
   tiles: Record<string, AiRuntimeTile[] | 'fail'>;
   online: boolean;
   health: HealthComputer[] | 'fail';
+  ws: unknown[];
   calls: Array<{ method: string; url: string; body?: Record<string, unknown> }>;
-  ws?: unknown[];
   /** Agents on the computer that use a main login (`mainAccountAgents`). */
   agents?: Array<{ scope: string; agentId: string; name: string }>;
   /** What a request poll answers (default: done). */
@@ -160,6 +160,7 @@ beforeEach(async () => {
     tiles: { [WS]: noneTiles() },
     online: true,
     health: [],
+    ws: [],
     calls: [],
   };
   vi.stubGlobal(
@@ -378,6 +379,68 @@ describe('Settings > AI accounts: states', () => {
     await user.click(await toggle('chatgpt'));
     expect(await screen.findByTestId('ai-signin-codex-main')).toBeDisabled();
     expect(screen.getByTestId('ai-signin-codex-main')).toHaveAttribute('title', 'Desk is offline.');
+  });
+
+  it('web changes turned off: shows the command that computer reported, per computer', async () => {
+    const authority = (cli: string, shortCli: string | null) => ({
+      localPolicy: true,
+      setupPending: false,
+      startupRefused: null,
+      held: [],
+      cli,
+      shortCli,
+    });
+    const off = { policy: { allowWeb: false, primaryPairing: true, machineScopeFromWeb: 'primary' } };
+    srv.own = [summary(WS), summary(WS2)];
+    srv.page[WS] = makePage(WS, [], off);
+    srv.page[WS2] = makePage(WS2, [], off);
+    srv.tiles[WS2] = noneTiles();
+    srv.ws = [
+      {
+        id: WS,
+        userId: ID(1),
+        name: 'Desk',
+        connected: true,
+        localAuthority: authority(
+          'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner',
+          null,
+        ),
+      },
+      {
+        id: WS2,
+        userId: ID(1),
+        name: 'Laptop',
+        connected: true,
+        localAuthority: authority(
+          'sudo -u guildwise-runner-uat -H /var/guildwise-runner-uat/.local/bin/guildwise-runner',
+          'guildwise-runner-uat',
+        ),
+      },
+    ];
+    renderIt();
+    const desk = await screen.findByTestId(`ai-computer-${WS}`);
+    const laptop = await screen.findByTestId(`ai-computer-${WS2}`);
+    await waitFor(() =>
+      expect(within(desk).getByTestId('ai-web-off')).toHaveTextContent(
+        'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner integrations allow-web on',
+      ),
+    );
+    await waitFor(() =>
+      expect(within(laptop).getByTestId('ai-web-off')).toHaveTextContent(
+        'guildwise-runner-uat integrations allow-web on',
+      ),
+    );
+    expect(within(laptop).getByTestId('ai-web-off')).not.toHaveTextContent('sudo');
+  });
+
+  it('web changes turned off: an unknown command never shows the bare short form', async () => {
+    srv.page[WS] = makePage(WS, [], {
+      policy: { allowWeb: false, primaryPairing: true, machineScopeFromWeb: 'primary' },
+    });
+    renderIt();
+    const note = await screen.findByTestId('ai-web-off');
+    expect(within(note).getByTestId('runner-command')).toHaveAttribute('data-known', 'false');
+    expect(note).not.toHaveTextContent(/(^|\s|\()guildwise-runner integrations/);
   });
 
   it('shows an error inside the card when a computer cannot be loaded, not an empty frame', async () => {

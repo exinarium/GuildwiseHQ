@@ -20,6 +20,8 @@ const OTHER = {
   password: 'safetyadm-password-12345',
 };
 const PC = 'Safety PC';
+/** The end of the help line shown wherever a computer's runner command is not known. */
+const UNKNOWN_COMMAND_HELP = 'Settings › Computers shows the exact command of each computer.';
 
 type Frame = { type: string; id: string; [k: string]: unknown };
 
@@ -262,8 +264,14 @@ test('with the reported state: the preset row reads "Balanced · 12 settings"; t
   await expect(balanced).toContainText('Most people choose this');
   const ask = d.getByRole('button', { name: `Ask for the passkey on ${PC}` });
   await expect(ask).toBeDisabled();
-  // Docker, yt-dlp and the test browser are set in the terminal only
-  await expect(d.getByText('Change it in the terminal: guildwise-runner setup')).toHaveCount(3);
+  // Docker, yt-dlp and the test browser are set in the terminal only. This computer reported no runner command (its
+  // hello has no `local`), so the rows show the placeholder and one help line says how to find it, never a bare
+  // `guildwise-runner setup` that would not work on a dedicated runner user
+  await expect(d.getByText('Change it in the terminal: <runner command> setup', { exact: true })).toHaveCount(
+    3,
+  );
+  await expect(d.getByText('guildwise-runner setup')).toHaveCount(0);
+  await expect(d.getByTestId('safety-readonly-help')).toContainText(UNKNOWN_COMMAND_HELP);
   // the keyboard does not pick one either: no preset has the focus when the sheet opens, so Enter cannot press one
   const focusedPreset = await page.evaluate(
     () => document.activeElement?.getAttribute('aria-pressed') ?? null,
@@ -355,7 +363,11 @@ test('a computer set up in the terminal without an approval passkey: the sheet s
   await report(state('strict', 'terminal'));
   await openComputers();
   const d = await openSheet();
-  await expect(d.getByText(`Change it in the terminal on ${PC}: guildwise-runner setup`)).toBeVisible();
+  // the computer reported no runner command: the placeholder and the help line, no bare `guildwise-runner setup`
+  await expect(d.getByTestId('safety-terminal-only')).toHaveText(
+    `Change it in the terminal on ${PC}: <runner command> setup`,
+  );
+  await expect(d.getByTestId('safety-terminal-help')).toContainText(UNKNOWN_COMMAND_HELP);
   await expect(d.getByRole('button', { name: `Ask for the passkey on ${PC}` })).toHaveCount(0);
   await expect(d.getByRole('button', { name: /^Balanced/ })).toBeDisabled();
   await d.getByRole('button', { name: 'Close' }).first().click();

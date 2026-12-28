@@ -1,8 +1,9 @@
 import type { HealthComputer, OrgHealthResponse, PreflightCheck } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CHECK_ANSWER_TIMEOUT_MS, resetCheckWatch } from '../components/health/checkRun.ts';
 import { buildHealthLines, fixFor, offlineSpan, whatWaits } from '../components/health/lines.ts';
 import { reconnectStep, SettingsComputers } from '../pages/settings/SettingsComputers.tsx';
 import { SETTINGS_NAV, SettingsLayout } from '../pages/settings/SettingsLayout.tsx';
@@ -197,10 +198,28 @@ describe('buildHealthLines', () => {
 
 const fetchMock = vi.fn();
 let reply: OrgHealthResponse | 'fail' = data([computer()]);
+/** "Check again" (POST /org/health/check): its answer, how often it was sent, and what the server does on it. */
+let checkReply: { requested: number; skipped: number } | 'fail' = { requested: 1, skipped: 0 };
+let posts = 0;
+let onCheck: (() => void) | undefined;
 beforeEach(() => {
+  checkReply = { requested: 1, skipped: 0 };
+  posts = 0;
+  onCheck = undefined;
+  resetCheckWatch();
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (url: string) => {
     const u = String(url);
+    if (u.includes('/org/health/check')) {
+      posts++;
+      onCheck?.();
+      if (checkReply === 'fail')
+        return new Response(JSON.stringify({ error: { code: 'x', message: 'boom' } }), { status: 500 });
+      return new Response(JSON.stringify(checkReply), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
     if (u.includes('/org/health')) {
       if (reply === 'fail')
         return new Response(JSON.stringify({ error: { code: 'x', message: 'boom' } }), { status: 500 });
@@ -479,5 +498,195 @@ describe('a new check report reaches the open page by itself', () => {
     const spy = vi.spyOn(qc, 'invalidateQueries');
     socket.handle({ type: 'preflight.changed', workstationId: U(1) });
     expect(spy.mock.calls.map((c) => (c[0] as { queryKey: unknown[] }).queryKey)).toEqual([['org-health']]);
+  });
+});
+
+describe('Check again waits for the answer', () => {
+  const R = '00000000-0000-4000-8000-000000000201';
+  const OTHER = '00000000-0000-4000-8000-000000000202';
+  /** The computer after the server queued request R; `answer`: the id its last report answers. */
+  const asked = (answer?: string, state: 'checking' | 'idle' = answer === R ? 'idle' : 'checking') =>
+    computer({
+      check: { state, requestedAt: new Date().toISOString(), requestId: R },
+      preflight: {
+        checkedAt: new Date().toISOString(),
+        checks: [ok('sandbox', 'Sandbox'), ok('ai-runtime-sign-in', 'Claude Code'), ok('git-host-sign-in')],
+        ...(answer ? { answersRequestId: answer } : {}),
+      },
+    });
+  const live = () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return { qc, socket: new LiveSocket(qc) };
+  };
+  const status = () => screen.getByTestId('check-status');
+  const clickCheckAgain = () => fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+
+  afterEach(() => vi.useRealTimers());
+
+  it('shows Checking at once and says Checked just now only when the answering report arrives', async () => {
+    reply = data([computer()]);
+    onCheck = () => {
+      // a re-check after a sign-in arrives meanwhile: a newer report, but not the answer to R
+      reply = data([asked(OTHER)]);
+    };
+    renderAt('/settings', live().qc);
+    await screen.findByTestId('health-lines');
+    expect(status()).toHaveAttribute('role', 'status');
+    expect(status()).toHaveAttribute('aria-live', 'polite');
+    expect(status()).toHaveTextContent('');
+
+    clickCheckAgain();
+    expect(status()).toHaveTextContent('Checking…');
+    expect(screen.getByTestId('health-lines')).toHaveAttribute('aria-busy', 'true');
+    await waitFor(() => expect(posts).toBe(1));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/org/health')).length).toBeGreaterThan(
+        1,
+      ),
+    );
+    expect(status()).toHaveTextContent('Checking…');
+    expect(screen.queryByText(/Checked \d+ things just now/)).toBeNull();
+  });
+
+  it('ends on the answer pushed by preflight.changed', async () => {
+    reply = data([computer()]);
+    onCheck = () => {
+      reply = data([asked(OTHER)]);
+    };
+    const { qc, socket } = live();
+    renderAt('/settings', qc);
+    await screen.findByTestId('health-lines');
+    clickCheckAgain();
+    await waitFor(() => expect(posts).toBe(1));
+    await waitFor(() =>
+      expect(qc.getQueryData<OrgHealthResponse>(['org-health'])?.computers[0]?.check.requestId).toBe(R),
+    );
+    expect(status()).toHaveTextContent('Checking…');
+
+    reply = data([asked(R)]);
+    socket.handle({ type: 'preflight.changed', workstationId: U(1) });
+    await waitFor(() => expect(status()).toHaveTextContent(/Checked \d+ things just now/));
+    expect(screen.getByTestId('health-lines')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByRole('button', { name: 'Check again' })).not.toBeDisabled();
+  });
+
+  it('ignores more clicks while it checks', async () => {
+    reply = data([computer()]);
+    onCheck = () => {
+      reply = data([asked()]);
+    };
+    renderAt('/settings', live().qc);
+    await screen.findByTestId('health-lines');
+    clickCheckAgain();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeDisabled();
+    clickCheckAgain();
+    await waitFor(() => expect(posts).toBe(1));
+    clickCheckAgain();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(posts).toBe(1);
+  });
+
+  it('says the computer has not answered after the time-out, offers Try again, and a late answer still ends it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    reply = data([computer()]);
+    onCheck = () => {
+      reply = data([asked()]);
+    };
+    const { qc, socket } = live();
+    renderAt('/settings', qc);
+    await screen.findByTestId('health-lines');
+    clickCheckAgain();
+    await waitFor(() => expect(posts).toBe(1));
+    await waitFor(() =>
+      expect(qc.getQueryData<OrgHealthResponse>(['org-health'])?.computers[0]?.check.requestId).toBe(R),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS - 1_000);
+    });
+    expect(status()).toHaveTextContent('Checking…');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    await waitFor(() => expect(status()).toHaveTextContent('The computer has not answered yet.'));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByTestId(`health-line-computer-${U(1)}`)).toHaveTextContent(
+      'Studio did not answer. Check again.',
+    );
+    expect(screen.queryByText(/Checked \d+ things just now/)).toBeNull();
+
+    // the answer comes late: the page still takes it
+    reply = data([asked(R)]);
+    socket.handle({ type: 'preflight.changed', workstationId: U(1) });
+    await waitFor(() => expect(status()).toHaveTextContent(/Checked \d+ things just now/));
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('Try again sends a new request and waits for its answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    reply = data([computer()]);
+    onCheck = () => {
+      reply = data([asked()]);
+    };
+    const { qc, socket } = live();
+    renderAt('/settings', qc);
+    await screen.findByTestId('health-lines');
+    clickCheckAgain();
+    await waitFor(() =>
+      expect(qc.getQueryData<OrgHealthResponse>(['org-health'])?.computers[0]?.check.requestId).toBe(R),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(status()).toHaveTextContent('Checking…');
+    await waitFor(() => expect(posts).toBe(2));
+    reply = data([asked(R)]);
+    socket.handle({ type: 'preflight.changed', workstationId: U(1) });
+    await waitFor(() => expect(status()).toHaveTextContent(/Checked \d+ things just now/));
+  });
+
+  it('says so when no computer could be asked, and when the request fails', async () => {
+    reply = data([computer()]);
+    checkReply = { requested: 0, skipped: 0 };
+    renderAt('/settings', live().qc);
+    await screen.findByTestId('health-lines');
+    clickCheckAgain();
+    await waitFor(() => expect(status()).toHaveTextContent('No computer is online to check.'));
+    checkReply = 'fail';
+    clickCheckAgain();
+    await waitFor(() => expect(status()).toHaveTextContent('Could not check'));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByText(/Checked \d+ things just now/)).toBeNull();
+  });
+
+  it('Computers: shows Checking on a computer that runs a check, then that it has not answered', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    reply = data([asked()]);
+    renderAt('/settings/computers', live().qc);
+    const indicator = await screen.findByTestId(`checks-checking-${U(1)}`);
+    expect(indicator).toHaveAttribute('role', 'status');
+    expect(indicator).toHaveTextContent('Checking…');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId(`checks-no-answer-${U(1)}`)).toHaveTextContent(
+        'The computer has not answered yet.',
+      ),
+    );
+    expect(screen.queryByTestId(`checks-checking-${U(1)}`)).toBeNull();
+  });
+
+  it('Computers: the indicator goes once the answering report arrives', async () => {
+    reply = data([asked()]);
+    const { qc, socket } = live();
+    renderAt('/settings/computers', qc);
+    await screen.findByTestId(`checks-checking-${U(1)}`);
+    reply = data([asked(R)]);
+    socket.handle({ type: 'preflight.changed', workstationId: U(1) });
+    await waitFor(() => expect(screen.queryByTestId(`checks-checking-${U(1)}`)).toBeNull());
+    expect(screen.queryByTestId(`checks-no-answer-${U(1)}`)).toBeNull();
   });
 });

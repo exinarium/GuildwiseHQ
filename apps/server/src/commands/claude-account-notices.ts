@@ -1,4 +1,4 @@
-import { CLAUDE_ACCOUNTS_CAPABILITY, DESK_SUBKIND } from '@aom/shared';
+import { CLAUDE_ACCOUNTS_CAPABILITY, DESK_SUBKIND, runnerCommandText } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -145,12 +145,12 @@ export function claudeAccountLoginText(
   if (problem === 'needs_owner')
     return {
       title: `Claude account ${account} must be set up on ${workstation}`,
-      body: `The runner on ${workstation} may not change your home folder from the web. On that machine run \`guildwise-runner accounts add ${account}\` and then \`guildwise-runner accounts login ${account}\`. ${effect}`,
+      body: `The runner on ${workstation} may not change your home folder from the web. On that machine run \`${runnerCommandText(null, `accounts add ${account}`).text}\` and then \`${runnerCommandText(null, `accounts login ${account}`).text}\`. ${effect}`,
     };
   if (problem === 'failed')
     return {
       title: `Claude account ${account} could not be set up on ${workstation}`,
-      body: `${opts.detail ?? 'The runner could not create the account.'} Run \`guildwise-runner accounts add ${account}\` on ${workstation}, then \`guildwise-runner accounts login ${account}\`. ${effect}`,
+      body: `${opts.detail ?? 'The runner could not create the account.'} Run \`${runnerCommandText(null, `accounts add ${account}`).text}\` on ${workstation}, then \`${runnerCommandText(null, `accounts login ${account}`).text}\`. ${effect}`,
     };
   const what = problem === 'expired' ? 'login has expired' : 'has not been signed in yet';
   return {

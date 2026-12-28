@@ -20,6 +20,28 @@ const WS = ID(10);
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const NOW = '2026-10-14T10:00:00.000Z';
+/** The runner command this workstation reported (an installation not updated yet: the full form). */
+const FULL = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
+const LOCAL = {
+  localPolicy: true,
+  setupPending: false,
+  startupRefused: null,
+  held: [],
+  cli: FULL,
+  shortCli: null,
+};
+/** The workstation list knows this workstation and its runner command. */
+const knownWorkstation = (over: Record<string, unknown> = {}) => ({
+  id: WS,
+  userId: ID(1),
+  name: 'Desk',
+  status: 'active',
+  connected: true,
+  runtimes: [],
+  repos: [],
+  localAuthority: LOCAL,
+  ...over,
+});
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
@@ -326,15 +348,28 @@ describe('Integrations page: tiles', () => {
   });
 
   it('keeps the group order and shows the terminal command under "From a terminal"', async () => {
+    server.workstations = [knownWorkstation()];
     page();
     await screen.findByTestId('group-tracker');
     const ids = [...document.querySelectorAll('section[data-testid^="group-"]')].map((e) =>
       e.getAttribute('data-testid'),
     );
     expect(ids).toEqual(['group-tracker', 'group-mcp', 'group-delivery']);
-    expect(within(screen.getByTestId('tile-jira')).getByTestId('tile-terminal')).toHaveTextContent(
-      'guildwise-runner jira-connect',
+    await waitFor(() =>
+      expect(within(screen.getByTestId('tile-jira')).getByTestId('tile-terminal')).toHaveTextContent(
+        `${FULL} jira-connect`,
+      ),
     );
+    expect(within(screen.getByTestId('tile-jira')).queryByTestId('tile-terminal-help')).toBeNull();
+  });
+
+  it('a workstation whose command is not known shows the placeholder, the help and no Copy button', async () => {
+    page();
+    const terminal = within(await screen.findByTestId('tile-jira')).getByTestId('tile-terminal');
+    expect(terminal).toHaveTextContent('<runner command> jira-connect');
+    expect(within(terminal).getByTestId('tile-terminal-help')).toHaveTextContent('Settings › Computers');
+    expect(within(terminal).queryByRole('button', { name: 'Copy' })).toBeNull();
+    expect(terminal).not.toHaveTextContent(/(^|[^-])guildwise-runner jira-connect/);
   });
 });
 
@@ -527,12 +562,15 @@ describe('Integrations page: disabled reasons', () => {
       legacy: true,
       integrations: [status({ kind: 'jira' })],
     });
+    server.workstations = [knownWorkstation()];
     page();
     expect(await screen.findByTestId('old-runner-banner')).toHaveTextContent('Update to runner >= 0.1.11');
     const tile = screen.getByTestId('tile-jira');
     expect(within(tile).getByRole('button', { name: 'Replace' })).toBeDisabled();
-    expect(within(tile).getByTestId('tile-blocked')).toHaveTextContent(
-      'until then run guildwise-runner jira-connect',
+    await waitFor(() =>
+      expect(within(tile).getByTestId('tile-blocked')).toHaveTextContent(
+        `until then run ${FULL} jira-connect`,
+      ),
     );
   });
 
@@ -540,9 +578,12 @@ describe('Integrations page: disabled reasons', () => {
     server.page = makePage({
       runner: { policy: { allowWeb: false, primaryPairing: true, machineScopeFromWeb: 'primary' } },
     });
+    server.workstations = [knownWorkstation()];
     const first = page();
-    expect(await screen.findByTestId('web-off-banner')).toHaveTextContent(
-      'Turned off on this workstation (guildwise-runner integrations allow-web on)',
+    await waitFor(() =>
+      expect(screen.getByTestId('web-off-banner')).toHaveTextContent(
+        `Turned off on this workstation (${FULL} integrations allow-web on)`,
+      ),
     );
     expect(within(screen.getByTestId('tile-jira')).getByRole('button', { name: 'Connect' })).toBeDisabled();
     first.unmount();
@@ -949,6 +990,7 @@ describe('Chooser and deep links', () => {
         runtimes: [],
         repos: [],
         git: { connections: [], checkedAt: NOW },
+        localAuthority: LOCAL,
       },
     ];
     wrap(
@@ -973,9 +1015,12 @@ describe('Chooser and deep links', () => {
     await user.click(await screen.findByRole('button', { name: 'Connect' }));
     const link = await screen.findByTestId('connect-on-integrations-github');
     expect(link.getAttribute('href')).toBe(`/settings/code?computer=${WS}&service=github&connect=1`);
-    expect(screen.getByTestId('from-terminal-github')).toHaveTextContent(
-      'guildwise-runner git-connect github',
+    await waitFor(() =>
+      expect(screen.getByTestId('from-terminal-github')).toHaveTextContent(`${FULL} git-connect github`),
     );
+    expect(
+      within(screen.getByTestId('from-terminal-github')).getByRole('button', { name: 'Copy' }),
+    ).toBeTruthy();
   });
 
   it('JiraStatusLine links to the Jira tile', () => {

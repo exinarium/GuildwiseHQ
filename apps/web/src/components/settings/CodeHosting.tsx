@@ -42,11 +42,12 @@ import {
   ListSkeleton,
   useToast,
 } from '../ui.tsx';
+import { RunnerCommand } from '../workstations/RunnerCommand.tsx';
 import {
   offlineNote,
   oldRunnerNote,
   setUpBy,
-  sshTerminalHint,
+  sshTerminalSub,
   stopSshBody,
   stopSshTitle,
   CODE_WORDS as W,
@@ -69,7 +70,12 @@ function SshBody({ ctx, w }: { ctx: PageCtx; w: WorkstationDto | undefined }) {
   if (!w)
     return (
       <p className="mt-2 text-sm text-muted" data-testid="ssh-terminal-hint">
-        Run <code className="font-mono">{sshTerminalHint(provider)}</code> on {ctx.workstationName}.
+        Run{' '}
+        <RunnerCommand
+          w={ctx.runner ? { localAuthority: ctx.runner } : null}
+          sub={sshTerminalSub(provider)}
+        />{' '}
+        on {ctx.workstationName}.
       </p>
     );
   return (
@@ -315,7 +321,12 @@ function OwnComputer({
   const online = page ? page.runner.connected : summary.connected;
   const old = !!page && (page.legacy || page.runner.integrationsVersion === null);
   const ctx: PageCtx | null = page
-    ? { workstationId: summary.id, workstationName: page.workstation.name, page }
+    ? {
+        workstationId: summary.id,
+        workstationName: page.workstation.name,
+        page,
+        runner: w?.localAuthority ?? null,
+      }
     : null;
   const facts = codeHostFacts(page?.integrations, w?.git?.connections);
   return (
@@ -349,7 +360,7 @@ function OwnComputer({
             )}
             {!old && page.runner.policy && !page.runner.policy.allowWeb && (
               <Callout tone="info" data-testid="code-web-off">
-                {webOffNote}
+                {webOffNote} (<RunnerCommand w={w} sub="integrations allow-web on" />)
               </Callout>
             )}
           </div>

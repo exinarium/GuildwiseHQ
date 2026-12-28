@@ -1,4 +1,5 @@
 import type { InstallerOs } from '@aom/shared';
+import { anyRunnerCommand } from '../components/workstations/RunnerCommand.tsx';
 
 /** Plain-language content of the "Add a workstation" wizard, kept as data so the wizard and its tests share it. */
 
@@ -105,7 +106,7 @@ export function whatItDoes(os: InstallerOs): string[] {
     'Pairs it with your account using a one-time code that expires in 30 minutes.',
     'Asks which folders hold your code (suggests ~/src).',
     'Starts the runner as a background service that comes back after a restart.',
-    'Runs the runner health check (guildwise-runner doctor) and reports it to this page.',
+    `Runs the runner health check (${anyRunnerCommand('doctor')}) and reports it to this page.`,
   ];
   if (os === 'windows')
     return [

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { TreePins } from '../src/box/tool-box.ts';
 import {
   findPackageManager,
@@ -10,10 +10,15 @@ import {
   vulnerablePackageManager,
 } from '../src/devops/dependency-install.ts';
 import { ensurePolicyKey } from '../src/policy/integrity.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import { type ExecOptions, type Executor, realExecutor } from '../src/toolchain/exec.ts';
 import { toolchainHash } from '../src/toolchain/registry.ts';
 import { type Harness, startHarness, worktreeOf } from './harness.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
+
+// The texts below show the runner's short command: pin it, so they do not depend on the computer running the tests.
+beforeAll(() => resetCliHint('guildwise-runner'));
+afterAll(() => resetCliHint());
 
 cleanupTmp();
 
