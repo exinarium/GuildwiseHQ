@@ -226,7 +226,7 @@ export function ChatPanel({
       <div>
         <h2 className="text-lg font-semibold text-fg">Ask {who} anything</h2>
         <p className="mt-1 text-sm text-muted">
-          Your CEO knows your projects, cards and team. Ask for a status, a decision or a plan.
+          {name ?? ceoName} knows your projects, cards and team. Ask for a status, a decision or a plan.
         </p>
       </div>
       <ul className="flex w-full flex-col gap-2" data-testid="chat-suggestions">
@@ -271,6 +271,7 @@ export function ChatPanel({
       <MessageList
         messages={list}
         agentName={name ?? 'agent'}
+        ceoName={ceoName}
         agentId={chat?.agentId}
         showModel={isCeo}
         {...(failedIds ? { failedIds } : {})}
@@ -305,7 +306,7 @@ export function ChatPanel({
       )}
       {error && (
         <Callout tone="danger" role="alert" data-testid="chat-error">
-          {chatErrorText(error)}
+          {chatErrorText(error, ceoName)}
         </Callout>
       )}
       <ErrorBox error={messages.error} />

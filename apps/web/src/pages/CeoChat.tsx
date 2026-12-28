@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import {
   isTurnInFlight,
-  TURN_IN_FLIGHT_TEXT,
+  turnInFlightText,
   useCeoChat,
   useCeoStatus,
   useStartCeoChat,
@@ -84,7 +84,7 @@ export function CeoChat() {
   const isStanding = threadId === standingId;
   const agent = status.data?.agent;
   const goStanding = () => nav('/ceo-chat', { replace: true });
-  const fail = (e: unknown) => setNotice(isTurnInFlight(e) ? TURN_IN_FLIGHT_TEXT : null);
+  const fail = (e: unknown) => setNotice(isTurnInFlight(e) ? turnInFlightText(ceoName) : null);
 
   const newChat = () => {
     setNotice(null);

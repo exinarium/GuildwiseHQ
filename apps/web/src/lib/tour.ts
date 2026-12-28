@@ -126,8 +126,8 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     more: 'org-chart-and-design#org-chart',
   },
   ceo: {
-    title: 'CEO',
-    body: 'Ada, your CEO, with tabs for Overview, Authority, Reporting & alerts, Persona & instructions, Memory, Tasks, Topics, Activity log and Computers. It handles routine desk items before they reach you; use Ask followed by its name to chat with it.',
+    title: 'Ada',
+    body: 'Ada leads your team for you. This page has tabs for Overview, Authority, Reporting & alerts, Persona & instructions, Memory, Tasks, Topics, Activity log and Computers. Ada handles routine desk items before they reach you; use Ask Ada to chat.',
     more: 'your-ceo#talking',
   },
   org: {

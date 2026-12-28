@@ -1,6 +1,7 @@
 import {
   type CardTemplate,
   type CreateScheduleRequest,
+  DEFAULT_CEO_NAME,
   isEmailAction,
   isEmailAddress,
   isPollAction,
@@ -17,6 +18,7 @@ import {
   unknownMappingTokens,
   type WebhookFormat,
   type WorkflowDefinition,
+  withCeoName,
 } from '@aom/shared';
 import { buildCardRequest, type CardFormValues, emptyForm, fieldToText, formFieldList } from './cardForm.ts';
 import { defaultTimezone, describeCron } from './feeds.ts';
@@ -114,8 +116,8 @@ export const ACTION_TILES: Array<{
   },
   {
     id: 'ba_task',
-    label: 'Ask the CEO',
-    description: 'The CEO does a task you describe (read-only) and reports to your desk.',
+    label: 'Ask Ada',
+    description: 'Ada does a task you describe (read-only) and reports to your desk.',
   },
   {
     id: 'github',
@@ -150,13 +152,20 @@ export const DEV_ONLY_ACTION_TILES: readonly ActionTile[] = ['devops_request', '
  */
 export const actionTilesFor = (
   business: boolean,
-): { main: typeof ACTION_TILES; more: typeof ACTION_TILES } =>
-  business
+  ceoName: string = DEFAULT_CEO_NAME,
+): { main: typeof ACTION_TILES; more: typeof ACTION_TILES } => {
+  const tiles = ACTION_TILES.map((t) => ({
+    ...t,
+    label: withCeoName(t.label, ceoName),
+    description: withCeoName(t.description, ceoName),
+  }));
+  return business
     ? {
-        main: ACTION_TILES.filter((t) => !DEV_ONLY_ACTION_TILES.includes(t.id)),
-        more: ACTION_TILES.filter((t) => DEV_ONLY_ACTION_TILES.includes(t.id)),
+        main: tiles.filter((t) => !DEV_ONLY_ACTION_TILES.includes(t.id)),
+        more: tiles.filter((t) => DEV_ONLY_ACTION_TILES.includes(t.id)),
       }
-    : { main: ACTION_TILES, more: [] };
+    : { main: tiles, more: [] };
+};
 
 export const actionTileOf = (a: ScheduleAction): ActionTile => {
   if (a.kind !== 'integration') return a.kind;
@@ -166,8 +175,8 @@ export const actionTileOf = (a: ScheduleAction): ActionTile => {
 };
 
 /** A short noun for the list ("Webhook", "CEO task"). */
-export const actionLabel = (a: ScheduleAction): string =>
-  ACTION_TILES.find((t) => t.id === actionTileOf(a))?.label ?? a.kind;
+export const actionLabel = (a: ScheduleAction, ceoName: string = DEFAULT_CEO_NAME): string =>
+  withCeoName(ACTION_TILES.find((t) => t.id === actionTileOf(a))?.label ?? a.kind, ceoName);
 
 export const SCHEDULE_ACTION_NOUN: Record<ActionTile, string> = {
   create_card: 'Card',
@@ -220,7 +229,7 @@ export function describeTrigger(t: ScheduleTrigger): string {
   }
 }
 
-export function describeAction(a: ScheduleAction): string {
+export function describeAction(a: ScheduleAction, ceoName: string = DEFAULT_CEO_NAME): string {
   switch (a.kind) {
     case 'create_card':
       return `Create a card "${a.template.title}"`;
@@ -229,7 +238,7 @@ export function describeAction(a: ScheduleAction): string {
     case 'devops_request':
       return a.hygiene ? 'Repository hygiene run' : `Ask DevOps: ${a.text}`;
     case 'ba_task':
-      return `Ask the CEO: ${a.prompt}`;
+      return `Ask ${ceoName}: ${a.prompt}`;
     case 'integration':
       if (isPollAction(a))
         return `Take new ${a.integration === 'github' ? 'GitHub' : 'Jira'} issues of ${a.query} into intake`;

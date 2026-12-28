@@ -4,6 +4,7 @@ import { useMe } from '../api/queries/auth.ts';
 import { useDigestPreference, useSetDigestPreference } from '../api/queries/blog.ts';
 import { useReporting, useSetExpertMode, useSetTimezone } from '../api/queries/reporting.ts';
 import { BriefingToggle } from '../components/BriefingToggle.tsx';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { UserAvatar } from '../components/Face.tsx';
 import { AvatarPicker } from '../components/profile/AvatarPicker.tsx';
 import { TwoFactorPanel } from '../components/security/TwoFactorPanel.tsx';
@@ -13,6 +14,7 @@ import { browserTimeZone, timeZoneOptions } from '../lib/timezone.ts';
 
 /** Settings: your picture, notifications, your time zone and security. The daily report is the CEO's (Settings of the CEO). */
 export function Settings() {
+  const ceoName = useCeoName();
   const me = useMe();
   const reporting = useReporting();
   const setZone = useSetTimezone();
@@ -143,8 +145,8 @@ export function Settings() {
             : 'Your zone sets how times show on your account.'}
           {prefs &&
             (isOwner
-              ? ` Your CEO's daily report is written at ${prefs.dailyAt} on your clock (change the time on the Reporting & alerts tab on the CEO's page).`
-              : ` The CEO's daily report follows the Owner's zone (${prefs.effectiveTimezone}) and is written at ${prefs.dailyAt}.`)}{' '}
+              ? ` ${ceoName}'s daily report is written at ${prefs.dailyAt} on your clock (change the time on the Reporting & alerts tab of ${ceoName}'s page).`
+              : ` ${ceoName}'s daily report follows the Owner's zone (${prefs.effectiveTimezone}) and is written at ${prefs.dailyAt}.`)}{' '}
           We took the zone from your browser the first time you signed in. Until a zone is set, times use UTC.
         </p>
         <div className="mt-2 flex flex-wrap items-end gap-2">

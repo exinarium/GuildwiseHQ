@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { useCeoChat } from '../api/queries/ceo.ts';
 import { useCreateIntake, useIntake, useIntakes } from '../api/queries/intake.ts';
 import { ChatPanel } from '../components/ChatPanel.tsx';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { AgentAvatar } from '../components/Face.tsx';
 import {
   Avatar,
@@ -27,6 +28,7 @@ import { BatchForm, BatchList } from './IntakeBatch.tsx';
 
 /** Start an intake: paste a Jira key or GitHub issue (or describe the need) and talk to the BA about it. */
 export function IntakeNew() {
+  const ceoName = useCeoName();
   const nav = useNavigate();
   const create = useCreateIntake();
   const intakes = useIntakes();
@@ -99,7 +101,7 @@ export function IntakeNew() {
                     })
                   }
                 >
-                  Tell your CEO
+                  Tell {ceoName}
                 </Button>
               )}
               <Button

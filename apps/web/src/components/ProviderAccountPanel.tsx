@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import { useProviderAccounts, useSetProviderAccount } from '../api/queries/ai-runtimes.ts';
 import { focusOf } from '../lib/integrations.ts';
 import { serviceLink } from '../lib/service-home.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { formatUntil } from './UsageLimitBanner.tsx';
 import { Badge, Button, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
 
@@ -162,8 +163,8 @@ function ScopeRow({
                 onChange={(e) => setFallback(e.target.checked)}
               />
               <span>
-                If this account is out (usage limit, login or key), use the computer’s main account.
-                Otherwise this project’s tickets pause.
+                If this account is out (usage limit, login or key), use the computer’s main account. Otherwise
+                this project’s tickets pause.
               </span>
             </label>
             <div>
@@ -247,14 +248,15 @@ export function ProviderAccountPanel({
   project: ProjectDetailResponse['project'];
   canChange: boolean;
 }) {
+  const ceoName = useCeoName();
   const scopes = ACCOUNT_SCOPES.filter((s) => s.id !== 'claude-code');
   return (
     <Panel>
       <h2 className="mb-2 text-lg font-semibold text-fg">Accounts for other providers</h2>
       <p className="mb-3 text-sm text-muted">
         Choose the account this project’s tickets use for Codex, the Gemini CLI and each API provider; the
-        default is each computer’s main account. Accounts are made in Settings, AI accounts. The CEO,
-        DevOps and chats always use the main account.
+        default is each computer’s main account. Accounts are made in Settings, AI accounts. {ceoName}, DevOps
+        and chats always use the main account.
       </p>
       <ul className="flex flex-col gap-2" data-testid="provider-accounts">
         {scopes.map((def) => (

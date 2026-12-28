@@ -13,15 +13,16 @@ export const STANCE_HELP = {
   partner: 'The analyst also brings ideas and opinions of its own, labelled as its own.',
   ideate_for_me: 'The analyst puts concrete ideas and drafts on the table; you choose.',
 } as const;
+/** Written with Ada; pass through `withCeoName` with the CEO's name where shown. */
 export const CEO_MODE_LABEL = {
   owner_only: 'Just me',
-  joint: 'With the CEO',
-  ceo_prep: 'CEO prepares first',
+  joint: 'With Ada',
+  ceo_prep: 'Ada prepares first',
 } as const;
 export const CEO_MODE_HELP = {
   owner_only: 'You answer every question.',
-  joint: 'After each question the CEO proposes an answer. You confirm, edit or override it.',
-  ceo_prep: 'The CEO and the analyst run the questions first; you then review every answer.',
+  joint: 'After each question Ada proposes an answer. You confirm, edit or override it.',
+  ceo_prep: 'Ada and the analyst run the questions first; you then review every answer.',
 } as const;
 export const PLAYBOOK_LABEL = {
   brainstorm: 'Brainstorm ideas',
@@ -42,7 +43,7 @@ export function waitingText(
     case 'ceo':
       return `${s.ceoName ?? DEFAULT_CEO_NAME} is working on a proposed answer`;
     case 'review':
-      return "Review the CEO's answers";
+      return `Review ${s.ceoName ?? DEFAULT_CEO_NAME}'s answers`;
     case 'paused':
       return 'Paused';
     case 'budget':
@@ -64,11 +65,12 @@ export function answerText(q: QuestionDto): string {
   return [label, a.text].filter(Boolean).join(': ');
 }
 
+/** Written with Ada; pass through `withCeoName` with the CEO's name where shown. */
 export const SOURCE_LABEL = {
   owner: '',
-  ceo_confirmed: "CEO's proposal, confirmed by you",
-  ceo_edited: "CEO's proposal, edited by you",
-  owner_override: 'You answered instead of the CEO',
+  ceo_confirmed: "Ada's proposal, confirmed by you",
+  ceo_edited: "Ada's proposal, edited by you",
+  owner_override: 'You answered instead of Ada',
 } as const;
 
 export type TimelineItem =

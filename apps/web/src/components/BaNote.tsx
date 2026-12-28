@@ -9,7 +9,13 @@ import {
 } from '@aom/shared';
 import { Link } from 'react-router';
 import { ceoChatPath } from '../lib/openCeoChat.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { Badge } from './ui.tsx';
+
+/** The link text of a CEO report: named after the CEO. */
+function DiscussWithCeo() {
+  return <>Discuss this with {useCeoName()}</>;
+}
 
 /** Part B: the BA's context on an item, how the routing handled it, and the link to the standing BA chat. */
 export function BaNote({ item }: { item: DeskItemDto }) {
@@ -43,7 +49,7 @@ export function BaNote({ item }: { item: DeskItemDto }) {
             className="font-medium text-brand-text hover:underline"
             data-testid="ba-chat-link"
           >
-            {item.subkind === 'ceo_report' ? 'Discuss this with your CEO' : 'Discuss this with your BA'}
+            {item.subkind === 'ceo_report' ? <DiscussWithCeo /> : 'Discuss this with your BA'}
           </Link>
         </p>
       )}

@@ -10,6 +10,7 @@ import { ArrowRightLeft, LogOut, Share2, ShieldCheck } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useLeaveOrg, useOrgMembers, usePatchOrg, useTransferOwnership } from '../../api/queries/orgs.ts';
 import { PasswordInput } from '../auth/PasswordInput.tsx';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { HelpHint } from '../help/HelpHint.tsx';
 import { Button, ConfirmDialog, Dialog, ErrorBox, Panel, Select, TextInput, useToast } from '../ui.tsx';
 import { FollowUpPanel } from './FollowUpPanel.tsx';
@@ -17,6 +18,7 @@ import { OrgModePicker } from './OrgModePicker.tsx';
 
 /** Name, owner and the Owner's controls: ownership transfer and the organization-wide two-factor requirement. */
 export function GeneralTab({ org, userId }: { org: OrgDetailResponse; userId: string }) {
+  const ceoName = useCeoName();
   const patch = usePatchOrg();
   const members = useOrgMembers();
   const leave = useLeaveOrg();
@@ -156,7 +158,7 @@ export function GeneralTab({ org, userId }: { org: OrgDetailResponse; userId: st
             <div className="min-w-0 flex-1">
               <h2 className="text-lg font-semibold text-fg">{DIAGNOSTICS_CONSENT_TITLE}</h2>
               <p className="mt-1 text-sm text-muted">
-                Your CEO may share generic, scrubbed records of the problems it notices, to improve Guildwise
+                {ceoName} may share generic, scrubbed records of the problems it notices, to improve Guildwise
                 HQ and as topics for the blog. You are asked before anything is sent.
               </p>
             </div>

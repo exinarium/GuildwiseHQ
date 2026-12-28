@@ -1,8 +1,10 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
+
 const OFFLINE_TEXT =
   'This agent is offline: its computer is not connected. Nothing is queued, so send your message again once it is back.';
 
 /** Human text for the `chat.error` reasons the server sends (docs/ARCHITECTURE.md section 14). */
-export function chatErrorText(reason: string): string {
+export function chatErrorText(reason: string, ceoName: string = DEFAULT_CEO_NAME): string {
   switch (reason) {
     case 'workstation_offline':
       return OFFLINE_TEXT;
@@ -21,7 +23,7 @@ export function chatErrorText(reason: string): string {
     case 'cancelled':
       return 'Stopped.';
     case 'ba_reports_retired':
-      return 'The daily report is written by your CEO now. This conversation is read-only: ask your CEO instead.';
+      return `${ceoName} writes your daily report now. This conversation is read-only: ask ${ceoName} instead.`;
     default:
       return reason;
   }

@@ -143,7 +143,7 @@ export const SECTION_VIDEOS: Record<string, SectionVideoEntry> = {
     published: true,
     screens: 1,
   },
-  agents: { title: 'Your agents', nav: 'agents', help: 'agents#hiring', published: true, screens: 1 },
+  agents: { title: 'Your team', nav: 'agents', help: 'agents#hiring', published: true, screens: 1 },
   'org-chart': {
     title: 'The org chart',
     nav: 'org-chart',
@@ -151,7 +151,7 @@ export const SECTION_VIDEOS: Record<string, SectionVideoEntry> = {
     published: true,
     screens: 1,
   },
-  ceo: { title: 'Your CEO', nav: 'ceo', help: 'your-ceo#talking', published: true, screens: 1 },
+  ceo: { title: 'Meet Ada', nav: 'ceo', help: 'your-ceo#talking', published: true, screens: 1 },
   'roles-and-workflows': {
     title: 'Roles and workflows',
     nav: 'org',
@@ -160,7 +160,7 @@ export const SECTION_VIDEOS: Record<string, SectionVideoEntry> = {
     screens: 1,
   },
   workstations: {
-    title: 'Workstations',
+    title: 'Computers',
     nav: 'workstations',
     help: 'workstations-and-installer#add-a-workstation',
     published: true,

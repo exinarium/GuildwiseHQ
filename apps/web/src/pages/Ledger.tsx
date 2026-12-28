@@ -11,6 +11,7 @@ import {
 } from '../api/queries/ledger.ts';
 import { useProjects } from '../api/queries/projects.ts';
 import { FullPowerControl } from '../components/ceo/FullPowerControl.tsx';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { EnforcedByBadge } from '../components/EnforcedByBadge.tsx';
 import { IndustryBundlesDialog } from '../components/IndustryBundlesDialog.tsx';
 import { LedgerForm } from '../components/LedgerForm.tsx';
@@ -49,6 +50,7 @@ type LedgerEntry = NonNullable<ReturnType<typeof useLedger>['data']>[number];
 
 /** Edit form of a standing order: the earlier wording stays in the history. */
 function EditForm({ e, onDone }: { e: LedgerEntry; onDone: () => void }) {
+  const ceoName = useCeoName();
   const toast = useToast();
   const t = useOrgTerms();
   const edit = useEditLedgerEntry(e.id);
@@ -89,7 +91,7 @@ function EditForm({ e, onDone }: { e: LedgerEntry; onDone: () => void }) {
       {hasPower && (
         <div className="flex flex-col gap-1" data-testid="fp-edit-note">
           <p className="text-sm text-muted">
-            The CEO enforces this order with full power. Changing the wording voids that, unless the Owner
+            {ceoName} enforces this order with full power. Changing the wording voids that, unless the Owner
             keeps it.
           </p>
           {isOwner && (

@@ -11,6 +11,7 @@ import { useClaudeAccount, useSetClaudeAccount } from '../api/queries/projects.t
 import { useWorkstations } from '../api/queries/workstations.ts';
 import { focusOf } from '../lib/integrations.ts';
 import { serviceLink } from '../lib/service-home.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { formatUntil } from './UsageLimitBanner.tsx';
 import { Badge, Button, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
 import {
@@ -34,7 +35,10 @@ export function stationStatus(
   cli: RunnerCliSource = null,
 ): { tone: 'ok' | 'warn' | 'bad'; text: string; signIn?: boolean } {
   if (!w.supportsAccounts)
-    return { tone: 'bad', text: `Guildwise app too old: update it to ${minRunner} or later to use this account.` };
+    return {
+      tone: 'bad',
+      text: `Guildwise app too old: update it to ${minRunner} or later to use this account.`,
+    };
   const a = w.account;
   if (a) {
     if (a.login !== 'ok')
@@ -103,6 +107,7 @@ export function ClaudeAccountPanel({
   project: ProjectDetailResponse['project'];
   canChange: boolean;
 }) {
+  const ceoName = useCeoName();
   const view = useClaudeAccount(projectId);
   const set = useSetClaudeAccount(projectId);
   const all = useWorkstations();
@@ -137,9 +142,9 @@ export function ClaudeAccountPanel({
       </h2>
       <p className="text-sm text-muted">
         Choose the Claude subscription this project's tickets run on. Every card, question and specification
-        task about one of its tickets uses it; the CEO, the DevOps engineer and chats always use each
-        computer's main account. The Guildwise app on each computer sets a new account up by itself; you only sign
-        in once.
+        task about one of its tickets uses it; {ceoName}, the DevOps engineer and chats always use each
+        computer's main account. The Guildwise app on each computer sets a new account up by itself; you only
+        sign in once.
       </p>
       <form
         aria-label="Claude account"

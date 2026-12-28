@@ -15,6 +15,7 @@ import {
 import { ceoChatPath } from '../lib/openCeoChat.ts';
 import { useWorkingThreads } from '../ws/socket.ts';
 import { ChatPanel } from './ChatPanel.tsx';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { ChatRow } from './chats/ChatRow.tsx';
 import { AgentAvatar } from './Face.tsx';
 import {
@@ -58,6 +59,7 @@ export function ChatDrawer({
   const close = useCloseChat();
   const archiveAll = useArchiveAllChats();
   const [archivingAll, setArchivingAll] = useState(false);
+  const ceoName = useCeoName();
   const restore = useRestoreChat();
   const remove = useDeleteChat();
   const toast = useToast();
@@ -257,7 +259,7 @@ export function ChatDrawer({
         open={archivingAll}
         onOpenChange={setArchivingAll}
         title={`Archive all ${archivable.length} chats?`}
-        description={`They leave this list and move to Archived. Nothing is deleted; restore any of them from there.${keep.length > 0 ? ' Your chat with the CEO stays open.' : ''}`}
+        description={`They leave this list and move to Archived. Nothing is deleted; restore any of them from there.${keep.length > 0 ? ` Your chat with ${ceoName} stays open.` : ''}`}
         confirmLabel="Archive all"
         pending={archiveAll.isPending}
         onConfirm={() =>

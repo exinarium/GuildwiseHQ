@@ -52,9 +52,9 @@ export function notAnsweredOf(messages: ThreadMessageDto[]): {
 }
 
 /** Why a message was not answered, as the owner reads it ("Stopped." is not a failure reason worth repeating). */
-export function notAnsweredReason(reason: string | undefined): string | undefined {
+export function notAnsweredReason(reason: string | undefined, ceoName?: string): string | undefined {
   if (!reason || reason === 'cancelled') return undefined;
-  return chatErrorText(reason);
+  return chatErrorText(reason, ceoName);
 }
 
 /** The turn being streamed right now. */
@@ -78,9 +78,12 @@ export function MessageList({
   loadingOlder,
   olderError,
   onLoadOlder,
+  ceoName,
 }: {
   messages: ThreadMessageDto[];
   agentName: string;
+  /** The CEO's name, for reasons that name it (Ada when absent). */
+  ceoName?: string | undefined;
   agentId?: string | undefined;
   /** CEO chat: show the model chip on agent turns. */
   showModel: boolean;
@@ -188,7 +191,7 @@ export function MessageList({
                     ? {
                         notAnswered: {
                           resent: resent.has(m.id),
-                          reason: notAnsweredReason(notAnswered.get(m.id)),
+                          reason: notAnsweredReason(notAnswered.get(m.id), ceoName),
                           onResend: onResend ? () => onResend(m) : undefined,
                           disabled: busy,
                         },

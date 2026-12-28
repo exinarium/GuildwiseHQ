@@ -6,6 +6,7 @@ import {
   useRetractOrgGraphLink,
 } from '../../api/queries/orgGraph.ts';
 import { useProjects } from '../../api/queries/projects.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Button, EmptyState, ErrorBox, ListSkeleton, Panel, Select, TextInput } from '../ui.tsx';
 
 const KIND_LABEL: Record<OrgLinkKind, string> = {
@@ -22,6 +23,7 @@ const NAME = '__name__';
  * suggestions in chat, and you accept them there.
  */
 export function ProjectLinksTab() {
+  const ceoName = useCeoName();
   const links = useOrgGraphLinks();
   const projects = useProjects();
   const assert = useAssertOrgGraphLink();
@@ -68,9 +70,9 @@ export function ProjectLinksTab() {
     <div className="flex flex-col gap-4">
       <Panel title="Links between projects">
         <p className="mb-3 text-sm text-muted">
-          Tell Guildwise how your projects belong together. The CEO uses these links to decide which project a
-          request is for. Only the project and the names you type are kept; what your code suggests stays on
-          your computer, and the CEO shows it to you in chat.
+          Tell Guildwise how your projects belong together. {ceoName} uses these links to decide which project
+          a request is for. Only the project and the names you type are kept; what your code suggests stays on
+          your computer, and {ceoName} shows it to you in chat.
         </p>
         {links.isPending && <ListSkeleton label="Loading links" rows={2} />}
         {links.data?.length === 0 && (

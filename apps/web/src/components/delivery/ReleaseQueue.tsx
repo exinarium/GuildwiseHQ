@@ -1,6 +1,7 @@
 import type { ReleaseQueueItem } from '@aom/shared';
 import { useState } from 'react';
 import { useCancelRelease, useRelease, useReleaseQueue } from '../../api/queries/delivery.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Badge, Button, Callout, ErrorBox, Panel } from '../ui.tsx';
 
 /**
@@ -35,6 +36,7 @@ export function ReleaseQueue({ canRelease = true }: { canRelease?: boolean }) {
 }
 
 function QueueRow({ item, canRelease }: { item: ReleaseQueueItem; canRelease: boolean }) {
+  const ceoName = useCeoName();
   const release = useRelease();
   const cancel = useCancelRelease();
   const [picked, setPicked] = useState<Record<string, boolean>>(() =>
@@ -50,7 +52,7 @@ function QueueRow({ item, canRelease }: { item: ReleaseQueueItem; canRelease: bo
         <span className="font-mono text-xs text-muted">
           {item.commit ? item.commit.slice(0, 10) : 'latest'}
         </span>
-        {item.waitingFor === 'ceo' && <Badge tone="info">the CEO may release it</Badge>}
+        {item.waitingFor === 'ceo' && <Badge tone="info">{ceoName} may release it</Badge>}
       </div>
       {!item.gateNow.satisfied && (
         <Callout tone="warning" role="status" data-testid="queue-waiting-for">
