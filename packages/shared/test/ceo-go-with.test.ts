@@ -90,7 +90,7 @@ describe('the Decided for you words and links', () => {
     expect(withCeoName('Adaptive Ada', 'Max')).toBe('Adaptive Max');
     expect(withCeoName('Ada decided.', '')).toBe('Ada decided.');
     expect(withCeoName(DECIDED_FOR_YOU.cantUndoLead, 'Max')).toBe(
-      "This can't be undone. Tell Max what you would have done, and Max will do that next time.",
+      "This can't be undone. Tell Max what you would have done; Max will do that next time.",
     );
   });
   it('has a chip for each basis', () => {
