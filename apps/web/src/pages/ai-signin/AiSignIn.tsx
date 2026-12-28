@@ -166,6 +166,7 @@ export function AiSignInScreen({
           onSent={(provider, requestId) => dispatch({ type: 'key_sent', provider, requestId })}
           onState={(state, status, err) => dispatch({ type: 'request', state, status, error: err })}
           onCancel={() => dispatch({ type: 'reset' })}
+          onRetry={() => dispatch({ type: 'open_key' })}
         />
       );
     case 'done':
@@ -335,13 +336,15 @@ function Browser({
   const [code, setCode] = useState('');
   const [attempt, setAttempt] = useState(0);
   const opened = useRef(false);
+  /** The session's updatedAt when the last code was sent; any later update is the computer's answer. */
+  const sentAt = useRef<string | null>(null);
   const d = req.data;
+  const sentState = sentAt.current !== null && d?.state === 'awaiting_code' && d.updatedAt === sentAt.current;
   // the time-out only while the computer must act (the person may take minutes on the provider's page)
-  // a pasted code is sent to the computer, so the wait for it to take the code is a computer wait too
+  // a pasted code is sent to the computer, so the wait for it to take the code is a computer wait too,
+  // until the session changes (even a rejected code puts the person back at the code field)
   const browserLate = useWaitTimeout(
-    d?.state === 'awaiting_code' && attempt > 0
-      ? `${sessionId}:sent:${attempt}`
-      : computerWaitKey(sessionId, d?.state ?? 'starting'),
+    sentState ? `${sessionId}:sent:${attempt}` : computerWaitKey(sessionId, d?.state ?? 'starting'),
   );
   const cancel = useCancelIntegrationSession(workstationId, sessionId);
   // the server refuses a second live sign-in for the same provider, so the stuck one is cancelled first
@@ -367,7 +370,6 @@ function Browser({
   const submit = async () => {
     if (!data.key || !code.trim()) return;
     const next = attempt + 1;
-    setAttempt(next);
     const envelope = await sealIntegration({
       key: data.key,
       serverTime: data.serverTime,
@@ -379,7 +381,15 @@ function Browser({
       fields: { value: code.trim() },
     });
     setCode('');
-    await send.mutateAsync(envelope);
+    sentAt.current = d?.updatedAt ?? '';
+    setAttempt(next);
+    try {
+      await send.mutateAsync(envelope);
+    } catch (e) {
+      // not sent: the person is back at the code field, so there is nothing to wait for
+      sentAt.current = null;
+      throw e;
+    }
   };
   return (
     <section className="flex flex-col gap-3">
@@ -422,6 +432,7 @@ function KeyDialog({
   onSent,
   onState,
   onCancel,
+  onRetry,
 }: {
   workstationId: string;
   data: WorkstationIntegrationsResponse;
@@ -429,6 +440,8 @@ function KeyDialog({
   onSent: (p: ProviderId, requestId: string) => void;
   onState: (state: string, status: IntegrationStatus | null, error: string | null) => void;
   onCancel: () => void;
+  /** Back to the key form (the key was cleared on purpose and is typed again). */
+  onRetry: () => void;
 }) {
   const [provider, setProvider] = useState<'claude' | 'chatgpt'>('claude');
   const [value, setValue] = useState('');
@@ -505,7 +518,7 @@ function KeyDialog({
         phase={waiting ? (keyLate ? 'no_answer' : 'waiting') : 'idle'}
         label={DRAWN.waitingFor(PROVIDER_NAMES[provider])}
         computer={data.workstation.name}
-        onTryAgain={onCancel}
+        onTryAgain={onRetry}
         data-testid="ai-key-status"
       />
     </section>

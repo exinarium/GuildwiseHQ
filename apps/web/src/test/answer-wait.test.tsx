@@ -128,6 +128,8 @@ describe('no listed screen has its own spinner', () => {
     'components/integrations/SignInSession.tsx',
     'components/integrations/ConnectDialog.tsx',
     'components/settings/CodeHosting.tsx',
+    'components/AddRepoForm.tsx',
+    'components/ai-capacity/AccountCapacity.tsx',
   ];
   it.each(files)('%s', (f) => {
     const src = readFileSync(resolve(__dirname, '..', f), 'utf8');

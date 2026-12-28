@@ -384,8 +384,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
         type="submit"
         variant="primary"
         className="justify-self-start sm:col-span-3"
-        loading={addRepo.isPending}
-        disabled={officeOnly}
+        disabled={officeOnly || addRepo.isPending}
       >
         Add repository
       </Button>

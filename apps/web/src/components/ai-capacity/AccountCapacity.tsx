@@ -87,8 +87,7 @@ export function PlanPicker({
       <div className="flex gap-2">
         <Button
           variant="primary"
-          disabled={!choice}
-          loading={save.isPending}
+          disabled={!choice || save.isPending}
           onClick={() =>
             choice &&
             save.mutate({ scope, account: account.key, planId: choice }, { onSuccess: () => onDone?.() })
