@@ -1077,7 +1077,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       return 'the safety box carries Bedrock model and inference profile ids, not ARNs, for now';
     const cfg = this.host.providers?.getBackend(b.backend, agent?.orgId, agent?.account);
     if (!cfg)
-      return `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers`;
+      return `${b.backend} is not set up on this workstation: add its credentials under Settings > AI accounts > Model keys`;
     // GWP-522: checked offline (no token is minted before routing)
     if (b.backend === 'vertex' && !parseServiceAccount(cfg.fields.serviceAccountJson))
       return 'the Vertex AI service account key on this workstation cannot be used';
@@ -1640,7 +1640,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       throw new Error(
         account && account !== 'main'
           ? `${b.backend} has no account ${account} on this workstation: add it under Settings, AI accounts, Model keys`
-          : `${b.backend} is not set up on this workstation: add its credentials under Workstations > Model providers (or ask an Owner or Admin to share the organization's)`,
+          : `${b.backend} is not set up on this workstation: add its credentials under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
       );
     let vertexKeyFile: string | undefined;
     if (b.backend === 'vertex' && !o.boxed)

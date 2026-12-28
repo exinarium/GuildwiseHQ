@@ -38,7 +38,7 @@ A sign-in that was cancelled or expired shows why, with **Try again**. The old w
 
 ## Connecting a local gateway {#local-gateway}
 
-To run Claude Code against a model on your own computer or network (llama-server, Ollama, LM Studio, LiteLLM), open **Model providers** and add an **Anthropic-compatible gateway**:
+To run Claude Code against a model on your own computer or network (llama-server, Ollama, LM Studio, LiteLLM), open **Settings, AI accounts**, the computer's **Model keys**, and add an **Anthropic-compatible gateway** (for the organization's gateway, use **Settings, Model providers**):
 
 - **Gateway URL** without `/v1`, for example `http://localhost:8080`. Claude Code adds `/v1/messages` itself; a `/v1` at the end is removed when you save, and the form says so.
 - **Gateway key** is optional: leave it empty for a server that needs none. Guildwise then starts Claude Code with a placeholder token so it does not ask you to log in; the placeholder is not a saved key.

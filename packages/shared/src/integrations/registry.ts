@@ -220,7 +220,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     ],
     help: {
       summary:
-        'The Codex login the agents on this workstation use. Other API keys are set under Model providers.',
+        'The Codex login the agents on this workstation use. Other API keys are set under Settings, AI accounts, Model keys.',
       docsUrl: 'https://developers.openai.com/codex/cli',
     },
     test: { label: 'Check the login', what: 'Looks for a valid sign-in in the account folder.' },
@@ -254,7 +254,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     ],
     help: {
       summary:
-        'The Google login of the Gemini CLI on this workstation. A Gemini API key is set under Model providers.',
+        'The Google login of the Gemini CLI on this workstation. A Gemini API key is set under Settings, AI accounts, Model keys.',
       docsUrl: 'https://github.com/google-gemini/gemini-cli',
     },
     test: { label: 'Check the login', what: 'Looks for a valid sign-in in the account folder.' },
@@ -481,7 +481,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         flow: 'local_only',
         steps: [
           {
-            text: 'Manage SSH keys from Workstations, Git hosts, or run `guildwise-runner git-connect <provider> --ssh-key` on the workstation.',
+            text: 'Manage SSH keys from Settings, Code hosting, or run `guildwise-runner git-connect <provider> --ssh-key` on the workstation.',
           },
         ],
       },

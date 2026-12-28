@@ -108,7 +108,6 @@ function CardlessShifts({ workstationId }: { workstationId: string }) {
   );
 }
 
-/** Test copies running on this computer, all projects (backlog #58); each can be extended and stopped here. */
 /** The computer's code hosts in one line; they are connected, changed and disconnected on Settings > Code hosting. */
 function CodeHostingStatus({ w }: { w: WorkstationDto }) {
   return (
@@ -118,6 +117,7 @@ function CodeHostingStatus({ w }: { w: WorkstationDto }) {
   );
 }
 
+/** Test copies running on this computer, all projects (backlog #58); each can be extended and stopped here. */
 function WorkstationRuns({ workstationId }: { workstationId: string }) {
   const runs = useRuns({ workstationId });
   if (!runs.data || runs.data.length === 0) return null;

@@ -308,6 +308,10 @@ describe('Integrations page: tiles', () => {
       within(screen.getByTestId('tile-ssh:github@github.com')).getByTestId('tile-badge'),
     ).toHaveTextContent('Tool missing');
     expect(screen.getByTestId('tile-ssh:github@github.com')).toHaveTextContent('ssh-ed25519 AAAA');
+    // SSH keys are managed on Settings > Code hosting, not on the Computers page
+    expect(
+      within(screen.getByTestId('tile-ssh:github@github.com')).getByTestId('ssh-manage').getAttribute('href'),
+    ).toBe(`/settings/code?computer=${WS}&service=ssh`);
     expect(
       within(screen.getByTestId('tile-mcp:plugin_atlassian_atlassian')).getByTestId('tile-badge'),
     ).toHaveTextContent('Needs sign-in');

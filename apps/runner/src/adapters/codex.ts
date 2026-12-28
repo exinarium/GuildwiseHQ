@@ -1404,7 +1404,7 @@ export class CodexAdapter implements RuntimeAdapter {
     if (probe) return probe;
     if (!agent) return null;
     if (!this.devopsKey(agent.orgId))
-      return 'Codex has no OpenAI key on this workstation for DevOps: add one under Workstations > Model providers or set runtimes.codex.apiKey (the safety box never holds a ChatGPT login or a key)';
+      return 'Codex has no OpenAI key on this workstation for DevOps: add one under Settings > AI accounts > Model keys or set runtimes.codex.apiKey (the safety box never holds a ChatGPT login or a key)';
     // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
     const why = modelRouteProblem(this.devopsModelRoute(agent));
     if (why) return `Codex cannot be carried by the runner's audited model route for DevOps: ${why}`;
@@ -2026,7 +2026,7 @@ export class CodexAdapter implements RuntimeAdapter {
       return {
         via: 'none',
         reason:
-          'Codex has no API key: set runtimes.codex.apiKey in the runner config, or add an OpenAI key under Model providers',
+          'Codex has no API key: set runtimes.codex.apiKey in the runner config, or add an OpenAI key under Settings > AI accounts > Model keys',
       };
     }
     if (this.loginState(account) === 'ok') return { via: 'login' };

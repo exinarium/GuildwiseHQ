@@ -2,7 +2,24 @@
  * Code hosts and AI accounts are set up in one place each (Settings > Code hosting, Settings > AI accounts). No source
  * file or help article may send people to the old setup places on Integrations or the computer card.
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+
+const REPO = join(__dirname, '../../../..');
+
+// tests, installed packages and the dated What's new entries (they describe the app as it was) are not checked
+const SKIPPED_DIRS = new Set(['node_modules', 'test', 'whats-new']);
+
+/** Source and text files under a folder, without tests, installed packages and What's new entries. */
+function textFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) return SKIPPED_DIRS.has(e.name) ? [] : textFiles(path);
+    if (!/\.(ts|tsx|md|sh|ps1)$/.test(e.name) || /\.test\.tsx?$/.test(e.name)) return [];
+    return [path];
+  });
+}
 
 const sources = import.meta.glob('../**/*.{ts,tsx}', {
   query: '?raw',
@@ -59,6 +76,27 @@ describe('links to code-host and AI-account setup', () => {
     const offenders = Object.entries(articles).flatMap(([path, text]) =>
       phrases.filter((p) => text.includes(p)).map((p) => `${path}: ${p}`),
     );
+    expect(offenders).toEqual([]);
+  });
+
+  it('no web, server, runner or shared text sends people to the computer card for keys or git hosts', () => {
+    // the model switch and the local model endpoints stay on the computer card; keys, backends and git hosts do not
+    const phrases = [
+      /Workstations > Model providers/,
+      /under Model providers(?! →)/,
+      /under \*\*Model providers\*\*/,
+      /open \*\*Model providers\*\*/,
+      /Workstations, Git hosts/,
+      /Workstations > Git hosts/,
+      /Computers page \(Git hosts\)/,
+    ];
+    const roots = ['apps/web/src', 'apps/server/src', 'apps/runner/src', 'packages/shared/src'];
+    const files = roots.flatMap((root) => textFiles(join(REPO, root)));
+    const offenders = files.flatMap((file) => {
+      const text = readFileSync(file, 'utf8');
+      return phrases.filter((p) => p.test(text)).map((p) => `${relative(REPO, file)}: ${p.source}`);
+    });
+    expect(files.length).toBeGreaterThan(500);
     expect(offenders).toEqual([]);
   });
 
