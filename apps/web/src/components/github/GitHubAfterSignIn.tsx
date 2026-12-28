@@ -47,6 +47,7 @@ export function GitHubAfterSignIn({
   return (
     <div data-testid="github-after-sign-in">
       <GitHubAccessCard
+        key={c.account ?? ''}
         workstationId={workstationId}
         host={c.host}
         access={c.access}
