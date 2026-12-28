@@ -239,16 +239,16 @@ stop_legacy_runner; echo AFTER`,
     expect(r.stdout).not.toContain('AFTER');
     expect(r.stdout).toContain('This step cannot be skipped; Ctrl+C stops the install.');
     expect(r.stderr).toContain(
-      'The old runner is still running (process 4242) after 10 seconds; the install cannot go on while it runs.',
+      'The old Guildwise app is still running (process 4242) after 10 seconds; setup cannot go on while it runs.',
     );
     expect(r.stderr).toContain(
-      'Stop the old runner yourself (or restart the computer), then run the installer again.',
+      'Stop the old Guildwise app yourself (or restart the computer), then run the command again.',
     );
     expect(r.log).not.toContain('asked for S');
     const sent = reports(r.log);
     expect(sent[0]).toBe('report Old runner|waiting|the old runner to stop|10');
     expect(sent).toContainEqual(
-      expect.stringMatching(/^report Old runner\|fail\|The old runner is still running/),
+      expect.stringMatching(/^report Old runner\|fail\|The old Guildwise app is still running/),
     );
     expect(sent.some((l) => l.includes('|skipped|'))).toBe(false);
   });
@@ -296,7 +296,7 @@ install_xcode_clt; echo AFTER`,
       'The Xcode Command Line Tools are not installed yet (waited 30 minutes); the install cannot go on without them.',
     );
     expect(r.stderr).toContain(
-      'Finish the Command Line Tools install (or run `xcode-select --install`), then run the installer again.',
+      'Finish the Command Line Tools install (or run `xcode-select --install`), then run the command again.',
     );
     expect(r.log).not.toContain('asked for S');
     const sent = reports(r.log);
@@ -399,7 +399,7 @@ CURRENT_STEP="Connect your code"`;
     const r = runSh(setup, `${RUNNER(0, '--terminal')}\nconnect_code`);
     expect(r.log).toContain('connect_runner github --terminal --timeout 180');
     expect(r.stdout).toContain(
-      "Waiting for GitHub's sign-in code, then your approval in a browser (at most 3 minutes). This runner version has no skip key",
+      "Waiting for GitHub's sign-in code, then your approval in a browser (at most 3 minutes). This version of the Guildwise app has no skip key",
     );
     expect(reports(r.log)).toContain(
       "report Connect your code|waiting|GitHub's sign-in code, then your approval in a browser|180",

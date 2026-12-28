@@ -1924,7 +1924,7 @@ set_local_permissions() {
   else
     runner "${args[@]}" </dev/null || rc=$?
   fi
-  [ "${rc}" = 0 ] || die "Runner setup did not finish (exit ${rc})." "Run the command again, or run $(runner_cmd) setup as ${RUNNER_NAME}."
+  [ "${rc}" = 0 ] || die "Setup of the Guildwise app did not finish (exit ${rc})." "Run the command again, or run $(runner_cmd) setup as ${RUNNER_NAME}."
   apply_root_choices
   step_ok "Local permissions set (written and sealed by the Guildwise app, as ${RUNNER_NAME}, in ${RUNNER_HOME}/.config/aom-runner/policy.json, readable only by ${RUNNER_NAME})"
 }
@@ -1982,7 +1982,7 @@ connect_step() {
     connect_runner "${target}" --terminal || rc=$?
   else
     # an older runner release: no skip key; a short total limit instead of its 10 minutes
-    say "    Waiting for ${what} (at most 3 minutes). This runner version has no skip key: it goes on by itself after that."
+    say "    Waiting for ${what} (at most 3 minutes). This version of the Guildwise app has no skip key: it goes on by itself after that."
     report "${CURRENT_STEP}" waiting "${what}" 180
     connect_runner "${target}" --terminal --timeout 180 || rc=$?
   fi

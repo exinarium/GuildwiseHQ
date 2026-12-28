@@ -502,13 +502,13 @@ function Install-Office([string]$Reason) {
   # 5. the runner's own page on this PC; the install needs it for the key, so it cannot be skipped
   $policy = Join-Path $env:USERPROFILE '.config\aom-runner'
   $page = @{ Port = ''; Token = '' }
-  $found = Wait-Until "the runner's page on this PC to start" $OfficePageWaitSeconds {
+  $found = Wait-Until "the Guildwise app's page on this PC to start" $OfficePageWaitSeconds {
     $page.Port = [string](Get-Content (Join-Path $policy 'window\port') -ErrorAction SilentlyContinue | Select-Object -First 1)
     $page.Token = [string](Get-Content (Join-Path $policy 'office-token') -ErrorAction SilentlyContinue | Select-Object -First 1)
     return [bool]($page.Port -and $page.Token)
   } -Required
   if ($found -ne 'done') {
-    Stop-Office "The runner's page on this PC did not start within $(Format-Seconds $OfficePageWaitSeconds)." "Restart this PC (the runner starts when you sign in), then open $keyLauncher to add your AI API key."
+    Stop-Office "The Guildwise app's page on this PC did not start within $(Format-Seconds $OfficePageWaitSeconds)." "Restart this PC (the Guildwise app starts when you sign in), then open $keyLauncher to add your AI API key."
   }
   Complete-OfficeKey $page.Port $page.Token $keyLauncher
 }

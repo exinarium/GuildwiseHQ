@@ -192,10 +192,10 @@ describe('office work only: the waits for the page and the AI key (the same word
     const office = fn(ps, 'Install-Office');
     expect(ps).toContain('$OfficePageWaitSeconds = 60');
     expect(ps).toContain('$OfficeKeyWaitSeconds = 900');
-    expect(office).toContain('Wait-Until "the runner\'s page on this PC to start" $OfficePageWaitSeconds {');
+    expect(office).toContain('Wait-Until "the Guildwise app\'s page on this PC to start" $OfficePageWaitSeconds {');
     expect(office).toContain('} -Required');
     expect(office).toContain(
-      'Stop-Office "The runner\'s page on this PC did not start within $(Format-Seconds $OfficePageWaitSeconds)."',
+      'Stop-Office "The Guildwise app\'s page on this PC did not start within $(Format-Seconds $OfficePageWaitSeconds)."',
     );
     expect(office).toContain('then open $keyLauncher to add your AI API key.');
     expect(office).not.toContain("Stop-Office 'This PC did not connect.' }\n  Start-Process");
