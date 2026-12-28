@@ -496,7 +496,7 @@ function Install-Office([string]$Reason) {
       '@echo off', 'set PORT=', 'set TOKEN=',
       'set /p PORT=<"%USERPROFILE%\.config\aom-runner\window\port"',
       'set /p TOKEN=<"%USERPROFILE%\.config\aom-runner\office-token"',
-      "if not defined TOKEN (echo The $AppName runner is not running. Sign out of Windows and in again, then open this file again.& pause& exit /b 1)",
+      "if not defined TOKEN (echo The Guildwise app is not running. Sign out of Windows and in again, then open this file again.& pause& exit /b 1)",
       'start "" "http://127.0.0.1:%PORT%/office#%TOKEN%"'
     ) -join "`r`n")
   # 5. the runner's own page on this PC; the install needs it for the key, so it cannot be skipped

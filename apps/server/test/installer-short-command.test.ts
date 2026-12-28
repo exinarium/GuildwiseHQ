@@ -139,6 +139,6 @@ describe('the installer flow', () => {
   it('lists the short command among the root actions asked for once', () => {
     setup = shHome();
     const r = runSh(setup, 'for a in "${ROOT_ACTIONS[@]}"; do echo "$a"; done');
-    expect(r.stdout).toContain("place the runner's short command in /usr/local/bin");
+    expect(r.stdout).toContain('place the short command of the Guildwise app in /usr/local/bin');
   });
 });

@@ -86,7 +86,7 @@ wait_enter() { read -r _ </dev/tty; }
 read_answer() { ANSWER=""; printf '%s' "$1"; read -r ANSWER </dev/tty; }
 
 DOCKER_DESKTOP_URL="https://www.docker.com/products/docker-desktop/"
-DOCKER_LATER="install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then run the installer again with --docker host --accept-root-equivalent"
+DOCKER_LATER="install and start Docker Desktop (${DOCKER_DESKTOP_URL}), then run the setup command again with --docker host --accept-root-equivalent"
 
 # Asks the two choices. Returns 0 for install now (1), 1 for go on without Docker (2, Enter, or no answer at all).
 docker_desktop_choice() {

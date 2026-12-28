@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { renderBash, renderPowerShell } from '../src/installer/render.ts';
 
@@ -35,7 +38,9 @@ const ALLOWED: Array<[text: string, why: string]> = [
 
 /** The person-facing output calls of the bash scripts; `report` only from its detail on (the step is a key). */
 const BASH_CALL =
-  /^\s*(?:.*?(?:;|\|\||&&|then|else|\{)\s*)?(say|note|good|warn|step|step_ok|step_warn|die|ask_yn|ask_typed_yes|ask_text|ask_secret)\s+"/;
+  /^\s*(?:.*?(?:;|\|\||&&|then|else|\{|!)\s*)?(say|note|good|warn|step|step_ok|step_warn|step_skipped|step_off|die|bad_flag|wait_until|wait_required|wait_program|ask_yn|ask_typed_yes|ask_text|ask_secret)\s+"/;
+/** Texts kept for later output: problem, warning and skip lists, and the `*_LATER` hints. */
+const BASH_LIST = /(?:\b[A-Z_]+\+=\(|^\s*[A-Z_]*LATER=)"/;
 const PS_CALL =
   /\b(Write-Host|Write-Info|Write-Good|Write-Warn|Start-Step|Complete-Step|Stop-Install|Stop-Office|Request-Restart|Read-Host|Format-WslFailure|Show-NeedsYou)\b/;
 
@@ -75,17 +80,70 @@ function offenders(lines: string[], pick: (line: string) => string[]): string[] 
 }
 
 const bashTexts = (line: string): string[] => {
-  if (BASH_CALL.test(line)) return quoted(line, '"');
+  if (BASH_CALL.test(line) || BASH_LIST.test(line)) return quoted(line, '"');
   const r = /\breport\s+"[^"]*"\s+\w+\s+(.*)$/.exec(line);
   return r ? quoted(r[1] ?? '', '"') : [];
 };
 const psTexts = (line: string): string[] =>
   PS_CALL.test(line) && !/^\s*function\s/.test(line) ? [...quoted(line, '"'), ...quoted(line, "'")] : [];
 
+/** The lines of the list of root actions shown before the one administrator prompt. */
+function rootActions(sh: string): string[] {
+  const start = sh.indexOf('\nROOT_ACTIONS=(\n');
+  return sh.slice(start + 1, sh.indexOf('\n)\n', start)).split('\n').slice(1);
+}
+
 describe('setup output uses the plain words', () => {
   it.each(['linux', 'macos'] as const)('the %s script', (os) => {
     const sh = renderBash(os, base);
     expect(offenders(sh.split('\n'), bashTexts)).toEqual([]);
+  });
+
+  it.each(['linux', 'macos'] as const)('the %s list of root actions before the administrator prompt', (os) => {
+    const actions = rootActions(renderBash(os, base));
+    expect(actions.length).toBeGreaterThan(3);
+    expect(offenders(actions, (l) => quoted(l, '"'))).toEqual([]);
+    expect(actions.join('\n')).toContain("the Guildwise app's private space");
+  });
+
+  it.each(['linux', 'macos'] as const)('the %s script refuses an option with a plain sentence', (os) => {
+    const dir = mkdtempSync(join(tmpdir(), 'plain-words-'));
+    try {
+      const file = join(dir, 'install.sh');
+      writeFileSync(file, renderBash(os, base));
+      const refused = [
+        ['--docker', 'host'],
+        ['--docker', 'shared'],
+        ['--instance', 'two', '--runner-user', 'current'],
+        ['--from-file', join(dir, 'none')],
+      ].map((args) => {
+        const r = spawnSync('bash', [file, ...args], {
+          encoding: 'utf8',
+          input: '',
+          timeout: 20_000,
+          env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, LANG: 'C.UTF-8' },
+        });
+        return `${r.stdout}\n${r.stderr}`
+          .split('\n')
+          .filter((l) => l.includes('[x]'))
+          .join('\n');
+      });
+      expect(refused[0]).toContain('--docker host makes the Guildwise app root-equivalent');
+      expect(refused[1]).toContain('--docker shared lets the Guildwise app control every container');
+      expect(refused[2]).toContain('--instance gives the Guildwise app a private space of its own');
+      expect(refused[3]).toContain('the aom-runner-<version>.tgz of the Guildwise app');
+      expect(offenders(refused, (l) => [l])).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('the files people may open later: the quarantine list and the Windows key launcher', () => {
+    const sh = renderBash('linux', base);
+    expect(sh).toContain("printf '# Old files of the Guildwise app, quarantined %s by the %s setup from %s.\\n'");
+    const ps = renderPowerShell(win);
+    expect(ps).toContain('(echo The Guildwise app is not running. Sign out of Windows and in again');
+    expect(ps).not.toMatch(/\becho The \$AppName runner\b/);
   });
 
   it('the Windows script', () => {
@@ -112,6 +170,12 @@ describe('setup output uses the plain words', () => {
     expect(offenders(['  die "The runner stopped." "Run the installer again."'], bashTexts)).toHaveLength(2);
     expect(offenders(["  Write-Info 'Set up this workstation'"], psTexts)).toHaveLength(1);
     expect(offenders(['  note "Standard or Strict?"'], bashTexts)).toHaveLength(1);
+    expect(offenders(['    bad_flag "--docker host makes the runner root-equivalent."'], bashTexts)).toHaveLength(1);
+    expect(offenders(['  wait_until "the runner to connect to ${SERVER_URL}" 30 ""'], bashTexts)).toHaveLength(1);
+    expect(offenders(['  if ! wait_program "the runner to stop" 9 x; then'], bashTexts)).toHaveLength(1);
+    expect(offenders(['  P+=("The runner check ended")'], bashTexts)).toHaveLength(1);
+    expect(offenders(['X_LATER="run the installer again"'], bashTexts)).toHaveLength(1);
+    expect(offenders(['    bad_flag "--runner-user is dedicated or current."'], bashTexts)).toEqual([]);
     expect(offenders(['  say "Run: guildwise-runner setup --runner-user dedicated"'], bashTexts)).toEqual([]);
   });
 

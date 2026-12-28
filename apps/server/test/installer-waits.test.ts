@@ -183,7 +183,7 @@ describe('every wait prints what, the limit and the skip key', () => {
     [
       'the runner connecting (W5)',
       'runner() { return 1; }\nwait_until_connected',
-      'the runner to connect to https://hq.example.com',
+      'the Guildwise app to connect to https://hq.example.com',
       30,
     ],
     [
@@ -218,12 +218,12 @@ stop_legacy_runner; echo "rc=$? result=$WAIT_RESULT"`,
     );
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain(
-      'Waiting for the old runner to stop (at most 10 seconds). This step cannot be skipped; Ctrl+C stops the install.',
+      'Waiting for the old Guildwise app to stop (at most 10 seconds). This step cannot be skipped; Ctrl+C stops the install.',
     );
     expect(r.stdout).not.toContain('Press S');
     expect(r.stdout).toContain('rc=0 result=done');
     expect(r.log).not.toContain('asked for S');
-    expect(reports(r.log)).toEqual(['report Old runner|waiting|the old runner to stop|10']);
+    expect(reports(r.log)).toEqual(['report Old runner|waiting|the old Guildwise app to stop|10']);
   });
 
   it('the old runner stopping (W9): at the limit the install stops with how to finish, reported as failed', () => {
@@ -246,7 +246,7 @@ stop_legacy_runner; echo AFTER`,
     );
     expect(r.log).not.toContain('asked for S');
     const sent = reports(r.log);
-    expect(sent[0]).toBe('report Old runner|waiting|the old runner to stop|10');
+    expect(sent[0]).toBe('report Old runner|waiting|the old Guildwise app to stop|10');
     expect(sent).toContainEqual(
       expect.stringMatching(/^report Old runner\|fail\|The old Guildwise app is still running/),
     );

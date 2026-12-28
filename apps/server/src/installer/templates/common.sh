@@ -427,10 +427,10 @@ validate_flags() {
   case "${OPT_DOCKER}" in ''|rootless|host|shared|none) ;; *) bad_flag "--docker is rootless, host, shared or none (got ${OPT_DOCKER})." ;; esac
   case "${OPT_DEPLOY}" in ''|ask|off) ;; *) bad_flag "--deploy is ask or off (got ${OPT_DEPLOY})." ;; esac
   if [ "${OPT_DOCKER}" = host ] && [ "${OPT_ACCEPT_ROOT_EQ}" != 1 ]; then
-    bad_flag "--docker host makes the runner root-equivalent: it needs --accept-root-equivalent as well."
+    bad_flag "--docker host makes the Guildwise app root-equivalent: it needs --accept-root-equivalent as well."
   fi
   if [ "${OPT_DOCKER}" = shared ]; then
-    [ "${OPT_ACCEPT_SHARED}" = 1 ] || bad_flag "--docker shared lets the runner control every container on that daemon: it needs --accept-shared-daemon as well."
+    [ "${OPT_ACCEPT_SHARED}" = 1 ] || bad_flag "--docker shared lets the Guildwise app control every container on that daemon: it needs --accept-shared-daemon as well."
     [[ "${OPT_DOCKER_SOCKET}" =~ ^/(var/)?run/[A-Za-z0-9_-][A-Za-z0-9._-]*/docker\.sock$ ]] || bad_flag "--docker shared needs --docker-socket /run/<name>/docker.sock (got ${OPT_DOCKER_SOCKET:-nothing})."
   fi
   if [ -n "${OPT_DEVOPS_ORGS}" ] && [ "${OPT_DEVOPS_ORGS}" != none ]; then
@@ -457,7 +457,7 @@ validate_flags() {
     bad_flag "--allow-unsigned-from is an exact origin such as https://hq.example.com (got ${OPT_ALLOW_UNSIGNED_FROM})."
   fi
   if [ -n "${OPT_FROM_FILE}" ] && [ ! -f "${OPT_FROM_FILE}/manifest.json" ]; then
-    bad_flag "--from-file is a folder holding manifest.json, manifest.json.minisig and the runner .tgz (no manifest.json in ${OPT_FROM_FILE})."
+    bad_flag "--from-file is a folder holding manifest.json, manifest.json.minisig and the aom-runner-<version>.tgz of the Guildwise app (no manifest.json in ${OPT_FROM_FILE})."
   fi
   if [ -n "${OPT_CA_FILE}" ]; then
     if [ ! -f "${OPT_CA_FILE}" ] || [ ! -r "${OPT_CA_FILE}" ]; then
@@ -469,7 +469,7 @@ validate_flags() {
     [[ "${OPT_INSTANCE}" =~ ^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$ ]] ||
       bad_flag "--instance is a short name of lowercase letters, digits and inner dashes, at most 15 (got ${OPT_INSTANCE})."
     case "${OPT_INSTANCE}" in node|guildwise-admin|deploy-compose|docker) bad_flag "--instance ${OPT_INSTANCE} is a reserved name; pick another." ;; esac
-    [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--instance gives the runner its own dedicated user: it cannot go with --runner-user current."
+    [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--instance gives the Guildwise app a private space of its own: it cannot go with --runner-user current."
     OPT_RUNNER_USER=dedicated
     DEDICATED_USER="guildwise-runner-${OPT_INSTANCE}"
     # shellcheck disable=SC2034 # used by linux.sh
@@ -505,9 +505,9 @@ validate_app_flags() {
     bad_flag "--pairing-code is the code from the Computers page."
   fi
   if [ -n "${OPT_SERVER}" ] && [ "${OPT_SERVER%/}" != "${SERVER_URL}" ]; then
-    bad_flag "--server ${OPT_SERVER} is not the server this installer came from (${SERVER_URL})."
+    bad_flag "--server ${OPT_SERVER} is not the server this setup command came from (${SERVER_URL})."
   fi
-  [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--app always gives the runner its own account: it cannot go with --runner-user current."
+  [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--app always gives the Guildwise app a private space of its own: it cannot go with --runner-user current."
   OPT_RUNNER_USER=dedicated
   OPT_YES=1
   [ -n "${OPT_PAIRING_CODE}" ] && PAIRING_CODE="${OPT_PAIRING_CODE}"
@@ -582,9 +582,9 @@ as_root() {
 ROOT_ACTIONS=(
   "install the baseline packages (build tools, git, curl, unzip, the Playwright/Chromium libraries, fonts, rootless Docker prerequisites)"
   "install the root-owned tools and the rootless Docker binaries in ${ADMIN_DIR}"
-  "create the runner user and its service; remove what 1.10.0 dropped (sudoers rules, a sealed sudo password)"
-  "set up the runner's Docker (a subordinate id range, an AppArmor profile where needed, lingering)"
-  "place the runner's short command in /usr/local/bin (owned by root; it runs the runner as its own user)"
+  "create the Guildwise app's private space (a user account of its own) and its service; remove what 1.10.0 dropped (sudoers rules, a sealed sudo password)"
+  "set up the Docker of the private space (a subordinate id range, an AppArmor profile where needed, lingering)"
+  "place the short command of the Guildwise app in /usr/local/bin (owned by root; it runs the Guildwise app in its private space)"
 )
 
 # A runner already lives on this computer: the dedicated user, its system service or LaunchDaemon, or files of a runner
@@ -820,7 +820,7 @@ stop_legacy_runner() {
   # shellcheck disable=SC2086 # one process id per word
   kill ${pids} 2>/dev/null || true
   # The install cannot go on while the old runner runs: no skip key, and the check below stops the install if it still runs.
-  wait_required "the old runner to stop" 10 no_legacy_pids && return 0
+  wait_required "the old Guildwise app to stop" 10 no_legacy_pids && return 0
   pids="$(legacy_pids)"
   [ -n "${pids}" ] || return 0
   # shellcheck disable=SC2086
@@ -835,7 +835,7 @@ write_quarantine_manifest() {
   local out="$1" p f
   shift
   {
-    printf '# Old %s runner files, quarantined %s by the installer from %s.\n' "${APP_NAME}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SERVER_URL}"
+    printf '# Old files of the Guildwise app, quarantined %s by the %s setup from %s.\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${APP_NAME}" "${SERVER_URL}"
     printf '# Nothing in old-runner.tgz was read or reused. Columns: type, size in bytes, sha256, path.\n'
     for p in "$@"; do
       find "${p}" \( -type f -o -type l \) -print 2>/dev/null | while IFS= read -r f; do
@@ -1771,7 +1771,7 @@ setup_runner_docker() {
   if as_runner "${envs[@]}" docker -H "unix://${sock}" info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q rootless; then
     good "The private space has its own rootless Docker running (${sock})"; return 0
   fi
-  wait_until "the runner's user session to start" 10 "" as_runner test -S "/run/user/${uid}/bus" || true
+  wait_until "the user session of the private space to start" 10 "" as_runner test -S "/run/user/${uid}/bus" || true
   # ports order: published ports bind to 127.0.0.1 by default (the default bridge only)
   # shellcheck disable=SC2016 # the runner's own shell expands $HOME
   as_runner sh -c 'mkdir -p "$HOME/.config/docker" && { [ -f "$HOME/.config/docker/daemon.json" ] || printf "%s\n" "{\"ip\":\"127.0.0.1\"}" >"$HOME/.config/docker/daemon.json"; }' ||
@@ -2218,14 +2218,14 @@ wait_for_projects() {
     0) case "${out}" in *"projects: none"*) PROJECTS_STATE=none ;; *) PROJECTS_STATE=ready ;; esac ;;
     4) PROJECTS_STATE=preparing ;;
     *) PROJECTS_STATE=missing
-       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("The runner readiness check (ready) ended with exit ${rc}: ${out:-no output}") ;;
+       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("The readiness check of the Guildwise app (ready) ended with exit ${rc}: ${out:-no output}") ;;
   esac
   return 0
 }
 
 runner_connected() { runner status 2>/dev/null | grep -q ', connected'; }
 
-wait_until_connected() { wait_until "the runner to connect to ${SERVER_URL}" 30 "" runner_connected; }
+wait_until_connected() { wait_until "the Guildwise app to connect to ${SERVER_URL}" 30 "" runner_connected; }
 
 # ---- approvals on this computer (easy-runner-setup) ---------------------------------------------------------------------
 # The runner's local approvals page: a plain link (no secret in it). Each browser is paired once: the page shows a code,
