@@ -270,8 +270,8 @@ describe('Add a workstation wizard', () => {
 });
 
 describe('Add a workstation: the code is asked for only on a click (GWP-801)', () => {
-  it('opening /workstations?add=1 sends no code request and asks no two-factor question', async () => {
-    wrap(['/workstations?add=1']);
+  it('opening /settings/computers?add=1 sends no code request and asks no two-factor question', async () => {
+    wrap(['/settings/computers?add=1']);
     expect(await screen.findByTestId('add-workstation')).toBeInTheDocument();
     expect(screen.getByTestId('install-steps')).toBeInTheDocument();
     expect(screen.getByTestId('get-install-command')).toBeEnabled();
@@ -282,7 +282,7 @@ describe('Add a workstation: the code is asked for only on a click (GWP-801)', (
 
   it('changing the system or where before the button sends no request', async () => {
     const user = userEvent.setup();
-    wrap(['/workstations?add=1']);
+    wrap(['/settings/computers?add=1']);
     await screen.findByTestId('get-install-command');
     await user.click(screen.getByTestId('os-windows'));
     await user.click(screen.getByTestId('where-server'));
@@ -295,7 +295,7 @@ describe('Add a workstation: the code is asked for only on a click (GWP-801)', (
   it('a click sends exactly one request, and the two-factor question then shows the command', async () => {
     const user = userEvent.setup();
     needStepUp = true;
-    wrap(['/workstations?add=1']);
+    wrap(['/settings/computers?add=1']);
     await user.click(await screen.findByTestId('get-install-command'));
     expect(await screen.findByText("Confirm it's you")).toBeInTheDocument();
     expect(created).toHaveLength(1);
@@ -308,7 +308,7 @@ describe('Add a workstation: the code is asked for only on a click (GWP-801)', (
   it('cancelling the two-factor question returns to the same step with the button enabled and no error', async () => {
     const user = userEvent.setup();
     needStepUp = true;
-    wrap(['/workstations?add=1']);
+    wrap(['/settings/computers?add=1']);
     const button = await screen.findByTestId('get-install-command');
     await user.click(button);
     await screen.findByText("Confirm it's you");
@@ -336,7 +336,7 @@ describe('Add a workstation: the code is asked for only on a click (GWP-801)', (
 
   it('closing the window removes add=1 from the address (replace), and a re-render at that address stays closed', async () => {
     const user = userEvent.setup();
-    const view = wrap(['/start', '/workstations?add=1'], 1);
+    const view = wrap(['/start', '/settings/computers?add=1'], 1);
     await screen.findByTestId('add-workstation');
     await user.click(screen.getByRole('button', { name: 'Close dialog' }));
     await waitFor(() => expect(screen.queryByTestId('add-workstation')).toBeNull());
@@ -345,7 +345,7 @@ describe('Add a workstation: the code is asked for only on a click (GWP-801)', (
 
     // a reload at the address the window left behind: the window and the question stay closed
     view.unmount();
-    wrap(['/workstations' + probe.search]);
+    wrap(['/settings/computers' + probe.search]);
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId('add-workstation')).toBeNull();
     expect(created).toEqual([]);
