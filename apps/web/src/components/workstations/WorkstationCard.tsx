@@ -24,6 +24,7 @@ import {
 } from '../health/ComputerHealth.tsx';
 import type { CheckPhase } from '../health/checkRun.ts';
 import { isOffline, isSettingUp } from '../health/lines.ts';
+import { HEALTH_WORDS } from '../health/words.ts';
 import { JiraStatusLine } from '../JiraStatusLine.tsx';
 import { ApprovalsLink } from '../LocalCommand.tsx';
 import { RepoSyncLine } from '../RepoSync.tsx';
@@ -167,6 +168,8 @@ export function WorkstationCard({
   const holdsAgents = (homes.data ?? []).some((h) => h.id === w.id && h.agentCount > 0);
   const [moveAllOpen, setMoveAllOpen] = useState(false);
   const offline = health ? isOffline(health, Date.now()) : false;
+  // the first install: the panel and the dot say the same (never 'Offline' before the first connection)
+  const settingUp = health ? isSettingUp(health) : !w.connected && !w.lastSeenAt;
   const [own, setOwn] = useState(false);
   const expanded = expandedProp ?? own;
   const setExpanded = (v: boolean) => (onExpandedChange ? onExpandedChange(v) : setOwn(v));
@@ -248,7 +251,10 @@ export function WorkstationCard({
                 {w.shifts.running} {w.shifts.running === 1 ? 'shift' : 'shifts'} running
               </span>
             )}
-            <ConnectionDot connected={w.connected} />
+            <ConnectionDot
+              connected={w.connected}
+              {...(settingUp ? { label: HEALTH_WORDS.settingUpBadge } : {})}
+            />
             {!admin && (
               <ButtonLink
                 to={`/settings/computers/${w.id}/devops-log`}
@@ -342,7 +348,7 @@ export function WorkstationCard({
         </div>
         <DiskSpaceStatus w={w} />
         {health &&
-          (isSettingUp(health) ? (
+          (settingUp ? (
             <SettingUpPanel c={health} />
           ) : offline ? (
             <OfflinePanel c={health} />

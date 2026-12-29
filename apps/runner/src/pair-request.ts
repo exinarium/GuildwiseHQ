@@ -11,13 +11,25 @@ import {
 import { z } from 'zod';
 import { loadConfig } from './config.ts';
 import {
+  handRunCa,
+  type InstanceCa,
+  serverFetch,
+  type UnreachableReason,
+  unreachableReason,
+  unreachableWords,
+} from './health/instance-ca.ts';
+import {
   type AddPairingResult,
   addPairing,
   entryConfigPath,
+  entryDir,
   loadIndex,
   normalizeServerUrl,
   type PairingEntry,
 } from './pairings.ts';
+import { runnerPaths } from './paths.ts';
+import { detectServiceMode } from './update/apply.ts';
+import { detectLayout } from './update/layout.ts';
 
 /**
  * `guildwise-runner pair` against the server (UAT 1.10.0 finding 5). A machine already paired with this server proves its
@@ -50,6 +62,111 @@ export class SignedRunnerRequiredError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SignedRunnerRequiredError';
+  }
+}
+
+/** How long the pair request may take before it counts as unanswered. */
+export const PAIR_TIMEOUT_MS = 30_000;
+
+/**
+ * The Guildwise server could not be reached (network, name, certificate or timeout). Its message names the server and the
+ * reason in plain words and says that nothing was changed; it never holds the code, a token or the request body.
+ */
+export class ServerUnreachableError extends Error {
+  constructor(
+    readonly server: string,
+    readonly reason: UnreachableReason,
+    words: string,
+    /** What can still be used, for the last sentence ('the pairing code', 'the download link'), or nothing. */
+    stillUsable: string | undefined,
+    options?: { cause?: unknown },
+  ) {
+    super(
+      `Could not reach ${server}: ${words}. Nothing was changed on this computer${
+        stillUsable ? `, and ${stillUsable} can still be used` : ''
+      }.`,
+      options,
+    );
+    this.name = 'ServerUnreachableError';
+  }
+}
+
+/**
+ * A POST of JSON to the Guildwise server with the instance CA for this request only and a time limit. A request that
+ * gets no answer throws `ServerUnreachableError` (the answer's status and text are returned as they are).
+ */
+export async function postToServer(o: {
+  /** The server as the person gave it: named in the error. */
+  server: string;
+  /** The full address of the request. */
+  url: string;
+  body: unknown;
+  fetch?: typeof fetch;
+  instanceCa?: () => InstanceCa;
+  stillUsable?: string;
+}): Promise<{ status: number; ok: boolean; text: string }> {
+  // an injected fetch (tests) is used as it is: no instance CA is looked up for it
+  const { ca, pem } = o.fetch ? { ca: undefined, pem: undefined } : handRunCa(o.instanceCa);
+  const sf = o.fetch ? { fetch: o.fetch, close: async () => undefined } : serverFetch(pem);
+  try {
+    const res = await sf.fetch(o.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(o.body),
+      signal: AbortSignal.timeout(PAIR_TIMEOUT_MS),
+    });
+    const text = await res.text();
+    return { status: res.status, ok: res.ok, text };
+  } catch (err) {
+    const reason = unreachableReason(err);
+    let origin = o.server;
+    try {
+      origin = new URL(normalizeServerUrl(o.server)).origin;
+    } catch {
+      // named as given
+    }
+    throw new ServerUnreachableError(origin, reason, unreachableWords(reason, ca), o.stillUsable, {
+      cause: err,
+    });
+  } finally {
+    await sf.close();
+  }
+}
+
+/**
+ * The last line after a successful pair. Where the Guildwise app already runs as a service it picks the pairing up by
+ * itself (it clones by itself too), so nothing else is asked; otherwise the steps to add code folders and start it.
+ */
+export function pairNextStep(o: {
+  office: boolean;
+  serviceRuns: boolean;
+  cmd: (sub: string) => string;
+}): string {
+  if (o.serviceRuns)
+    return 'The Guildwise app runs as a service on this computer: it connects by itself within a minute. Nothing else to do here.';
+  return o.office
+    ? `Office work only: business agents on an AI API key, no files and no shell. Next: \`${o.cmd('start')}\`, then enter the key on the page it opens.`
+    : `Next: \`${o.cmd('repos add <path>')}\` for your code folders, then \`${o.cmd('start')}\`.`;
+}
+
+/**
+ * Whether the Guildwise app runs as a service here and picks a new pairing up by itself: an install the installer set up
+ * under systemd or launchd (they start it again within seconds), or a runner of a pairing of `root` that is alive now
+ * (`alive` judges its status file). A `background` install alone does not count: nothing starts that runner again.
+ */
+export function serviceRunsHere(
+  root: string,
+  alive: (statusFile: string) => boolean,
+  entryFile: string | undefined = process.argv[1],
+): boolean {
+  const layout = detectLayout(entryFile);
+  // {}: the shell's environment says nothing about the service
+  const mode = layout ? detectServiceMode(layout, {}) : null;
+  if (mode === 'systemd' || mode === 'launchd') return true;
+  try {
+    return loadIndex(root).pairings.some((e) => alive(runnerPaths(entryDir(root, e)).status));
+  } catch {
+    return false;
   }
 }
 
@@ -109,7 +226,10 @@ export interface PairInput {
   body: Record<string, unknown>;
   mock?: boolean;
   newWorkstation?: boolean;
+  /** Test seam: the fetch for the request (as given, no instance CA, no time limit of its own besides the request's). */
   fetch?: typeof fetch;
+  /** The instance CA of this computer (default: `loadInstanceCa`); used only when `fetch` is not given. */
+  instanceCa?: () => InstanceCa;
   /** Office work only: told to the server in the body and written to the config. */
   office?: { reason?: OfficeReason };
   /**
@@ -205,17 +325,20 @@ export async function pairWithServer(input: PairInput): Promise<PairOutput> {
   // the proof handed over is read (and deleted) in every case; this data directory's own pairing wins over it
   const handed = input.previousFile ? readPairingProof(input.previousFile, input.server) : undefined;
   if (!previous && handed) previous = handed;
-  const res = await (input.fetch ?? fetch)(new URL('/api/runner/pair', input.server).toString(), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
+  const res = await postToServer({
+    server: input.server,
+    url: new URL('/api/runner/pair', input.server).toString(),
+    body: {
       ...input.body,
       ...officePairFields(input.office),
       ...(previous ? { previous } : {}),
       ...(input.newWorkstation ? { newWorkstation: true } : {}),
-    }),
+    },
+    ...(input.fetch ? { fetch: input.fetch } : {}),
+    ...(input.instanceCa ? { instanceCa: input.instanceCa } : {}),
+    stillUsable: 'linkToken' in input.body ? 'the download link' : 'the pairing code',
   });
-  const text = await res.text();
+  const text = res.text;
   if (res.status === 409) {
     let err: { code?: string; message?: string; details?: { reason?: string; workstationName?: string } } =
       {};

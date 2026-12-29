@@ -1,6 +1,7 @@
 import net from 'node:net';
 import { RESERVED_RUN_PORTS } from '@aom/shared';
 import WebSocket, { createWebSocketStream } from 'ws';
+import { serverCaOptions } from '../health/instance-ca.ts';
 
 export type CopyDialReason = 'not_live' | 'port_refused' | 'connect_failed';
 
@@ -16,6 +17,8 @@ export interface CopyDialDeps {
   log: { info(m: string): void; warn(m: string): void };
   /** How often pipes of an environment that stopped are closed (ms). */
   sweepMs?: number;
+  /** The instance CA (PEM) of a hand run: added to the system roots for this socket only. */
+  ca?: string;
 }
 
 interface Pipe {
@@ -71,6 +74,7 @@ export class CopyDialer {
       const ws = new WebSocket(url.toString(), {
         headers: { Authorization: `Bearer ${deps.token()}` },
         handshakeTimeout: 10_000,
+        ...serverCaOptions(deps.ca),
       });
       const pipe: Pipe = { envId: m.envId, tcp, ws };
       const gone = () => {
