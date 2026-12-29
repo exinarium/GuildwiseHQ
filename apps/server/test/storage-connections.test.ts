@@ -259,7 +259,7 @@ describe('storage connections', () => {
     }
   });
 
-  it('removing a connection while the workstation is offline still delivers the delete at the next connection (AC6)', async () => {
+  it('removing a connection while the computer is offline still delivers the delete at the next connection (AC6)', async () => {
     const c = await create('onedrive');
     r.ws.close();
     await until(async () => !(await list()).find((x) => x.id === c.id)?.workstation.online, 5000, 'offline');

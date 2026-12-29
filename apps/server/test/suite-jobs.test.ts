@@ -254,7 +254,7 @@ describe('regression suite job', () => {
           jobId: cmd.payload.jobId,
           status: 'not_run',
           commit: null,
-          reason: 'the workstation restarted during the run',
+          reason: 'the computer restarted during the run',
           reasonKind: 'interrupted',
           summary: null,
           tests: [],

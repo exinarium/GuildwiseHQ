@@ -230,7 +230,7 @@ describe('test.files (aom test run)', () => {
     const status = await rpc(sid, 'test.files.status', { runId });
     expect((status.result as { runs: Array<{ status: string; reason: string }> }).runs[0]).toMatchObject({
       status: 'error',
-      reason: expect.stringMatching(/no answer from the workstation/),
+      reason: expect.stringMatching(/no answer from the computer/),
     });
     const thread = await q('SELECT body FROM thread_messages WHERE thread_id=$1', [card.id]);
     expect(thread.some((m) => /Test run T-.*: ERROR, no answer/.test(m.body))).toBe(true);

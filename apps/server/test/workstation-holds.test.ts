@@ -16,7 +16,7 @@ vi.mock('web-push', () => ({ default: { sendNotification: send, generateVAPIDKey
 
 /**
  * A24: a hold on a workstation becomes one row and one Desk item for its owner, closes with the runner's report, stays
- * open while the workstation is offline, is counted (nav, workstation, card), is pushed once, is listed in the daily
+ * open while the computer is offline, is counted (nav, workstation, card), is pushed once, is listed in the daily
  * report after an hour, and can only be refused (never approved) from the web.
  */
 const CLI = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';

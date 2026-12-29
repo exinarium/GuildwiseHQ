@@ -8,7 +8,7 @@ import { createWorld, ok, until, type World } from './helpers/world.ts';
 
 /**
  * The owner's chat with the CEO as a full session (docs/design/ceo-front-door.md section 5): provenance decided by the
- * server, the model switch, queueing while the workstation is offline, and the chat state the page reads.
+ * server, the model switch, queueing while the computer is offline, and the chat state the page reads.
  */
 let w: World;
 let threadId: string;
@@ -239,7 +239,7 @@ describe('the model switch', () => {
   });
 });
 
-describe('queueing while the workstation is offline', () => {
+describe('queueing while the computer is offline', () => {
   it('saves the message, queues the turn, and sends queued messages in order when the runner is back', async () => {
     r?.close();
     await until(async () => !w.t.app.ctx.services.runners.isOnline(w.workstationId), 3000, 'offline');
