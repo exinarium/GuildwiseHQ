@@ -466,7 +466,14 @@ test('a submodule pin that lags the latest merge: Ada asks for the pin bump once
     await q(
       `INSERT INTO events (stream_id, stream_version, type, payload, actor_kind, org_id, project_id, audience, created_at)
        VALUES ($1,1,'CardFinalized',$2::jsonb,'system',$3,$4,'project',$5)`,
-      [`e2e-merge-${cardId}`, JSON.stringify({ cardId, resultRef: { mergeCommit: sha } }), orgId, opn, now],
+      [
+        `e2e-merge-${cardId}`,
+        // a whole event (the action and the stage it moves to), so a replay (projections:rebuild) can apply it
+        JSON.stringify({ cardId, action: 'merge', resultRef: { mergeCommit: sha }, toStage: 'done' }),
+        orgId,
+        opn,
+        now,
+      ],
     );
     return (
       await q<{ id: string }>(
