@@ -70,6 +70,9 @@ export const actorRank = (a: Pick<OrgActor, 'orgRole' | 'isGuest'>): Rank => ran
 export const canCreateProject = isOrgManager;
 /** Converting a project (restructure.md section 8): the organization's Owner and Admins. */
 export const canConvertProject = isOrgManager;
+/** Describe an app makes a form and a journey: org Owner or Admin, and the owner of the target project. */
+export const canDescribeApp = (a: Pick<OrgActor, 'orgRole'> & { projectRole: string | null | undefined }): boolean =>
+  isOrgManager(a) && a.projectRole === 'owner';
 export const canAddPeople = isOrgManager;
 export const canRenameOrg = isOrgManager;
 /** Switching the organization between Developer and Business mode. */

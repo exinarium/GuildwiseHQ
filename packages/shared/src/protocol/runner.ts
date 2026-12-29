@@ -1874,6 +1874,9 @@ export const RunnerCommandNameSchema = z.enum([
   /** Draft a project plan with Ada's model; payloads in projects/plan-run.ts (kept apart: no import cycle). */
   'project.plan',
   'project.plan.cancel',
+  /** Draft an app (a form and a journey) with Ada's model; payloads in app-draft/run.ts. */
+  'app.draft',
+  'app.draft.cancel',
   'pr_review.cancel',
   'devops.cancel',
   /** A DevOps request reached a terminal status: stop and remove the containers it started. */
