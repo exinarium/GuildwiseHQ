@@ -22,7 +22,7 @@ test('the fail fixtures fail with file, line, old word and the word to use', () 
   assert.match(r.stderr, /fixtures\/fail\/article\.md:2:\d+ {2}"sandbox" -> use "private space"/);
   assert.match(r.stderr, /fixtures\/fail\/article\.md:5:\d+ {2}"installer"/);
   assert.match(r.stderr, /fixtures\/fail\/install\.sh:2:\d+ {2}"dedicated user" -> use "private space"/);
-  assert.match(r.stderr, /fixtures\/fail\/install\.ps1:1:\d+ {2}"distro" -> use "private space"/);
+  assert.match(r.stderr, /fixtures\/fail\/install\.ps1:1:\d+ {2}"distro" -> use "Linux version"/);
   assert.match(r.stderr, /fixtures\/fail\/page\.html:4:\d+ {2}"runner"/);
   assert.match(r.stderr, /7 old words in 5 files/);
 });

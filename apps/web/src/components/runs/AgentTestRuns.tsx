@@ -109,7 +109,7 @@ export function AgentTestRuns({
                     + card <code>{short(r.tested.merges[0].commit)}</code>
                   </>
                 ) : null}{' '}
-                (merge <code>{short(r.tested.commit)}</code>), in the sealed test box
+                (merge <code>{short(r.tested.commit)}</code>), in the sealed private space for tests
               </p>
             )}
           </li>

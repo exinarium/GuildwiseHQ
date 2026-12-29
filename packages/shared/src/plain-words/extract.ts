@@ -145,7 +145,9 @@ const STRING_METHODS = new Set([
   'delete',
 ]);
 
-const SQL = /^(?:SELECT|INSERT|UPDATE|DELETE|WITH)\s/;
+// A whole query, or a fragment of one (a sub-select, a join, an id list) built up in pieces.
+const SQL =
+  /^(?:SELECT|INSERT|UPDATE|DELETE|WITH|CREATE)\s|\bSELECT\b[\s\S]*\bFROM\b|\bJOIN\s+\w+\s+\w+\s+ON\b|\b\w+_id\s+(?:IN|=)\s/;
 
 export const DEFAULT_RULES: Rules = {
   ignoredProperties: IGNORED_PROPERTIES,

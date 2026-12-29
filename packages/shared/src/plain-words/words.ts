@@ -28,8 +28,8 @@ export const PLAIN_WORDS: readonly PlainWord[] = [
   {
     old: 'installer',
     pattern: /\binstallers?\b/gi,
-    use: 'the Guildwise app (or "setup")',
-    why: 'Installer becomes the Guildwise app',
+    use: 'setup (the Guildwise app when it means the program)',
+    why: 'Installer becomes setup',
   },
   {
     old: 'sandbox',
@@ -43,7 +43,15 @@ export const PLAIN_WORDS: readonly PlainWord[] = [
     use: 'private space',
     why: 'Dedicated user becomes Private space',
   },
-  { old: 'distro', pattern: /\bdistros?\b/gi, use: 'private space', why: 'Distro becomes Private space' },
+  {
+    old: 'box',
+    // Only the old names of the box agents work in. A message, search, copy-paste, time or code box is a part of a
+    // page, and the DevOps safety box (inner and outer box) is its own term in the help.
+    pattern: /\b(?:harness|sealed(?: test)?|Seatbelt|bubblewrap|runner(?:'s)?|agents?'s?) box(?:es)?\b/gi,
+    use: 'private space',
+    why: 'Box (where agents work) becomes Private space',
+  },
+  { old: 'distro', pattern: /\bdistros?\b/gi, use: 'Linux version', why: 'Distro becomes Linux version' },
   {
     old: 'CEO agent',
     pattern: /\bCEO agents?\b/gi,
@@ -92,7 +100,7 @@ export const TEXT_EXCEPTIONS: readonly TextException[] = [
   },
   {
     pattern:
-      /\b(?:its|their|Codex's|Gemini's|the runtime's|a provider's) own sandbox\b|\bthe sandbox this runtime uses\b|\bits sandbox\b(?= cannot)|\bClaude Code sandboxing\b/gi,
+      /\b(?:its|their|Codex's|Gemini's|the runtime's|a provider's) own sandbox\b|\bthe sandbox this runtime uses\b|\bits sandbox\b(?= cannot)|\bClaude Code sandboxing\b|\bthe (?:Claude Code|Codex|Gemini CLI|opencode) sandbox\b/gi,
     reason: "A runtime's own sandbox, a feature of that product, not the private space",
     example: 'Codex runs commands in its own sandbox',
   },
