@@ -376,3 +376,28 @@ describe('the sign-ins in the terminal (connect ai|github --terminal)', () => {
     expect(r.stdout).toContain('connect %s --terminal');
   });
 });
+
+describe('where the installer sends people to sign in later', () => {
+  it('the AI sign-in points to Settings > AI accounts, never to the Computers page', () => {
+    setup = shHome();
+    const r = runSh(setup, 'declare -f sign_in_runner_user sign_in_to_claude');
+    expect(r.stdout).toContain('(or in the app under Settings > AI accounts)');
+    expect(r.stdout).toContain('Skipped: sign in to your AI later in the app under Settings > AI accounts.');
+    expect(r.stdout).not.toContain('Computers page');
+  });
+
+  it('a desktop-app install skips the AI sign-in with the Settings > AI accounts hint', () => {
+    setup = shHome();
+    const r = runSh(setup, 'app_install() { return 0; }\nsign_in_to_claude');
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Settings > AI accounts');
+    expect(r.stdout).not.toContain('Computers page');
+  });
+
+  it('the code sign-in points to Settings > Code hosting, never to the Computers page', () => {
+    setup = shHome();
+    const r = runSh(setup, 'declare -f connect_code');
+    expect(r.stdout).toContain('Settings > Code hosting');
+    expect(r.stdout).not.toContain('Computers page');
+  });
+});
