@@ -37,9 +37,9 @@ A phase is **done** when:
 - Every card is finalized and its work is live on main, OR
 - The card is closed by hand or cancelled.
 - Research cards count as done when their note is published.
-- Cards that arrived as a pull request count once the runner sees the pull request merged (it checks every few minutes).
+- Cards that arrived as a pull request count once the Guildwise app sees the pull request merged (it checks every few minutes).
 
-With [expert mode](/help/testing-and-finalization#expert-mode) on, and if the runner cannot see the merge (a squash merge or deleted branch), click **Mark merged** on the phase page.
+With [expert mode](/help/testing-and-finalization#expert-mode) on, and if the Guildwise app cannot see the merge (a squash merge or deleted branch), click **Mark merged** on the phase page.
 
 Full E2E suites that run after a merge never delay a phase: they are listed as passed, failed or still running.
 
@@ -63,7 +63,7 @@ If no BA is online (none hired or offline for 15 minutes), the server writes a t
 Once you approve, the follow-ups are locked and run one at a time in order:
 
 - **Deploy**: becomes DevOps request(s) with the target's details.
-- **Regression run**: becomes a regression card pinned to the workstation you just deployed, testing against that target.
+- **Regression run**: becomes a regression card pinned to the computer you just deployed, testing against that target.
 - **Custom item**: goes to DevOps, a tester or the BA.
 
 If any follow-up fails, the ones after it are skipped. At the end, a **Phase results** notice lists each result with evidence (pinned when something failed); click **Acknowledge** to close it.
@@ -91,7 +91,7 @@ The **Environments** page of a project (sidebar, under the board) has one place 
 The page also has a **Releases** switch, **On** or **Paused**. Pausing asks "Pause releases?" and stops automatic updates after a merge, the **Release** and **Update now** buttons, and deploy follow-ups that use these environments. Secrets and other technical details sit under **Show technical details**.
 
 - **You approve one exact version** with **Approve** (only the Owner). If anything changes afterwards it needs a new approval and nothing deploys from it meanwhile.
-- **A model never runs a deploy command.** It can only ask Guildwise; Guildwise checks the approved version and the rules (a test site healthy on the same version, tests passed, a time window, a freeze), and your workstation runs the steps itself. Secrets are named in the setup, set on your workstation and never stored on the server or in the vault.
+- **A model never runs a deploy command.** It can only ask Guildwise; Guildwise checks the approved version and the rules (a test site healthy on the same version, tests passed, a time window, a freeze), and your computer runs the steps itself. Secrets are named in the setup, set on your computer and never stored on the server or in the vault.
 
 ## CI checks {#ci-checks}
 
@@ -106,7 +106,7 @@ The **CI checks** block on the Environments page holds your repositories' own CI
 
 **Running CI checks.** **Run CI now** runs a repository's approved CI checks on the newest commit of its working branch, on one of your computers (Linux with bubblewrap):
 
-- **The sandbox only.** Every step runs in the same sandbox as the handoff checks, never on your computer itself, with no network except the job's own test Postgres. Without the sandbox, nothing runs and the result says so.
+- **The private space only.** Every step runs in the same private space as the handoff checks, never on your computer itself, with no network except the job's own test Postgres. Without the private space, nothing runs and the result says so.
 - **In order.** Jobs run in the order they are listed, and the steps of a job one after the other (like GitHub's `bash -eo pipefail`). A failing step stops its job; the other jobs still run, so the result is complete.
 - **A throwaway Postgres.** A job with a test Postgres gets its own, removed afterwards; `DATABASE_URL` (or the variable you named) points at it.
 - **Secrets.** A job gets a secret only when the Owner granted it for that job **and** said yes on the computer for exactly this version of the CI checks. Secrets are masked in every log. Masking is best effort: a step that prints a secret changed (reversed, encoded) is not caught.
@@ -144,8 +144,8 @@ Each repository section has **Import from GitHub Actions**. It proposes CI check
 - **What is read:** the `.github/workflows/*.yml` and `*.yaml` files at the head of the repository's working branch, read on a computer of the project that has a copy of the repository, with that computer's own access. It only reads: nothing is written to the repository and no workflow content is run. No token or password reaches Guildwise's server or your browser.
 - **How it maps:** each workflow job becomes a job, and each `run:` step becomes a step, in the same order, with its name and its `working-directory` (or `defaults.run.working-directory`) as the folder. Plain `env:` values of a workflow, a job or a step are kept as variables. A `postgres` service becomes the test Postgres; when a job variable holds a local Postgres URL, that variable gets the test Postgres URL. A job that `needs:` another is placed after it. A matrix proposes its first combination.
 - **Nothing is dropped silently.** Everything that cannot be mapped is listed, with its workflow file, job and step. The steps imported plus the steps listed always add up to the steps in the workflows (a file that is not valid YAML is shown as an error and its steps are not counted).
-  - **Skipped** means Guildwise already does it or does not need it: checkout and tool setup actions (`actions/checkout`, `actions/setup-*`, `pnpm/action-setup`, caches; the sandbox uses the workstation's toolchains, so check the versions match), and the user, password and port settings of the Postgres service.
-  - **Needs your decision** means only you can say what to do: other actions (`uses:`), references to `secrets.*` or `vars.*`, other GitHub expressions (`${{ … }}`), steps that write `$GITHUB_OUTPUT` or similar GitHub files, steps that use `sudo` (the sandbox has no root), variables Guildwise manages itself (such as `PATH`, `LD_*`, `BASH_ENV`, `NODE_OPTIONS`, `GIT_*` and `AOM_*`; they cannot be set in CI checks), a shell other than bash, the other matrix combinations, services other than one Postgres, `if:` conditions (Guildwise always runs the step), `needs:` ordering, `continue-on-error`, containers, non-Linux runners, and workflows that only run on a schedule or by hand.
+  - **Skipped** means Guildwise already does it or does not need it: checkout and tool setup actions (`actions/checkout`, `actions/setup-*`, `pnpm/action-setup`, caches; the private space uses the computer's toolchains, so check the versions match), and the user, password and port settings of the Postgres service.
+  - **Needs your decision** means only you can say what to do: other actions (`uses:`), references to `secrets.*` or `vars.*`, other GitHub expressions (`${{ … }}`), steps that write `$GITHUB_OUTPUT` or similar GitHub files, steps that use `sudo` (the private space has no root), variables Guildwise manages itself (such as `PATH`, `LD_*`, `BASH_ENV`, `NODE_OPTIONS`, `GIT_*` and `AOM_*`; they cannot be set in CI checks), a shell other than bash, the other matrix combinations, services other than one Postgres, `if:` conditions (Guildwise always runs the step), `needs:` ordering, `continue-on-error`, containers, jobs that run on Windows or macOS, and workflows that only run on a schedule or by hand.
   - Each listed line says **not imported** (the step is not in the proposal) or **imported, check it** (it is in the proposal, but behaves differently in Guildwise). Secret values are never shown or imported: a value that looks like a secret is left out.
 - **Not used and not listed:** settings that only configure GitHub, not the commands: `permissions`, `concurrency`, `outputs`, `environment`, step ids, the inputs of a skipped action and `runs-on: ubuntu-*`.
 - **Review, then save:** the proposal opens in the editor. Edit, add or remove steps, then **Save**. Nothing is stored before you save, and Cancel discards the proposal. A saved import waits for the Owner's approval like any change.
@@ -156,16 +156,16 @@ Each repository section has **Import from GitHub Actions**. It proposes CI check
 
 **Releases** (sidebar, Organization) is where a ready version waits for you: **Waiting for you**, **What is live** (the version on every site, readable by everyone), **History** (with the rules that held and who released; you can filter it) and **Rules**. The Owner or an Admin presses **Release** (or **Release to N of M** when only some of the sites are ready) or **Not now** to leave it waiting; **Go back to an earlier version** (on the live card) puts an earlier release back at once, your data is not rolled back. **The standard rule** applies to every project; **Advanced: rule sets** lets you give a project its own. **Freeze all releases** stops every release until you press **Lift the freeze**. A project whose Releases switch is Paused shows a Releases paused badge.
 
-The setup lives in the project vault. A git vault is backed up with its repository; a local vault is a folder on the Owner's workstation that you back up yourself (put it in OneDrive, iCloud or another backed-up folder).
+The setup lives in the project vault. A git vault is backed up with its repository; a local vault is a folder on the Owner's computer that you back up yourself (put it in OneDrive, iCloud or another backed-up folder).
 
-## Signing the runner per environment {#runner-signing}
+## Signing the Guildwise app per environment {#runner-signing}
 
-A deploy target can require a **signed runner**. Each environment has its own key: for example a test key for the test site and your offline key for the live site. The secret key never reaches the server or an agent. The project Owner turns the requirement on under Places on the Environments page: press **Runner signing** on the server, paste the `.pub` file (never the secret key), and choose **Only deploy a signed runner**. Saving asks **Confirm it's you**. When a release is packaged and waits for your signature, a Desk item "Sign release <version> for <place> on your Mac" opens the release sheet; it closes by itself once a valid signature is stored.
+A deploy target can require a **signed Guildwise app**. Each environment has its own key: for example a test key for the test site and your offline key for the live site. The secret key never reaches the server or an agent. The project Owner turns the requirement on under Places on the Environments page: press **Guildwise app signing** on the server, paste the `.pub` file (never the secret key), and choose **Only deploy a signed Guildwise app**. Saving asks **Confirm it's you**. When a release is packaged and waits for your signature, a Desk item "Sign release <version> for <place> on your Mac" opens the release sheet; it closes by itself once a valid signature is stored.
 
-For such a place the release sheet shows **Runner: waiting for signature**, or **Runner: signed by** the key id once done, and **Release** stays off with "Waiting for a signed runner for" that place. A place with no requirement shows **Runner: not required**. Choose a route:
+For such a place the release sheet shows **Guildwise app: waiting for signature**, or **Guildwise app: signed by** the key id once done, and **Release** stays off with "Waiting for a signed Guildwise app for" that place. A place with no requirement shows **Guildwise app: not required**. Choose a route:
 
-1. Click **Package the runner for** the place.
-2. Route A, a workstation that holds the key: run `guildwise-runner signing add-key --key-id <id> --key-file <path>` once (it stores only the path). Click **Sign on the workstation**, then `guildwise-runner approve <id>` on that machine. It signs at the keyboard (passphrase keys work) and uploads only the signature.
+1. Click **Package the Guildwise app for** the place.
+2. Route A, a computer that holds the key: run `guildwise-runner signing add-key --key-id <id> --key-file <path>` once (it stores only the path). Click **Sign on the computer**, then `guildwise-runner approve <id>` on that machine. It signs at the keyboard (passphrase keys work) and uploads only the signature.
 3. Route B, an offline key: click **Download manifest.json**, sign it where the key lives (`minisign -S -s <key> -m manifest.json`), and click **Upload signature** with `manifest.json.minisig`.
 
 Until a signature by the target's key exists, a deploy there is refused (409 `runner_signature_required`). Only shipped releases deploy to such a target; dry runs are exempt. A wrong key gives `signature_wrong_key`, another file `signature_invalid`, and packaging again after you downloaded gives `artefact_changed`: download again. Changing the target's key drops artefacts packaged with the old key.
@@ -176,4 +176,4 @@ Release prep is optional and off by default. The project Owner, or an organizati
 
 **Update Help articles** brings the in-app Help sections for the changed features up to date after the user guide. It never renames or removes a section's link anchor or changes an article's header, it adds a new section only for a new feature, and the result lists the articles and sections it updated (or says none needed changes). If an update would break an anchor or a header, the step fails and nothing is committed. A repository without Help articles shows the step as skipped.
 
-**Regenerate assistant knowledge** runs right after it, on the workstation: it rebuilds what the assistant knows from the Help articles, so the release carries knowledge that matches its Help. It starts ticked when **Update Help articles** is ticked. Once the settings are saved it keeps its own tick: if you untick **Update Help articles** in the settings, the step shows **Needs Update Help articles** and runs are refused until you untick it too. A repository without the assistant's knowledge pack, or a workstation whose runner is too old for the step, shows it as skipped.
+**Regenerate assistant knowledge** runs right after it, on the computer: it rebuilds what the assistant knows from the Help articles, so the release carries knowledge that matches its Help. It starts ticked when **Update Help articles** is ticked. Once the settings are saved it keeps its own tick: if you untick **Update Help articles** in the settings, the step shows **Needs Update Help articles** and runs are refused until you untick it too. A repository without the assistant's knowledge pack, or a computer whose Guildwise app is too old for the step, shows it as skipped.

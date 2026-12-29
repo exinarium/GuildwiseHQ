@@ -286,7 +286,7 @@ export function HirePackTeamDialog({
               className="inline-flex min-h-9 items-center rounded-control bg-brand px-3 text-sm font-medium text-brand-fg"
               data-testid="to-agents"
             >
-              Go to Agents
+              Go to Team
             </Link>
           </>
         }
@@ -332,7 +332,7 @@ export function HirePackTeamDialog({
       <div className="flex flex-col gap-3" data-testid="hire-team-dialog">
         {!isManager && (
           <Callout tone="warning">
-            Only an Owner or Admin hires a whole pack. Hire one agent from Agents instead.
+            Only an Owner or Admin hires a whole pack. Hire one agent from Team instead.
           </Callout>
         )}
         {(team.isPending || roles.isPending) && <ListSkeleton label="Loading the pack's agents" rows={3} />}
@@ -538,12 +538,12 @@ export function HirePackTeamDialog({
 
             <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-2">
               <Select
-                label="Workstation"
+                label="Computer"
                 value={station?.id ?? ''}
                 onChange={(e) => setWorkstationId(e.target.value)}
                 hint="One of yours; all agents of this hire run there."
               >
-                {choices.length === 0 && <option value="">No workstation of yours is active</option>}
+                {choices.length === 0 && <option value="">No computer of yours is active</option>}
                 {choices.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name} {w.connected ? '' : '(offline)'}
@@ -582,7 +582,7 @@ export function HirePackTeamDialog({
                     checked={acked}
                     onChange={(e) => setAckedFor(e.target.checked ? ackKey : '')}
                   />
-                  <span>I understand these agents run without an OS sandbox on {station.name}</span>
+                  <span>I understand these agents run without a private space on {station.name}</span>
                 </label>
               </div>
             )}

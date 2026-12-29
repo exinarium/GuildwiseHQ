@@ -204,7 +204,7 @@ describe('Integrations > AI runtime: the tiles', () => {
     const gemini = await tile('gemini');
     expect(gemini.getByTestId('ai-not-installed-gemini')).toBeInTheDocument();
     expect(gemini.getByTestId('ai-install-gemini')).toHaveTextContent('npm install -g @google/gemini-cli');
-    expect(gemini.getByTestId('ai-install-gemini')).toHaveTextContent('restart the runner');
+    expect(gemini.getByTestId('ai-install-gemini')).toHaveTextContent('restart the Guildwise app');
     expect(gemini.queryByTestId('ai-signin-gemini-main')).toBeNull();
     expect(gemini.getByTestId('ai-add-gemini')).toBeDisabled();
     // providers: whose key is in effect

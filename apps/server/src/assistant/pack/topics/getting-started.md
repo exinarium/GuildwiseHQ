@@ -1,6 +1,6 @@
 ### Getting started
 Signing up or in, the guided tour, the setup page, the sidebar, the command palette and keyboard shortcuts.
-- The overview video: If you want the whole picture first, the Overview video is a tour of about twelve minutes: the team of agents, the board, your desk, Discovery and the Boardroom, workstations, control and releases. The section videos in Help then teach each area in depth.
+- The overview video: If you want the whole picture first, the Overview video is a tour of about twelve minutes: the team of agents, the board, your desk, Discovery and the Boardroom, computers, control and releases. The section videos in Help then teach each area in depth.
 - The training video: On the Help page, the Getting started video is a spoken tutorial of under three minutes. A friendly voice takes you from an empty organization to a team of agents at work while you watch it happen on screen:
 - Videos: There are 30 short videos, one per screen, in the Help centre and on the website. Each runs one to two minutes, with a voice-over and captions.
 - Your settings: Settings (sidebar, bottom) opens on Is everything working?: one line for each thing your team depends on (computers, AI account, code hosting, tools, phone and watch, approval passkey), with one button on each line that is not green.…

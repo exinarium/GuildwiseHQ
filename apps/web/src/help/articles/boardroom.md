@@ -15,7 +15,7 @@ Sidebar, **Boardroom**, **New boardroom** (any member).
 2. Write the **topic** and, if you like, a **brief** (context, constraints, and the options if you want them scored).
 3. Pick a **format**: open discussion, pre-mortem, red and blue team, six hats, or option scoring.
 4. Choose the **cast**: always an **Optimist** (argues the upside) and a **Devil's Advocate** (attacks edge cases and failure modes), which cannot be removed, plus 3 or 4 other seats (5 or 6 in all): library personas, approved pack personas, your own agents, or personas cast from a one-line brief. **Suggest a cast** asks the Chair for the others; **Save this cast as a room** reuses it.
-5. Pick the **workstation** (one of yours), an optional **round cap** (1 to 50; empty means no cap, which is the default), an optional **cost limit** and **time limit** (empty means none), and the models if you want to choose them. Personas and the Chair run on cheap models by default; the minutes use a stronger one.
+5. Pick the **computer** (one of yours), an optional **round cap** (1 to 50; empty means no cap, which is the default), an optional **cost limit** and **time limit** (empty means none), and the models if you want to choose them. Personas and the Chair run on cheap models by default; the minutes use a stronger one.
 
 You manage the boardroom you start. Others in it can talk, add notes and vote; an Owner or Admin who is in it can override you.
 

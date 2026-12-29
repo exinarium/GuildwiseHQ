@@ -114,7 +114,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
           { text: 'Open the sign-in link and sign in to the Claude account for this key.' },
           { text: 'Copy the code the page shows and paste it here.' },
           {
-            text: "The login is stored in this account's own Claude folder on the workstation (e.g. ~/.claude-gw-work).",
+            text: "The login is stored in this account's own Claude folder on the computer (e.g. ~/.claude-gw-work).",
           },
         ],
       },
@@ -127,12 +127,12 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
           { text: 'Open the sign-in link and sign in to claude.ai.' },
           { text: 'Copy the code the Anthropic page shows and paste it here.' },
           {
-            text: 'The workstation keeps the 1-year token it receives. It never leaves that machine.',
+            text: 'The computer keeps the 1-year token it receives. It never leaves that computer.',
           },
         ],
         expiry: 'The token lasts about one year.',
         warning:
-          'A Claude subscription is for individual use. This moves the workstation to token mode: agents no longer depend on the refresh token of ~/.claude.',
+          'A Claude subscription is for individual use. This moves the computer to token mode: agents no longer depend on the refresh token of ~/.claude.',
       },
       {
         id: 'api_key',
@@ -149,7 +149,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
           },
           { text: 'Paste it here. Usage is billed to your API account.' },
         ],
-        warning: 'Recommended for cloud workstations.',
+        warning: 'Recommended for cloud computers.',
       },
       {
         id: 'oauth_token',
@@ -172,12 +172,12 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
       },
     ],
     help: {
-      summary: 'The model login the agents on this workstation use.',
+      summary: 'The model login the agents on this computer use.',
       docsUrl: 'https://docs.claude.com/en/docs/claude-code/setup',
     },
     test: { label: 'Check the login', what: 'Asks `claude auth status`, then makes one minimal call.' },
     storage:
-      'secrets/claude.json (mode 0600), this workstation only. The default login is ~/.claude/.credentials.json.',
+      'secrets/claude.json (mode 0600), this computer only. The default login is ~/.claude/.credentials.json.',
     cli: '{runner} auth oauth-token',
     minRunner: MIN_RUNNER,
     minRunnerForInstance: '0.1.33',
@@ -199,10 +199,10 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         steps: [
           { text: 'Open the sign-in link and enter the code shown here.' },
           {
-            text: 'Sign in to the ChatGPT account for this key and approve. The workstation finishes by itself.',
+            text: 'Sign in to the ChatGPT account for this key and approve. The computer finishes by itself.',
           },
           {
-            text: "The login is stored in this account's own Codex folder on the workstation (e.g. ~/.codex-gw-work); the main account is ~/.codex.",
+            text: "The login is stored in this account's own Codex folder on the computer (e.g. ~/.codex-gw-work); the main account is ~/.codex.",
           },
         ],
         warning: 'Device-code sign-in must be allowed in your ChatGPT security settings.',
@@ -218,14 +218,14 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
             link: { href: 'https://platform.openai.com/api-keys', label: 'OpenAI platform, API keys' },
           },
           {
-            text: 'Paste it here. The workstation signs Codex in with it (codex login --with-api-key); the key stays on that machine.',
+            text: 'Paste it here. The computer signs Codex in with it (codex login --with-api-key); the key stays on that machine.',
           },
         ],
       },
     ],
     help: {
       summary:
-        'The Codex login the agents on this workstation use. Other API keys are set under Settings, AI accounts, Model keys.',
+        'The Codex login the agents on this computer use. Other API keys are set under Settings, AI accounts, Model keys.',
       docsUrl: 'https://developers.openai.com/codex/cli',
     },
     test: { label: 'Check the login', what: 'Looks for a valid sign-in in the account folder.' },
@@ -252,14 +252,14 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
           { text: 'Open the sign-in link and sign in to the Google account for this key.' },
           { text: 'Copy the authorization code the page shows and paste it here.' },
           {
-            text: "The login is stored in this account's own Gemini folder on the workstation (e.g. ~/.gemini-gw-work); the main account is ~/.gemini.",
+            text: "The login is stored in this account's own Gemini folder on the computer (e.g. ~/.gemini-gw-work); the main account is ~/.gemini.",
           },
         ],
       },
     ],
     help: {
       summary:
-        'The Google login of the Gemini CLI on this workstation. A Gemini API key is set under Settings, AI accounts, Model keys.',
+        'The Google login of the Gemini CLI on this computer. A Gemini API key is set under Settings, AI accounts, Model keys.',
       docsUrl: 'https://github.com/google-gemini/gemini-cli',
     },
     test: { label: 'Check the login', what: 'Looks for a valid sign-in in the account folder.' },
@@ -284,7 +284,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         paste: 'none',
         steps: [
           { text: 'Open the link and enter the code shown here.' },
-          { text: 'Approve the sign-in. The workstation finishes by itself.' },
+          { text: 'Approve the sign-in. The computer finishes by itself.' },
         ],
       },
       {
@@ -305,7 +305,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
               label: 'GitHub, new token',
             },
           },
-          { text: 'Paste it here. It is handed to the GitHub CLI on the workstation.' },
+          { text: 'Paste it here. It is handed to the GitHub CLI on the computer.' },
         ],
         warning: 'A fine-grained token may lack scopes the GitHub CLI wants.',
       },
@@ -342,7 +342,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
               label: 'GitLab, new token',
             },
           },
-          { text: 'Paste it here. It is kept on this workstation only.' },
+          { text: 'Paste it here. It is kept on this computer only.' },
         ],
         expiry: 'GitLab tokens expire; the expiry is shown when GitLab reports it.',
       },
@@ -352,14 +352,15 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         flow: 'local_only',
         steps: [
           {
-            text: 'glab signs in through a callback on localhost, so it only works when the browser runs on the workstation itself. Run `glab auth login` there.',
+            text: 'glab signs in through a callback on localhost, so it only works when the browser runs on that computer itself. Run `glab auth login` there.',
           },
         ],
       },
     ],
     help: { summary: 'Your GitLab account (gitlab.com or self-managed).' },
     test: { label: 'Ask GitLab who you are', what: 'GET /api/v4/user and personal_access_tokens/self.' },
-    storage: 'secrets/git-tokens.json, sealed (encrypted) with the runner key, this workstation only.',
+    storage:
+      'secrets/git-tokens.json, sealed (encrypted) with the key of the Guildwise app, this computer only.',
     cli: '{runner} git-connect gitlab --host {instance}',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
@@ -409,7 +410,8 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     ],
     help: { summary: 'Bitbucket Cloud only signs in with an API token.' },
     test: { label: 'Ask Bitbucket who you are', what: 'GET /2.0/user, then one repository call.' },
-    storage: 'secrets/git-tokens.json, sealed (encrypted) with the runner key, this workstation only.',
+    storage:
+      'secrets/git-tokens.json, sealed (encrypted) with the key of the Guildwise app, this computer only.',
     cli: '{runner} git-connect bitbucket-cloud',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
@@ -457,14 +459,15 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         flow: 'local_only',
         steps: [
           {
-            text: 'On the workstation set AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET (or AZURE_FEDERATED_TOKEN_FILE) for the runner, then Test.',
+            text: 'On the computer, set AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET (or AZURE_FEDERATED_TOKEN_FILE) for the Guildwise app, then Test.',
           },
         ],
       },
     ],
     help: { summary: 'Azure DevOps repositories, per organization.' },
     test: { label: 'Ask Azure DevOps who you are', what: 'GET _apis/connectionData.' },
-    storage: 'secrets/git-tokens.json, sealed (encrypted) with the runner key, this workstation only.',
+    storage:
+      'secrets/git-tokens.json, sealed (encrypted) with the key of the Guildwise app, this computer only.',
     cli: '{runner} git-connect azure-devops --organization {instance}',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
@@ -486,7 +489,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         flow: 'local_only',
         steps: [
           {
-            text: 'Manage SSH keys from Settings, Code hosting, or run `git-connect <provider> --ssh-key` with the runner command of the workstation (Settings › Computers shows the command of each computer).',
+            text: 'Manage SSH keys from Settings, Code hosting, or run `git-connect <provider> --ssh-key` with the command of the Guildwise app on the computer (Settings › Computers shows the command of each computer).',
           },
         ],
       },
@@ -495,7 +498,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
       summary: 'SSH access for git (clone, fetch, push). Pull requests still need the token or CLI login.',
     },
     test: { label: 'Check SSH', what: 'Runs `ssh -T` or `git ls-remote`.' },
-    storage: '~/.ssh/aom_<provider> and secrets/git-ssh.json. The private key never leaves the workstation.',
+    storage: '~/.ssh/aom_<provider> and secrets/git-ssh.json. The private key never leaves the computer.',
     cli: '{runner} git-connect {provider} --ssh-key',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
@@ -545,7 +548,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     ],
     help: { summary: 'Reads tickets and posts approved updates with your own account.' },
     test: { label: 'Ask Jira who you are', what: 'GET /rest/api/2/myself.' },
-    storage: 'secrets/jira.json, sealed (encrypted) with the runner key, this workstation only.',
+    storage: 'secrets/jira.json, sealed (encrypted) with the key of the Guildwise app, this computer only.',
     cli: '{runner} jira-connect',
     minRunner: MIN_RUNNER,
     minIntegrationsVersion: 1,
@@ -569,7 +572,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         steps: [
           { text: 'Open the sign-in link and sign in with the provider.' },
           {
-            text: 'The provider sends you to a localhost address. If this browser is not on the workstation that page will not load: that is expected. Copy the whole address from the address bar and paste it here.',
+            text: 'The provider sends you to a localhost address. If this browser is not on that computer, the page will not load: that is expected. Copy the whole address from the address bar and paste it here.',
           },
         ],
         warning: 'The sign-in is shared by every pairing on the machine (it lives in ~/.claude).',
@@ -579,7 +582,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
       summary: 'Servers that come with Claude Code plugins. Sign-ins are kept by Claude Code itself.',
       notes: [
         'Claude.ai connectors and servers you added by hand are not shown here.',
-        'A provider that cannot redirect to localhost needs: on the workstation run `claude`, `/mcp`, Authenticate.',
+        'A provider that cannot redirect to localhost needs this: on the computer, run `claude`, `/mcp`, Authenticate.',
       ],
     },
     test: { label: 'Check the sign-in', what: 'Looks for a stored sign-in (the same check agents use).' },
@@ -621,7 +624,8 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     ],
     help: { summary: 'Sends the result of an automation to WhatsApp numbers with your own Meta account.' },
     test: { label: 'Ask WhatsApp about the number', what: 'GET /<phone number ID> (name and number).' },
-    storage: "secrets/whatsapp.json, encrypted (AES-256-GCM) with this runner's key, this workstation only.",
+    storage:
+      'secrets/whatsapp.json, encrypted (AES-256-GCM) with the key of the Guildwise app, this computer only.',
     cli: '{runner} integrations connect whatsapp {instance}',
     minRunner: WHATSAPP_MIN_RUNNER,
     minIntegrationsVersion: 1,
@@ -667,7 +671,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
     help: { summary: 'Adds one row per result to a sheet you shared with the service account.' },
     test: { label: 'Get an access token', what: 'Exchanges the key for a token at Google.' },
     storage:
-      "secrets/google-sheets.json, encrypted (AES-256-GCM) with this runner's key, this workstation only.",
+      'secrets/google-sheets.json, encrypted (AES-256-GCM) with the key of the Guildwise app, this computer only.',
     cli: '{runner} integrations connect google-sheets {instance}',
     minRunner: WHATSAPP_MIN_RUNNER,
     minIntegrationsVersion: 1,
@@ -692,13 +696,13 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         ],
         steps: [
           {
-            text: 'The organization Owner adds the app under Settings > Automated apps and picks the workstations that hold its key.',
+            text: 'The organization Owner adds the app under Settings > Automated apps and picks the computers that hold its key.',
           },
           {
-            text: 'On a workstation without a browser, run the command below with the downloaded private key file.',
+            text: 'On a computer without a browser, run the command below with the downloaded private key file.',
           },
         ],
-        warning: 'Anyone who controls a workstation that holds the key can act as the app.',
+        warning: 'Anyone who controls a computer that holds the key can act as the app.',
       },
     ],
     help: {
@@ -710,7 +714,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
       what: 'Signs an app JWT, reads the installation and mints a short-lived token.',
     },
     storage:
-      "secrets/app-integrations.json, encrypted (AES-256-GCM) with this runner's key, this workstation only. Tokens are kept in memory only.",
+      'secrets/app-integrations.json, encrypted (AES-256-GCM) with the key of the Guildwise app, this computer only. Tokens are kept in memory only.',
     cli: '{runner} apps connect github --app-id <id> --installation <id> --key-file <path>',
     minRunner: '0.1.75',
     minIntegrationsVersion: 1,

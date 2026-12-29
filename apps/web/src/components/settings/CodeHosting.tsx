@@ -357,7 +357,9 @@ function OwnComputer({
         {!online && summary.lastSeenAt && (
           <span className="text-sm text-muted">Last seen {formatDateTime(summary.lastSeenAt)}</span>
         )}
-        {page?.runner.version && <span className="text-xs text-subtle">runner {page.runner.version}</span>}
+        {page?.runner.version && (
+          <span className="text-xs text-subtle">Guildwise app {page.runner.version}</span>
+        )}
       </div>
       {q.isPending && <ListSkeleton rows={2} />}
       {q.error && <ErrorBox error={q.error} onRetry={() => void q.refetch()} />}

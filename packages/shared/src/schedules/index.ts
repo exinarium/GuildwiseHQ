@@ -71,9 +71,9 @@ export const SCHEDULE_EVENT_TRIGGERS: ReadonlyArray<{
   },
   {
     id: 'ceo_notification',
-    label: 'The CEO notifies you',
+    label: 'Ada notifies you',
     eventType: 'CeoNotified',
-    hint: 'Your CEO needs you, has something urgent, or finished a task you gave it. Use it to forward the message with "Send a webhook" (Slack, Teams).',
+    hint: 'Ada needs you, has something urgent, or finished a task you gave Ada. Use this to forward the message with "Send a webhook" (Slack, Teams).',
   },
 ];
 

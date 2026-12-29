@@ -35,7 +35,7 @@ export function DevopsParkedBlock({ data }: { data: Record<string, unknown> }) {
           className="text-brand-text underline"
           data-testid="desk-devops-parked-link"
         >
-          Open the workstation
+          Open the computer
         </Link>
       )}
       {place === 'approvals_page' && (

@@ -142,7 +142,7 @@ const panel = (s: SetupStateDto) =>
   );
 
 const openForm = async () => {
-  await userEvent.click(await screen.findByRole('button', { name: 'Runner signing' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Guildwise app signing' }));
   return screen.findByTestId('signing-key');
 };
 const paste = (el: HTMLElement, text: string) => userEvent.click(el).then(() => userEvent.paste(text));
@@ -159,11 +159,11 @@ describe('the secret-key guard', () => {
 describe('the runner signing form', () => {
   it('the project owner sees the button; anyone else does not', async () => {
     const owner = panel(state());
-    expect(await screen.findByRole('button', { name: 'Runner signing' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Guildwise app signing' })).toBeTruthy();
     owner.unmount();
     panel(state({ canEdit: false }));
     await screen.findByTestId('places-list');
-    expect(screen.queryByRole('button', { name: 'Runner signing' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Guildwise app signing' })).toBeNull();
   });
 
   it('shows the key id as the server reads it, and sends only the public key line', async () => {

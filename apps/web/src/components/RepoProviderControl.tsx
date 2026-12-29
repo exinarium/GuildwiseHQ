@@ -95,7 +95,7 @@ export function RepoProviderControl({
           workstationId={ws.id}
           {...(conn?.host ? { host: conn.host } : {})}
           {...(me.data && ws.userId !== me.data.user.id
-            ? { ownerName: (ws as { ownerEmail?: string }).ownerEmail ?? 'the workstation owner' }
+            ? { ownerName: (ws as { ownerEmail?: string }).ownerEmail ?? 'the computer owner' }
             : {})}
         />
       )}

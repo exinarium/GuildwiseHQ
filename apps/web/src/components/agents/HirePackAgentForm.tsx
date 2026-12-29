@@ -122,9 +122,10 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
     const errs: Record<string, string> = {};
     if (!chosen) errs.agent = 'Choose a pack agent';
     if (!name.trim()) errs.name = 'A name is required';
-    if (!station) errs.workstation = 'Add a workstation first';
+    if (!station) errs.workstation = 'Add a computer first';
     if (writeLimit.problem) errs.runtime = writeLimit.problem;
-    if (needsAck && !acked) errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed workstation';
+    if (needsAck && !acked)
+      errs.sandbox = 'Confirm that you accept hiring onto a computer without a private space';
     if (!isManager && (effectiveAccess.allowed?.length ?? 0) === 0)
       errs.access = 'Pick at least one project you are on';
     if (isManager && effectiveAccess.allowed !== null && effectiveAccess.allowed.length === 0)
@@ -257,12 +258,12 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
               ))}
             </Select>
             <Select
-              label="Workstation"
+              label="Computer"
               value={station?.id ?? ''}
               onChange={(e) => setWorkstationId(e.target.value)}
               error={errors.workstation}
             >
-              {mine.length === 0 && <option value="">No workstation of yours is active</option>}
+              {mine.length === 0 && <option value="">No computer of yours is active</option>}
               {mine.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name} {w.connected ? '(connected)' : '(offline)'}
@@ -336,7 +337,7 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
                   checked={acked}
                   onChange={(e) => setAckedFor(e.target.checked ? ackKey : '')}
                 />
-                <span>I understand this agent runs without an OS sandbox on {station.name}</span>
+                <span>I understand this agent runs without a private space on {station.name}</span>
               </label>
               {errors.sandbox && (
                 <p role="alert" className="text-sm text-danger">

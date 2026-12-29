@@ -19,7 +19,7 @@ A **wait** pauses the journey for a length of time, a date on the record, a form
 
 ## Webhooks {#webhooks}
 
-The **Webhooks** panel creates addresses that start a journey or end a wait. The signing secret is shown once. Requests are checked on their signature before anything is read. A **webhook call** step calls a URL from your own workstation, which keeps the credentials.
+The **Webhooks** panel creates addresses that start a journey or end a wait. The signing secret is shown once. Requests are checked on their signature before anything is read. A **webhook call** step calls a URL from your own computer, which keeps the credentials.
 
 ## Run and follow an instance {#instances}
 

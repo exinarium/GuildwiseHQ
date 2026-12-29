@@ -1,4 +1,10 @@
-import type { CeoChatStateDto, CeoCorrectionDto, CeoPermissionDto, DeskItemDto } from '@aom/shared';
+import {
+  type CeoChatStateDto,
+  type CeoCorrectionDto,
+  type CeoPermissionDto,
+  DEFAULT_CEO_NAME,
+  type DeskItemDto,
+} from '@aom/shared';
 import { ShieldQuestion } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -29,7 +35,7 @@ export function fullPowerText(
   /** The CEO's workstation (what it reported), for its own runner command. */
   w: RunnerCliSource = null,
 ): string {
-  const ws = fp.workstationName ?? 'its workstation';
+  const ws = fp.workstationName ?? 'its computer';
   switch (fp.state) {
     case 'on':
       return `Full power is on: ${ceoName} works as you on ${ws}.`;
@@ -38,7 +44,7 @@ export function fullPowerText(
     case 'unknown':
       return `${ws} is offline, so full power cannot be checked. Messages wait until it is back.`;
     default:
-      return `Add a workstation to talk to ${ceoName}.`;
+      return `Add a computer to talk to ${ceoName}.`;
   }
 }
 
@@ -73,8 +79,8 @@ export function QueuedBanner({
   const decide = useDecideQueuedTurn();
   const queued = state?.queued ?? [];
   if (queued.length === 0 && !notice) return null;
-  const ws = notice?.workstationName ?? state?.workstation?.name ?? 'its workstation';
-  const name = state?.agentName ?? 'The CEO';
+  const ws = notice?.workstationName ?? state?.workstation?.name ?? 'its computer';
+  const name = state?.agentName ?? DEFAULT_CEO_NAME;
   return (
     <div className="flex flex-col gap-2" data-testid="ceo-queued">
       <Callout tone="info" role="status">

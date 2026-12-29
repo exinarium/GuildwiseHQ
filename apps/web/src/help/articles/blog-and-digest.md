@@ -27,7 +27,7 @@ To change your choice yourself, open **Settings** and use **Weekly blog digest**
 
 This part is for the platform administrator. The blog is managed under **Blog** and **API keys** in the platform area.
 
-1. **Writer.** The **Writer** panel on the Blog page runs the blog for you. Switch it on (it is **off** by default) and it writes one or two articles a day (08:00 and 15:00, Johannesburg time): it takes the next topic from your list, researches it on the web, writes the article and sends it into the review queue. It uses the platform's Anthropic key (the one the landing assistant uses), so no workstation or agent is involved. You set:
+1. **Writer.** The **Writer** panel on the Blog page runs the blog for you. Switch it on (it is **off** by default) and it writes one or two articles a day (08:00 and 15:00, Johannesburg time): it takes the next topic from your list, researches it on the web, writes the article and sends it into the review queue. It uses the platform's Anthropic key (the one the landing assistant uses), so no computer or agent is involved. You set:
    - **Articles per day** (1 or 2), the **topics** (one per line; it rotates through them and avoids what the blog already covers), and the **model** (Claude Haiku 4.5 by default).
    - The **monthly cap** in US dollars (default $10). The panel shows this month's spend, the number of runs and the cost of each run (tokens and web searches). Before each article the writer checks that this month's spend plus one more article fits under the cap; if not, it skips the article and you get one email that month.
    - **Write one now** writes an article straight away, even while the writer is off. It respects the cap and the blog kill switch, and shows you the queued article.

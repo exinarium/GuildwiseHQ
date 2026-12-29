@@ -1181,7 +1181,7 @@ export function dismissText(item: DeskItemDto): {
   const ws =
     typeof item.data?.workstationName === 'string' && item.data.workstationName
       ? item.data.workstationName
-      : 'the workstation';
+      : 'the computer';
   const deny = typeof item.data?.denyCommand === 'string' ? item.data.denyCommand : null;
   return deny
     ? {
@@ -1537,7 +1537,7 @@ function PlaybookWorkstationActions({ item }: { item: DeskItemDto }) {
         <select
           value={ws}
           onChange={(e) => setWs(e.target.value)}
-          aria-label="Workstation to run the playbook on"
+          aria-label="Computer to run the playbook on"
           className="h-9 rounded-control border border-control bg-surface px-2 text-sm text-fg"
         >
           {item.options.map((o) => (
@@ -1630,7 +1630,7 @@ export function ToolDeskItem({ item }: { item: DeskItemDto }) {
             <span className="font-medium">Routine</span>
             <span className="text-subtle">
               {' '}
-              Easy to undo and stays inside the sandbox. Can be decided on: watch, phone or computer.
+              Easy to undo and stays inside the private space. Can be decided on: watch, phone or computer.
             </span>
           </>
         )}
@@ -1925,7 +1925,7 @@ export function agentAnswerLabel(
 ): string | null {
   if (!item.answeredByAgentName) return null;
   return item.answeredByAgentRole === 'ceo'
-    ? `CEO decision · ${item.answeredByAgentName}`
+    ? `Decided by ${item.answeredByAgentName}`
     : `Answered by ${item.answeredByAgentName}${item.answeredByAgentRole ? ` (${item.answeredByAgentRole})` : ''}`;
 }
 
@@ -1971,9 +1971,7 @@ export function DevopsSwitchBlock({
 }) {
   const label = typeof data.switchLabel === 'string' ? data.switchLabel : 'the switch';
   const name =
-    typeof data.workstationName === 'string' && data.workstationName
-      ? data.workstationName
-      : 'the workstation';
+    typeof data.workstationName === 'string' && data.workstationName ? data.workstationName : 'the computer';
   const command = typeof data.command === 'string' && localCommandOk(data.command) ? data.command : null;
   // runner-authority-fixes T10: the guard refused this exact command; allow it once, or always (the switch goes on)
   const requestId = typeof data.requestId === 'string' ? data.requestId : null;

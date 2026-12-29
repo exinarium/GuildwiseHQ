@@ -229,7 +229,7 @@ describe('the CEO on the chart', () => {
 
   it('names the CEO as the escalation level and lists Management first', () => {
     expect(escalationText(withCeo.agents.find((a) => a.roleKey === 'ba') as OrgChartAgent, withCeo)).toBe(
-      'the CEO (Cora)',
+      'Cora (CEO)',
     );
     const g = groupByDepartment(withCeo.agents, withCeo.departments);
     expect(g[0]).toMatchObject({ key: 'management', label: 'Management' });

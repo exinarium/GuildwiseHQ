@@ -34,6 +34,7 @@ import { AllowedProjectsDialog, WorksOn } from '../components/agents/ProjectAcce
 import { PickPackToHire } from '../components/capabilities/PickPackToHire.tsx';
 import { RoleOffers } from '../components/capabilities/RoleOffers.tsx';
 import { FirstRunGallery } from '../components/capabilities/StarterGallery.tsx';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { CrewHireDialog } from '../components/crew/CrewHireDialog.tsx';
 import { EMPTY_ACTION, EMPTY_TEXT, EMPTY_TITLE, HIRE_CREW } from '../components/crew/words.ts';
 import { DelegateGrants } from '../components/delegation/DelegateGrants.tsx';
@@ -44,6 +45,7 @@ import { RecommendationList, RoleUpdates } from '../components/hr/Recommendation
 import { SandboxWarning } from '../components/SandboxWarning.tsx';
 import { ShiftClock, ShiftStopControls } from '../components/ShiftStop.tsx';
 import { PlaybookGrants } from '../components/slash/PlaybookGrants.tsx';
+import { MANAGE } from '../components/team/words.ts';
 import {
   Badge,
   Button,
@@ -146,7 +148,7 @@ export function Agents() {
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
-        title="Agents"
+        title={MANAGE}
         sub={`Performance over the last ${board.data?.windowDays ?? 30} days, each against the average of the agents in the role.`}
         actions={
           <>
@@ -384,6 +386,7 @@ function AgentCard({
   onReroll: () => void;
   rerolling: boolean;
 }) {
+  const ceoName = useCeoName();
   const a = hr.agent;
   const isBuilder = a.roleKey === 'builder';
   const isCeo = a.roleKey === 'ceo';
@@ -449,7 +452,7 @@ function AgentCard({
               data-testid="agent-paused"
               title={a.pauseReason ?? 'Takes no new work'}
             >
-              {a.pausedByCeo ? 'Paused by the CEO' : 'Paused'}
+              {a.pausedByCeo ? `Paused by ${ceoName}` : 'Paused'}
             </Badge>
           )}
         </span>
@@ -461,9 +464,7 @@ function AgentCard({
       <p
         className={`font-mono text-xs text-subtle${a.workstationOverride ? ' line-through' : ''}`}
         data-testid="agent-model"
-        title={
-          a.workstationOverride ? 'own model (not used while the workstation override is on)' : undefined
-        }
+        title={a.workstationOverride ? 'own model (not used while the computer override is on)' : undefined}
       >
         {a.runtime} · {a.model}
         {a.effort ? ` · ${a.effort}` : ''}
@@ -472,23 +473,23 @@ function AgentCard({
       {(a.workstationState === 'offline' || a.workstationState === 'unpaired') && (
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="amber" data-testid="agent-workstation-state">
-            {a.workstationState === 'unpaired' ? 'workstation unpaired' : 'workstation offline'}
+            {a.workstationState === 'unpaired' ? 'computer unpaired' : 'computer offline'}
           </Badge>
           {canMove && (
             <Button size="sm" className="min-h-11 w-full sm:min-h-0 sm:w-auto" onClick={onMoveAll}>
-              Move all agents from this workstation
+              Move all agents from this computer
             </Button>
           )}
         </div>
       )}
       {a.workstationRemoved && (
         <p className="text-xs font-medium text-warning" data-testid="agent-workstation-removed">
-          Workstation removed – needs a new workstation
+          Computer removed – needs a new computer
         </p>
       )}
       {a.sandbox === 'unsandboxed' && (
         <SandboxWarning testId="agent-sandbox-warning" lead="Warning:">
-          {agentWarning(station || 'its workstation', a.sandboxReason)}
+          {agentWarning(station || 'its computer', a.sandboxReason)}
         </SandboxWarning>
       )}
       <WorksOn agent={a} projects={projects} />
@@ -562,10 +563,10 @@ function AgentCard({
             <Button
               variant="ghost"
               size="sm"
-              aria-label={`Move ${a.name} to another workstation`}
+              aria-label={`Move ${a.name} to another computer`}
               onClick={onRehome}
             >
-              Move to workstation
+              Move to computer
             </Button>
           )}
         </div>
@@ -581,7 +582,7 @@ function AgentCard({
             {a.pausedAt ? 'Resume' : 'Pause'}
           </Button>
           <Link to="/org/ceo" className="ml-auto text-sm font-medium text-brand-text hover:underline">
-            Manage on the CEO page
+            Manage on {ceoName}'s page
           </Link>
         </div>
       ) : canManage ? (
@@ -595,10 +596,10 @@ function AgentCard({
             <Button
               variant="ghost"
               size="sm"
-              aria-label={`Move ${a.name} to another workstation`}
+              aria-label={`Move ${a.name} to another computer`}
               onClick={onRehome}
             >
-              Move to workstation
+              Move to computer
             </Button>
           )}
           <Button variant="ghost" size="sm" aria-label={`Allowed projects of ${a.name}`} onClick={onProjects}>
@@ -654,7 +655,7 @@ function WorkstationsSection({
   if (shown.length === 0) return null;
   const attention = shown.some((h) => h.status !== 'active' || !h.connected);
   return (
-    <Disclosure className="mb-4" summary={`Workstations (${shown.length})`} defaultOpen={attention}>
+    <Disclosure className="mb-4" summary={`Computers (${shown.length})`} defaultOpen={attention}>
       <ul className="flex flex-col gap-2" data-testid="agent-homes">
         {shown.map((h) => (
           <li
@@ -676,7 +677,7 @@ function WorkstationsSection({
               aria-label={`Move all agents from ${h.name}`}
               onClick={() => onMoveAll(h)}
             >
-              {dead(h) ? 'Move all agents from this workstation' : 'Move all agents'}
+              {dead(h) ? 'Move all agents from this computer' : 'Move all agents'}
             </Button>
           </li>
         ))}
@@ -693,7 +694,7 @@ function FireDialog({ agent, onClose }: { agent: AgentDto | null; onClose: () =>
       open={!!agent}
       onOpenChange={(o) => !o && onClose()}
       title={`Fire ${agent?.name ?? ''}?`}
-      description="The agent is retired, its sandbox is wiped and its record is kept. Its name is never reused."
+      description="The agent is retired, its private space is wiped and its record is kept. Its name is never reused."
     >
       {agent && (
         <div className="flex flex-col gap-3">

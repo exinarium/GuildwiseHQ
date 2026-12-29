@@ -82,7 +82,7 @@ export const FREE_SHIFT_WAIT = 'waits for a free shift';
 export const freeShiftWaitSince = (clock: string): string => `${FREE_SHIFT_WAIT} since ${clock}`;
 /** Why a question routed to an agent waits (the board's Blocked notice detail). */
 export const FREE_SHIFT_WAIT_QUESTION_DETAIL =
-  'The question is with an agent whose workstation is at its shift limit. It starts when a shift is free there.';
+  'The question is with an agent whose computer is at its shift limit. It starts when a shift is free there.';
 
 /** The wait to show, or null: only a `shift_limit` wait with a valid time counts. */
 export function freeShiftWaitOf(

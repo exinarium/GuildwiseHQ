@@ -220,7 +220,7 @@ describe('Settings > Ada: each switch saves', () => {
     );
     await screen.findByTestId('involvement-tab');
     await userEvent.click(within(row('card_cancel')).getByRole('button', { name: 'Ask me' }));
-    expect(await screen.findByText(/Confirm what you hand to Ada\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Confirm what you hand to Cora\./)).toBeInTheDocument();
   });
 });
 
@@ -376,7 +376,7 @@ describe('Settings > Ada: who can change it', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('Your CEO is being set up.')).toBeInTheDocument();
+    expect(await screen.findByText('Cora is being set up.')).toBeInTheDocument();
     expect(screen.queryByRole('radio')).toBeNull();
   });
 });

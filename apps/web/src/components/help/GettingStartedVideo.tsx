@@ -168,8 +168,8 @@ export function GettingStartedVideo() {
       </h2>
       <p className="mt-1 mb-3 text-sm text-muted">
         A voice-over tutorial of under three minutes, from an empty organization to a team at work: the Get
-        started checklist, a workstation, a project, a lean team, a first card and the business analyst, the
-        Desk and the board. Captions are on; use the CC button to turn them off.
+        started checklist, a computer, a project, a lean team, a first card and the business analyst, the Desk
+        and the board. Captions are on; use the CC button to turn them off.
       </p>
       <VideoPlayer info={info} onBroken={() => setBroken(true)} />
     </section>

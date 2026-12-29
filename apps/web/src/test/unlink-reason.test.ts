@@ -3,10 +3,10 @@ import { unlinkReasonText } from '../lib/unlinkReason.ts';
 
 describe('unlinkReasonText', () => {
   it.each([
-    ['uninstall', 'Left Guildwise when its runner was uninstalled'],
+    ['uninstall', 'Left Guildwise when the Guildwise app was uninstalled'],
     ['owner', 'Unpaired by its owner'],
     ['admin', 'Unpaired by an administrator'],
-    ['signed_required', 'Unpaired: it ran an unsigned or outdated runner'],
+    ['signed_required', 'Unpaired: it ran an unsigned or outdated Guildwise app'],
   ] as const)('%s', (by, text) => {
     expect(unlinkReasonText(by)).toBe(text);
   });

@@ -11,7 +11,7 @@ The **desk** is where every question and approval reaches you. Cards that wait o
 
 Each item shows:
 
-- **What kind it is**: a kind badge (Question, Approval, Escalation, Alert or Rating) and, where it is more specific, a label such as DevOps approval (on a team member's workstation both an Owner or Admin and the machine's user have to agree; the item stays open until they have, see [Who approves](/help/devops-and-hygiene#devops-engineer)), Waiting for your approval on a workstation, Merge approval, Outbound update, Posting failed, Create repository, Budget warning, Budget paused, Phase done, Vault conflict, Daily report or CEO decision.
+- **What kind it is**: a kind badge (Question, Approval, Escalation, Alert or Rating) and, where it is more specific, a label such as DevOps approval (on a team member's computer both an Owner or Admin and the machine's user have to agree; the item stays open until they have, see [Who approves](/help/devops-and-hygiene#devops-engineer)), Waiting for your approval on a computer, Merge approval, Outbound update, Posting failed, Create repository, Budget warning, Budget paused, Phase done, Vault conflict, Daily report or CEO decision.
 - **Who asked**: the agent and its role.
 - **What they are doing**: which card or project.
 - **The question**: with options and a recommendation.
@@ -63,15 +63,15 @@ Dismissed items stay in **History**, marked **Dismissed**, with **Restore**. Res
 
 When a card's test copy is running on your computer, its Desk item shows a **Test copy** line with **Open it** (the copy's own web address, opened in a new tab) and **Try the change**, and a **Copy** button for the address. Only you, the owner of the organization, see it and can open it, also from your phone; anyone who gets the link sees that only the owner can open it. The line is shown only while the copy runs and goes away when it stops. See [The address of a test copy](projects.md#test-copy-address) for the states and what each failure means.
 
-## Waiting on a workstation {#workstation-holds}
+## Waiting on a computer {#workstation-holds}
 
-When one of your workstations holds something until you say yes (a DevOps task, an environment, a deploy, a recipe change), one pinned item appears on your desk: **Waiting for your approval on <workstation>**. Only you, as the workstation's owner, see it, in every organization you use. It shows what is asked, the card it is for, the workstation, how long it has waited and the exact command to approve it on that computer.
+When one of your computers holds something until you say yes (a DevOps task, an environment, a deploy, a recipe change), one pinned item appears on your desk: **Waiting for your approval on <computer>**. Only you, as the computer's owner, see it, in every organization you use. It shows what is asked, the card it is for, the computer, how long it has waited and the exact command to approve it on that computer.
 
-- The **Workstations** link in the sidebar carries a number: how many such requests wait for you. Each workstation row shows its own count, and a card that waits shows **Waiting for approval on <workstation>** with a link to the approvals page.
-- **Deny** refuses it on the workstation (needs runner 1.10.2; on an older runner the dialog gives the command to run on that computer).
-- **Approve with passkey** appears only for the two kinds a passkey may approve (a redeploy at a new commit, a recipe change), and only when the workstation trusts one of your passkeys. Everything else is approved on that computer. **Open approvals page** is always there. The website never approves for you.
-- The item closes by itself when the request is approved or refused anywhere (here, the approvals page, the terminal, **Approvals on this computer**) or when the workstation drops it. If the workstation goes offline the item stays open and says so until it reports again.
-- You get a push notification once for each new request. Turn it off with **Workstation approvals** under your notification settings. The daily report lists requests that have waited more than an hour.
+- The **Computers** link in the sidebar carries a number: how many such requests wait for you. Each computer row shows its own count, and a card that waits shows **Waiting for approval on <computer>** with a link to the approvals page.
+- **Deny** refuses it on the computer (needs Guildwise app 1.10.2; on an older Guildwise app the dialog gives the command to run on that computer).
+- **Approve with passkey** appears only for the two kinds a passkey may approve (a redeploy at a new commit, a recipe change), and only when the computer trusts one of your passkeys. Everything else is approved on that computer. **Open approvals page** is always there. The website never approves for you.
+- The item closes by itself when the request is approved or refused anywhere (here, the approvals page, the terminal, **Approvals on this computer**) or when the computer drops it. If the computer goes offline the item stays open and says so until it reports again.
+- You get a push notification once for each new request. Turn it off with **Computer approvals** under your notification settings. The daily report lists requests that have waited more than an hour.
 
 ## Approve from a notification {#from-notification}
 

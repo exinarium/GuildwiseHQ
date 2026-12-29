@@ -24,7 +24,7 @@ describe('offlineNotice', () => {
         now,
       ),
     ).toMatch(
-      /^Not connected for 12 minutes\..*run `guildwise-runner-uat doctor` to see why; restarting the computer also restarts the runner\.$/,
+      /^Not connected for 12 minutes\. The Guildwise app on this computer is not reaching the server, so nothing runs here\. On the computer, run `guildwise-runner-uat doctor` to see why; restarting the computer also restarts the app\.$/,
     );
     // not known (an older runner): the placeholder and the help, never a bare program name
     const unknown = offlineNotice({ connected: false, lastSeenAt: ago(12 * 60_000) }, now) ?? '';

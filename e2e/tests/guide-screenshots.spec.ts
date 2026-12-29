@@ -2403,9 +2403,9 @@ cap('agents', async () => {
   await form.getByLabel('Role', { exact: true }).selectOption({ label: 'Builder' });
   await form.getByLabel('Name theme').selectOption('birds');
   await snap(pPage, 'dlg-hire', { sel: pPage.getByRole('dialog') });
-  const ws = await form.getByLabel('Workstation').locator('option').allInnerTexts();
+  const ws = await form.getByLabel('Computer').locator('option').allInnerTexts();
   const mini = ws.find((t) => t.startsWith('Build mini-PC'));
-  if (mini) await form.getByLabel('Workstation').selectOption({ label: mini });
+  if (mini) await form.getByLabel('Computer').selectOption({ label: mini });
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Name', { exact: true }).fill('Tom');
   await form.getByRole('button', { name: 'Hire', exact: true }).click();

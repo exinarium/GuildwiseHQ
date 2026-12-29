@@ -86,18 +86,18 @@ export function StorageAddDialog({
           onChange={(e) => setLabel(e.target.value)}
         />
         <Select
-          label="Workstation"
+          label="Computer"
           value={wsId || (mine[0]?.id ?? '')}
           onChange={(e) => setWsId(e.target.value)}
         >
-          {mine.length === 0 && <option value="">No online workstation of yours</option>}
+          {mine.length === 0 && <option value="">No online computer of yours</option>}
           {mine.map((w) => (
             <option key={w.id} value={w.id}>
               {w.name}
             </option>
           ))}
         </Select>
-        <p className="text-sm text-muted">The sign-in and keys stay encrypted on this workstation.</p>
+        <p className="text-sm text-muted">The sign-in and keys stay encrypted on this computer.</p>
       </div>
     </Dialog>
   );

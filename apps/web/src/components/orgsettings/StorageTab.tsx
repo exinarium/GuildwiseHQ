@@ -104,9 +104,9 @@ export function StorageTab({ canManage }: { canManage: boolean }) {
         }
       >
         <p className="mb-4 text-sm text-muted">
-          Form documents and answers are written to your own storage through the runner on your workstation.
-          Sign-ins and keys stay encrypted on that workstation; Guildwise keeps only a name, a type and the
-          status.
+          Form documents and answers are written to your own storage through the Guildwise app on your
+          computer. Sign-ins and keys stay encrypted on that computer; Guildwise keeps only a name, a type and
+          the status.
         </p>
         {list.isPending ? (
           <ListSkeleton />
@@ -223,7 +223,7 @@ export function StorageTab({ canManage }: { canManage: boolean }) {
         open={removing !== null}
         onOpenChange={(o) => !o && setRemoving(null)}
         title={`Remove ${removing?.label ?? ''}?`}
-        description={`The sign-in and keys are deleted from ${removing?.workstation.name ?? 'the workstation'}. Forms that use this connection will show a warning.`}
+        description={`The sign-in and keys are deleted from ${removing?.workstation.name ?? 'the computer'}. Forms that use this connection will show a warning.`}
         confirmLabel="Remove"
         pending={remove.isPending}
         onConfirm={() => void doRemove()}

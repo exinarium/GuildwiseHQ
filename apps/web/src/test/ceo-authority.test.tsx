@@ -35,7 +35,7 @@ describe('the CEO authority tab', () => {
     const file = await screen.findByTestId('ceo-class-document.file');
     const fileName = "File a document in a project's knowledge (vault)";
     expect(within(file).getByRole('radio', { name: `${fileName}: Decide` })).toBeChecked();
-    expect(file).toHaveTextContent('Documents Ada files wait for approval in Documents.');
+    expect(file).toHaveTextContent('Documents Cora files wait for approval in Documents.');
     const approve = screen.getByTestId('ceo-class-document.approve');
     const approveName = 'Approve documents the team files';
     expect(within(approve).getByRole('radio', { name: `${approveName}: Recommend` })).toBeChecked();
@@ -251,7 +251,7 @@ describe('the CEO authority tab', () => {
       renderCeoPage('?tab=authority');
       const reserved = await screen.findByTestId('ceo-reserved');
       expect(within(reserved).getAllByTestId('ceo-governed').length).toBeGreaterThan(0);
-      expect(within(reserved).getAllByText('Delegated to the CEO').length).toBeGreaterThan(0);
+      expect(within(reserved).getAllByText('Delegated to Cora').length).toBeGreaterThan(0);
       expect(screen.queryByRole('button', { name: /^Take back: Merging/ })).toBeNull();
       const desk = screen.getByTestId('ceo-desk-map');
       expect(within(desk).getAllByTestId('ceo-governed').length).toBeGreaterThan(0);

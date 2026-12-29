@@ -180,7 +180,7 @@ describe('the test gap notice', () => {
     );
     const text = screen.getByTestId('test-gap-notice').textContent ?? '';
     expect(text).toContain('did not run the DB-backed tests');
-    expect(text).toContain('No DevOps engineer was on the workstation');
+    expect(text).toContain('No DevOps engineer was on the computer');
     expect(text).not.toContain('DevOps request');
   });
   it('says the builder did not run the DB-backed tests and that the result has not arrived', () => {

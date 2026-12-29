@@ -26,7 +26,7 @@ export function EmptyRepoBlock({ data }: { data: Record<string, unknown> }) {
           create.mutate(ids, {
             onSuccess: () => {
               setAsked(true);
-              toast.success(`The workstation is making the first commit on ${branch}.`);
+              toast.success(`The computer is making the first commit on ${branch}.`);
             },
             onError: (e) => toast.error(errorMessage(e)),
           })

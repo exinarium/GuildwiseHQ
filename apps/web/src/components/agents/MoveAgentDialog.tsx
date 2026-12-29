@@ -93,8 +93,8 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
     <Dialog
       open={!!agent}
       onOpenChange={(o) => !o && close()}
-      title={rehoming ? `Re-home ${agent?.name ?? ''}` : `Move ${agent?.name ?? ''} to another workstation`}
-      description="The name, history, projects and track record carry over; the old sandbox stays behind."
+      title={rehoming ? `Re-home ${agent?.name ?? ''}` : `Move ${agent?.name ?? ''} to another computer`}
+      description="The name, history, projects and track record carry over; the old private space stays behind."
     >
       {agent && (
         <form
@@ -117,19 +117,19 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
         >
           {targets.data && (
             <p className="text-sm text-subtle" data-testid="move-now-on">
-              {current ? `Now on: ${current.name} (${current.state})` : 'Now on: no workstation'}
+              {current ? `Now on: ${current.name} (${current.state})` : 'Now on: no computer'}
             </p>
           )}
           {targets.data && list.length === 0 ? (
             <p className="text-sm" data-testid="move-no-targets">
-              No other workstation in this organization.{' '}
+              No other computer in this organization.{' '}
               <Link to="/settings/computers" className="text-brand-text hover:underline">
                 Pair one on the Computers page.
               </Link>
             </p>
           ) : (
-            <Select label="Workstation" value={eff} onChange={(e) => setStationId(e.target.value)}>
-              {list.length === 0 && <option value="">Loading workstations…</option>}
+            <Select label="Computer" value={eff} onChange={(e) => setStationId(e.target.value)}>
+              {list.length === 0 && <option value="">Loading computers…</option>}
               {list.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name} · {w.mine ? 'you' : w.ownerName} ({w.connected ? 'connected' : 'offline'})
@@ -140,7 +140,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
           )}
           {station && !station.mine && (
             <p className="text-xs text-subtle" data-testid="move-others-hint">
-              {station.ownerName}'s workstation: the agent works only the projects {station.ownerName} is on,
+              {station.ownerName}'s computer: the agent works only the projects {station.ownerName} is on,
               with the repositories cloned there.
             </p>
           )}
@@ -150,7 +150,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
               data-testid="move-devops-warning"
               className="rounded-control border border-line bg-sunken px-3 py-2 text-sm text-fg"
             >
-              One DevOps engineer per workstation: {station.name} already has {devopsThere.name}, so this move
+              One DevOps engineer per computer: {station.name} already has {devopsThere.name}, so this move
               will be refused.
             </p>
           )}
@@ -199,7 +199,7 @@ export function MoveAgentDialog({ agent, onClose }: { agent: MovableAgent | null
                   onChange={(e) => setRehomeAck(e.target.checked)}
                   className="mt-1"
                 />
-                <span>I understand this agent runs without an OS sandbox on {station.name}</span>
+                <span>I understand this agent runs without a private space on {station.name}</span>
               </label>
             </div>
           )}

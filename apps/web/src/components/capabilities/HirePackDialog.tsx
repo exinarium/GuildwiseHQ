@@ -157,7 +157,7 @@ export function HirePackDialog({
             <p>
               This is your private pack. Hiring from it sends each persona's text to Guildwise's server, which
               keeps it as the instructions of a role (only you can see or hire that role). The pack itself
-              stays on your workstation.
+              stays on your computer.
             </p>
             <label className="mt-2 flex items-center gap-2">
               <input
@@ -172,8 +172,8 @@ export function HirePackDialog({
         )}
         {q.data?.trusted && !q.data.readableNow && (
           <Callout tone="warning" data-testid="hire-offline">
-            No workstation that holds this pack is online. The persona text is read from it, so start your
-            runner first.
+            No computer that holds this pack is online. The persona text is read from it, so start your
+            Guildwise app first.
           </Callout>
         )}
         {q.data?.trusted && personas.length === 0 && (
@@ -231,7 +231,7 @@ export function HirePackDialog({
         {chosen.length > 0 && (
           <div className="flex flex-col gap-3 border-t border-line pt-3">
             <Select
-              label="Workstation"
+              label="Computer"
               value={station?.id ?? ''}
               onChange={(e) => {
                 setWorkstationId(e.target.value);
@@ -273,7 +273,7 @@ export function HirePackDialog({
                   />
                   <span>
                     I understand {chosen.length > 1 ? 'these agents run' : 'this agent runs'} without an OS
-                    sandbox on {station.name}
+                    private space on {station.name}
                   </span>
                 </label>
               </div>

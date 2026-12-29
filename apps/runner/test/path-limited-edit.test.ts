@@ -114,7 +114,7 @@ describe('pathLimitedEnforcement: the whole table', () => {
     });
     expect(e.kind).toBe(kind);
     if (e.kind === 'refused') {
-      expect(e.reason).toMatch(/^path-limited edit cannot be enforced on this workstation: /);
+      expect(e.reason).toMatch(/^path-limited edit cannot be enforced on this computer: /);
       expect(e.reason).not.toMatch(VENDOR);
     }
   });
@@ -140,7 +140,7 @@ describe('pathLimitedEnforcement: the whole table', () => {
       expect(down.kind).toBe('refused');
       if (down.kind === 'refused') {
         expect(down.reason).toBe(
-          "path-limited edit cannot be enforced on this workstation: the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+          "path-limited edit cannot be enforced on this computer: the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
         );
         expect(down.reason).not.toMatch(VENDOR);
       }
@@ -172,7 +172,7 @@ describe('pathLimitedEnforcement: the whole table', () => {
     ).toEqual({
       kind: 'refused',
       reason:
-        "path-limited edit cannot be enforced on this workstation: the runner's sandbox runs on Linux and WSL2 only, and it is not available on win32",
+        "path-limited edit cannot be enforced on this computer: the runner's sandbox runs on Linux and WSL2 only, and it is not available on win32",
     });
     expect(scopedLauncherFor('darwin')).toBe('seatbelt');
     expect(scopedLauncherFor('linux')).toBe('bwrap');
@@ -208,7 +208,7 @@ describe('pathLimitedEnforcement: the whole table', () => {
     const base = { runtime: 'opencode' as const, platform: 'linux' as const, cwd: wt, globs: ['docs/**'] };
     expect(() =>
       harnessWriteScope({ ...base, pathLimited: true, probe: () => ({ ok: false, reason: 'no bwrap' }) }),
-    ).toThrow(/^runtime_role_refused: path-limited edit cannot be enforced on this workstation: .*no bwrap/);
+    ).toThrow(/^runtime_role_refused: path-limited edit cannot be enforced on this computer: .*no bwrap/);
     expect(
       harnessWriteScope({ ...base, pathLimited: false, probe: () => ({ ok: false, reason: 'no bwrap' }) }),
     ).toBeNull();

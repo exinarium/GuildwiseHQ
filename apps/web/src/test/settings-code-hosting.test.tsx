@@ -264,6 +264,8 @@ describe('Settings > Code hosting: states', () => {
     expect(hosts).toEqual(
       ['github', 'gitlab', 'bitbucket-cloud', 'azure-devops', 'ssh'].map((h) => `code-${WS}-${h}`),
     );
+    expect(within(card).getByText('Guildwise app 1.12.0')).toBeInTheDocument();
+    expect(within(card).queryByText(/runner 1\.12\.0/)).toBeNull();
     for (const h of ['github', 'gitlab', 'bitbucket-cloud', 'azure-devops', 'ssh']) {
       const r = await row(h);
       expect(r).toHaveAttribute('data-state', 'not_connected');

@@ -21,6 +21,7 @@ import {
   TextArea,
   useToast,
 } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 function EditDialog({ memory, onClose }: { memory: CeoMemoryDtoApi | null; onClose: () => void }) {
   const patch = usePatchCeoMemory();
@@ -81,6 +82,7 @@ function Meta({ m }: { m: CeoMemoryDtoApi }) {
 
 /** What the CEO remembers about how you work. The Owner's alone: Admins only see that memories exist. */
 export function MemoryTab({ owner }: { owner: boolean }) {
+  const ceoName = useCeoName();
   const q = useCeoMemories();
   const confirm = useConfirmCeoMemory();
   const retire = useRetireCeoMemory();
@@ -157,7 +159,7 @@ export function MemoryTab({ owner }: { owner: boolean }) {
       <Panel title="Add a rule">
         <form onSubmit={submit} className="flex flex-col gap-3" aria-label="Add a rule">
           <TextArea
-            label="Something the CEO should always do or know"
+            label={`Something ${ceoName} should always do or know`}
             rows={2}
             maxLength={1000}
             value={text}
@@ -175,8 +177,8 @@ export function MemoryTab({ owner }: { owner: boolean }) {
 
       {active.length === 0 && candidates.length === 0 && (
         <p className="text-sm text-muted">
-          Nothing remembered yet. Answers you mark "Remember this for the CEO" and rules you add here show up
-          here.
+          Nothing remembered yet. Answers you mark "Remember this for {ceoName}" and rules you add here show
+          up here.
         </p>
       )}
       {kinds.map((kind) => (
@@ -237,7 +239,7 @@ export function MemoryTab({ owner }: { owner: boolean }) {
         open={forgetting !== null}
         onOpenChange={(o) => !o && setForgetting(null)}
         title="Forget this for good?"
-        description="The memory is deleted, not just retired. The CEO will not remember it, and it cannot come back."
+        description={`The memory is deleted, not just retired. ${ceoName} will not remember it, and it cannot come back.`}
         confirmLabel="Forget"
         pending={forget.isPending}
         onConfirm={() => forgetting && forget.mutate(forgetting.id, { onSuccess: () => setForgetting(null) })}

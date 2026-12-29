@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useCorrectCeo, useCorrectionOffer } from '../../api/queries/ceo-chat.ts';
 import { Button, Callout, Dialog, ErrorBox, TextArea } from '../ui.tsx';
 import { CompensationOfferBox, CompensationResultView } from './CompensationOffer.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /** What is being corrected: one of the ids, plus words for the dialog. */
 export interface CorrectTarget {
@@ -30,6 +31,7 @@ export interface CorrectTarget {
  * an inverse. The server writes the memory at once.
  */
 export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onClose: () => void }) {
+  const ceoName = useCeoName();
   const correct = useCorrectCeo();
   const [text, setText] = useState('');
   const [makeRule, setMakeRule] = useState(true);
@@ -76,7 +78,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Correct the CEO"
+      title={`Correct ${target.ceoName ?? ceoName}`}
       description={target.label}
       footer={
         done ? (
@@ -113,7 +115,7 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
         <div className="flex flex-col gap-3">
           {(target.irreversible || offer) && (
             <p className="text-sm text-muted" data-testid="correct-cant-undo">
-              {withCeoName(DECIDED_FOR_YOU.cantUndoLead, target.ceoName ?? '')}
+              {withCeoName(DECIDED_FOR_YOU.cantUndoLead, target.ceoName ?? ceoName)}
             </p>
           )}
           <TextArea
@@ -121,11 +123,11 @@ export function CorrectDialog({ target, onClose }: { target: CorrectTarget; onCl
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            hint="In your own words. The CEO keeps it, and corrections come first in everything it does."
+            hint={`In your own words. ${target.ceoName ?? ceoName} keeps it, and corrections come first in everything ${target.ceoName ?? ceoName} does.`}
           />
           {target.involvementDecisionId && text.trim().length >= 3 && (
             <p className="text-sm text-muted" data-testid="correct-will-remember">
-              {withCeoName(DECIDED_FOR_YOU.willRemember, target.ceoName ?? '')}
+              {withCeoName(DECIDED_FOR_YOU.willRemember, target.ceoName ?? ceoName)}
               {text.trim()}
             </p>
           )}

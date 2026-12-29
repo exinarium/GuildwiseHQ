@@ -39,4 +39,4 @@ export const SEATS_UNKNOWN_TEXT =
   'Guildwise could not read how many agents your plan runs at once, so no warning is shown.';
 export const FITS_AI_PLAN = 'Fits your AI plan. No extra AI charge from Guildwise.';
 export const UNSANDBOXED_ACK = (computer: string) =>
-  `I understand these agents run without an OS sandbox on ${computer}`;
+  `I understand these agents run without a private space on ${computer}`;

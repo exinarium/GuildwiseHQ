@@ -158,7 +158,7 @@ describe('CEO chat page', () => {
     stubApi('admin', routes() as never);
     mount(`/ceo-chat/${U(1)}`);
     expect(await screen.findByText('No CEO to chat with')).toBeInTheDocument();
-    expect(screen.getByText('Only the organization Owner chats with the CEO.')).toBeInTheDocument();
+    expect(screen.getByText('Only the organization Owner chats with Ada.')).toBeInTheDocument();
   });
 
   it('tells the Owner the CEO is not set up yet when there is no CEO row', async () => {
@@ -167,7 +167,7 @@ describe('CEO chat page', () => {
       routes([['GET /api/ceo/status', () => ceoStatus({ hired: false, agent: null })]]) as never,
     );
     mount(`/ceo-chat/${U(1)}`);
-    expect(await screen.findByText('Your CEO is not set up yet. Try again in a moment.')).toBeInTheDocument();
+    expect(await screen.findByText('Ada is not set up yet. Try again in a moment.')).toBeInTheDocument();
   });
 
   it('a failed status refresh keeps the chat and the typed message with the error above; after a good refresh it is sent', async () => {

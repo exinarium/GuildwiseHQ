@@ -427,7 +427,7 @@ describe('the first-login tour', () => {
     const user = userEvent.setup();
     mount();
     await user.click(await screen.findByText('resume'));
-    expect(await screen.findByTestId('tour-offer')).toHaveTextContent('Add a workstation');
+    expect(await screen.findByTestId('tour-offer')).toHaveTextContent('Add a computer');
     await user.click(screen.getByTestId('tour-offer'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByTestId('where')).toHaveTextContent('/settings/computers?add=1');

@@ -210,7 +210,7 @@ describe('the agents page and the CEO', () => {
     const calls = mountAgents();
     const una = await screen.findByTestId('agent-Una');
     const badge = await within(una).findByTestId('agent-paused');
-    expect(badge).toHaveTextContent('Paused by the CEO');
+    expect(badge).toHaveTextContent('Paused by Cora');
     expect(badge).toHaveAttribute('title', 'looping on TOY-4');
     await userEvent.click(within(una).getByRole('button', { name: 'Resume Una' }));
     await waitFor(() =>
@@ -227,7 +227,7 @@ describe('the agents page and the CEO', () => {
     mountAgents();
     const cora = await screen.findByTestId('agent-Cora');
     expect(within(cora).queryByRole('button', { name: 'Fire Cora' })).toBeNull();
-    expect(within(cora).getByRole('link', { name: 'Manage on the CEO page' })).toHaveAttribute(
+    expect(within(cora).getByRole('link', { name: "Manage on Cora's page" })).toHaveAttribute(
       'href',
       '/org/ceo',
     );

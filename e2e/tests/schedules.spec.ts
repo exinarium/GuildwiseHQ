@@ -954,7 +954,7 @@ test("agent output: a Google Sheet from the wizard is sent by the owner's workst
   await out.getByRole('button', { name: 'Add a destination' }).click();
   const sheet = out.getByTestId('output-0');
   await sheet.getByLabel('Send it to').selectOption({ label: 'Google Sheet' });
-  await sheet.getByLabel('Workstation').selectOption(workstationId);
+  await sheet.getByLabel('Computer').selectOption(workstationId);
   await sheet.getByLabel('Service account').selectOption(instance);
   await expect(sheet).toContainText(`Share the sheet with ${instance} as Editor.`);
   // no key or token is typed in the automation

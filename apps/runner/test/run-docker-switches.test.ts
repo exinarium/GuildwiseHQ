@@ -61,7 +61,7 @@ describe('project switch x local ceiling', () => {
   });
   it('the line and the words name each switch and where to change it', () => {
     expect(runDockerLine({ allowed: true, off: [] })).toBe(
-      'Docker: allowed (docker/compose steps run outside the sandbox)',
+      'Docker: allowed (docker/compose steps run outside the private space)',
     );
     expect(runDockerLine(null)).toBeNull();
     expect(runDockerLine({ allowed: false, off: ['project'] })).toContain('Branch code may use Docker');

@@ -206,7 +206,7 @@ describe('describing a schedule', () => {
     expect(describeTrigger(hook.trigger)).toBe('When a card is finalized');
     expect(describeTrigger({ kind: 'manual' })).toBe('Only when run by hand');
     expect(describeAction(hook.action)).toBe('POST to hooks.slack.com');
-    expect(describeAction(baSchedule.action)).toBe('Ask the CEO: List what is open');
+    expect(describeAction(baSchedule.action)).toBe('Ask Ada: List what is open');
   });
 });
 
@@ -276,7 +276,7 @@ describe('Automations page', () => {
       'Fridays at 16:00 (Africa/Johannesburg)',
     );
     expect(within(ba).getByText('Organization')).toBeInTheDocument();
-    expect(within(ba).getByTestId('schedule-action')).toHaveTextContent('Ask the CEO: List what is open');
+    expect(within(ba).getByTestId('schedule-action')).toHaveTextContent('Ask Ada: List what is open');
     expect(within(ba).getByText('Last run done')).toBeInTheDocument();
     const slack = screen.getByTestId('schedule-Tell Slack');
     expect(within(slack).getByTestId('schedule-next')).toHaveTextContent('on the event');

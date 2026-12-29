@@ -289,7 +289,7 @@ describe('Settings overview screen', () => {
     );
     expect(within(screen.getByTestId('health-line-ai')).queryByRole('button')).toBeNull();
     expect(
-      screen.getByText('This page replaces the Workstations box in the sidebar and the doctor command.'),
+      screen.getByText('This page replaces the Computers box in the sidebar and the doctor command.'),
     ).toBeInTheDocument();
   });
 

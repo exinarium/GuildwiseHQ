@@ -56,7 +56,7 @@ export function ConvertPanel({
           <Callout tone="info" title="Waiting for a repository" data-testid="pending-conversion">
             <p>
               The conversion to {projectTypeLabel(pending.toWorkflowKey)} completes when the new repository
-              exists. Approve the request on the desk, then your runner creates it.
+              exists. Approve the request on the desk, then the Guildwise app on your computer creates it.
             </p>
             <ul className="mt-2 flex flex-col gap-1">
               {pending.requests.map((r) => (

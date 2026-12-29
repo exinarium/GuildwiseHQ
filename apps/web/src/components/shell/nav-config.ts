@@ -1,4 +1,4 @@
-import { ORG_TERMS, type OrgTerms } from '@aom/shared';
+import { DEFAULT_CEO_NAME, ORG_TERMS, type OrgTerms } from '@aom/shared';
 import {
   BookOpen,
   BookOpenText,
@@ -93,6 +93,8 @@ export interface NavOptions {
   platform?: boolean;
   /** The words of the org's mode (default: the developer words). */
   terms?: OrgTerms;
+  /** The name the organization gave its CEO (the CEO entry is labelled with it; Ada when none is set). */
+  ceoName?: string;
 }
 
 /** The pages that are not in the main menu, with the gating they always had. */
@@ -197,7 +199,8 @@ function buildMoved(opts: NavOptions): MovedEntry[] {
   if (canManage)
     moved.push({
       id: 'ceo',
-      label: 'CEO',
+      label: opts.ceoName ?? DEFAULT_CEO_NAME,
+      aliases: ['CEO'],
       to: '/org/ceo',
       icon: UserCog,
       testId: 'nav-ceo',

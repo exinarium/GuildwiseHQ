@@ -50,7 +50,7 @@ export function RepoAccessControl({
         {repo.accessMethod ? (
           <Badge tone="blue">chosen by you</Badge>
         ) : (
-          <span className="text-xs text-subtle">workstation default{host ? ` for ${host}` : ''}</span>
+          <span className="text-xs text-subtle">computer default{host ? ` for ${host}` : ''}</span>
         )}
         {effective === 'ssh' && check && (
           <Badge
@@ -80,7 +80,7 @@ export function RepoAccessControl({
               );
             }}
           >
-            <option value="default">Workstation default ({GIT_ACCESS_LABELS[hostDefault]})</option>
+            <option value="default">Computer default ({GIT_ACCESS_LABELS[hostDefault]})</option>
             <option value="https">{GIT_ACCESS_LABELS.https}</option>
             <option value="ssh">{GIT_ACCESS_LABELS.ssh}</option>
           </select>
@@ -99,8 +99,8 @@ export function RepoAccessControl({
       {needsToken && (
         <p className="mt-1 text-xs text-subtle" data-testid={`repo-access-rest-${repo.name}`}>
           SSH clones, fetches and pushes. Pull requests, branch rules and the repository list need the API
-          token or CLI login, and this workstation has none for this host: the branch is pushed and the
-          manager opens the pull request.
+          token or CLI login, and this computer has none for this host: the branch is pushed and the manager
+          opens the pull request.
         </p>
       )}
       <ErrorBox error={set.error} />

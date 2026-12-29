@@ -42,9 +42,9 @@ export function PackAssignments() {
             </>
           }
         >
-          {a.requestedByName ?? 'An admin'} asked to put it on this workstation ({a.url}).
+          {a.requestedByName ?? 'An admin'} asked to put it on this computer ({a.url}).
           {a.private &&
-            ' The repository is private: a deploy key or token was sealed for this workstation and stays on it.'}{' '}
+            ' The repository is private: a deploy key or token was sealed for this computer and stays on it.'}{' '}
           Nothing is downloaded until you accept.
         </Callout>
       ))}

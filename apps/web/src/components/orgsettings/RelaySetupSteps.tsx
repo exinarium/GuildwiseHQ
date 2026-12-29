@@ -43,8 +43,9 @@ export function RelaySetupSteps({
     <ol className="list-decimal space-y-3 pl-5 text-sm text-muted" data-testid="relay-setup-steps">
       {whatsapp ? null : (
         <li>
-          <span className="font-medium text-fg">Serve it from your workstation.</span> On the workstation that
-          runs your runner (signed in as an Owner or Admin), run this command, then restart the runner:
+          <span className="font-medium text-fg">Serve it from your computer.</span> On the computer that runs
+          the Guildwise app (signed in as an Owner or Admin), run this command, then restart the Guildwise
+          app:
           <Command text={relayServeCommand(integration, w)} testId="relay-serve-command" help={help} />
         </li>
       )}
@@ -56,13 +57,13 @@ export function RelaySetupSteps({
             the <strong>Callback URL</strong>.
           </li>
           <li>
-            Choose a <strong>verify token</strong> yourself. You type it in Meta and on your workstation,
-            never here.
+            Choose a <strong>verify token</strong> yourself. You type it in Meta and on your computer, never
+            here.
           </li>
           <li>
-            On the workstation that runs your runner (signed in as an Owner or Admin), enter the app secret
-            and the verify token with this command. It also makes the runner serve this address, with no
-            restart needed. They are stored encrypted on that workstation and never reach Guildwise HQ:
+            On the computer that runs the Guildwise app (signed in as an Owner or Admin), enter the app secret
+            and the verify token with this command. It also makes the Guildwise app serve this address, with
+            no restart needed. They are stored encrypted on that computer and never reach Guildwise HQ:
             <Command
               text={relayWhatsAppCommand(integration, w)}
               testId="relay-whatsapp-command"
@@ -70,8 +71,8 @@ export function RelaySetupSteps({
             />
           </li>
           <li>
-            Click <strong>Verify and save</strong> in Meta. Your runner answers Meta's check through Guildwise
-            HQ, then subscribe to the <strong>messages</strong> field.
+            Click <strong>Verify and save</strong> in Meta. The Guildwise app answers Meta's check through
+            Guildwise HQ, then subscribe to the <strong>messages</strong> field.
           </li>
         </>
       ) : (

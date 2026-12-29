@@ -423,7 +423,10 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-working')).toHaveTextContent('saved run plan (version 4)');
     expect(screen.getByTestId('run-working')).not.toHaveTextContent('working out how to run');
     const flags = screen.getAllByTestId('run-unsandboxed');
-    expect(flags.map((f) => f.textContent)).toEqual(['Docker: outside the sandbox', 'No sandbox']);
+    expect(flags.map((f) => f.textContent)).toEqual([
+      'Docker: outside the private space',
+      'No private space',
+    ]);
   });
 
   it('hides the buttons the viewer may not use and for a finished environment', () => {
@@ -614,7 +617,7 @@ describe('run branch dialog', () => {
     const user = userEvent.setup();
     const { unmount } = wrap(<RunBranchDialog projectId={PROJECT} />);
     await user.click(screen.getByTestId('run-branch-open'));
-    expect(await screen.findByText(/No workstation is ready/)).toBeInTheDocument();
+    expect(await screen.findByText(/No computer is ready/)).toBeInTheDocument();
     expect(screen.getByTestId('run-branch-start')).toBeDisabled();
     unmount();
 

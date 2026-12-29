@@ -85,15 +85,15 @@ export function SizeStatusLine({
         <>Hard size check: inactive until a size budget and unit are set.</>
       ) : sizeStatus.state === 'no_token' ? (
         <>
-          Hard size check: no workstation has a status token, so no status is posted and a required check
-          keeps pull requests waiting. Run{' '}
+          Hard size check: no computer has a status token, so no status is posted and a required check keeps
+          pull requests waiting. Run{' '}
           <code className="inline-block min-h-11 select-all break-all font-mono text-fg">
             {runnerCommandString(w, 'status-token github')}
           </code>{' '}
-          on a workstation with the clone.{runnerCommandHelp(w)}
+          on a computer with the clone.{runnerCommandHelp(w)}
         </>
       ) : sizeStatus.state === 'no_runner' ? (
-        <>Hard size check: waiting for a workstation with the clone to come online.</>
+        <>Hard size check: waiting for a computer with the clone to come online.</>
       ) : (
         <>
           Hard size check: posts the status{' '}

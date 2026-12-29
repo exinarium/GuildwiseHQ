@@ -36,7 +36,7 @@ describe('hard size check line (GWP-211)', () => {
 
   it('no token: names the command to run, in a copyable element', () => {
     render(<SizeStatusLine sizeStatus={dto({ state: 'no_token' })} />);
-    expect(line()).toHaveTextContent('no workstation has a status token');
+    expect(line()).toHaveTextContent('no computer has a status token');
     // no single known workstation: the placeholder command and the help line
     expect(screen.getByText('<runner command> status-token github').tagName).toBe('CODE');
     expect(line()).toHaveTextContent('Settings › Computers shows the exact command of each computer.');
@@ -55,6 +55,6 @@ describe('hard size check line (GWP-211)', () => {
 
   it('no runner: says it waits for a workstation', () => {
     render(<SizeStatusLine sizeStatus={dto({ state: 'no_runner' })} />);
-    expect(line()).toHaveTextContent('waiting for a workstation with the clone to come online');
+    expect(line()).toHaveTextContent('waiting for a computer with the clone to come online');
   });
 });

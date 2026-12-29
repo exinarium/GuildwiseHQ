@@ -57,7 +57,7 @@ export function TrustReview({ pack, onClose }: { pack: PackDto; onClose: () => v
         {detail.isError && <ErrorBox error={detail.error} onRetry={() => detail.refetch()} />}
         {detail.data && !snap && (
           <Callout tone="info">
-            No workstation has read this pack yet. Bring a workstation online, then come back.
+            No computer has read this pack yet. Bring a computer online, then come back.
           </Callout>
         )}
         {snap && (

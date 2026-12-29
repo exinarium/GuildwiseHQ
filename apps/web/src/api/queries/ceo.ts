@@ -13,6 +13,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put, qs } from '../client.ts';
 
+import { meKey } from './auth.ts';
 import { setupKey } from './setup.ts';
 
 export const ceoKey = ['ceo'] as const;
@@ -83,6 +84,8 @@ function useCeoMutation<V, R>(fn: (v: V) => Promise<R>, extra: string[] = []) {
     mutationFn: fn,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ceoKey });
+      // The CEO's name is shown in texts everywhere and comes with `me`: a rename shows at once.
+      void qc.invalidateQueries({ queryKey: meKey });
       for (const key of extra) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
@@ -164,8 +167,9 @@ export const useNewCeoChat = () => {
 /** The server refused a new CEO chat because a turn is running or queued. */
 export const isTurnInFlight = (e: unknown): boolean => e instanceof ApiError && e.code === 'turn_in_flight';
 
-export const TURN_IN_FLIGHT_TEXT =
-  'The CEO is still answering. Wait for the reply, or press Stop, then try again.';
+/** The notice for a 409 `turn_in_flight`, naming the CEO by its name. */
+export const turnInFlightText = (ceoName: string): string =>
+  `${ceoName} is still answering. Wait for the reply, or press Stop, then try again.`;
 
 /**
  * "New chat" from the plus button or the page. The server returns the standing chat itself while it is still empty (no

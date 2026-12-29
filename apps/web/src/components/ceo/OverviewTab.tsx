@@ -1,4 +1,4 @@
-import type { CeoStatusDto } from '@aom/shared';
+import { type CeoStatusDto, DEFAULT_CEO_NAME } from '@aom/shared';
 import { usePauseCeo, useResumeCeo } from '../../api/queries/ceo.ts';
 import { money } from '../../lib/money.ts';
 import { formatDateTime } from '../../lib/time.ts';
@@ -46,10 +46,10 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
   // Every organization has its CEO from the day it is created; this is only the moment between the two.
   if (!s.hired || !s.agent || s.state === 'none')
     return (
-      <Panel title="Your CEO is being set up">
+      <Panel title={`${DEFAULT_CEO_NAME} is being set up`}>
         <p className="text-base text-muted">
-          Every organization has a chief executive agent. It is created with the organization: reload this
-          page in a moment.
+          Every organization has a chief executive, {DEFAULT_CEO_NAME}, created with the organization. Reload
+          this page in a moment.
         </p>
       </Panel>
     );
@@ -82,7 +82,7 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
                 {st.label}
               </Badge>
               <span>
-                on {a.workstationName ?? 'no workstation'} · {a.runtime} · {a.model}
+                on {a.workstationName ?? 'no computer'} · {a.runtime} · {a.model}
               </span>
             </p>
             {s.state === 'offline' && s.offlineReason && (
@@ -109,8 +109,8 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
       {a.workstationId === null && (
         <Callout tone="info" role="status" data-testid="ceo-pair-workstation">
           {owner
-            ? `Add a workstation to talk to ${a.name}: it runs on the Owner's own computer.`
-            : `${a.name} runs on the Owner's own computer and has none yet: the Owner adds a workstation first.`}
+            ? `Add a computer to talk to ${a.name}: it runs on the Owner's own computer.`
+            : `${a.name} runs on the Owner's own computer and has none yet: the Owner adds a computer first.`}
         </Callout>
       )}
 
@@ -126,13 +126,14 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
 
       {s.waiting && s.state === 'active' && (
         <Callout tone="warning" role="status" data-testid="ceo-waiting">
-          The CEO has {s.pendingWakes} wake{s.pendingWakes === 1 ? '' : 's'} pending and is {s.waiting.text}.
+          {s.agent.name} has {s.pendingWakes} wake{s.pendingWakes === 1 ? '' : 's'} pending and is{' '}
+          {s.waiting.text}.
         </Callout>
       )}
 
       {s.lastError && (
         <Callout tone="warning" role="alert" data-testid="ceo-last-error">
-          The CEO could not run its last{' '}
+          {s.agent.name} could not run the last{' '}
           {s.lastError.failures === 1 ? 'shift' : `${s.lastError.failures} shifts`}
           {' ('}
           {formatDateTime(s.lastError.at)}
@@ -167,8 +168,8 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
 
       {undoRate > 0.2 && (
         <Callout tone="warning" role="note" data-testid="ceo-undo-hint">
-          You undid more than a fifth of what the CEO decided this week. Consider tightening its policy on the
-          Authority tab.
+          You undid more than a fifth of what {s.agent.name} decided this week. Consider tightening the policy
+          on the Authority tab.
         </Callout>
       )}
     </div>

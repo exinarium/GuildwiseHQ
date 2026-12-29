@@ -190,7 +190,7 @@ test("the help article and the what's-new entry describe DevOps on every runtime
   await expect(page.getByText('Codex 0.163.0 and 0.180.0', { exact: false }).first()).toBeVisible();
   await expect(page.getByText('Claude Code through **Amazon Bedrock**', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Google Vertex AI', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('Codex in its own sandbox', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Codex in its own private space', { exact: false }).first()).toBeVisible();
   await page.goto('/help');
   await page.getByTestId('help-open-whats-new').click();
   const list = page.getByTestId('whats-new-list');

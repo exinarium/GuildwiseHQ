@@ -31,8 +31,8 @@ const ATTENTION = new Set<IntegrationStatus['state']>(['refused', 'expired', 'ne
 
 const notInstalled = (service: AiLoginService) =>
   `${RUNTIME_NAMES[service]} is not installed on this computer.`;
-const UPDATE_RUNNER_LOGIN = 'Update the runner on this computer to keep accounts here.';
-const UPDATE_RUNNER_KEYS = 'Update the runner on this computer to keep model keys here.';
+const UPDATE_RUNNER_LOGIN = 'Update the Guildwise app on this computer to keep accounts here.';
+const UPDATE_RUNNER_KEYS = 'Update the Guildwise app on this computer to keep model keys here.';
 const NO_KEY = 'No model key on this computer.';
 const namedNotSignedIn = (key: string) => `The account ${key} is not signed in.`;
 const usageLimit = (until?: string) => `Usage limit until ${until ? formatUntil(until) : 'later'}`;

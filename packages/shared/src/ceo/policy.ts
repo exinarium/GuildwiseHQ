@@ -108,7 +108,7 @@ export const CLASS_LABEL: Record<ActionClass, string> = {
   'agent.change_model': 'Change an agent model',
   'agent.change_seniority': 'Promote or demote an agent',
   'agent.allow_list': 'Change where an agent works',
-  'agent.move_workstation': 'Move an agent to another workstation',
+  'agent.move_workstation': 'Move an agent to another computer',
   'agent.hire': 'Hire an agent',
   'agent.bench': 'Bench an agent',
   'agent.retire': 'Retire (fire) an agent',
@@ -193,7 +193,7 @@ export const isHardNever = (c: string): boolean => (HARD_NEVER as readonly strin
 export const CEO_LIMIT_FIELDS = {
   maxHiresPerDay: { label: 'Hires per day', min: 0, max: 20, default: 2 },
   maxAgentsPerRolePerProject: { label: 'Agents per role per project', min: 1, max: 20, default: 3 },
-  maxCeoHiredActive: { label: 'Active agents the CEO may have hired', min: 0, max: 50, default: 6 },
+  maxCeoHiredActive: { label: 'Active agents Ada may have hired', min: 0, max: 50, default: 6 },
   maxActionsPerHour: { label: 'Actions per hour', min: 1, max: 500, default: 30 },
   maxMessagesPerAgentPerDay: { label: 'Messages per agent per day', min: 0, max: 50, default: 5 },
   maxActionsPerSubjectPerDay: {
@@ -201,7 +201,7 @@ export const CEO_LIMIT_FIELDS = {
     min: 1,
     max: 200,
     default: 3,
-    hint: 'A subject is one card, agent, project, desk item, backlog item, role, workstation, standing order, HR recommendation, shift or pull request. Actions you ask for in your own chat message do not count.',
+    hint: 'A subject is one card, agent, project, desk item, backlog item, role, computer, standing order, HR recommendation, shift or pull request. Actions you ask for in your own chat message do not count.',
   },
   maxWakesPerHour: { label: 'Wakes per hour', min: 1, max: 60, default: 12 },
   maxReroutesPerTask: {

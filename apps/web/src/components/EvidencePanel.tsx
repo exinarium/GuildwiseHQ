@@ -118,7 +118,7 @@ export function TestingLinks({
                 : 'result not arrived yet'}
             </>
           ) : (
-            'No DevOps engineer was on the workstation, so nobody was asked to run them.'
+            'No DevOps engineer was on the computer, so nobody was asked to run them.'
           )}
         </p>
       ))}

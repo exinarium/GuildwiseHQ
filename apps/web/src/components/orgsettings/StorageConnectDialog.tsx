@@ -24,7 +24,7 @@ function DevicePanel({ rid, onDone }: { rid: string; onDone: () => void }) {
     if (r?.state === 'done') onDone();
   }, [r?.state, onDone]);
   if (!r || (r.state === 'pending' && !r.prompt))
-    return <Spinner label="Asking your workstation for a sign-in code" />;
+    return <Spinner label="Asking your computer for a sign-in code" />;
   if (r.state === 'failed' || r.state === 'expired' || r.state === 'cancelled')
     return (
       <Callout tone="danger" data-testid="storage-device-error">
@@ -72,7 +72,7 @@ function RequestResult({ rid, onDone }: { rid: string; onDone: () => void }) {
     if (r?.state === 'done') onDone();
   }, [r?.state, onDone]);
   if (!r || !REQUEST_DONE.includes(r.state))
-    return <Spinner label="Testing the connection on your workstation" />;
+    return <Spinner label="Testing the connection on your computer" />;
   if (r.state !== 'done')
     return (
       <Callout tone="danger" data-testid="storage-connect-error">
@@ -289,7 +289,7 @@ export function StorageConnectDialog({
         )}
         {!rid && kind === 'local' && (
           <TextInput
-            label="Folder on the workstation"
+            label="Folder on the computer"
             hint="An absolute path, for example /srv/clients or \\\\nas\\clients"
             autoComplete="off"
             spellCheck={false}
@@ -323,12 +323,12 @@ export function StorageConnectDialog({
         )}
         {!rid && !isOAuthKind(kind) && !canSealHere() && (
           <Callout tone="warning" data-testid="storage-insecure-context">
-            This page is not on HTTPS, so the browser cannot encrypt these details for your workstation. Open
+            This page is not on HTTPS, so the browser cannot encrypt these details for your computer. Open
             Guildwise over HTTPS or on localhost to connect this storage.
           </Callout>
         )}
         {!rid && !isOAuthKind(kind) && canSealHere() && !ws.data?.key && ws.isPending && (
-          <Spinner label="Reading the workstation key" />
+          <Spinner label="Reading the computer key" />
         )}
       </div>
     </Dialog>

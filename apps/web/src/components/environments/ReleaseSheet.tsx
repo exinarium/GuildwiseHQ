@@ -108,7 +108,7 @@ export function ReleaseSheet({
     : several && chosen.length === 0
       ? 'Tick at least one place to release to.'
       : unsigned.length > 0
-        ? `Waiting for a signed runner for ${unsigned.map((t) => t.targetName).join(', ')}.`
+        ? `Waiting for a signed Guildwise app for ${unsigned.map((t) => t.targetName).join(', ')}.`
         : null;
   return (
     <Dialog

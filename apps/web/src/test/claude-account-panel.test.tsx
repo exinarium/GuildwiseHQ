@@ -196,7 +196,7 @@ describe('Claude account panel (project settings)', () => {
     expect(text('Laptop')).toMatch(/Limited until/);
     expect(text('Server')).toMatch(/Sign-in needed: the account has not been signed in yet/);
     expect(text('Cloud')).toMatch(/Provisioning/);
-    expect(text('Old')).toMatch(/Runner too old: update it to 0.1.33/);
+    expect(text('Old')).toMatch(/Guildwise app too old: update it to 0.1.33/);
     expect(text('Locked')).not.toMatch(/Settings › Computers/);
     // a workstation whose command is not known: the placeholder and the help, never a bare program name
     expect(text('Desktop')).not.toMatch(/accounts add/);

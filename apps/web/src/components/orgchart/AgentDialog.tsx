@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { money } from '../../lib/money.ts';
 import { escalationText, STATUS_META, statusLine } from '../../lib/orgChart.ts';
 import { ageLabel } from '../../lib/time.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { Badge, Button, Dialog } from '../ui.tsx';
 
@@ -34,6 +35,7 @@ export function AgentDialog({
   /** Opens the bulk move for the agent's workstation; offered when that workstation is offline or removed. */
   onMoveAll?: () => void;
 }) {
+  const ceoName = useCeoName();
   if (!agent) return null;
   const projects = new Map(chart.projects.map((p) => [p.id, p]));
   const names = (ids: string[]) => ids.map((id) => projects.get(id)?.key ?? 'a project that is gone');
@@ -49,15 +51,15 @@ export function AgentDialog({
       footer={
         <>
           {canMove && onMove && (
-            <Button aria-label={`Move ${agent.name} to another workstation`} onClick={onMove}>
-              Move to workstation
+            <Button aria-label={`Move ${agent.name} to another computer`} onClick={onMove}>
+              Move to computer
             </Button>
           )}
           <Link
             to="/agents"
             className="inline-flex h-9 items-center justify-center rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken"
           >
-            Open on the Agents page
+            Open on the Team page
           </Link>
         </>
       }
@@ -108,17 +110,17 @@ export function AgentDialog({
           {agent.roleKey === 'ceo' && (
             <Row label="Manage">
               <Link to="/org/ceo" className="text-brand-text underline">
-                Manage on the CEO page
+                Manage on {ceoName}'s page
               </Link>
             </Row>
           )}
-          <Row label="Workstation">
+          <Row label="Computer">
             {station ? (
               <>
                 {station.name} {station.unpaired ? '(removed)' : station.online ? '(online)' : '(offline)'}
                 {canMove && onMoveAll && (station.unpaired || !station.online) && (
                   <Button size="sm" className="mt-2 min-h-11 w-full sm:min-h-0 sm:w-auto" onClick={onMoveAll}>
-                    Move all agents from this workstation
+                    Move all agents from this computer
                   </Button>
                 )}
               </>

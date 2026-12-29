@@ -12,7 +12,7 @@ export function PlatformTeam() {
     <div>
       <PageHeader
         title="Platform team"
-        sub="One organization fixes Guildwise itself. Bugs the runners and the server report become cards in its platform project."
+        sub="One organization fixes Guildwise itself. Bugs the Guildwise apps and the server report become cards in its platform project."
       />
       {settings.isPending && <ListSkeleton label="Loading" rows={1} />}
       {settings.isError && <ErrorBox error={settings.error} onRetry={() => settings.refetch()} />}
@@ -48,8 +48,9 @@ export function PlatformTeam() {
               </p>
             )}
             <p className="text-sm text-muted">
-              The team's bugs, pauses and runner pins are on that organization's own platform page. Its pauses
-              and pins stay inside that organization; to stop a client organization, suspend it.
+              The team's bugs, pauses and Guildwise app version pins are on that organization's own platform
+              page. Its pauses and pins stay inside that organization; to stop a client organization, suspend
+              it.
             </p>
           </div>
         </Panel>
