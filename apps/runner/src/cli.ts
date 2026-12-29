@@ -2093,7 +2093,7 @@ export function buildProgram(): Command {
     .action(start);
   const mergeCheck = program
     .command('merge-check')
-    .description('the merge-check service: test suites in a sealed box before a merge');
+    .description('the merge-check service: test suites in a sealed private space before a merge');
   mergeCheck
     .command('serve', { hidden: true })
     .description('run the merge-check service (started by its own system unit)')
