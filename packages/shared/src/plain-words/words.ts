@@ -102,9 +102,10 @@ export const TEXT_EXCEPTIONS: readonly TextException[] = [
     example: 'Turn on "Use the default WSL distro" in Docker Desktop',
   },
   {
-    pattern: /\bGuildwise HQ runner\b|\bGuildwise runner\b/g,
-    reason: 'The Windows task, system account and unit names, shown as the system shows them',
-    example: 'Open Task Scheduler and find Guildwise HQ runner',
+    pattern: /["'“‘]Guildwise (?:HQ )?runner["'”’]/g,
+    reason:
+      'The Windows task, system account and unit names, shown as names (quoted); in prose it is the Guildwise app',
+    example: 'Open Task Scheduler and find "Guildwise HQ runner"',
   },
   {
     pattern: /\bpayment sandbox\b|\bsandbox environment\b/gi,

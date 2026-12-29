@@ -199,6 +199,20 @@ describe('findOldWords', () => {
     expect(findOldWords(example)).toEqual([]);
   });
 
+  it('the Guildwise runner name passes only when quoted; in prose it is flagged', () => {
+    for (const t of [
+      'restart the Guildwise runner',
+      'The Guildwise runner is offline',
+      'Open Task Scheduler and find Guildwise HQ runner',
+    ])
+      expect(findOldWords(t), t).toHaveLength(1);
+    for (const t of [
+      'adds a start-up task named "Guildwise HQ runner"',
+      'find “Guildwise HQ runner” in Task Scheduler',
+    ])
+      expect(findOldWords(t), t).toEqual([]);
+  });
+
   it('blankTextExceptions blanks only the exceptions and keeps offsets', () => {
     const text = 'Claude Code sandboxing is not the sandbox';
     const out = blankTextExceptions(text);

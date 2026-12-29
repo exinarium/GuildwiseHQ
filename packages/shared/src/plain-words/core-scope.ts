@@ -51,6 +51,9 @@ export const SCOPE: Scope = {
     'apps/runner/src/policy/env-plan.ts',
     'apps/runner/src/health/readiness.ts',
     'apps/runner/src/apps',
+    'apps/runner/src/outbound-delivery/send.ts',
+    'apps/runner/src/outbound-delivery/journey-webhook.ts',
+    'apps/runner/src/integrations/automated-app.ts',
     // the Guildwise app: the Jira connection errors shown on a card
     { path: 'apps/runner/src/external/jira.ts', only: ['JiraAdapter.readIssue', 'JiraAdapter.needCreds'] },
     'apps/runner/src/connection/leave.ts',
@@ -123,5 +126,10 @@ export const ALLOW: readonly AllowEntry[] = [
     file: 'apps/web/src/components/interests/RunLog.tsx',
     text: 'Agents',
     reason: 'Heading of the agents who worked on a run, not the group',
+  },
+  {
+    file: 'apps/web/src/components/workstations/uninstall-words.ts',
+    text: 'Guildwise HQ runner',
+    reason: 'The Windows task name as the system shows it; the page shows it in a code box',
   },
 ];
