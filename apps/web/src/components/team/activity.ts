@@ -1,4 +1,4 @@
-import type { AgentDto, HrAgent, ShiftDto } from '@aom/shared';
+import { type AgentDto, DEFAULT_CEO_NAME, type HrAgent, type ShiftDto, withCeoName } from '@aom/shared';
 import {
   COMPUTER_OFFLINE,
   FREE,
@@ -32,12 +32,15 @@ export function activityOf(input: {
   blockedOn: HrAgent['blockedOn'];
   shift: Pick<ShiftDto, 'cardRef' | 'startedAt' | 'status'> | undefined;
   now: Date;
+  /** The CEO's configured name, for "Paused by Ada". */
+  ceoName?: string;
 }): Activity {
-  const { agent, blockedOn, shift, now } = input;
+  const { agent, blockedOn, shift, now, ceoName = DEFAULT_CEO_NAME } = input;
   if (agent.status === 'needs_rehome') return { kind: 'failed', text: NEEDS_COMPUTER };
   if (agent.workstationState === 'offline' || agent.workstationState === 'unpaired')
     return { kind: 'failed', text: COMPUTER_OFFLINE };
-  if (agent.pausedAt) return { kind: 'stopped', text: agent.pausedByCeo ? PAUSED_BY_ADA : PAUSED };
+  if (agent.pausedAt)
+    return { kind: 'stopped', text: agent.pausedByCeo ? withCeoName(PAUSED_BY_ADA, ceoName) : PAUSED };
   const blocked = blockedOn[0];
   if (blocked) return { kind: 'waiting', text: waitingOnYou(blocked.ref) };
   if (shift && (shift.status === 'running' || shift.status === 'starting')) {

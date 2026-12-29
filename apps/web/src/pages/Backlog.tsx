@@ -5,6 +5,8 @@ import {
   type BacklogPriority,
   BacklogPriority as BacklogPrioritySchema,
   type BacklogSendResult,
+  DEFAULT_CEO_NAME,
+  withCeoName,
 } from '@aom/shared';
 import { ListTodo, MoreHorizontal, Star } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
@@ -20,6 +22,7 @@ import {
   useSendBacklog,
 } from '../api/queries/backlog.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { ProjectTabs } from '../components/ProjectTabs.tsx';
 import {
   Badge,
@@ -169,9 +172,13 @@ const TRIAGE_WORDS: Record<string, string> = {
   drop: 'Drop',
   release_now: 'Release now',
 };
-function triageBadge(t: NonNullable<BacklogItemDto['triage']>): string {
+export function triageBadge(
+  t: NonNullable<BacklogItemDto['triage']>,
+  ceoName: string = DEFAULT_CEO_NAME,
+): string {
   if (t.state === 'with_owner') return 'Waiting for you';
-  if (t.state === 'suggested') return `Ada suggests: ${(TRIAGE_WORDS[t.verdict] ?? t.verdict).toLowerCase()}`;
+  if (t.state === 'suggested')
+    return `${withCeoName('Ada suggests:', ceoName)} ${(TRIAGE_WORDS[t.verdict] ?? t.verdict).toLowerCase()}`;
   return TRIAGE_WORDS[t.verdict] ?? t.verdict;
 }
 
@@ -180,6 +187,7 @@ export function Backlog() {
   const projects = useProjects();
   const project = projects.data?.find((p) => p.key === projectKey);
   const me = useMe();
+  const ceoName = useCeoName();
   const role = me.data?.activeOrg?.role;
   const canManage = role === 'owner' || role === 'admin';
   const toast = useToast();
@@ -482,14 +490,19 @@ export function Backlog() {
               )}
               {i.status === 'dropped' && i.dropReason && (
                 <span className="text-sm text-muted" data-testid="backlog-drop-reason">
-                  Dropped by {i.droppedBy === 'ceo' ? 'Ada' : i.droppedBy === 'card' ? 'its card' : 'you'}:{' '}
-                  {i.dropReason}
+                  Dropped by{' '}
+                  {i.droppedBy === 'ceo'
+                    ? withCeoName('Ada', ceoName)
+                    : i.droppedBy === 'card'
+                      ? 'its card'
+                      : 'you'}
+                  : {i.dropReason}
                 </span>
               )}
               {i.status === 'open' && i.triage && i.triage.verdict !== 'release_now' && (
                 <span className="text-sm text-muted" data-testid="backlog-triage">
                   <Badge tone={i.triage.state === 'with_owner' ? 'warning' : 'neutral'}>
-                    {triageBadge(i.triage)}
+                    {triageBadge(i.triage, ceoName)}
                   </Badge>{' '}
                   {i.triage.reason}
                   {i.triage.why ? ` (${i.triage.why})` : ''}

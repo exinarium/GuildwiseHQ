@@ -16,9 +16,10 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { ToastProvider } from '../components/ui.tsx';
 import { SettingsAda } from '../pages/settings/SettingsAda.tsx';
-import { Fail, stubApi } from './ceo-fixtures.tsx';
+import { Fail, jsonRes, meFor, stubApi } from './ceo-fixtures.tsx';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -48,7 +49,15 @@ function setup(initial: CeoPolicy, role: 'owner' | 'admin' | 'member' = 'owner',
       },
     ],
   ]);
+  // An organization whose CEO has no name of its own: the page says Ada (the named case is in ceo-name-settings).
+  const me = meFor(role);
+  const noName = { ...me, activeOrg: { ...me.activeOrg, ceoName: null } };
+  const served = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url === '/api/auth/me' ? Promise.resolve(jsonRes(noName)) : served(url, init),
+  );
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  qc.setQueryData(meKey, noName);
   render(
     <QueryClientProvider client={qc}>
       <ToastProvider>

@@ -1,15 +1,17 @@
-import { type DeskItemDto, GO_WITH_ADA_LABEL } from '@aom/shared';
+import { type DeskItemDto, GO_WITH_ADA_LABEL, withCeoName } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useApprovalSendBack, useApprove, useCardDiff } from '../api/queries/approval.ts';
 import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { GoWithAdaButton, goWithAdaChoice } from './ceo/GoWithAda.tsx';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { DiffView } from './DiffView.tsx';
 import { PasskeyApprove } from './desk/PasskeyApprove.tsx';
 import { Button, ErrorBox, TextArea } from './ui.tsx';
 
 /** The desk item of an approval step: approve, or send the card back with a comment (same actions as the card page). */
 export function ApprovalDeskItem({ item }: { item: DeskItemDto }) {
+  const ceoName = useCeoName();
   const cardId = item.card?.id ?? '';
   const approve = useApprove(cardId);
   const sendBack = useApprovalSendBack(cardId);
@@ -148,7 +150,7 @@ export function ApprovalDeskItem({ item }: { item: DeskItemDto }) {
                   sendBack.mutate({
                     comment:
                       note.trim() ||
-                      `Ada recommended sending it back: ${item.ceo?.recommendation?.reason ?? ''}`.trim(),
+                      `${withCeoName('Ada recommended sending it back:', ceoName)} ${item.ceo?.recommendation?.reason ?? ''}`.trim(),
                   })
                 }
               />

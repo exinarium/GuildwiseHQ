@@ -1,4 +1,4 @@
-import { DEFAULT_CEO_NAME } from '@aom/shared';
+import { DEFAULT_CEO_NAME, withCeoName } from '@aom/shared';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import {
@@ -31,6 +31,7 @@ import { useCardSearch } from '../../api/queries/search.ts';
 import { canUseIntake } from '../../lib/intake.ts';
 import { openCeoChat } from '../../lib/openCeoChat.ts';
 import { useTheme } from '../../lib/useTheme.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { NEW_PROJECT_PATH } from '../home/words.ts';
 import { MOVED_GROUP_LABEL, type MovedEntry, type NavSection } from '../shell/nav-config.ts';
@@ -102,6 +103,7 @@ const GroupHeading = ({ children }: { children: ReactNode }) => (
 function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void }) {
   const nav = useNavigate();
   const me = useMe();
+  const ceoName = useCeoName();
   const tour = useTour();
   const [query, setQuery] = useState('');
   const [theme, setTheme] = useTheme();
@@ -314,7 +316,7 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
               icon={Sparkles}
               onSelect={go(ctx.ada.to)}
             >
-              Ada
+              {withCeoName('Ada', ceoName)}
             </Item>
           )}
           {(ctx.moved ?? [])

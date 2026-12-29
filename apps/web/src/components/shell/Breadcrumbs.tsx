@@ -1,4 +1,4 @@
-import { ORG_TERMS, type OrgTerms, type ProjectDto, parseCardRef } from '@aom/shared';
+import { ORG_TERMS, type OrgTerms, type ProjectDto, parseCardRef, withCeoName } from '@aom/shared';
 import { ChevronRight } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link, matchPath, useLocation } from 'react-router';
@@ -151,7 +151,7 @@ export function crumbsFor(
     ['/settings/ai', () => [{ label: 'Settings', to: '/settings' }, { label: 'AI accounts' }]],
     ['/settings/code', () => [{ label: 'Settings', to: '/settings' }, { label: 'Code hosting' }]],
     ['/settings/devices', () => [{ label: 'Settings', to: '/settings' }, { label: 'Phones and watches' }]],
-    ['/settings/ada', () => [{ label: 'Settings', to: '/settings' }, { label: 'Ada' }]],
+    ['/settings/ada', () => [{ label: 'Settings', to: '/settings' }, { label: withCeoName('Ada', ceoName) }]],
     ['/settings/account', () => [{ label: 'Settings', to: '/settings' }, { label: 'Your account' }]],
     ['/settings/more', () => [{ label: 'Settings', to: '/settings' }, { label: 'More pages' }]],
   ];

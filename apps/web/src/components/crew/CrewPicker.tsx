@@ -1,4 +1,12 @@
-import { type AiSeats, CREW_PRESETS, type CrewId, type CrewPreset, seatCheck } from '@aom/shared';
+import {
+  type AiSeats,
+  CREW_PRESETS,
+  type CrewId,
+  type CrewPreset,
+  seatCheck,
+  withCeoName,
+} from '@aom/shared';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { cx } from '../ui/cx.ts';
 import {
   ADAS_PICK,
@@ -50,6 +58,7 @@ export function CrewPicker({
   const chosen = CREW_PRESETS.find((c) => c.id === value) ?? (CREW_PRESETS[0] as CrewPreset);
   const chosenOver = seatCheck(chosen, seats) === 'over';
   const devops = devopsName || DEVOPS_NAME;
+  const ceoName = useCeoName();
   return (
     <div data-testid="crew-picker" className="flex flex-col gap-3">
       <div role="radiogroup" aria-label={PICK_CREW_LABEL} className="flex flex-col gap-2">
@@ -78,7 +87,7 @@ export function CrewPicker({
                 <span className="font-semibold text-fg">{c.name}</span>
                 {c.adasPick && (
                   <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs text-brand-soft-fg">
-                    {ADAS_PICK}
+                    {withCeoName(ADAS_PICK, ceoName)}
                   </span>
                 )}
                 {over && (

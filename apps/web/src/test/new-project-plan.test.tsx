@@ -676,3 +676,37 @@ describe('new project: start from a catalogue stack', () => {
     expect(await screen.findByTestId('plan-redraft')).toBeInTheDocument();
   });
 });
+
+describe('new project: the texts that name the CEO use its configured name', () => {
+  beforeEach(() => {
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.split('?')[0] === '/api/auth/me') {
+        const me = meOf('owner');
+        return json({ ...me, activeOrg: { ...me.activeOrg, ceoName: 'Morgana' } });
+      }
+      return base(url, init);
+    });
+  });
+
+  it('the lead line of the sentence box', async () => {
+    mount();
+    const view = await screen.findByTestId('plan-describe');
+    await waitFor(() => expect(view).toHaveTextContent('Morgana, your chief of staff, drafts the plan'));
+    expect(view.textContent).not.toMatch(/\bAda\b/);
+  });
+
+  it('the waiting heading', async () => {
+    current = draft({ state: 'drafting', plan: null, phase: 'received' });
+    mount();
+    expect(await screen.findByRole('heading', { name: 'Morgana is drafting the plan' })).toBeInTheDocument();
+  });
+
+  it('the pick of the stack', async () => {
+    current = draft();
+    mount();
+    await userEvent.click(await screen.findByTestId('plan-toggle-built'));
+    expect(await screen.findByText('Morgana’s pick')).toBeInTheDocument();
+    expect(screen.queryByText('Ada’s pick')).toBeNull();
+  });
+});

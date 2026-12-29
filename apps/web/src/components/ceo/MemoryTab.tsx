@@ -8,7 +8,7 @@ import {
   usePatchCeoMemory,
   useRetireCeoMemory,
 } from '../../api/queries/ceo.ts';
-import { MEMORY_KIND_LABEL, memorySourceLabel, pct } from '../../lib/ceo.ts';
+import { memoryKindLabel, memorySourceLabel, pct } from '../../lib/ceo.ts';
 import { formatDate } from '../../lib/time.ts';
 import {
   Badge,
@@ -68,9 +68,10 @@ function EditDialog({ memory, onClose }: { memory: CeoMemoryDtoApi | null; onClo
 }
 
 function Meta({ m }: { m: CeoMemoryDtoApi }) {
+  const ceoName = useCeoName();
   return (
     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
-      <span>{memorySourceLabel(m.source)}</span>
+      <span>{memorySourceLabel(m.source, ceoName)}</span>
       <span className="tnum">confidence {pct(m.confidence)}</span>
       <span>{m.lastConfirmedAt ? `last confirmed ${formatDate(m.lastConfirmedAt)}` : 'never confirmed'}</span>
       <Badge tone={m.status === 'active' ? 'green' : m.status === 'candidate' ? 'amber' : 'neutral'}>
@@ -182,7 +183,7 @@ export function MemoryTab({ owner }: { owner: boolean }) {
         </p>
       )}
       {kinds.map((kind) => (
-        <Panel key={kind} title={MEMORY_KIND_LABEL[kind] ?? kind}>
+        <Panel key={kind} title={memoryKindLabel(kind, ceoName)}>
           <ul className="divide-y divide-line">
             {active
               .filter((m) => m.kind === kind)

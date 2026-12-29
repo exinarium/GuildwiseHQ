@@ -7,12 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DevOpsPanel } from '../components/DevOpsPanel.tsx';
 import { WorkingBranchControl } from '../components/WorkingBranchControl.tsx';
 import { DeskItem } from '../pages/Desk.tsx';
+import { clientWithMe } from './ceo-fixtures.tsx';
 
 const U = '0192f3a0-0000-7000-8000-000000000001';
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const client = () =>
-  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
 const wrap = (ui: React.ReactElement) =>
   render(
     <QueryClientProvider client={client()}>

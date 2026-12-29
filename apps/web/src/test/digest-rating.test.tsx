@@ -6,11 +6,15 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultTimezone, describeCron, parseSites } from '../lib/feeds.ts';
 import { DeskItem } from '../pages/Desk.tsx';
+import { clientWithMe } from './ceo-fixtures.tsx';
 
 afterEach(() => vi.unstubAllGlobals());
 
 const wrap = (node: React.ReactNode) => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>{node}</MemoryRouter>

@@ -64,10 +64,11 @@ export function InvolvementTab() {
   const [level, setLevel] = useState<InvolvementLevel | null>(null);
   const [kind, setKind] = useState<InvolvementKind | null>(null);
   const [goWithAsk, setGoWithAsk] = useState(false);
+  const n = (s: string) => withCeoName(s, ceoName);
 
   if (q.isPending) return <PageSkeleton label="Loading" />;
   if (q.error instanceof ApiError && q.error.status === 404)
-    return <Callout tone="info">{withCeoName(X.noCeo, ceoName)}</Callout>;
+    return <Callout tone="info">{n(X.noCeo)}</Callout>;
   if (!q.data) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
 
   const saved = q.data.policy;
@@ -87,7 +88,7 @@ export function InvolvementTab() {
       {
         onSuccess: () =>
           toast.success(
-            message,
+            n(message),
             {
               label: X.undo,
               // An Undo of a tightening gives freedom back, which the server only accepts when confirmed.
@@ -120,15 +121,15 @@ export function InvolvementTab() {
     <div className="space-y-4" data-testid="involvement-tab">
       {!canEdit && (
         <Callout tone="info" data-testid="involvement-readonly">
-          {X.readOnly}
+          {n(X.readOnly)}
         </Callout>
       )}
 
-      <Panel title={INVOLVEMENT_QUESTION}>
+      <Panel title={n(INVOLVEMENT_QUESTION)}>
         {canEdit ? (
           <fieldset disabled={busy} data-testid="involvement-level">
-            <legend className="sr-only">{INVOLVEMENT_QUESTION}</legend>
-            <div role="radiogroup" aria-label={INVOLVEMENT_QUESTION} className="space-y-2">
+            <legend className="sr-only">{n(INVOLVEMENT_QUESTION)}</legend>
+            <div role="radiogroup" aria-label={n(INVOLVEMENT_QUESTION)} className="space-y-2">
               {INVOLVEMENT_LEVELS.map((l) => (
                 <label key={l} className="flex cursor-pointer items-start gap-2.5">
                   <input
@@ -139,8 +140,8 @@ export function InvolvementTab() {
                     onChange={() => pickLevel(l)}
                   />
                   <span>
-                    <span className="block font-semibold text-fg">{INVOLVEMENT_LEVEL_WORDS[l].title}</span>
-                    <span className="block text-sm text-muted">{INVOLVEMENT_LEVEL_WORDS[l].line}</span>
+                    <span className="block font-semibold text-fg">{n(INVOLVEMENT_LEVEL_WORDS[l].title)}</span>
+                    <span className="block text-sm text-muted">{n(INVOLVEMENT_LEVEL_WORDS[l].line)}</span>
                   </span>
                 </label>
               ))}
@@ -148,20 +149,20 @@ export function InvolvementTab() {
           </fieldset>
         ) : (
           <div data-testid="involvement-level">
-            <p className="font-semibold text-fg">{levelWords.title}</p>
-            <p className="text-sm text-muted">{levelWords.line}</p>
+            <p className="font-semibold text-fg">{n(levelWords.title)}</p>
+            <p className="text-sm text-muted">{n(levelWords.line)}</p>
           </div>
         )}
-        {!stored && <p className="mt-2 text-sm text-muted">{INVOLVEMENT_EXISTING_ORG_LINE}</p>}
+        {!stored && <p className="mt-2 text-sm text-muted">{n(INVOLVEMENT_EXISTING_ORG_LINE)}</p>}
         <Disclosure summary="What this means" className="mt-3">
-          <p className="text-sm text-muted">{levelWords.help}</p>
+          <p className="text-sm text-muted">{n(levelWords.help)}</p>
         </Disclosure>
       </Panel>
 
-      <Panel title={INVOLVEMENT_KINDS_TITLE}>
-        <p className="mb-2 text-sm text-muted">{INVOLVEMENT_KINDS_SUB}</p>
+      <Panel title={n(INVOLVEMENT_KINDS_TITLE)}>
+        <p className="mb-2 text-sm text-muted">{n(INVOLVEMENT_KINDS_SUB)}</p>
         <fieldset disabled={busy}>
-          <legend className="sr-only">{INVOLVEMENT_KINDS_TITLE}</legend>
+          <legend className="sr-only">{n(INVOLVEMENT_KINDS_TITLE)}</legend>
           <ul className="divide-y divide-line">
             {INVOLVEMENT_KINDS.map((k) => {
               const w = INVOLVEMENT_KIND_WORDS[k];
@@ -174,31 +175,31 @@ export function InvolvementTab() {
                 >
                   <div className="min-w-0 flex-1 basis-64">
                     <p className="flex flex-wrap items-center gap-2 font-medium text-fg">
-                      {w.label}
+                      {n(w.label)}
                       {k !== 'release_production' && changedByYou(inv, k) && (
-                        <Badge tone="brand">{INVOLVEMENT_CHANGED_BY_YOU}</Badge>
+                        <Badge tone="brand">{n(INVOLVEMENT_CHANGED_BY_YOU)}</Badge>
                       )}
                     </p>
-                    <p className="text-sm text-muted">{w.line}</p>
+                    <p className="text-sm text-muted">{n(w.line)}</p>
                   </div>
                   {k === 'release_production' ? (
                     <div className="flex items-center gap-2">
-                      <Badge tone={value === 'ada' ? 'success' : 'neutral'}>{V[value]}</Badge>
+                      <Badge tone={value === 'ada' ? 'success' : 'neutral'}>{n(V[value])}</Badge>
                       {canEdit && (
                         <ButtonLink to="/org/ceo?tab=authority" size="sm">
-                          {value === 'ada' ? X.changeHandOver : X.handToAda}
+                          {n(value === 'ada' ? X.changeHandOver : X.handToAda)}
                         </ButtonLink>
                       )}
                     </div>
                   ) : canEdit ? (
                     <Segmented
-                      label={w.label}
+                      label={n(w.label)}
                       value={value}
                       onChange={(v) => pickKind(k, v)}
-                      options={VALUE_OPTIONS}
+                      options={VALUE_OPTIONS.map((o) => ({ ...o, label: n(o.label) }))}
                     />
                   ) : (
-                    <Badge tone={value === 'ada' ? 'success' : 'neutral'}>{V[value]}</Badge>
+                    <Badge tone={value === 'ada' ? 'success' : 'neutral'}>{n(V[value])}</Badge>
                   )}
                 </li>
               );
@@ -207,13 +208,13 @@ export function InvolvementTab() {
         </fieldset>
       </Panel>
 
-      <Panel title={GW.title} data-testid="involvement-go-with">
-        <p className="mb-2 text-sm text-muted">{GW.line}</p>
+      <Panel title={n(GW.title)} data-testid="involvement-go-with">
+        <p className="mb-2 text-sm text-muted">{n(GW.line)}</p>
         {canEdit ? (
           <fieldset disabled={busy}>
-            <legend className="sr-only">{GW.title}</legend>
+            <legend className="sr-only">{n(GW.title)}</legend>
             <Segmented
-              label={GW.title}
+              label={n(GW.title)}
               value={inv.goWithRecommendations ? 'on' : 'off'}
               onChange={(v) => pickGoWith(v === 'on')}
               options={[
@@ -229,23 +230,23 @@ export function InvolvementTab() {
         )}
       </Panel>
 
-      <Panel title={INVOLVEMENT_ALWAYS_YOURS_TITLE} data-testid="involvement-always-yours">
-        <p className="mb-2 text-sm text-muted">{INVOLVEMENT_ALWAYS_YOURS_SUB}</p>
+      <Panel title={n(INVOLVEMENT_ALWAYS_YOURS_TITLE)} data-testid="involvement-always-yours">
+        <p className="mb-2 text-sm text-muted">{n(INVOLVEMENT_ALWAYS_YOURS_SUB)}</p>
         <ul className="divide-y divide-line">
           {INVOLVEMENT_ALWAYS_YOURS.map((text) => (
             <li key={text} className="flex items-center gap-2.5 py-2 text-sm">
               <Lock aria-hidden="true" className="size-4 shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 text-fg">{text}</span>
-              <Badge>{INVOLVEMENT_ALWAYS_YOURS_ROW}</Badge>
+              <span className="min-w-0 flex-1 text-fg">{n(text)}</span>
+              <Badge>{n(INVOLVEMENT_ALWAYS_YOURS_ROW)}</Badge>
             </li>
           ))}
         </ul>
       </Panel>
 
-      {inv.level !== 'hands_on' && <p className="text-sm text-muted">{INVOLVEMENT_TEAM_NOTE}</p>}
+      {inv.level !== 'hands_on' && <p className="text-sm text-muted">{n(INVOLVEMENT_TEAM_NOTE)}</p>}
       <div>
         <ButtonLink to="/org/ceo?tab=activity" variant="link">
-          {X.seeWhatAdaDid}
+          {n(X.seeWhatAdaDid)}
         </ButtonLink>
       </div>
 
@@ -269,9 +270,9 @@ export function InvolvementTab() {
           onOpenChange={(o) => {
             if (!o) setKind(null);
           }}
-          title={X.switchConfirmTitle}
-          confirmLabel={X.switchConfirm}
-          cancelLabel={X.back}
+          title={n(X.switchConfirmTitle)}
+          confirmLabel={n(X.switchConfirm)}
+          cancelLabel={n(X.back)}
           tone="primary"
           onConfirm={() => {
             commit(setSwitch(saved, kind, 'ada'), X.savedAdaDecides(INVOLVEMENT_KIND_WORDS[kind].label));
@@ -279,9 +280,9 @@ export function InvolvementTab() {
           }}
         >
           <p className="text-sm">
-            {INVOLVEMENT_KIND_WORDS[kind].label}: {INVOLVEMENT_KIND_WORDS[kind].line}
+            {n(INVOLVEMENT_KIND_WORDS[kind].label)}: {n(INVOLVEMENT_KIND_WORDS[kind].line)}
           </p>
-          <p className="mt-2 text-sm text-muted">{X.switchConfirmLine}</p>
+          <p className="mt-2 text-sm text-muted">{n(X.switchConfirmLine)}</p>
         </ConfirmDialog>
       )}
       {goWithAsk && (
@@ -290,17 +291,17 @@ export function InvolvementTab() {
           onOpenChange={(o) => {
             if (!o) setGoWithAsk(false);
           }}
-          title={GW.confirmTitle}
-          confirmLabel={GW.confirmLabel}
-          cancelLabel={X.back}
+          title={n(GW.confirmTitle)}
+          confirmLabel={n(GW.confirmLabel)}
+          cancelLabel={n(X.back)}
           tone="primary"
           onConfirm={() => {
             commit(setGoWith(saved, true), X.savedGoWithOn);
             setGoWithAsk(false);
           }}
         >
-          <p className="text-sm">{GW.line}</p>
-          <p className="mt-2 text-sm text-muted">{GW.confirmExtra}</p>
+          <p className="text-sm">{n(GW.line)}</p>
+          <p className="mt-2 text-sm text-muted">{n(GW.confirmExtra)}</p>
         </ConfirmDialog>
       )}
     </div>

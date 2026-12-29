@@ -275,3 +275,72 @@ describe("the owner's report", () => {
     );
   });
 });
+
+describe('consultations: the CEO by its configured name', () => {
+  const GROUP = {
+    ...DETAIL,
+    kind: 'group',
+    order: null,
+    routing: [],
+    ledger: [],
+    canShare: false,
+    answerers: [
+      { id: 'a2', name: 'Kim', role: 'builder' },
+      { id: 'a3', name: 'Ivan', role: 'architect' },
+    ],
+    fallbackOf: null,
+  };
+  const named = {
+    user: { id: 'u1' },
+    activeOrg: { id: 'o1', name: 'Acme', role: 'owner', ceoName: 'Morgana' },
+  };
+  const serve = (body: unknown) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => (String(url) === '/api/auth/me' ? json(200, named) : json(200, body))),
+    );
+
+  it('the audit intro names the CEO', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url) === '/api/auth/me'
+          ? json(200, named)
+          : String(url).includes('/api/consultations')
+            ? json(200, { rows: [SUMMARY], next: null })
+            : json(200, { projects: [], agents: [] }),
+      ),
+    );
+    wrap(<ConsultationsAudit />);
+    const audit = await screen.findByTestId('audit-consultations');
+    await waitFor(() =>
+      expect(audit).toHaveTextContent('Every conversation agents had with each other or with Morgana'),
+    );
+  });
+
+  it('a group waiting for the CEO names it in the badge, the steps and the outcome', async () => {
+    serve({
+      ...GROUP,
+      status: 'open',
+      endedAt: null,
+      outcome: null,
+      outcomeDetail: null,
+      turns: [],
+      approval: {
+        status: 'pending',
+        requestedAt: '2026-12-24T10:00:00.000Z',
+        deadlineAt: '2026-12-24T10:15:00.000Z',
+      },
+    });
+    wrap(<ConsultationDetail />, `/consultations/${ID}`);
+    const box = await screen.findByTestId('consultation-approval');
+    await waitFor(() => expect(box).toHaveTextContent('Waiting for Morgana'));
+    expect(screen.getAllByTestId('consultation-approval-step')[0]!.textContent).toContain(
+      "waiting for Morgana's approval",
+    );
+    expect(screen.getByTestId('consultation-outcome').textContent).toContain(
+      "Waiting for Morgana's approval; no turn has started.",
+    );
+    expect(box.textContent).not.toMatch(/\bAda\b/);
+  });
+});

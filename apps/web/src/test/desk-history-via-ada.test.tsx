@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UserBubble } from '../components/chat/AgentTurn.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { DeskHistory } from '../pages/desk/DeskHistory.tsx';
+import { withMe } from './ceo-fixtures.tsx';
 
 const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
@@ -75,6 +76,7 @@ describe("the owner's message in the conversation", () => {
       <ul>
         <UserBubble body="Postgres please" anchorId={U(5)} />
       </ul>,
+      { wrapper: withMe() },
     );
     expect(container.querySelector(`#message-${U(5)}`)?.textContent).toContain('Postgres please');
   });

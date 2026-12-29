@@ -11,7 +11,8 @@ import { Button, Dialog, ErrorBox, useToast } from '../ui.tsx';
  * (`guildwise-runner`, or `guildwise-runner-<name>` for a named install), never a placeholder, so it runs as copied.
  */
 export function pairCommand(code: string, origin: string = location.origin, instance?: string): string {
-  const program = instance ? `guildwise-runner-${instance}` : 'guildwise-runner';
+  const short = 'guildwise-runner';
+  const program = instance ? `${short}-${instance}` : short;
   if (!SHORT_CLI_RE.test(program)) throw new Error(`not an install name: ${instance}`);
   return `${program} pair --server ${origin} --code ${code} --name "My computer"`;
 }
