@@ -91,7 +91,7 @@ export class AppApiClient {
       });
       if (res.status < 200 || res.status >= 300)
         throw new AppApiError(
-          `the runner answered ${res.status}`,
+          `the Guildwise app answered ${res.status}`,
           res.status,
           await res.json().catch(() => undefined),
         );

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAIN_ACCOUNT, ORG_ACCOUNT, SETUP_SCAN_CAPABILITY } from '@aom/shared';
+import { oldWordsPattern } from '@aom/shared/plain-words';
 import { describe, expect, it } from 'vitest';
 import { orderEligibility } from '../src/ceo/orders.ts';
 import { claudeAccountLoginText, claudeAccountUsageText } from '../src/commands/claude-account-notices.ts';
@@ -23,8 +24,7 @@ import {
 // The desk notices the server raises use the plain words: computer, the Guildwise app, Team. A command shown in
 // backticks keeps its own name (for example `guildwise-runner accounts add work` or `<runner command> ...`).
 
-const OLD_WORDS =
-  /\b(workstations?|runners?|installers?|sandbox(es|ed)?|dedicated user|distros?|ceo agent|your ceo)\b/i;
+const OLD_WORDS = new RegExp(`${oldWordsPattern().source}|\\byour ceo\\b`, 'i');
 /** The notice without the commands it shows: those are names a person types, not words. */
 const words = (n: { title: string; body: string }) => `${n.title}\n${n.body}`.replace(/`[^`]*`/g, '`…`');
 const projects = [{ key: 'TOY', fallback: false }];

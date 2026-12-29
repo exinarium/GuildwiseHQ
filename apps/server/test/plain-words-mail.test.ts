@@ -1,3 +1,4 @@
+import { oldWordsPattern } from '@aom/shared/plain-words';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cloudProblemMail } from '../src/cloud/mail.ts';
 import { briefingMail } from '../src/mail/briefing.ts';
@@ -13,8 +14,7 @@ import { createWorld, type World } from './helpers/world.ts';
 // The mails and notifications the server sends use the plain words: computer, the Guildwise app, Team, and the CEO's own
 // name. The tagline "guild of AI agents" and a plural "agents" in a sentence stay.
 
-const OLD_WORDS =
-  /\b(workstations?|runners?|installers?|sandbox(es|ed)?|dedicated user|distros?|ceo agent|your ceo)\b/i;
+const OLD_WORDS = new RegExp(`${oldWordsPattern().source}|\\byour ceo\\b`, 'i');
 const origin = 'https://app.example.com';
 const all = (m: MailMessage) => `${m.subject}\n${String(m.text)}\n${String(m.html)}`;
 

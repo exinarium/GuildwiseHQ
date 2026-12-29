@@ -87,8 +87,11 @@ jobs:
       - name: Typecheck
         run: pnpm -r --if-present typecheck
 
-      - name: Lint and format check (Biome)
+      - name: Lint, format and plain-words check
         run: pnpm lint
+
+      - name: Plain-words check tests
+        run: pnpm test:plain-words
 
   shared-web:
     name: Shared and web tests

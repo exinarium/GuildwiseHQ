@@ -207,7 +207,7 @@ describe('Write changelog: dispatch', () => {
     const run = await latest();
     expect(run.status).toBe('failed');
     expect(run.failed.error).toBe(
-      'Write changelog needs a newer runner on the workstation that has toy. Update the runner and retry prep.',
+      'Write changelog needs a newer Guildwise app on the computer that has toy. Update the Guildwise app and retry prep.',
     );
   });
 
