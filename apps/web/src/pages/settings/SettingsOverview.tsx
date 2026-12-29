@@ -40,7 +40,6 @@ export function SettingsOverview() {
       ) : (
         <HealthLines lines={lines} onCheckAgain={checkAgain} checking={checking} />
       )}
-      <p className="text-sm text-subtle">{W.footnote}</p>
     </div>
   );
 }

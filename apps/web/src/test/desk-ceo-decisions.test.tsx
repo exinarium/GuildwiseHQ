@@ -240,7 +240,7 @@ describe('the desk: CEO decisions', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    await userEvent.click(await screen.findByRole('button', { name: /^CEO decisions/ }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Cora’s decisions/ }));
     await userEvent.click(await screen.findByText(/Answered and closed/));
     expect(await screen.findByTestId('ceo-lesson')).toHaveTextContent(
       'Lesson recorded: never keep a personal branch.',
@@ -288,12 +288,13 @@ describe('the desk: CEO decisions', () => {
       </QueryClientProvider>,
     );
     const chips = await screen.findByRole('group', { name: 'Filter items' });
-    const handledChip = await within(chips).findByRole('button', { name: /Handled by CEO/ });
-    const decisionsChip = within(chips).getByRole('button', { name: /CEO decisions/ });
+    // the chips carry the CEO's configured name (Cora in the fixtures)
+    const handledChip = await within(chips).findByRole('button', { name: /Handled by Cora/ });
+    const decisionsChip = within(chips).getByRole('button', { name: /Cora’s decisions/ });
     // one closed item handled by the CEO (the reviewed decision is a decision, not shown by this filter)
-    await waitFor(() => expect(handledChip).toHaveTextContent('Handled by CEO1'));
+    await waitFor(() => expect(handledChip).toHaveTextContent('Handled by Cora1'));
     // one open decision plus one reviewed (closed) decision
-    expect(decisionsChip).toHaveTextContent('CEO decisions2');
+    expect(decisionsChip).toHaveTextContent('Cora’s decisions2');
     await userEvent.click(handledChip);
     expect(await screen.findByText('Answered and closed (1)')).toBeInTheDocument();
     await userEvent.click(decisionsChip);
@@ -368,7 +369,7 @@ describe('the desk: CEO decisions', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
-    await userEvent.click(await screen.findByRole('button', { name: /^CEO decisions/ }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Cora’s decisions/ }));
     await userEvent.click(await screen.findByText(/Answered and closed/));
   }
 

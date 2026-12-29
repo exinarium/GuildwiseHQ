@@ -157,7 +157,7 @@ export const UNINSTALL_WORDS = {
     'Homebrew, Node, git, Docker Desktop, Claude Code and your other programs stay, and so do your own folders. Another named install of the Guildwise app on this computer is not touched.',
   staysPerson: 'You and your home folder stay; only the Guildwise app’s own files go.',
   retireBefore:
-    'It stops Guildwise and forgets the pairing on the computer, but it cannot tell Guildwise. Afterwards, retire',
+    'It stops Guildwise, tells Guildwise that the computer leaves and forgets the pairing, so the computer leaves Guildwise by itself. Retire it by hand only if the computer was offline or the server is older: then retire',
   retireAfter: 'on the Computers page, so its agents and cards move on.',
   again: 'Run it again if it was interrupted: it finishes what was left.',
   windowsAfter: 'When it has finished:',

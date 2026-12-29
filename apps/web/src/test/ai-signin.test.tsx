@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHECK_ANSWER_TIMEOUT_MS } from '../lib/useAnswerWait.ts';
-import { AiSignInScreen, Done } from '../pages/ai-signin/AiSignIn.tsx';
+import { AiSignInScreen, Done, nextAfterSignIn } from '../pages/ai-signin/AiSignIn.tsx';
 import { foundOffer, reduce, signInMethodOf } from '../pages/ai-signin/flow.ts';
 import { DRAWN, UNDRAWN } from '../pages/ai-signin/words.ts';
 
@@ -297,6 +297,27 @@ describe('Sign in to your AI', () => {
     expect(screen.getByText(DRAWN.signedInTitle('Claude'))).toBeInTheDocument();
     expect(screen.getByText('Key ending 9f2c · on Sam’s PC')).toBeInTheDocument();
     expect(screen.getByText(DRAWN.signedIn)).toBeInTheDocument();
+  });
+
+  it('after a sign-in, "Next: connect your code" opens Settings > Code hosting (the setup code step), never AI accounts', () => {
+    expect(nextAfterSignIn('w1')).toBe('/settings/code?computer=w1');
+    expect(nextAfterSignIn()).toBe('/settings/code');
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <Done
+            provider="claude"
+            status={st('claude-code', 'connected', { method: 'api_key', keyEnding: '9f2c' })}
+            computer="Sam’s PC"
+            workstationId="w1"
+            onAnother={() => undefined}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const next = screen.getByRole('link', { name: DRAWN.next });
+    expect(next).toHaveAttribute('href', '/settings/code?computer=w1');
+    expect(next.getAttribute('href')).not.toMatch(/^\/settings\/ai/);
   });
 });
 

@@ -38,6 +38,14 @@ export const HealthComputerSchema = z.object({
   ownerName: z.string(),
   /** A cloud computer (Codespaces or a VPS); null for an ordinary computer. */
   cloudKind: z.enum(['codespaces', 'vps']).nullable(),
+  /**
+   * How the Guildwise app is installed there, from the command it reported when it last connected (`runnerInstallOf`);
+   * null or absent: not known (it never reported one, or it is an older version).
+   */
+  install: z
+    .object({ kind: z.enum(['system', 'own', 'wsl']), instance: z.string().nullable() })
+    .nullable()
+    .optional(),
   connected: z.boolean(),
   lastSeenAt: IsoTime.nullable(),
   runnerVersion: z.string().nullable(),

@@ -25,7 +25,7 @@ First choose **where your agents should run**: **My computer** (below), **A VPS 
 
 On **My computer**, when this server offers it, the page first shows **Guildwise for Windows / macOS / Linux**: the [Guildwise app](#desktop-app) sets the computer up with buttons and connects it from its download link, so you copy no code. The terminal setup below it works as before.
 
-1. Go to **Computers** (sidebar: Organization) and click **Add a computer** (or the button in the middle if the list is empty).
+1. Go to **Settings > Computers** and click **Add a computer** (or the button in the middle if the list is empty).
 2. **Pick the system**: Windows, Linux or macOS. The page guesses from your browser; change it if needed. Optionally type a name for the computer.
 3. **Read the steps and click Copy command**: the command contains a link (works 30 minutes) and a pairing code (one time only). It never contains a password. You can also read the whole script first with **Download the script**. If 30 minutes pass, choose your system again for a new one.
 4. **Run the command on that computer**: open a terminal (Windows: PowerShell), paste and press Enter. Say yes when it asks permission. Windows may ask to restart, possibly more than once; after each restart setup carries on by itself when you sign in (or run the command again). WSL2 needs virtualization turned on in the BIOS/UEFI: see [Setup troubleshooting](/help/install-troubleshooting#windows-virtualization).
@@ -390,7 +390,7 @@ Run the line for your system on the computer:
 - **Only an administrator can start it.** On Linux and macOS it needs your administrator password; agents and the Guildwise app's own user cannot run it.
 - **Interrupted?** Run it again: it finishes what was left. Afterwards you can install again on the same computer, also with the same instance name ([Reinstalling the Guildwise app](#reinstall)).
 
-**Then retire the computer here.** The command stops Guildwise and forgets the pairing on the computer, but it cannot tell Guildwise, also when the server could not be reached. It prints which computer to retire. Go to **Computers** and click **Retire** on that computer ([Retiring a computer](#retiring)), so its agents and cards move on.
+**The computer leaves Guildwise by itself.** The command stops Guildwise, tells Guildwise that the computer leaves and then forgets the pairing on the computer. Retiring by hand is only needed when the computer was offline (the server could not be reached) or the server is older: then the command prints which computer to retire. Go to **Settings > Computers** and click **Retire** on that computer ([Retiring a computer](#retiring)), so its agents and cards move on.
 
 **Windows: more steps.** When the command has finished:
 

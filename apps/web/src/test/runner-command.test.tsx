@@ -37,7 +37,7 @@ describe('RunnerCommand', () => {
   it('falls back to a placeholder with help, never a bare program name, for an older runner', () => {
     render(<RunnerCommand w={{ localAuthority: { cli: 'guildwise-runner' } }} sub="doctor" testId="rc" />);
     expect(screen.getByTestId('rc').textContent).toBe('<runner command> doctor');
-    expect(screen.getByTestId('rc-help').textContent).toMatch(/sudo -u <runner user> -H/);
+    expect(screen.getByTestId('rc-help').textContent).toMatch(/sudo -u <its user> -H/);
     expect(anyRunnerCommand('start')).toBe('<runner command> start');
   });
 });

@@ -84,6 +84,8 @@ export interface World {
     capabilities?: string[];
     legacyVaults?: boolean;
     maxRunEnvironments?: number;
+    /** What the runner says about how it runs here (the hello's `local`). */
+    local?: { cli?: string };
   }): Promise<FakeRunner>;
   hire(
     name: string,
@@ -198,6 +200,7 @@ export async function createWorld(
             : {}),
           ...(o.legacyVaults ? { legacyVaults: true } : {}),
           ...(o.maxRunEnvironments ? { maxRunEnvironments: o.maxRunEnvironments } : {}),
+          ...(o.local ? { local: o.local } : {}),
         });
         await r.waitFor('welcome');
         await t.app.ctx.notifier.flush();

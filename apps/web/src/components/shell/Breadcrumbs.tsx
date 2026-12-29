@@ -4,6 +4,7 @@ import { Fragment } from 'react';
 import { Link, matchPath, useLocation } from 'react-router';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 import { useOrgTerms } from '../../lib/terms.ts';
+import { useConfiguredCeoName } from '../ceo/useCeoName.ts';
 
 interface Crumb {
   label: string;
@@ -17,7 +18,9 @@ export function crumbsFor(
   projects: ProjectDto[],
   card?: { ref: string; projectId: string },
   terms: OrgTerms = ORG_TERMS.dev,
+  ceoName = '',
 ): Crumb[] {
+  const ceoChat = ceoName ? `Chat with ${ceoName}` : 'CEO chat';
   const name = (k?: string) => projects.find((p) => p.key === k)?.name ?? k ?? '';
   const table: Array<[string, (p: Record<string, string | undefined>) => Crumb[]]> = [
     ['/p/:key', (p) => [{ label: 'Projects', to: '/projects' }, { label: name(p.key) }]],
@@ -83,7 +86,7 @@ export function crumbsFor(
     ['/team', () => [{ label: 'Team' }]],
     ['/agents', () => [{ label: 'Team' }]],
     ['/hr', () => [{ label: 'Team' }]],
-    ['/org/ceo', () => [{ label: 'Organization' }, { label: 'CEO' }]],
+    ['/org/ceo', () => [{ label: 'Organization' }, { label: ceoName || 'CEO' }]],
     ['/org', () => [{ label: 'Organization' }, { label: 'Roles & workflows' }]],
     [
       '/org/workflows/:draftId',
@@ -138,8 +141,8 @@ export function crumbsFor(
     ['/help', () => [{ label: 'Help' }]],
     ['/intake/:id', () => [{ label: 'Intake', to: '/intake' }, { label: 'Conversation' }]],
     ['/intake', () => [{ label: 'Work' }, { label: 'Intake' }]],
-    ['/ceo-chat', () => [{ label: 'Desk', to: '/desk' }, { label: 'CEO chat' }]],
-    ['/ceo-chat/:threadId', () => [{ label: 'Desk', to: '/desk' }, { label: 'CEO chat' }]],
+    ['/ceo-chat', () => [{ label: 'Desk', to: '/desk' }, { label: ceoChat }]],
+    ['/ceo-chat/:threadId', () => [{ label: 'Desk', to: '/desk' }, { label: ceoChat }]],
     ['/chat/:threadId', () => [{ label: 'Desk', to: '/desk' }, { label: 'Chat' }]],
     ['/desk', () => [{ label: 'Desk' }]],
     ['/automations', () => [{ label: 'Work' }, { label: 'Automations' }]],
@@ -168,7 +171,8 @@ export function Breadcrumbs({
 }) {
   const { pathname, search } = useLocation();
   const t = useOrgTerms();
-  const crumbs = crumbsFor(pathname, search, projects, card, t);
+  const ceoName = useConfiguredCeoName() ?? '';
+  const crumbs = crumbsFor(pathname, search, projects, card, t, ceoName);
   if (crumbs.length === 0) return <div />;
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">

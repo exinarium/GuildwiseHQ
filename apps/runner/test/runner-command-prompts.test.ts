@@ -34,7 +34,7 @@ describe('DevOps shift instructions', () => {
     const msg = makeDevopsStart({ summary: 'Connect GitHub' }) as unknown as ServerToRunnerOf<'shift.start'>;
     const { instructions } = shiftTexts(msg, msg.brief);
     expect(instructions).toContain(
-      'tell the user to run `<runner command> git-connect <provider> (The runner command is',
+      'tell the user to run `<runner command> git-connect <provider> (The command is guildwise-runner',
     );
   });
 });

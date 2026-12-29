@@ -29,6 +29,7 @@ import {
   RUN_USAGE_FEATURE,
   type RunnerToServer,
   type RunnerToServerOf,
+  runnerInstallOf,
   SAFETY_STATE_FEATURE,
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
@@ -1494,11 +1495,12 @@ export class RunnerHandlers {
     conn.helloShiftIds = msg.activeShifts.map((s) => s.shiftId);
     conn.helloHeldShiftIds = msg.heldShifts ?? [];
     conn.helloChatIds = msg.activeChats ?? [];
+    const install = runnerInstallOf(msg.local);
     await exec(
       ctx.pool,
       // runner_update is cleared: a runner that can update itself reports it again right after `welcome`. The start-up
       // refusal is kept after the runner exits (it connects only to say why), and cleared by a hello without one.
-      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8, runner_build=$9, runner_build_stamp=$10 WHERE id=$1`,
+      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8, runner_build=$9, runner_build_stamp=$10, runner_install=$11, runner_instance=$12 WHERE id=$1`,
       [
         conn.workstationId,
         JSON.stringify(msg.runtimes),
@@ -1511,6 +1513,10 @@ export class RunnerHandlers {
         // a hello without a build clears it: another runner may now serve this workstation
         msg.build?.sha8 ?? null,
         msg.build?.stamp ?? null,
+        // how the Guildwise app is installed there, for the restart step of an offline computer; a hello without a
+        // command clears it, so it is never stale
+        install?.kind ?? null,
+        install?.instance ?? null,
       ],
     );
     conn.seenWrittenAt = now.getTime();

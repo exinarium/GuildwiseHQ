@@ -205,7 +205,7 @@ describe('Claude account panel (project settings)', () => {
       'work',
     );
     expect(unknown.text).toBe(
-      'Could not be set up. Run "<runner command> accounts add work" on the machine. The runner command is guildwise-runner (guildwise-runner-<name> for a named runner) once the installer has updated the computer. Before that it is sudo -u <runner user> -H <its home>/.local/bin/guildwise-runner. Settings › Computers shows the exact command of each computer.',
+      'Could not be set up. Run "<runner command> accounts add work" on the machine. The command is guildwise-runner (guildwise-runner-<name> for a named install) on a computer set up with a recent version of the Guildwise app. On an older setup it is sudo -u <its user> -H <its home>/.local/bin/guildwise-runner. Settings › Computers shows the exact command of each computer.',
     );
 
     const server = rows.find((r) => r.textContent?.startsWith('Server')) as HTMLElement;
