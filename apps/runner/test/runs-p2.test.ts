@@ -366,7 +366,7 @@ describe.skipIf(!hasBwrap)('service sandbox (real bwrap)', () => {
     )) as any;
     const logs = (await t.mgr.rpc(envId, 'run.logs', { service: 's' }, caller)) as any;
     expect(r.result.message).toMatch(/failed/);
-    expect(logs.result.message).toMatch(/service sandbox \(bubblewrap\) is not available/);
+    expect(logs.result.message).toMatch(/private space for services \(bubblewrap\) is not available/);
   });
 });
 

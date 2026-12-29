@@ -173,7 +173,7 @@ describe('gate-fixes-6 U4: the runner answers asks about an opened folder', () =
     expect(msgOf(seen.repeat)).toContain('echo exit=$?');
     expect(msgOf(seen.suffixed)).toContain(`${F} is writable for this shift`);
     // S1: curl -o writes where the guard cannot see: never "writable"
-    expect(msgOf(seen.curl)).toContain('the runner cannot tell where this writes');
+    expect(msgOf(seen.curl)).toContain('the Guildwise app cannot tell where this writes');
     expect(msgOf(seen.curl)).not.toContain('is writable for this shift');
     expect(approvalReports(r.harness, r.msg.shiftId)).toEqual([]);
   }, 120_000);
