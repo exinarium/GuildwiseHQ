@@ -96,7 +96,7 @@ export function ValuePanel() {
   const r = q.data;
   if (!r.current) return null;
   return (
-    <Panel title="What the agents delivered">
+    <Panel title="What the team delivered">
       <div data-testid="value-panel">
         <p className="text-lg font-semibold text-fg" data-testid="value-headline">
           This month: {valueHeadline(r)}

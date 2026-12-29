@@ -31,9 +31,9 @@ export function GraphStatusPanel({ projectId, canChange }: { projectId: string; 
   const { vault, repos } = q.data;
   return (
     <Panel>
-      <h2 className="mb-1 text-lg font-semibold text-fg">Code map for agents</h2>
+      <h2 className="mb-1 text-lg font-semibold text-fg">Code map for the team</h2>
       <p className="mb-3 text-sm text-muted">
-        Your agents find their way in the code with a map that is built on your own computer and kept in the
+        Your team finds its way in the code with a map that is built on your own computer and kept in the
         project vault
         {vault?.storage === 'local' ? ' (a folder on your computer: back it up yourself)' : ''}. Nothing from
         your code is sent to Guildwise HQ; this page only shows how big the map is and which commit it is

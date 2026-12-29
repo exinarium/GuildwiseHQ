@@ -94,7 +94,7 @@ export const PauseScopeSchema = z
     workstationId: z.uuid().nullable().default(null),
   })
   .refine((s) => s.projectId || s.workflowKey || s.stageId || s.workstationId, {
-    message: 'a pause needs at least one of project, workflow, stage or workstation',
+    message: 'a pause needs at least one of project, workflow, stage or computer',
   });
 export type PauseScope = z.infer<typeof PauseScopeSchema>;
 

@@ -37,9 +37,9 @@ describe('docker switch-off reasons', () => {
   it('names the workstation runner command in the places to change it, never a bare program name', () => {
     const uat = (sub: string) => `guildwise-runner-uat ${sub}`;
     expect(runDockerOffText(['ceiling', 'docker_none', 'setup'], uat)).toBe(
-      'the workstation\'s Docker limit is off (change it in: Approvals on this computer > "The most DevOps may get" > "Docker", or `guildwise-runner-uat setup --ceiling-docker on`); ' +
-        'the workstation has no Docker (Docker mode "none") (change it in: `guildwise-runner-uat setup --docker <mode>` on the workstation); ' +
-        'the workstation has not finished setup (change it in: finish `guildwise-runner-uat setup` on the workstation)',
+      'the computer\'s Docker limit is off (change it in: Approvals on this computer > "The most DevOps may get" > "Docker", or `guildwise-runner-uat setup --ceiling-docker on`); ' +
+        'the computer has no Docker (Docker mode "none") (change it in: `guildwise-runner-uat setup --docker <mode>` on the computer); ' +
+        'the computer has not finished setup (change it in: finish `guildwise-runner-uat setup` on the computer)',
     );
     const full = 'sudo -u guildwise-runner -H /var/guildwise-runner/.local/bin/guildwise-runner';
     expect(runDockerLine({ allowed: false, off: ['setup'] }, (sub) => `${full} ${sub}`)).toContain(

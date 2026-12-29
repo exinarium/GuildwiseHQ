@@ -17,7 +17,7 @@ export const HEALTH_WORDS = {
   tryAgain: 'Try again',
   // s-03
   computersTitle: 'Computers',
-  computersSub: 'Where your agents work. Each one has a private space the agents cannot leave.',
+  computersSub: 'Where your team works. Each computer has a private space the agents cannot leave.',
   addComputer: 'Add a computer',
   noComputer: 'No computer yet',
   noComputerSub: 'Agents need one to work on.',

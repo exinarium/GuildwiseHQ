@@ -37,14 +37,14 @@ export const LocalTestServiceSchema = z.object({
     .transform(normaliseTestServiceHost)
     .refine(
       isTestServiceHost,
-      'only 127.0.0.1, ::1 or localhost: a test service must run on this workstation',
+      'only 127.0.0.1, ::1 or localhost: a test service must run on this computer',
     ),
   port: z
     .number({ error: PORT_MESSAGE })
     .int(PORT_MESSAGE)
     .min(1, PORT_MESSAGE)
     .max(65535, PORT_MESSAGE)
-    .refine((p) => !RESERVED_RUN_PORTS.includes(p), 'ports 3128 and 1080 are used by the sandbox proxy'),
+    .refine((p) => !RESERVED_RUN_PORTS.includes(p), 'ports 3128 and 1080 are used by the proxy of the private space'),
 });
 export type LocalTestService = z.infer<typeof LocalTestServiceSchema>;
 
