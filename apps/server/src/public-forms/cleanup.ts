@@ -157,7 +157,7 @@ async function settleOne(ctx: Ctx, row: Claimed): Promise<void> {
     if (now.getTime() - new Date(row.queued_at).getTime() >= CLEANUP_NOT_TRIED_BOUND_MS)
       return void (await fail({
         code: r.error.code,
-        message: 'The workstation could not be reached for 30 days.',
+        message: 'The computer could not be reached for 30 days.',
       }));
     await ctx.pool.query(
       `UPDATE form_submission_cleanup SET last_error_code=$3, last_error=$4, next_attempt_at=$5
