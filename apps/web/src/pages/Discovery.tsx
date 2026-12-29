@@ -1,8 +1,9 @@
-import { DISCOVERY_PHASE_LABEL, parseDiscoveryConfig, type SessionDto } from '@aom/shared';
+import { DISCOVERY_PHASE_LABEL, parseDiscoveryConfig, type SessionDto, withCeoName } from '@aom/shared';
 import { Compass, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useDiscoverySessions } from '../api/queries/discovery.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { NewDiscoveryDialog } from '../components/discovery/NewDiscoveryDialog.tsx';
 import { Badge, Button, EmptyState, ErrorBox, ListSkeleton, PageHeader } from '../components/ui.tsx';
 import { formatUsd, STANCE_LABEL } from '../lib/discovery.ts';
@@ -10,6 +11,7 @@ import { ageLabel } from '../lib/time.ts';
 
 function Row({ s }: { s: SessionDto }) {
   const cfg = parseDiscoveryConfig(s.config);
+  const ceoName = useCeoName();
   return (
     <li>
       <Link
@@ -23,7 +25,7 @@ function Row({ s }: { s: SessionDto }) {
           {cfg.archived && <Badge tone="neutral">Archived</Badge>}
           {cfg.paused && <Badge tone="warning">Paused</Badge>}
           {cfg.budgetStopped && <Badge tone="danger">Budget used up</Badge>}
-          <span>{STANCE_LABEL[cfg.stance]}</span>
+          <span>{withCeoName(STANCE_LABEL[cfg.stance], ceoName)}</span>
           <span className="tnum">{formatUsd(s.cost.costUsd)}</span>
           <span>{ageLabel(s.lastMessageAt ?? s.createdAt)}</span>
         </span>

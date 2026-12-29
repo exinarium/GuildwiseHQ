@@ -1,3 +1,4 @@
+import { withCeoName } from '@aom/shared';
 import { Link, useParams } from 'react-router';
 import { useAgents } from '../../api/queries/agents.ts';
 import { useMe } from '../../api/queries/auth.ts';
@@ -5,6 +6,7 @@ import { useCeoStatus } from '../../api/queries/ceo.ts';
 import { useCommitAs } from '../../api/queries/commit-as.ts';
 import { useProject } from '../../api/queries/projects.ts';
 import { useTools } from '../../api/queries/tools.ts';
+import { useCeoName } from '../../components/ceo/useCeoName.ts';
 import { type FrameProject, ProjectFrame } from '../../components/project/ProjectFrame.tsx';
 import { ButtonLink, ErrorBox, Skeleton } from '../../components/ui.tsx';
 import { useProjectWorkflowTraits } from '../../lib/projectWorkflow.ts';
@@ -19,6 +21,7 @@ const Card = ({ children, testId }: { children: React.ReactNode; testId: string 
 );
 
 function StackBody({ project }: { project: FrameProject }) {
+  const ceoName = useCeoName();
   const detail = useProject(project.id);
   const traits = useProjectWorkflowTraits(project.id, project.workflowKey);
   const agents = useAgents(project.id);
@@ -93,7 +96,7 @@ function StackBody({ project }: { project: FrameProject }) {
           </div>
           {ceoLive && (
             <ButtonLink to="/ceo-chat" size="sm" className="mt-3" data-testid="stack-ask-ada">
-              Ask Ada to change it
+              {withCeoName('Ask Ada to change it', ceoName)}
             </ButtonLink>
           )}
         </Card>

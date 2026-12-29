@@ -2,7 +2,7 @@
  * `/new`: a project from one sentence (boards np-01 to np-05, p-10, p-11). Ada drafts the plan on the user's computer;
  * the plan is kept as a draft and nothing is created until "Start the project".
  */
-import { PLAN_STARTING_POINTS, type PlanDraftDto, type PlanSource } from '@aom/shared';
+import { PLAN_STARTING_POINTS, type PlanDraftDto, type PlanSource, withCeoName } from '@aom/shared';
 import { Check, Circle, FolderLock } from 'lucide-react';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
@@ -15,6 +15,7 @@ import {
   useRetryPlan,
   useStartPlanDraft,
 } from '../../api/queries/project-plan.ts';
+import { useCeoName } from '../../components/ceo/useCeoName.ts';
 import {
   Button,
   ButtonLink,
@@ -168,13 +169,14 @@ function Describe({
   onPickStarter: () => void;
 }) {
   const { send, busy, error } = useSendPlanSource(draft, onDone);
+  const ceoName = useCeoName();
   const initial = draft?.source.kind === 'sentence' ? draft.source.text : '';
   const [text, setText] = useState(initial);
   return (
     <section className="flex flex-col gap-5" data-testid="plan-describe">
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold text-fg">{W_TITLE}</h1>
-        <p className="text-muted">{W_LEAD}</p>
+        <p className="text-muted">{withCeoName(W_LEAD, ceoName)}</p>
       </div>
       <form
         className="flex flex-col gap-3 rounded-card border border-line p-4"
@@ -233,6 +235,7 @@ function Describe({
 
 /** Waiting: the steps follow real events (saved, taken by the computer, the answer). */
 function Waiting({ draft }: { draft: PlanDraftDto }) {
+  const ceoName = useCeoName();
   const received = draft.phase === 'received';
   const steps: { text: string; state: 'done' | 'running' | 'todo' }[] = [
     { text: W_STEP_READ, state: 'done' },
@@ -242,7 +245,7 @@ function Waiting({ draft }: { draft: PlanDraftDto }) {
   return (
     <section className="flex flex-col items-center gap-4 pt-10 text-center" data-testid="plan-waiting">
       <AdaAvatar />
-      <h1 className="text-2xl font-semibold text-fg">{W_DRAFTING}</h1>
+      <h1 className="text-2xl font-semibold text-fg">{withCeoName(W_DRAFTING, ceoName)}</h1>
       <ol className="flex flex-col gap-2 text-left text-sm">
         {steps.map((s) => (
           <li
@@ -311,7 +314,8 @@ function Question({ draft }: { draft: PlanDraftDto }) {
 /** Failed: what went wrong, in plain words, and "Try again". Nothing is shown of a plan that did not pass. */
 function Failed({ draft }: { draft: PlanDraftDto }) {
   const retry = useRetryPlan();
-  const w = failureWords(draft.failure ?? 'error', computerOf(draft), draft.offlineSince);
+  const ceoName = useCeoName();
+  const w = failureWords(draft.failure ?? 'error', computerOf(draft), draft.offlineSince, ceoName);
   return (
     <section
       className="flex flex-col items-center gap-3 pt-10 text-center"

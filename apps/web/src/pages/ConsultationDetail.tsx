@@ -4,10 +4,12 @@ import {
   type GroupApprovalState,
   type GroupApprovalStatus,
   groupApprovalLines,
+  withCeoName,
 } from '@aom/shared';
 import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/client.ts';
 import { useConsultation, useShareConsultation } from '../api/queries/consultations.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { OUTCOME_LABEL } from '../components/orgsettings/ConsultationsAudit.tsx';
 import { Badge, Button, ErrorBox, Panel, Spinner } from '../components/ui.tsx';
 import { formatDateTime } from '../lib/time.ts';
@@ -41,16 +43,30 @@ const APPROVAL_BADGE: Record<
   fallback: { label: 'Not approved', tone: 'neutral' },
 };
 
+const REFUSED_PREFIX = 'Ada refused the group: ';
+
+/**
+ * One step of a group approval with the CEO's name. The refusal reason and the names of late deciders are people's
+ * text and keep their words: only the fixed part of a step is reworded.
+ */
+export function approvalLineWithName(line: string, ceoName: string): string {
+  if (line.startsWith(REFUSED_PREFIX))
+    return `${withCeoName(REFUSED_PREFIX.trimEnd(), ceoName)} ${line.slice(REFUSED_PREFIX.length)}`;
+  if (line.startsWith('A late ')) return line;
+  return withCeoName(line, ceoName);
+}
+
 /**
  * The approval of a group an agent asked for: a badge with its state, a link to the consultation that replaced it when
  * it was not approved, and one line per step (asked, decided, fallen back, late decisions ignored).
  */
 function GroupApproval({ d }: { d: ConsultationDetailDto }) {
+  const ceoName = useCeoName();
   const a = d.approval;
   if (!a) return null;
   const badge = APPROVAL_BADGE[a.status];
   const people = new Map([[d.asker.id, d.asker.name], ...d.answerers.map((p) => [p.id, p.name] as const)]);
-  const nameOf = (id: string) => (id === 'system' ? 'the system' : (people.get(id) ?? 'Ada'));
+  const nameOf = (id: string) => (id === 'system' ? 'the system' : (people.get(id) ?? ceoName));
   const shown: GroupApprovalState = {
     ...a,
     deadlineAt: formatDateTime(a.deadlineAt),
@@ -61,7 +77,7 @@ function GroupApproval({ d }: { d: ConsultationDetailDto }) {
   return (
     <div className="flex flex-col gap-1" data-testid="consultation-approval">
       <div className="flex items-center gap-2">
-        <Badge tone={badge.tone}>{badge.label}</Badge>
+        <Badge tone={badge.tone}>{withCeoName(badge.label, ceoName)}</Badge>
         {fallbackId && (
           <Link
             to={`/consultations/${fallbackId}`}
@@ -76,7 +92,7 @@ function GroupApproval({ d }: { d: ConsultationDetailDto }) {
         {groupApprovalLines(shown, nameOf).map((line, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: the steps are in the order they happened
           <li key={i} data-testid="consultation-approval-step">
-            {line}
+            {approvalLineWithName(line, ceoName)}
           </li>
         ))}
       </ol>
@@ -89,6 +105,7 @@ export function ConsultationDetail() {
   const { id } = useParams();
   const c = useConsultation(id);
   const share = useShareConsultation(id ?? '');
+  const ceoName = useCeoName();
   if (c.isLoading) return <Spinner />;
   if (c.error instanceof ApiError && c.error.status === 404)
     return (
@@ -173,7 +190,7 @@ export function ConsultationDetail() {
           ) : (
             <p className="text-sm text-muted">
               {d.approval?.status === 'pending'
-                ? "Waiting for Ada's approval; no turn has started."
+                ? withCeoName("Waiting for Ada's approval; no turn has started.", ceoName)
                 : 'Still open.'}
             </p>
           )}

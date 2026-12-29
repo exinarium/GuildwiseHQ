@@ -156,11 +156,11 @@ export function NewDiscoveryDialog({
           label="How should the analyst work?"
           value={stance}
           onChange={(e) => setStance(e.target.value as DiscoveryStance)}
-          hint={STANCE_HELP[stance]}
+          hint={withCeoName(STANCE_HELP[stance], ceoName)}
         >
           {DISCOVERY_STANCES.map((s) => (
             <option key={s} value={s}>
-              {STANCE_LABEL[s]}
+              {withCeoName(STANCE_LABEL[s], ceoName)}
             </option>
           ))}
         </Select>
