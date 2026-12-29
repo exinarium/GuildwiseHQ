@@ -6,6 +6,38 @@ import { IsoTime } from './common.ts';
 import { DeskHoldAction } from './desk.ts';
 import { MergeCheckBriefSchema } from './merge-check.ts';
 
+/** A queued card a reservation keeps for one agent who cannot start it now: who, why, and until when at the latest. */
+export const HeldForSchema = z.object({
+  agentId: z.uuid(),
+  name: z.string(),
+  /** affinity: the card is kept for the agent who worked it; group: the group's cards go to one builder in order. */
+  hold: z.enum(['affinity', 'group']),
+  /** busy: on another card; offline: its computer is not connected; unavailable: online and free but cannot start it (detail says why). */
+  state: z.enum(['busy', 'offline', 'unavailable']),
+  /** The card it works on (busy, same project only; null otherwise). */
+  workingOn: z.object({ id: z.uuid(), ref: z.string() }).nullable(),
+  /** The latest time the card waits for this agent: the end of the affinity or reservation, or the offline grace. */
+  until: IsoTime,
+  /** unavailable only: why the agent cannot start it (plain text). */
+  detail: z.string().optional(),
+});
+export type HeldFor = z.infer<typeof HeldForSchema>;
+
+/** "Waits for Jean, who works on GWP-832, until 14:30 at the latest." (`until`: the time already formatted for the reader). */
+export function heldForText(
+  h: Pick<HeldFor, 'name' | 'state' | 'workingOn' | 'detail'>,
+  until: string,
+): string {
+  const who =
+    h.state === 'busy'
+      ? `, who works on ${h.workingOn ? h.workingOn.ref : 'another card'},`
+      : h.state === 'offline'
+        ? ', who is offline,'
+        : '';
+  const why = h.state === 'unavailable' && h.detail ? ` ${h.name} cannot start it now: ${h.detail}` : '';
+  return `Waits for ${h.name}${who} until ${until} at the latest.${why}`;
+}
+
 /**
  * Could any agent ever take this card's current stage? `blocked`: nobody hired could (hire one); `waiting`: agents
  * exist but are offline, busy or their workstation lacks what the card needs. `ok: true` carries nothing else.
@@ -32,6 +64,8 @@ export const WorkabilitySchema = z.object({
   hire: z.object({ roleKey: z.string(), seniority: Seniority.optional() }).optional(),
   /** Set when the cause is a project setting (a working branch the runner rejected): the tab to open in project settings. */
   settings: z.enum(['repositories']).optional(),
+  /** The card is kept for one agent who cannot start it now (a card affinity or group reservation); nobody else may take it. */
+  heldFor: HeldForSchema.optional(),
 });
 export type Workability = z.infer<typeof WorkabilitySchema>;
 

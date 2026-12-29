@@ -207,7 +207,7 @@ export function CardTile({
       <MergeCheckRow card={card} />
       <WaitingOnYouNotice card={card} />
       <BlockedReasonNotice reason={card.blockedReason} waitingIds={waitingIdsOf(card)} />
-      <GroupReservationNotice reservation={card.groupReservation} />
+      <GroupReservationNotice reservation={card.groupReservation} heldFor={card.workability?.heldFor} />
       <BaWaitNotice wait={card.baWait} />
       <BudgetNotice budget={card.budget} projectId={projectId} />
       <HygieneNotice findings={card.hygiene} projectId={projectId} />
