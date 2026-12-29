@@ -399,13 +399,37 @@ export function isFastCheck(suite: Pick<IntegrationSuite, 'name' | 'cmd'>): bool
   );
 }
 
-const lastLines = (output: string, n = 20): string[] =>
+const TAIL_LINES = 20;
+const HEAD_LINES = 10;
+
+const nonEmptyLines = (output: string): string[] =>
   stripAnsi(output)
     .split(/\r?\n/)
     .map((l) => l.trimEnd())
-    .filter((l) => l.trim())
+    .filter((l) => l.trim());
+
+const lastLines = (output: string, n = TAIL_LINES): string[] =>
+  nonEmptyLines(output)
     .slice(-n)
     .map((l) => l.slice(0, 300));
+
+/** The first lines of the output, only when it is longer than the tail (so nothing is shown twice). */
+const firstLines = (output: string): string[] | undefined => {
+  const all = nonEmptyLines(output);
+  return all.length > TAIL_LINES ? all.slice(0, HEAD_LINES).map((l) => l.slice(0, 300)) : undefined;
+};
+
+/** `tail` and, when the output is longer than the tail, `head` of a row that ran without a verdict. */
+const outputEnds = (output: string): Pick<CheckEvidence, 'head' | 'tail'> => {
+  const head = firstLines(output);
+  return { ...(head ? { head } : {}), tail: lastLines(output) };
+};
+
+/** The refusal lines of a row's output: its first lines (when the output was long), then its last lines. */
+const outputLines = (ev: CheckEvidence): string[] => [
+  ...(ev.head?.length ? ['First lines of its output:', ...ev.head.map((l) => `  ${l}`)] : []),
+  ...(ev.tail?.length ? ['Last lines of its output:', ...ev.tail.map((l) => `  ${l}`)] : []),
+];
 
 /** The first "X: not found" style line of the output, quoted in a missing-tool verdict. */
 const missingLine = (output: string): string | undefined =>
@@ -656,6 +680,7 @@ function refusalText(
   blocking: Array<{ ev: CheckEvidence; log: string; guard?: GuardPlan }>,
   scope?: CheckScope,
   guardText = '',
+  cachedNames: string[] = [],
 ): string {
   const parts: string[] = [];
   for (const { ev, log, guard } of blocking) {
@@ -672,10 +697,10 @@ function refusalText(
         `${what} "${ev.name}" (\`${ev.command}\`) could not run: this is an environment problem on this workstation, not a failure in your code: ${ev.summary}.`,
         `Ask DevOps to start it (\`aom devops "start the test service ${ev.environment}"\`) or ask with \`aom question --topic environment\`, quoting this. Do not change or skip tests to get around it.`,
       );
-      if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
+      lines.push(...outputLines(ev));
     } else if (ev.unfinished) {
       lines.push(`${what} "${ev.name}" (\`${ev.command}\`) did not finish (no failures): ${ev.summary}.`);
-      if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
+      lines.push(...outputLines(ev));
     } else if (overloadedTimeout(ev)) {
       const m = (ev.load?.retry ?? ev.load?.first) as MachineLoad;
       lines.push(
@@ -690,7 +715,7 @@ function refusalText(
       lines.push(
         'Wait a few minutes and run `aom handoff` again: the checks run afresh. Do not change the check, its limits or the tests.',
       );
-      if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
+      lines.push(...outputLines(ev));
     } else if (ev.status === 'error' || ev.status === 'timeout') {
       lines.push(
         `${what} "${ev.name}" (\`${ev.command}\`) did not produce a verdict (${ev.status === 'timeout' ? 'timed out' : 'error'}): ${ev.summary}.`,
@@ -701,7 +726,7 @@ function refusalText(
         );
       const at = ev.status === 'timeout' ? (ev.load?.retry ?? ev.load?.first) : undefined;
       if (at) lines.push(loadAtTimeoutText(at));
-      if (ev.tail?.length) lines.push('Last lines of its output:', ...ev.tail.map((l) => `  ${l}`));
+      lines.push(...outputLines(ev));
     } else {
       lines.push(`${what} "${ev.name}" (\`${ev.command}\`) fails: ${ev.summary}.`);
       const inChanged = ev.introducedCount ?? ev.introduced.length;
@@ -730,6 +755,10 @@ function refusalText(
     if (log) lines.push(`Full output: ${log}`);
     parts.push(lines.join('\n'));
   }
+  if (cachedNames.length)
+    parts.push(
+      `${cachedNames.map((n) => `"${n}"`).join(', ')} refused with a result from an earlier run at this commit (cached in this shift). If something outside git changed since (for example node_modules was removed or reinstalled), run \`aom checks rerun\`, then hand off again. Never make an empty commit to get a new result.`,
+    );
   // every blocking row timed out on an overloaded machine: wait and run again, no question (it would Block the card)
   const allOverloaded = blocking.length > 0 && blocking.every(({ ev }) => overloadedTimeout(ev));
   parts.push(
@@ -812,6 +841,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
   const notRuns: Array<string | undefined> = [];
   /** Parallel to `evidence`: the guard test a row is for. */
   const guardOf: Array<GuardPlan | undefined> = [];
+  /** Parallel to `evidence`: the row came from the shift's cache. */
+  const cachedOf: boolean[] = [];
   const sha8 = i.headSha.slice(0, 8);
   const exists = (rel: string) => existsSync(join(i.worktree, rel));
   try {
@@ -918,7 +949,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       ev.status = 'error';
       ev.summary =
         'the guard test file did not run (no tests counted): check the guard table and the test file';
-      ev.tail = lastLines(output);
+      Object.assign(ev, outputEnds(output));
       return ev.summary;
     }
     if (ev.status !== 'failed') return notRun;
@@ -962,6 +993,8 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     cacheKey?: string;
     notRun?: string;
     guard?: GuardPlan;
+    /** The row came from the shift's cache (an earlier run at this commit), not from a run now. */
+    cached?: boolean;
   };
   /** `budget` grows when a timeout retry is granted (GWP-454), so the retry and the jobs after it lose no time. */
   type Group = { started: number; budget: number; deadlineCut: boolean };
@@ -1025,7 +1058,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       }
       const key = `${i.headSha}\0${job.kind}\0${suite.name}\0${job.argv.join(' ')}\0${suite.cwd}`;
       const hit = i.cache?.get(key);
-      if (hit) return { ev: hit.evidence, log: hit.log };
+      if (hit) return { ev: hit.evidence, log: hit.log, cached: true };
       // taken when the job really starts, after it waited for a slot or for a resource it must not share
       const remaining = group.budget - (now() - group.started);
       if (remaining <= 1000) {
@@ -1250,7 +1283,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           ...(verdict.status === 'error' ||
           verdict.status === 'timeout' ||
           (verdict.status === 'failed' && !named.length)
-            ? { tail: lastLines(cap.output) }
+            ? outputEnds(cap.output)
             : {}),
           ...(env && !budgetCut ? { environment: (env.environment ?? 'test services').slice(0, 200) } : {}),
           ...(timeoutRetry ? { timeoutRetry } : {}),
@@ -1282,9 +1315,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
           introduced: [],
           elsewhere: [],
           elsewhereCount: 0,
-          ...(verdict.status === 'error' || verdict.status === 'timeout'
-            ? { tail: lastLines(cap.output) }
-            : {}),
+          ...(verdict.status === 'error' || verdict.status === 'timeout' ? outputEnds(cap.output) : {}),
         };
         if (verdict.noRun) notRun = ev.summary.slice(0, 300);
         if (verdict.status === 'failed') {
@@ -1390,6 +1421,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
       logs.push(r.log);
       notRuns.push(r.notRun);
       guardOf.push(jobs[ix]?.guard);
+      cachedOf.push(r.cached === true);
       if (r.cacheKey) i.cache?.set(r.cacheKey, { evidence: r.ev, log: r.log });
     }
   };
@@ -1430,6 +1462,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         l: logs[ix] ?? '',
         n: notRuns[ix],
         g: guardOf[ix],
+        c: cachedOf[ix] === true,
         rank: checkStatusPasses(e.status) ? 1 : 0,
         ix,
       }))
@@ -1440,6 +1473,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     logs.splice(0, logs.length, ...order.map((o) => o.l));
     notRuns.splice(0, notRuns.length, ...order.map((o) => o.n));
     guardOf.splice(0, guardOf.length, ...order.map((o) => o.g));
+    cachedOf.splice(0, cachedOf.length, ...order.map((o) => o.c));
   }
 
   const blockingIdx = evidence.flatMap((e, ix) => (checkStatusPasses(e.status) ? [] : [ix]));
@@ -1457,6 +1491,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
         }),
         i.scope,
         guardText,
+        blockingIdx.flatMap((ix) => (cachedOf[ix] ? [(evidence[ix] as CheckEvidence).name] : [])),
       )
     : '';
   const bits = evidence.map((e) => {

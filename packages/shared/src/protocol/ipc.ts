@@ -390,6 +390,8 @@ export const RpcMethodSchema = z.enum([
   /** `aom doc file`: a shift files a document (answered by the runner, which asks the server for an upload ticket). */
   'doc.file',
   'doc.file.begin',
+  /** `aom checks rerun`: the shift drops its cached handoff check results (answered by the runner). */
+  'checks.rerun',
   /** `aom maintenance vault-file` (DevOps, under the maintenance permission): answered by the runner, which asks the server. */
   'maintenance.vault_file',
   'maintenance.vault_file.begin',

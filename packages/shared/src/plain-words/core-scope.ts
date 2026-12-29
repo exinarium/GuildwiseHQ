@@ -137,4 +137,9 @@ export const ALLOW: readonly AllowEntry[] = [
     text: 'Guildwise HQ runner',
     reason: 'The Windows task name as the system shows it; the page shows it in a code box',
   },
+  {
+    file: 'apps/web/src/components/workstations/PairDialog.tsx',
+    text: 'guildwise-runner-',
+    reason: 'The program name of a named install in the pairing command; the page shows it in a code box',
+  },
 ];

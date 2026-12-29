@@ -5207,6 +5207,8 @@ export class ShiftSupervisor {
           return this.batchAttach(s, req.params);
         // `aom doc file`: any shift with a working directory, any stage (not an outcome, so no stage gate).
         if (req.method === 'doc.file') return this.docFile(s, req.params);
+        // `aom checks rerun`: the next handoff runs every check again (not an outcome, so no stage gate)
+        if (req.method === 'checks.rerun') return this.checksRerun(s);
         if (req.method === 'card.get' && s.msg.kind === 'ba_task' && req.params.ref)
           return this.deps.rpc(s.msg.shiftId, req.method, req.params);
         if (req.method === 'card.get')
@@ -6549,17 +6551,38 @@ export class ShiftSupervisor {
     } finally {
       // the environment of this worktree changed (also after a failed or partial install): the cached check results of
       // its shifts are from before, so the next `aom handoff` runs the checks again
-      this.forgetCheckResults(dir);
+      this.forgetCheckResults(dir, 'after a package install');
     }
   }
 
+  /**
+   * `aom checks rerun`: drops the cached handoff check results of the shift's worktree, so the next handoff runs every
+   * check again at this commit (after a change outside git, such as a removed or reinstalled ignored folder). The gate is
+   * unchanged: only the cache is emptied, and the fresh result decides the handoff.
+   */
+  private checksRerun(s: ActiveShift): IpcRpcResponse {
+    if (!s.worktree)
+      return { ok: false, error: 'this shift has no card worktree, so it has no handoff checks' };
+    if (s.checksInFlight || s.checksRunning)
+      return {
+        ok: false,
+        error:
+          'the handoff checks are running now: wait for `aom handoff` to finish, then run this again if you still need it',
+      };
+    this.forgetCheckResults(s.worktree.path, 'on request (aom checks rerun)');
+    return {
+      ok: true,
+      result: {
+        message:
+          'The cached handoff check results of this worktree were dropped. The next `aom handoff` (or your outcome command) runs every check again; its result decides the handoff as always.',
+      },
+    };
+  }
+
   /** Drops the cached handoff check results of every shift working in `dir` (other worktrees keep theirs). */
-  private forgetCheckResults(dir: string): void {
+  private forgetCheckResults(dir: string, why: string): void {
     const n = forgetCheckResultsIn(this.active.values(), dir);
-    if (n)
-      this.log.info(
-        `handoff checks: cached results of ${n} shift(s) in ${dir} dropped after a package install`,
-      );
+    if (n) this.log.info(`handoff checks: cached results of ${n} shift(s) in ${dir} dropped ${why}`);
   }
 
   /** REVIEW S3: the origin URLs of the request's main clones (the runner's own clones: trusted config). */

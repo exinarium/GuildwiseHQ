@@ -162,6 +162,8 @@ export const CheckEvidenceSchema = z.object({
   owedBy: z.string().max(40).optional(),
   /** `error` / `timeout`: the last lines of its output (at most 20). */
   tail: z.array(z.string().max(300)).max(20).optional(),
+  /** `error` / `timeout`: the first lines of its output (at most 10), only when `tail` does not already hold all of it. */
+  head: z.array(z.string().max(300)).max(10).optional(),
   /** The formatter or import sorter command the agent may run to repair it. */
   fix: z.string().max(500).optional(),
   /**
