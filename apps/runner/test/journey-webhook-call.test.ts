@@ -116,6 +116,7 @@ describe('journey.webhook.call', () => {
     );
     expect(r).toMatchObject({ ok: false, retryable: false });
     expect(r.error).toContain('missing');
+    expect(r.error).toContain('is not stored on this computer');
     expect(seen).toHaveLength(0);
   });
 
@@ -145,7 +146,7 @@ describe('private targets (R18-L)', () => {
       expect(await strict.run(payload({ url }))).toMatchObject({
         ok: false,
         retryable: false,
-        error: expect.stringMatching(/private network/),
+        error: expect.stringMatching(/on this computer or its private network/),
       });
     // a public name that resolves to a private address is refused too
     const rebind = new JourneyWebhookCaller({

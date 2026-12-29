@@ -26,7 +26,7 @@ export class GoogleSheetsIntegration implements IntegrationAdapter {
   }
 
   private store() {
-    if (!this.env.sealKey) throw new Error('this runner cannot encrypt local secrets');
+    if (!this.env.sealKey) throw new Error('the Guildwise app cannot encrypt local secrets on this computer');
     return sheetsStore(this.env.paths.secrets, this.env.sealKey);
   }
 

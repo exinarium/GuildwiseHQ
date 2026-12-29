@@ -63,13 +63,13 @@ export class JourneyWebhookCaller {
     if (!addrs.some(isPrivateAddress)) return null;
     const allowed = this.deps.allowPrivate?.() ?? [];
     if (allowed.includes(`${host}:${port}`) || allowed.includes(`${url.hostname}:${port}`)) return null;
-    return 'the address is on this workstation or its private network, which webhooks may not reach unless the workstation owner allowed it';
+    return 'the address is on this computer or its private network, which webhooks may not reach unless the owner of the computer allowed it';
   }
 
   async run(p: JourneyWebhookCallPayload): Promise<DeliverySendResult> {
     const started = Date.now();
     const result = await this.send(p).catch(
-      (): DeliverySendResult => ({ ok: false, error: 'the workstation could not send', retryable: true }),
+      (): DeliverySendResult => ({ ok: false, error: 'the computer could not send', retryable: true }),
     );
     this.deps.log?.(
       `journey.webhook.call call=${p.callId} attempt=${p.attempt} ${result.httpStatus ?? 'no-status'} ${result.ok ? 'ok' : 'failed'} ${Date.now() - started}ms`,
@@ -86,7 +86,7 @@ export class JourneyWebhookCaller {
       if (!cred)
         return {
           ok: false,
-          error: `the credential "${c.credential}" is not stored on this workstation`,
+          error: `the credential "${c.credential}" is not stored on this computer`,
           retryable: false,
         };
       headers[c.name.toLowerCase()] = cred.value;
@@ -102,7 +102,7 @@ export class JourneyWebhookCaller {
       if (!key)
         return {
           ok: false,
-          error: `the signing secret "${p.signWith}" is not stored on this workstation`,
+          error: `the signing secret "${p.signWith}" is not stored on this computer`,
           retryable: false,
         };
       headers['x-guildwise-signature'] = `sha256=${createHmac('sha256', key.value)
