@@ -1,4 +1,4 @@
-import { INTEGRATION_KINDS, integrationKind } from '@aom/shared';
+import { INTEGRATION_KINDS, integrationKind, runnerCliPrefix } from '@aom/shared';
 import { useEffect } from 'react';
 import { Navigate, useLocation, useParams, useSearchParams } from 'react-router';
 import { useAiRuntimes } from '../api/queries/ai-runtimes.ts';
@@ -85,8 +85,14 @@ function KeyLine({ keyId, name, w }: { keyId: string | null; name: string; w: Ru
   return (
     <p className="text-sm text-muted" data-testid="key-line">
       Secrets are encrypted in this browser for this computer, key{' '}
-      <code className="font-mono text-xs">{keyId}</code>. <RunnerCommand w={w} sub="doctor" /> shows the same
-      id.
+      <code className="font-mono text-xs">{keyId}</code>.
+      {/* only the real command of that computer, never the placeholder */}
+      {runnerCliPrefix(w?.localAuthority) && (
+        <>
+          {' '}
+          <RunnerCommand w={w} sub="doctor" /> shows the same id.
+        </>
+      )}
     </p>
   );
 }
@@ -164,7 +170,13 @@ export function Integrations() {
         )}
         {!old && page.runner.policy && !page.runner.policy.allowWeb && (
           <Callout tone="info" data-testid="web-off-banner">
-            Turned off on this computer (<RunnerCommand w={cliW} sub="integrations allow-web on" />)
+            {runnerCliPrefix(cliW?.localAuthority) ? (
+              <>
+                Turned off on this computer (<RunnerCommand w={cliW} sub="integrations allow-web on" />)
+              </>
+            ) : (
+              'Turned off on this computer.'
+            )}
           </Callout>
         )}
         {offline && !old && (

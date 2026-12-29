@@ -357,9 +357,14 @@ export function IntegrationTile({
       </details>
       <details className="mt-2 text-sm" data-testid="tile-terminal">
         <summary className="cursor-pointer font-medium text-muted hover:text-fg">From a terminal</summary>
-        <div className="mt-2 flex items-center gap-2">
-          <code className="rounded bg-sunken px-2 py-1 font-mono text-xs break-all">{cli}</code>
-          {cli.startsWith(RUNNER_COMMAND_PLACEHOLDER) ? null : (
+        {cli.startsWith(RUNNER_COMMAND_PLACEHOLDER) ? (
+          // the command of that computer is not known yet: never show the placeholder
+          <p className="mt-2 text-xs" data-testid="tile-terminal-unknown">
+            The command shows here as soon as {ctx.workstationName} has connected.
+          </p>
+        ) : (
+          <div className="mt-2 flex items-center gap-2">
+            <code className="rounded bg-sunken px-2 py-1 font-mono text-xs break-all">{cli}</code>
             <Button
               size="sm"
               onClick={async () => {
@@ -368,8 +373,8 @@ export function IntegrationTile({
             >
               Copy
             </Button>
-          )}
-        </div>
+          </div>
+        )}
         {cli.startsWith(RUNNER_COMMAND_PLACEHOLDER) ? (
           <p className="mt-1 text-xs text-subtle" data-testid="tile-terminal-help">
             {RUNNER_COMMAND_HELP}
