@@ -169,11 +169,13 @@
       "Read(/<T>/data/worktrees/P4-98eeafb0/P4-4/**/id_ed25519*)",
       "Read(/<T>/data/worktrees/P4-98eeafb0/P4-4/**/id_rsa*)",
       "RemoteTrigger",
+      "ReportFindings",
       "ScheduleWakeup",
       "SendMessage",
       "Task",
       "WebFetch",
-      "WebSearch"
+      "WebSearch",
+      "Workflow"
     ],
     "defaultMode": "dontAsk",
     "blockReadsOutsideWorkingDirectories": true,
