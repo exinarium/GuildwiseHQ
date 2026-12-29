@@ -7,9 +7,11 @@ import {
   SAFETY_CHOICE_WORDS,
   type SwitchValue,
   INVOLVEMENT_WORDS as W,
+  withCeoName,
 } from '@aom/shared';
 import { useState } from 'react';
 import {
+  ceoNameOf,
   computerNoun,
   devopsOfferShown,
   type InvolvementStepView,
@@ -171,10 +173,12 @@ export function InvolvementChoice({
   const shown = devopsOfferShown(offered ?? undefined, level, kinds);
   const levelTitle = W.levels[level].title;
   const rows = view.state === 'saving' ? undefined : view.rows;
+  // the organization's own CEO name in the shared words (Ada without one); never applied to organization names
+  const t = (s: string) => withCeoName(s, ceoNameOf(view));
   return (
     <div className="safety-choice" data-testid="involvement-choice">
       <h3>{W.question}</h3>
-      <p className="note">{W.subline}</p>
+      <p className="note">{t(W.subline)}</p>
       {INVOLVEMENT_LEVELS.map((l) => (
         <button
           key={l}
@@ -188,13 +192,13 @@ export function InvolvementChoice({
           <span className="body">
             <strong>{W.levels[l].title}</strong>
             {l === 'check_ins' && <span className="chip">{W.mostStartHere}</span>}
-            <span className="detail">{W.levels[l].line}</span>
+            <span className="detail">{t(W.levels[l].line)}</span>
           </span>
         </button>
       ))}
       {level !== 'hands_on' && (
         <p className="note">
-          {W.asksYouAbout} {asked.length ? asked.map((k) => W.kindLabel[k]).join(', ') : W.nothingAsked}
+          {t(W.asksYouAbout)} {asked.length ? asked.map((k) => W.kindLabel[k]).join(', ') : t(W.nothingAsked)}
         </p>
       )}
       <button type="button" className="link" disabled={busy} onClick={() => setSheet(true)}>
@@ -204,7 +208,7 @@ export function InvolvementChoice({
         <strong>{W.alwaysYours}</strong> ({W.alwaysYoursNote})
         <ul>
           {W.alwaysYoursLines.map((l) => (
-            <li key={l}>{l}</li>
+            <li key={l}>{t(l)}</li>
           ))}
         </ul>
       </div>
@@ -220,7 +224,7 @@ export function InvolvementChoice({
       )}
       {shown === 'strict' && (
         <div className="callout" role="note" data-testid="devops-offer-strict">
-          <p>{W.devopsOffer.strictNote}</p>
+          <p>{t(W.devopsOffer.strictNote)}</p>
           <p className="note">{W.devopsOffer.strictSub}</p>
         </div>
       )}
@@ -269,7 +273,7 @@ export function InvolvementChoice({
                       aria-pressed={kinds[k] === 'ada'}
                       onClick={() => setKinds({ ...kinds, [k]: kinds[k] === 'ada' ? 'owner' : 'ada' })}
                     >
-                      {kinds[k] === 'ada' ? W.ada : W.askMe}
+                      {kinds[k] === 'ada' ? t(W.ada) : W.askMe}
                     </button>
                   )}
                 </li>

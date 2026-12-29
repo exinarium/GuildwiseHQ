@@ -137,9 +137,27 @@ export function recordInvolvementResult(
  */
 export type InvolvementState =
   | { state: 'none' }
-  | { state: 'ask'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel>; ceoName?: string }
-  | { state: 'saving'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel>; ceoName?: string }
-  | { state: 'set'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel>; ceoName?: string };
+  | {
+      state: 'ask';
+      orgId: string;
+      orgName: string;
+      level: z.infer<typeof InvolvementLevel>;
+      ceoName?: string;
+    }
+  | {
+      state: 'saving';
+      orgId: string;
+      orgName: string;
+      level: z.infer<typeof InvolvementLevel>;
+      ceoName?: string;
+    }
+  | {
+      state: 'set';
+      orgId: string;
+      orgName: string;
+      level: z.infer<typeof InvolvementLevel>;
+      ceoName?: string;
+    };
 
 /** The first organization that is asked, else the first with a stored level. A waiting record shows as `saving`. */
 export function involvementStateOf(

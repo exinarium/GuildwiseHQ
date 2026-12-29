@@ -75,8 +75,9 @@ describe('setup offers', () => {
 
 describe("setup offers: the CEO's name", () => {
   const orgId = async () =>
-    (await q(`SELECT id FROM organizations WHERE owner_user_id=$1 ORDER BY created_at LIMIT 1`, [w.owner.id]))[0]!
-      .id as string;
+    (
+      await q(`SELECT id FROM organizations WHERE owner_user_id=$1 ORDER BY created_at LIMIT 1`, [w.owner.id])
+    )[0]!.id as string;
   const offered = async () => {
     const org = await orgId();
     return (await setupOffersFor(w.t.app.ctx.pool, w.workstationId)).orgs.find((o) => o.orgId === org);

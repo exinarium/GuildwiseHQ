@@ -15,6 +15,7 @@ import { planFixes, runPlan } from './fix-plan.ts';
 import { installView, type ProgressRecord, parseProgress } from './installer.ts';
 import {
   type AppInvolvement,
+  ceoNameOf,
   INVOLVEMENT_UNKNOWN,
   type InvolvementStepView,
   involvementFailure,
@@ -319,14 +320,17 @@ export class Controller {
     const cur = this.state.involvement;
     if (!api?.involvementChoose || (cur.state !== 'choose' && cur.state !== 'failed')) return;
     const { orgId, orgName, level } = cur;
-    this.set({ involvement: { state: 'saving', orgId, orgName, level } });
+    // the organization's CEO name stays on screen while the answer is saving and after a failure
+    const named = cur.ceoName ? { ceoName: cur.ceoName } : {};
+    this.set({ involvement: { state: 'saving', orgId, orgName, level, ...named } });
     const r = await api.involvementChoose({ ...answer, orgId }).catch(() => ({ ok: false as const }));
     if (!r.ok) {
       const detail = involvementFailure(
         'reason' in r ? r.reason : undefined,
         'detail' in r ? r.detail : undefined,
+        ceoNameOf(cur),
       );
-      return this.set({ involvement: { state: 'failed', orgId, orgName, level, detail } });
+      return this.set({ involvement: { state: 'failed', orgId, orgName, level, detail, ...named } });
     }
     // an accept that came too late (passkey made, 7 days passed): the answer is saved, row 2 stays "Ask me first"
     this.set({ devopsTooLate: answer.devopsRequests === 'auto' && r.devopsOffer === 'closed' });
@@ -344,8 +348,11 @@ export class Controller {
     const r = await api.devopsOfferChoose(devopsRequests).catch(() => ({ ok: false as const }));
     if (!r.ok) {
       const detail =
-        involvementFailure('reason' in r ? r.reason : undefined, 'detail' in r ? r.detail : undefined) ||
-        INVOLVEMENT_WORDS.failed;
+        involvementFailure(
+          'reason' in r ? r.reason : undefined,
+          'detail' in r ? r.detail : undefined,
+          ceoNameOf(cur),
+        ) || INVOLVEMENT_WORDS.failed;
       return this.set({ involvement: { ...cur, detail } });
     }
     // an accept that came too late (passkey made, 7 days passed): row 2 stays "Ask me first"

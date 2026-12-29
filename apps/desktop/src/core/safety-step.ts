@@ -1,4 +1,10 @@
-import { presetName, SAFETY_CHOICE_WORDS, SAFETY_PRESETS, type SafetyPreset } from '@aom/shared';
+import {
+  DEFAULT_CEO_NAME,
+  presetName,
+  SAFETY_CHOICE_WORDS,
+  SAFETY_PRESETS,
+  type SafetyPreset,
+} from '@aom/shared';
 import { z } from 'zod';
 import { type SetupView, STATE_LABELS, type StepLine } from './setup-steps.ts';
 
@@ -20,12 +26,28 @@ export const AppSafetySchema = z.object({
   canChange: z.enum(['passkey', 'terminal']),
   /** The maintenance permission per organization; optional (an older runner has none). Read only here. */
   maintenance: z
-    .array(z.object({ orgId: z.string().max(64), orgName: z.string().max(200), on: z.boolean() }))
+    .array(
+      z.object({
+        orgId: z.string().max(64),
+        orgName: z.string().max(200),
+        on: z.boolean(),
+        /** The name the organization gave its CEO (older runners: absent, shown as Ada); a bad value drops only itself. */
+        ceoName: z.string().max(200).optional().catch(undefined),
+      }),
+    )
     .max(50)
     .optional(),
 });
 export type AppSafety = z.infer<typeof AppSafetySchema>;
 export type MaintenanceLine = NonNullable<AppSafety['maintenance']>[number];
+
+/**
+ * The CEO names for the maintenance line, which is shared by every listed organization: each organization's own name in
+ * list order, Ada for one without a name, each name once, joined with " or ".
+ */
+export function ceoNamesOf(maintenance: readonly MaintenanceLine[]): string {
+  return [...new Set(maintenance.map((m) => m.ceoName || DEFAULT_CEO_NAME))].join(' or ') || DEFAULT_CEO_NAME;
+}
 
 /** Undrawn words of the safety step (the drawn ones are SAFETY_CHOICE_WORDS). */
 export const safetyWords = {
