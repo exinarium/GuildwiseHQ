@@ -38,6 +38,8 @@ import { DeskActionConfirm } from './pages/DeskActionConfirm.tsx';
 import { DiscoveryList } from './pages/Discovery.tsx';
 import { DiscoverySession } from './pages/DiscoverySession.tsx';
 import { DocumentsList, DocumentView } from './pages/Documents.tsx';
+import { AppDraftPage } from './pages/describe-app/AppDraftPage.tsx';
+import { DescribeApp } from './pages/describe-app/DescribeApp.tsx';
 import { DeskHistory } from './pages/desk/DeskHistory.tsx';
 import { ForgotPassword } from './pages/ForgotPassword.tsx';
 import { FormBuilderPage } from './pages/FormBuilderPage.tsx';
@@ -202,6 +204,8 @@ export const routes = [
       { path: '/cards/new', element: <CardNew /> },
       { path: '/cards/:ref', element: <CardDetail /> },
       { path: '/projects', element: <Projects /> },
+      { path: '/apps/describe', element: <DescribeApp /> },
+      { path: '/apps/describe/:id', element: <AppDraftPage /> },
       { path: '/new', element: <NewProject /> },
       { path: '/new/:jobId', element: <SettingUp /> },
       { path: '/projects/:id/settings', element: <ProjectSettings /> },

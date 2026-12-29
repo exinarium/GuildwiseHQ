@@ -27,7 +27,7 @@ export function renderAppDraftInstructions(): string {
     '- Never name a person, tool, channel, calendar or database the owner did not give. Leave it out: it becomes a question.',
     '- Leave a gate without an approver and a workflow step without `workflowKey` when the owner did not say who or which.',
     '- Use the form id from the facts in every `wait` of kind `form`. Leave every storage `connectionId` null.',
-    '- Put every wish journeys cannot do in `cannotDo` with its `limit` and the owner\'s `wish`. The limits:',
+    "- Put every wish journeys cannot do in `cannotDo` with its `limit` and the owner's `wish`. The limits:",
     limits,
     '  Use `{"limit":"other","wish":"...","nearest":"..."}` for any other limit.',
     '- Never write a password or key.',
@@ -42,10 +42,22 @@ export function renderAppDraftInstructions(): string {
 /** The message of one drafting run: the description, tweaks, answers, the current draft and the facts. */
 export function renderAppDraftPrompt(p: AppDraftPayload): string {
   const lines = [APP_DRAFT_MESSAGE_TAG, '# What the owner wants', p.description];
-  if (p.tweaks.length) lines.push('', '## Changes asked for, in order', ...p.tweaks.map((t, i) => `${i + 1}. ${t}`));
+  if (p.tweaks.length)
+    lines.push('', '## Changes asked for, in order', ...p.tweaks.map((t, i) => `${i + 1}. ${t}`));
   if (p.exchanges.length)
-    lines.push('', '## Questions and answers', ...p.exchanges.flatMap((e) => [`Q: ${e.question}`, `A: ${e.answer}`]));
-  if (p.previous) lines.push('', '## Current draft (change it, do not start over)', '```json', JSON.stringify(p.previous), '```');
+    lines.push(
+      '',
+      '## Questions and answers',
+      ...p.exchanges.flatMap((e) => [`Q: ${e.question}`, `A: ${e.answer}`]),
+    );
+  if (p.previous)
+    lines.push(
+      '',
+      '## Current draft (change it, do not start over)',
+      '```json',
+      JSON.stringify(p.previous),
+      '```',
+    );
   lines.push('', '## Facts', '```json', JSON.stringify(p.facts), '```');
   return lines.join('\n');
 }

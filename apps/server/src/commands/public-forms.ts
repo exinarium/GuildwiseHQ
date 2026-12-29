@@ -136,13 +136,7 @@ export async function getPublication(ctx: Ctx, orgId: string, formId: string): P
   };
 }
 
-const append = (
-  ctx: Ctx,
-  tx: Tx,
-  who: Who,
-  formId: string,
-  event: any,
-) =>
+const append = (ctx: Ctx, tx: Tx, who: Who, formId: string, event: any) =>
   ctx.store.append(
     [{ streamId: streamId.form(formId), event, actor: userActor(who.userId), scope: orgScope(who.orgId) }],
     { tx },

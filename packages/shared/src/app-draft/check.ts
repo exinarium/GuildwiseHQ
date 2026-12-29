@@ -15,10 +15,7 @@ import {
   AppDraftSchema,
 } from './schema.ts';
 
-export type AppDraftParsed =
-  | { kind: 'draft'; raw: unknown }
-  | { kind: 'question'; question: string }
-  | null;
+export type AppDraftParsed = { kind: 'draft'; raw: unknown } | { kind: 'question'; question: string } | null;
 
 /** Reads the last marker block of Ada's answer. A `{"question": "..."}` object is her question. */
 export function parseAppDraftAnswer(text: string): AppDraftParsed {
@@ -35,7 +32,8 @@ export function parseAppDraftAnswer(text: string): AppDraftParsed {
   }
   if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
   const o = json as Record<string, unknown>;
-  if (typeof o.question === 'string' && Object.keys(o).length === 1) return { kind: 'question', question: o.question };
+  if (typeof o.question === 'string' && Object.keys(o).length === 1)
+    return { kind: 'question', question: o.question };
   return { kind: 'draft', raw: json };
 }
 
@@ -67,7 +65,10 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
   const shape = AppDraftSchema.safeParse(raw);
   if (!shape.success) {
     const i = shape.error.issues[0];
-    return { ok: false, reason: `The draft has the wrong shape: ${i?.path.join('.') ?? ''} ${i?.message ?? ''}`.trim() };
+    return {
+      ok: false,
+      reason: `The draft has the wrong shape: ${i?.path.join('.') ?? ''} ${i?.message ?? ''}`.trim(),
+    };
   }
   const form = validateFormDefinition(shape.data.form);
   if (!form.ok) {
@@ -75,7 +76,8 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
     return { ok: false, reason: `The form is not valid: ${i?.message ?? 'unknown problem'}` };
   }
   const jr = JourneyDefinitionSchema.safeParse(shape.data.journey);
-  if (!jr.success) return { ok: false, reason: `The journey is not valid: ${jr.error.issues[0]?.message ?? ''}` };
+  if (!jr.success)
+    return { ok: false, reason: `The journey is not valid: ${jr.error.issues[0]?.message ?? ''}` };
 
   const journey = structuredClone(jr.data);
   const formDef = structuredClone(form.definition);
@@ -92,7 +94,8 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
 
   const steps: JourneyStep[] = journey.steps;
   for (const s of steps) {
-    if (s.kind === 'pr_review') return { ok: false, reason: `Step "${s.label}" is a kind the draft cannot use.` };
+    if (s.kind === 'pr_review')
+      return { ok: false, reason: `Step "${s.label}" is a kind the draft cannot use.` };
     if (s.kind === 'wait') {
       if (s.waitFor && REFUSED_WAITS.has(s.waitFor.kind))
         return { ok: false, reason: `Step "${s.label}" waits for a web hook, which the draft cannot use.` };
@@ -104,7 +107,12 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
     } else if (s.kind === 'workflow') {
       if (s.workflowKey && !workflowKeys.has(s.workflowKey)) s.workflowKey = null;
       if (!s.workflowKey)
-        ask({ kind: 'workflow', key: `workflow:${s.id}`, stepId: s.id, text: `Which workflow handles "${s.label}"?` });
+        ask({
+          kind: 'workflow',
+          key: `workflow:${s.id}`,
+          stepId: s.id,
+          text: `Which workflow handles "${s.label}"?`,
+        });
     } else if (s.kind === 'webhook_call') {
       s.workstationId = facts.workstationId;
       if (s.url && !userText.includes(s.url)) s.url = '';
@@ -126,9 +134,13 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
   const draft: AppDraft = { ...shape.data, form: formDef, journey, questions: all };
   if (!AppDraftQuestionSchema.array().max(12).safeParse(all).success)
     return { ok: false, reason: 'The draft asks too many questions.' };
-  if (strings(draft).some(planTextHasSecret)) return { ok: false, reason: 'The draft held a password or key.' };
+  if (strings(draft).some(planTextHasSecret))
+    return { ok: false, reason: 'The draft held a password or key.' };
 
-  const v = validateJourney(journey, { enabledWorkflowKeys: facts.workflows.map((w) => w.key), publishedFormIds: [facts.formId] });
+  const v = validateJourney(journey, {
+    enabledWorkflowKeys: facts.workflows.map((w) => w.key),
+    publishedFormIds: [facts.formId],
+  });
   for (const e of v.errors) {
     const excuse = e.stepId ? EXCUSE[e.code] : undefined;
     if (excuse && e.stepId && all.some((q) => excuse(q, e.stepId as string))) continue;

@@ -91,7 +91,8 @@ const rowsFor = async (d: { form_id: string; journey_id: string }) => ({
   pubs: (await qa('SELECT count(*)::int AS n FROM form_publications WHERE form_id=$1', [d.form_id]))[0].n,
   journeys: (await qa('SELECT count(*)::int AS n FROM journeys WHERE id=$1', [d.journey_id]))[0].n,
 });
-const reserved = async (id: string) => (await qa('SELECT form_id, journey_id FROM app_drafts WHERE id=$1', [id]))[0];
+const reserved = async (id: string) =>
+  (await qa('SELECT form_id, journey_id FROM app_drafts WHERE id=$1', [id]))[0];
 
 describe('describe an app: who may', () => {
   it('refuses a member, and a secret in the description', async () => {
@@ -103,7 +104,9 @@ describe('describe an app: who may', () => {
       body: { description: LEAVE_REQUEST_EXAMPLE, projectId: w.projectId },
     });
     expect(res.status).toBe(403);
-    expect((await w.t.req('GET', '/api/app-drafts', { cookie: m.cookie, headers: { 'x-aom-org': orgId } })).status).toBe(403);
+    expect(
+      (await w.t.req('GET', '/api/app-drafts', { cookie: m.cookie, headers: { 'x-aom-org': orgId } })).status,
+    ).toBe(403);
     const s = await owner('POST', '/api/app-drafts', {
       description: 'Use the password: hunter2hunter2 and key sk-abcdefghijklmnopqrstuvwxyz123456',
       projectId: w.projectId,
@@ -113,12 +116,21 @@ describe('describe an app: who may', () => {
   });
 
   it('refuses an Admin who is not the owner of the project', async () => {
-    await q(`UPDATE project_members SET role='manager' WHERE project_id=$1 AND user_id=$2`, [w.projectId, w.owner.id]);
+    await q(`UPDATE project_members SET role='manager' WHERE project_id=$1 AND user_id=$2`, [
+      w.projectId,
+      w.owner.id,
+    ]);
     try {
-      const res = await owner('POST', '/api/app-drafts', { description: LEAVE_REQUEST_EXAMPLE, projectId: w.projectId });
+      const res = await owner('POST', '/api/app-drafts', {
+        description: LEAVE_REQUEST_EXAMPLE,
+        projectId: w.projectId,
+      });
       expect(res.status).toBe(403);
     } finally {
-      await q(`UPDATE project_members SET role='owner' WHERE project_id=$1 AND user_id=$2`, [w.projectId, w.owner.id]);
+      await q(`UPDATE project_members SET role='owner' WHERE project_id=$1 AND user_id=$2`, [
+        w.projectId,
+        w.owner.id,
+      ]);
     }
   });
 });
@@ -134,7 +146,9 @@ describe('describe an app: the draft', () => {
 
   it('keeps the draft with its open questions, and refuses Make it live while they are open', async () => {
     const { id, dto } = await readyDraft();
-    expect(dto.open.map((q: any) => q.key)).toEqual(expect.arrayContaining(['approver:s2', 'approver:s3', 'storage']));
+    expect(dto.open.map((q: any) => q.key)).toEqual(
+      expect.arrayContaining(['approver:s2', 'approver:s3', 'storage']),
+    );
     expect(dto.draft.cannotDo.map((c: any) => c.limit)).toContain('calendar');
     const res = await owner('POST', `/api/app-drafts/${id}/live`, { version: dto.version });
     expect(res.status).toBe(409);
@@ -145,7 +159,10 @@ describe('describe an app: the draft', () => {
   it('turns an answer that cannot be used into a failure, and Try again asks the computer again', async () => {
     const { id, cmd } = await startDraft();
     await answerRun(cmd, { outcome: 'draft', requestId: cmd.payload.requestId, draft: { hello: 'world' } });
-    expect((await owner('GET', `/api/app-drafts/${id}`)).body).toMatchObject({ state: 'failed', failure: 'bad_output' });
+    expect((await owner('GET', `/api/app-drafts/${id}`)).body).toMatchObject({
+      state: 'failed',
+      failure: 'bad_output',
+    });
     const from = r.received.length;
     const retry = await owner('POST', `/api/app-drafts/${id}/retry`, {});
     expect(retry.body.state).toBe('drafting');
@@ -163,7 +180,10 @@ describe('describe an app: the draft', () => {
     });
     expect((await owner('GET', `/api/app-drafts/${id}`)).body.state).toBe('drafting');
     w.t.clock.advance(10 * 60_000);
-    expect((await owner('GET', `/api/app-drafts/${id}`)).body).toMatchObject({ state: 'failed', failure: 'timeout' });
+    expect((await owner('GET', `/api/app-drafts/${id}`)).body).toMatchObject({
+      state: 'failed',
+      failure: 'timeout',
+    });
   });
 
   it('a Tweak redrafts with the current draft and keeps the answers that still apply', async () => {
@@ -175,7 +195,10 @@ describe('describe an app: the draft', () => {
     });
     expect(res.status).toBe(200);
     const from = r.received.length;
-    const tw = await owner('POST', `/api/app-drafts/${id}/tweak`, { version: res.body.version, text: 'Add a phone number' });
+    const tw = await owner('POST', `/api/app-drafts/${id}/tweak`, {
+      version: res.body.version,
+      text: 'Add a phone number',
+    });
     expect(tw.body.state).toBe('drafting');
     const cmd = await nextCommand(from);
     expect(cmd.payload.tweaks).toEqual(['Add a phone number']);
@@ -222,7 +245,9 @@ describe('describe an app: open in designer and make it live', () => {
     expect(live.body).toMatchObject({ formId: d.form_id, journeyId: d.journey_id });
     expect(live.body.publicUrl).toContain('/f/');
     expect(await rowsFor(d)).toEqual({ forms: 1, pubs: 1, journeys: 1 });
-    const [j] = await qa('SELECT created_by FROM journey_versions WHERE journey_id=$1 LIMIT 1', [d.journey_id]).catch(() => [null]);
+    const [j] = await qa('SELECT created_by FROM journey_versions WHERE journey_id=$1 LIMIT 1', [
+      d.journey_id,
+    ]).catch(() => [null]);
     void j;
     const before = (await qa('SELECT count(*)::int AS n FROM forms'))[0].n;
     const again = await owner('POST', `/api/app-drafts/${id}/live`, { version: full.version });
@@ -236,22 +261,38 @@ describe('describe an app: open in designer and make it live', () => {
   it('rolls everything back when the journey cannot be made', async () => {
     const { id, dto } = await readyDraft();
     const full = await answerAll(id, dto);
-    await q(`UPDATE project_members SET role='manager' WHERE project_id=$1 AND user_id=$2`, [w.projectId, w.owner.id]);
+    await q(`UPDATE project_members SET role='manager' WHERE project_id=$1 AND user_id=$2`, [
+      w.projectId,
+      w.owner.id,
+    ]);
     try {
       const res = await owner('POST', `/api/app-drafts/${id}/live`, { version: full.version });
       expect(res.status).toBeGreaterThanOrEqual(400);
       expect(await rowsFor(await reserved(id))).toEqual({ forms: 0, pubs: 0, journeys: 0 });
       expect((await owner('GET', `/api/app-drafts/${id}`)).body.state).toBe('ready');
     } finally {
-      await q(`UPDATE project_members SET role='owner' WHERE project_id=$1 AND user_id=$2`, [w.projectId, w.owner.id]);
+      await q(`UPDATE project_members SET role='owner' WHERE project_id=$1 AND user_id=$2`, [
+        w.projectId,
+        w.owner.id,
+      ]);
     }
   });
 });
 
 describe('describe an app: the server makes no model call', () => {
-  it.each(['commands/app-drafts.ts', 'routes/app-drafts.ts'])('%s imports no model or provider code', (file) => {
-    const text = readFileSync(join(import.meta.dirname, '..', 'src', file), 'utf8');
-    for (const re of [/assistant\//, /provider-keys\//, /@anthropic-ai\//, /\bopenai\b/, /@google\/genai/, /\bfetch\(/])
-      expect(text, `${file} matches ${re}`).not.toMatch(re);
-  });
+  it.each(['commands/app-drafts.ts', 'routes/app-drafts.ts'])(
+    '%s imports no model or provider code',
+    (file) => {
+      const text = readFileSync(join(import.meta.dirname, '..', 'src', file), 'utf8');
+      for (const re of [
+        /assistant\//,
+        /provider-keys\//,
+        /@anthropic-ai\//,
+        /\bopenai\b/,
+        /@google\/genai/,
+        /\bfetch\(/,
+      ])
+        expect(text, `${file} matches ${re}`).not.toMatch(re);
+    },
+  );
 });

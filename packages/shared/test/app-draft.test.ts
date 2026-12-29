@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { JourneyStepSchema } from '../src/journeys/schema.ts';
-import { validateJourney } from '../src/journeys/validate.ts';
 import {
   APP_DRAFT_EXAMPLES,
   APP_DRAFT_JSON_MARKER,
@@ -15,6 +13,8 @@ import {
   sampleAppDraft,
   whoDoesWhat,
 } from '../src/app-draft/index.ts';
+import { JourneyStepSchema } from '../src/journeys/schema.ts';
+import { validateJourney } from '../src/journeys/validate.ts';
 
 const U1 = '11111111-1111-4111-8111-111111111111';
 const FACTS: AppDraftFacts = {
@@ -58,7 +58,10 @@ describe('checkAppDraft', () => {
       const a = applyAppDraftAnswers(r.draft, answers);
       expect(a.open).toEqual([]);
       expect(a.form.settings.answersDestination.connectionId).toBe(CONN);
-      const v = validateJourney(a.journey, { enabledWorkflowKeys: ['support'], publishedFormIds: [FACTS.formId] });
+      const v = validateJourney(a.journey, {
+        enabledWorkflowKeys: ['support'],
+        publishedFormIds: [FACTS.formId],
+      });
       expect(v.errors).toEqual([]);
     });
   }
@@ -90,8 +93,19 @@ describe('checkAppDraft', () => {
 
   it('turns an unknown member, workflow and address into questions', () => {
     const d = sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS);
-    d.journey.steps[1] = { kind: 'gate', id: 's2', label: 'Manager approves', approver: { kind: 'member', userId: CONN } };
-    d.journey.steps.push({ kind: 'workflow', id: 's4', label: 'Work', workflowKey: 'invented', fieldsIn: [] });
+    d.journey.steps[1] = {
+      kind: 'gate',
+      id: 's2',
+      label: 'Manager approves',
+      approver: { kind: 'member', userId: CONN },
+    };
+    d.journey.steps.push({
+      kind: 'workflow',
+      id: 's4',
+      label: 'Work',
+      workflowKey: 'invented',
+      fieldsIn: [],
+    });
     d.journey.steps.push({
       kind: 'webhook_call',
       id: 's5',
@@ -117,8 +131,16 @@ describe('checkAppDraft', () => {
   it('keeps an address the owner wrote', () => {
     const d = sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS);
     d.journey.steps.push({
-      kind: 'webhook_call', id: 's5', label: 'Calendar', workstationId: null, url: 'https://cal.example/x',
-      method: 'POST', headers: [], credentialHeaders: [], contentType: 'application/json', body: '',
+      kind: 'webhook_call',
+      id: 's5',
+      label: 'Calendar',
+      workstationId: null,
+      url: 'https://cal.example/x',
+      method: 'POST',
+      headers: [],
+      credentialHeaders: [],
+      contentType: 'application/json',
+      body: '',
     });
     const r = checkAppDraft(d, FACTS, ['call https://cal.example/x']);
     expect(r.ok).toBe(true);
@@ -131,38 +153,85 @@ describe('checkAppDraft', () => {
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.reason).toMatch(re);
     });
-  bad('a pr_review step', (d) => {
-    d.journey.steps.push({ kind: 'pr_review', id: 's9', label: 'Review', source: { from: 'previous_card' } });
-    return d;
-  }, /cannot use/);
-  bad('a web hook wait', (d) => {
-    d.journey.steps.push({ kind: 'wait', id: 's9', label: 'Hook', waitFor: { kind: 'webhook', triggerId: null } });
-    return d;
-  }, /web hook/);
-  bad('a condition on a form answer', (d) => {
-    (d.journey.handoffs[0] as { condition?: unknown }).condition = { source: 'form', field: 'days', op: 'gte', value: 5 };
-    return d;
-  }, /wrong shape/);
-  bad('an approver kind "manager"', (d) => {
-    (d.journey.steps[1] as { approver?: unknown }).approver = { kind: 'manager' };
-    return d;
-  }, /wrong shape/);
-  bad('a duplicate field id', (d) => {
-    d.form.fields.push({ ...d.form.fields[0] } as never);
-    return d;
-  }, /form is not valid/);
-  bad('a missing confirmation text', (d) => {
-    (d.form.settings as { confirmationText?: string }).confirmationText = '';
-    return d;
-  }, /wrong shape/);
-  bad('a secret', (d) => {
-    d.summary = 'password: hunter2hunter2 and key sk-abcdefghijklmnopqrstuvwxyz123456';
-    return d;
-  }, /password or key/);
-  bad('an error no question resolves', (d) => {
-    d.journey.firstStepId = 'nope';
-    return d;
-  }, /journey is not valid/);
+  bad(
+    'a pr_review step',
+    (d) => {
+      d.journey.steps.push({
+        kind: 'pr_review',
+        id: 's9',
+        label: 'Review',
+        source: { from: 'previous_card' },
+      });
+      return d;
+    },
+    /cannot use/,
+  );
+  bad(
+    'a web hook wait',
+    (d) => {
+      d.journey.steps.push({
+        kind: 'wait',
+        id: 's9',
+        label: 'Hook',
+        waitFor: { kind: 'webhook', triggerId: null },
+      });
+      return d;
+    },
+    /web hook/,
+  );
+  bad(
+    'a condition on a form answer',
+    (d) => {
+      (d.journey.handoffs[0] as { condition?: unknown }).condition = {
+        source: 'form',
+        field: 'days',
+        op: 'gte',
+        value: 5,
+      };
+      return d;
+    },
+    /wrong shape/,
+  );
+  bad(
+    'an approver kind "manager"',
+    (d) => {
+      (d.journey.steps[1] as { approver?: unknown }).approver = { kind: 'manager' };
+      return d;
+    },
+    /wrong shape/,
+  );
+  bad(
+    'a duplicate field id',
+    (d) => {
+      d.form.fields.push({ ...d.form.fields[0] } as never);
+      return d;
+    },
+    /form is not valid/,
+  );
+  bad(
+    'a missing confirmation text',
+    (d) => {
+      (d.form.settings as { confirmationText?: string }).confirmationText = '';
+      return d;
+    },
+    /wrong shape/,
+  );
+  bad(
+    'a secret',
+    (d) => {
+      d.summary = 'password: hunter2hunter2 and key sk-abcdefghijklmnopqrstuvwxyz123456';
+      return d;
+    },
+    /password or key/,
+  );
+  bad(
+    'an error no question resolves',
+    (d) => {
+      d.journey.firstStepId = 'nope';
+      return d;
+    },
+    /journey is not valid/,
+  );
   bad('a non-object', () => 'text', /wrong shape/);
 });
 
@@ -175,7 +244,11 @@ describe('parseAppDraftAnswer', () => {
       kind: 'question',
       question: 'I need to know x',
     });
-    expect(parseAppDraftAnswer(`${APP_DRAFT_JSON_MARKER}\n{"a":1}\n${APP_DRAFT_JSON_MARKER}\n\`\`\`json\n{"b":2}\n\`\`\``)).toEqual({
+    expect(
+      parseAppDraftAnswer(
+        `${APP_DRAFT_JSON_MARKER}\n{"a":1}\n${APP_DRAFT_JSON_MARKER}\n\`\`\`json\n{"b":2}\n\`\`\``,
+      ),
+    ).toEqual({
       kind: 'draft',
       raw: { b: 2 },
     });
@@ -203,7 +276,10 @@ describe('answers and panels', () => {
     const answered = applyAppDraftAnswers(draft, {
       'approver:s2': { kind: 'approver', approver: { kind: 'member', userId: U1 } },
     });
-    const named = whoDoesWhat({ ...draft, journey: answered.journey }, { members: FACTS.members, workflows: [] });
+    const named = whoDoesWhat(
+      { ...draft, journey: answered.journey },
+      { members: FACTS.members, workflows: [] },
+    );
     expect(named.map((x) => x.who)).toContain('Sam');
   });
 });

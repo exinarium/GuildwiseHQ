@@ -14,12 +14,12 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import { securitySetting } from '../auth/security-settings.ts';
+import { failAppDraftsOffline } from '../commands/app-drafts.ts';
 import { confirmBranchOnEvent } from '../commands/branch-confirm.ts';
 import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { writeResearchIndex } from '../commands/convert.ts';
 import { onMergeLanded, seedProjectGraphsOfProject } from '../commands/graph.ts';
 import { dispatchOrgGraph } from '../commands/org-graph.ts';
-import { failAppDraftsOffline } from '../commands/app-drafts.ts';
 import { failPlanDraftsOffline } from '../commands/project-plan.ts';
 import { failInspectionsOfWorkstation } from '../commands/repo-inspections.ts';
 import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';

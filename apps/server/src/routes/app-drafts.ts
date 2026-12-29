@@ -32,7 +32,8 @@ const IdParams = z.object({ id: z.uuid() });
 export function appDraftRoutes(ctx: Ctx) {
   return async (fastify: FastifyInstance) => {
     const app = typed(fastify);
-    const who = async (req: Parameters<typeof requireOrg>[1]) => whoOf(await requireOrg(ctx, req, { min: 'admin' }));
+    const who = async (req: Parameters<typeof requireOrg>[1]) =>
+      whoOf(await requireOrg(ctx, req, { min: 'admin' }));
 
     app.get('/api/app-drafts', async (req) => listAppDrafts(ctx, await who(req)));
     app.post('/api/app-drafts', { schema: { body: StartAppDraftRequestSchema } }, async (req, reply) => {

@@ -1,6 +1,6 @@
 /** `/api/app-drafts`: the app draft (Describe an app). Nothing is live until "Make it live". */
 import { z } from 'zod';
-import { AppDraftQuestionSchema, AppDraftAnswerSchema, AppDraftSchema } from '../app-draft/schema.ts';
+import { AppDraftAnswerSchema, AppDraftQuestionSchema, AppDraftSchema } from '../app-draft/schema.ts';
 import { PlanFailureSchema } from '../projects/plan-run.ts';
 
 export const APP_DRAFT_STATES = ['drafting', 'question', 'ready', 'failed', 'live'] as const;

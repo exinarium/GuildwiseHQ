@@ -29,7 +29,8 @@ const userTexts = (p: AppDraftPayload): string[] => [
 /** Turns Ada's text into the run result: a checked draft, her question, or `bad_output`. Never part of a draft. */
 export function appDraftResultFromText(p: AppDraftPayload, text: string): AppDraftRunResult {
   const answer = parseAppDraftAnswer(text);
-  if (!answer) return failed(p.requestId, 'bad_output', 'the answer was not an app draft in the expected format');
+  if (!answer)
+    return failed(p.requestId, 'bad_output', 'the answer was not an app draft in the expected format');
   if (answer.kind === 'question') {
     const q = answer.question.trim();
     if (!q.startsWith('I need to know') || q.length > 400)

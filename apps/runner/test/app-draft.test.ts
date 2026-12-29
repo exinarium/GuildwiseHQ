@@ -1,15 +1,15 @@
 import {
+  APP_DRAFT_EXAMPLES,
   APP_DRAFT_JSON_MARKER,
   APP_DRAFT_MESSAGE_TAG,
-  AppDraftRunResultSchema,
   type AppDraftPayload,
+  AppDraftRunResultSchema,
   LEAVE_REQUEST_EXAMPLE,
-  APP_DRAFT_EXAMPLES,
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { MockAdapter } from '../src/adapters/mock.ts';
 import type { RuntimeAdapter } from '../src/adapters/types.ts';
-import { appDraftResultFromText, AppDraftRuns, runAppDraft } from '../src/app-draft/draft.ts';
+import { AppDraftRuns, appDraftResultFromText, runAppDraft } from '../src/app-draft/draft.ts';
 import { renderAppDraftPrompt } from '../src/app-draft/instructions.ts';
 import { MOCK_APP_QUESTION } from '../src/app-draft/mock-drafts.ts';
 import { MockRuntimeConfigSchema } from '../src/config.ts';
@@ -68,7 +68,9 @@ describe('app.draft with the mock runtime', () => {
     expect(q).toMatchObject({ outcome: 'question', question: MOCK_APP_QUESTION });
     const r = await runAppDraft(
       deps,
-      payload('something [mock:vague]', { exchanges: [{ question: MOCK_APP_QUESTION, answer: 'Leave for staff' }] }),
+      payload('something [mock:vague]', {
+        exchanges: [{ question: MOCK_APP_QUESTION, answer: 'Leave for staff' }],
+      }),
     );
     expect(r.outcome).toBe('draft');
   });
@@ -92,7 +94,10 @@ describe('app.draft with the mock runtime', () => {
   });
 
   it('a runtime that is not set up fails as unavailable', async () => {
-    const r = await runAppDraft(setup(), payload('An app', { ada: { ...payload('x').ada, runtime: 'nope' } }));
+    const r = await runAppDraft(
+      setup(),
+      payload('An app', { ada: { ...payload('x').ada, runtime: 'nope' } }),
+    );
     expect(r).toMatchObject({ outcome: 'failed', code: 'runtime_unavailable' });
   });
 
@@ -107,10 +112,7 @@ describe('app.draft with the mock runtime', () => {
 
 describe('appDraftResultFromText', () => {
   it('refuses a question that does not start with the plan words', () => {
-    const r = appDraftResultFromText(
-      payload('x'),
-      `${APP_DRAFT_JSON_MARKER}\n{"question":"What is it?"}`,
-    );
+    const r = appDraftResultFromText(payload('x'), `${APP_DRAFT_JSON_MARKER}\n{"question":"What is it?"}`);
     expect(r.outcome).toBe('failed');
   });
   it('refuses text with no marker', () => {

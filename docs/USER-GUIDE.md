@@ -80,6 +80,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [4.31 Storage connections](#431-storage-connections)
   - [4.32 Forms, public links and personal links](#432-forms-public-links-and-personal-links)
   - [4.33 Journeys: a whole process on one record](#433-journeys-a-whole-process-on-one-record)
+  - [4.33a Describe an app](#433a-describe-an-app)
   - [4.34 The API: scoped keys for your own tools](#434-the-api-scoped-keys-for-your-own-tools)
 - [Discovery: from an idea to a PRD](#discovery-from-an-idea-to-a-prd)
 - [Boardroom: a debate with a Chair](#boardroom-a-debate-with-a-chair)
@@ -2205,6 +2206,22 @@ A **journey** is one complete process from trigger to outcome, made of workflows
 **On the desk.** Gates, timed-out waits and client links are desk items you can decide in place (4.5).
 
 > **In the app:** Help, "Journeys" (`/help/journeys`), and the video "Journeys".
+
+### 4.33a Describe an app
+
+**Describe an app** (a button in the header of **Journeys** and of **Apps & forms**) drafts a form and a journey from one description. Only the organization Owner and Admins who also own the project see it.
+
+**Ask.** The page **What should the app do?** has one field, **Your idea**, three examples to try (each fills the field), **Start from a template** (the journey templates) and **Draft the app**. Guildwise asks before it guesses and never gets more authority than it was given. Never write a password or a key in the text: it is refused.
+
+**Draft.** Ada writes the draft on your own computer, which must be online, with the AI runtime she already uses. The server makes no model call. The page **Draft: <name>** says "Generated from your description. Nothing is live yet." and shows four panels: the form, the journey steps, who does what, and cards and screens. What Guildwise did not guess is listed under **Needs your answer**: who approves, which workflow, where the answers are kept. **Make it live** waits until every one is answered. **Tweak** changes the draft with one more sentence and keeps the answers that still apply. A draft you leave is kept: open it again from **Your drafts**.
+
+**Open in designer** creates the form or the journey as a normal unpublished draft, with the same design tools as any other. From then on you change it there. **Make it live** creates and publishes the form and creates the journey, all or nothing, with your own rights. Press it twice and you get the same form and journey, not a second set. Then start a run from the journey.
+
+**If it does not work.** Each case has its own message: Ada is still drafting; no computer of yours is online; the AI sign-in on the computer has expired; the answer could not be used (nothing was created, **Try again**). On a phone the panels stack and every button still works.
+
+**What it cannot do yet.** Journeys have workflow, wait, approval, web hook and pull request review steps, and they run on one record (a client, a matter or a deal). A step cannot choose its path from a form answer, so "HR approves only when it is over 5 days" becomes "HR approves every request". An approver is the Owner, the Admins, the project owner or one named member, never "the manager of this person". There is no calendar step, no step that sends a chat message and no data table: the answers stay in the storage folder of the form. The form link goes to the project owner as a desk task. Where a wish does not fit, the draft says **Guildwise cannot do this part yet** and names the nearest thing that works, such as a web hook step you add in the journey designer.
+
+> **In the app:** the help panel on **Describe an app**.
 
 ### 4.34 The API: scoped keys for your own tools
 

@@ -18,14 +18,14 @@ import {
   type AppDraftState,
   type AppLiveResponse,
   applyAppDraftAnswers,
+  CEO_ROLE_KEY,
+  type CreateJourneyBody,
   canDescribeApp,
   carryAnswers,
-  CEO_ROLE_KEY,
   checkAppDraft,
-  type CreateJourneyBody,
+  PLAN_QUESTION_PREFIX,
   type PlanExchange,
   type PlanFailure,
-  PLAN_QUESTION_PREFIX,
 } from '@aom/shared';
 import type { Who } from '../auth/org-context.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
@@ -35,10 +35,10 @@ import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
-import { assertAuthor, createJourneyIn, validationFor } from './journeys.ts';
 import { createFormIn } from './forms.ts';
-import { getPublication, publishFormIn } from './public-forms.ts';
+import { assertAuthor, createJourneyIn, validationFor } from './journeys.ts';
 import { assertNoSecret, userComputers } from './project-plan.ts';
+import { getPublication, publishFormIn } from './public-forms.ts';
 
 const MAX_TWEAKS = 10;
 const MAX_EXCHANGES = 10;
@@ -150,7 +150,9 @@ async function cancelCommand(db: Queryable, d: Row): Promise<void> {
   if (!d.command_id) return;
   await exec(db, `UPDATE runner_commands SET payload='{}'::jsonb WHERE id=$1`, [d.command_id]);
   if (d.state === 'drafting' && d.workstation_id && d.request_id)
-    await enqueueRunnerCommand(db, d.workstation_id as string, 'app.draft.cancel', { requestId: d.request_id });
+    await enqueueRunnerCommand(db, d.workstation_id as string, 'app.draft.cancel', {
+      requestId: d.request_id,
+    });
 }
 
 function deliver(ctx: Ctx, dto: AppDraftDto): AppDraftDto {
@@ -246,7 +248,8 @@ async function inTx<T>(ctx: Ctx, fn: (db: Queryable) => Promise<T>): Promise<T> 
     await client.query('BEGIN');
     const r = await fn(client);
     await client.query('COMMIT');
-    if (r && typeof r === 'object' && 'state' in r && 'computer' in r) deliver(ctx, r as unknown as AppDraftDto);
+    if (r && typeof r === 'object' && 'state' in r && 'computer' in r)
+      deliver(ctx, r as unknown as AppDraftDto);
     return r;
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
@@ -331,9 +334,11 @@ export async function tweakAppDraft(
     assertEditable(d, input.version);
     if (d.form_opened_at && d.journey_opened_at)
       throw conflict('draft_in_designer', 'both parts are in the designers: change them there');
-    if (!draftOf(d) && d.state !== 'failed') throw conflict('draft_not_ready', 'there is no draft to change yet');
+    if (!draftOf(d) && d.state !== 'failed')
+      throw conflict('draft_not_ready', 'there is no draft to change yet');
     const tweaks = [...(d.tweaks as string[]), input.text];
-    if (tweaks.length > MAX_TWEAKS) throw unprocessable('too_many_tweaks', 'too many changes: start a new draft');
+    if (tweaks.length > MAX_TWEAKS)
+      throw unprocessable('too_many_tweaks', 'too many changes: start a new draft');
     await cancelCommand(db, d);
     await exec(db, 'UPDATE app_drafts SET tweaks=$2 WHERE id=$1', [id, JSON.stringify(tweaks)]);
     await sendAppDraftRequest(ctx, db, { ...d, tweaks, state: 'ready' });
@@ -383,10 +388,15 @@ export async function answerAppDraft(
     const draft = draftOf(d);
     if (d.state !== 'ready' || !draft) throw conflict('draft_not_ready', 'the draft is not ready');
     const q = draft.questions.find((x) => x.key === input.key);
-    if (!q || q.kind !== input.answer.kind) throw unprocessable('unknown_question', 'that question is not open');
+    if (!q || q.kind !== input.answer.kind)
+      throw unprocessable('unknown_question', 'that question is not open');
     const a = input.answer;
     const ch = await choicesFor(db, d);
-    if (a.kind === 'approver' && a.approver.kind === 'member' && !(await activeMember(db, who.orgId, a.approver.userId)))
+    if (
+      a.kind === 'approver' &&
+      a.approver.kind === 'member' &&
+      !(await activeMember(db, who.orgId, a.approver.userId))
+    )
       throw unprocessable('unknown_member', 'choose a member of the organization');
     if (a.kind === 'workflow' && !ch.workflows.some((w) => w.key === a.workflowKey))
       throw unprocessable('unknown_workflow', 'choose a workflow enabled in the project');
@@ -451,7 +461,8 @@ export async function openAppDraftPart(
   assertManager(who);
   return withAppendTx(ctx.pool, async (tx) => {
     const d = await load(tx, who, id, true);
-    if (d.state !== 'ready' && d.state !== 'live') throw conflict('draft_not_ready', 'the draft is not ready');
+    if (d.state !== 'ready' && d.state !== 'live')
+      throw conflict('draft_not_ready', 'the draft is not ready');
     if (part === 'form') {
       await openFormIn(ctx, tx, who, d);
       return { id: d.form_id as string };
@@ -482,12 +493,14 @@ export async function makeAppLive(
   assertManager(who);
   const out = await withAppendTx(ctx.pool, async (tx) => {
     const d = await load(tx, who, id, true);
-    if (d.state === 'live') return { created: false, formId: d.form_id as string, journeyId: d.journey_id as string };
+    if (d.state === 'live')
+      return { created: false, formId: d.form_id as string, journeyId: d.journey_id as string };
     if (d.version !== input.version) throw conflict('draft_changed', 'the draft changed; reload it');
     if (d.state !== 'ready') throw conflict('draft_not_ready', 'the draft is not ready');
     const draft = draftOf(d) as AppDraft;
     const { form, journey, open } = applyAppDraftAnswers(draft, answersOf(d));
-    if (open.length) throw conflict('questions_open', 'Answer every question first.', { keys: open.map((q) => q.key) });
+    if (open.length)
+      throw conflict('questions_open', 'Answer every question first.', { keys: open.map((q) => q.key) });
     // the form (created here unless the designer already has it), then published with the existing publish rules
     if (!d.form_opened_at) await createFormIn(ctx, tx, who, form, { formId: d.form_id as string });
     await publishFormIn(ctx, tx, who, d.form_id as string);
@@ -495,7 +508,9 @@ export async function makeAppLive(
       const body: CreateJourneyBody = { projectId: d.project_id as string, definition: journey };
       const made = await createJourneyIn(ctx, tx, who, body, { journeyId: d.journey_id as string });
       if (made.validation.errors.length)
-        throw unprocessable('journey_invalid', 'the journey cannot run yet', { issues: made.validation.errors });
+        throw unprocessable('journey_invalid', 'the journey cannot run yet', {
+          issues: made.validation.errors,
+        });
     } else {
       // opened in the designer: the designer owns it; it must still be able to run
       const project = await loadVisibleProject(tx, who.userId, d.project_id as string);
@@ -507,7 +522,8 @@ export async function makeAppLive(
       );
       if (!j) throw notFound('journey not found');
       const v = await validationFor(tx, project, j.definition);
-      if (v.errors.length) throw unprocessable('journey_invalid', 'the journey cannot run yet', { issues: v.errors });
+      if (v.errors.length)
+        throw unprocessable('journey_invalid', 'the journey cannot run yet', { issues: v.errors });
     }
     await exec(
       tx,

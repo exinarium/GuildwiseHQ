@@ -50,7 +50,11 @@ export async function runAdaReadOnly(
   const gate = adapter.accountGate?.('main');
   if (gate && gate.state !== 'ok') {
     const code: PlanFailure =
-      gate.state === 'login' ? 'signed_out' : gate.state === 'limited' ? 'usage_limit' : 'runtime_unavailable';
+      gate.state === 'login'
+        ? 'signed_out'
+        : gate.state === 'limited'
+          ? 'usage_limit'
+          : 'runtime_unavailable';
     return fail(code, `the ${r.ada.runtime} account is not available (${gate.state})`);
   }
   if (!adapter.startChat) return fail('runtime_unavailable', `${r.ada.runtime} cannot draft ${r.what}`);
@@ -74,7 +78,9 @@ export async function runAdaReadOnly(
     fail(why, why === 'timeout' ? 'drafting took too long' : 'drafting was stopped');
   try {
     await Promise.all(
-      [sandbox.home, sandbox.configDir, sandbox.scratch, sandbox.tmp].map((d) => mkdir(d, { recursive: true })),
+      [sandbox.home, sandbox.configDir, sandbox.scratch, sandbox.tmp].map((d) =>
+        mkdir(d, { recursive: true }),
+      ),
     );
     if (stop) return stopped(stop);
     if (adapter.instructionStyle !== 'tools') await adapter.writeInstructions(sandbox, r.instructions);

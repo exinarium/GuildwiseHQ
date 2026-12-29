@@ -54,6 +54,7 @@ import {
   applyAgentTestRunResult,
 } from '../commands/agent-test-runs.ts';
 import { clearAiPlanChoicesOnNewSignIn } from '../commands/ai-plans.ts';
+import { applyAppDraftResult } from '../commands/app-drafts.ts';
 import {
   appIdentityAlertEvents,
   appIdentityFailureText,
@@ -128,7 +129,6 @@ import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-
 import { applySplitNoticeResult } from '../commands/pr-size-check.ts';
 import { applyCommitStatusResult } from '../commands/pr-size-status.ts';
 import { applyPreflightReport } from '../commands/preflight.ts';
-import { applyAppDraftResult } from '../commands/app-drafts.ts';
 import { applyPlanResult } from '../commands/project-plan.ts';
 import { syncProviderAccountNotices } from '../commands/provider-account-notices.ts';
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';

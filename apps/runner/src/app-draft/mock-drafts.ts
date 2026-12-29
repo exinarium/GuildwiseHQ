@@ -1,7 +1,7 @@
 import {
   APP_DRAFT_JSON_MARKER,
-  AppDraftFactsSchema,
   type AppDraft,
+  AppDraftFactsSchema,
   PLAN_QUESTION_PREFIX,
   sampleAppDraft,
 } from '@aom/shared';
@@ -25,11 +25,13 @@ export function mockAppDraftReply(message: string): string {
   if (want.includes('[mock:bad-json]')) return say('this is not json');
   if (want.includes('[mock:bad-shape]')) return say('{"hello":"world"}');
   if (!facts.success) return say('{"hello":"no facts"}');
-  if (want.includes('[mock:vague]') && !/Q: /.test(message)) return say(JSON.stringify({ question: MOCK_APP_QUESTION }));
+  if (want.includes('[mock:vague]') && !/Q: /.test(message))
+    return say(JSON.stringify({ question: MOCK_APP_QUESTION }));
   const draft: AppDraft = sampleAppDraft(want.replace(/\[mock:[a-z-]+\]/g, '').trim(), facts.data);
   if (want.includes('[mock:bad-form]')) draft.form.fields.push({ ...draft.form.fields[0] } as never);
   if (want.includes('[mock:bad-journey]')) draft.journey.firstStepId = 'nowhere';
-  if (want.includes('[mock:secret]')) draft.summary = 'The password: hunter2hunter2 and key sk-abcdefghijklmnopqrstuvwxyz123456';
+  if (want.includes('[mock:secret]'))
+    draft.summary = 'The password: hunter2hunter2 and key sk-abcdefghijklmnopqrstuvwxyz123456';
   if (want.includes('[mock:unknown-person]')) {
     const g = draft.journey.steps.find((s) => s.kind === 'gate');
     if (g?.kind === 'gate') g.approver = { kind: 'member', userId: NOBODY };

@@ -46,7 +46,8 @@ const formWait = (id: string, label: string, formId: string) =>
     duration: { amount: 5, unit: 'days' },
     onTimeout: REMIND,
   }) as const;
-const gate = (id: string, label: string, question: string) => ({ kind: 'gate', id, label, question }) as const;
+const gate = (id: string, label: string, question: string) =>
+  ({ kind: 'gate', id, label, question }) as const;
 let hid = 0;
 const hand = (from: string, on: string, to: string) =>
   ({ id: `h${++hid}`, from, on, to }) as JourneyDefinition['handoffs'][number];
@@ -62,7 +63,13 @@ export function sampleAppDraft(description: string, facts: AppDraftFacts): AppDr
       name: 'Leave requests',
       summary: 'Staff ask for leave; the manager and HR approve.',
       form: form('Leave request', [
-        { type: 'dropdown', id: 'leave_type', label: 'Type of leave', required: true, options: ['Annual', 'Sick', 'Family', 'Unpaid'] },
+        {
+          type: 'dropdown',
+          id: 'leave_type',
+          label: 'Type of leave',
+          required: true,
+          options: ['Annual', 'Sick', 'Family', 'Unpaid'],
+        },
         { type: 'date', id: 'start_date', label: 'First day', required: true },
         { type: 'number', id: 'days', label: 'Number of days', required: true, min: 1 },
         longText('reason', 'Reason', false),
@@ -99,7 +106,11 @@ export function sampleAppDraft(description: string, facts: AppDraftFacts): AppDr
       ...base,
       name: 'Client onboarding',
       summary: 'A client fills in an intake form, an admin approves, a check-in form follows.',
-      form: form('Client intake', [text('company', 'Company name'), text('contact', 'Contact person'), longText('about', 'About the company', false)]),
+      form: form('Client intake', [
+        text('company', 'Company name'),
+        text('contact', 'Contact person'),
+        longText('about', 'About the company', false),
+      ]),
       journey: {
         name: 'Client onboarding',
         description: '',
@@ -107,7 +118,13 @@ export function sampleAppDraft(description: string, facts: AppDraftFacts): AppDr
         firstStepId: 's1',
         steps: [
           formWait('s1', 'Intake form', f),
-          { kind: 'gate', id: 's2', label: 'Admin checks', question: 'Is the intake complete?', approver: { kind: 'org_role', role: 'admin' } },
+          {
+            kind: 'gate',
+            id: 's2',
+            label: 'Admin checks',
+            question: 'Is the intake complete?',
+            approver: { kind: 'org_role', role: 'admin' },
+          },
           { kind: 'wait', id: 's3', label: 'Two days later', duration: { amount: 2, unit: 'days' } },
           formWait('s4', 'Check-in form', f),
         ],
@@ -127,7 +144,13 @@ export function sampleAppDraft(description: string, facts: AppDraftFacts): AppDr
       summary: 'Customers report a problem; a teammate approves the fix; a workflow handles it.',
       form: form('Report a problem', [
         text('subject', 'What is wrong?'),
-        { type: 'radio', id: 'urgency', label: 'How urgent is it?', required: true, options: ['Low', 'Normal', 'Urgent'] },
+        {
+          type: 'radio',
+          id: 'urgency',
+          label: 'How urgent is it?',
+          required: true,
+          options: ['Low', 'Normal', 'Urgent'],
+        },
       ]),
       journey: {
         name: 'Support triage',
@@ -151,7 +174,11 @@ export function sampleAppDraft(description: string, facts: AppDraftFacts): AppDr
     ...base,
     name: 'Quote requests',
     summary: 'A client asks for a quote; you approve or turn it down.',
-    form: form('Quote request', [text('job', 'The job'), { type: 'date', id: 'deadline', label: 'Deadline', required: true }, { type: 'number', id: 'budget', label: 'Budget', required: false, min: 0 }]),
+    form: form('Quote request', [
+      text('job', 'The job'),
+      { type: 'date', id: 'deadline', label: 'Deadline', required: true },
+      { type: 'number', id: 'budget', label: 'Budget', required: false, min: 0 },
+    ]),
     journey: {
       name: 'Quote requests',
       description: '',
@@ -159,7 +186,13 @@ export function sampleAppDraft(description: string, facts: AppDraftFacts): AppDr
       firstStepId: 's1',
       steps: [
         formWait('s1', 'Quote request form', f),
-        { kind: 'gate', id: 's2', label: 'I review the quote', question: 'Do you take this job?', approver: { kind: 'project_owner' } },
+        {
+          kind: 'gate',
+          id: 's2',
+          label: 'I review the quote',
+          question: 'Do you take this job?',
+          approver: { kind: 'project_owner' },
+        },
       ],
       handoffs: [hand('s1', 'done', 's2'), hand('s2', 'approved', 'end'), hand('s2', 'rejected', 'end')],
     },
