@@ -128,6 +128,7 @@ import { applyPrReviewPostResult, applyPrReviewRunResult } from '../commands/pr-
 import { applySplitNoticeResult } from '../commands/pr-size-check.ts';
 import { applyCommitStatusResult } from '../commands/pr-size-status.ts';
 import { applyPreflightReport } from '../commands/preflight.ts';
+import { applyAppDraftResult } from '../commands/app-drafts.ts';
 import { applyPlanResult } from '../commands/project-plan.ts';
 import { syncProviderAccountNotices } from '../commands/provider-account-notices.ts';
 import { applyPromoteResult, applyProviderKeyResult } from '../commands/provider-keys.ts';
@@ -925,7 +926,11 @@ export class RunnerHandlers {
       // Terminal: the stored answer is what the page polls; the address is blanked from the queue.
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
       await applyRepoInspectResult(this.ctx, cmd.payload, msg.ok, msg.result);
-    } else if (cmd?.type === 'project.plan.cancel') {
+    } else if (cmd?.type === 'app.draft') {
+      // Terminal: Ada's draft, her question or a failure goes on the draft (checked again; a late result is ignored).
+      await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      await applyAppDraftResult(this.ctx, cmd.payload, msg.ok, msg.result);
+    } else if (cmd?.type === 'project.plan.cancel' || cmd?.type === 'app.draft.cancel') {
       await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
     } else if (cmd?.type === 'pr_review.run') {
       // Terminal: a timeout or a failure is recorded as it is (never redelivered: a second run would be a second review).

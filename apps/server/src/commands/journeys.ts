@@ -28,7 +28,7 @@ import {
 
 /** Journeys: the definitions, the shared record and the instances (the runtime that moves them is journey-runtime.ts). */
 
-async function validationFor(db: Queryable, project: Row, def: JourneyDefinition) {
+export async function validationFor(db: Queryable, project: Row, def: JourneyDefinition) {
   const enabled = (await enabledWorkflows(db, project)).map((e) => e.workflowKey);
   const forms = await rows(
     db,
@@ -41,7 +41,7 @@ async function validationFor(db: Queryable, project: Row, def: JourneyDefinition
   });
 }
 
-function assertAuthor(project: Row): void {
+export function assertAuthor(project: Row): void {
   if (project.my_role !== 'owner')
     throw forbidden('only the project owner and the organization Owner and Admins can edit journeys');
 }
@@ -98,8 +98,18 @@ export async function getJourney(ctx: Ctx, who: Who, id: string, version?: numbe
   };
 }
 
-export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
-  const project = await loadVisibleProject(ctx.pool, who.userId, body.projectId);
+/**
+ * Creates a journey inside the caller's transaction (version 1). `journeyId` is reserved by the caller (Describe an app)
+ * or generated here. Only the project owner (and the org Owner and Admins) may.
+ */
+export async function createJourneyIn(
+  ctx: Ctx,
+  tx: Tx,
+  who: Who,
+  body: CreateJourneyBody,
+  opts: { journeyId?: string } = {},
+) {
+  const project = await loadVisibleProject(tx, who.userId, body.projectId);
   assertAuthor(project);
   let def: JourneyDefinition;
   if (body.templateId) {
@@ -107,9 +117,16 @@ export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody)
     if (!t) throw notFound('template not found');
     def = JourneyDefinitionSchema.parse(structuredClone(t.definition));
   } else def = JourneyDefinitionSchema.parse(body.definition);
-  const id = randomUUID();
-  await ctx.store.append([savedEvent(id, project, def, 1, who.userId)]);
-  return { id, version: 1, validation: await validationFor(ctx.pool, project, def) };
+  const id = opts.journeyId ?? randomUUID();
+  await ctx.store.append([savedEvent(id, project, def, 1, who.userId)], { tx });
+  return { id, version: 1, validation: await validationFor(tx, project, def), project };
+}
+
+export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
+  const { id, version, validation } = await withAppendTx(ctx.pool, (tx) =>
+    createJourneyIn(ctx, tx, who, body),
+  );
+  return { id, version, validation };
 }
 
 const savedEvent = (

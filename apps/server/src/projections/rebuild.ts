@@ -159,6 +159,11 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     table: 'project_plan_drafts',
     restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
   },
+  // App drafts (migration 3085): the user's draft, answers and reserved ids until "Make it live"; kept over a rebuild.
+  {
+    table: 'app_drafts',
+    restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
+  },
   // What a runner found when it read a repository (migration 3052): operational, written by the runner's answer.
   {
     table: 'repo_inspections',

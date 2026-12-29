@@ -15,8 +15,8 @@ import {
 } from '@aom/shared';
 import type { Who } from '../auth/org-context.ts';
 import type { Ctx } from '../context.ts';
-import { iso, one, rows } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { iso, one, type Queryable, rows } from '../db/sql.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
 import { ANSWERS_LABELS, queueFormUploadCleanup, storingGraceMs } from '../public-forms/cleanup.ts';
 import { newLinkId, newPublicId, signClientLink } from '../public-forms/tokens.ts';
@@ -37,14 +37,14 @@ export function destinationsOf(def: FormDefinition, onlyFiles?: ReadonlySet<stri
   return out;
 }
 
-async function latestDefinition(ctx: Ctx, orgId: string, formId: string) {
-  const f = await one(ctx.pool, 'SELECT status, latest_version FROM forms WHERE id=$1 AND org_id=$2', [
+async function latestDefinition(db: Queryable, orgId: string, formId: string) {
+  const f = await one(db, 'SELECT status, latest_version FROM forms WHERE id=$1 AND org_id=$2', [
     formId,
     orgId,
   ]);
   if (!f) throw notFound('form not found');
   const v = await one(
-    ctx.pool,
+    db,
     'SELECT definition FROM form_versions WHERE form_id=$1 AND org_id=$2 AND version=$3',
     [formId, orgId, f.latest_version],
   );
@@ -57,10 +57,10 @@ async function latestDefinition(ctx: Ctx, orgId: string, formId: string) {
 }
 
 /** Active connections of the org among these ids, with their workstation and health. */
-async function connectionsOf(ctx: Ctx, orgId: string, ids: string[]) {
+async function connectionsOf(db: Queryable, orgId: string, ids: string[]) {
   if (ids.length === 0) return new Map<string, { workstationId: string; state: string | null }>();
   const r = await rows(
-    ctx.pool,
+    db,
     `SELECT c.id, c.workstation_id, h.state
        FROM storage_connections c LEFT JOIN storage_connection_health h ON h.connection_id = c.id
       WHERE c.org_id=$1 AND c.status='active' AND c.id = ANY($2::uuid[])`,
@@ -75,10 +75,10 @@ async function connectionsOf(ctx: Ctx, orgId: string, ids: string[]) {
 }
 
 /** Everything that stops a form taking submissions, or may: used by publish (blocking) and the panel (warnings). */
-async function assess(ctx: Ctx, orgId: string, def: FormDefinition) {
+async function assess(ctx: Ctx, db: Queryable, orgId: string, def: FormDefinition) {
   const dest = destinationsOf(def);
   const conns = await connectionsOf(
-    ctx,
+    db,
     orgId,
     dest.flatMap((d) => (d.connectionId ? [d.connectionId] : [])),
   );
@@ -110,12 +110,12 @@ async function assess(ctx: Ctx, orgId: string, def: FormDefinition) {
 }
 
 export async function getPublication(ctx: Ctx, orgId: string, formId: string): Promise<FormPublicationDto> {
-  const form = await latestDefinition(ctx, orgId, formId);
+  const form = await latestDefinition(ctx.pool, orgId, formId);
   const p = await one(ctx.pool, 'SELECT * FROM form_publications WHERE form_id=$1 AND org_id=$2', [
     formId,
     orgId,
   ]);
-  const a = await assess(ctx, orgId, form.definition);
+  const a = await assess(ctx, ctx.pool, orgId, form.definition);
   const warnings: FormPublicationDto['warnings'] = [];
   const add = (code: FormPublicationWarning, fields: string[]) => {
     if (fields.length) warnings.push({ code, fields });
@@ -138,7 +138,7 @@ export async function getPublication(ctx: Ctx, orgId: string, formId: string): P
 
 const append = (
   ctx: Ctx,
-  tx: Parameters<Parameters<typeof withAppendTx>[1]>[0],
+  tx: Tx,
   who: Who,
   formId: string,
   event: any,
@@ -148,11 +148,14 @@ const append = (
     { tx },
   );
 
-/** Publish the latest version (also "Publish changes": the same public id, a newer version). */
-export async function publishForm(ctx: Ctx, who: Who, formId: string): Promise<FormPublicationDto> {
-  const form = await latestDefinition(ctx, who.orgId, formId);
+/**
+ * Publishes the latest version inside the caller's transaction (Describe an app publishes the form it just created).
+ * Refuses as `publishForm` does: an archived form, a missing destination, no usable file type.
+ */
+export async function publishFormIn(ctx: Ctx, tx: Tx, who: Who, formId: string): Promise<void> {
+  const form = await latestDefinition(tx, who.orgId, formId);
   if (form.status === 'archived') throw conflict('form_archived', 'An archived form cannot be published.');
-  const a = await assess(ctx, who.orgId, form.definition);
+  const a = await assess(ctx, tx, who.orgId, form.definition);
   if (a.missing.length)
     throw conflict(
       'destination_missing',
@@ -163,26 +166,29 @@ export async function publishForm(ctx: Ctx, who: Who, formId: string): Promise<F
     throw conflict('unsupported_file_types', 'A file field accepts no file type that public forms allow.', {
       fields: a.unusable,
     });
-  await withAppendTx(ctx.pool, async (tx) => {
-    const existing = await one(tx, 'SELECT public_id FROM form_publications WHERE form_id=$1 FOR UPDATE', [
+  const existing = await one(tx, 'SELECT public_id FROM form_publications WHERE form_id=$1 FOR UPDATE', [
+    formId,
+  ]);
+  await append(ctx, tx, who, formId, {
+    type: 'FormPublished',
+    payload: {
       formId,
-    ]);
-    await append(ctx, tx, who, formId, {
-      type: 'FormPublished',
-      payload: {
-        formId,
-        orgId: who.orgId,
-        publicId: existing?.public_id ?? newPublicId(),
-        version: form.latestVersion,
-        by: who.userId,
-      },
-    });
+      orgId: who.orgId,
+      publicId: existing?.public_id ?? newPublicId(),
+      version: form.latestVersion,
+      by: who.userId,
+    },
   });
+}
+
+/** Publish the latest version (also "Publish changes": the same public id, a newer version). */
+export async function publishForm(ctx: Ctx, who: Who, formId: string): Promise<FormPublicationDto> {
+  await withAppendTx(ctx.pool, (tx) => publishFormIn(ctx, tx, who, formId));
   return getPublication(ctx, who.orgId, formId);
 }
 
 export async function unpublishForm(ctx: Ctx, who: Who, formId: string): Promise<FormPublicationDto> {
-  await latestDefinition(ctx, who.orgId, formId);
+  await latestDefinition(ctx.pool, who.orgId, formId);
   await withAppendTx(ctx.pool, async (tx) => {
     const p = await one(
       tx,
@@ -200,7 +206,7 @@ export async function unpublishForm(ctx: Ctx, who: Who, formId: string): Promise
 
 /** A new public id: the old URL (and every printed QR code) stops working. */
 export async function resetPublicLink(ctx: Ctx, who: Who, formId: string): Promise<FormPublicationDto> {
-  await latestDefinition(ctx, who.orgId, formId);
+  await latestDefinition(ctx.pool, who.orgId, formId);
   await withAppendTx(ctx.pool, async (tx) => {
     const p = await one(
       tx,
@@ -322,7 +328,7 @@ export async function createClientLink(
   formId: string,
   input: CreateClientLink,
 ): Promise<ClientLinkDto> {
-  await latestDefinition(ctx, who.orgId, formId);
+  await latestDefinition(ctx.pool, who.orgId, formId);
   const p = await one(
     ctx.pool,
     'SELECT public_id, status FROM form_publications WHERE form_id=$1 AND org_id=$2',
@@ -352,7 +358,7 @@ export async function createClientLink(
 }
 
 export async function listClientLinks(ctx: Ctx, orgId: string, formId: string): Promise<ClientLinkDto[]> {
-  await latestDefinition(ctx, orgId, formId);
+  await latestDefinition(ctx.pool, orgId, formId);
   const p = await one(
     ctx.pool,
     'SELECT public_id, status FROM form_publications WHERE form_id=$1 AND org_id=$2',
@@ -391,7 +397,7 @@ export async function listSubmissions(
   formId: string,
   before?: string,
 ): Promise<{ submissions: FormSubmissionDto[]; nextCursor: string | null }> {
-  await latestDefinition(ctx, orgId, formId);
+  await latestDefinition(ctx.pool, orgId, formId);
   const r = await rows(
     ctx.pool,
     `SELECT s.*, l.reference FROM form_submissions s LEFT JOIN form_client_links l ON l.id = s.link_id

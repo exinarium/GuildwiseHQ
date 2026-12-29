@@ -19,6 +19,7 @@ import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { writeResearchIndex } from '../commands/convert.ts';
 import { onMergeLanded, seedProjectGraphsOfProject } from '../commands/graph.ts';
 import { dispatchOrgGraph } from '../commands/org-graph.ts';
+import { failAppDraftsOffline } from '../commands/app-drafts.ts';
 import { failPlanDraftsOffline } from '../commands/project-plan.ts';
 import { failInspectionsOfWorkstation } from '../commands/repo-inspections.ts';
 import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
@@ -174,7 +175,10 @@ export class RunnerGateway {
       if (gone) ctx.services.storage.onDisconnect(gone.workstationId);
       if (gone) ctx.services.direct.onDisconnect(gone.workstationId);
       // Plan drafts waiting for Ada on this computer fail as "offline" (the user sees Try again).
-      if (gone) void failPlanDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+      if (gone) {
+        void failPlanDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+        void failAppDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+      }
       chain = chain.then(async () => {
         const c = conn as RunnerConn | null;
         if (!c || this.closing) return;

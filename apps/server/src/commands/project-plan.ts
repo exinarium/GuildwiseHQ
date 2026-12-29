@@ -57,7 +57,7 @@ function assertManager(org: PlanOrg): void {
     throw forbidden('only the organization Owner and Admins can create projects');
 }
 
-function assertNoSecret(...texts: (string | undefined)[]): void {
+export function assertNoSecret(...texts: (string | undefined)[]): void {
   if (texts.some((t) => t && planTextHasSecret(t))) throw unprocessable('plan_secret', PLAN_SECRET_MESSAGE);
 }
 
@@ -67,7 +67,7 @@ const sourceTexts = (s: PlanSource): (string | undefined)[] =>
   s.kind === 'sentence' || s.kind === 'starting_point' ? [s.text] : s.kind === 'starter' ? [s.starterId] : [];
 
 /** The caller's active computers that work for the organization, most recently seen first. */
-async function userComputers(
+export async function userComputers(
   db: Queryable,
   userId: string,
   orgId: string,

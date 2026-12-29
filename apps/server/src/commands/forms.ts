@@ -58,13 +58,26 @@ function appendVersion(ctx: Ctx, tx: Tx, who: Who, formId: string, version: numb
   );
 }
 
-export async function createForm(ctx: Ctx, who: Who, input: unknown): Promise<FormDto> {
+/**
+ * Creates a form inside the caller's transaction (version 1). `formId` is reserved by the caller (Describe an app) or
+ * generated here. Returns the id.
+ */
+export async function createFormIn(
+  ctx: Ctx,
+  tx: Tx,
+  who: Who,
+  input: unknown,
+  opts: { formId?: string } = {},
+): Promise<string> {
   const def = checked(input);
-  const formId = randomUUID();
-  await withAppendTx(ctx.pool, async (tx) => {
-    await checkLogo(tx, who.orgId, def);
-    await appendVersion(ctx, tx, who, formId, 1, def);
-  });
+  const formId = opts.formId ?? randomUUID();
+  await checkLogo(tx, who.orgId, def);
+  await appendVersion(ctx, tx, who, formId, 1, def);
+  return formId;
+}
+
+export async function createForm(ctx: Ctx, who: Who, input: unknown): Promise<FormDto> {
+  const formId = await withAppendTx(ctx.pool, (tx) => createFormIn(ctx, tx, who, input));
   return getForm(ctx.pool, who.orgId, formId);
 }
 

@@ -154,6 +154,7 @@ import { platformSettingsRoutes } from './routes/platform-settings.ts';
 import { platformTeamRoutes } from './routes/platform-team.ts';
 import { playbookRoutes } from './routes/playbooks.ts';
 import { prReplayRoutes } from './routes/pr-replays.ts';
+import { appDraftRoutes } from './routes/app-drafts.ts';
 import { projectPlanRoutes } from './routes/project-plan.ts';
 import { projectWorkflowRoutes } from './routes/project-workflows.ts';
 import { projectRoutes } from './routes/projects.ts';
@@ -711,6 +712,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cloudRoutes(ctx));
   await app.register(projectRoutes(ctx));
   await app.register(projectPlanRoutes(ctx));
+  await app.register(appDraftRoutes(ctx));
   await app.register(bootstrapRoutes(ctx));
   await app.register(repoInspectionRoutes(ctx));
   await app.register(prReplayRoutes(ctx));
