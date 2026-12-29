@@ -164,6 +164,8 @@ export const ClaimReleaseReason = z.enum([
   'member_removed',
   'org_cancelled',
   'agent_moved',
+  /** A builder's unfinished shift (`aom continue`): the card stays queued in Build on the same branch. */
+  'continue',
 ]);
 export type ClaimReleaseReason = z.infer<typeof ClaimReleaseReason>;
 

@@ -81,6 +81,7 @@ import { markAccountOut } from './claude-accounts.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
 import { applyConsultReport, recordConsultationRefusal, recordConsultShiftMissed } from './consultations.ts';
+import { continueAllowedAt } from './continue.ts';
 import {
   applyDesignReview,
   designHandoffEvents,
@@ -268,6 +269,25 @@ export async function releaseClaimEvents(
 
 // ------------------------------------------------------------------------------------- reports
 
+/**
+ * `aom continue`: a builder's unfinished shift. The note goes on the thread and the claim is released; the card stays
+ * queued in its build stage on the same branch, so the next shift goes on. No question, no desk item, no handoff.
+ */
+async function continueCard(ctx: Ctx, tx: Tx, card: Row, agent: Row, note: string): Promise<ReportResult> {
+  const wf = await loadWorkflowById(tx, card.workflow_version_id);
+  if (!wf) return { accepted: false, error: 'workflow definition is missing' };
+  if (!continueAllowedAt(getStage(wf.definition, card.stage)))
+    return { accepted: false, error: '`aom continue` is for a build stage only: hand off or ask instead' };
+  const message = cardMessage(
+    card,
+    { kind: 'agent', agentId: agent.id },
+    'comment',
+    `Not finished; the next build shift goes on on this branch.\n\n${note}`,
+  );
+  await ctx.store.append(await releaseClaimEvents(tx, card, 'continue', null, null, [message]), { tx });
+  return { accepted: true, message: 'The card stays in Build; the next shift continues on this branch.' };
+}
+
 export async function applyShiftReport(
   ctx: Ctx,
   tx: Tx,
@@ -326,6 +346,7 @@ export async function applyShiftReport(
     return { accepted: true };
   }
   if (report.kind === 'question') return raiseQuestion(ctx, tx, shift, card, agent, report);
+  if (report.kind === 'continue') return continueCard(ctx, tx, card, agent, report.note);
   if (report.kind !== 'outcome')
     return { accepted: false, error: '`aom answer` and `aom escalate` are for question shifts only' };
 

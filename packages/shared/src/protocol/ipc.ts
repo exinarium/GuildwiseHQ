@@ -86,6 +86,13 @@ export const ConsultReportSchema = z.object({
 });
 export type ConsultReport = z.infer<typeof ConsultReportSchema>;
 
+/** A builder's unfinished shift: the work so far is committed, the card stays in Build and the next shift goes on. */
+export const ContinueReportSchema = z.object({
+  kind: z.literal('continue'),
+  note: z.string().min(1).max(20000),
+});
+export type ContinueReport = z.infer<typeof ContinueReportSchema>;
+
 export const ShiftReportSchema = z.discriminatedUnion('kind', [
   OutcomeReportSchema,
   QuestionReportSchema,
@@ -95,6 +102,7 @@ export const ShiftReportSchema = z.discriminatedUnion('kind', [
   /** ... or passes it on along the escalation chain (`aom escalate`). */
   EscalateReportSchema,
   ConsultReportSchema,
+  ContinueReportSchema,
 ]);
 export type ShiftReport = z.infer<typeof ShiftReportSchema>;
 
@@ -104,6 +112,7 @@ export const isTerminalReport = (r: ShiftReport): boolean =>
   r.kind === 'answer' ||
   r.kind === 'escalate' ||
   r.kind === 'consult' ||
+  r.kind === 'continue' ||
   (r.kind === 'question' && r.blocking);
 
 /** One assumption of a design made before the card's dependencies landed (owner decision #80). */

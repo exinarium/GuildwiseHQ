@@ -447,6 +447,11 @@ export const ShiftBriefSchema = z.object({
       }),
     ),
     maxShiftMinutes: z.number().int().positive(),
+    /**
+     * The server takes `aom continue` at this stage (a build stage): an unfinished shift ends without a question.
+     * Absent: an older server or another stage; the command is not offered.
+     */
+    continueAllowed: z.boolean().optional(),
   }),
   /** Contract addition: who is being briefed (the instructions open with this). */
   agent: z.object({
