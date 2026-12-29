@@ -361,6 +361,30 @@ describe('the Help centre', () => {
       'sudo dnf remove guildwise',
     ])
       expect(text, want).toContain(want);
+    // since the uninstall tells Guildwise, retiring by hand is only for an offline computer or an older server
+    expect(text).toContain('The computer leaves Guildwise by itself.');
+    expect(text).toContain('only needed when the computer was offline');
+    expect(text).toContain('the server is older');
+    expect(text).not.toContain('cannot tell Guildwise');
+  });
+
+  it('names the 2.0 path to the Computers page, not the old sidebar group', () => {
+    const md = (articleBySlug('workstations-and-installer')?.sections ?? []).map((s) => s.text).join('\n');
+    expect(md).not.toContain('sidebar: Organization');
+    expect(md).toContain('Go to Settings > Computers and click Add a computer');
+  });
+
+  it('gives restart commands for both kinds of install in troubleshooting and cloud computers', () => {
+    const text = (slug: string) => (articleBySlug(slug)?.sections ?? []).map((s) => s.text).join('\n');
+    const t = text('troubleshooting');
+    expect(t).toContain('sudo systemctl restart guildwise-runner');
+    expect(t).toContain('sudo launchctl kickstart -k system/com.guildwisehq.runner');
+    expect(t).toContain('systemctl --user restart aom-runner');
+    expect(t).toContain('launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner');
+    expect(t).not.toContain('logging out and in again');
+    const c = text('cloud-workstations');
+    expect(c).toContain('sudo systemctl restart guildwise-runner');
+    expect(c).toContain('if the Guildwise app runs in your own account');
   });
 
   it('renders the Uninstalling section at its anchor', async () => {

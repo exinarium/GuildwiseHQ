@@ -390,7 +390,7 @@ Run the line for your system on the computer:
 - **Only an administrator can start it.** On Linux and macOS it needs your administrator password; agents and the Guildwise app's own user cannot run it.
 - **Interrupted?** Run it again: it finishes what was left. Afterwards you can install again on the same computer, also with the same instance name ([Reinstalling the Guildwise app](#reinstall)).
 
-**The computer leaves Guildwise by itself.** The command stops Guildwise, tells Guildwise that the computer leaves and then forgets the pairing on the computer. Retiring by hand is only needed when the computer was offline (it could not reach the server) or the server is older: then the command prints which computer to retire. Go to **Settings > Computers** and click **Retire** on that computer ([Retiring a computer](#retiring)), so its agents and cards move on.
+**The computer leaves Guildwise by itself.** The command stops Guildwise, tells Guildwise that the computer leaves and then forgets the pairing on the computer. Retiring by hand is only needed when the computer was offline (the server could not be reached) or the server is older: then the command prints which computer to retire. Go to **Settings > Computers** and click **Retire** on that computer ([Retiring a computer](#retiring)), so its agents and cards move on.
 
 **Windows: more steps.** When the command has finished:
 
