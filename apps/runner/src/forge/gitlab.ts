@@ -6,6 +6,8 @@ import {
   ForgeUnavailableError,
   hostOf,
   isHttps,
+  isNoAnswer,
+  isRefusal,
   jsonCall,
   tokenHelperEnv,
 } from './http.ts';
@@ -90,7 +92,29 @@ export class GitLabForge implements Forge {
       const u = await this.api<{ username?: string }>('/user', t.token);
       return { ...base, state: 'connected', method: 'token', ...(u.username ? { account: u.username } : {}) };
     } catch (err) {
-      return { ...base, state: 'not_connected', detail: `The saved token was refused (${errText(err)}).` };
+      if (isRefusal(err))
+        return {
+          ...base,
+          state: 'not_connected',
+          problem: 'token_refused',
+          detail: `The saved token was refused (${errText(err)}).`,
+        };
+      if (isNoAnswer(err))
+        return {
+          ...base,
+          state: 'unavailable',
+          problem: 'unreachable',
+          detail:
+            `Could not reach ${this.host} to check the saved token (${errText(err)}). Git itself may still work.`.slice(
+              0,
+              400,
+            ),
+        };
+      return {
+        ...base,
+        state: 'not_connected',
+        detail: `Could not check the saved token with ${this.host} (${errText(err)}).`,
+      };
     }
   }
 

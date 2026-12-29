@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { type GitConnection, parseRemote, type RepoRef } from '@aom/shared';
 import { cliHint } from '../policy/local-command.ts';
-import { errText, ForgeHttpError, ForgeUnavailableError, isHttps, jsonCall, tokenHelperEnv } from './http.ts';
+import {
+  errText,
+  ForgeHttpError,
+  ForgeUnavailableError,
+  isHttps,
+  isNoAnswer,
+  isRefusal,
+  jsonCall,
+  tokenHelperEnv,
+} from './http.ts';
 import type {
   BranchRules,
   ChangeState,
@@ -193,10 +202,28 @@ export class AzureDevOpsForge implements Forge {
       );
       return { ...base, state: 'connected', method: methodOf(a), account: org };
     } catch (err) {
+      if (isRefusal(err))
+        return {
+          ...base,
+          state: 'not_connected',
+          problem: 'token_refused',
+          detail: `Azure DevOps refused the credential for ${org} (${errText(err)}).`,
+        };
+      if (isNoAnswer(err))
+        return {
+          ...base,
+          state: 'unavailable',
+          problem: 'unreachable',
+          detail:
+            `Could not reach Azure DevOps to check the credential for ${org} (${errText(err)}). Git itself may still work.`.slice(
+              0,
+              400,
+            ),
+        };
       return {
         ...base,
         state: 'not_connected',
-        detail: `Azure DevOps refused the credential for ${org} (${errText(err)}).`,
+        detail: `Could not check the credential for ${org} with Azure DevOps (${errText(err)}).`,
       };
     }
   }

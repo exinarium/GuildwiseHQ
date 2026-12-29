@@ -54,6 +54,28 @@ describe('codeHostFacts: forges', () => {
     expect(f['azure-devops'].state).toBe('attention');
   });
 
+  it('marks a refused sign-in from either source, and only that', () => {
+    expect(codeHostFacts([status({ kind: 'gitlab', state: 'refused' })], undefined).gitlab).toMatchObject({
+      state: 'attention',
+      refused: true,
+    });
+    const git = codeHostFacts(undefined, [
+      conn({ provider: 'gitlab', host: 'gitlab.com', state: 'not_connected', problem: 'token_refused' }),
+    ]);
+    expect(git.gitlab).toMatchObject({ state: 'attention', refused: true });
+    for (const state of ['not_connected', 'unreachable', 'unavailable'] as const)
+      expect(codeHostFacts([status({ kind: 'gitlab', state })], undefined).gitlab.refused).toBeUndefined();
+    const unreachable = codeHostFacts(undefined, [
+      conn({ provider: 'gitlab', host: 'gitlab.com', state: 'unavailable', problem: 'unreachable' }),
+    ]);
+    expect(unreachable.gitlab).toMatchObject({ state: 'attention' });
+    expect(unreachable.gitlab.refused).toBeUndefined();
+    const plain = codeHostFacts(undefined, [
+      conn({ provider: 'gitlab', host: 'gitlab.com', state: 'not_connected' }),
+    ]);
+    expect(plain.gitlab.refused).toBeUndefined();
+  });
+
   it('nothing reported for a service: not connected once the runner reported, unknown before', () => {
     const loaded = codeHostFacts([], []);
     expect(loaded['bitbucket-cloud'].state).toBe('not_connected');

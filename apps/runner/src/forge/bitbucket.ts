@@ -1,6 +1,6 @@
 import type { GitConnection, RepoRef } from '@aom/shared';
 import { cliHint } from '../policy/local-command.ts';
-import { errText, ForgeHttpError, ForgeUnavailableError, isHttps, jsonCall, tokenHelperEnv } from './http.ts';
+import { errText, ForgeUnavailableError, isHttps, isRefusal, jsonCall, tokenHelperEnv } from './http.ts';
 import type {
   BranchRules,
   ChangeState,
@@ -218,9 +218,6 @@ export class BitbucketCloudForge implements Forge {
     }
   }
 }
-
-const isRefusal = (e: unknown): e is ForgeHttpError =>
-  e instanceof ForgeHttpError && (e.status === 401 || e.status === 403);
 
 function unreachable(
   base: { provider: 'bitbucket-cloud'; host: string; checkedAt: string },

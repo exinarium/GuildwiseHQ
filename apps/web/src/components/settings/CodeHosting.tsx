@@ -48,6 +48,7 @@ import { RunnerCommand } from '../workstations/RunnerCommand.tsx';
 import {
   offlineNote,
   oldRunnerNote,
+  otherComputerLine,
   setUpBy,
   sshTerminalSub,
   stopSshBody,
@@ -299,6 +300,10 @@ function CodeHostRow({
         <p className="mt-1 text-xs text-subtle" data-testid={`code-${ctx.workstationId}-${fact.host}-detail`}>
           {W.notSignedIn}
         </p>
+      ) : fact.host !== 'ssh' && fact.state === 'attention' && fact.refused ? (
+        <p className="mt-1 text-xs text-subtle" data-testid={`code-${ctx.workstationId}-${fact.host}-detail`}>
+          {W.refused}
+        </p>
       ) : (
         fact.detail && fact.state !== 'connected' && <p className="mt-1 text-xs text-subtle">{fact.detail}</p>
       )}
@@ -442,7 +447,9 @@ function OtherComputer({ c }: { c: HealthComputer }) {
         <div data-testid={`code-record-${c.id}`}>
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={tone}>{label}</Badge>
-            <span className="text-sm text-fg">{record.detail}</span>
+            <span className="text-sm text-fg">
+              {record.state === 'ok' ? record.detail : otherComputerLine(record.state, c.ownerName)}
+            </span>
             {c.preflight && (
               <span className="text-xs text-subtle" title={formatDateTime(c.preflight.checkedAt)}>
                 Checked {ageLabel(c.preflight.checkedAt)} ago

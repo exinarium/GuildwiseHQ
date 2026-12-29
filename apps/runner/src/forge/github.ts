@@ -138,12 +138,40 @@ export class GitHubForge implements Forge {
         state: 'unavailable',
         detail: `The GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run \`${cliHint('git-connect github')}\`.`,
       };
-    if (who.exitCode !== 0)
-      return {
-        ...base,
-        state: 'not_connected',
-        detail: `Run \`gh auth login --web${this.host !== 'github.com' ? ` --hostname ${this.host}` : ''}\` (or \`${cliHint('git-connect github')}\`) on this computer.`,
-      };
+    const signInHint = `Run \`gh auth login --web${this.host !== 'github.com' ? ` --hostname ${this.host}` : ''}\` (or \`${cliHint('git-connect github')}\`) on this computer.`;
+    // Exit 4 is "not logged in at all": never a refusal or a network failure, whatever it prints.
+    if (who.exitCode !== 0 && who.exitCode !== 4) {
+      const out = `${who.stderr}\n${who.stdout}`;
+      const first =
+        out
+          .split('\n')
+          .map((l) => l.trim())
+          .find(Boolean)
+          ?.slice(0, 200) ?? `exit ${who.exitCode}`;
+      if (/HTTP 40[13]\b|bad credentials/i.test(out) && !/rate limit/i.test(out))
+        return {
+          ...base,
+          state: 'not_connected',
+          problem: 'token_refused',
+          detail: `GitHub refused the saved sign-in (${first}). ${signInHint}`.slice(0, 400),
+        };
+      if (
+        /error connecting to|dial tcp|no such host|i\/o timeout|tls handshake timeout|connection refused|network is unreachable/i.test(
+          out,
+        )
+      )
+        return {
+          ...base,
+          state: 'unavailable',
+          problem: 'unreachable',
+          detail:
+            `Could not reach ${this.host} to check the GitHub sign-in (${first}). Git itself may still work.`.slice(
+              0,
+              400,
+            ),
+        };
+    }
+    if (who.exitCode !== 0) return { ...base, state: 'not_connected', detail: signInHint };
     return { ...base, state: 'connected', method: 'cli', account: who.stdout.trim().slice(0, 200) };
   }
 
