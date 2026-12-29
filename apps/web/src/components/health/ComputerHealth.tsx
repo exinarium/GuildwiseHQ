@@ -17,13 +17,40 @@ export const osOf = (p: string | null) => (p ? (OS[p] ?? p) : 'Computer');
 /** How long "Try to reconnect" watches for the computer to come back. */
 export const RECONNECT_WATCH_MS = 2 * 60_000;
 
-/** The old-way step that starts Guildwise again on a computer (docs/RUNNER.md). */
-export function reconnectStep(c: Pick<HealthComputer, 'platform' | 'cloudKind'>): string {
+/**
+ * The service names the installer gives the Guildwise app (apps/server/src/installer/templates: common.sh
+ * DEDICATED_SERVICE, macos.sh LABEL and dedicated_label, linux.sh's own-account unit).
+ */
+export const LINUX_SYSTEM_SERVICE = 'guildwise-runner';
+export const LINUX_OWN_SERVICE = 'aom-runner';
+export const MAC_LABEL = 'com.guildwisehq.runner';
+
+const linuxSystem = (instance: string | null) =>
+  `sudo systemctl restart ${LINUX_SYSTEM_SERVICE}${instance ? `-${instance}` : ''}`;
+const linuxOwn = `systemctl --user restart ${LINUX_OWN_SERVICE}`;
+const macSystem = (instance: string | null) =>
+  `sudo launchctl kickstart -k system/${MAC_LABEL}${instance ? `.${instance}` : ''}`;
+const macOwn = `launchctl kickstart -k gui/$(id -u)/${MAC_LABEL}`;
+
+/**
+ * The step that starts Guildwise again on a computer: the command for how it is installed, as it reported when it last
+ * connected. When that is not known, both forms, with which is which; never a guess.
+ */
+export function reconnectStep(c: Pick<HealthComputer, 'platform' | 'cloudKind' | 'install'>): string {
   if (c.cloudKind === 'codespaces') return 'Start it again from Computers > Cloud computers.';
-  if (c.platform === 'darwin')
-    return 'On the Mac, run: launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner';
-  if (c.platform === 'win32') return 'Sign in to the PC; Guildwise starts with it.';
-  return 'On the computer, run: systemctl --user restart aom-runner';
+  const install = c.install ?? null;
+  if (c.platform === 'win32' || install?.kind === 'wsl')
+    return 'Sign in to the PC; Guildwise starts with it.';
+  if (c.platform === 'darwin') {
+    if (install?.kind === 'system') return `On the Mac, run: ${macSystem(install.instance)}`;
+    if (install?.kind === 'own') return `On the Mac, run: ${macOwn}`;
+    return `On the Mac, run: ${macSystem(null)} (the usual install; a named install adds .<name>). If the Guildwise app runs as your own user: ${macOwn}`;
+  }
+  if (!c.platform)
+    return `Restart the Guildwise app on the computer. Linux: ${linuxSystem(null)} (or ${linuxOwn} if it runs as your own user). Mac: ${macSystem(null)} (or ${macOwn} if it runs as your own user).`;
+  if (install?.kind === 'system') return `On the computer, run: ${linuxSystem(install.instance)}`;
+  if (install?.kind === 'own') return `On the computer, run: ${linuxOwn}`;
+  return `On the computer, run: ${linuxSystem(null)} (the usual install; a named install is ${LINUX_SYSTEM_SERVICE}-<name>). If the Guildwise app runs as your own user: ${linuxOwn}`;
 }
 
 export function dayOf(iso: string): string {

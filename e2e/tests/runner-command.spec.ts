@@ -21,7 +21,8 @@ const OWNER = {
 };
 
 const PLACEHOLDER = '<runner command>';
-const HELP = /The runner command is guildwise-runner \(guildwise-runner-<name> for a named runner\)/;
+const HELP =
+  /The command is guildwise-runner \(guildwise-runner-<name> for a named install\) on a computer set up with a recent version of the Guildwise app/;
 
 type Local = { cli?: string; shortCli?: string };
 type Frame = { type: string; id: string; [k: string]: unknown };
@@ -301,7 +302,7 @@ for (const c of ALL) {
       await expect(help.first()).toContainText(HELP);
       // the help names the full fallback form for an installation not yet updated
       await expect(help.first()).toContainText(
-        'sudo -u <runner user> -H <its home>/.local/bin/guildwise-runner',
+        'sudo -u <its user> -H <its home>/.local/bin/guildwise-runner',
       );
     }
     // a page for one computer never shows the command of another

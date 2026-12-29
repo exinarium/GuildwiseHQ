@@ -33,6 +33,13 @@ import { DRAWN, PROVIDER_NAMES, type ProviderId, RUNTIME_NAMES, UNDRAWN } from '
 
 const SCOPE_OF = { claude: 'claude-code', chatgpt: 'codex', gemini: 'gemini' } as const;
 
+/**
+ * Where "Next: connect your code" goes after a sign-in: Settings > Code hosting for that computer. It is also the code
+ * step of the setup page during first setup (the setup hub links its code step there).
+ */
+export const nextAfterSignIn = (workstationId?: string | null): string =>
+  settingsLink('code', { computer: workstationId });
+
 const safeUrl = (raw: string | undefined): string | null => {
   if (!raw) return null;
   try {
@@ -558,10 +565,7 @@ export function Done({
       </div>
       <AccountCapacity scope={SCOPE_OF[provider]} workstationId={workstationId} />
       <div className="flex gap-2">
-        <Link
-          to={settingsLink('ai', { computer: workstationId })}
-          className="rounded bg-black px-3 py-2 text-white"
-        >
+        <Link to={nextAfterSignIn(workstationId)} className="rounded bg-black px-3 py-2 text-white">
           {DRAWN.next}
         </Link>
         <Button variant="secondary" onClick={onAnother}>

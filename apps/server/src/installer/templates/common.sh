@@ -1581,7 +1581,7 @@ sign_in_runner_user() {
   # a runner that signs in itself: a link to open in any browser and the code it shows pasted back, nothing else asked.
   # The link and the code stay in this terminal; the install page only hears "signed in" or "not signed in".
   if [ "${GUILDWISE_AI:-}" != api-key ] && connect_supported; then
-    connect_step ai "you to sign in to your AI in a browser" "$(connect_later ai) (or on the Computers page)" "Signed in to your AI"
+    connect_step ai "you to sign in to your AI in a browser" "$(connect_later ai) (or in the app under Settings > AI accounts)" "Signed in to your AI"
     return
   fi
   say ""
@@ -1615,7 +1615,7 @@ sign_in_runner_user() {
 }
 
 sign_in_to_claude() {
-  if app_install; then note "Skipped: sign in from the Guildwise app or the Computers page later."; return 0; fi
+  if app_install; then note "Skipped: sign in to your AI later in the app under Settings > AI accounts."; return 0; fi
   if [ -n "${RUNNER_AS}" ]; then
     sign_in_runner_user
     return
@@ -1948,7 +1948,7 @@ states_supported() {
 }
 
 # The runner signs in to the AI and the code host itself (`connect <ai|github> --terminal`); an older runner keeps the
-# old Claude sign-in and leaves the code host to the Computers page.
+# old Claude sign-in and leaves the code host to Settings > Code hosting.
 connect_supported() {
   local h
   h="$(runner connect --help 2>/dev/null)" || true

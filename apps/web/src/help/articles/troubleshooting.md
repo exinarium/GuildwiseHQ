@@ -16,7 +16,13 @@ guildwise-runner status               # shows process state and connection
 guildwise-runner doctor               # checks node, git, claude, docker, server connectivity
 ```
 
-The guided setup runs the Guildwise app as a service. Restart it with `systemctl --user restart aom-runner` (Linux, and WSL2 on Windows) or by logging out and in again (macOS, where it starts at login). If you run the Guildwise app by hand, `guildwise-runner start` runs it in the foreground. The log is in `~/.aom-runner/logs/runner.log`.
+The guided setup runs the Guildwise app as a service. Restart it with the command that fits how it is installed (the health page shows the one for that computer when it is known):
+
+- **The usual install** (the Guildwise app has its own user): on Linux `sudo systemctl restart guildwise-runner`, on a Mac `sudo launchctl kickstart -k system/com.guildwisehq.runner`. A named install adds its name: `guildwise-runner-<name>` on Linux, `system/com.guildwisehq.runner.<name>` on a Mac.
+- **Installed in your own account** (older installs, or `--runner-user current`): on Linux `systemctl --user restart aom-runner`, on a Mac `launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner`.
+- **Windows**: sign in to the PC again; the Guildwise app starts with it.
+
+If you run the Guildwise app by hand, `guildwise-runner start` runs it in the foreground. The log is in `~/.aom-runner/logs/runner.log`.
 
 ## An agent finished but I do not see a handoff {#no-handoff}
 
@@ -30,9 +36,9 @@ The shift may have run past its time limit (an hour by default; the server stops
 
 When rotating the Guildwise app's token to refresh the connection:
 
-1. Stop the Guildwise app: `systemctl --user stop aom-runner` (or press Ctrl+C if you run it in a terminal).
+1. Stop the Guildwise app: on the usual Linux install `sudo systemctl stop guildwise-runner` (`systemctl --user stop aom-runner` if it runs in your own account), or press Ctrl+C if you run it in a terminal.
 2. Rotate the token: `guildwise-runner rotate-token`.
-3. Start it again: `systemctl --user start aom-runner` (or `guildwise-runner start`).
+3. Start it again: `sudo systemctl start guildwise-runner` (`systemctl --user start aom-runner` in your own account, or `guildwise-runner start`).
 
 ## Vault sync is paused with a conflict {#vault-conflict}
 

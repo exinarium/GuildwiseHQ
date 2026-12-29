@@ -1,10 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { HealthComputer, OrgHealthResponse, PreflightCheck } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LINUX_OWN_SERVICE, LINUX_SYSTEM_SERVICE, MAC_LABEL } from '../components/health/ComputerHealth.tsx';
 import { CHECK_ANSWER_TIMEOUT_MS, resetCheckWatch } from '../components/health/checkRun.ts';
 import { buildHealthLines, fixFor, offlineSpan, whatWaits } from '../components/health/lines.ts';
+import { HEALTH_WORDS } from '../components/health/words.ts';
 import { reconnectStep, SettingsComputers } from '../pages/settings/SettingsComputers.tsx';
 import { SETTINGS_NAV, SettingsLayout } from '../pages/settings/SettingsLayout.tsx';
 import { SettingsOverview } from '../pages/settings/SettingsOverview.tsx';
@@ -196,6 +200,92 @@ describe('buildHealthLines', () => {
   });
 });
 
+describe('the health words', () => {
+  it('carry no design note about what the page replaces', () => {
+    expect(Object.keys(HEALTH_WORDS)).not.toContain('footnote');
+    expect(JSON.stringify(HEALTH_WORDS)).not.toMatch(/replaces the Computers box|doctor command/);
+  });
+});
+
+describe('reconnectStep: the restart command that fits how the Guildwise app is installed', () => {
+  const sys = (instance: string | null = null) => ({ kind: 'system' as const, instance });
+  const own = { kind: 'own' as const, instance: null };
+  const step = (platform: string | null, install: HealthComputer['install']) =>
+    reconnectStep({ platform, cloudKind: null, install });
+
+  it('Linux, its own user: the system service, with the name of a named install', () => {
+    expect(step('linux', sys())).toBe('On the computer, run: sudo systemctl restart guildwise-runner');
+    expect(step('linux', sys('uat'))).toBe(
+      'On the computer, run: sudo systemctl restart guildwise-runner-uat',
+    );
+  });
+
+  it('Linux, the person’s own account: the user service', () => {
+    expect(step('linux', own)).toBe('On the computer, run: systemctl --user restart aom-runner');
+  });
+
+  it('Mac, its own user: the LaunchDaemon system/com.guildwisehq.runner[.name]', () => {
+    expect(step('darwin', sys())).toBe(
+      'On the Mac, run: sudo launchctl kickstart -k system/com.guildwisehq.runner',
+    );
+    expect(step('darwin', sys('uat'))).toBe(
+      'On the Mac, run: sudo launchctl kickstart -k system/com.guildwisehq.runner.uat',
+    );
+  });
+
+  it('Mac, the person’s own account: the gui domain', () => {
+    expect(step('darwin', own)).toBe(
+      'On the Mac, run: launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner',
+    );
+  });
+
+  it('install not known: both forms, with one line that says which is which', () => {
+    for (const install of [null, undefined]) {
+      const linux = step('linux', install);
+      expect(linux).toContain('sudo systemctl restart guildwise-runner');
+      expect(linux).toContain('systemctl --user restart aom-runner');
+      expect(linux).toMatch(/the usual install.*If the Guildwise app runs as your own user/);
+      const mac = step('darwin', install);
+      expect(mac).toContain('sudo launchctl kickstart -k system/com.guildwisehq.runner');
+      expect(mac).toContain('launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner');
+      expect(mac).toMatch(/the usual install.*If the Guildwise app runs as your own user/);
+    }
+  });
+
+  it('system not known: both systems, both forms', () => {
+    const s = step(null, null);
+    expect(s).toContain('Linux: sudo systemctl restart guildwise-runner');
+    expect(s).toContain('systemctl --user restart aom-runner');
+    expect(s).toContain('Mac: sudo launchctl kickstart -k system/com.guildwisehq.runner');
+    expect(s).toContain('gui/$(id -u)/com.guildwisehq.runner');
+  });
+
+  it('Windows and WSL: sign in to the PC; Codespaces: start it from Cloud computers', () => {
+    expect(step('win32', null)).toBe('Sign in to the PC; Guildwise starts with it.');
+    expect(step('linux', { kind: 'wsl', instance: null })).toBe(
+      'Sign in to the PC; Guildwise starts with it.',
+    );
+    expect(reconnectStep({ platform: 'linux', cloudKind: 'codespaces', install: sys() })).toBe(
+      'Start it again from Computers > Cloud computers.',
+    );
+  });
+
+  it('the service names still match the installer templates', () => {
+    const dir = resolve(__dirname, '../../../server/src/installer/templates');
+    const common = readFileSync(resolve(dir, 'common.sh'), 'utf8');
+    const linux = readFileSync(resolve(dir, 'linux.sh'), 'utf8');
+    const macos = readFileSync(resolve(dir, 'macos.sh'), 'utf8');
+    expect(common).toContain(`DEDICATED_SERVICE="${LINUX_SYSTEM_SERVICE}"`);
+    expect(common).toContain('DEDICATED_USER="guildwise-runner-${OPT_INSTANCE}"');
+    expect(common).toContain('DEDICATED_SERVICE="${DEDICATED_USER}"');
+    expect(linux).toContain(`systemctl --user restart ${LINUX_OWN_SERVICE}`);
+    expect(macos).toContain(`LABEL="${MAC_LABEL}"`);
+    expect(macos).toContain('${LABEL}${OPT_INSTANCE:+.${OPT_INSTANCE}}');
+    expect(macos).toContain('launchctl kickstart -k "system/$(dedicated_label)"');
+    expect(macos).toContain('domain="gui/$(id -u)"');
+  });
+});
+
 const fetchMock = vi.fn();
 let reply: OrgHealthResponse | 'fail' = data([computer()]);
 /** "Check again" (POST /org/health/check): its answer, how often it was sent, and what the server does on it. */
@@ -288,9 +378,8 @@ describe('Settings overview screen', () => {
       '/settings/computers',
     );
     expect(within(screen.getByTestId('health-line-ai')).queryByRole('button')).toBeNull();
-    expect(
-      screen.getByText('This page replaces the Computers box in the sidebar and the doctor command.'),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/replaces the Computers box/)).toBeNull();
+    expect(screen.queryByText(/doctor command/)).toBeNull();
   });
 
   it('gives a failing line one fix and no chevron', async () => {

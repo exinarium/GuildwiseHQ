@@ -392,7 +392,7 @@ test('record the desk video', async ({ browser }) => {
   await chapter(5);
   await narrate('c5-a', async () => {
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
-    await click(page, chip(/^Handled by CEO/));
+    await click(page, chip(/^Handled by /));
     // the closed CEO decisions stay under the CEO filters
     const closed = page.getByTestId('desk-closed');
     await click(page, closed.locator('summary'));
@@ -400,7 +400,7 @@ test('record the desk video', async ({ browser }) => {
     await pause(1500);
   });
   await narrate('c5-b', async () => {
-    await click(page, chip(/^CEO decisions/));
+    await click(page, chip(/’s decisions/));
     const d = await openItem(d1.id);
     await pause(2500);
     await click(page, d.getByRole('button', { name: 'Acknowledge', exact: true }));

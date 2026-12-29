@@ -6,6 +6,7 @@ import {
   runnerCliPrefix,
   runnerCommandHint,
   runnerCommandText,
+  runnerInstallOf,
   SHORT_CLI_RE,
   unknownRunnerHint,
 } from '../src/security/index.ts';
@@ -51,9 +52,7 @@ describe('runnerCommandText', () => {
   it('shows a placeholder, never a bare program name, when unknown', () => {
     const r = runnerCommandText(null, 'doctor');
     expect(r).toEqual({ text: `${RUNNER_COMMAND_PLACEHOLDER} doctor`, known: false });
-    expect(RUNNER_COMMAND_HELP).toMatch(
-      /sudo -u <runner user> -H <its home>\/\.local\/bin\/guildwise-runner/,
-    );
+    expect(RUNNER_COMMAND_HELP).toMatch(/sudo -u <its user> -H <its home>\/\.local\/bin\/guildwise-runner/);
   });
 
   it('refuses a subcommand with shell characters', () => {
@@ -103,5 +102,54 @@ describe('runnerCommandHint', () => {
 
   it('refuses subcommand words a shell would interpret', () => {
     expect(() => runnerCommandHint(null, 'doctor; rm -rf /')).toThrow();
+  });
+});
+
+describe('RUNNER_COMMAND_HELP words', () => {
+  it('says the Guildwise app, and says runner or installer only inside a command', () => {
+    expect(RUNNER_COMMAND_HELP).toContain('the Guildwise app');
+    const prose = RUNNER_COMMAND_HELP.replace(/\S*guildwise-runner\S*/g, '');
+    expect(prose).not.toMatch(/\brunner\b|installer/i);
+  });
+});
+
+describe('runnerInstallOf', () => {
+  it('a short command is the install with its own user, with the name of a named install', () => {
+    expect(runnerInstallOf({ shortCli: 'guildwise-runner' })).toEqual({ kind: 'system', instance: null });
+    expect(runnerInstallOf({ cli: FULL_UAT, shortCli: 'guildwise-runner-uat' })).toEqual({
+      kind: 'system',
+      instance: 'uat',
+    });
+  });
+
+  it('sudo -u guildwise-runner[-name] is the install with its own user', () => {
+    expect(runnerInstallOf({ cli: FULL })).toEqual({ kind: 'system', instance: null });
+    expect(runnerInstallOf({ cli: FULL_UAT })).toEqual({ kind: 'system', instance: 'uat' });
+  });
+
+  it('a bare path is the install in the person’s own account', () => {
+    expect(runnerInstallOf({ cli: '/home/sam/.local/bin/guildwise-runner' })).toEqual({
+      kind: 'own',
+      instance: null,
+    });
+  });
+
+  it('wsl -d is the install inside Windows’ Linux', () => {
+    expect(runnerInstallOf({ cli: 'wsl -d Guildwise -- /root/.local/bin/guildwise-runner' })).toEqual({
+      kind: 'wsl',
+      instance: null,
+    });
+    expect(
+      runnerInstallOf({
+        cli: 'wsl -d Guildwise -u guildwise-runner-uat -- /home/x/.local/bin/guildwise-runner',
+      }),
+    ).toEqual({ kind: 'wsl', instance: 'uat' });
+  });
+
+  it('is unknown for nothing, the bare fallback name or a command that does not pass the check', () => {
+    expect(runnerInstallOf(null)).toBeNull();
+    expect(runnerInstallOf({})).toBeNull();
+    expect(runnerInstallOf({ cli: 'guildwise-runner' })).toBeNull();
+    expect(runnerInstallOf({ cli: 'rm -rf / guildwise-runner' })).toBeNull();
   });
 });

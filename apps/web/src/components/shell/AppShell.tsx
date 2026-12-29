@@ -23,6 +23,7 @@ import { useKeyboardOpen, useViewportSync } from '../../lib/viewport.ts';
 import { AgentFacesSync } from '../AgentFacesSync.tsx';
 import { ChatDrawer } from '../ChatDrawer.tsx';
 import { AskCeoButton } from '../ceo/AskCeoButton.tsx';
+import { useConfiguredCeoName } from '../ceo/useCeoName.ts';
 import { AskDevOpsProvider, useAskDevOps } from '../devops/AskDevOps.tsx';
 import { PageHelpPanel } from '../help/PageHelpPanel.tsx';
 import { CommandPalette } from '../palette/CommandPalette.tsx';
@@ -135,6 +136,7 @@ function Shell({ name, live }: { name: string; live: string }) {
   const holds = desk.data?.counts.workstationHolds;
   const relayOffline = useRelayOfflineNotice(org);
   const terms = useOrgTerms();
+  const ceoName = useConfiguredCeoName() ?? '';
   const { sections, footer, moved, canManage } = useNav();
   const owner = org?.role === 'owner';
   const ceoStatus = useCeoStatus(owner);
@@ -258,7 +260,7 @@ function Shell({ name, live }: { name: string; live: string }) {
   const cardParam = matchPath('/cards/:ref', pathname)?.params.ref;
   const shownCard = useCard(cardParam && cardParam !== 'new' ? cardParam : undefined);
   const shownCardRef = shownCard.data?.card;
-  const crumbs = crumbsFor(pathname, search, projects, shownCardRef, terms);
+  const crumbs = crumbsFor(pathname, search, projects, shownCardRef, terms, ceoName);
   const pageName = crumbs.at(-1)?.label ?? BRAND.name;
   const backTo = backTargetFor(pathname, crumbs);
 

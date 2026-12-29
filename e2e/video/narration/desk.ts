@@ -71,11 +71,11 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c5-a',
-        text: 'Handled by CEO shows what your CEO settled on its own, also the items you have already reviewed.',
+        text: 'The Handled by chip of your CEO shows what your CEO settled on its own, also the items you have already reviewed.',
       },
       {
         id: 'c5-b',
-        text: 'CEO decisions lists the ones still waiting for your review: what was asked, what it decided and why. Acknowledge it, or correct it so the CEO learns.',
+        text: 'The decisions chip of your CEO lists the ones still waiting for your review: what was asked, what it decided and why. Acknowledge it, or correct it so the CEO learns.',
       },
     ],
   },

@@ -12,8 +12,8 @@ export const RUNNER_COMMAND_PLACEHOLDER = '<runner command>';
 
 /** Shown wherever the command of a computer is not known. */
 export const RUNNER_COMMAND_HELP =
-  'The runner command is guildwise-runner (guildwise-runner-<name> for a named runner) once the installer has updated the computer. ' +
-  'Before that it is sudo -u <runner user> -H <its home>/.local/bin/guildwise-runner. Settings › Computers shows the exact command of each computer.';
+  'The command is guildwise-runner (guildwise-runner-<name> for a named install) on a computer set up with a recent version of the Guildwise app. ' +
+  'On an older setup it is sudo -u <its user> -H <its home>/.local/bin/guildwise-runner. Settings › Computers shows the exact command of each computer.';
 
 /** What a runner reported about its command (`WorkstationDto.localAuthority`, `hello.local`). */
 export interface RunnerCliInfo {
@@ -61,3 +61,35 @@ export function runnerCommandHint(info: RunnerCliInfo | null | undefined, sub: s
 
 /** Where nothing says which computer: the placeholder with the help line. */
 export const unknownRunnerHint: RunnerCommandFor = (sub) => runnerCommandHint(null, sub);
+
+/**
+ * How the Guildwise app is installed on a computer: `system` runs as its own user (a system service on Linux, the
+ * LaunchDaemon on a Mac), `own` runs as the person's own account, `wsl` inside Windows' Linux. `instance` is the name of
+ * a named install (`--instance`), or null.
+ */
+export type RunnerInstallKind = 'system' | 'own' | 'wsl';
+export const RUNNER_INSTALL_KINDS: readonly RunnerInstallKind[] = ['system', 'own', 'wsl'];
+export interface RunnerInstall {
+  kind: RunnerInstallKind;
+  instance: string | null;
+}
+
+const USER_INSTANCE_RE = /(?:^|\s)(?:sudo|wsl -d \S+) -u guildwise-runner(?:-([a-z0-9-]+))? /;
+const SHORT_INSTANCE_RE = /^guildwise-runner(?:-([a-z0-9-]+))?$/;
+
+/** The install of a computer, read from the command it reported; null when it reported none it can be read from. */
+export function runnerInstallOf(info: RunnerCliInfo | null | undefined): RunnerInstall | null {
+  if (info?.shortCli && SHORT_CLI_RE.test(info.shortCli)) {
+    return { kind: 'system', instance: SHORT_INSTANCE_RE.exec(info.shortCli)?.[1] ?? null };
+  }
+  const cli = info?.cli;
+  // the bare 'guildwise-runner' an older runner reported as a fallback says nothing about the install
+  if (!cli || cli === 'guildwise-runner' || !localCliOk(cli)) return null;
+  const m = USER_INSTANCE_RE.exec(cli);
+  if (cli.startsWith('wsl ')) return { kind: 'wsl', instance: m?.[1] ?? null };
+  if (cli.startsWith('sudo ')) return { kind: 'system', instance: m?.[1] ?? null };
+  if (cli.startsWith('/')) return { kind: 'own', instance: null };
+  // a short command guildwise-runner-<name> reported as cli
+  const short = SHORT_INSTANCE_RE.exec(cli);
+  return short ? { kind: 'system', instance: short[1] ?? null } : null;
+}
