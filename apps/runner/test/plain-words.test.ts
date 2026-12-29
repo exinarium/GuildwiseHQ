@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SHIFT_LIMIT_SOURCE_LABEL } from '@aom/shared';
+import { oldWordsPattern } from '@aom/shared/plain-words';
 import type { Command } from 'commander';
 import { describe, expect, it, vi } from 'vitest';
 import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
@@ -25,8 +26,7 @@ import { acceptablePin } from '../src/update/verify.ts';
 import { admin, fakeSystem } from './admin/fake-system.ts';
 
 /** Old words a person must not read in the Guildwise app's messages. */
-export const OLD_WORDS =
-  /\b(workstations?|runners?|installers?|sandbox(?:es|ed)?|unsandboxed|dedicated user|distros?|ceo agent|standard profile)\b/gi;
+export const OLD_WORDS = oldWordsPattern('gi');
 /** "Standard" as the profile's name (case-sensitive, so plain "standard input" is not a hit). */
 export const OLD_PROFILE_NAME = /\bStandard\b/g;
 /** A hard-coded CEO name: the Guildwise app never knows the configured one, so it writes "your CEO". */

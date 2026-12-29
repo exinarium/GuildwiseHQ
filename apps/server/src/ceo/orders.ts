@@ -322,7 +322,7 @@ export async function escalateOrder(
           kind: 'alert',
           subkind: 'order_escalation',
           title: `${rewordForOrg('Take over this standing order as your own?', orgMode?.mode)} ${String(e.title).slice(0, 120)}`,
-          body: `${(await one(tx, 'SELECT display_name FROM users WHERE id=$1', [user.id]))?.display_name ?? 'An Admin'} ${rewordForOrg('asks you to take over the standing order', orgMode?.mode)} "${e.title}". ${rewordForOrg('Only you can let the CEO enforce an order with full power. Open the Ledger, read the order, and mark it as yours.', orgMode?.mode)}${note ? `\n\nTheir note: ${note}` : ''}`,
+          body: `${(await one(tx, 'SELECT display_name FROM users WHERE id=$1', [user.id]))?.display_name ?? 'An Admin'} ${rewordForOrg('asks you to take over the standing order', orgMode?.mode)} "${e.title}". Only you can let ${await ceoName(tx, e.org_id)} enforce an order with full power. ${rewordForOrg('Open the Ledger, read the order, and mark it as yours.', orgMode?.mode)}${note ? `\n\nTheir note: ${note}` : ''}`,
           options: [],
           blocking: false,
           pinned: false,

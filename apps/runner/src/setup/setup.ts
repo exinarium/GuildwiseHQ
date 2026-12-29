@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { devopsOfferApplies, INVOLVEMENT_WORDS } from '@aom/shared';
+import { DEFAULT_CEO_NAME, devopsOfferApplies, INVOLVEMENT_WORDS, withCeoName } from '@aom/shared';
 import { probeBwrap } from '../box/bwrap.ts';
 import { t12Warning } from '../box/t12.ts';
 import { entryDir, loadIndex } from '../pairings.ts';
@@ -286,7 +286,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
     let devopsOffered = false;
     for (const o of readAllOffers(dirs).orgs) {
       if (!o.involvement?.ask) continue;
-      const lvl = await askInvolvementLevel(deps.prompter, say, o.orgName);
+      const lvl = await askInvolvementLevel(deps.prompter, say, o.orgName, o.ceoName);
       try {
         saveInvolvementAnswer(dirs, dirname(policyFile), { orgId: o.orgId, level: lvl });
         say(
@@ -296,7 +296,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
         if (!devopsOffered && devopsOfferApplies(lvl)) {
           devopsOffered = true;
           const words = INVOLVEMENT_WORDS.devopsOffer;
-          if (level === 'strict') say(words.strictNote);
+          if (level === 'strict') say(withCeoName(words.strictNote, o.ceoName ?? DEFAULT_CEO_NAME));
           else {
             say(words.callout(INVOLVEMENT_WORDS.levels[lvl].title, 'this computer'));
             const a = await deps.prompter.choose(words.terminalChoice, ['1', '2'] as const, '1');

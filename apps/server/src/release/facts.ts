@@ -174,7 +174,7 @@ export async function applyReleaseFactsResult(
   const r = ok && parsed.success ? parsed.data : undefined;
   const now = ctx.clock.now();
   if (!r || !r.ok || !r.headSha) {
-    const message = r?.error ?? error ?? 'the workstation could not read the repository';
+    const message = r?.error ?? error ?? 'the computer could not read the repository';
     await exec(
       ctx.pool,
       `UPDATE repo_release_facts SET state=CASE WHEN facts IS NULL THEN 'failed' ELSE state END, message=$3, updated_at=$4

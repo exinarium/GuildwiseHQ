@@ -20,13 +20,20 @@ export interface MaintenanceView {
   orgId: string;
   orgName: string;
   on: boolean;
+  /** The name the organization gave its CEO (absent: none, shown as Ada). */
+  ceoName?: string;
 }
 
 /** The maintenance permission per offered organization (at most 50), from the policy as it is now. */
 export function maintenanceView(policy: Policy, inp: Pick<SafetyInputs, 'pairingDirs'>): MaintenanceView[] {
   return readAllOffers([...inp.pairingDirs])
     .orgs.slice(0, 50)
-    .map((o) => ({ orgId: o.orgId, orgName: o.orgName, on: maintenanceOnFor(policy, o.orgId) }));
+    .map((o) => ({
+      orgId: o.orgId,
+      orgName: o.orgName,
+      on: maintenanceOnFor(policy, o.orgId),
+      ...(o.ceoName ? { ceoName: o.ceoName } : {}),
+    }));
 }
 
 export interface SafetyServiceDeps {
