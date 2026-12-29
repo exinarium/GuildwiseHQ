@@ -1,6 +1,7 @@
-import type { DeskItemDto, HomeSummary, ProjectDto } from '@aom/shared';
+import { type DeskItemDto, type HomeSummary, type ProjectDto, withCeoName } from '@aom/shared';
 import { Link } from 'react-router';
 import { useCanManageOrg } from '../../lib/orgRole.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { Callout } from '../ui/Callout.tsx';
 import { Avatar } from '../ui.tsx';
@@ -260,6 +261,7 @@ export function LiveNow({ live, working }: { live: HomeSummary['live']; working:
 /** w-01: an organization without a project. */
 export function HomeEmpty() {
   const manager = useCanManageOrg();
+  const ceoName = useCeoName();
   return (
     <section
       aria-label="Start"
@@ -269,8 +271,10 @@ export function HomeEmpty() {
       <Avatar name="G" size={48} />
       <h2 className="text-lg font-semibold">Your organization is empty, for now</h2>
       <p className="max-w-md text-sm text-muted">
-        Tell Ada what you want to build. She plans it, hires the team and gets a first version running on your
-        computer.
+        {withCeoName(
+          'Tell Ada what you want to build. She plans it, hires the team and gets a first version running on your computer.',
+          ceoName,
+        )}
       </p>
       {manager && (
         <Link

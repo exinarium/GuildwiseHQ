@@ -9,6 +9,7 @@ import { describeSource, hasTrail, intakeStatusText, trailLabel } from '../lib/i
 import { DeskItem } from '../pages/Desk.tsx';
 import { IntakeNew, IntakeView } from '../pages/Intake.tsx';
 import { initSocket } from '../ws/socket.ts';
+import { clientWithMe } from './ceo-fixtures.tsx';
 
 const ID = '0192f3a0-0000-7000-8000-0000000000f1';
 const THREAD = '0192f3a0-0000-7000-8000-0000000000f2';
@@ -54,7 +55,10 @@ function stub(handlers: Record<string, (init: RequestInit) => unknown>) {
 }
 
 const mount = (path: string) => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[path]}>
@@ -197,7 +201,10 @@ const deskBase: DeskItemDto = {
 };
 
 const renderItem = (i: DeskItemDto) => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>

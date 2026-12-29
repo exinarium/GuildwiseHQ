@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OutboundHistory } from '../components/OutboundHistory.tsx';
 import { diffWords } from '../lib/outbound.ts';
 import { DeskItem } from '../pages/Desk.tsx';
+import { clientWithMe } from './ceo-fixtures.tsx';
 
 const ID = '0192f3a0-0000-7000-8000-000000000001';
 const approval: DeskItemDto = {
@@ -47,7 +48,10 @@ const approval: DeskItemDto = {
 
 afterEach(() => vi.unstubAllGlobals());
 const qc = () =>
-  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
 
 function stubFetch(handler: (url: string, body: unknown) => Response) {
   const calls: Array<{ url: string; body: unknown }> = [];

@@ -1,4 +1,5 @@
-import type { DeskItemDto } from '@aom/shared';
+import { type DeskItemDto, withCeoName } from '@aom/shared';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Avatar, Button, ButtonLink, Panel, Skeleton } from '../ui.tsx';
 import {
   ADA_NOBODY,
@@ -56,15 +57,16 @@ export function AdaSuggestion({
   testerNames: (projectId: string | null) => string[];
   onHireTester: (prefill: HirePrefill | null) => void;
 }) {
+  const ceoName = useCeoName();
   let state = 'none';
-  let head: string = ADA_NOBODY;
+  let head: string = withCeoName(ADA_NOBODY, ceoName);
   let text: React.ReactNode = projectNames.length === 1 ? adaFits(projectNames[0] ?? '') : FITS_PROJECTS;
   let action: React.ReactNode = null;
   if (loading) {
     state = 'loading';
   } else if (error) {
     state = 'failed';
-    head = SUGGESTION_FAILED;
+    head = withCeoName(SUGGESTION_FAILED, ceoName);
     text = null;
     action = (
       <Button size="sm" onClick={onRetry}>
@@ -84,7 +86,7 @@ export function AdaSuggestion({
       );
     } else if (s.kind === 'tester') {
       state = 'tester';
-      head = ADA_TESTER;
+      head = withCeoName(ADA_TESTER, ceoName);
       const names = testerNames(s.item.projectId);
       text = testerWait(names.length ? names.join(', ') : YOUR_TESTERS);
       const projectId = s.item.projectId;
@@ -106,7 +108,7 @@ export function AdaSuggestion({
       <span data-state={state} className="sr-only" data-testid="ada-state">
         {state}
       </span>
-      {face ?? <Avatar name="Ada" size={40} />}
+      {face ?? <Avatar name={ceoName} size={40} />}
       <div className="min-w-0 flex-1">
         {loading ? (
           <Skeleton className="h-5 w-3/4" />

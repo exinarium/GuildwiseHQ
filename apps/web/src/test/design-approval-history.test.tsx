@@ -1,7 +1,12 @@
 import type { DesignApprovalDto } from '@aom/shared';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { ApprovalDesign, DesignApprovalHistory } from '../components/DesignGatePanel.tsx';
+import { withMe } from './ceo-fixtures.tsx';
+
+/** The panel shows the CEO's name, read from the signed-in person (nobody here: Ada). */
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: withMe() });
 
 const dto = (over: Partial<DesignApprovalDto> = {}): DesignApprovalDto => ({
   route: 'architect',

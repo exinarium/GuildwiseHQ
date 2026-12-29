@@ -4,7 +4,7 @@
  * messages) are kept together at the end so they can be changed in one place.
  */
 import type { PlanFailure, PlanStartingPoint } from '@aom/shared';
-import { PLAN_KEY_INVALID, PLAN_NAME_REQUIRED } from '@aom/shared';
+import { DEFAULT_CEO_NAME, PLAN_KEY_INVALID, PLAN_NAME_REQUIRED, withCeoName } from '@aom/shared';
 
 // ---------------------------------------------------------------- drawn (np-01 / p-10)
 export const W_TITLE = 'What do you want to build?';
@@ -75,7 +75,8 @@ export const W_STARTER_LEAD =
 export const W_FROM_STARTER = (name: string) => `Started from ${name}`;
 export const W_ANSWER_LABEL = 'Your answer';
 export const W_TRY_AGAIN = 'Try again';
-export const W_CANNOT_REACH = (computer: string) => `Ada could not reach ${computer}.`;
+export const W_CANNOT_REACH = (computer: string, ceoName: string = DEFAULT_CEO_NAME) =>
+  `${ceoName} could not reach ${computer}.`;
 export const W_CANNOT_DRAFT = 'Ada could not draft the plan.';
 export const W_ADA_PAUSED = 'Ada is paused.';
 
@@ -83,30 +84,35 @@ export function failureWords(
   code: PlanFailure,
   computer: string,
   offlineSince: string | null,
+  ceoName: string = DEFAULT_CEO_NAME,
 ): { headline: string; line: string } {
+  const cannotDraft = withCeoName(W_CANNOT_DRAFT, ceoName);
   switch (code) {
     case 'offline':
       return {
-        headline: W_CANNOT_REACH(computer),
+        headline: W_CANNOT_REACH(computer, ceoName),
         line: offlineSince
           ? `${computer} is offline since ${new Date(offlineSince).toLocaleString()}. Your sentence is saved.`
           : `${computer} is offline. Your sentence is saved.`,
       };
     case 'outdated':
       return {
-        headline: W_CANNOT_REACH(computer),
+        headline: W_CANNOT_REACH(computer, ceoName),
         line: `The Guildwise app on ${computer} needs an update first.`,
       };
     case 'signed_out':
-      return { headline: W_CANNOT_DRAFT, line: `The AI sign-in on ${computer} has expired.` };
+      return { headline: cannotDraft, line: `The AI sign-in on ${computer} has expired.` };
     case 'usage_limit':
-      return { headline: W_CANNOT_DRAFT, line: 'Your AI plan has reached its limit for now.' };
+      return { headline: cannotDraft, line: 'Your AI plan has reached its limit for now.' };
     case 'bad_output':
-      return { headline: W_CANNOT_DRAFT, line: 'Her answer was not a complete plan, so nothing is shown.' };
+      return { headline: cannotDraft, line: 'Her answer was not a complete plan, so nothing is shown.' };
     case 'ada_paused':
-      return { headline: W_ADA_PAUSED, line: 'Start her again on the Team page, then try again.' };
+      return {
+        headline: withCeoName(W_ADA_PAUSED, ceoName),
+        line: 'Start her again on the Team page, then try again.',
+      };
     default:
-      return { headline: W_CANNOT_DRAFT, line: `Something went wrong on ${computer}. Nothing was created.` };
+      return { headline: cannotDraft, line: `Something went wrong on ${computer}. Nothing was created.` };
   }
 }
 
