@@ -25,7 +25,7 @@ Answers from a notification are recorded with the person, the item, the device a
 
 ## Offboarding {#offboarding}
 
-Removing a person runs a checklist: notification links of the organization are revoked and the organization's packs come off their workstations. A report shows what was done.
+Removing a person runs a checklist: notification links of the organization are revoked and the organization's packs come off their computers. A report shows what was done.
 
 ## Consultations in the audit log
 

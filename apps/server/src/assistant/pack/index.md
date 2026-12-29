@@ -118,7 +118,7 @@ The help topics. A line without a mark is an in-app help article; a line marked 
 - Projects: Creating projects, the priority order, project types and workflows, research cards, sharing, archiving and decision policy.
 - Board and cards: Reading the board and its warning banners, creating and editing cards, moving cards, backing off, risk tiers and search.
 - Security and safety settings (assistant only): Security since 1.10.0: the server security settings, the upgrade, sign-in locks, Confirm it's you, email recovery, what platform…
-- Agents: Hiring agents, seniority, runtime and model, allowed projects, focus, firing and the Agents page.
+- Team: Hiring agents, seniority, runtime and model, allowed projects, focus, firing and the Team page.
 - DevOps and repository hygiene: The DevOps engineer and Ask DevOps, approvals, conflicts, repository hygiene and saved work, the toolchain, the working branch and new…
 - Your desk: Desk items and kinds, your desk, blocking, answering questions, standing orders, the ledger.
 - Ledger and vaults: The ledger, searching it, vaults and shared knowledge, vault conflicts.
@@ -134,18 +134,19 @@ The help topics. A line without a mark is an in-app help article; a line marked 
 - Automations and integrations: Creating automations (formerly schedules), triggers and actions, feeds, how scans work, integrations and webhooks.
 - Budgets and costs: Where spend shows, monthly budgets, budget limit handling, override and currency.
 - Organization chart and design: The org chart, custom roles, custom workflows and departments.
-- Workstations and the installer: What a workstation is, the Add a workstation wizard, installing by hand, Claude sign-in, Windows and connecting git hosts.
-- Cloud workstations (VPS and Codespaces): Run your agents on a server (VPS over SSH) or a GitHub Codespace instead of your own computer, with automatic pairing, sleeping when idle…
-- Installing a workstation: if something goes wrong: Installer troubleshooting: expired links, restart, permissions, git version, sandbox.
+- Private space: Where agents work on each computer: what the private space keeps away from them, what each system needs, and the Balanced and Strict…
+- Computers and the Guildwise app: What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and connecting git hosts.
+- Cloud computers (VPS and Codespaces): Run your agents on a server (VPS over SSH) or a GitHub Codespace instead of your own computer, with automatic pairing, sleeping when idle…
+- Setting up a computer: if something goes wrong: Setup troubleshooting: expired links, restart, permissions, git version, private space.
 - Integrations: Connect Claude, git hosts, Jira and MCP servers from the web.
 - Converting a project: Converting from research to code or another workflow, what is kept, and the conversion process.
 - Chat with agents: Starting a chat with an agent, threads, asking the BA and archiving chats.
 - Writing to us: How to contact us, where to see your requests, what we receive with your message.
-- Troubleshooting: Day-to-day problems: offline workstations, missing handoffs, vault conflicts, mismatched agents, waiting projects and cloud workstations.
+- Troubleshooting: Day-to-day problems: offline computers, missing handoffs, vault conflicts, mismatched agents, waiting projects and cloud computers.
 - The blog and the weekly digest: Where to read the Guildwise HQ blog, how to get (or stop) the weekly digest, and how the platform administrator runs the blog.
 - What's new: The popup that tells you about new features after an update, and how to read the list again.
-- Simulation organizations: A safe sandbox for tests and demos: agents run on a simulated workstation, nothing real is built or billed, and the whole organization can…
-- Your CEO: The built-in agent you talk to first: it runs your desk and the floor, works on your own workstation when you ask, and learns from your…
+- Simulation organizations: A safe practice space for tests and demos: agents run on a simulated computer, nothing real is built or billed, and the whole organization…
+- Your CEO: The built-in agent you talk to first: it runs your desk and the floor, works on your own computer when you ask, and learns from your…
 - Capabilities and packs: The skills, personas and playbooks agents can use, how to add and approve a pack, write your own, and hire or chat with a persona.
 - AI runtimes and accounts: Sign in to Claude Code, Codex and the Gemini CLI, set API keys, and give a project its own account.
 - Open source and self-hosting: Guildwise HQ is free and open source (Apache 2.0). Where the code is, what self-hosting needs, how to ask for a feature and how to help.

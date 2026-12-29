@@ -9,7 +9,7 @@ import { TourProvider } from '../components/tour/Tour.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { ARTICLES, articleBySlug, buildArticle, RESERVED_SLUGS, searchHelp } from '../help/articles.ts';
 import { GLOSSARY } from '../help/glossary.ts';
-import { parseBlocks, parseFrontmatter, parseInline } from '../help/markdown.ts';
+import { type Block, type Inline, parseBlocks, parseFrontmatter, parseInline } from '../help/markdown.ts';
 import { PAGE_HELP } from '../help/page-help-content.ts';
 import { NO_PAGE_HELP, PAGE_HELP_ALIAS, pageHelpFor } from '../help/pageHelp.ts';
 import { tourSteps } from '../lib/tour.ts';
@@ -32,7 +32,7 @@ describe('the markdown reader', () => {
     const { meta, body } = parseFrontmatter(
       '---\ntitle: T\nsummary: S\nkeywords: [a, b c]\norder: 4\n---\nIntro **bold** and `code`.\n\n## One {#uno}\n- x\n- y\n\n1. a\n2. b\n\n> Note: hi\n\n```\nraw\n```\n\n### Sub\n',
     );
-    expect(meta).toEqual({ title: 'T', summary: 'S', keywords: ['a', 'b c'], order: 4 });
+    expect(meta).toEqual({ title: 'T', summary: 'S', keywords: ['a', 'b c'], formerly: [], order: 4 });
     const blocks = parseBlocks(body);
     expect(blocks.map((b) => b.t)).toEqual(['p', 'h', 'ul', 'ol', 'quote', 'code', 'h']);
     expect(blocks[1]).toMatchObject({ id: 'uno', level: 2 });
@@ -168,8 +168,12 @@ describe('the help articles', () => {
       'taste',
       'devops engineer',
       'ba',
-      'runner',
-      'workstation',
+      'computer',
+      'guildwise app',
+      'private space',
+      'team',
+      'ada',
+      'balanced and strict',
       'allow-list',
       'focus',
       'budget',
@@ -374,6 +378,19 @@ describe('the Help centre', () => {
     expect(within(g).getByText('Allow-list')).toBeInTheDocument();
   });
 
+  it('names the earlier word of a renamed glossary term once', async () => {
+    wrap(<Help />, '/help/glossary');
+    const g = await screen.findByTestId('help-glossary');
+    const formerly = within(g)
+      .getAllByTestId('glossary-formerly')
+      .map((e) => e.textContent);
+    expect(formerly).toContain('earlier called workstation');
+    expect(formerly).toContain('earlier called sandbox, dedicated user or distro');
+    expect(formerly).toContain('earlier called runner or installer');
+    expect(within(g).getByText('Computer')).toBeInTheDocument();
+    expect(within(g).getByText('Private space')).toBeInTheDocument();
+  });
+
   it('says so for an article that does not exist', async () => {
     wrap(<Help />, '/help/nope');
     expect(await screen.findByText('That article does not exist')).toBeInTheDocument();
@@ -473,5 +490,99 @@ describe('Help while the version-1 videos are hidden', () => {
     expect(controls).not.toHaveTextContent('Getting started video');
     expect(controls).toHaveTextContent('Tour replay');
     expect(controls).not.toHaveTextContent(/video/i);
+  });
+});
+
+describe('plain words in the help', () => {
+  const OLD =
+    /\b(workstations?|runners?|installers?|sandbox(es|ed)?|dedicated users?|distros?|ceo agent|standard profile)\b/i;
+  /** The visible words of inline text: code spans and link targets are names, not words. */
+  const words = (cs: Inline[]): string =>
+    cs.map((c) => (c.t === 'text' ? c.v : c.t === 'code' ? '' : words(c.c))).join('');
+  const blockWords = (b: Block): string[] => {
+    switch (b.t) {
+      case 'h':
+        return [b.text.replace(/`[^`]+`/g, '')];
+      case 'p':
+      case 'quote':
+        return [words(b.c)];
+      case 'ul':
+      case 'ol':
+        return b.items.map(words);
+      case 'table':
+        return [...b.head.map(words), ...b.rows.flat().map(words)];
+      default:
+        return [];
+    }
+  };
+
+  it('no article, page help or glossary text uses an old word outside code, links and search data', () => {
+    const found: string[] = [];
+    const scan = (where: string, text: string) => {
+      const m = OLD.exec(text.replace(/\S*(guildwise|aom)-runner\S*/g, ''));
+      if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 40), m.index + 40)}`);
+      if (/\bAgents page\b/.test(text)) found.push(`${where}: ${text.slice(0, 120)}`);
+    };
+    for (const a of ARTICLES) {
+      scan(`${a.slug} title`, a.title);
+      scan(`${a.slug} summary`, a.summary);
+      for (const b of a.blocks) for (const t of blockWords(b)) scan(a.slug, t);
+    }
+    for (const [route, h] of Object.entries(PAGE_HELP)) {
+      scan(`${route} title`, h.title);
+      scan(`${route} intro`, h.intro);
+      if (/^(Agents|Runners)$/.test(h.title)) found.push(`${route}: page title ${h.title}`);
+      for (const c of h.controls ?? []) {
+        scan(`${route} ${c.name}`, c.name);
+        scan(`${route} ${c.name}`, c.text);
+      }
+      for (const tip of h.tips ?? []) scan(`${route} tip`, tip);
+    }
+    for (const g of GLOSSARY) {
+      scan(`glossary ${g.term}`, g.term);
+      scan(`glossary ${g.term}`, g.definition);
+      for (const k of g.aka ?? []) scan(`glossary ${g.term} aka`, k);
+    }
+    expect(found).toEqual([]);
+  });
+
+  it('each new word has one glossary entry that names its old words, and no old word is named twice', () => {
+    const byTerm = Object.fromEntries(GLOSSARY.map((g) => [g.term, g]));
+    for (const t of ['Computer', 'Guildwise app', 'Private space', 'Team', 'Ada', 'Balanced and Strict'])
+      expect(byTerm[t]?.formerly?.length, t).toBeGreaterThan(0);
+    const old = GLOSSARY.flatMap((g) => (g.formerly ?? []).map((w) => w.toLowerCase()));
+    expect(new Set(old).size).toBe(old.length);
+  });
+
+  const top = (q: string, n = 3) =>
+    searchHelp(q)
+      .slice(0, n)
+      .map((h) => h.to);
+  it.each([
+    ['workstation', '/help/workstations-and-installer'],
+    ['workstations', '/help/workstations-and-installer'],
+    ['runner', '/help/workstations-and-installer'],
+    ['installer', '/help/workstations-and-installer'],
+    ['sandbox', '/help/private-space'],
+    ['distro', '/help/private-space'],
+    ['dedicated user', '/help/private-space'],
+    ['Standard profile', '/help/private-space'],
+    ['agents', '/help/agents'],
+    ['CEO agent', '/help/your-ceo'],
+  ])('searching %s finds %s among the first three', (q, to) => {
+    expect(top(q)).toContain(to);
+  });
+
+  it('reads the earlier names from the front matter and ranks them above an equal keyword', () => {
+    const a = buildArticle(
+      'new-name',
+      '---\ntitle: New name\nsummary: S\nformerly: [oldword]\norder: 2\n---\nIntro\n',
+    );
+    const b = buildArticle(
+      'other',
+      '---\ntitle: Another\nsummary: S\nkeywords: [oldword]\norder: 1\n---\nIntro\n',
+    );
+    expect(a.formerly).toEqual(['oldword']);
+    expect(searchHelp('oldword', [b, a])[0]?.to).toBe('/help/new-name');
   });
 });

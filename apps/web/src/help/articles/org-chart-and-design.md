@@ -18,11 +18,11 @@ Go to **Org chart** in the sidebar (Organization section) to see:
 
 The lines show **escalation**. A question an agent raises on a card goes first to the card's previous holder or a senior of the same role, when there is one. After that, with an active CEO that can be reached, the question goes to the CEO and the BA is skipped; without one, it goes to the BA. If no one can take it, it goes to your desk. See [Questions from agents and escalation](/help/your-ceo#escalation).
 
-Each agent's tile shows: face, name, role, seniority, status (working, blocked, idle, offline, or needs a new workstation), and workstation. Click an agent to see its projects, cost, recent work and who it escalates to.
+Each agent's tile shows: face, name, role, seniority, status (working, blocked, idle, offline, or needs a new computer), and computer. Click an agent to see its projects, cost, recent work and who it escalates to.
 
 Pick a project in **Allowed on project** to see who may work it (agents allowed on any project always show). Switch **View** to **List** for a grouped list view (the default on phones).
 
-The **DevOps engineer** of each workstation is shown separately in the **Workstations and DevOps** panel, reporting to the CEO (not to the BA).
+The **DevOps engineer** of each computer is shown separately in the **Computers and DevOps** panel, reporting to the CEO (not to the BA).
 
 ## Custom roles {#custom-roles}
 
@@ -36,7 +36,7 @@ To make a custom role:
 2. Work through the sections of the form:
    - **Basics**: **Name**, **Short name (key)** (filled in from the name; it cannot change after the first save), **Department** and **Purpose**.
    - **How it works**: the **Instructions** (like a briefing for a new colleague) and the **Rules that always apply** (core rules, one per line; you cannot override them later).
-   - **What it may do**: plain-language switches, each with a risk badge and a note: read files (always on), change files, run commands, search the web, save its work (commit), run browsers and read all organization repositories. Below them you can limit the role to some folders and pick external (MCP) tools: the MCP servers your workstations report are offered as switches (you can also type a name), and a role can only use a server that the organization Owner also granted to the project (see [Projects](/help/projects#mcp-servers)). Built-in roles cannot be edited: to give a built-in agent such as the business analyst an external tool, the Owner switches it on for that agent on the [Agents](/help/agents#external-tools) page. A summary spells out what the role can and cannot do. Pushing, rebasing and switching branches are blocked for every role.
+   - **What it may do**: plain-language switches, each with a risk badge and a note: read files (always on), change files, run commands, search the web, save its work (commit), run browsers and read all organization repositories. Below them you can limit the role to some folders and pick external (MCP) tools: the MCP servers your computers report are offered as switches (you can also type a name), and a role can only use a server that the organization Owner also granted to the project (see [Projects](/help/projects#mcp-servers)). Built-in roles cannot be edited: to give a built-in agent such as the business analyst an external tool, the Owner switches it on for that agent on the [Team](/help/agents#external-tools) page. A summary spells out what the role can and cannot do. Pushing, rebasing and switching branches are blocked for every role.
    - **Model**: the runtime, the model (cheaper and faster, or stronger and costlier) and the effort.
    - **Seniority**: which levels you can hire, and the **skills** it has. Skills other roles already use are offered as quick picks.
    - **Steps it can take**: a checklist of the steps of your custom workflows. Tick the steps (or **Any step of** a workflow). A workflow that is still a draft can be ticked too, so you can make a role and its workflow together.
@@ -45,7 +45,7 @@ To make a custom role:
 4. Click **Save and submit for approval** (or **Save draft** to keep working). The definition lands on your desk.
 5. Approve it on the desk. It then appears in the **Hire agent** form. Changing an approved role makes a new version; agents keep the version they were hired on until you move them.
 
-Owners and Admins can design and submit roles. **Read all organization repositories** is the exception: it lets the role read the code of every project on the workstation (read only), so only the **Owner** can switch it on and approve it. For an Admin the switch is greyed out and says why.
+Owners and Admins can design and submit roles. **Read all organization repositories** is the exception: it lets the role read the code of every project on the computer (read only), so only the **Owner** can switch it on and approve it. For an Admin the switch is greyed out and says why.
 
 Built-in roles cannot be changed or removed. Use **Extend** on a built-in role to add extra instructions, skills and standing orders; its core rules stay. The DevOps engineer cannot be extended.
 
@@ -100,6 +100,6 @@ You cannot edit a built-in workflow (Code, Research, Feed or one of the business
 
 ## Departments {#departments}
 
-A department groups the roles and workflows of one function (the built-in ones are Delivery and Research; you can add your own, such as Support or Marketing), so the Agents and Projects pages can be filtered by department. Departments are optional. Add one with **Create department** on the **Departments** tab of **Roles & workflows**.
+A department groups the roles and workflows of one function (the built-in ones are Delivery and Research; you can add your own, such as Support or Marketing), so the Team and Projects pages can be filtered by department. Departments are optional. Add one with **Create department** on the **Departments** tab of **Roles & workflows**.
 
 Open the **Departments** tab to create one (**New department**).

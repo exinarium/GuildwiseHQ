@@ -35,26 +35,26 @@ Results show matching entries with context. Agents can also search the ledger du
 
 ## Vaults {#vaults}
 
-Vaults are folders of markdown notes. A git vault is a repository that your DevOps engineers keep in sync on your workstations; a project vault can also be a **local folder** on one workstation, which is not synced and has no copy anywhere else, so back it up yourself. By default each workstation syncs every 300 seconds (5 minutes); you can set another interval per vault.
+Vaults are folders of markdown notes. A git vault is a repository that your DevOps engineers keep in sync on your computers; a project vault can also be a **local folder** on one computer, which is not synced and has no copy anywhere else, so back it up yourself. By default each computer syncs every 300 seconds (5 minutes); you can set another interval per vault.
 
 There are two kinds:
 
 - **Organization vault**: the knowledge of your organization, including your interests (under `interests/<name>/`). An organization has at most one.
-- **Project vault**: one per project, shared with the members of that project. A project that has no vault gets an automatic **local folder** vault, held by the Owner's first workstation (the **local folder** badge shows on it). It is not synced and has no copy elsewhere. To sync it, the project owner gives the project a git repository with **Register a vault** (Settings, Vaults); the workstation keeps the old folder aside and clones the repository.
+- **Project vault**: one per project, shared with the members of that project. A project that has no vault gets an automatic **local folder** vault, held by the Owner's first computer (the **local folder** badge shows on it). It is not synced and has no copy elsewhere. To sync it, the project owner gives the project a git repository with **Register a vault** (Settings, Vaults); the computer keeps the old folder aside and clones the repository.
 
 There are no personal vaults any more: "personal" simply means your own organization. If you had a personal vault, its files were merged into the organization vault under `personal/`.
 
-The organization vault syncs only to the workstations of the Owner and Admins. Project vaults sync to the workstations of the project's members. An agent only reads the vault of its card's project: the project vault if it has one, otherwise the organization vault (on an Owner's or Admin's workstation).
+The organization vault syncs only to the computers of the Owner and Admins. Project vaults sync to the computers of the project's members. An agent only reads the vault of its card's project: the project vault if it has one, otherwise the organization vault (on an Owner's or Admin's computer).
 
 To register a vault (Owner and Admin for the organization vault; the project's owner for a project vault):
 
 1. Open **Vaults** in the sidebar (under Knowledge).
 2. Click **Register a vault** and choose the **Kind**.
-3. Enter the **Git URL**. Use an SSH or HTTPS URL without passwords or tokens: use SSH keys or a credential helper on the workstation.
+3. Enter the **Git URL**. Use an SSH or HTTPS URL without passwords or tokens: use SSH keys or a credential helper on the computer.
 4. Set the **Sync interval (seconds)** (default 300).
 5. Register it.
 
-Your agents use vaults to store research notes, transcripts, and knowledge. You can also edit vault files directly on your workstation.
+Your agents use vaults to store research notes, transcripts, and knowledge. You can also edit vault files directly on your computer.
 
 ## Which vault an agent reads {#agents-and-vaults}
 
@@ -62,9 +62,9 @@ Agents only ever read a vault, never write it directly. What they can read depen
 
 - **Card work, questions and the business analyst's tasks** on a project: the project's vault, or the organization vault when the project has none.
 - **A chat about a project or a card:** the same vault, read-only. Its `PROJECT.md` and standing orders are part of what the agent knows.
-- **A chat with no project** (for example an intake or a general chat): the organization vault, but only on the workstation of an Owner or Admin.
+- **A chat with no project** (for example an intake or a general chat): the organization vault, but only on the computer of an Owner or Admin.
 
-The vault must be cloned on the agent's workstation; if it is not, the agent tells you instead of guessing. Secret files (such as `.env` files and keys) stay blocked even inside a vault. A vault of another organization is never opened. Notes are saved with the commands made for it (for example publishing a research note), not by editing files.
+The vault must be cloned on the agent's computer; if it is not, the agent tells you instead of guessing. Secret files (such as `.env` files and keys) stay blocked even inside a vault. A vault of another organization is never opened. Notes are saved with the commands made for it (for example publishing a research note), not by editing files.
 
 ## Documents filed by agents {#filed-documents}
 
@@ -91,12 +91,12 @@ On **Rules & decisions**, **Industry bundles** lets Owners and Admins install an
 
 ## Vault conflicts {#vault-conflicts}
 
-If a local change conflicts with a remote change, sync of that vault pauses on that workstation. The Vaults page shows a **Sync paused: conflict** badge with the conflicting files, and a desk item of kind Vault conflict appears.
+If a local change conflicts with a remote change, sync of that vault pauses on that computer. The Vaults page shows a **Sync paused: conflict** badge with the conflicting files, and a desk item of kind Vault conflict appears.
 
 To resolve:
 
 1. Open **Vaults** in the sidebar and find the vault with the conflict.
-2. Fix the conflicting file(s) in the clone on your workstation (the path is shown), with Obsidian, VS Code or any editor, and commit.
+2. Fix the conflicting file(s) in the clone on your computer (the path is shown), with Obsidian, VS Code or any editor, and commit.
 3. Click **I resolved it, resume**. Sync restarts.
 
 This usually happens when you and an agent edit the same file at the same time. Merge the changes and everything resumes.

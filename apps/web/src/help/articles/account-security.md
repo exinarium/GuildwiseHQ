@@ -50,7 +50,7 @@ Before a sensitive action Guildwise asks **Confirm it's you**: "Enter the 6-digi
 
 - An answer counts for 10 minutes, so a few sensitive steps in a row ask once.
 - 5 wrong answers end the session.
-- Asked for: every platform administrator change; showing the workstation sealing key; workstation secrets and provider keys; project Claude and provider accounts; deploy targets and their signing key; organization provider keys; resetting a member's password or two-factor login and **Email a reset link**; adding a passkey; approving an ownership transfer; block list changes; and adding or revoking a render worker.
+- Asked for: every platform administrator change; showing the computer sealing key; computer secrets and provider keys; project Claude and provider accounts; deploy targets and their signing key; organization provider keys; resetting a member's password or two-factor login and **Email a reset link**; adding a passkey; approving an ownership transfer; block list changes; and adding or revoking a render worker.
 
 ## Require two-factor login {#enforcement}
 
@@ -70,6 +70,6 @@ Platform administrators (super admins) find **Security** in the **Platform** are
 - **Failed sign-ins**: recent failures and the locks in force.
 - **Sign-ins**: every sign-in with time, address and result.
 - **Block list**: domains (subdomains too), exact addresses, internet addresses or ranges, and allowed domains. It is checked at sign-up (Guildwise Cloud), invitation, accepting an invitation, sign-in and password reset. Every change needs **Confirm it's you** and mails every platform administrator.
-- **Security settings**: **Only signed runners** and **Require two-factor login**, each with its default and Cloud lock, plus counts of unsigned workstations and users without two-factor login. Every change is recorded in the audit log. Turning **Only signed runners** on while some workstations are unsigned asks you to confirm, because it unlinks them. See [Signed runners](/help/workstations-and-installer#signed-runners).
+- **Security settings**: **Only a signed Guildwise app** and **Require two-factor login**, each with its default and Cloud lock, plus counts of unsigned computers and users without two-factor login. Every change is recorded in the audit log. Turning **Only a signed Guildwise app** on while some computers are unsigned asks you to confirm, because it unlinks them. See [Signed releases](/help/workstations-and-installer#signed-runners).
 
 Platform administrator sessions last at most 8 hours and end after 30 minutes of no use. After the 1.10.0 upgrade platform administrators sign in once more.

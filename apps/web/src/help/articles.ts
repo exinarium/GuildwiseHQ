@@ -130,6 +130,7 @@ export function searchHelp(query: string, articles: Article[] = ARTICLES): Searc
   for (const a of articles) {
     const head = score([
       { text: a.title, weight: 12 },
+      { text: a.formerly.join(' '), weight: 12 },
       { text: a.keywords.join(' '), weight: 8 },
       { text: a.summary, weight: 4 },
       { text: a.intro, weight: 1 },
@@ -163,6 +164,7 @@ export function searchHelp(query: string, articles: Article[] = ARTICLES): Searc
   for (const g of GLOSSARY) {
     const sc = score([
       { text: g.term, weight: 14 },
+      { text: (g.formerly ?? []).join(' '), weight: 12 },
       { text: (g.aka ?? []).join(' '), weight: 8 },
       { text: g.definition, weight: 2 },
     ]);

@@ -17,7 +17,7 @@ To create an automation:
 4. Set details (the **Details** step).
 5. Click **Create automation**.
 
-Automations run on your workstation or on the server, never in your browser. Each automation can be run now, paused or resumed, edited and deleted. You see the history of every run, with logs when something fails. Automations that act for the whole organization (no project) can only be changed by the Owner and Admins. Members can set up automations for their projects that make draft cards; an Owner or Admin can also let an automation queue its cards directly.
+Automations run on your computer or on the server, never in your browser. Each automation can be run now, paused or resumed, edited and deleted. You see the history of every run, with logs when something fails. Automations that act for the whole organization (no project) can only be changed by the Owner and Admins. Members can set up automations for their projects that make draft cards; an Owner or Admin can also let an automation queue its cards directly.
 
 The old address `/schedules` still opens this page.
 
@@ -30,7 +30,7 @@ A trigger is when the automation fires:
 - **When an intake ticket arrives**: the BA takes a request into intake, from an issue poll or the intake chat.
 - **When an e-mail arrives**: someone writes (or forwards) to your Guildwise inbox address. You can limit it to some senders or a word in the subject. See [E-mail inbox](#email-inbox).
 - **When a reply arrives**: someone replies to a mail that became a card. The reply is added to the card as a comment.
-- **When an issue is labelled**: A GitHub or Jira issue gets a label. One of your workstations polls on a cadence you set.
+- **When an issue is labelled**: A GitHub or Jira issue gets a label. One of your computers polls on a cadence you set.
 - **Only when I run it**: No automatic trigger: use **Run now** on the Automations page.
 
 ## Actions {#actions}
@@ -39,7 +39,7 @@ An action is what happens:
 
 - **Create a card** from a template (title, type, fields). Queued ahead of normal work, or as a **draft** that waits to be specified. An automation that reacts to an event can **fill the card from the event**: each line sets a field (the title, the context, or any card field) to a text with tokens such as `{card.ref}`, `{card.title}`, `{issue.title}`, `{issue.key}`, `{event}`, `{date}` or `{card.fields.<name>}`. Values are copied as they are and never expanded again. Cards made this way are marked as made by an automation. By default at most 20 cards per hour are made; more are skipped, with one notice on your desk. **Repeats** can stop a second card for the same source card or ticket, or with the same title.
 - **Run a regression**: one regression card per platform (web, mobile, or both), queued at Test.
-- **Ask DevOps**: a request to a workstation's DevOps engineer, or a repository hygiene run.
+- **Ask DevOps**: a request to a computer's DevOps engineer, or a repository hygiene run.
 - **Ask the CEO**: free-text instructions for your CEO (read-only; it reads the ledger, desk, vault and its snapshot) and the answer arrives as a notice on your desk. Older schedules that said "Ask the BA" now ask the CEO.
 - **Poll GitHub issues** or **Poll Jira issues**: new issues go into intake with the BA, one conversation each.
 - **Send a webhook**: POST JSON to a URL. Supports generic JSON, Slack incoming webhooks, Microsoft Teams. Signed and retried on failure.
@@ -55,7 +55,7 @@ When an interest runs, a **scout** agent collects candidates, then a **curator**
 
 What reaches you follows the delivery schedule.
 
-For videos and podcasts, transcripts are fetched (YouTube, podcast feeds). If **yt-dlp** is missing on the workstation, the scout asks DevOps to install it. Where no transcript exists, the item shows "No transcript available"; text is never made up.
+For videos and podcasts, transcripts are fetched (YouTube, podcast feeds). If **yt-dlp** is missing on the computer, the scout asks DevOps to install it. Where no transcript exists, the item shows "No transcript available"; text is never made up.
 
 ## Integrations and webhooks {#integrations}
 

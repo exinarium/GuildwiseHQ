@@ -63,7 +63,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     controls: [
       {
         name: 'Start replay',
-        text: 'Starts 40 offline reviews on your workstation. This can take several hours. Only one replay runs at a time.',
+        text: 'Starts 40 offline reviews on your computer. This can take several hours. Only one replay runs at a time.',
       },
     ],
   },
@@ -225,7 +225,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Run CI now',
-        text: "Runs a repository's approved CI checks on the newest commit of its working branch, in the sandbox of one of your computers. A commit that already has a result for the same CI checks is not run again unless you choose Run again.",
+        text: "Runs a repository's approved CI checks on the newest commit of its working branch, in the private space of one of your computers. A commit that already has a result for the same CI checks is not run again unless you choose Run again.",
       },
       {
         name: 'CI results',
@@ -530,7 +530,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'More actions menu',
-        text: 'Release (let another agent claim it), Re-home (forget its workstation and worktree) or Cancel card (a reason is required).',
+        text: 'Release (let another agent claim it), Re-home (forget its computer and worktree) or Cancel card (a reason is required).',
       },
       {
         name: 'Ask DevOps',
@@ -671,7 +671,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Git host',
-        text: 'Shows GitHub, GitLab, Bitbucket, Azure DevOps or Plain git for each repository, whether the workstation is connected to it, and a Connect button with the command to run. The owner can change it with Change.',
+        text: 'Shows GitHub, GitLab, Bitbucket, Azure DevOps or Plain git for each repository, whether the computer is connected to it, and a Connect button with the command to run. The owner can change it with Change.',
       },
       {
         name: 'Phases and Environments',
@@ -721,7 +721,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     article: 'agents#hiring',
   },
   '/agents': {
-    title: 'Agents',
+    title: 'Team',
     intro:
       'Your team of AI agents. Hire, fire, change roles or models, and see performance metrics for each.',
     controls: [
@@ -731,7 +731,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Hire agent',
-        text: 'Hire an agent: role, seniority, workstation, runtime, model and effort, which projects it may work on, skills and a name. Choose From a pack to hire an agent of an approved pack onto one of your roles.',
+        text: 'Hire an agent: role, seniority, computer, runtime, model and effort, which projects it may work on, skills and a name. Choose From a pack to hire an agent of an approved pack onto one of your roles.',
       },
       {
         name: 'Hire from a private pack',
@@ -775,11 +775,11 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Fire',
-        text: 'Retire the agent. Its cards go back to the queue and its sandbox is wiped.',
+        text: 'Retire the agent. Its cards go back to the queue and its private space is wiped.',
       },
       {
         name: 'Re-home',
-        text: 'Shown when an agent needs a new home (for example its manager was removed): pick one of your own workstations.',
+        text: 'Shown when an agent needs a new home (for example its manager was removed): pick one of your own computers.',
       },
       {
         name: 'Pause or Resume',
@@ -787,7 +787,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Reset (DevOps engineer)',
-        text: "Wipe a DevOps engineer's sandbox. It stays assigned to its workstation.",
+        text: "Wipe a DevOps engineer's private space. It stays assigned to its computer.",
       },
       {
         name: 'Re-roll face',
@@ -802,7 +802,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     tips: ['Press g then a to go to agents', 'You can link to a specific agent with #<agent-id>'],
   },
   '/hr': {
-    title: 'Agents',
+    title: 'Team',
     intro:
       'Your team of AI agents. Hire, fire, change roles or models, and see performance metrics for each.',
     controls: [
@@ -812,7 +812,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Hire agent',
-        text: 'Hire an agent: role, seniority, workstation, runtime, model and effort, which projects it may work on, skills and a name.',
+        text: 'Hire an agent: role, seniority, computer, runtime, model and effort, which projects it may work on, skills and a name.',
       },
       {
         name: 'Project filter',
@@ -852,11 +852,11 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Fire',
-        text: 'Retire the agent. Its cards go back to the queue and its sandbox is wiped.',
+        text: 'Retire the agent. Its cards go back to the queue and its private space is wiped.',
       },
       {
         name: 'Re-home',
-        text: 'Shown when an agent needs a new home (for example its manager was removed): pick one of your own workstations.',
+        text: 'Shown when an agent needs a new home (for example its manager was removed): pick one of your own computers.',
       },
       {
         name: 'Pause or Resume',
@@ -864,7 +864,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Reset (DevOps engineer)',
-        text: "Wipe a DevOps engineer's sandbox. It stays assigned to its workstation.",
+        text: "Wipe a DevOps engineer's private space. It stays assigned to its computer.",
       },
       {
         name: 'Re-roll face',
@@ -945,7 +945,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Departments tab',
-        text: 'Departments group roles and workflows by function, so the Agents and Projects pages can be filtered by department.',
+        text: 'Departments group roles and workflows by function, so the Team and Projects pages can be filtered by department.',
       },
       {
         name: 'Design with the BA tab',
@@ -1020,7 +1020,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'List view',
-        text: 'A list of all agents grouped by department, with their role, workstation and status.',
+        text: 'A list of all agents grouped by department, with their role, computer and status.',
       },
       {
         name: 'View toggle',
@@ -1032,15 +1032,15 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Agent details',
-        text: 'Click any agent to see its projects, focus, who it reports to and escalates to, workstation, spend and recent work.',
+        text: 'Click any agent to see its projects, focus, who it reports to and escalates to, computer, spend and recent work.',
       },
       {
         name: 'Agent status',
-        text: 'Each tile says in words what the agent is doing: working, blocked, idle, offline or needs a new workstation.',
+        text: 'Each tile says in words what the agent is doing: working, blocked, idle, offline or needs a new computer.',
       },
       {
         name: 'DevOps engineers',
-        text: 'Shown apart from the chart, one per workstation, reporting to your desk rather than to the BA.',
+        text: 'Shown apart from the chart, one per computer, reporting to your desk rather than to the BA.',
       },
     ],
     article: 'org-chart-and-design#org-chart',
@@ -1048,7 +1048,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/org/ceo': {
     title: 'CEO',
     intro:
-      'Your organization has a built-in CEO agent that works your desk and the floor inside limits you set. It decides within your policy from day one, every decision can be undone, and Pause stops it at once.',
+      'Your organization has a built-in CEO that works your desk and the floor inside limits you set. It decides within your policy from day one, every decision can be undone, and Pause stops it at once.',
     controls: [
       {
         name: 'Overview',
@@ -1083,8 +1083,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'Questions the CEO proposes for the Guildwise blog. Nothing is sent without your Accept; Edit and Reject are offered too.',
       },
       {
-        name: 'Workstations',
-        text: 'The workstation the CEO runs on. Move the CEO here moves it to another of your workstations.',
+        name: 'Home computer',
+        text: 'The computer the CEO runs on. Move the CEO here moves it to another of your computers.',
       },
     ],
     article: 'your-ceo',
@@ -1191,8 +1191,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       'The computers that run your agents: your own computers, a VPS or a GitHub Codespace, and the other computers that work for the organization. Add a computer with the wizard, or pair one with a code.',
     controls: [
       {
-        name: 'Add a workstation',
-        text: 'Launch the setup wizard: install the runner on your own computer, on a VPS over SSH, or in a GitHub Codespace, and pair it with your organization.',
+        name: 'Add a computer',
+        text: 'Launch the setup wizard: install the Guildwise app on your own computer, on a VPS over SSH, or in a GitHub Codespace, and pair it with your organization.',
       },
       {
         name: 'Pair with a code',
@@ -1200,27 +1200,27 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Where agents run',
-        text: 'In the wizard, choose My computer (the installer), A VPS (SSH: any Linux server) or GitHub Codespaces. You pay your VPS company or GitHub; Guildwise adds no charge.',
+        text: 'In the wizard, choose My computer (setup), A VPS (SSH: any Linux server) or GitHub Codespaces. You pay your VPS company or GitHub; Guildwise adds no charge.',
       },
       {
-        name: 'Cloud workstations',
-        text: 'Servers and Codespaces you added: whether they are running or asleep, Wake and Stop, the estimated monthly cost, how long they idle before stopping and optional office hours. A Codespace cannot run Docker, so keep a workstation or VPS for Docker deploys.',
+        name: 'Cloud computers',
+        text: 'Servers and Codespaces you added: whether they are running or asleep, Wake and Stop, the estimated monthly cost, how long they idle before stopping and optional office hours. A Codespace cannot run Docker, so keep a computer or VPS for Docker deploys.',
       },
       {
-        name: 'Workstation card',
-        text: 'Name, system and runner version, whether it is connected, and an Unpair button. Check for updates, next to the runner version, asks the runner to look for a new version now. Click the name to expand: runtimes, shifts running, repositories and the DevOps engineer panel.',
+        name: 'Computer card',
+        text: 'Name, system and app version, whether it is connected, and an Unpair button. Check for updates, next to the app version, asks the Guildwise app to look for a new version now. Click the name to expand: runtimes, shifts running, repositories and the DevOps engineer panel.',
       },
       {
         name: 'Git hosts',
-        text: 'In the expanded card: whether this workstation is connected to GitHub, GitLab, Bitbucket and Azure DevOps. Connect shows the command to run on that computer; Check again refreshes the status. Your login stays on the workstation.',
+        text: 'In the expanded card: whether this computer is connected to GitHub, GitLab, Bitbucket and Azure DevOps. Connect shows the command to run on that computer; Check again refreshes the status. Your login stays on the computer.',
       },
       {
         name: 'Connection dot',
-        text: 'Says Connected or Offline. Offline means the runner has stopped or lost its connection.',
+        text: 'Says Connected or Offline. Offline means the Guildwise app has stopped or lost its connection.',
       },
       {
         name: 'Runtime warnings',
-        text: 'Alerts if a runtime runs agents without an OS sandbox, or cannot run them at all (for example native Windows).',
+        text: 'Alerts if a runtime runs agents without a private space, or cannot run them at all (for example native Windows).',
       },
       {
         name: 'DevOps engineer panel',
@@ -1228,11 +1228,11 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Reinstall required',
-        text: 'Shown on a workstation that was unlinked because the server accepts only signed runners and its runner is older than Guildwise 1.10.0 or unsigned. The button opens Add a workstation: run the new command on the machine. The installer puts the old install in a quarantine folder first.',
+        text: 'Shown on a computer that was unlinked because the server accepts only a signed Guildwise app and its own is older than Guildwise 1.10.0 or unsigned. The button opens Add a computer: run the new command on the machine. Setup puts the old install in a quarantine folder first.',
       },
       {
         name: 'Approvals',
-        text: 'Opens what this workstation holds until you say yes on the machine, and its passkeys.',
+        text: 'Opens what this computer holds until you say yes on the machine, and its passkeys.',
       },
       {
         name: 'Open Approvals on this computer',
@@ -1240,15 +1240,15 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Copy-paste box',
-        text: "For something that waits for your yes: one sentence, the exact command and a Copy button. Paste it in a terminal on the workstation. The website never approves for you. A Guildwise command always starts with sudo -u guildwise-runner or the runner's own path.",
+        text: "For something that waits for your yes: one sentence, the exact command and a Copy button. Paste it in a terminal on the computer. The website never approves for you. A Guildwise command always starts with sudo -u guildwise-runner or the Guildwise app's own path.",
       },
       {
         name: 'Works for',
-        text: 'Which organizations this workstation may work for. Only the organizations you own are on when you pair it; switch another one on here. Switching one off sends its agents there to be re-homed and is refused while one of its shifts runs.',
+        text: 'Which organizations this computer may work for. Only the organizations you own are on when you pair it; switch another one on here. Switching one off sends its agents there to be re-homed and is refused while one of its shifts runs.',
       },
       {
         name: 'Unpair',
-        text: 'Disconnect a workstation for good. Its runner token is revoked, cards claimed there go back to the queue and its agents wait to be re-homed. The dialog lists the places and environments that deployed from it: they are kept, marked "computer removed", and you choose another computer for each on the project\'s Environments page. Unpairing does not remove Guildwise from the computer: Settings > Computers shows the command that does.',
+        text: 'Disconnect a computer for good. Its Guildwise app token is revoked, cards claimed there go back to the queue and its agents wait to be re-homed. The dialog lists the places and environments that deployed from it: they are kept, marked "computer removed", and you choose another computer for each on the project\'s Environments page. Unpairing does not remove Guildwise from the computer: Settings > Computers shows the command that does.',
       },
       {
         name: 'Other computers',
@@ -1264,7 +1264,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Remove Guildwise from this computer',
-        text: 'The command that removes Guildwise from that computer, for its system, named runner or own-user runner, with Copy. It needs the administrator password, lists what it removes first, and --dry-run only shows the list. Then retire the computer on this page; unpairing alone leaves Guildwise on the computer. It also shows how to remove the Guildwise app.',
+        text: 'The command that removes Guildwise from that computer, for its system, named Guildwise app or own-user Guildwise app, with Copy. It needs the administrator password, lists what it removes first, and --dry-run only shows the list. Then retire the computer on this page; unpairing alone leaves Guildwise on the computer. It also shows how to remove the Guildwise app.',
       },
       {
         name: 'Checks on this computer',
@@ -1280,27 +1280,27 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/settings/computers/:id/approvals': {
     title: 'Approvals',
     intro:
-      'What this workstation holds until you say yes, and the passkeys it may trust. The workstation decides: this page only shows its list and passes a passkey answer on.',
+      'What this computer holds until you say yes, and the passkeys it may trust. The computer decides: this page only shows its list and passes a passkey answer on.',
     controls: [
       {
         name: 'Waiting for your yes',
-        text: 'Each item the workstation holds: what it is, since when, and the copy-paste box with the exact command to run on the workstation itself.',
+        text: 'Each item the computer holds: what it is, since when, and the copy-paste box with the exact command to run on the computer itself.',
       },
       {
         name: 'Open Approvals on this computer',
-        text: "The workstation's own page, where you approve one item at a time and change what it allows. It opens only on that computer.",
+        text: "The computer's own page, where you approve one item at a time and change what it allows. It opens only on that computer.",
       },
       {
         name: 'Approve with passkey',
-        text: 'Only for a redeploy at a new commit and a recipe change, and only with a passkey the workstation trusts. The workstation checks the passkey itself and runs the item only then; it shows here when it accepted or refused.',
+        text: 'Only for a redeploy at a new commit and a recipe change, and only with a passkey the computer trusts. The computer checks the passkey itself and runs the item only then; it shows here when it accepted or refused.',
       },
       {
         name: 'Add a passkey',
-        text: "Registers a passkey of this browser or security key for this workstation (after Confirm it's you). It does nothing until you run guildwise-runner passkey trust on the workstation and trust it there.",
+        text: "Registers a passkey of this browser or security key for this computer (after Confirm it's you). It does nothing until you run guildwise-runner passkey trust on the computer and trust it there.",
       },
       {
         name: 'Remove',
-        text: 'Removes the passkey here and tells the workstation to drop it if not trusted yet. A passkey the workstation already trusts stays until guildwise-runner passkey remove on the workstation.',
+        text: 'Removes the passkey here and tells the computer to drop it if not trusted yet. A passkey the computer already trusts stays until guildwise-runner passkey remove on the computer.',
       },
     ],
     article: 'workstations-and-installer#passkeys',
@@ -1320,7 +1320,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/integrations': {
     title: 'Integrations',
     intro:
-      'Every login a workstation needs, in one place: Claude, git hosts, Jira and MCP servers. Connect from the browser; your token is encrypted for that workstation.',
+      'Every login a computer needs, in one place: Claude, git hosts, Jira and MCP servers. Connect from the browser; your token is encrypted for that computer.',
     controls: [
       {
         name: 'Tile',
@@ -1328,15 +1328,15 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Connect, Replace, Test, Remove',
-        text: 'Connect or replace asks for the fields, encrypts them in your browser and lets the workstation check them with the provider. A greyed-out button says why.',
+        text: 'Connect or replace asks for the fields, encrypts them in your browser and lets the computer check them with the provider. A greyed-out button says why.',
       },
       {
         name: 'From a terminal',
-        text: 'The command to run on the workstation instead, for headless machines.',
+        text: 'The command to run on the computer instead, for headless machines.',
       },
       {
         name: 'AI runtime',
-        text: "One tile per program or provider (Codex, the Gemini CLI, Anthropic, OpenAI and others): whether it is installed, who is signed in and whose key is in effect. Sign in runs the program's own login on the workstation, Set key stores a key for it, Add a named account makes another login or key, and Make main swaps a named account with the main one.",
+        text: "One tile per program or provider (Codex, the Gemini CLI, Anthropic, OpenAI and others): whether it is installed, who is signed in and whose key is in effect. Sign in runs the program's own login on the computer, Set key stores a key for it, Add a named account makes another login or key, and Make main swaps a named account with the main one.",
       },
     ],
     article: 'integrations',
@@ -1407,15 +1407,15 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/settings/vaults': {
     title: 'Vaults',
     intro:
-      'Git repositories of markdown notes that your agents read and your DevOps engineers keep in sync on your workstations. The app stores only the URLs and the sync status.',
+      'Git repositories of markdown notes that your agents read and your DevOps engineers keep in sync on your computers. The app stores only the URLs and the sync status.',
     controls: [
       {
         name: 'Register a vault',
-        text: 'Add the organization vault (Owner and Admins) or a project vault by its git URL and sync interval. Agents never see credentials: the workstation uses its own git access.',
+        text: 'Add the organization vault (Owner and Admins) or a project vault by its git URL and sync interval. Agents never see credentials: the computer uses its own git access.',
       },
       {
         name: 'Vault card',
-        text: "The vault's kind, git URL and sync interval, and for each workstation whether it is synced, waiting or in error, with the last pull and push. A project's automatic vault shows a local folder badge: it is not synced until the project is given a git repository.",
+        text: "The vault's kind, git URL and sync interval, and for each computer whether it is synced, waiting or in error, with the last pull and push. A project's automatic vault shows a local folder badge: it is not synced until the project is given a git repository.",
       },
       {
         name: 'Edit',
@@ -1423,7 +1423,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Sync paused: conflict',
-        text: 'A change conflicts with a remote one. Fix the listed files in the clone on your workstation, then click I resolved it, resume.',
+        text: 'A change conflicts with a remote one. Fix the listed files in the clone on your computer, then click I resolved it, resume.',
       },
     ],
     article: 'ledger-and-vaults#vaults',
@@ -1524,7 +1524,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     controls: [
       {
         name: 'My capabilities',
-        text: 'Write skills, personas and playbooks. Private ones stay on your workstation and only you see them; organization ones are reviewed by an Owner or Admin. Export as a git-ready folder any time.',
+        text: 'Write skills, personas and playbooks. Private ones stay on your computer and only you see them; organization ones are reviewed by an Owner or Admin. Export as a git-ready folder any time.',
       },
       {
         name: 'Team and hiring',
@@ -1560,11 +1560,11 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/persona-chats/:id': {
     title: 'Chat with a persona',
     intro:
-      'A one-to-one chat with a persona that is not hired, on your own workstation. It can read skills and search the ledger and does nothing else.',
+      'A one-to-one chat with a persona that is not hired, on your own computer. It can read skills and search the ledger and does nothing else.',
     controls: [
       {
         name: 'Message box',
-        text: 'Write and press Enter. A reply that cannot run now waits for your workstation.',
+        text: 'Write and press Enter. A reply that cannot run now waits for your computer.',
       },
       { name: 'Cost', text: 'What the chat has cost so far; it is part of the organization costs.' },
     ],
@@ -1573,15 +1573,15 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/settings/providers': {
     title: 'Model providers',
     intro:
-      "Keys your whole organization can use, with a monthly spend cap per provider. Owners and Admins manage them. A workstation's own key overrides the organization's and is not capped.",
+      "Keys your whole organization can use, with a monthly spend cap per provider. Owners and Admins manage them. A computer's own key overrides the organization's and is not capped.",
     controls: [
       {
         name: 'Set key / Replace key',
-        text: 'Enter the key once. Your browser encrypts it for each workstation you tick; Guildwise stores only those encrypted copies and the runners decrypt them.',
+        text: 'Enter the key once. Your browser encrypts it for each computer you tick; Guildwise stores only those encrypted copies and the Guildwise app on each computer decrypts them.',
       },
       {
-        name: 'Workstations',
-        text: 'Which workstations hold the key. A workstation that joined later shows Not shared: Share from another workstation (its runner re-seals the key, you do not type it again) or Enter the key again.',
+        name: 'Computers',
+        text: 'Which computers hold the key. A computer that joined later shows Not shared: Share from another computer (its Guildwise app re-seals the key, you do not type it again) or Enter the key again.',
       },
       {
         name: 'Monthly cap',
@@ -1589,7 +1589,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Revoke',
-        text: 'Removes the organization key from every workstation.',
+        text: 'Removes the organization key from every computer.',
       },
     ],
     article: 'ai-runtimes#keys',
@@ -1613,11 +1613,11 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/settings/computers/:id/devops-log': {
     title: 'DevOps commands',
     intro:
-      'Every shell command a DevOps session ran on this workstation, for every organization it serves, and the commands the runner refused. Only the workstation owner sees it.',
+      'Every shell command a DevOps session ran on this computer, for every organization it serves, and the commands the Guildwise app refused. Only the computer owner sees it.',
     controls: [
       {
         name: 'Command',
-        text: 'The command as the runner saw it, with the time, the kind of session and whether it was allowed or refused.',
+        text: 'The command as the Guildwise app saw it, with the time, the kind of session and whether it was allowed or refused.',
       },
     ],
     article: 'devops-and-hygiene#devops-log',
@@ -1665,7 +1665,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'DevOps commands tab',
-        text: "Owner only. The commands this organization's DevOps shifts ran, with the time and whether the runner allowed them.",
+        text: "Owner only. The commands this organization's DevOps shifts ran, with the time and whether the Guildwise app allowed them.",
       },
       {
         name: 'Invitations tab',
@@ -1685,7 +1685,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Plan & limits tab',
-        text: 'Your plan and status, usage against the limits and the features switched on. Plans limit members, projects and workstations, never agents. Owner and Admins only.',
+        text: 'Your plan and status, usage against the limits and the features switched on. Plans limit members, projects and computers, never agents. Owner and Admins only.',
       },
       {
         name: 'Audit log tab',
@@ -1849,7 +1849,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Dismiss button',
-        text: 'On an item for your information: close it as read in one click, with Undo. Other items ask you to confirm first; on a waiting question the button is Decline and the asker is told you declined (a step waiting on a workstation: only the notice closes).',
+        text: 'On an item for your information: close it as read in one click, with Undo. Other items ask you to confirm first; on a waiting question the button is Decline and the asker is told you declined (a step waiting on a computer: only the notice closes).',
       },
       {
         name: 'Mark all as read',
@@ -2022,7 +2022,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Send message',
-        text: 'Type and send a message. The agent replies while its workstation is connected.',
+        text: 'Type and send a message. The agent replies while its computer is connected.',
       },
     ],
     article: 'chat-with-agents',
@@ -2303,7 +2303,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Simulation',
-        text: 'Switch simulation on for testing and demos (agents run on a simulated workstation, nothing is built or billed). Only an empty organization (no projects, even archived, and no active subscription) can be switched, and it cannot be switched off again, only deleted. Set its pace, load the demo scenario (it only adds what is missing, so it is safe to load again), or delete the whole simulation organization with all its data (you type its name to confirm).',
+        text: 'Switch simulation on for testing and demos (agents run on a simulated computer, nothing is built or billed). Only an empty organization (no projects, even archived, and no active subscription) can be switched, and it cannot be switched off again, only deleted. Set its pace, load the demo scenario (it only adds what is missing, so it is safe to load again), or delete the whole simulation organization with all its data (you type its name to confirm).',
       },
       {
         name: 'Recent activity',
@@ -2318,7 +2318,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     controls: [
       {
         name: 'Invite a new organization',
-        text: "Enter the Owner's email and an organization name to send the invitation. Tick Simulation organization to create it as a sandbox for testing or demos.",
+        text: "Enter the Owner's email and an organization name to send the invitation. Tick Simulation organization to create it as a private space for testing or demos.",
       },
       {
         name: 'All invitations',
@@ -2506,21 +2506,21 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     article: 'blog-and-digest#platform-blog',
   },
   '/platform/runners': {
-    title: 'Runners',
+    title: 'Guildwise app',
     intro:
-      'The runner version this server offers, and the switch that pauses automatic runner updates. Runners check once a day and update themselves when a newer version is offered.',
+      'The Guildwise app version this server offers, and the switch that pauses automatic Guildwise app updates. Computers check once a day and update themselves when a newer version is offered.',
     controls: [
       {
-        name: 'Version offered to runners',
-        text: 'The newest runner release published on this server.',
+        name: 'Version offered to Guildwise apps',
+        text: 'The newest Guildwise app release published on this server.',
       },
       {
         name: 'Pause automatic updates',
-        text: 'Runners stay on the version they have, and a runner that already downloaded an update drops it before restarting. Use it when a release turns out to be bad. The installer still works.',
+        text: 'Computers stay on the version they have, and one that already downloaded an update drops it before restarting. Use it when a release turns out to be bad. Setup still works.',
       },
       {
         name: 'Resume automatic updates',
-        text: 'Runners pick the current version up at their next daily check.',
+        text: 'Computers pick the current version up at their next daily check.',
       },
     ],
     article: 'workstations-and-installer#runner-updates',
@@ -2557,7 +2557,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Security settings',
-        text: '"Only signed runners" and "Require two-factor login". Both are off by default; Guildwise Cloud locks them on ("Set by Guildwise Cloud; cannot be changed here"). Each change asks Confirm it\'s you.',
+        text: '"Only a signed Guildwise app" and "Require two-factor login". Both are off by default; Guildwise Cloud locks them on ("Set by Guildwise Cloud; cannot be changed here"). Each change asks Confirm it\'s you.',
       },
     ],
     article: 'account-security#security-page',
@@ -2565,7 +2565,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/platform/team': {
     title: 'Platform team',
     intro:
-      'Which organization and project fix Guildwise itself. Bugs the runners and the server report become cards in that project; its approvals, reports, pauses and pins belong to that organization, not to you.',
+      'Which organization and project fix Guildwise itself. Bugs that computers and the server report become cards in that project; its approvals, reports, pauses and pins belong to that organization, not to you.',
     controls: [
       {
         name: 'Designation',

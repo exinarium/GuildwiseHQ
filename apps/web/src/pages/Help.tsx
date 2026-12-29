@@ -428,6 +428,10 @@ function ArticleView({ article, base }: { article: ReturnType<typeof articleBySl
   );
 }
 
+/** "a", "a or b", "a, b or c": the earlier names of a glossary term. */
+const orList = (words: string[]): string =>
+  words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+
 function Glossary({ base }: { base: string }) {
   const t = useOrgTerms();
   const terms = [...GLOSSARY].sort((a, b) => t.reword(a.term).localeCompare(t.reword(b.term)));
@@ -452,6 +456,11 @@ function Glossary({ base }: { base: string }) {
               {g.aka && g.aka.length > 0 && (
                 <span className="ml-2 text-sm font-normal text-subtle">
                   also: {t.reword(g.aka.join(', '))}
+                </span>
+              )}
+              {g.formerly && g.formerly.length > 0 && (
+                <span className="ml-2 text-sm font-normal text-subtle" data-testid="glossary-formerly">
+                  earlier called {orList(g.formerly)}
                 </span>
               )}
             </dt>
