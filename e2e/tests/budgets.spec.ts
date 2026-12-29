@@ -156,7 +156,8 @@ test('80% notice: one desk item for the Owner, and a budget signal for the BA re
     'the 80% desk notice',
     () =>
       q<{ title: string; status: string }>(
-        `SELECT title, status FROM desk_items WHERE subkind='budget_warning' AND title LIKE 'BUD %'`,
+        `SELECT title, status FROM desk_items WHERE subkind='budget_warning' AND title LIKE 'BUD %' AND project_id=$1`,
+        [projectId],
       ),
     (r) => r.length === 1,
     30_000,
@@ -197,7 +198,8 @@ test('100%: the project pauses, the board says so, nothing new starts; raise the
     'the pause desk item',
     () =>
       q<{ id: string; title: string }>(
-        `SELECT id, title FROM desk_items WHERE subkind='budget_paused' AND status='open' AND title LIKE 'BUD %'`,
+        `SELECT id, title FROM desk_items WHERE subkind='budget_paused' AND status='open' AND title LIKE 'BUD %' AND project_id=$1`,
+        [projectId],
       ),
     (r) => r.length === 1,
     30_000,
@@ -227,7 +229,8 @@ test('100%: the project pauses, the board says so, nothing new starts; raise the
     'the desk item closed',
     () =>
       q<{ status: string }>(
-        `SELECT status FROM desk_items WHERE subkind='budget_paused' AND title LIKE 'BUD %'`,
+        `SELECT status FROM desk_items WHERE subkind='budget_paused' AND title LIKE 'BUD %' AND project_id=$1`,
+        [projectId],
       ),
     (r) => r[0]?.status !== 'open',
     30_000,

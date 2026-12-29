@@ -394,7 +394,9 @@ test('validation: a workflow with an unreachable stage cannot be sent, and the p
   const submit = await api.post(`/api/workflows/${draftId}/submit`, { data: {} });
   expect(submit.status()).toBe(422);
   expect(JSON.stringify(await submit.json())).toContain('unreachable_stage');
-  expect(await q(`SELECT 1 FROM desk_items WHERE title LIKE '%Bad flow%'`)).toHaveLength(0);
+  expect(
+    await q(`SELECT 1 FROM desk_items WHERE title LIKE '%Bad flow%' AND org_id=$1`, [orgId]),
+  ).toHaveLength(0);
   await page.goto('/org?tab=workflows');
   await page.getByRole('button', { name: 'Discard bad_flow v1' }).click();
   await expect(page.getByTestId('workflow-bad_flow')).toHaveCount(0);

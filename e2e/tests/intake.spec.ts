@@ -237,7 +237,8 @@ test('AC unmapped: a ticket that fits no project becomes a desk question; the an
 
   const item = (
     await q<any>(
-      `SELECT id, status, kind, subkind, blocking FROM desk_items WHERE subkind='unmapped_ticket' ORDER BY created_at DESC`,
+      `SELECT id, status, kind, subkind, blocking FROM desk_items WHERE subkind='unmapped_ticket' AND org_id=(SELECT org_id FROM projects WHERE id=$1) ORDER BY created_at DESC`,
+      [projects.INT!.id],
     )
   )[0];
   expect(item).toMatchObject({ kind: 'question', status: 'open', blocking: false });
@@ -454,7 +455,8 @@ test('AC desk chat: the BA in a plain chat from the desk creates and specifies a
   });
   const thread = (
     await q<any>(
-      `SELECT id, kind FROM threads WHERE kind='chat' AND title LIKE '%Ben%' ORDER BY created_at DESC LIMIT 1`,
+      `SELECT id, kind FROM threads WHERE kind='chat' AND title LIKE '%Ben%' AND org_id=(SELECT org_id FROM projects WHERE id=$1) ORDER BY created_at DESC LIMIT 1`,
+      [projects.INT!.id],
     )
   )[0];
   expect(thread.kind).toBe('chat');

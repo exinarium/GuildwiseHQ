@@ -332,7 +332,8 @@ test('applying the standing-order recommendation puts an approval on the desk; a
       'the standing order proposal on the desk',
       () =>
         q<{ id: string; status: string; kind: string; body: string; project_id: string | null }>(
-          `SELECT id, status, kind, body, project_id FROM desk_items WHERE subkind='standing_order'`,
+          `SELECT id, status, kind, body, project_id FROM desk_items WHERE subkind='standing_order' AND org_id=$1`,
+          [orgId],
         ),
       (r) => r.length === 1,
       10_000,

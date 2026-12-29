@@ -318,7 +318,9 @@ test('AC5b: a request outside the granted access waits on an approval and resume
   await page.screenshot({ path: join(paths.vaults, 'devops-approval.png') });
   // M2 integration: the same approval is a pinned desk item, and approving it there resumes DevOps.
   const desk = await q<{ kind: string; subkind: string; pinned: boolean; status: string; blocking: boolean }>(
-    `SELECT kind, subkind, pinned, status, blocking FROM desk_items WHERE subkind='devops'`,
+    `SELECT kind, subkind, pinned, status, blocking FROM desk_items WHERE subkind='devops'
+       AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+    [projectId],
   );
   expect(desk).toEqual([
     { kind: 'approval', subkind: 'devops', pinned: true, status: 'open', blocking: true },
@@ -330,7 +332,9 @@ test('AC5b: a request outside the granted access waits on an approval and resume
   await item.getByRole('button', { name: 'Approve' }).click();
   await expect(item).toHaveCount(0);
   const closed = await q<{ status: string; answer_option: string }>(
-    `SELECT status, answer_option FROM desk_items WHERE subkind='devops'`,
+    `SELECT status, answer_option FROM desk_items WHERE subkind='devops'
+       AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+    [projectId],
   );
   expect(closed).toEqual([{ status: 'answered', answer_option: 'approved' }]);
   await page.goto('/workstations');
@@ -490,7 +494,9 @@ test('AC2: vault sync pushes local edits, pulls remote edits and pauses on a con
   execFileSync('git', ['-C', dir, 'reset', '--hard', 'origin/main'], { stdio: 'ignore' });
   // M2 integration: the conflict is a pinned desk escalation; resolving it there resumes sync.
   const deskRows = await q<{ id: string; kind: string; pinned: boolean; status: string }>(
-    `SELECT id, kind, pinned, status FROM desk_items WHERE subkind='vault_conflict'`,
+    `SELECT id, kind, pinned, status FROM desk_items WHERE subkind='vault_conflict'
+       AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+    [projectId],
   );
   expect(deskRows).toHaveLength(1);
   expect(deskRows[0]).toMatchObject({ kind: 'escalation', pinned: true, status: 'open' });
@@ -501,7 +507,12 @@ test('AC2: vault sync pushes local edits, pulls remote edits and pauses on a con
   await conflictItem.getByRole('button', { name: /Conflict resolved/ }).click();
   await expect(conflictItem).toHaveCount(0);
   expect(
-    (await q<{ status: string }>(`SELECT status FROM desk_items WHERE subkind='vault_conflict'`))[0]?.status,
+    (
+      await q<{ status: string }>(
+        `SELECT status FROM desk_items WHERE subkind='vault_conflict' AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+        [projectId],
+      )
+    )[0]?.status,
   ).toBe('answered');
   await page.goto('/settings/vaults');
   await expect(work.getByTestId('vault-ws-Dev Box')).toHaveAttribute('data-paused', 'false', {

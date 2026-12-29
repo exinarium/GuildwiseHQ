@@ -106,8 +106,8 @@ const deskItems = (subkind: string) =>
     kind: string;
     card_id: string | null;
   }>(
-    `SELECT id, status, title, pinned, blocking, kind, card_id FROM desk_items WHERE subkind=$1 ORDER BY created_at`,
-    [subkind],
+    `SELECT id, status, title, pinned, blocking, kind, card_id FROM desk_items WHERE subkind=$1 AND project_id=$2 ORDER BY created_at`,
+    [subkind, projectId],
   );
 
 test.beforeAll(async ({ browser }) => {
@@ -353,7 +353,9 @@ test('AC finalize merge (small): the runner merges to the working branch without
   const notices = await deskItems('bug_reported');
   expect(notices).toHaveLength(1);
   expect(notices[0]).toMatchObject({ kind: 'alert', blocking: false, status: 'open', card_id: bug.id });
-  const blocked = await q(`SELECT ref FROM cards WHERE status IN ('blocked','waiting')`);
+  const blocked = await q(`SELECT ref FROM cards WHERE project_id=$1 AND status IN ('blocked','waiting')`, [
+    projectId,
+  ]);
   expect(blocked).toEqual([]);
   expect((await card('TST-2'))!.status).toBe('done');
   const runs = await q<{ kind: string; result: string }>(
@@ -635,12 +637,19 @@ test('AC regression: the manager starts a web regression run from the board; a t
     [c.id],
   );
   expect(runs).toEqual([{ kind: 'regression', platform: 'web', result: 'passed' }]);
-  const events = await q('SELECT 1 FROM events WHERE type=$1', ['RegressionRequested']);
+  const events = await q(`SELECT 1 FROM events WHERE type=$1 AND payload->>'projectId'=$2`, [
+    'RegressionRequested',
+    projectId,
+  ]);
   expect(events).toHaveLength(1);
 });
 
 test('AC regression schedule: a due regression schedule creates a regression card that a tester runs', async () => {
-  const before = (await q<{ n: string }>(`SELECT count(*) AS n FROM cards WHERE origin='regression'`))[0]!.n;
+  const before = (
+    await q<{ n: string }>(`SELECT count(*) AS n FROM cards WHERE origin='regression' AND project_id=$1`, [
+      projectId,
+    ])
+  )[0]!.n;
   const created = await api.post('/api/schedules', {
     data: {
       projectId,
@@ -669,7 +678,10 @@ test('AC regression schedule: a due regression schedule creates a regression car
     expect(adv.ok).toBeTruthy();
     const cards = await waitFor(
       'the scheduled regression card',
-      () => q<CardRow>(`SELECT * FROM cards WHERE origin='regression' ORDER BY number DESC`),
+      () =>
+        q<CardRow>(`SELECT * FROM cards WHERE origin='regression' AND project_id=$1 ORDER BY number DESC`, [
+          projectId,
+        ]),
       (r) => r.length === Number(before) + 1,
       30_000,
     );

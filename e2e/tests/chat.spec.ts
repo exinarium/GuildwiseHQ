@@ -55,7 +55,10 @@ test('AC1: chat with an agent streams tokens to the browser and saves the conver
   await expect(streaming).toHaveCount(0);
 
   const thread = (
-    await q<any>(`SELECT id FROM threads WHERE kind='chat' ORDER BY created_at DESC LIMIT 1`)
+    await q<any>(
+      `SELECT id FROM threads WHERE kind='chat' AND created_by=(SELECT id FROM users WHERE email=$1) ORDER BY created_at DESC LIMIT 1`,
+      [MEMBER.email],
+    )
   )[0];
   threadId = thread.id;
   const saved = await messages(threadId);

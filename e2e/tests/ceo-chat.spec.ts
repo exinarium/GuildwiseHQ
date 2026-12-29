@@ -38,6 +38,10 @@ const ceoChats = async () =>
     (c: any) => c.agentRole === 'ceo' && c.apiKey === undefined,
   ) as any[];
 
+// every CEO chat the page lists: the owner's and the ones an API key opened with the CEO
+const allCeoChats = async () =>
+  (await (await api.get('/api/chats')).json()).chats.filter((c: any) => c.agentRole === 'ceo') as any[];
+
 test('the CEO chat opens as a page on the standing chat', async () => {
   await page.goto('/ceo-chat');
   await expect(page).toHaveURL(/\/ceo-chat\/[0-9a-f-]{36}$/);
@@ -58,12 +62,18 @@ test('New chat on an empty chat keeps the one standing chat and show it in the l
       .or(page.getByText('is offline, so full power cannot be checked')),
   ).toBeVisible();
 
+  // chats an API key opened with the CEO are listed too (an earlier spec leaves one); read before the click
+  const keyChats = (await allCeoChats()).filter((c) => c.apiKey !== undefined).length;
+
   const urlBefore = page.url();
   await page.getByTestId('ceo-chat-new').click();
   // New chat on an empty chat is idempotent (fc4ba509): it stays on the standing chat
   await expect(page).toHaveURL(urlBefore);
-  await expect(page.getByTestId('ceo-chat-row')).toHaveCount(1);
+  // besides the key chats there is exactly one owner chat
+  await expect(page.getByTestId('ceo-chat-row')).toHaveCount(keyChats + 1);
+  await expect(page.getByTestId('ceo-chat-row').filter({ hasText: 'Current chat' })).toHaveCount(1);
   await expect(page.getByTestId('ceo-chat-list')).toContainText('Current chat');
+  expect(await ceoChats()).toHaveLength(1); // the owner's CEO chats, archived included
 
   await expect(page.getByRole('button', { name: 'More chat actions' })).toHaveCount(0);
   expect((await ceoChats()).filter((c) => !c.archived)).toHaveLength(1);
