@@ -2683,7 +2683,7 @@ cap(
     await open(pPage, '/desk');
     const qaTitle = (
       await q<{ title: string }>(
-        `SELECT title FROM desk_items WHERE status='open' AND subkind='manual_qa' AND card_id=$1 ORDER BY created_at DESC LIMIT 1`,
+        `SELECT title FROM desk_items WHERE status='open' AND subkind='manual_qa' AND card_id=(SELECT id FROM cards WHERE ref=$1) ORDER BY created_at DESC LIMIT 1`,
         [S.ids['card:qa']],
       )
     )[0]?.title;
