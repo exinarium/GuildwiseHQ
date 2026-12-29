@@ -150,9 +150,13 @@ describe('projections:rebuild', () => {
 
   it('keeps the install kind a runner reported at hello (it is not an event)', async () => {
     const r = await w.connectRunner({
-      local: { cli: 'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner' },
+      local: {
+        cli: 'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner',
+      },
     });
-    const ws = await q('SELECT runner_install, runner_instance FROM workstations WHERE id = $1', [w.workstationId]);
+    const ws = await q('SELECT runner_install, runner_instance FROM workstations WHERE id = $1', [
+      w.workstationId,
+    ]);
     expect(ws).toEqual([{ runner_install: 'system', runner_instance: 'uat' }]);
 
     await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
