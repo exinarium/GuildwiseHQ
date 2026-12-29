@@ -9,7 +9,7 @@ import { TourProvider } from '../components/tour/Tour.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { ARTICLES, articleBySlug, buildArticle, RESERVED_SLUGS, searchHelp } from '../help/articles.ts';
 import { GLOSSARY } from '../help/glossary.ts';
-import { parseBlocks, parseFrontmatter, parseInline } from '../help/markdown.ts';
+import { type Block, type Inline, parseBlocks, parseFrontmatter, parseInline } from '../help/markdown.ts';
 import { PAGE_HELP } from '../help/page-help-content.ts';
 import { NO_PAGE_HELP, PAGE_HELP_ALIAS, pageHelpFor } from '../help/pageHelp.ts';
 import { tourSteps } from '../lib/tour.ts';
@@ -32,7 +32,7 @@ describe('the markdown reader', () => {
     const { meta, body } = parseFrontmatter(
       '---\ntitle: T\nsummary: S\nkeywords: [a, b c]\norder: 4\n---\nIntro **bold** and `code`.\n\n## One {#uno}\n- x\n- y\n\n1. a\n2. b\n\n> Note: hi\n\n```\nraw\n```\n\n### Sub\n',
     );
-    expect(meta).toEqual({ title: 'T', summary: 'S', keywords: ['a', 'b c'], order: 4 });
+    expect(meta).toEqual({ title: 'T', summary: 'S', keywords: ['a', 'b c'], formerly: [], order: 4 });
     const blocks = parseBlocks(body);
     expect(blocks.map((b) => b.t)).toEqual(['p', 'h', 'ul', 'ol', 'quote', 'code', 'h']);
     expect(blocks[1]).toMatchObject({ id: 'uno', level: 2 });
@@ -168,8 +168,12 @@ describe('the help articles', () => {
       'taste',
       'devops engineer',
       'ba',
-      'runner',
-      'workstation',
+      'computer',
+      'guildwise app',
+      'private space',
+      'team',
+      'ada',
+      'balanced and strict',
       'allow-list',
       'focus',
       'budget',
@@ -374,6 +378,19 @@ describe('the Help centre', () => {
     expect(within(g).getByText('Allow-list')).toBeInTheDocument();
   });
 
+  it('names the earlier word of a renamed glossary term once', async () => {
+    wrap(<Help />, '/help/glossary');
+    const g = await screen.findByTestId('help-glossary');
+    const formerly = within(g)
+      .getAllByTestId('glossary-formerly')
+      .map((e) => e.textContent);
+    expect(formerly).toContain('earlier called workstation');
+    expect(formerly).toContain('earlier called sandbox, dedicated user or distro');
+    expect(formerly).toContain('earlier called runner or installer');
+    expect(within(g).getByText('Computer')).toBeInTheDocument();
+    expect(within(g).getByText('Private space')).toBeInTheDocument();
+  });
+
   it('says so for an article that does not exist', async () => {
     wrap(<Help />, '/help/nope');
     expect(await screen.findByText('That article does not exist')).toBeInTheDocument();
@@ -473,5 +490,157 @@ describe('Help while the version-1 videos are hidden', () => {
     expect(controls).not.toHaveTextContent('Getting started video');
     expect(controls).toHaveTextContent('Tour replay');
     expect(controls).not.toHaveTextContent(/video/i);
+  });
+});
+
+describe('plain words in the help', () => {
+  const OLD =
+    /\b(workstations?|runners?|installers?|sandbox(es|ed)?|dedicated users?|distros?|ceo agent|standard profile)\b/i;
+  /** The visible words of inline text: code spans and link targets are names, not words. */
+  const words = (cs: Inline[]): string =>
+    cs.map((c) => (c.t === 'text' ? c.v : c.t === 'code' ? '' : words(c.c))).join('');
+  const blockWords = (b: Block): string[] => {
+    switch (b.t) {
+      case 'h':
+        return [b.text.replace(/`[^`]+`/g, '')];
+      case 'p':
+      case 'quote':
+        return [words(b.c)];
+      case 'ul':
+      case 'ol':
+        return b.items.map(words);
+      case 'table':
+        return [...b.head.map(words), ...b.rows.flat().map(words)];
+      default:
+        return [];
+    }
+  };
+
+  /** Every text a person reads in Help, with where it comes from. */
+  const visibleTexts = (): [string, string][] => {
+    const out: [string, string][] = [];
+    for (const a of ARTICLES) {
+      out.push([`${a.slug} title`, a.title], [`${a.slug} summary`, a.summary]);
+      for (const b of a.blocks) for (const t of blockWords(b)) out.push([a.slug, t]);
+    }
+    for (const [route, h] of Object.entries(PAGE_HELP)) {
+      out.push([`${route} title`, h.title], [`${route} intro`, h.intro]);
+      for (const c of h.controls ?? [])
+        out.push([`${route} ${c.name}`, c.name], [`${route} ${c.name}`, c.text]);
+      for (const tip of h.tips ?? []) out.push([`${route} tip`, tip]);
+    }
+    for (const g of GLOSSARY) {
+      out.push([`glossary ${g.term}`, g.term], [`glossary ${g.term}`, g.definition]);
+      for (const k of g.aka ?? []) out.push([`glossary ${g.term} aka`, k]);
+    }
+    return out;
+  };
+
+  it('no article, page help or glossary text uses an old word outside code, links and search data', () => {
+    const found: string[] = [];
+    for (const [where, text] of visibleTexts()) {
+      const m = OLD.exec(text.replace(/\S*(guildwise|aom)-runner\S*/g, ''));
+      if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 40), m.index + 40)}`);
+      if (/\bAgents page\b/.test(text)) found.push(`${where}: ${text.slice(0, 120)}`);
+    }
+    for (const [route, h] of Object.entries(PAGE_HELP))
+      if (/^(Agents|Runners)$/.test(h.title)) found.push(`${route}: page title ${h.title}`);
+    expect(found).toEqual([]);
+  });
+
+  it('leaves no garbled sentence behind where an old word was swapped for a new one', () => {
+    const GARBLED = [
+      /\b([a-z]{3,})\s+\1\b/, // a word twice in a row, such as "private private space" (a label like **Only me** may follow "only")
+      /Guildwise HQ Guildwise app/,
+      /\bcomputer is a computer\b/i,
+      /\bkeeps its computer\b/i,
+      /\bcheck private space\b/i,
+      /\bcan be private space only\b/i,
+      /private-space-only/i,
+      /\bnon-Linux Guildwise apps?\b/i,
+      /\bas a private space for testing\b/i,
+      /\bnamed Guildwise app\b/i,
+      /\b(With|use|and|working:) terminal setup\b/,
+      /\brun setup command\b/,
+      /\bReinstalling a Guildwise app\b/,
+      /\bSimulated computer\b/, // the stored name is "Simulated workstation"; say "the simulated computer"
+      /\bDevOps engineer's private space\b/i, // DevOps works outside the private space
+      /\bclears its private space\b/i,
+    ];
+    const found: string[] = [];
+    for (const [where, text] of visibleTexts())
+      for (const re of GARBLED) {
+        const m = re.exec(text);
+        if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 30), m.index + 50)}`);
+      }
+    expect(found).toEqual([]);
+  });
+
+  it('does not show the old profile name Standard, not even as a code span (the terminal says Balanced)', () => {
+    const spans = (cs: Inline[]): string[] =>
+      cs.flatMap((c) => (c.t === 'code' ? [c.v] : c.t === 'text' ? [] : spans(c.c)));
+    const found: string[] = [];
+    for (const a of ARTICLES)
+      for (const b of a.blocks) {
+        const inl =
+          b.t === 'p' || b.t === 'quote'
+            ? [b.c]
+            : b.t === 'ul' || b.t === 'ol'
+              ? b.items
+              : b.t === 'table'
+                ? [...b.head, ...b.rows.flat()]
+                : [];
+        for (const v of inl.flatMap(spans)) if (/\bStandard\b/.test(v)) found.push(`${a.slug}: ${v}`);
+        if (b.t === 'h' && /`[^`]*\bStandard\b[^`]*`/.test(b.text)) found.push(`${a.slug}: ${b.text}`);
+      }
+    expect(found).toEqual([]);
+    const text = (articleBySlug('private-space')?.blocks ?? []).flatMap(blockWords).join(' ');
+    expect(text).toContain('terminal setup offers the same two choices.');
+  });
+
+  it('names the Windows start-up task by its real name, as a code span', () => {
+    const blocks = articleBySlug('workstations-and-installer')?.blocks ?? [];
+    const setup = blocks.find((b) => b.t === 'p' && words(b.c).includes('names its start-up task'));
+    expect(setup?.t === 'p' && setup.c).toContainEqual({ t: 'code', v: 'Guildwise HQ runner' });
+  });
+
+  it('each new word has one glossary entry that names its old words, and no old word is named twice', () => {
+    const byTerm = Object.fromEntries(GLOSSARY.map((g) => [g.term, g]));
+    for (const t of ['Computer', 'Guildwise app', 'Private space', 'Team', 'Ada', 'Balanced and Strict'])
+      expect(byTerm[t]?.formerly?.length, t).toBeGreaterThan(0);
+    const old = GLOSSARY.flatMap((g) => (g.formerly ?? []).map((w) => w.toLowerCase()));
+    expect(new Set(old).size).toBe(old.length);
+  });
+
+  const top = (q: string, n = 3) =>
+    searchHelp(q)
+      .slice(0, n)
+      .map((h) => h.to);
+  it.each([
+    ['workstation', '/help/workstations-and-installer'],
+    ['workstations', '/help/workstations-and-installer'],
+    ['runner', '/help/workstations-and-installer'],
+    ['installer', '/help/workstations-and-installer'],
+    ['sandbox', '/help/private-space'],
+    ['distro', '/help/private-space'],
+    ['dedicated user', '/help/private-space'],
+    ['Standard profile', '/help/private-space'],
+    ['agents', '/help/agents'],
+    ['CEO agent', '/help/your-ceo'],
+  ])('searching %s finds %s among the first three', (q, to) => {
+    expect(top(q)).toContain(to);
+  });
+
+  it('reads the earlier names from the front matter and ranks them above an equal keyword', () => {
+    const a = buildArticle(
+      'new-name',
+      '---\ntitle: New name\nsummary: S\nformerly: [oldword]\norder: 2\n---\nIntro\n',
+    );
+    const b = buildArticle(
+      'other',
+      '---\ntitle: Another\nsummary: S\nkeywords: [oldword]\norder: 1\n---\nIntro\n',
+    );
+    expect(a.formerly).toEqual(['oldword']);
+    expect(searchHelp('oldword', [b, a])[0]?.to).toBe('/help/new-name');
   });
 });

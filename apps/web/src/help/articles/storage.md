@@ -5,15 +5,15 @@ keywords: [storage, onedrive, sharepoint, google drive, s3, nas, folder, vault, 
 order: 36
 ---
 
-A **storage connection** is your own place for client files. Forms and journeys write there through your workstation; the Guildwise server never receives, stores or logs the files or the sign-in.
+A **storage connection** is your own place for client files. Forms and journeys write there through your computer; the Guildwise server never receives, stores or logs the files or the sign-in.
 
 ## Connect storage {#connect}
 
-**Organization**, **Storage**, **Add storage** (Owners and Admins). Choose a display name, the type (OneDrive or SharePoint, Google Drive, S3-compatible, a local folder or NAS, or a folder in a vault) and one of your online workstations. Press **Connect**. For OneDrive and Google Drive open the sign-in page on any device and enter the code shown. For S3 enter the endpoint, bucket, region and access keys; for a folder or vault, its path. The sign-in or keys stay encrypted on that workstation.
+**Organization**, **Storage**, **Add storage** (Owners and Admins). Choose a display name, the type (OneDrive or SharePoint, Google Drive, S3-compatible, a local folder or NAS, or a folder in a vault) and one of your online computers. Press **Connect**. For OneDrive and Google Drive open the sign-in page on any device and enter the code shown. For S3 enter the endpoint, bucket, region and access keys; for a folder or vault, its path. The sign-in or keys stay encrypted on that computer.
 
 ## Test, reconnect, rename, remove {#manage}
 
-**Test connection** asks the workstation to check it. A connection that shows **Needs re-authentication** needs **Reconnect**. **Rename** changes the display name. **Remove** deletes the connection and its sign-in from the workstation; files already written stay.
+**Test connection** asks the computer to check it. A connection that shows **Needs re-authentication** needs **Reconnect**. **Rename** changes the display name. **Remove** deletes the connection and its sign-in from the computer; files already written stay.
 
 ## How files are written {#writing}
 

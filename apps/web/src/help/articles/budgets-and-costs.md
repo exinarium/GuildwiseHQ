@@ -13,7 +13,7 @@ You can see costs in several places:
 
 - **Project settings**: the month's spend in the header and a **Monthly budget** panel with a progress bar.
 - **Board header**: the month's spend (e.g., "$9.00 of $10.00 this month"). It shows even when the project has no budget, and a banner appears when it is near or over budget; each waiting card also says so in a [warning banner](/help/board-and-cards#reading-the-board).
-- **Agents page**: each agent's cost this month and in total.
+- **Team page**: each agent's cost this month and in total.
 - **A phase or a card**: what its shifts and BA work cost.
 - **Interests**: the spend and budget of the interest.
 - **The CEO's daily report**: a Spend section listing projects, cost and budget.
@@ -68,7 +68,7 @@ The builder benchmark compares builder models on finished cards. Open it from **
 
 **Rows and columns.** A row is the builder model family on the card's builder shifts, using the model each shift was started with (`shifts.start_model`, so a raised model counts under the raised model; shifts that ran before it was recorded use the agent's model as before) (the same families as the Costs page, so Opus 4.1 and Opus 5 are one row). A card built by more than one family is in the **mixed** row only. A column is the card size: small, medium (designed and not large) or large, from the risk tier; a card with no risk tier yet is **unsized**. Every card is in exactly one cell, so the cards of all cells add up to the included cards.
 
-**Effort.** Under each model, rows split the cards by the effort level their builder shifts were started with (low, medium, high, xhigh, max), as the server sent it to the runner (`shifts.effort`, recorded by `ShiftEffortRecorded`). The model row above them is the total over all efforts. Shifts that ran before the effort was recorded, and shifts started without an effort, are under **effort not recorded**; a card with any such shift is counted there and never under a level. A card whose builder shifts used two levels is **mixed**. Every card is in exactly one effort row, so the effort rows of a model and size add up to the model total. Each cell shows the number of cards and the number of builder shifts behind it; the CSV has an `effort` and a `shifts` column.
+**Effort.** Under each model, rows split the cards by the effort level their builder shifts were started with (low, medium, high, xhigh, max), as the server sent it to the Guildwise app (`shifts.effort`, recorded by `ShiftEffortRecorded`). The model row above them is the total over all efforts. Shifts that ran before the effort was recorded, and shifts started without an effort, are under **effort not recorded**; a card with any such shift is counted there and never under a level. A card whose builder shifts used two levels is **mixed**. Every card is in exactly one effort row, so the effort rows of a model and size add up to the model total. Each cell shows the number of cards and the number of builder shifts behind it; the CSV has an `effort` and a `shifts` column.
 
 **Metrics.** Each value shows its sample count, for example `62% (n=13)`.
 

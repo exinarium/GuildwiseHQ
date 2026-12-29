@@ -6,7 +6,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     term: 'Agent',
     aka: ['bot', 'ai', 'employee'],
     definition:
-      'One member of your AI team: a role (such as builder or reviewer), a seniority, a face and a track record. Agents work on cards and run on a workstation.',
+      'One member of your AI team: a role (such as builder or reviewer), a seniority, a face and a track record. Agents work on cards, each on one computer.',
     article: 'agents#hiring',
   },
   {
@@ -60,7 +60,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     term: 'DevOps engineer',
     aka: ['devops'],
     definition:
-      'A free agent that looks after one workstation. It works as you, outside the sandbox: it installs tools and packages, keeps repositories and vaults in sync, runs hygiene, fixes conflicts and runs what you ask in a chat.',
+      'A free agent that looks after one computer. It works as you, outside the private space: it installs tools and packages, keeps repositories and vaults in sync, runs hygiene, fixes conflicts and runs what you ask in a chat.',
     article: 'devops-and-hygiene#devops-engineer',
   },
   {
@@ -143,11 +143,44 @@ export const GLOSSARY: GlossaryEntry[] = [
     article: 'board-and-cards#risk-tier',
   },
   {
-    term: 'Runner',
-    aka: ['aom-runner'],
+    term: 'Guildwise app',
+    aka: ['desktop app'],
+    formerly: ['runner', 'installer'],
     definition:
-      'The small program on a workstation that connects it to Guildwise HQ and starts agents when there is work.',
-    article: 'workstations-and-installer#what-is-a-workstation',
+      'The program on each computer that connects it to Guildwise HQ, sets it up and starts agents when there is work. It has a window, and it keeps working in the background when the window is closed.',
+    article: 'workstations-and-installer#desktop-app',
+  },
+  {
+    term: 'Private space',
+    aka: ['isolation'],
+    formerly: ['sandbox', 'dedicated user', 'distro'],
+    definition:
+      'The part of a computer where agents work. From there they cannot reach your keys, your own folders or other projects.',
+    article: 'private-space',
+  },
+  {
+    term: 'Team',
+    aka: ['crew'],
+    formerly: ['Agents'],
+    definition:
+      'All the agents of your organization: their roles, limits and work. You hire, change and retire them on the Team page.',
+    article: 'agents',
+  },
+  {
+    term: 'Ada',
+    aka: ['CEO', 'chief of staff'],
+    formerly: ['CEO agent'],
+    definition:
+      'Your CEO: it leads the team, plans the work and brings you what only you can decide. Ada is the name it starts with; if you give it another name, Guildwise uses that one.',
+    article: 'your-ceo',
+  },
+  {
+    term: 'Balanced and Strict',
+    aka: ['safety settings', 'profile'],
+    formerly: ['Standard profile'],
+    definition:
+      'The two choices of how careful a computer is. Balanced lets agents install tools from a trusted list and asks before anything leaves the private space; Strict asks first for every tool and every network destination.',
+    article: 'private-space#balanced-and-strict',
   },
   {
     term: 'Automation',
@@ -187,7 +220,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: 'Vault',
     definition:
-      'A shared folder of markdown notes kept in a git repository and synced to your workstations, so agents read what you know.',
+      'A shared folder of markdown notes kept in a git repository and synced to your computers, so agents read what you know.',
     article: 'ledger-and-vaults#vaults',
   },
   {
@@ -197,10 +230,11 @@ export const GLOSSARY: GlossaryEntry[] = [
     article: 'org-chart-and-design#custom-workflows',
   },
   {
-    term: 'Workstation',
-    aka: ['machine', 'computer', 'host'],
+    term: 'Computer',
+    aka: ['machine', 'host'],
+    formerly: ['workstation'],
     definition:
-      'The machine that runs your agents: a computer of yours, a server you rent (VPS) or a GitHub Codespace. Nothing runs until you have added one with Add a workstation.',
+      'The computer your agents work on: one of yours, a server you rent (VPS) or a GitHub Codespace. Nothing runs until you have added one with Add a computer.',
     article: 'workstations-and-installer#add-a-workstation',
   },
   {
@@ -218,10 +252,10 @@ export const GLOSSARY: GlossaryEntry[] = [
     article: 'testing-and-finalization#finalization',
   },
   {
-    term: 'Cloud workstation',
+    term: 'Cloud computer',
     aka: ['vps', 'codespace', 'codespaces', 'server'],
     definition:
-      'A workstation that is not your own computer: a Linux server you log in to over SSH, or a GitHub Codespace. It pairs itself, can sleep when idle and shows an estimated monthly cost.',
+      'A computer that is not your own: a Linux server you log in to over SSH, or a GitHub Codespace. It pairs itself, can sleep when idle and shows an estimated monthly cost.',
     article: 'cloud-workstations',
   },
   {
@@ -235,7 +269,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     term: 'Git host',
     aka: ['forge', 'github', 'gitlab', 'bitbucket', 'azure devops', 'plain git'],
     definition:
-      'Where a repository lives: GitHub, GitLab, Bitbucket, Azure DevOps or a plain git server. Each repository has one, and the workstation connects to it with its own login.',
+      'Where a repository lives: GitHub, GitLab, Bitbucket, Azure DevOps or a plain git server. Each repository has one, and the computer connects to it with its own login.',
     article: 'workstations-and-installer#git-hosts',
   },
   {

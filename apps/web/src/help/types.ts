@@ -28,6 +28,8 @@ export interface GlossaryEntry {
   term: string;
   /** Other words people might search for. */
   aka?: string[];
+  /** The old word(s) this term replaces: searched, and shown once as "earlier called …". */
+  formerly?: string[];
   /** One to three plain sentences. */
   definition: string;
   /** `slug` or `slug#anchor` of the article that explains it fully. */
