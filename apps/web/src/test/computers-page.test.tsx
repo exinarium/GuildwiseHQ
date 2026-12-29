@@ -259,3 +259,44 @@ describe('Checks on this computer, while none have arrived', () => {
     ).toHaveAttribute('href', '/settings');
   });
 });
+
+describe('Computers page: the dot during the first install', () => {
+  const stub = (over: { connected: boolean; lastSeenAt: string | null }) => {
+    health = {
+      computers: [computer({ ...over, pairedAt: iso(-5 * 60_000) })],
+      devices: { phones: 0, watches: 0 },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.includes('/org/health')) return json(health);
+        if (u.endsWith('/api/workstations'))
+          return json({ workstations: [{ ...station(MINE, 'Studio'), ...over }] });
+        if (u.endsWith('/api/auth/me')) return json(me(role));
+        if (u.includes('/move-targets')) return json({ workstations: [] });
+        if (u.includes('/agents/workstations')) return json({ workstations: [] });
+        return json({});
+      }),
+    );
+  };
+
+  it('says Being set up on the card and on the dot, never Offline', async () => {
+    stub({ connected: false, lastSeenAt: null });
+    renderPage();
+    const card = await screen.findByTestId('workstation-Studio');
+    await within(card).findByTestId(`setting-up-${MINE}`);
+    const dot = within(card).getByTestId('connection-dot');
+    expect(dot).toHaveTextContent('Being set up');
+    expect(dot).toHaveAttribute('data-connected', 'false');
+    expect(card).not.toHaveTextContent('Offline');
+  });
+
+  it('still says Offline on the dot of a computer that went offline after its setup', async () => {
+    stub({ connected: false, lastSeenAt: iso(-60 * 60_000) });
+    renderPage();
+    const card = await screen.findByTestId('workstation-Studio');
+    expect(within(card).getByTestId('connection-dot')).toHaveTextContent('Offline');
+    expect(within(card).queryByTestId(`setting-up-${MINE}`)).toBeNull();
+  });
+});

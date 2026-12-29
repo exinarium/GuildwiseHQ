@@ -438,6 +438,7 @@ import {
   validateDiskLimits,
 } from './health/disk.ts';
 import { DiskGuard, type ResolvedDiskLimits } from './health/disk-guard.ts';
+import { serverFetch } from './health/instance-ca.ts';
 import { ReadinessLog } from './health/readiness.ts';
 import { runRoleSmoke } from './health/role-smoke.ts';
 import { sanitizeError } from './health/runner-error.ts';
@@ -725,6 +726,11 @@ export interface RunnerOptions {
   sharedCap?: () => number;
   /** Test seam: the fetch the runner uses for its own HTTP calls to the server (attachment bytes). */
   serverFetch?: typeof fetch;
+  /**
+   * The instance CA (PEM) a hand-run `start`/`up` found itself (never set in the service, which has NODE_EXTRA_CA_CERTS):
+   * trusted next to the system roots on this runner's own connections to the Guildwise server only.
+   */
+  serverCa?: string;
   /** Test hook: runs the commands of toolchain installs and rights checks (default: real processes). */
   executor?: Executor;
   /**
@@ -1223,7 +1229,11 @@ export class Runner {
     this.serverHttp = new ServerHttp({
       base: () => opts.config.serverUrl,
       token: () => this.freshConfig().runnerToken,
-      ...(opts.serverFetch ? { fetch: opts.serverFetch } : {}),
+      ...(opts.serverFetch
+        ? { fetch: opts.serverFetch }
+        : opts.serverCa
+          ? { fetch: this.caServerFetch(opts.serverCa) }
+          : {}),
     });
     this.exec = opts.executor ?? realExecutor;
     this.keys = new RunnerKeys(join(this.paths.secrets, 'runner-key.pem'));
@@ -1498,6 +1508,7 @@ export class Runner {
       log: this.log,
       backoff: opts.backoff,
       random: opts.random,
+      ...(opts.serverCa ? { ca: opts.serverCa } : {}),
       ...(opts.connection ?? {}),
       buildHello: () => this.buildHello(),
       buildHeartbeat: () => ({
@@ -1564,6 +1575,7 @@ export class Runner {
       token: () => this.freshConfig().runnerToken,
       failed: (dialId, reason) => void this.client.send('copy.dial.failed', { dialId, reason }),
       log: this.log,
+      ...(opts.serverCa ? { ca: opts.serverCa } : {}),
     });
     this.runs = new RunManager({
       paths: this.paths,
@@ -2500,6 +2512,16 @@ export class Runner {
       : this.limit;
   }
 
+  /** Closes the agent of the instance-CA fetch (a hand run's `serverCa`), if one was made. */
+  private closeServerCaFetch?: () => Promise<void>;
+
+  /** The attachment fetch for a hand run's instance CA: its own agent, with ServerHttp's own 120 s limit added. */
+  private caServerFetch(pem: string): (url: string, init?: RequestInit) => Promise<Response> {
+    const sf = serverFetch(pem);
+    this.closeServerCaFetch = sf.close;
+    return (u, i) => sf.fetch(u, { ...i, signal: AbortSignal.timeout(120_000) });
+  }
+
   private freshConfig(): RunnerConfig {
     try {
       return loadConfig(this.paths.config);
@@ -2971,6 +2993,7 @@ export class Runner {
     this.approvals.stop();
     if (this.refusedReason) {
       await this.client.stop();
+      await this.closeServerCaFetch?.();
       return;
     }
     this.integrations.stop();
@@ -2998,6 +3021,7 @@ export class Runner {
     // the project graphs' query indexes (one worker thread each)
     await this.graph.stop().catch(() => undefined);
     await this.ipc.stop();
+    await this.closeServerCaFetch?.();
     // every token is dead once the IPC server stopped; a shift whose cleanup outlived the grace leaves its file behind.
     // The sweep skips sessions still in the live-credential registry, so their dirs stay until the next start's sweep
     // (the registry is empty in a new process); their tokens are refused meanwhile, so the leftover files are harmless.

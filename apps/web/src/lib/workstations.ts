@@ -1,5 +1,5 @@
-import type { RunnerCliInfo, WorkstationDto } from '@aom/shared';
-import { runnerCommandHelp, runnerCommandString } from '../components/workstations/RunnerCommand.tsx';
+import { type RunnerCliInfo, runnerCliPrefix, runnerCommandForms, type WorkstationDto } from '@aom/shared';
+import { runnerCommandString } from '../components/workstations/RunnerCommand.tsx';
 
 /** Offline this long and the card says so plainly (UAT 1.10.0 finding 4: a runner offline all day looked like a grey dot). */
 export const OFFLINE_NOTICE_MS = 5 * 60_000;
@@ -20,5 +20,9 @@ export function offlineNotice(
       : mins < 48 * 60
         ? `${Math.floor(mins / 60)} hours`
         : `${Math.floor(mins / 1440)} days`;
-  return `Not connected for ${span}. The Guildwise app on this computer is not reaching the server, so nothing runs here. On the computer, run \`${runnerCommandString(w, 'doctor')}\` to see why; restarting the computer also restarts the app.${runnerCommandHelp(w)}`;
+  // plain text: no backticks; where the command of this computer is not known, both forms in one phrase
+  const cmd = runnerCliPrefix(w.localAuthority)
+    ? runnerCommandString(w, 'doctor')
+    : `${runnerCommandForms('doctor')},`;
+  return `Not connected for ${span}. The Guildwise app on this computer is not reaching the server, so nothing runs here. On the computer, run ${cmd} to see why; restarting the computer also restarts the app.`;
 }

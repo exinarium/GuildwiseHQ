@@ -4,6 +4,7 @@ import {
   RUNNER_COMMAND_HELP,
   RUNNER_COMMAND_PLACEHOLDER,
   runnerCliPrefix,
+  runnerCommandForms,
   runnerCommandHint,
   runnerCommandText,
   runnerInstallOf,
@@ -151,5 +152,24 @@ describe('runnerInstallOf', () => {
     expect(runnerInstallOf({})).toBeNull();
     expect(runnerInstallOf({ cli: 'guildwise-runner' })).toBeNull();
     expect(runnerInstallOf({ cli: 'rm -rf / guildwise-runner' })).toBeNull();
+  });
+});
+
+describe('runnerCommandForms', () => {
+  it('gives both forms of the command in one plain phrase', () => {
+    const t = runnerCommandForms('doctor');
+    expect(t).toBe('guildwise-runner doctor, or guildwise-runner-work doctor on an install named work');
+    expect(t).not.toMatch(/[`<>]/);
+    expect(t).not.toContain('Settings');
+    expect(t).not.toContain(RUNNER_COMMAND_PLACEHOLDER);
+  });
+
+  it('refuses subcommands with shell characters or placeholders', () => {
+    expect(() => runnerCommandForms('doctor; rm -rf /')).toThrow();
+    expect(() => runnerCommandForms('repos add <path>')).toThrow();
+  });
+
+  it('leaves the placeholder hint of other texts as it is', () => {
+    expect(unknownRunnerHint('doctor')).toBe(`${RUNNER_COMMAND_PLACEHOLDER} doctor (${RUNNER_COMMAND_HELP})`);
   });
 });

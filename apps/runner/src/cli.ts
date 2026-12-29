@@ -40,7 +40,7 @@ import {
 } from './apps/cli.ts';
 import { loadConfig, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
-import { requestRotatedToken } from './connection/rotate.ts';
+import { rotateTokenByHand } from './connection/rotate.ts';
 import { listGatewayModels, setGatewayBackend, writeOverrideRequest } from './direct/backend-cli.ts';
 import { ProviderStore } from './direct/store.ts';
 import { realDoctorProbes } from './doctor/probes.ts';
@@ -68,6 +68,7 @@ import {
 } from './forge/status-token-cli.ts';
 import { FileStatusTokenStore } from './forge/status-tokens.ts';
 import { scanAllRepos, withRemote } from './git/repo-scan.ts';
+import { caLine, caPem, loadInstanceCa, serverFetch } from './health/instance-ca.ts';
 import { readReadiness, SETTLE_DEFAULTS, waitReady } from './health/readiness.ts';
 import { installErrorHandlers } from './health/runner-error.ts';
 import { RunnerHost } from './host.ts';
@@ -86,9 +87,11 @@ import {
   exportPairingProof,
   NEW_WORKSTATION_CONSEQUENCES,
   pairCredential,
+  pairNextStep,
   pairWithServer,
   parseOfficeFlags,
   RelinkRefusedError,
+  serviceRunsHere,
 } from './pair-request.ts';
 import {
   entryConfigPath,
@@ -284,9 +287,7 @@ async function pair(opts: {
       `${r.replaced ? 'Replaced the earlier pairing for' : 'Added next to the existing pairings:'} ${r.entry.id} (${r.count} pairing${r.count === 1 ? '' : 's'} on this machine; the others are untouched). The Guildwise app, when running, starts it within a few seconds.`,
     );
   console.log(
-    office
-      ? `Office work only: business agents on an AI API key, no files and no shell. Next: \`${cliHint('start')}\`, then enter the key on the page it opens.`
-      : `Next: \`${cliHint('repos add <path>')}\` for your code folders, then \`${cliHint('start')}\`.`,
+    pairNextStep({ office: !!office, serviceRuns: serviceRunsHere(root, runnerAlive), cmd: cliHint }),
   );
 }
 
@@ -401,6 +402,12 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
   let finish: (code: number) => void = () => undefined;
   const layout = mock ? null : detectLayout(process.argv[1]);
   const serviceMode = layout ? detectServiceMode(layout) : null;
+  // A hand run trusts the instance CA on its own connections to the server only; the service has NODE_EXTRA_CA_CERTS
+  // ('env': nothing to add, everything as before).
+  const instanceCa = mock ? null : loadInstanceCa();
+  if (instanceCa?.kind === 'refused') log.warn(`Server certificate: ${caLine(instanceCa)?.detail}`);
+  const serverCa = instanceCa ? caPem(instanceCa) : undefined;
+  const updaterFetch = serverFetch(serverCa);
   if (layout && ensureGuildwiseAlias(layout))
     log.info('added the guildwise-runner command next to aom-runner');
   /** The safe-mode pin the server sent before the updater existed (welcome comes first). */
@@ -670,6 +677,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       },
       ...(mock ? {} : { startupCheck }),
       ...(first.action === 'refuse' ? { startupRefused: first.reason } : {}),
+      ...(serverCa ? { serverCa } : {}),
     },
   });
   // Unhandled errors go to the server (sanitised) so the platform team can see them; see health/runner-error.ts.
@@ -710,6 +718,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       mode: serviceMode,
       disabled: process.env.AOM_RUNNER_AUTO_UPDATE === '0',
       policy: () => policyStore.get(),
+      ...(serverCa ? { fetch: updaterFetch.fetch } : {}),
     });
     host.setUpdateStatus(updater.current);
     updater.start();
@@ -728,6 +737,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
   updater?.stop();
   removeErrorHandlers();
   await host.stop();
+  await updaterFetch.close();
   await Promise.resolve(window?.close()).catch(() => undefined);
   if (host.unpaired) console.log(`aom-runner: ${UNPAIRED_MESSAGE}`);
   process.exit(code);
@@ -977,7 +987,11 @@ async function rotateToken(opts: { dataDir?: string; pairing?: string }): Promis
     throw new Error(
       `the Guildwise app is running: stop it first (\`${cliHint('rotate-token')}\` replaces its credentials)`,
     );
-  const token = await requestRotatedToken({ url: toWsUrl(config.serverUrl), token: config.runnerToken });
+  const token = await rotateTokenByHand({
+    serverUrl: config.serverUrl,
+    url: toWsUrl(config.serverUrl),
+    token: config.runnerToken,
+  });
   saveConfig(paths.config, { ...config, runnerToken: token });
   console.log(
     `Token of the Guildwise app rotated. The new token is stored in ${paths.config} (mode 0600); start the Guildwise app again.`,

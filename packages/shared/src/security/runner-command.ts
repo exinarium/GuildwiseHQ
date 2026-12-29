@@ -59,6 +59,16 @@ export function runnerCommandHint(info: RunnerCliInfo | null | undefined, sub: s
   return t.known ? t.text : `${t.text} (${RUNNER_COMMAND_HELP})`;
 }
 
+/**
+ * Both forms of a runner command in one plain phrase, for where the computer's own command is not known: no placeholder,
+ * no backticks, no pointer to another page.
+ */
+export function runnerCommandForms(sub: string): string {
+  if (!SUB_RE.test(sub) || /[<>|]/.test(sub))
+    throw new Error(`runner subcommand has characters a shell would interpret: ${sub}`);
+  return `guildwise-runner ${sub}, or guildwise-runner-work ${sub} on an install named work`;
+}
+
 /** Where nothing says which computer: the placeholder with the help line. */
 export const unknownRunnerHint: RunnerCommandFor = (sub) => runnerCommandHint(null, sub);
 

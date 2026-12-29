@@ -13,6 +13,7 @@ import {
   WS_CLOSE,
 } from '@aom/shared';
 import WebSocket from 'ws';
+import { serverCaOptions } from '../health/instance-ca.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import { cliHint } from '../policy/local-command.ts';
 import type { Outbox } from './outbox.ts';
@@ -84,6 +85,8 @@ export interface ClientOptions {
   livenessMs?: number;
   /** Hard-stall limit (default STALL_MS). */
   stallMs?: number;
+  /** The instance CA (PEM) of a hand run: added to the system roots for this socket only. */
+  ca?: string;
 }
 
 /** What the client knows about its connection, for status.json, doctor and the logs. */
@@ -257,6 +260,7 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
     const ws = new WebSocket(this.opts.url, RUNNER_SUBPROTOCOL, {
       headers: { Authorization: `Bearer ${this.opts.token}` },
       handshakeTimeout: this.opts.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
+      ...serverCaOptions(this.opts.ca),
     });
     this.ws = ws;
     ws.on('open', () => {
