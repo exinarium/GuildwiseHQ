@@ -273,6 +273,18 @@ export const ALLOW: readonly AllowEntry[] = [
     reason: 'The Windows task name as the system shows it; the page shows it in a code box',
   },
   {
+    file: 'packages/shared/src/delivery/setup-compile.ts',
+    text: 'signed runner release',
+    reason:
+      'Text of the generated deploy script: the page compares its hash with scripts/<env>.sh, so new words would mark every existing script as edited by hand',
+  },
+  {
+    file: 'packages/shared/src/delivery/setup-compile.ts',
+    text: '# the runner checked the vault file',
+    reason:
+      'Comment in the generated deploy script: the page compares its hash with scripts/<env>.sh, so new words would mark every existing script as edited by hand',
+  },
+  {
     file: 'apps/runner/src/shifts/supervisor.ts',
     text: 'runner:',
     reason: 'Rule code of a refused command in the audit row (`runner:<rule>`), a value code compares',

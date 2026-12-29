@@ -170,7 +170,8 @@ describe('copy_runner_release: the scripts', () => {
       expect(text).toContain("RELEASE_TO='runner-release'");
       expect(text).toContain('RELEASE_FROM="${AOM_DEPLOY_RUNNER_RELEASE_DIR:-}"');
       expect(text.indexOf('RELEASE_FROM=')).toBeLessThan(text.indexOf(build));
-      expect(text).toContain('step 1: no signed release of the Guildwise app was prepared for this deploy');
+      // The generated script keeps its wording: its hash marks a changed script as edited by hand.
+      expect(text).toContain('step 1: no signed runner release was prepared for this deploy');
       expect(spawnSync('bash', ['-n'], { input: text }).status).toBe(0);
     }
   });

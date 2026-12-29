@@ -785,7 +785,7 @@ describe('copy the signed runner release into the build context', () => {
         'manifest.json',
         'manifest.json.minisig',
       ]);
-      expect(r.out).toContain('copied the signed release of the Guildwise app into runner-release/: ');
+      expect(r.out).toContain('copied the signed runner release into runner-release/: ');
       expect(r.out).toContain('aom-runner-1.0.0.tgz');
       const build = firstBuild(w);
       expect(build).not.toBe('');
@@ -796,7 +796,7 @@ describe('copy the signed runner release into the build context', () => {
       const { w, content, extra } = c.make();
       const r = run(w, content, extra);
       expect(r.code).toBe(1);
-      expect(r.out).toContain('step 1: no signed release of the Guildwise app was prepared for this deploy');
+      expect(r.out).toContain('step 1: no signed runner release was prepared for this deploy');
       expect(firstBuild(w)).toBe('');
       expect(existsSync(join(w.checkout, 'runner-release'))).toBe(false);
     });
@@ -806,7 +806,7 @@ describe('copy the signed runner release into the build context', () => {
       const r = run(w, content, { ...extra, AOM_DEPLOY_DRY_RUN: '1' });
       expect(r.code, r.out).toBe(0);
       expect(r.out).toContain(
-        'would: copy the signed release of the Guildwise app into runner-release/ of the approved version',
+        'would: copy the signed runner release into runner-release/ of the approved version',
       );
       expect(existsSync(join(w.checkout, 'runner-release'))).toBe(false);
     });
@@ -857,7 +857,7 @@ describe('copy the signed runner release into the build context', () => {
     writeFileSync(join(dir, 'manifest.json'), '{}');
     const r = run(a.w, a.content, { AOM_DEPLOY_RUNNER_RELEASE_DIR: dir });
     expect(r.code).toBe(1);
-    expect(r.out).toContain('the signed release of the Guildwise app is incomplete');
+    expect(r.out).toContain('the signed runner release is incomplete');
     expect(firstBuild(a.w)).toBe('');
   });
 });

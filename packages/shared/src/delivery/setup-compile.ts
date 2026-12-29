@@ -202,16 +202,16 @@ function copyRunnerReleaseLines(
   const segs = dest.split('/');
   const parents = segs.slice(0, -1).map((_, k) => segs.slice(0, k + 1).join('/'));
   return [
-    ...stepNumberComment(i, `copy the signed release of the Guildwise app into the build context (${dest}/)`),
+    ...stepNumberComment(i, `copy the signed runner release into the build context (${dest}/)`),
     `RELEASE_TO=${shq(dest)}`,
     'if [ "$DRY_RUN" = 1 ]; then',
-    '  would "copy the signed release of the Guildwise app into $RELEASE_TO/ of the approved version (the release is prepared and checked when the deploy runs)"',
+    '  would "copy the signed runner release into $RELEASE_TO/ of the approved version (the release is prepared and checked when the deploy runs)"',
     'else',
     sh`  RELEASE_FROM="@{AOM_DEPLOY_RUNNER_RELEASE_DIR:-}"`,
-    `  [ -n "$RELEASE_FROM" ] || die ${shq(`step ${n}: no signed release of the Guildwise app was prepared for this deploy (the place must take only signed releases of the Guildwise app, and the release must be packaged and signed for it); nothing was built`)}`,
-    sh`  case "$RELEASE_FROM" in /*) ;; *) die ${shq(`step ${n}: the folder of the signed release of the Guildwise app is not a full path; nothing was built`)} ;; esac`,
-    `  [ -d "$RELEASE_FROM" ] && [ ! -L "$RELEASE_FROM" ] || die ${shq(`step ${n}: the folder of the signed release of the Guildwise app is missing; nothing was built`)}`,
-    `  [ -f "$RELEASE_FROM/manifest.json" ] && [ -f "$RELEASE_FROM/manifest.json.minisig" ] || die ${shq(`step ${n}: the signed release of the Guildwise app is incomplete (manifest.json and its signature); nothing was built`)}`,
+    `  [ -n "$RELEASE_FROM" ] || die ${shq(`step ${n}: no signed runner release was prepared for this deploy (the place must take only signed runners, and the release must be packaged and signed for it); nothing was built`)}`,
+    sh`  case "$RELEASE_FROM" in /*) ;; *) die ${shq(`step ${n}: the signed runner release folder is not a full path; nothing was built`)} ;; esac`,
+    `  [ -d "$RELEASE_FROM" ] && [ ! -L "$RELEASE_FROM" ] || die ${shq(`step ${n}: the signed runner release folder is missing; nothing was built`)}`,
+    `  [ -f "$RELEASE_FROM/manifest.json" ] && [ -f "$RELEASE_FROM/manifest.json.minisig" ] || die ${shq(`step ${n}: the signed runner release is incomplete (manifest.json and its signature); nothing was built`)}`,
     '  [ -d "$CHECKOUT" ] || die "AOM_DEPLOY_CHECKOUT is not a folder"',
     sh`  case "$CHECKOUT" in /*) ;; *) die "AOM_DEPLOY_CHECKOUT must be a full path" ;; esac`,
     ...parents.map(
@@ -220,8 +220,8 @@ function copyRunnerReleaseLines(
     ),
     `  [ ! -e "$CHECKOUT/$RELEASE_TO" ] && [ ! -L "$CHECKOUT/$RELEASE_TO" ] || die ${shq(`step ${n}: ${dest} already exists in the approved version: the signed release is never mixed with files from the repository; nothing was built`)}`,
     '  mkdir -p -- "$CHECKOUT/$RELEASE_TO"',
-    `  cp -R -- "$RELEASE_FROM/." "$CHECKOUT/$RELEASE_TO/" || die ${shq(`step ${n}: could not copy the signed release of the Guildwise app; nothing was built`)}`,
-    `  say "copied the signed release of the Guildwise app into $RELEASE_TO/: $(cd -- "$CHECKOUT/$RELEASE_TO" && ls -1 | tr '\\n' ' ')"`,
+    `  cp -R -- "$RELEASE_FROM/." "$CHECKOUT/$RELEASE_TO/" || die ${shq(`step ${n}: could not copy the signed runner release; nothing was built`)}`,
+    `  say "copied the signed runner release into $RELEASE_TO/: $(cd -- "$CHECKOUT/$RELEASE_TO" && ls -1 | tr '\\n' ' ')"`,
     'fi',
   ];
 }
@@ -2764,7 +2764,7 @@ function ownScriptWrapper(setup: DeliverySetup, env: SetupEnv, own: OwnScript): 
   out.push(...healthFunctions(env));
   out.push(...doneFunction());
   out.push(
-    '# the Guildwise app checked the vault file against the approved hash and hands over that exact copy',
+    '# the runner checked the vault file against the approved hash and hands over that exact copy',
     sh`OWN="@{AOM_DEPLOY_OWN_SCRIPT:-}"`,
     '[ -n "$OWN" ] && [ -f "$OWN" ] || die "this environment runs your own deploy script; Guildwise on this computer needs an update"',
     `own_sha() { { sha256sum -- "$1" 2>/dev/null || shasum -a 256 -- "$1"; } | cut -d' ' -f1; }`,
