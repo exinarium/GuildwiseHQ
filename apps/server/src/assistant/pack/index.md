@@ -71,7 +71,7 @@ Each repository can be on GitHub, GitLab, Bitbucket Cloud, Azure DevOps or a pla
 - Agents talk to the model provider you configure and to your code host. Posts to Jira, GitHub or email leave only after approval in the outbox. Vaults are kept with your own code, on your side; the Guildwise HQ server (yours, or Guildwise Cloud) keeps the board, the desk, the ledger and the audit trail.
 - The Privacy policy (`/privacy`) and the Terms and conditions (`/terms`) are on the website.
 - There is no SOC 2 or ISO 27001 certification today, and the assistant must not imply one. The product is designed around controls such as approvals, audit logging, role-based access and two-factor login. A customer's own review decides whether it fits.
-- Platform administrators cannot read an organization's projects, cards, workstations, secrets or vaults. Sign-in locks and Confirm it's you are in the "Account security" help article, two-factor recovery in the "Two-factor login" help article, and workstation approvals in the "Workstations and the installer" help article.
+- Platform administrators cannot read an organization's projects, cards, workstations, secrets or vaults. Sign-in locks and Confirm it's you are in the "Account security" help article, two-factor recovery in the "Two-factor login" help article, and approvals on the computer in the "Computers and the Guildwise app" help article.
 
 ## Open source and self-hosting (say only this)
 
@@ -135,7 +135,7 @@ The help topics. A line without a mark is an in-app help article; a line marked 
 - Budgets and costs: Where spend shows, monthly budgets, budget limit handling, override and currency.
 - Organization chart and design: The org chart, custom roles, custom workflows and departments.
 - Private space: Where agents work on each computer: what the private space keeps away from them, what each system needs, and the Balanced and Strict…
-- Computers and the Guildwise app: What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and connecting git hosts.
+- Computers and the Guildwise app: What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and where to connect code hosts.
 - Cloud computers (VPS and Codespaces): Run your agents on a server (VPS over SSH) or a GitHub Codespace instead of your own computer, with automatic pairing, sleeping when idle…
 - Setting up a computer: if something goes wrong: Setup troubleshooting: expired links, restart, permissions, git version, private space.
 - Integrations: Connect issue trackers, MCP servers and delivery services from the web.

@@ -6,6 +6,7 @@ import {
   ASSISTANT_ONLY_MARK,
   applyOpenSource,
   buildIndexPack,
+  buildTopicChunk,
   buildTopicFiles,
   INDEX_FILE,
   packDrift,
@@ -16,8 +17,10 @@ import {
 import { COST_ANSWER, publicSystemText, SYSTEM_RULES } from '../src/assistant/prompt.ts';
 import {
   approxTokens,
+  FORMERLY_LINE,
   fitChunk,
   loadTopics,
+  parseChunk,
   relevantHelpBlock,
   selectTopics,
   stem,
@@ -151,6 +154,34 @@ describe('choosing the topics of a question', () => {
     ['How do budgets and costs work?', 'budgets-and-costs'],
   ])('puts the right article first for: %s', (q, slug) => {
     expect(ask(q)[0]).toBe(slug);
+  });
+
+  it.each([
+    ['Where do I find the runner command?', 'workstations-and-installer'],
+    ['Does the sandbox keep agents away from my files?', 'private-space'],
+  ])('finds an article by its earlier name among the first two: %s', (q, slug) => {
+    expect(ask(q).slice(0, 2)).toContain(slug);
+  });
+
+  it('matches earlier names without attaching them: the line stays out of the topic text', () => {
+    const c = parseChunk('x', `### Title\nSummary.\n- Part: text.\n${FORMERLY_LINE}workstation, runner\n`);
+    expect(c.formerly).toEqual(['workstation', 'runner']);
+    expect(c.summary).toBe('Summary.');
+    expect(c.text).not.toContain(FORMERLY_LINE);
+    expect(c.text).not.toMatch(/workstation|runner/);
+    const t = loadTopics().find((x) => x.slug === 'workstations-and-installer');
+    expect(t?.formerly).toEqual(expect.arrayContaining(['workstation', 'runner', 'installer']));
+    expect(t?.text).not.toContain(FORMERLY_LINE);
+  });
+
+  it('reads the earlier names from the article front matter into the topic file', () => {
+    const a = parseArticle(
+      'x',
+      '---\ntitle: T\nsummary: S\nformerly: [workstation, runner]\norder: 3\n---\n## One\n\nHi.\n',
+    );
+    expect(a.formerly).toEqual(['workstation', 'runner']);
+    expect(buildTopicChunk(a).trimEnd().split('\n').at(-1)).toBe(`${FORMERLY_LINE}workstation, runner`);
+    expect(buildTopicChunk({ ...a, formerly: [] })).not.toContain(FORMERLY_LINE);
   });
 
   it('finds the installer article among the first two for an installer question', () => {

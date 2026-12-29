@@ -4,3 +4,4 @@ Where agents work on each computer: what the private space keeps away from them,
 - On each system: - Linux and WSL2 need bubblewrap and socat. On Ubuntu 24.04 and newer an AppArmor setting can block bubblewrap; see the private space check is not ready. - macOS needs nothing. - Windows: the Guildwise app gets its own Linux inside WSL2, named guildwise-runner.…
 - Balanced and Strict: Each computer has one of two choices of how careful to be. Balanced: agents may install tools from a trusted list and run tests in containers, and anything that reaches outside the private space asks you first. Strict: agents ask first for every tool install and every network destination.
 - When it is not ready: Until the private space check on the Computers page says it is ready, agents are not scheduled on that computer. See The private space check is not ready.
+Earlier called: sandbox, sandboxes, dedicated user, distro, wsl distribution, standard profile

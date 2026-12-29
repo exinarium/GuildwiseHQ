@@ -1,6 +1,6 @@
 ### Computers and the Guildwise app
-Computers, the Add a computer wizard, Claude sign-in, Windows and git hosts.
-- What is a computer: A computer is your own machine: a laptop, desktop or server. It holds your git repositories and is where agents run their work. Each agent is assigned to one computer and only that one.
+What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and where to connect code hosts.
+- What is a computer: A computer is your own machine: a laptop, desktop or server. It holds your git repositories and is where agents run their work. You can have one computer or many. Each agent is assigned to one computer and only that one.
 - Add a computer: First choose where your agents should run: My computer (below), A VPS (SSH) or GitHub Codespaces. The last two are explained in Cloud computers.
 - Claude sign-in: Setup asks how agents should use Claude:
 - Setting up by hand: Only needed when the guided setup is not an option:
@@ -18,7 +18,7 @@ Computers, the Add a computer wizard, Claude sign-in, Windows and git hosts.
 - Reinstalling the Guildwise app: Reinstalling means running the Add a computer command from your own server again.
 - Setting local permissions: In the Guildwise app, one choice. Setup in the app asks one question, Choose how careful to be, with two buttons: Balanced and Strict. Neither is selected for you, and you cannot continue until you click one.…
 - Browser for end-to-end tests: Setup line 11 (opt-in) pre-installs Playwright Chromium for E2E tests.
-- The Guildwise app command: Each install of the Guildwise app has its own short command: guildwise-runner for a single install, guildwise-runner-<name> for a named install (for example guildwise-runner-uat). Setup places it in /usr/local/bin, owned by root, on Linux and macOS.…
+- The Guildwise app command: Each install of the Guildwise app has its own short command: guildwise-runner for a single install, guildwise-runner-<name> for a named install (for example guildwise-runner-uat).
 - Approvals on the computer: The commands below use the short command; see The Guildwise app command for a named install or a computer not updated yet.
 - Passkey approvals: On the computer itself, the approval passkey created during setup in the Guildwise app (Windows Hello, Touch ID or a security key) signs you in to Approvals on this computer at http://localhost:<port> and approves or refuses each held item with one touch. It stays on that computer.…
 - Signed releases: A signed Guildwise app release carries a signature (minisign) over its manifest, and the Guildwise app checks it before every update.
@@ -26,3 +26,4 @@ Computers, the Add a computer wizard, Claude sign-in, Windows and git hosts.
 - Unpairing: If a computer goes away (you sold the computer, decommissioned a server), go to Computers and click Unpair on its card, then confirm.
 - Uninstalling: Unpairing or retiring a computer here does not remove Guildwise from it. One command on the computer removes the Guildwise app and everything it owns: its own user and home folder, its service, its private Docker, its certificate copy, its group and its root-owned tools.…
 - Retiring a computer: Owners and Admins can click Retire on a computer's card to hand its agents over before it goes.
+Earlier called: workstation, workstations, runner, runners, installer

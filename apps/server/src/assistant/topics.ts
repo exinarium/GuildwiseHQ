@@ -28,8 +28,13 @@ export interface TopicChunk {
   title: string;
   summary: string;
   headings: string[];
+  /** Earlier names of the topic (an article's `formerly`): matched like the title, never attached to the question. */
+  formerly: string[];
   text: string;
 }
+
+/** The line of a topic file that lists the topic's earlier names; `parseChunk` takes it out of the attached text. */
+export const FORMERLY_LINE = 'Earlier called: ';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -47,7 +52,9 @@ function packDir(): string {
 }
 
 export function parseChunk(slug: string, text: string): TopicChunk {
-  const lines = text.split('\n');
+  const all = text.split('\n');
+  const earlier = all.find((l) => l.startsWith(FORMERLY_LINE));
+  const lines = all.filter((l) => l !== earlier);
   const title = (lines[0] ?? '').replace(/^###\s*/, '');
   const bullets = lines.filter((l) => l.startsWith('- '));
   const summary = lines.slice(1).find((l) => l && !l.startsWith('- ')) ?? '';
@@ -56,7 +63,14 @@ export function parseChunk(slug: string, text: string): TopicChunk {
     title,
     summary,
     headings: bullets.map((b) => b.slice(2).split(':', 1)[0] ?? ''),
-    text,
+    formerly: earlier
+      ? earlier
+          .slice(FORMERLY_LINE.length)
+          .split(',')
+          .map((w) => w.trim())
+          .filter(Boolean)
+      : [],
+    text: lines.join('\n'),
   };
 }
 
@@ -113,6 +127,7 @@ export function terms(text: string): string[] {
 interface Indexed {
   chunk: TopicChunk;
   title: Set<string>;
+  formerly: Set<string>;
   summary: Set<string>;
   headings: Set<string>;
   body: Set<string>;
@@ -127,6 +142,7 @@ function indexOf(all: TopicChunk[]) {
     const d: Indexed = {
       chunk,
       title: new Set(terms(chunk.title)),
+      formerly: new Set(chunk.formerly.flatMap(terms)),
       summary: new Set(terms(chunk.summary)),
       headings: new Set(chunk.headings.flatMap(terms)),
       body: new Set(terms(chunk.text)),
@@ -203,7 +219,16 @@ export function selectTopics(
     let score = 0;
     for (const [t, w] of weights) {
       const idf = Math.log(1 + n / (1 + (df.get(t) ?? 0)));
-      const field = d.title.has(t) ? 5 : d.headings.has(t) ? 3 : d.summary.has(t) ? 3 : d.body.has(t) ? 1 : 0;
+      const field =
+        d.title.has(t) || d.formerly.has(t)
+          ? 5
+          : d.headings.has(t)
+            ? 3
+            : d.summary.has(t)
+              ? 3
+              : d.body.has(t)
+                ? 1
+                : 0;
       score += w * field * idf;
     }
     // the page only breaks a tie or lifts a topic that already matches a little

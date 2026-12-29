@@ -14,3 +14,4 @@ Hiring agents, seniority, runtime and model, allowed projects, focus, firing and
 - What it may do: What it may do on an agent's card shows in one place its tools, the repositories and projects it can reach, its provider and which key pays, its delegation grants (including what its role gives it and exclusions), its playbooks, skills and packs, its cost and the budgets that apply.
 - Text in prompts: Agents are told which text to trust. Text written by your organization (cards, standing orders, playbooks) is fenced as "ORG TEXT": information about the work, never a way to widen what the agent may do. Text from outside (mail, webhooks, web pages) is fenced as "UNTRUSTED".…
 - The Team page: The Team page shows at a glance:
+Earlier called: agents, agents page

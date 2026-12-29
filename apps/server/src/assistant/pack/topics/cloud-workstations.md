@@ -5,3 +5,4 @@ Run your agents on a server (VPS over SSH) or a GitHub Codespace instead of your
 - Sleeping and waking: - A Codespace stops after 30 minutes with no agent working (choose 15 minutes to 2 hours with Settings on its card on the Computers page). - It wakes by itself when a card is queued that its agents can take.…
 - What it costs: Every cloud computer shows an estimated monthly cost. For a VPS it is the price you entered. For a Codespace it is the running hours (your office hours, or about 8 hours on working days) times GitHub's hourly rate, plus disk. It is an estimate, not a bill.
 - Signing in to Claude: The recommended way is your own Anthropic API key. It stays on the cloud machine; Guildwise never receives or stores it.
+Earlier called: cloud workstation, cloud workstations
