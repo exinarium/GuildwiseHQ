@@ -1,4 +1,4 @@
-import { DEFAULT_CEO_NAME } from '@aom/shared';
+import { DEFAULT_CEO_NAME, withCeoName } from '@aom/shared';
 import {
   FolderKanban,
   FolderPlus,
@@ -17,6 +17,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { isTurnInFlight, turnInFlightText, useCeoStatus, useStartCeoChat } from '../../api/queries/ceo.ts';
 import { useChats, useUnreadChatTotal } from '../../api/queries/chats.ts';
 import { ceoChatPath } from '../../lib/openCeoChat.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { useActiveOrgRole } from '../../lib/orgRole.ts';
 import { useKeyboardOpen } from '../../lib/viewport.ts';
 import { NEW_PROJECT_PATH } from '../home/words.ts';
@@ -150,6 +151,8 @@ export function MobileTabBar({
   const chats = useChats();
   const [chooser, setChooser] = useState(false);
   const cs = ceoStatus.data;
+  // The configured name for the tab, also while the CEO is paused (the tab is still shown then).
+  const ceoLabel = useCeoName();
   /** The CEO's name when the Owner has an active CEO: Ada opens its chat and the sheet offers a new chat with it. */
   const ceoName =
     owner && cs?.hired && cs.agent && cs.state !== 'disabled' && cs.state !== 'none' ? cs.agent.name : null;
@@ -199,13 +202,13 @@ export function MobileTabBar({
               active={adaActive}
               testId="tab-ada"
               icon={Sparkles}
-              label="Ada"
+              label={withCeoName('Ada', ceoLabel)}
             >
               <UnreadBadge count={adaUnread} testId="tab-ada-badge" />
               {adaWorking && adaUnread <= 0 && (
                 <span
                   role="img"
-                  aria-label="Ada is working"
+                  aria-label={withCeoName('Ada is working', ceoLabel)}
                   data-testid="tab-ada-working"
                   className="absolute -top-1 left-full -ml-2 size-2.5 animate-pulse-soft rounded-full bg-accent ring-2 ring-surface"
                 />

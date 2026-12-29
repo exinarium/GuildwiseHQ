@@ -177,11 +177,11 @@ export function AuthorityTab({ status }: { status: CeoStatusDto }) {
         data-testid="ceo-authority-involvement"
         actions={
           <ButtonLink to="/settings/ada" size="sm">
-            {INVOLVEMENT_EXTRA.authorityLink}
+            {withCeoName(INVOLVEMENT_EXTRA.authorityLink, ceoName)}
           </ButtonLink>
         }
       >
-        {INVOLVEMENT_EXTRA.authorityPointer}
+        {withCeoName(INVOLVEMENT_EXTRA.authorityPointer, ceoName)}
       </Callout>
       {!canEdit && (
         <Callout tone="info" role="note" data-testid="ceo-authority-readonly">

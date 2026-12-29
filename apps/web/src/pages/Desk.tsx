@@ -9,6 +9,7 @@ import {
   RELEASE_SIGNATURE_SUBKIND,
   SIZE_EXCEPTION_SUBKIND,
   WORKING_BRANCH_SUBKIND,
+  withCeoName,
 } from '@aom/shared';
 import {
   Bell,
@@ -122,6 +123,7 @@ import { currentEndpoint } from '../lib/push.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { serviceLink } from '../lib/service-home.ts';
 import { useOrgTerms } from '../lib/terms.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
 import { DESK_WORDS } from './desk/words.ts';
 
@@ -808,13 +810,14 @@ export function recommendationShown(item: DeskItemDto): 'ada' | 'line' | 'fact' 
  * when the recommended line shows the server's recommendation instead.
  */
 export function AdaRecommends({ item, box = true }: { item: DeskItemDto; box?: boolean }) {
+  const ceoName = useCeoName();
   const shown = recommendationShown(item);
   if (shown === 'ada') return box ? <CeoRecommendation item={item} /> : null;
   if (item.status !== 'open' || shown === 'line') return null;
   if (item.subkind === DESK_SUBKIND.workstationHold) return <HoldNoRecommendation item={item} />;
   return (
     <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
-      {DESK_WORDS.noRecommendation}
+      {withCeoName(DESK_WORDS.noRecommendation, ceoName)}
       {shown === 'fact' && ` ${item.decision?.recommended?.reason ?? ''}`}
     </p>
   );
@@ -1592,6 +1595,7 @@ function PlaybookWorkstationActions({ item }: { item: DeskItemDto }) {
  * and installs only the tool and version it asked for. A request that needs the passkey is approved on the computer.
  */
 export function ToolDeskItem({ item }: { item: DeskItemDto }) {
+  const ceoName = useCeoName();
   const resolve = useResolveDeskItem();
   const toast = useToast();
   const data = item.data ?? {};
@@ -1618,7 +1622,7 @@ export function ToolDeskItem({ item }: { item: DeskItemDto }) {
       <div className="text-xs font-medium uppercase tracking-wide text-subtle">Tool install</div>
       {onList && (
         <div className="rounded border border-border p-3 text-sm" data-testid="desk-tool-recommendation">
-          <div className="font-medium">Ada recommends: approve</div>
+          <div className="font-medium">{withCeoName('Ada recommends: approve', ceoName)}</div>
           <div className="text-subtle">
             It is on the trusted list and stays inside the agents’ private space.
           </div>
@@ -2073,6 +2077,7 @@ function localStepBlock(item: { subkind?: string | null; data?: { command?: stri
 
 /** The one recommended choice of an open item and its one-line reason (who recommends: Ada, the asker or the rule). */
 export function RecommendedLine({ item }: { item: DeskItemDto }) {
+  const ceoName = useCeoName();
   const d = item.decision;
   const rec = d?.recommended;
   if (!d || !rec || recommendationShown(item) !== 'line') return null;
@@ -2080,7 +2085,7 @@ export function RecommendedLine({ item }: { item: DeskItemDto }) {
   if (!choice) return null;
   const who =
     rec.by === 'ada'
-      ? 'Ada recommends'
+      ? withCeoName('Ada recommends', ceoName)
       : rec.by === 'asker'
         ? `Recommended by ${item.askedBy.agentName ?? item.askedBy.userName ?? 'the asker'}`
         : 'Recommended';
