@@ -124,4 +124,9 @@ export const ALLOW: readonly AllowEntry[] = [
     text: 'Agents',
     reason: 'Heading of the agents who worked on a run, not the group',
   },
+  {
+    file: 'apps/web/src/components/workstations/PairDialog.tsx',
+    text: 'guildwise-runner-',
+    reason: 'The short command of a named install, built as it is typed in a terminal',
+  },
 ];
