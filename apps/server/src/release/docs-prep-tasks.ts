@@ -382,7 +382,7 @@ export async function releasePrepTaskPass(
             lastWhy.get(t.id) ??
             (builders.some((a) => a.connected && a.last_seen_at && new Date(a.last_seen_at) > onlineSince)
               ? 'every writer was busy'
-              : 'the runner is offline'),
+              : 'the Guildwise app is offline'),
         }),
         'writer_unreachable',
       );
@@ -396,7 +396,7 @@ export async function releasePrepTaskPass(
       const account = accountForAgent(accounts, t.project_id, a as never, now);
       const online = !!(a.connected && a.last_seen_at && new Date(a.last_seen_at) > onlineSince);
       if (!online) {
-        lastWhy.set(t.id, 'the runner is offline');
+        lastWhy.set(t.id, 'the Guildwise app is offline');
         continue;
       }
       if (account === null) {
@@ -414,7 +414,7 @@ export async function releasePrepTaskPass(
       }
       const conn = ctx.services.runners.get(a.ws_id);
       if (!conn || !conn.reconciled) {
-        lastWhy.set(t.id, 'the runner is offline');
+        lastWhy.set(t.id, 'the Guildwise app is offline');
         continue;
       }
       const shiftId = randomUUID();
@@ -625,7 +625,7 @@ export async function applyReleasePrepReport(
     typeof data.commit === 'string' && /^[0-9a-f]{40}$/.test(data.commit) ? data.commit : undefined;
   const files = Array.isArray(data.files) ? data.files.map(String).slice(0, 50) : [];
   if (!commit)
-    await finishReleasePrepTask(ctx, tx, task, false, 'the workstation did not commit the files', {
+    await finishReleasePrepTask(ctx, tx, task, false, 'the computer did not commit the files', {
       code: 'writer_failed',
     });
   else await finishReleasePrepTask(ctx, tx, task, true, report.note, { commit, files });
@@ -790,7 +790,7 @@ export async function endReleasePrepShift(
     if ((rejected?.n ?? 1) >= RELEASE_PREP_MAX_REJECTIONS) {
       const d = (extra.rejection.detail ?? '').replace(/\s+/g, ' ').trim();
       const why = d ? `${extra.rejection.reason}: ${d}` : extra.rejection.reason.replaceAll('_', ' ');
-      await finishReleasePrepTask(ctx, tx, task, false, `the workstation could not start the task (${why})`, {
+      await finishReleasePrepTask(ctx, tx, task, false, `the computer could not start the task (${why})`, {
         code: 'writer_failed',
       });
       return;

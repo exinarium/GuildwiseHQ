@@ -238,7 +238,7 @@ describe('a release_prep shift through the gateway', () => {
     const [t] = await tasks();
     expect(t.status).toBe('failed');
     expect(t.note).toBe(
-      'the workstation could not start the task (worktree_failed: refs/guildwise/docs-prep work ref missing)',
+      'the computer could not start the task (worktree_failed: refs/guildwise/docs-prep work ref missing)',
     );
     const run = await latest();
     expect(run.status).toBe('failed');

@@ -29,6 +29,16 @@ export const SCOPE: Scope = {
     'apps/server/src/cloud/mail.ts',
     'apps/server/src/auth/security-mail.ts',
     'apps/server/src/public-forms',
+    // server: release prep step failures a person reads (these files also hold texts for agents)
+    {
+      path: 'apps/server/src/release/docs-prep.ts',
+      only: ['dispatchAction', 'writerStepGate', 'applyReleaseDocsPrepResult', 'releaseDocsPrepSweep'],
+    },
+    {
+      path: 'apps/server/src/release/docs-prep-tasks.ts',
+      only: ['releasePrepTaskPass', 'applyReleasePrepReport', 'endReleasePrepShift'],
+    },
+    { path: 'apps/server/src/release/facts.ts', only: ['applyReleaseFactsResult'] },
     // the Guildwise app: setup, checks, window and the other messages people read
     'apps/runner/src/setup',
     'apps/runner/src/doctor',
