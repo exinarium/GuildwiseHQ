@@ -428,6 +428,8 @@ runner() {
 as_root() { echo "as_root $*" >> "$STUB_LOG"; case "$1" in test) return 1 ;; esac; return 0; }
 install_docker_binaries() { echo "install_docker_binaries" >> "$STUB_LOG"; }
 setup_runner_docker() { echo "setup_runner_docker" >> "$STUB_LOG"; }
+# the runner user has no uid here, so a rootless Docker of whoever runs the tests (/run/user/<uid>/docker.sock) is not "own"
+as_runner() { if [ "$1" = id ]; then return 1; fi; "$@"; }
 ${extra}
 set_local_permissions`;
 
@@ -526,7 +528,13 @@ detect_docker; echo "B=$DOCKER_FOUND $DOCKER_SOCKET"`,
 
   it('stops the dedicated runner service before setup writes policy.json', () => {
     setup = shHome();
-    const r = runSh(setup, PERMS('{"docker":"none"}', 'RUNNER_AS=guildwise-runner; as_runner() { "$@"; }'));
+    const r = runSh(
+      setup,
+      PERMS(
+        '{"docker":"none"}',
+        'RUNNER_AS=guildwise-runner; as_runner() { if [ "$1" = id ]; then return 1; fi; "$@"; }',
+      ),
+    );
     expect(r.status, r.stderr).toBe(0);
     const stop = r.log.indexOf('as_root systemctl stop guildwise-runner.service');
     expect(stop).toBeGreaterThanOrEqual(0);
@@ -539,6 +547,19 @@ detect_docker; echo "B=$DOCKER_FOUND $DOCKER_SOCKET"`,
     expect(r.status, r.stderr).toBe(0);
     expect(r.log).toContain('runner setup --runner-user dedicated --yes --docker-found none stdin=');
     expect(r.log).not.toMatch(/guildwise-admin (docker (rootless|host|shared)|sudo|approve-app)/);
+  });
+
+  it('a DOCKER_HOST in the environment does not steer what was detected', () => {
+    setup = shHome();
+    // whatever the shell running the tests exports never reaches the script
+    const clean = runSh(setup, 'echo "DH=[${DOCKER_HOST-unset}]"');
+    expect(clean.status, clean.stderr).toBe(0);
+    expect(clean.stdout).toContain('DH=[unset]');
+    for (const host of ['unix:///run/user/1000/docker.sock', 'tcp://localhost:2375']) {
+      const r = runSh(setup, PERMS('{"docker":"none"}'), { env: { DOCKER_HOST: host } });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.log).toContain('runner setup --runner-user dedicated --yes --docker-found none stdin=');
+    }
   });
 
   it('runs nothing for a policy value outside the known list', () => {
