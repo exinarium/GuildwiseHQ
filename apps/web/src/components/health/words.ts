@@ -29,6 +29,10 @@ export const HEALTH_WORDS = {
   // s-04
   mostOften: 'Most often it was restarted and Guildwise did not start again.',
   reconnect: 'Try to reconnect',
+  // not drawn: a computer that was linked but never connected yet (first install still running)
+  settingUp: 'Being set up. It appears here as soon as the setup on that computer is finished.',
+  settingUpLate: 'Still not here after 30 minutes? Run the setup command on that computer again.',
+  settingUpBadge: 'Being set up',
   moveTo: (name: string) => `Move its work to ${name}`,
   // not drawn
   checksHere: 'Checks on this computer',

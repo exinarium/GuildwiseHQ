@@ -399,6 +399,40 @@ describe('Home words', () => {
       '2 computers are offline',
     );
     expect(computersTile({ total: 2, online: 2, onlyName: null, offlineNames: [] }).sub).toBe('All online');
+    // linked, never connected: being set up, not offline
+    expect(
+      computersTile({
+        total: 1,
+        online: 0,
+        onlyName: 'Desk',
+        offlineNames: [],
+        settingUp: 1,
+        settingUpNames: ['Desk'],
+      }),
+    ).toEqual({ value: 'Being set up', sub: 'Desk' });
+    expect(
+      computersTile({
+        total: 2,
+        online: 1,
+        onlyName: null,
+        offlineNames: [],
+        settingUp: 1,
+        settingUpNames: ['Laptop'],
+      }),
+    ).toEqual({ value: '1 of 2 online', sub: 'Laptop is being set up' });
+    expect(
+      computersTile({ total: 3, online: 1, onlyName: null, offlineNames: [], settingUp: 2, settingUpNames: ['a', 'b'] })
+        .sub,
+    ).toBe('2 computers are being set up');
+    expect(
+      computersTile({ total: 3, online: 1, onlyName: null, offlineNames: ['a'], settingUp: 1, settingUpNames: ['b'] })
+        .sub,
+    ).toBe('a is offline');
+    // connected before, now offline: as before
+    expect(computersTile({ total: 1, online: 0, onlyName: 'Desk', offlineNames: ['Desk'], settingUp: 0 })).toEqual({
+      value: '0 of 1 online',
+      sub: 'Desk is offline',
+    });
     expect(cardsTile({ thisWeek: 2, lastWeek: 5, firstOpenStage: null }).sub).toBe('3 fewer than last week');
     expect(cardsTile({ thisWeek: 3, lastWeek: 3, firstOpenStage: null }).sub).toBe('Same as last week');
     expect(cardsTile({ thisWeek: 0, lastWeek: 0, firstOpenStage: null }).sub).toBe('No cards yet');

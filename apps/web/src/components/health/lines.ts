@@ -11,6 +11,7 @@ import {
   worstState,
 } from '@aom/shared';
 import { OFFLINE_NOTICE_MS } from '../../lib/workstations.ts';
+import { HEALTH_WORDS } from './words.ts';
 
 export type LineTone = 'ok' | 'waiting' | 'failing' | 'neutral';
 export interface HealthFix {
@@ -96,6 +97,14 @@ export function whatWaits(c: HealthComputer): string {
 export const isOffline = (c: HealthComputer, now: number) =>
   !c.connected && (c.lastSeenAt === null || now - Date.parse(c.lastSeenAt) >= OFFLINE_NOTICE_MS);
 
+/** Linked but never connected yet (a first install between linking and the first start); checked before Offline. */
+export const isSettingUp = (c: HealthComputer) => !c.connected && c.lastSeenAt === null;
+/** After this long without a first connection the setup line asks to run the setup command again. */
+export const SETTING_UP_LATE_MS = 30 * 60_000;
+/** Linked at least 30 minutes ago and still never connected. */
+export const settingUpLate = (c: HealthComputer, now: number) =>
+  !!c.pairedAt && now - Date.parse(c.pairedAt) >= SETTING_UP_LATE_MS;
+
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -151,7 +160,18 @@ export function buildHealthLines(
   const checking = (c: HealthComputer) => c.check.state === 'checking' && !noAnswer.has(c.id);
 
   // 1. Computer
-  if (online.length === 0) {
+  const settingUp = all.filter(isSettingUp);
+  if (online.length === 0 && settingUp.length > 0) {
+    const names = settingUp.map((c) => c.name);
+    const shown = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
+    lines.push({
+      key: 'computer',
+      title: 'Computer',
+      detail: `${joinNames(shown)} ${settingUp.length === 1 ? 'is' : 'are'} being set up`,
+      tone: 'neutral',
+      section: 'computers',
+    });
+  } else if (online.length === 0) {
     lines.push({
       key: 'computer',
       title: 'Computer',
@@ -177,6 +197,28 @@ export function buildHealthLines(
 
   // 2. Offline computers
   for (const c of all) {
+    if (isSettingUp(c)) {
+      // Being set up: neutral (no fix) for 30 minutes after linking, then waiting with one fix
+      lines.push(
+        settingUpLate(c, now)
+          ? {
+              key: `setting-up-${c.id}`,
+              title: c.name,
+              detail: `${HEALTH_WORDS.settingUp} ${HEALTH_WORDS.settingUpLate}`,
+              tone: 'waiting',
+              section: 'computers',
+              fix: { label: 'Fix', to: computerAnchor(c.id) },
+            }
+          : {
+              key: `setting-up-${c.id}`,
+              title: c.name,
+              detail: HEALTH_WORDS.settingUp,
+              tone: 'neutral',
+              section: 'computers',
+            },
+      );
+      continue;
+    }
     if (!isOffline(c, now)) continue;
     const span = offlineSpan(c.lastSeenAt, now);
     lines.push({

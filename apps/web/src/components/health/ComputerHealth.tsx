@@ -10,6 +10,7 @@ import { MoveAllAgentsDialog } from '../agents/MoveAllAgentsDialog.tsx';
 import { Button, ButtonLink, CheckingIndicator, useToast } from '../ui.tsx';
 import { SafetyChoice } from '../workstations/SafetyChoice.tsx';
 import type { CheckPhase } from './checkRun.ts';
+import { settingUpLate } from './lines.ts';
 import { HEALTH_WORDS as W } from './words.ts';
 
 const OS: Record<string, string> = { linux: 'Linux', darwin: 'macOS', win32: 'Windows' };
@@ -202,6 +203,23 @@ function Row({ label, value, testId }: { label: string; value: string; testId?: 
     <div className="flex justify-between gap-2" data-testid={testId}>
       <dt className="text-subtle">{label}</dt>
       <dd>{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * A computer that was linked but never connected yet (first install still running): a plain waiting text, no buttons.
+ * After 30 minutes from linking, one more line asks to run the setup command again.
+ */
+export function SettingUpPanel({ c }: { c: HealthComputer }) {
+  return (
+    <div className="mt-3 rounded-[8px] bg-sunken p-3 text-sm" data-testid={`setting-up-${c.id}`}>
+      <p>{W.settingUp}</p>
+      {settingUpLate(c, Date.now()) && (
+        <p className="mt-1 text-subtle" data-testid={`setting-up-late-${c.id}`}>
+          {W.settingUpLate}
+        </p>
+      )}
     </div>
   );
 }

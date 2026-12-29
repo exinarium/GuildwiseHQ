@@ -60,6 +60,30 @@ describe('GET /api/home', () => {
     ]);
   });
 
+  it('counts a linked computer that never connected as being set up, not as offline', async () => {
+    await freshState();
+    await w.hire('Grace', 'builder', 'senior');
+    const seen = (await q('SELECT last_seen_at FROM workstations WHERE id=$1', [w.workstationId]))[0]
+      ?.last_seen_at;
+    await q('UPDATE workstations SET connected=false, last_seen_at=NULL WHERE id=$1', [w.workstationId]);
+    try {
+      const h = await home();
+      expect(h.computers).toMatchObject({
+        total: 1,
+        online: 0,
+        onlyName: 'Desk',
+        offlineNames: [],
+        settingUp: 1,
+        settingUpNames: ['Desk'],
+      });
+    } finally {
+      await q('UPDATE workstations SET last_seen_at=$2 WHERE id=$1', [w.workstationId, seen]);
+    }
+    // connected before, now offline: offline as today
+    const h = await home();
+    expect(h.computers).toMatchObject({ offlineNames: ['Desk'], settingUp: 0, settingUpNames: [] });
+  });
+
   it('reports the AI plan from runs only: used today, the provider, a reported reset, never a share', async () => {
     await freshState();
     let h = await home();

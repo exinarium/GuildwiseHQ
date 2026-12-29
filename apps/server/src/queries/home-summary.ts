@@ -125,15 +125,30 @@ async function computersBlock(
     (w) => w.status === 'active',
   );
   const byName = [...homes].sort((a, b) => a.name.localeCompare(b.name));
+  // Linked but never connected yet (a first install between linking and the first start): not offline.
+  const neverConnected = new Set(
+    homes.length === 0
+      ? []
+      : (
+          await rows(
+            db,
+            `SELECT id FROM workstations WHERE id = ANY($1::uuid[]) AND last_seen_at IS NULL AND NOT connected`,
+            [homes.map((w) => w.id)],
+          )
+        ).map((r) => r.id as string),
+  );
+  const settingUp = byName.filter((w) => !w.connected && neverConnected.has(w.id));
   return {
     dto: {
       total: homes.length,
       online: homes.filter((w) => w.connected).length,
       onlyName: homes.length === 1 ? (homes[0]?.name ?? null) : null,
       offlineNames: byName
-        .filter((w) => !w.connected)
+        .filter((w) => !w.connected && !neverConnected.has(w.id))
         .slice(0, 3)
         .map((w) => w.name),
+      settingUp: settingUp.length,
+      settingUpNames: settingUp.slice(0, 3).map((w) => w.name),
     },
     ids: homes.map((w) => w.id),
   };

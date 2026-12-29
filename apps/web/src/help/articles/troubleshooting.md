@@ -9,6 +9,8 @@ Here are solutions to common day-to-day problems in Guildwise HQ.
 
 ## A computer shows "Offline" {#workstation-disconnected}
 
+A computer you just linked shows **Being set up** until the setup on it has finished and the Guildwise app has connected for the first time; that is not Offline. If it still shows after 30 minutes, run the setup command on that computer again.
+
 The Guildwise app process stopped or the connection timed out. On that computer, check the state:
 
 ```
