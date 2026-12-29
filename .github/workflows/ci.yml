@@ -256,7 +256,10 @@ jobs:
           POSTGRES_DB: aom_test
         ports:
           - 5433:5432
+        # --init: an init process as PID 1 reaps a health check left behind by its timeout; Postgres as PID 1 would
+        # treat it as a crash and restart every connection.
         options: >-
+          --init
           --health-cmd "pg_isready -U aom -d aom_test"
           --health-interval 3s
           --health-timeout 3s
