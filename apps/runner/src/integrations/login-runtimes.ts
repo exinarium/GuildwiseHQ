@@ -172,14 +172,14 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     const method = this.def.runtime === 'codex' ? 'codex_login' : 'gemini_login';
     if (!h)
       return baseStatus(this.kind, instance, 'workstation', now, 'unavailable', {
-        detail: `This runner cannot manage ${this.def.label} sign-ins: update it.`,
+        detail: `This Guildwise app cannot manage ${this.def.label} sign-ins: update it.`,
       });
     if (!h.bin()) {
       const installable = this.def.runtime === 'codex' && instance === '' && !!this.env.installRuntime;
       return baseStatus(this.kind, instance, 'machine', now, 'unavailable', {
         detail: installable
-          ? `${this.def.label} is not installed on this workstation. Install it from here.`
-          : `${this.def.label} is not installed on this workstation. Install it, then restart the runner.`,
+          ? `${this.def.label} is not installed on this computer. Install it from here.`
+          : `${this.def.label} is not installed on this computer. Install it, then restart the Guildwise app.`,
         ...(installable ? { installable: true } : {}),
       });
     }
@@ -187,7 +187,7 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     const a = this.account(instance);
     if (!a)
       return baseStatus(this.kind, instance, 'machine', now, 'not_connected', {
-        detail: `The account ${instance} is not set up on this workstation yet. Sign in to set it up.`,
+        detail: `The account ${instance} is not set up on this computer yet. Sign in to set it up.`,
       });
     const email = this.def.emailOf(a.folder);
     const login = a.auth.state;
@@ -318,14 +318,14 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
       this.env.log?.info('codex main account: login moved to a runner-owned folder', { folder: dir });
       return { ok: true, folder: dir };
     } catch (err) {
-      return { ok: false, error: `The runner could not make its own Codex folder: ${errText(err)}` };
+      return { ok: false, error: `The Guildwise app could not make its own Codex folder: ${errText(err)}` };
     }
   }
 
   /** Installs Codex for the runner user (`runtime-install.ts`); the runner registers it at once. */
   async install(): Promise<Outcome> {
     if (this.def.runtime !== 'codex' || !this.env.installRuntime)
-      return { error: `This runner cannot install ${this.def.label} from the app.`, code: 'unsupported' };
+      return { error: `This Guildwise app cannot install ${this.def.label} from the app.`, code: 'unsupported' };
     const r = await this.env.installRuntime('codex');
     if (!r.ok) return { error: r.reason, code: 'failed', status: await this.status('') };
     await this.handle?.afterChange();
@@ -344,10 +344,10 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     const key = fields.apiKey?.trim();
     if (!key) return { error: 'Nothing was entered.', code: 'failed' };
     const h = this.handle;
-    if (!h) return { error: `This runner cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
+    if (!h) return { error: `This Guildwise app cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
     const bin = h.bin();
     if (!bin)
-      return { error: `${this.def.label} is not installed on this workstation.`, code: 'unavailable' };
+      return { error: `${this.def.label} is not installed on this computer.`, code: 'unavailable' };
     const where = this.mainLoginFolder(h);
     if (!where.ok) return { error: where.error, code: 'failed' };
     writeCodexFileStore(
@@ -394,11 +394,11 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     if (method !== want)
       return { error: 'This sign-in cannot be started from here yet.', code: 'unsupported' };
     const h = this.handle;
-    if (!h) return { error: `This runner cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
+    if (!h) return { error: `This Guildwise app cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
     const bin = h.bin();
     if (!bin)
       return {
-        error: `${this.def.label} is not installed on this workstation. Install it, then restart the runner.`,
+        error: `${this.def.label} is not installed on this computer. Install it, then restart the Guildwise app.`,
         code: 'unavailable',
       };
     if (instance === '' && this.def.runtime === 'codex') {
@@ -434,7 +434,7 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
       h.registry.poll();
       if (!account.hasLogin()) {
         log?.warn(`${this.kind} account ${key}: sign-in did not finish`, { folder });
-        return { error: `Sign-in did not finish. Run ${hint} on the workstation.` };
+        return { error: `Sign-in did not finish. Run ${hint} on the computer.` };
       }
       log?.info(`${this.kind} account ${key}: sign-in finished`, { folder });
       account.auth.markOk();

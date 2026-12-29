@@ -220,7 +220,7 @@ export function composeTurnMessage(
         : mins < 2880
           ? `${Math.round(mins / 60)} hours`
           : `${Math.round(mins / 1440)} days`;
-    parts.push(`(This message waited ${waited} in the queue while the workstation was offline.)`);
+    parts.push(`(This message waited ${waited} in the queue while the computer was offline.)`);
   }
   parts.push(msg.message);
   return parts.join('\n\n');

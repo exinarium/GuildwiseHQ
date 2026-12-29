@@ -15,8 +15,8 @@ export function probeHarnessBox(platform: NodeJS.Platform = process.platform): {
   if (platform === 'darwin') {
     const r = probeMacScopedBox(platform);
     return r.ok
-      ? { ok: true, reason: 'runner-managed Seatbelt box (sandbox-exec) with an egress proxy' }
-      : { ok: false, reason: `the runner's macOS sandbox (Seatbelt) cannot start here (${r.reason})` };
+      ? { ok: true, reason: 'a private space the Guildwise app manages (Seatbelt, `sandbox-exec`) with an egress proxy' }
+      : { ok: false, reason: `the Guildwise app's private space on macOS (Seatbelt) cannot start here (${r.reason})` };
   }
   return probeHarnessSandbox(platform);
 }

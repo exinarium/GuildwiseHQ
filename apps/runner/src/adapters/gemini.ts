@@ -297,7 +297,7 @@ export function readComputerGeminiSettings(
     return isPlainObject(v) ? v : null;
   } catch {
     warn?.(
-      `the computer's Gemini settings file ${file} could not be read as JSON; the box uses the runner's settings only`,
+      `the computer's Gemini settings file ${file} could not be read as JSON; the box uses the Guildwise app's settings only`,
     );
     return null;
   }
@@ -693,7 +693,7 @@ export function geminiSystemPoliciesProblem(
     return null; // no folder: no system policies
   }
   return n
-    ? `the Gemini CLI would ignore the runner's role policy: ${dir} holds system policies (${n} files); remove them or use another runtime`
+    ? `the Gemini CLI would ignore the Guildwise app's role policy: ${dir} holds system policies (${n} files); remove them or use another runtime`
     : null;
 }
 
@@ -1208,7 +1208,7 @@ const expandHome = (p: string, home: string): string => (p.startsWith('~') ? joi
 
 /** GWP-570: why a Gemini login does not run on macOS. */
 export const MAC_GEMINI_LOGIN_REASON =
-  "On macOS the Gemini CLI runs only with a Google Gemini key: its Google sign-in cannot be kept from the agent's commands in the macOS sandbox. Add a Google Gemini key under Settings > AI accounts > Model keys.";
+  "On macOS the Gemini CLI runs only with a Google Gemini key: its Google sign-in cannot be kept from the agent's commands in the macOS private space. Add a Google Gemini key under Settings > AI accounts > Model keys.";
 
 export interface GeminiHost {
   platform?: NodeJS.Platform;
@@ -1363,8 +1363,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       reason: this.macKeyOnly()
         ? MAC_GEMINI_LOGIN_REASON
         : mode === 'api_key'
-          ? 'Gemini has no API key on this workstation: add a Google Gemini key under Settings > AI accounts > Model keys'
-          : 'Gemini is not signed in on this workstation: run `GEMINI_FORCE_FILE_STORAGE=true gemini` as the runner user and sign in with Google (or add a Google Gemini key under Settings > AI accounts > Model keys)',
+          ? 'Gemini has no API key on this computer: add a Google Gemini key under Settings > AI accounts > Model keys'
+          : 'Gemini is not signed in on this computer: run `GEMINI_FORCE_FILE_STORAGE=true gemini` as the Guildwise app user and sign in with Google (or add a Google Gemini key under Settings > AI accounts > Model keys)',
     };
   }
 
@@ -1514,10 +1514,10 @@ export class GeminiAdapter implements RuntimeAdapter {
     if (policies) return policies;
     if (!agent) return null;
     if (!this.devopsKey(agent.orgId, agent.account))
-      return 'the Gemini CLI has no Google Gemini key on this workstation for DevOps: add one under Settings > AI accounts > Model keys (the safety box never holds a Google login or a key)';
+      return 'the Gemini CLI has no Google Gemini key on this computer for DevOps: add one under Settings > AI accounts > Model keys (the safety box never holds a Google login or a key)';
     // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
     const why = modelRouteProblem(this.devopsModelRoute(agent));
-    if (why) return `the Gemini CLI cannot be carried by the runner's audited model route for DevOps: ${why}`;
+    if (why) return `the Gemini CLI cannot be carried by the Guildwise app's audited model route for DevOps: ${why}`;
     return null;
   }
 
@@ -1531,7 +1531,7 @@ export class GeminiAdapter implements RuntimeAdapter {
     account?: string | undefined;
   }): HarnessModelRoute | { provider: string; problem: string } {
     const key = this.devopsKey(agent.orgId, agent.account);
-    if (!key) return { provider: 'google', problem: 'no Google Gemini key on this workstation' };
+    if (!key) return { provider: 'google', problem: 'no Google Gemini key on this computer' };
     return {
       provider: 'google',
       cred: {
@@ -1823,7 +1823,7 @@ export class GeminiAdapter implements RuntimeAdapter {
           if (this.host.accounts?.registered(account as string) === false) {
             // removed while this start waited for the lock: no copy of it is made, and none stays
             removeHomeCopiesLocked('gemini', ghome);
-            throw new Error(`Gemini account ${account} is not set up on this workstation`);
+            throw new Error(`Gemini account ${account} is not set up on this computer`);
           }
           this.loginFolders.set(resolve(ghome), folder);
         }
@@ -2193,7 +2193,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     if (seatbelt && opts.readBox)
-      throw new Error("the read box needs the runner's bubblewrap box, not Seatbelt");
+      throw new Error("the read box needs the Guildwise app's private space with bubblewrap, not Seatbelt");
     // GWP-698 (macOS): no mount namespace, so the session's settings go into the shared user file, and the next session of
     // this agent waits until this CLI has read them (its first event, its exit, or a time limit)
     const releaseStart = seatbelt ? await geminiStartLock(ghome) : () => undefined;
@@ -2256,7 +2256,7 @@ export class GeminiAdapter implements RuntimeAdapter {
         },
       });
       (this.host.warn ?? ((m: string) => console.warn(`[gemini] ${m}`)))(
-        "started in the runner's Seatbelt box (sandbox-exec)",
+        "started in the Guildwise app's private space (Seatbelt, sandbox-exec)",
       );
     } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new GeminiStreamParser({

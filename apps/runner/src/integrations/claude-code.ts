@@ -214,7 +214,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     });
     if (r.exitCode === 127)
       return baseStatus('claude-code', '', 'machine', now, 'unavailable', {
-        detail: 'Claude Code is not installed on this workstation.',
+        detail: 'Claude Code is not installed on this computer.',
         ...(this.env.installRuntime ? { installable: true } : {}),
       });
     let loggedIn = false;
@@ -238,7 +238,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       ...(found ? { found } : {}),
       ...(account ? { account } : {}),
       detail: expired
-        ? 'The Claude login expired. Sign in with a token from here, or run `claude` then `/login` on the workstation.'
+        ? 'The Claude login expired. Sign in with a token from here, or run `claude` then `/login` on the computer.'
         : 'Not signed in. Sign in with your subscription from here, or add an API key.',
     });
   }
@@ -249,7 +249,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     const account = this.account(key);
     if (!account)
       return baseStatus('claude-code', key, 'machine', now, 'not_connected', {
-        detail: `The account ${key} is not set up on this workstation yet. Sign in to set it up.`,
+        detail: `The account ${key} is not set up on this computer yet. Sign in to set it up.`,
       });
     const login = account.auth.state;
     if (account.source === 'token') {
@@ -368,7 +368,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
   /** Installs Claude Code for the runner user (`runtime-install.ts`), then reports the new state. */
   async install(): Promise<Outcome> {
     if (!this.env.installRuntime)
-      return { error: 'This runner cannot install Claude Code from the app.', code: 'unsupported' };
+      return { error: 'This Guildwise app cannot install Claude Code from the app.', code: 'unsupported' };
     const r = await this.env.installRuntime('claude-code');
     if (!r.ok) return { error: r.reason, code: 'failed', status: await this.status('') };
     await this.env.claude.afterChange();
@@ -419,7 +419,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (this.mainSignInMethod() !== 'claude_login')
       return {
         error:
-          'On this computer the runner signs in with a token: use "Sign in with your Claude subscription (1-year token)".',
+          'On this computer the Guildwise app signs in with a token: use "Sign in with your Claude subscription (1-year token)".',
         code: 'unsupported',
       };
     mkdirSync(this.env.sessionCwd, { recursive: true });
@@ -467,7 +467,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (instance === '' || instance === MAIN_ACCOUNT)
       return { error: 'Sign in needs an account key.', code: 'unsupported' };
     const registry = this.env.claudeAccounts;
-    if (!registry) return { error: 'This runner cannot manage additional accounts.', code: 'unsupported' };
+    if (!registry) return { error: 'This Guildwise app cannot manage additional accounts.', code: 'unsupported' };
     const log = this.env.log;
     let account = registry.get(instance);
     if (!account) {
@@ -532,7 +532,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
               exitCode !== 0 || signal
                 ? `Sign-in did not finish: ${exitReason({ what: 'claude auth login', exitCode, signal, text: transcript.raw })}.`
                 : 'Sign-in did not finish.',
-              `Run ${hint} on the workstation.`,
+              `Run ${hint} on the computer.`,
             ),
           };
         }
@@ -580,7 +580,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     const s = await this.status();
     if (!removed && s.state === 'connected' && s.method !== 'default_login')
       return {
-        error: `This credential is in the runner config.json, not in the secrets folder. Remove it there (or run \`${cliHint('auth')}\` again).`,
+        error: `This credential is in the Guildwise app's config.json, not in the secrets folder. Remove it there (or run \`${cliHint('auth')}\` again).`,
         code: 'unsupported',
         status: s,
       };
