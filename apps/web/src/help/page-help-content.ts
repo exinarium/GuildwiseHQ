@@ -1228,7 +1228,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Reinstall required',
-        text: 'Shown on a computer that was unlinked because the server accepts only a signed Guildwise app and its own is older than Guildwise 1.10.0 or unsigned. The button opens Add a computer: run the new command on the machine. Setup puts the old install in a quarantine folder first.',
+        text: 'Shown on a computer that was unlinked because the server accepts only a signed Guildwise app and this one is unsigned or older than Guildwise 1.10.0. The button opens Add a computer: run the new command on the machine. Setup puts the old install in a quarantine folder first.',
       },
       {
         name: 'Approvals',
@@ -1264,7 +1264,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Remove Guildwise from this computer',
-        text: 'The command that removes Guildwise from that computer, for its system, named Guildwise app or own-user Guildwise app, with Copy. It needs the administrator password, lists what it removes first, and --dry-run only shows the list. Then retire the computer on this page; unpairing alone leaves Guildwise on the computer. It also shows how to remove the Guildwise app.',
+        text: 'The command that removes Guildwise from that computer, for its system, a named install or a Guildwise app that works as you, with Copy. It needs the administrator password, lists what it removes first, and --dry-run only shows the list. Then retire the computer on this page; unpairing alone leaves Guildwise on the computer. It also shows how to remove the desktop app.',
       },
       {
         name: 'Checks on this computer',
@@ -2318,7 +2318,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     controls: [
       {
         name: 'Invite a new organization',
-        text: "Enter the Owner's email and an organization name to send the invitation. Tick Simulation organization to create it as a private space for testing or demos.",
+        text: "Enter the Owner's email and an organization name to send the invitation. Tick Simulation organization to create it as a practice organization for testing or demos.",
       },
       {
         name: 'All invitations',

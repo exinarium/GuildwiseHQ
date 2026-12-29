@@ -516,34 +516,66 @@ describe('plain words in the help', () => {
     }
   };
 
+  /** Every text a person reads in Help, with where it comes from. */
+  const visibleTexts = (): [string, string][] => {
+    const out: [string, string][] = [];
+    for (const a of ARTICLES) {
+      out.push([`${a.slug} title`, a.title], [`${a.slug} summary`, a.summary]);
+      for (const b of a.blocks) for (const t of blockWords(b)) out.push([a.slug, t]);
+    }
+    for (const [route, h] of Object.entries(PAGE_HELP)) {
+      out.push([`${route} title`, h.title], [`${route} intro`, h.intro]);
+      for (const c of h.controls ?? [])
+        out.push([`${route} ${c.name}`, c.name], [`${route} ${c.name}`, c.text]);
+      for (const tip of h.tips ?? []) out.push([`${route} tip`, tip]);
+    }
+    for (const g of GLOSSARY) {
+      out.push([`glossary ${g.term}`, g.term], [`glossary ${g.term}`, g.definition]);
+      for (const k of g.aka ?? []) out.push([`glossary ${g.term} aka`, k]);
+    }
+    return out;
+  };
+
   it('no article, page help or glossary text uses an old word outside code, links and search data', () => {
     const found: string[] = [];
-    const scan = (where: string, text: string) => {
+    for (const [where, text] of visibleTexts()) {
       const m = OLD.exec(text.replace(/\S*(guildwise|aom)-runner\S*/g, ''));
       if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 40), m.index + 40)}`);
       if (/\bAgents page\b/.test(text)) found.push(`${where}: ${text.slice(0, 120)}`);
-    };
-    for (const a of ARTICLES) {
-      scan(`${a.slug} title`, a.title);
-      scan(`${a.slug} summary`, a.summary);
-      for (const b of a.blocks) for (const t of blockWords(b)) scan(a.slug, t);
     }
-    for (const [route, h] of Object.entries(PAGE_HELP)) {
-      scan(`${route} title`, h.title);
-      scan(`${route} intro`, h.intro);
+    for (const [route, h] of Object.entries(PAGE_HELP))
       if (/^(Agents|Runners)$/.test(h.title)) found.push(`${route}: page title ${h.title}`);
-      for (const c of h.controls ?? []) {
-        scan(`${route} ${c.name}`, c.name);
-        scan(`${route} ${c.name}`, c.text);
-      }
-      for (const tip of h.tips ?? []) scan(`${route} tip`, tip);
-    }
-    for (const g of GLOSSARY) {
-      scan(`glossary ${g.term}`, g.term);
-      scan(`glossary ${g.term}`, g.definition);
-      for (const k of g.aka ?? []) scan(`glossary ${g.term} aka`, k);
-    }
     expect(found).toEqual([]);
+  });
+
+  it('leaves no garbled sentence behind where an old word was swapped for a new one', () => {
+    const GARBLED = [
+      /\b([a-z]{3,})\s+\1\b/, // a word twice in a row, such as "private private space" (a label like **Only me** may follow "only")
+      /Guildwise HQ Guildwise app/,
+      /\bcomputer is a computer\b/i,
+      /\bkeeps its computer\b/i,
+      /\bcheck private space\b/i,
+      /\bcan be private space only\b/i,
+      /private-space-only/i,
+      /\bnon-Linux Guildwise apps?\b/i,
+      /\bas a private space for testing\b/i,
+      /\bnamed Guildwise app\b/i,
+      /\b(With|use|and|working:) terminal setup\b/,
+      /\brun setup command\b/,
+    ];
+    const found: string[] = [];
+    for (const [where, text] of visibleTexts())
+      for (const re of GARBLED) {
+        const m = re.exec(text);
+        if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 30), m.index + 50)}`);
+      }
+    expect(found).toEqual([]);
+  });
+
+  it('names the Windows start-up task by its real name, as a code span', () => {
+    const blocks = articleBySlug('workstations-and-installer')?.blocks ?? [];
+    const setup = blocks.find((b) => b.t === 'p' && words(b.c).includes('names its start-up task'));
+    expect(setup?.t === 'p' && setup.c).toContainEqual({ t: 'code', v: 'Guildwise HQ runner' });
   });
 
   it('each new word has one glossary entry that names its old words, and no old word is named twice', () => {

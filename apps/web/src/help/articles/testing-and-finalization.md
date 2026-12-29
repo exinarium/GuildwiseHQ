@@ -107,8 +107,8 @@ Before a regression files a bug card for a failing **unit test file**, the serve
 - **Only on the computer.** When CI ran the same file on the same commit, it passed and skipped nothing, no card is filed. The failure is listed under **Only on the computer** with a link to the CI run, with counts of filed failures, failures only on the computer and failures not filed, below the **Excluded** list.
 - **Filed cards say why.** A filed card carries one line: *CI also failed*, *CI does not run this test* (also when CI skipped part of the file) or *no CI result for this commit* (CI still running, never run, or not readable).
 - **Always filed.** End-to-end failures, unit suites that gave no result, and any failure with a missing or ambiguous CI result are filed.
-- **The run stays failed** when only private-space-only failures remain, and the regression loop does not wait on bug cards that do not exist.
-- Only unit-suite failures can be private space only, so this matters only when **Unit suites** is on in What the regression runs. If CI never ran on the commit, start `ci.yml` by hand on it and run the regression again.
+- **The run stays failed** when the only failures left are ones that happen only in the private space, and the regression loop does not wait on bug cards that do not exist.
+- Only unit-suite failures can happen only in the private space, so this matters only when **Unit suites** is on in What the regression runs. If CI never ran on the commit, start `ci.yml` by hand on it and run the regression again.
 
 ## Unit suites after each merge {#post-merge-units}
 

@@ -8,7 +8,7 @@ order: 19
 
 A **cloud computer** is a machine somewhere else that runs your agents, so your own computer can stay off. You choose where your agents run when you click **Add a computer**:
 
-- **My computer**: setup for Windows, macOS or Linux (see [Computers and setup](/help/workstations-and-installer#add-a-workstation)).
+- **My computer**: setup for Windows, macOS or Linux (see [Computers and the Guildwise app](/help/workstations-and-installer#add-a-workstation)).
 - **A VPS (SSH)**: any Linux server you can log in to.
 - **GitHub Codespaces**: a cloud machine from GitHub, for repositories on GitHub.
 

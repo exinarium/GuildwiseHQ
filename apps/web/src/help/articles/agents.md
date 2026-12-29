@@ -16,7 +16,7 @@ To hire an agent:
 2. Fill in the form:
    - **Role**: builder, reviewer, tester, technical writer, BA, architect (senior only; see [The architect](/help/architect)), and on the lean team also planner and pre-reviewer, or custom roles you designed. DevOps engineers are not hired here: each computer gets one automatically (see [DevOps and repository hygiene](/help/devops-and-hygiene#devops-engineer)).
    - **Seniority**: junior or senior. Some roles come in one seniority only (the reviewer and the BA are senior).
-   - **Computer**: which of your paired computers it runs on (your own computer, a VPS or a Codespace, see [Computers and setup](/help/workstations-and-installer)).
+   - **Computer**: which of your paired computers it runs on (your own computer, a VPS or a Codespace, see [Computers and the Guildwise app](/help/workstations-and-installer)).
    - **Runtime**, **Model** and **Effort**: which runtime and Claude model to use and how much thinking to allow. Leave them empty for the role's defaults.
    - **Where may this agent work?**: **Any project** (Owner and Admin only) or **Selected projects**, with a star to prefer some (see below).
    - **Skills**: optional, comma separated.
@@ -80,7 +80,7 @@ To fire an agent:
 
 What happens:
 - Any cards the agent is holding are released back to the queue.
-- The agent's private private space (memory, transcripts, caches) is deleted.
+- The agent's private space (memory, transcripts, caches) is deleted.
 - The agent is marked retired (listed under **Retired** on the Team page) and never gets new work.
 - The record stays intact for history.
 

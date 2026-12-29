@@ -171,7 +171,7 @@ export const GLOSSARY: GlossaryEntry[] = [
     aka: ['CEO', 'chief of staff'],
     formerly: ['CEO agent'],
     definition:
-      'Your CEO: she leads the team, plans the work and brings you what only you can decide. Ada is the name she starts with; if you give her another name, Guildwise uses that one.',
+      'Your CEO: it leads the team, plans the work and brings you what only you can decide. Ada is the name it starts with; if you give it another name, Guildwise uses that one.',
     article: 'your-ceo',
   },
   {

@@ -61,7 +61,7 @@ You can play the tour again any time: open **Help** (your account menu, Settings
 
 A new organization opens on the setup page (`/start`). It takes you through four steps, in order, and remembers where you stopped: leave at any time, and when you come back (or reload) it carries on at the first step that is not done.
 
-1. **Connect this computer**: install one app; it checks and fixes everything it needs (see [Computers and setup](/help/workstations-and-installer#add-a-workstation)). The terminal setup and the other ways to add a computer still work.
+1. **Connect this computer**: install one app; it checks and fixes everything it needs (see [Computers and the Guildwise app](/help/workstations-and-installer#add-a-workstation)). The terminal setup and the other ways to add a computer still work.
 2. **Sign in to your AI**: use the Claude, ChatGPT or Gemini plan you already pay for. The sign-in stays on your computer.
 3. **Connect your code**: sign in to GitHub (or another code host) once on your computer. SSH keys and repositories you already added count too.
 4. **Start your first project**: Owners and Admins do this step; for Members it shows "An Owner or Admin does this step."

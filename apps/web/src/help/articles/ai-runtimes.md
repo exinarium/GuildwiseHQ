@@ -26,7 +26,7 @@ A tile shows whether the program is installed (with the command to install it), 
 - **Install**: when the program is missing on the computer, the Guildwise app installs it for itself first (Claude Code, or Codex at the version Guildwise was tested with), then the sign-in continues. If the install fails, the page says why and offers **Try again**.
 - **An API key**: **Paste key** takes an Anthropic (Claude) or OpenAI (ChatGPT, Codex) key. It is sealed in your browser and kept only on the computer; the page then shows **Key ending** and the last four characters. Other providers' keys are set under **Model keys** on Settings, AI accounts.
 
-A sign-in that was cancelled or expired shows why, with **Try again**. The old ways keep working: terminal setup's sign-in, `claude auth login`, `codex login` and the **Sign in** buttons on the tiles.
+A sign-in that was cancelled or expired shows why, with **Try again**. The old ways keep working: the terminal setup's sign-in, `claude auth login`, `codex login` and the **Sign in** buttons on the tiles.
 
 ## Sign in {#sign-in}
 
