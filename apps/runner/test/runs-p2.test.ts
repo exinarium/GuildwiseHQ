@@ -657,7 +657,7 @@ describe('plan replay', () => {
     mgrs.push(next);
     await next.adopt();
     expect(failures(sent2)).toHaveLength(1);
-    expect(failures(sent2)[0]?.reason).toMatch(/runner restarted/);
+    expect(failures(sent2)[0]?.reason).toMatch(/Guildwise app restarted/);
   });
 });
 

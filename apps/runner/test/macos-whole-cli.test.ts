@@ -60,7 +60,7 @@ describe('launchMacScopedBox for a whole CLI', () => {
         sandbox: w.plan,
         missing: () => 'sandbox-exec is missing (macOS only)',
       }),
-    ).rejects.toThrow(/^the runner's macOS sandbox \(Seatbelt\) cannot start here \(sandbox-exec is missing/);
+    ).rejects.toThrow(/^the Guildwise app's private space on macOS \(Seatbelt\) cannot start here \(sandbox-exec is missing/);
   });
 
   it('still refuses anything hidden from the shell, also for a whole CLI', async () => {
@@ -192,10 +192,10 @@ describe('harness box selection', () => {
   it('refuses on Windows with the Windows text and on a Mac without the Seatbelt probe working', () => {
     const w = probeHarnessBox('win32');
     expect(w.ok).toBe(false);
-    expect(w.reason).toMatch(/no Windows sandbox/);
+    expect(w.reason).toMatch(/no Windows private space/);
     // not a Mac here: the macOS probe reports why
     const m = probeHarnessBox('darwin');
     expect(m.ok).toBe(false);
-    expect(m.reason).toMatch(/^the runner's macOS sandbox \(Seatbelt\) cannot start here \(/);
+    expect(m.reason).toMatch(/^the Guildwise app's private space on macOS \(Seatbelt\) cannot start here \(/);
   });
 });

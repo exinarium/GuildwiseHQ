@@ -60,7 +60,7 @@ describe('GWP-519: the Codex box messages on a proven version', () => {
     expect(unproven).toContain('Codex 0.181.0 is installed here');
     expect(unproven).toContain('Codex 0.163.0 and 0.180.0');
     expect(zsh).toContain('/usr/bin/zsh');
-    expect(zsh).toContain('make bash the runner user');
+    expect(zsh).toContain('make bash the Guildwise app user');
     expect(codexShellCoverage('/bin/bash', ['/bin/bash'], '/bin/bash', '0.163.0')).toBeNull();
     expect(codexShellCoverage('/bin/bash', ['/bin/bash'], '/bin/bash', '0.180.0')).toBeNull();
     for (const why of [unproven, zsh]) {

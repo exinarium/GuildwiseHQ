@@ -131,7 +131,7 @@ describe('the runner never uses a clone inside a recorded grant folder', () => {
       }
     ).devopsGit({ msg: { shiftId: 'x', agent: {} } }, 'git.fetch', { repo: repo.clone });
     expect(r.ok).toBe(false);
-    expect(r.error).toContain('a folder opened for DevOps to write: the runner does not run git there');
+    expect(r.error).toContain('a folder opened for DevOps to write: the Guildwise app does not run git there');
   });
 });
 

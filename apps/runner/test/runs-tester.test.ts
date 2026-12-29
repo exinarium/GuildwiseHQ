@@ -142,7 +142,7 @@ describe('a test environment for a card (rebaseCard)', () => {
     const outside = tmp();
     const r = await m.mgr.startEnv(m.payload('main', { cardWorktreePath: outside }));
     expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/not inside this runner/);
+    expect(r.error).toMatch(/not inside this Guildwise app/);
   });
 });
 

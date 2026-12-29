@@ -226,7 +226,7 @@ export async function launchMacScopedBox(l: MacScopedLaunch): Promise<LaunchedHa
   if (missing)
     throw new Error(
       l.wholeCli && !l.sandbox.writeScope
-        ? `the runner's macOS sandbox (Seatbelt) cannot start here (${missing})`
+        ? `the Guildwise app's private space on macOS (Seatbelt) cannot start here (${missing})`
         : `runtime_role_refused: ${pathLimitedEditRefusal(missing)}`,
     );
   if (!l.sandbox.writeScope && !l.wholeCli)

@@ -637,7 +637,7 @@ describe('the opencode adapter (fake binary)', () => {
     ]);
     const none = await world([]);
     expect(await none.adapter.capabilities()).toMatchObject({ available: false, auth: 'expired' });
-    await expect(none.start()).rejects.toThrow(/not set up on this workstation/);
+    await expect(none.start()).rejects.toThrow(/not set up on this computer/);
   });
 
   it('reports the sandbox problem and an old binary', async () => {
@@ -1183,7 +1183,7 @@ describe('GWP-570: opencode in the macOS Seatbelt box', () => {
         sandboxProbe: () => ({
           ok: false,
           reason:
-            "the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+            "the Guildwise app's private space on macOS (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
         }),
         listModels: async () => ['openai/m'],
       },

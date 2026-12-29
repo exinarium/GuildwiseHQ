@@ -243,7 +243,7 @@ describe('the role check of DevOps on a backend (runner)', () => {
   it('refuses an unboxed DevOps session on a backend model, naming the three guarantees', () => {
     const p = devopsBackendUnboxed('a DevOps chat');
     expect(p).toMatch(/^DevOps needs its approval ceiling, worktree protection, grant folders/);
-    expect(p).toContain("outside the runner's safety box");
+    expect(p).toContain("outside the Guildwise app's safety box");
   });
 
   it('judges the box for the agent of the shift (its model picks the credential)', () => {

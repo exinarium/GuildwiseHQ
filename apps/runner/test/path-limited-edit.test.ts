@@ -140,7 +140,7 @@ describe('pathLimitedEnforcement: the whole table', () => {
       expect(down.kind).toBe('refused');
       if (down.kind === 'refused') {
         expect(down.reason).toBe(
-          "path-limited edit cannot be enforced on this computer: the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+          "path-limited edit cannot be enforced on this computer: the Guildwise app's private space on macOS (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
         );
         expect(down.reason).not.toMatch(VENDOR);
       }
@@ -172,7 +172,7 @@ describe('pathLimitedEnforcement: the whole table', () => {
     ).toEqual({
       kind: 'refused',
       reason:
-        "path-limited edit cannot be enforced on this computer: the runner's sandbox runs on Linux and WSL2 only, and it is not available on win32",
+        "path-limited edit cannot be enforced on this computer: the Guildwise app's private space runs on Linux and WSL2 only, and it is not available on win32",
     });
     expect(scopedLauncherFor('darwin')).toBe('seatbelt');
     expect(scopedLauncherFor('linux')).toBe('bwrap');

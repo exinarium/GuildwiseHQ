@@ -1803,7 +1803,7 @@ describe('GWP-570: the Gemini CLI in the macOS Seatbelt box', () => {
         sandboxProbe: () => ({
           ok: false,
           reason:
-            "the runner's macOS sandbox (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
+            "the Guildwise app's private space on macOS (Seatbelt) cannot start here (sandbox-exec is missing (macOS only))",
         }),
       },
     );
@@ -2111,7 +2111,7 @@ describe('GWP-698: the session settings reach the CLI through its user file (no 
     );
     const w = await world({ key: 'own', mode: { lines: REAL_LINES } });
     (w.adapter as any).host.listSystemPolicies = () => ['org.toml'];
-    await expect(w.start()).rejects.toThrow(/would ignore the runner's role policy/);
+    await expect(w.start()).rejects.toThrow(/would ignore the Guildwise app's role policy/);
     expect(w.fake.calls()).toHaveLength(0);
   });
 
