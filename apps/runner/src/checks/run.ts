@@ -1492,10 +1492,13 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     const g = guardOf[ix];
     return { ev: evidence[ix] as CheckEvidence, log: logs[ix] ?? '', ...(g ? { guard: g } : {}) };
   });
-  const cachedNames = blockingIdx.flatMap((ix) => (cachedOf[ix] ? [(evidence[ix] as CheckEvidence).name] : []));
+  const cachedNames = blockingIdx.flatMap((ix) =>
+    cachedOf[ix] ? [(evidence[ix] as CheckEvidence).name] : [],
+  );
   const refusal = blocking.length ? refusalText(refusalRows, i.scope, guardText, cachedNames) : '';
   // the same refusal from cached results reads like the fresh one, so the card does not get it twice
-  const refusalKey = blocking.length && cachedNames.length ? refusalText(refusalRows, i.scope, guardText) : refusal;
+  const refusalKey =
+    blocking.length && cachedNames.length ? refusalText(refusalRows, i.scope, guardText) : refusal;
   const bits = evidence.map((e) => {
     const n = e.kind === 'unit' ? `unit tests "${e.name}"` : e.name;
     // a timeout that could have been retried but was not (no allowance left, or the retry could not start)
