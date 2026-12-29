@@ -11,6 +11,7 @@ import {
   type WorkstationDto,
 } from '@aom/shared';
 import { useState } from 'react';
+import { useAiRuntimes } from '../../api/queries/ai-runtimes.ts';
 import {
   useRemoveProviderKey,
   useSetPrivateEndpoints,
@@ -26,6 +27,8 @@ import {
   secretOf,
 } from '../providers/CredentialFields.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
+import { SetupLivesIn } from '../settings/SetupLivesIn.tsx';
+import { aiSetupFacts } from '../settings/setup-facts.ts';
 import { Badge, Button, Callout, ErrorBox, TextInput, useToast } from '../ui.tsx';
 import { LocalEndpoints } from './LocalEndpoints.tsx';
 import { NoClaudeSetup } from './NoClaudeSetup.tsx';
@@ -81,7 +84,7 @@ export function KeySourceBadge({
       tone="neutral"
       title={
         orgKey
-          ? 'This workstation has its own key; the organization also has one, which this key overrides. Runs on your own key are not capped.'
+          ? 'This computer has its own key; the organization also has one, which this key overrides. Runs on your own key are not capped.'
           : 'Your own key. Runs on it are not capped.'
       }
     >
@@ -107,24 +110,35 @@ const parseModels = (text: string): string[] => [
 export function ModelProviders({ w, canEdit }: { w: WorkstationDto; canEdit: boolean }) {
   const supported = supportsDirect(w.runtimes);
   const reported = providersOf(w.runtimes);
+  // The owner sets keys, backends and sign-ins on Settings > AI accounts; here they see where, and how it stands.
+  if (canEdit)
+    return (
+      <div className="mt-4 border-t border-line pt-3" data-testid="model-providers">
+        <p className="mb-1 text-xs font-medium text-subtle">Model providers (direct API)</p>
+        <AiAccountsStatus w={w} />
+        {supported && <PrivateEndpoints w={w} canEdit={canEdit} />}
+        {supported && <LocalEndpoints w={w} canEdit={canEdit} />}
+        {supported && <WorkstationModelSwitch w={w} backends={backendsOf(w.runtimes)} canEdit={canEdit} />}
+      </div>
+    );
   return (
     <div className="mt-4 border-t border-line pt-3" data-testid="model-providers">
       <p className="mb-1 text-xs font-medium text-subtle">Model providers (direct API)</p>
       {!supported ? (
         <p className="text-sm text-muted" data-testid="providers-update-runner">
-          Update the runner to use direct API models (OpenAI, Gemini, Anthropic API and OpenAI-compatible
-          endpoints).
+          Update the Guildwise app to use direct API models (OpenAI, Gemini, Anthropic API and
+          OpenAI-compatible endpoints).
         </p>
       ) : (
         <>
           <Callout tone="info">
-            A key is encrypted in your browser for the runner of this workstation and kept only there. Calls
-            go from this workstation straight to the provider; Guildwise never sees the key or the traffic.
+            A key is encrypted in your browser for the Guildwise app on this computer and kept only there.
+            Calls go from this computer straight to the provider; Guildwise never sees the key or the traffic.
             These models talk in Discovery, the Boardroom and chat. They have no shell or file tools: for card
             work the same keys serve the Gemini CLI and opencode runtimes, and Claude Code can use Bedrock,
             Vertex AI or a gateway (below). An Owner or Admin can also share an organization-wide key with
-            this workstation (Settings, Model providers); a key you add here overrides it and is not subject
-            to the organization's monthly cap.
+            this computer (Settings, AI accounts, Model keys); a key you add here overrides it and is not
+            subject to the organization's monthly cap.
           </Callout>
           <ul className="mt-2 flex flex-col gap-2">
             {DIRECT_PROVIDERS.map((def) => (
@@ -148,6 +162,20 @@ export function ModelProviders({ w, canEdit }: { w: WorkstationDto; canEdit: boo
   );
 }
 
+/** The computer's AI sign-ins and model keys in one line, with the way to Settings > AI accounts. */
+function AiAccountsStatus({ w }: { w: WorkstationDto }) {
+  const ai = useAiRuntimes(w.id);
+  return (
+    <div className="mt-1">
+      <SetupLivesIn
+        home="ai"
+        workstationId={w.id}
+        facts={ai.data ? aiSetupFacts(undefined, ai.data.tiles) : undefined}
+      />
+    </div>
+  );
+}
+
 /** The private-endpoint allow-list the runner last reported; undefined from a runner that does not know it. */
 export const privateEndpointsOf = (runtimes: WorkstationDto['runtimes']): string[] | undefined =>
   runtimes.find((r) => r.id === DIRECT_RUNTIME)?.privateEndpoints;
@@ -166,7 +194,7 @@ function PrivateEndpoints({ w, canEdit }: { w: WorkstationDto; canEdit: boolean 
   const save = (next: string[], done?: () => void) =>
     set.mutate(next, {
       onSuccess: () => {
-        toast.success('Saved. The workstation applies it in a moment.');
+        toast.success('Saved. The computer applies it in a moment.');
         done?.();
       },
     });
@@ -174,9 +202,9 @@ function PrivateEndpoints({ w, canEdit }: { w: WorkstationDto; canEdit: boolean 
     <div className="mt-3" data-testid="private-endpoints">
       <p className="mb-1 text-xs font-medium text-subtle">Private endpoints (off by default)</p>
       <p className="text-sm text-muted">
-        Agents on this workstation and its direct models can only reach the public internet and this computer.
-        To let them reach a model server on your network (a LAN Ollama or LM Studio), list its exact address
-        and port, for example <code>192.168.1.12:11434</code>. No wildcards or ranges; cloud metadata and
+        Agents on this computer and its direct models can only reach the public internet and this computer. To
+        let them reach a model server on your network (a LAN Ollama or LM Studio), list its exact address and
+        port, for example <code>192.168.1.12:11434</code>. No wildcards or ranges; cloud metadata and
         link-local addresses can never be listed.
       </p>
       {list.length === 0 ? (
@@ -241,7 +269,7 @@ function BackendsSection({ w, canEdit }: { w: WorkstationDto; canEdit: boolean }
   if (!supportsBackends(w.runtimes))
     return (
       <p className="mt-3 text-xs text-muted" data-testid="backends-update-runner">
-        Update the runner to use Claude Code with Amazon Bedrock, Google Vertex AI or a gateway.
+        Update the Guildwise app to use Claude Code with Amazon Bedrock, Google Vertex AI or a gateway.
       </p>
     );
   const reported = backendsOf(w.runtimes);
@@ -249,9 +277,9 @@ function BackendsSection({ w, canEdit }: { w: WorkstationDto; canEdit: boolean }
     <div className="mt-4" data-testid="claude-backends">
       <p className="mb-1 text-xs font-medium text-subtle">Claude Code on another backend</p>
       <p className="mb-2 text-xs text-muted">
-        Agents keep Claude Code's tools and sandbox; only the model comes from your cloud account or gateway.
-        Pick such a model when you hire an agent or change its model. The credentials are encrypted for this
-        runner and put into that agent's process only.
+        Agents keep Claude Code's tools and their private space; only the model comes from your cloud account
+        or gateway. Pick such a model when you hire an agent or change its model. The credentials are
+        encrypted for the Guildwise app on this computer and put into that agent's process only.
       </p>
       <ul className="flex flex-col gap-2">
         {BACKENDS.map((def) => (
@@ -349,7 +377,7 @@ function BackendRow({
               Remove
             </Button>
           )}
-          {offline && <span className="self-center text-xs text-subtle">The workstation is offline.</span>}
+          {offline && <span className="self-center text-xs text-subtle">The computer is offline.</span>}
         </div>
       )}
       {open && !offline && canEdit && (
@@ -470,7 +498,7 @@ function ProviderRow({
               Remove
             </Button>
           )}
-          {offline && <span className="self-center text-xs text-subtle">The workstation is offline.</span>}
+          {offline && <span className="self-center text-xs text-subtle">The computer is offline.</span>}
         </div>
       )}
       {open && !disabled && (

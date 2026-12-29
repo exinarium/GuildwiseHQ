@@ -231,6 +231,8 @@ const config = defineConfig({
     { name: 'settings-health', testMatch: 'settings-health.spec.ts', dependencies: ['auth'] },
     // Settings > AI accounts: each own computer's Claude, ChatGPT, Gemini and model keys; offline and error states.
     { name: 'settings-ai-accounts', testMatch: 'settings-ai-accounts.spec.ts', dependencies: ['auth'] },
+    // Deep links into AI accounts and Code hosting on a slow network: Connect or Manage only once the row's state is in.
+    { name: 'settings-deep-link', testMatch: 'settings-deep-link.spec.ts', dependencies: ['auth'] },
     // Disconnect of the main ChatGPT / Gemini sign-in: the confirmation, the refusal note, the row after.
     { name: 'settings-ai-disconnect', testMatch: 'settings-ai-disconnect.spec.ts', dependencies: ['auth'] },
     // The Environments redesign (docs/design/environments-ux.md section 12): the page against the real server; the full journeys run
@@ -298,6 +300,10 @@ const config = defineConfig({
     { name: 'budgets', testMatch: 'budgets.spec.ts', dependencies: ['agent-projects'] },
     { name: 'org-chart', testMatch: 'org-chart.spec.ts', dependencies: ['budgets'] },
     { name: 'installer', testMatch: 'installer.spec.ts', dependencies: ['org-chart'] },
+    // The setup scripts the desktop app runs speak plain words; their step titles keep the desktop keys.
+    { name: 'plain-words-installer', testMatch: 'plain-words-installer.spec.ts' },
+    // the CEO notice and e-mail name the CEO as the customer named it (Ada by default), in plain words
+    { name: 'plain-words-ceo-name', testMatch: 'plain-words-ceo-name.spec.ts', dependencies: ['auth'] },
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
     // the desktop app's window against the app API and the app-mode installer (makes its own account)
     { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },

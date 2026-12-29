@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import type { RunnerCommandFor } from '../security/runner-command.ts';
 import type { PreflightCheck, PreflightFixId } from './index.ts';
 
 /**
  * Who runs a fix:
- * - `runner`: the runner's own account (`guildwise-runner fix <id>`), no system prompt;
+ * - `runner`: the runner's own account (the runner command's `fix <id>`), no system prompt;
  * - `admin`: root, through `guildwise-admin fix <id>` behind one system prompt for the whole batch;
  * - `manual`: the person does it (no Fix button).
  */
@@ -79,37 +80,53 @@ export function resolveFixes(
 }
 
 /**
- * What the person runs or does for a fix, as one plain command or sentence. The terminal installer's `fix_hint` prints
- * the same text for the manual fixes (apps/server/test/installer-run-checks.test.ts compares them).
+ * What the person runs or does for a fix, as one plain command or sentence, with that computer's own runner command
+ * (`cmd`). The terminal installer's `fix_hint` prints the same text for the manual fixes
+ * (apps/server/test/installer-run-checks.test.ts compares them).
  */
-export const PREFLIGHT_FIX_HINTS: Readonly<Record<PreflightFixId, string>> = {
-  'install-pdf-renderer': 'run guildwise-runner fix install-pdf-renderer',
-  'install-yt-dlp': 'run guildwise-runner fix install-yt-dlp',
-  'userns-bwrap': 'run sudo guildwise-admin fix userns-bwrap',
-  'set-up-docker': 'run sudo guildwise-admin fix set-up-docker',
-  'merge-check-unit': 'run sudo guildwise-admin fix merge-check-unit',
-  'turn-on-windows-feature': 'open the Guildwise app and choose Fix',
-  'install-wsl2': 'open the Guildwise app and choose Fix',
-  'free-disk-space': 'free some disk space, then run guildwise-runner doctor',
-  'connect-code-hosting': 'run guildwise-runner connect github --terminal',
-  'add-ssh-key':
-    "add this computer's SSH key to your code host, or connect it under Settings > Code hosting.",
-  'sign-in-ai': 'run guildwise-runner connect ai --terminal',
-  'install-ai-runtime': 'run guildwise-runner connect ai --terminal',
-  'create-approval-passkey': 'create your approval passkey on the approvals page of this computer',
-  'trust-approval-passkey': 'run guildwise-runner passkey trust',
-  'turn-on-virtualization': 'turn on virtualization in the computer firmware settings, then restart',
-  'upgrade-to-wsl2': 'open the Guildwise app and choose Fix',
-};
+export function preflightFixHints(cmd: RunnerCommandFor): Readonly<Record<PreflightFixId, string>> {
+  return {
+    'install-pdf-renderer': `run ${cmd('fix install-pdf-renderer')}`,
+    'install-yt-dlp': `run ${cmd('fix install-yt-dlp')}`,
+    'userns-bwrap': 'run sudo guildwise-admin fix userns-bwrap',
+    'set-up-docker': 'run sudo guildwise-admin fix set-up-docker',
+    'merge-check-unit': 'run sudo guildwise-admin fix merge-check-unit',
+    'turn-on-windows-feature': 'open the Guildwise app and choose Fix',
+    'install-wsl2': 'open the Guildwise app and choose Fix',
+    'free-disk-space': `free some disk space, then run ${cmd('doctor')}`,
+    'connect-code-hosting': `run ${cmd('connect github --terminal')}`,
+    'add-ssh-key':
+      "add this computer's SSH key to your code host, or connect it under Settings > Code hosting.",
+    'sign-in-ai': `run ${cmd('connect ai --terminal')}`,
+    'install-ai-runtime': `run ${cmd('connect ai --terminal')}`,
+    'create-approval-passkey': 'create your approval passkey on the approvals page of this computer',
+    'trust-approval-passkey': `run ${cmd('passkey trust')}`,
+    'turn-on-virtualization': 'turn on virtualization in the computer firmware settings, then restart',
+    'upgrade-to-wsl2': 'open the Guildwise app and choose Fix',
+  };
+}
 
-/** The one command or sentence that fixes a record on this platform (the CLI doctor prints it under a Needs you line). */
-export function fixCommandOf(fixId: string, platform: FixPlatform): string | undefined {
+/** The hint of one fix with that computer's runner command; undefined for an unknown fix id. */
+export function fixHintOf(fixId: string, cmd: RunnerCommandFor): string | undefined {
+  const hints: Readonly<Record<string, string>> = preflightFixHints(cmd);
+  return Object.hasOwn(hints, fixId) ? hints[fixId] : undefined;
+}
+
+/**
+ * The one command or sentence that fixes a record on this platform (the CLI doctor prints it under a Needs you line),
+ * with that computer's runner command (`cmd`).
+ */
+export function fixCommandOf(
+  fixId: string,
+  platform: FixPlatform,
+  cmd: RunnerCommandFor,
+): string | undefined {
   const fix = PREFLIGHT_FIXES[fixId];
   if (!fix) return undefined;
   if (fix.runAs !== 'manual' && fix.platforms.includes(platform) && platform !== 'win32') {
-    return fix.runAs === 'runner' ? `guildwise-runner fix ${fixId}` : `sudo guildwise-admin fix ${fixId}`;
+    return fix.runAs === 'runner' ? cmd(`fix ${fixId}`) : `sudo guildwise-admin fix ${fixId}`;
   }
-  return PREFLIGHT_FIX_HINTS[fixId as PreflightFixId];
+  return fixHintOf(fixId, cmd);
 }
 
 /**

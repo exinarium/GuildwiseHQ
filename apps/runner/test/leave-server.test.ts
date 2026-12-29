@@ -125,7 +125,11 @@ describe('leaveServer (the one-shot leave socket)', () => {
     expect(a.r).toMatchObject({ outcome: 'refused' });
     expect(a.r.detail).toContain('not_signed');
     await open?.close();
-    expect((await leaveVia({ kind: 'http', status: 401 })).r.outcome).toBe('refused');
+    const http = (await leaveVia({ kind: 'http', status: 401 })).r;
+    expect(http).toMatchObject({
+      outcome: 'refused',
+      detail: 'the server rejected the token of this computer (HTTP 401)',
+    });
     await open?.close();
     expect(
       (await leaveVia({ kind: 'socket', onFrames: (ws) => ws.close(WS_CLOSE.unauthorized, 'unauthorized') }))
@@ -136,10 +140,16 @@ describe('leaveServer (the one-shot leave socket)', () => {
   it('reports older_server for a 404 upgrade or a close without an answer', async () => {
     const a = await leaveVia({ kind: 'http', status: 404 });
     expect(a.r.outcome).toBe('older_server');
-    expect(a.r.detail).toContain('workstation.leave');
+    expect(a.r.detail).toBe(
+      'this server does not know how a computer leaves (an older version, or a proxy blocks /api/runner/leave; HTTP 404)',
+    );
     await open?.close();
     const b = await leaveVia({ kind: 'socket', onFrames: (ws) => ws.close(1008, 'invalid') });
-    expect(b.r.outcome).toBe('older_server');
+    expect(b.r).toMatchObject({
+      outcome: 'older_server',
+      detail:
+        'the server closed the connection without an answer (1008): it may not know how a computer leaves',
+    });
   });
 
   it('never hangs: a silent server ends as unreachable within the timeout', async () => {

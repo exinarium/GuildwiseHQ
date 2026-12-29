@@ -14,7 +14,7 @@ export const DECIDED_FOR_YOU = {
   remember: 'Just remember for next time',
   willRemember: 'Ada will remember: ',
   cantUndoChip: "Can't be undone",
-  cantUndoLead: "This can't be undone. Tell Ada what you would have done, and she will do that next time.",
+  cantUndoLead: "This can't be undone. Tell Ada what you would have done; Ada will do that next time.",
   handledHeading: 'Handled by the team',
 } as const;
 
@@ -73,25 +73,32 @@ export interface DecidedSection {
 
 const LEVEL_WORDS = { hands_off: 'hands-off', check_ins: 'check-ins', hands_on: 'hands-on' } as const;
 
-/** The small line under an entry: why the decision was Ada's. Null for a plain policy decision. */
-export function chipText(e: {
-  basis: DecidedEntry['basis'];
-  level: DecidedEntry['level'];
-  handedAt?: string | null;
-}): string | null {
+/**
+ * The small line under an entry: why the decision was the CEO's, named by `ceoName` (Ada when none is given). Null for
+ * a plain policy decision.
+ */
+export function chipText(
+  e: {
+    basis: DecidedEntry['basis'];
+    level: DecidedEntry['level'];
+    handedAt?: string | null;
+  },
+  ceoName = '',
+): string | null {
+  const name = ceoName.trim() || 'Ada';
   switch (e.basis) {
     case 'level':
       return `Your level: ${LEVEL_WORDS[e.level]}`;
     case 'switch':
-      return 'Your switch: Ada decides';
+      return `Your switch: ${name} decides`;
     case 'go_with_recommendations':
       return 'Go with your recommendations';
     case 'handover': {
-      if (!e.handedAt) return 'Handed to Ada';
+      if (!e.handedAt) return `Handed to ${name}`;
       const d = new Date(e.handedAt);
       return Number.isNaN(d.getTime())
-        ? 'Handed to Ada'
-        : `Handed to Ada on ${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })}`;
+        ? `Handed to ${name}`
+        : `Handed to ${name} on ${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })}`;
     }
     default:
       return null;
@@ -129,7 +136,7 @@ export function renderDecidedMarkdown(d: DecidedSection, ceoName: string, origin
   const out: string[] = [`## ${DECIDED_FOR_YOU.heading}`, '', w(DECIDED_FOR_YOU.sub), ''];
   if (!d.decided.length) out.push(w(DECIDED_FOR_YOU.empty));
   for (const e of d.decided) {
-    const chip = chipText(e);
+    const chip = chipText(e, ceoName);
     const href = changeHref(e);
     out.push(
       `- ${e.what} — ${e.why}${chip ? ` [${chip}]` : ''}${e.reversible ? '' : ` [${DECIDED_FOR_YOU.cantUndoChip}]`}${

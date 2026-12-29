@@ -19,6 +19,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { groupApprovalSweep } from './group-approval.ts';
 import { shareConsultationOutcomeIn } from './share.ts';
 
@@ -107,7 +108,7 @@ async function askAdaAfterNoAnswer(
               { id: optionId(1), label: 'Pass it to the owner' },
             ],
             recommendation: optionId(0),
-            recommendationReason: 'No colleague could answer; Ada answers before the owner is asked.',
+            recommendationReason: `No colleague could answer; ${await ceoName(tx, c.org_id as string)} answers before the owner is asked.`,
             blocking: false,
             routedTo: 'agent',
             routedAgentId: ceo.agentId,

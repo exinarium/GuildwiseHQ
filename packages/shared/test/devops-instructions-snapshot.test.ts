@@ -3,6 +3,7 @@ import {
   type DevopsShift,
   devopsBriefOutcomes,
   getBuiltinRole,
+  RUNNER_COMMAND_HELP,
   renderDevopsInstructions,
 } from '../src/index.ts';
 import { buildBrief, TS, U } from './fixtures.ts';
@@ -63,10 +64,13 @@ const cases: Array<[string, DevopsShift]> = [
   ['hygiene', { ...base, card: undefined, hygiene: { trigger: 'manual', repos: [] } }],
 ];
 
+/** A fixed runner command, so the snapshots only change where the instructions name the runner command. */
+const short = (s: string): string => `guildwise-runner ${s}`;
+
 describe('DevOps instructions of a request that is not a scan', () => {
   for (const [name, devops] of cases) {
     it(`${name}: unchanged`, async () => {
-      await expect(renderDevopsInstructions(brief, devops)).toMatchFileSnapshot(
+      await expect(renderDevopsInstructions(brief, devops, { runnerCommand: short })).toMatchFileSnapshot(
         `./__snapshots__/devops-instructions/${name}.md`,
       );
     });
@@ -81,7 +85,19 @@ describe('DevOps instructions of a request that is not a scan', () => {
           role: { ...brief.role, instructions: role.instructions, coreRules: role.coreRules ?? [] },
         },
         base,
+        { runnerCommand: short },
       ),
     ).toMatchFileSnapshot('./__snapshots__/devops-instructions/builtin-role.md');
+  });
+
+  it("names this workstation's runner command for a git login, or the placeholder and the help line", () => {
+    const full = (s: string): string =>
+      `sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner ${s}`;
+    expect(renderDevopsInstructions(brief, base, { runnerCommand: full })).toContain(
+      `never ask for or type a token, tell the user to run \`${full('git-connect <provider>')}\` or use the app's Connect helper.`,
+    );
+    expect(renderDevopsInstructions(brief, base)).toContain(
+      `tell the user to run \`<runner command> git-connect <provider> (${RUNNER_COMMAND_HELP})\` or use the app's Connect helper.`,
+    );
   });
 });

@@ -282,7 +282,7 @@ describe('journey case: documents pending, runner offline', () => {
     const c = await caseOf(formId);
     expect(w.offline).toMatchObject({ requestId: c.id, status: 'held', linkSentAt: null });
     expect(new Date(w.offline.since).toISOString()).toBe(new Date(c.attempted_at).toISOString());
-    expect(w.events.map((e: any) => e.text)).toContain('Documents pending, runner offline');
+    expect(w.events.map((e: any) => e.text)).toContain('Documents pending, computer offline');
     expect(JSON.stringify(view)).not.toContain(email);
     expect(c.journey_wait_id).toBe(wait.id);
 

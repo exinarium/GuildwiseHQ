@@ -187,6 +187,7 @@ import {
   SUITE_JOB_SCOPE_CAPABILITY,
   shiftLimitSourceOf,
   signOffFor,
+  TOOL_ANSWER_FEATURE,
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
@@ -212,6 +213,7 @@ import {
   LoginAccountRegistry,
   swapMainLoginAccount,
 } from './adapters/login-accounts.ts';
+import { type CopyRuntime, dropSignedOutCopies, sweepUnregisteredCopies } from './adapters/login-copies.ts';
 import { buildAdapters } from './adapters/registry.ts';
 import { withWorktreeHeld } from './adapters/sandbox-placeholders.ts';
 import { configureSessionPriority, DEFAULT_SESSION_PRIORITY } from './adapters/session-priority.ts';
@@ -1321,6 +1323,13 @@ export class Runner {
       accounts: () => this.freshConfig().runtimes.gemini?.accounts ?? [],
       mainFolder: () => geminiMainFolder(this.freshConfig().runtimes.gemini, homedir()),
     });
+    // the main sign-in gone at a check (a terminal sign-out, a deleted file): the agents' copies of it go at once
+    this.codexAccounts.onChange((a) => {
+      if (a.main && a.auth.state === 'none') void this.dropCopies('codex');
+    });
+    this.geminiAccounts.onChange((a) => {
+      if (a.main && a.auth.state === 'none') void this.dropCopies('gemini');
+    });
     // every owner-chosen account folder joins the one secret list (deny lists, Mac profiles, DevOps guard)
     setOwnerSignInDirs(() => [
       ...this.claudeAccounts.list().flatMap((a) => (a.configDir ? [a.configDir] : [])),
@@ -2064,6 +2073,7 @@ export class Runner {
       if (!this.office) {
         this.reportToolchains(true);
         this.reportTools();
+        this.flushToolAnswers();
       }
       this.reportUpdate();
       if (!this.office) this.runs.reportAll();
@@ -2786,6 +2796,15 @@ export class Runner {
         ).catch((err) => this.log.warn(`push records: seeding failed: ${String(err)}`));
       }
     }
+    // copies of a main sign-in an earlier process saw signed out (or a crash left) go before any session starts
+    await this.dropCopies('codex');
+    await this.dropCopies('gemini');
+    if (!realClaudeBlocked()) await this.dropCopies('claude');
+    // copies of named accounts that were removed (by an earlier process or the terminal) go too; registered ones stay
+    const info = (m: string) => this.log.info(m);
+    sweepUnregisteredCopies('codex', this.paths.agents, (k) => this.codexAccounts.registered(k), info);
+    sweepUnregisteredCopies('gemini', this.paths.agents, (k) => this.geminiAccounts.registered(k), info);
+    sweepUnregisteredCopies('claude', this.paths.agents, (k) => this.claudeAccounts.registered(k), info);
     // reviewer runs left by a crash: their checkouts and tmp dirs are removed (a new run always starts fresh); the
     // folders a running review benchmark's lease names stay (the sweeps read the leases after listing their folder)
     await sweepReviewRuns(this.paths, this.prReviews.liveRunIds())
@@ -3556,6 +3575,33 @@ export class Runner {
   }
 
   /**
+   * The agents' private copies of a main sign-in that is gone (`login-copies.ts`): removed under the login's locks, after one
+   * more look under them. With a main sign-in there nothing is removed. Never throws.
+   */
+  async dropCopies(runtime: CopyRuntime): Promise<number> {
+    let mainFile: string | undefined;
+    let locks: string[];
+    if (runtime === 'claude') {
+      const main = this.claudeAccounts.main;
+      if (!main?.usesSharedLogin()) return 0;
+      mainFile = main.canonicalFile();
+      locks = [join(this.paths.root, 'claude-credentials.lock')];
+    } else {
+      const reg = runtime === 'codex' ? this.codexAccounts : this.geminiAccounts;
+      const folder = reg.main.folder;
+      mainFile = runtime === 'codex' ? join(folder, 'auth.json') : folder;
+      locks = reg.def.lockFiles(folder);
+    }
+    if (!mainFile) return 0;
+    return dropSignedOutCopies(runtime, {
+      mainFile,
+      locks,
+      agentsRoot: this.paths.agents,
+      log: (m) => this.log.info(m),
+    });
+  }
+
+  /**
    * A credentials file of an account changed (someone signed in from a terminal: `claude-work`, then `/login`) while the
    * account was `none` or `expired`: probe it at once, so work resumes within a minute instead of after the next 3-minute probe.
    */
@@ -3563,7 +3609,11 @@ export class Runner {
     const a = this.adapters.get('claude-code');
     if (!(a instanceof ClaudeCodeAdapter)) return;
     // main signed in or out (a credentials file, a token or an apiKeyHelper came or went): reported with the next runtimes report
-    if (!realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
+    if (!realClaudeBlocked()) {
+      this.claudeAccounts.refreshMainPresence();
+      // the main login signed out in a terminal: the agents' copies of it go now
+      await this.dropCopies('claude');
+    }
     for (const account of this.claudeAccounts.poll()) {
       this.lastAuthProbe.set(account.key, Date.now());
       await a.probeLogin(account.key);
@@ -4588,6 +4638,39 @@ export class Runner {
     this.client.send('tools.report', { tools: this.toolStore().report(MAX_TOOLS_REPORTED) });
   }
 
+  /**
+   * `tool.answered`: hands the answers given on this computer to the outbox (which keeps them on disk and resends them
+   * until the server acknowledges them). Only to a server that reads them; an older server learns nothing and the answer
+   * waits on the request record for a server that does.
+   */
+  private flushToolAnswers(): void {
+    if (!this.serverFeatures.has(TOOL_ANSWER_FEATURE)) return;
+    const store = this.toolStore();
+    for (const { requestId, answer } of store.pendingAnswers()) {
+      try {
+        this.client.send('tool.answered', { requestId, decision: answer.decision, how: answer.how });
+        store.setAnswer(requestId, { ...answer, queued: true });
+      } catch (err) {
+        this.log.warn(`could not send the answer to tool request ${requestId}: ${String(err)}`);
+      }
+    }
+  }
+
+  /** Keeps the computer's answer to a tool request and sends it when the server reads it. */
+  private recordToolAnswer(
+    requestId: string,
+    decision: 'approved' | 'refused',
+    how: 'local' | 'passkey' | 'web',
+  ): void {
+    try {
+      this.toolStore().setAnswer(requestId, { decision, how, at: new Date().toISOString() });
+    } catch (err) {
+      this.log.warn(`could not keep the answer to tool request ${requestId}: ${String(err)}`);
+      return;
+    }
+    this.flushToolAnswers();
+  }
+
   /** The tool manager over the one installer of this run; its records live in `tools.json` in the runner's folder. */
   private toolManager(installer: UserInstaller, root: string): ToolManager {
     return new ToolManager({
@@ -4647,11 +4730,26 @@ export class Runner {
     requestId: string,
   ): { ok: boolean; detail?: string } {
     const tm = this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot());
-    if (command === 'tool.decline') return { ok: tm.decline(requestId) !== null };
+    if (command === 'tool.decline') {
+      const ok = tm.decline(requestId) !== null;
+      if (ok) this.withdrawToolHold(requestId);
+      return { ok };
+    }
     const out = tm.accept(requestId, 'relay');
+    if (out.status === 'approved') this.withdrawToolHold(requestId);
     return out.status === 'approved'
       ? { ok: true }
       : { ok: false, detail: out.status === 'failed' ? out.detail : out.status };
+  }
+
+  /** A tool request answered on the Desk no longer waits on this computer (a later local yes would find it answered). */
+  private withdrawToolHold(requestId: string): void {
+    this.approvals.withdraw(
+      (h) =>
+        h.replay.type === 'tool.approve' &&
+        (h.replay.body as { requestId?: string } | undefined)?.requestId === requestId,
+      'answered on the Desk',
+    );
   }
 
   /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */
@@ -6843,6 +6941,9 @@ export class Runner {
         this.opts.toolchainsRoot ?? toolchainsRoot(),
       ).accept(requestId, r.decidedBy === 'passkey' ? 'passkey' : 'local');
       this.log.info(`tool request ${requestId} answered ${r.decidedBy ?? 'locally'}: ${out.status}`);
+      // the Desk item closes with the computer's yes (a request that was no longer waiting sends nothing)
+      if (out.status === 'approved')
+        this.recordToolAnswer(requestId, 'approved', r.decidedBy === 'passkey' ? 'passkey' : 'local');
       return;
     }
     if (r.replay.type === 'ci.secret') {
@@ -6934,9 +7035,14 @@ export class Runner {
     }
     if (r.replay.type === 'tool.approve') {
       const { requestId } = r.replay.body as { requestId: string };
-      this.toolManager(createUserInstaller(), this.opts.toolchainsRoot ?? toolchainsRoot()).decline(
-        requestId,
-      );
+      const out = this.toolManager(
+        createUserInstaller(),
+        this.opts.toolchainsRoot ?? toolchainsRoot(),
+      ).decline(requestId);
+      // a no on this computer (or relayed from the web) closes the Desk item; the 24 h expiry and internal withdrawals
+      // send nothing (the server closes the item from what the computer has installed)
+      if (out && opts.denied)
+        this.recordToolAnswer(requestId, 'refused', r.decidedBy === 'web' ? 'web' : 'local');
       return;
     }
     if (r.replay.type === 'shift.start') {

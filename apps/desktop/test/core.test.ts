@@ -36,7 +36,7 @@ describe('setup view', () => {
     for (const s of v.steps) expect(s).toMatchObject({ state: 'not_checked', stateLabel: 'not checked yet' });
     expect(v.steps.map((s) => s.detail)).toEqual([
       WORDS.notChecked,
-      'Agents cannot see your documents or your own account.',
+      'Your team cannot see your documents or your own account.',
       'A locked room on this computer for code and tools.',
       'One choice now. You can change the details later.',
       'Your passkey signs your approvals.',
@@ -50,15 +50,15 @@ describe('setup view', () => {
   it('uses the drawn sentences of each system', () => {
     const win = setupView(null, {}, 'win32').steps;
     expect(win[1]?.detail).toBe(
-      'Agents work in their own Linux space. They cannot see your documents or your Windows files.',
+      'Your team works in its own private space, in Linux. It cannot see your documents or your Windows files.',
     );
     expect(win[4]?.detail).toBe(
       'Windows Hello signs your approvals. Replaces pairing codes and fingerprints.',
     );
     const mac = setupView(null, {}, 'darwin').steps;
     expect(mac[1]).toMatchObject({
-      title: 'Create a separate account for the agents',
-      detail: 'Agents cannot see your documents or your own account.',
+      title: 'Create a separate account for your team',
+      detail: 'Your team cannot see your documents or your own account.',
     });
     expect(mac[4]?.detail).toBe('Touch ID signs your approvals.');
   });
@@ -135,7 +135,7 @@ describe('setup view', () => {
       expect(v.steps.find((s) => s.step === 'separation')).toMatchObject({
         state: 'ok',
         stateLabel: 'ok',
-        detail: 'Agents cannot see your documents or your own account.',
+        detail: 'Your team cannot see your documents or your own account.',
       });
       expect(v.connected).toBe(true);
     }

@@ -38,7 +38,7 @@ export async function announceRestart(ctx: Ctx, workstationId: string): Promise<
               messageId: randomUUID(),
               authorKind: 'system',
               kind: 'system',
-              body: `${ws?.name ?? 'The workstation'} restarted (runner ${ws?.runner_version ?? 'unknown'}).`,
+              body: `${ws?.name ?? 'The computer'} restarted (Guildwise app ${ws?.runner_version ?? 'unknown'}).`,
               data: { restart: true },
             },
           },

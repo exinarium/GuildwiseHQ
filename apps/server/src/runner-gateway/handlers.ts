@@ -34,6 +34,7 @@ import {
   SHIFT_LIMIT_REPORT_CAPABILITY,
   SHORT_CLI_FEATURE,
   streamId,
+  TOOL_ANSWER_FEATURE,
   TOOL_POLICY_FEATURE,
 } from '@aom/shared';
 import { securitySetting } from '../auth/security-settings.ts';
@@ -168,6 +169,7 @@ import {
 import { applySuiteJobProgress, applySuiteJobResult } from '../commands/suite-jobs.ts';
 import { applyTargetSecretResult } from '../commands/target-secrets.ts';
 import { proposeSuites, recordSuiteResult, suitesFor } from '../commands/test-environments.ts';
+import { applyToolAnswer } from '../commands/tool-items.ts';
 import { applyToolchainsReport } from '../commands/toolchains.ts';
 import { applyToolRequest, applyToolsReport } from '../commands/tools.ts';
 import { transcriptStoreRpc } from '../commands/transcripts.ts';
@@ -430,6 +432,11 @@ export class RunnerHandlers {
         return;
       case 'tool.request':
         await applyToolRequest(this.ctx, conn.workstationId, msg);
+        return this.ack(conn, msg);
+      case 'tool.answered':
+        // only the computer that raised the request may answer it; a closed or unknown request is acked and ignored
+        if ((await applyToolAnswer(this.ctx, conn.workstationId, msg)) === 'closed')
+          this.ctx.services.dispatcher.trigger();
         return this.ack(conn, msg);
       case 'tools.report':
         await applyToolsReport(this.ctx, conn.workstationId, msg);
@@ -1036,6 +1043,10 @@ export class RunnerHandlers {
           msg.error ?? 'the runner refused',
           this.ctx.clock.now(),
         );
+    } else if (cmd?.type === 'github.access') {
+      // Terminal: a refusal by the computer's access rules cannot change on a retry; the page shows its reason.
+      if (msg.ok) await completeCommand(this.ctx.pool, msg.commandId, true, undefined, this.ctx.clock.now());
+      else await failCommandFinal(this.ctx.pool, msg.commandId, msg.error ?? 'refused', this.ctx.clock.now());
     } else if (cmd?.type === 'rights.verify') {
       // Terminal. A failed or unreadable answer is kept on the command so the Workstations page can show it.
       const problem = await applyRightsResult(this.ctx, conn.workstationId, msg.ok, msg.result, msg.error);
@@ -1628,6 +1639,7 @@ export class RunnerHandlers {
         RELAY_FORGE_HINT_FEATURE,
         POST_MERGE_PROGRESS_FEATURE,
         TOOL_POLICY_FEATURE,
+        TOOL_ANSWER_FEATURE,
         SHORT_CLI_FEATURE,
         DISK_GUARD_FEATURE,
       ],
@@ -1809,7 +1821,7 @@ export class RunnerHandlers {
         if (shift)
           await ctx.store.append(
             await endCeoShift(tx, shift, 'lost', {
-              error: 'the runner reconnected without this shift',
+              error: 'the Guildwise app reconnected without this shift',
               at: ctx.clock.now(),
             }),
             { tx },

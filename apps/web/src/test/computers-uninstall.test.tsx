@@ -312,12 +312,14 @@ describe('Computers page: Remove Guildwise from this computer', () => {
       'wsl --unregister guildwise-runner',
     );
     expect(screen.getByTestId(`uninstall-windows-${id}`)).toHaveTextContent(
-      'also any runner you installed there with a name',
+      'also any named install of the Guildwise app there',
     );
     await user.type(screen.getByTestId(`uninstall-instance-${id}`), 'uat');
     expect(screen.queryByTestId(`uninstall-unregister-${id}`)).toBeNull();
     expect(screen.queryByTestId(`uninstall-task-${id}`)).toBeNull();
-    expect(screen.getByTestId(`uninstall-shared-${id}`)).toHaveTextContent('Other runners on this PC');
+    expect(screen.getByTestId(`uninstall-shared-${id}`)).toHaveTextContent(
+      'Other installs of the Guildwise app on this PC',
+    );
   });
 
   it('a runner that works as the person on Windows: no unregister, the task step stays', async () => {

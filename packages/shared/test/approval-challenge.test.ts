@@ -59,6 +59,10 @@ describe('the v2 passkey approval challenge', () => {
     expect(PASSKEY_APPROVABLE_KINDS).toEqual(expect.arrayContaining(['env.ensure', 'group']));
   });
 
+  it('a tool off the trusted list may be passkey-approvable, as the runner allows', () => {
+    expect(PASSKEY_APPROVABLE_KINDS).toContain('tool.approve');
+  });
+
   it('the request code is the first 12 characters of the request hash, and null without one', () => {
     expect(approvalRequestCode('0123456789abcdef'.repeat(4))).toBe('0123456789ab');
     expect(approvalRequestCode(undefined)).toBeNull();

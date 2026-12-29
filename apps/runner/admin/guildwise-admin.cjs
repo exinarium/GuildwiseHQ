@@ -289,7 +289,7 @@ function checkRoot(sys) {
 function checkPlatform(sys) {
   if (!PLATFORMS.includes(sys.platform))
     throw new AdminError(
-      `guildwise-admin supports Linux and macOS (inside the dedicated WSL distro on Windows); this is ${sys.platform}.`,
+      `guildwise-admin supports Linux and macOS (inside its private space in WSL on Windows); this is ${sys.platform}.`,
     );
 }
 
@@ -373,7 +373,7 @@ function freeMacUid(sys) {
       .filter((n) => Number.isInteger(n)),
   );
   for (let id = 499; id >= 400; id--) if (!used.has(id)) return id;
-  throw new AdminError('no free user id between 400 and 499 for the hidden runner user');
+  throw new AdminError('no free user id between 400 and 499 for the hidden app user');
 }
 
 /** R20 step 1: the dedicated user, not in sudo or docker, with its own HOME and `~/src` for its own clones. */
@@ -417,7 +417,7 @@ function userCreate(sys, opts = {}) {
   }
   ensureOwnedDir(sys, u.home, u, 0o700);
   ensureOwnedDir(sys, path.posix.join(u.home, 'src'), u, 0o700);
-  note(sys, `The runner works only in its own clones under ${path.posix.join(u.home, 'src')}.`);
+  note(sys, `The Guildwise app works only in its own clones under ${path.posix.join(u.home, 'src')}.`);
   return u;
 }
 
@@ -586,7 +586,7 @@ function noNewPrivilegesWorks(sys, u) {
 
 function unitText(u, runnerRoot, caFile = null, L = DEFAULT_LAYOUT, noNewPrivileges = false) {
   checkSafeAbs(runnerRoot, '--runner-root');
-  checkSafeAbs(u.home, 'the runner HOME');
+  checkSafeAbs(u.home, "the app user's HOME");
   if (caFile) checkSafeAbs(caFile, 'the CA file');
   return [
     '# Written by guildwise-admin (R20, R18-P). The runner runs as its own unprivileged user.',
@@ -649,7 +649,7 @@ function mergeCheckTotals(sys, opts = {}) {
  */
 function mergeCheckUnitText(u, runnerRoot, caFile, L, noNewPrivileges, totals) {
   checkSafeAbs(runnerRoot, '--runner-root');
-  checkSafeAbs(u.home, 'the runner HOME');
+  checkSafeAbs(u.home, "the app user's HOME");
   if (caFile) checkSafeAbs(caFile, 'the CA file');
   if (!CPU_QUOTA_RE.test(totals.cpu) || !MEMORY_MAX_RE.test(totals.memory))
     throw new AdminError('the merge-check limits are not valid', 64);
@@ -695,7 +695,7 @@ function mergeCheckUnitText(u, runnerRoot, caFile, L, noNewPrivileges, totals) {
 
 function plistText(u, runnerRoot, caFile = null, L = DEFAULT_LAYOUT) {
   checkSafeAbs(runnerRoot, '--runner-root');
-  checkSafeAbs(u.home, 'the runner HOME');
+  checkSafeAbs(u.home, "the app user's HOME");
   if (caFile) checkSafeAbs(caFile, 'the CA file');
   const s = (v) => `<string>${v}</string>`;
   return [
@@ -744,7 +744,7 @@ function installRunnerCa(sys, caFile, L = DEFAULT_LAYOUT) {
     if (/PRIVATE KEY/.test(pem))
       throw new AdminError(`--ca-file ${caFile} holds a private key: give the certificate only`);
     writeRootFile(sys, L.caFile, pem, 0o644);
-    note(sys, `Wrote ${L.caFile} (the runner service trusts this certificate authority as well).`);
+    note(sys, `Wrote ${L.caFile} (the Guildwise app service trusts this certificate authority as well).`);
     return L.caFile;
   }
   return fs.existsSync(P(sys, L.caFile)) ? L.caFile : null;
@@ -780,8 +780,8 @@ function serviceInstall(sys, opts = {}) {
   note(
     sys,
     nnp
-      ? 'NoNewPrivileges=yes: nothing the runner starts can gain privileges.'
-      : `NoNewPrivileges=no: bubblewrap could not start as ${u.name} with no_new_privs on this host (an AppArmor user-namespace rule?), and the agents' sandbox needs it.`,
+      ? 'NoNewPrivileges=yes: nothing the Guildwise app starts can gain privileges.'
+      : `NoNewPrivileges=no: bubblewrap could not start as ${u.name} with no_new_privs on this host (an AppArmor user-namespace rule?), and the team's private space needs it.`,
   );
   mustRun(sys, 'systemctl', ['daemon-reload']);
   mustRun(sys, 'systemctl', opts.start ? ['enable', '--now', L.service] : ['enable', L.service]);
@@ -881,7 +881,7 @@ function shortCommandPath(L) {
 
 /** The program the short command runs: the runner's own `~/.local/bin/guildwise-runner` link. */
 function shortCommandProgram(u) {
-  return checkSafeAbs(path.posix.join(u.home, '.local/bin/guildwise-runner'), 'the runner program');
+  return checkSafeAbs(path.posix.join(u.home, '.local/bin/guildwise-runner'), 'the Guildwise app program');
 }
 
 /**
@@ -890,7 +890,7 @@ function shortCommandProgram(u) {
  */
 function shortCommandText(user, program) {
   checkUserName(user);
-  checkSafeAbs(program, 'the runner program');
+  checkSafeAbs(program, 'the Guildwise app program');
   return [
     '#!/bin/sh',
     `# guildwise-runner-command v1 user=${user}`,
@@ -995,7 +995,7 @@ function ensureCommandDir(sys, u) {
       ((st.mode & 0o020) !== 0 && ids.gids.has(st.gid));
     if (writable)
       throw new AdminError(
-        `the runner user could write ${d} (or it is not a plain folder): the command ${shortCommandPath({ user: u.name })} is not placed`,
+        `the app user could write ${d} (or it is not a plain folder): the command ${shortCommandPath({ user: u.name })} is not placed`,
       );
   }
 }
@@ -1008,7 +1008,7 @@ function commandInstall(sys, opts = {}) {
   const L = opts.L || DEFAULT_LAYOUT;
   const abs = shortCommandPath(L);
   if (isWsl(sys)) {
-    note(sys, `No ${abs} inside WSL: Windows runs the runner through wsl.exe.`);
+    note(sys, `No ${abs} inside WSL: Windows runs the Guildwise app through wsl.exe.`);
     return 0;
   }
   const u = lookupUser(sys, L.user);
@@ -1038,7 +1038,7 @@ function commandInstall(sys, opts = {}) {
     }
   }
   writeRootFile(sys, abs, want, 0o755);
-  if (!sys.dryRun) note(sys, `Wrote ${abs} (runs the runner as ${u.name}).`);
+  if (!sys.dryRun) note(sys, `Wrote ${abs} (runs the Guildwise app as ${u.name}).`);
   return 0;
 }
 
@@ -1281,7 +1281,7 @@ function dockerSet(sys, mode, opts = {}) {
   if (mode === 'host') {
     if (!opts.acceptRootEquivalent)
       throw new AdminError(
-        'the installed Docker daemon makes the runner root-equivalent: add --accept-root-equivalent if you accept that (rootless is the safer choice)',
+        'the installed Docker daemon makes the Guildwise app root-equivalent: add --accept-root-equivalent if you accept that (rootless is the safer choice)',
       );
     if (mac) {
       const socket = String(opts.desktopSocket || '');
@@ -1306,7 +1306,10 @@ function dockerSet(sys, mode, opts = {}) {
       );
     const group = groupName(sys, st.gid);
     if (!groupsOf(sys, u.name).includes(group)) addToGroup(sys, u.name, group);
-    note(sys, `${u.name} is in the group ${group} of ${real}: the runner is root-equivalent (accepted).`);
+    note(
+      sys,
+      `${u.name} is in the group ${group} of ${real}: the Guildwise app is root-equivalent (accepted).`,
+    );
     return { mode, socket: real, group };
   }
 
@@ -1314,7 +1317,7 @@ function dockerSet(sys, mode, opts = {}) {
     if (mac) throw new AdminError('a shared rootless daemon is a Linux set-up; on macOS use docker host');
     if (!opts.acceptSharedDaemon)
       throw new AdminError(
-        'a shared Docker daemon lets the runner control every container on it: add --accept-shared-daemon if you accept that',
+        'a shared Docker daemon lets the Guildwise app control every container on it: add --accept-shared-daemon if you accept that',
       );
     const given = String(opts.dockerSocket || '');
     if (!SHARED_SOCKET_RE.test(given))
@@ -1335,7 +1338,7 @@ function dockerSet(sys, mode, opts = {}) {
     const cli = trustedDockerCli(sys, L);
     if (!cli)
       throw new AdminError(
-        `no root-owned docker CLI to ask ${real} with (${L.dockerDir}/docker or /usr/bin/docker): re-run the installer`,
+        `no root-owned docker CLI to ask ${real} with (${L.dockerDir}/docker or /usr/bin/docker): run setup again`,
       );
     const info = sys.run(cli, ['-H', `unix://${real}`, 'info', '--format', '{{json .SecurityOptions}}']);
     if (info.code !== 0 || !/name=rootless/.test(String(info.stdout)))
@@ -1345,9 +1348,12 @@ function dockerSet(sys, mode, opts = {}) {
     if (!groupsOf(sys, u.name).includes(group)) addToGroup(sys, u.name, group);
     note(
       sys,
-      `${u.name} is in the group ${group} of ${real}: it can control every container on that daemon (accepted). Runners that share a daemon can each control the other's containers; this typed acceptance records that you chose it.`,
+      `${u.name} is in the group ${group} of ${real}: it can control every container on that daemon (accepted). App users that share a daemon can each control the other's containers; this typed acceptance records that you chose it.`,
     );
-    note(sys, `Then record it in the runner's sealed policy, as ${u.name}: ${recordStepCommand(u, L)}`);
+    note(
+      sys,
+      `Then record it in the sealed policy of the Guildwise app, as ${u.name}: ${recordStepCommand(u, L)}`,
+    );
     return { mode, socket: real, group };
   }
 
@@ -1357,7 +1363,7 @@ function dockerSet(sys, mode, opts = {}) {
     if (DESKTOP_SOCKET_RE.test(socket))
       for (const [acl, target] of macAclEntries(u.name, socket))
         mustRun(sys, 'chmod', ['-a', acl, target], { allowFail: true });
-    note(sys, 'The runner has no Docker access.');
+    note(sys, 'The Guildwise app has no Docker access.');
     return { mode };
   }
   leaveSocketGroups();
@@ -1366,7 +1372,7 @@ function dockerSet(sys, mode, opts = {}) {
     note(sys, `Removed ${L.apparmorProfile}.`);
   }
   if (dedicated) mustRun(sys, 'loginctl', ['disable-linger', u.name], { allowFail: true });
-  note(sys, 'The runner has no Docker access.');
+  note(sys, 'The Guildwise app has no Docker access.');
   return { mode };
 }
 
@@ -1498,10 +1504,10 @@ function readersAdd(sys, human, opts = {}) {
   const L = opts.L || DEFAULT_LAYOUT;
   const READERS_GROUP = L.readersGroup;
   checkUserName(human);
-  if (human === L.user) throw new AdminError('the runner user does not need read access to itself');
+  if (human === L.user) throw new AdminError('the app user does not need read access to itself');
   // a runner user never reads another runner's clones (two instances stay apart)
   if (human === RUNNER_USER || human.startsWith(`${RUNNER_USER}-`))
-    throw new AdminError(`${human} is a runner user: runners never read each other's clones`);
+    throw new AdminError(`${human} is an app user: app users never read each other's clones`);
   const h = requireUser(sys, human);
   const u = requireUser(sys, opts.user || L.user);
   const srcRoot = path.posix.join(u.home, 'src');
@@ -1509,13 +1515,13 @@ function readersAdd(sys, human, opts = {}) {
   const rel = path.posix.relative(srcRoot, clones);
   if (rel.startsWith('..') || path.posix.isAbsolute(rel))
     throw new AdminError(
-      `only the runner's own clones (${srcRoot} or below) can be shared; ${clones} is not`,
+      `only the Guildwise app's own clones (${srcRoot} or below) can be shared; ${clones} is not`,
     );
   assertNoSymlinkBelow(sys, u.home, clones);
   const gv = parseGitVersion(mustRun(sys, 'git', ['--version'], { readOnly: true, allowFail: true }).stdout);
   if (!gv || !versionAtLeast(gv, MIN_FETCH_GIT))
     throw new AdminError(
-      `fetching from the runner's clones needs git 2.45.1 or newer (found ${gv ? gv.join('.') : 'none'}); use the default route instead: the runner pushes branches to the remote`,
+      `fetching from the Guildwise app's clones needs git 2.45.1 or newer (found ${gv ? gv.join('.') : 'none'}); use the default route instead: the Guildwise app pushes branches to the remote`,
     );
   let gid = groupGid(sys, READERS_GROUP);
   if (gid === null) {
@@ -1548,7 +1554,7 @@ function readersAdd(sys, human, opts = {}) {
   }
   note(
     sys,
-    `${h.name} can fetch from the runner's clones after logging in again. Add each repository you fetch from, exactly (never '*'):`,
+    `${h.name} can fetch from the Guildwise app's clones after logging in again. Add each repository you fetch from, exactly (never '*'):`,
   );
   // folder names are the runner's: only plain ones become paste-ready lines (no `;`, spaces, quotes, newlines, escapes)
   for (const repo of reposUnder(sys, clones)) {
@@ -1564,7 +1570,7 @@ function readersRemove(sys, human, opts = {}) {
   const h = requireUser(sys, checkUserName(human));
   if (groupsOf(sys, h.name).includes(L.readersGroup)) removeFromGroup(sys, h.name, L.readersGroup);
   const u = lookupUser(sys, opts.user || L.user);
-  note(sys, `${h.name} no longer reads the runner's clones${u ? ` in ${u.home}/src` : ''}.`);
+  note(sys, `${h.name} no longer reads the Guildwise app's clones${u ? ` in ${u.home}/src` : ''}.`);
 }
 
 // ----------------------------------------------------------------------------------------------- migrate-user
@@ -1605,13 +1611,13 @@ function busyReason(sys, from, dirs) {
         // unreadable status: rely on the other checks
       }
       if (Number.isInteger(s.pid) && sys.pidAlive(s.pid))
-        return `the runner of ${from.name} is still running (pid ${s.pid}): stop it first (\`systemctl --user stop aom-runner\` or quit the tray)`;
+        return `the Guildwise app of ${from.name} is still running (pid ${s.pid}): stop it first (\`systemctl --user stop aom-runner\` or quit the tray)`;
       if (typeof s.activeShifts === 'number' && s.activeShifts > 0)
         return `${s.activeShifts} shift(s) are running`;
     }
     const active = P(sys, path.posix.join(dir, 'active-shifts'));
     if (fs.existsSync(active) && fs.readdirSync(active).length > 0)
-      return 'a shift was running when the runner stopped: start the runner, let it finish, then stop it again';
+      return 'a shift was running when the Guildwise app stopped: start it, let the shift finish, then stop it again';
     const deploys = P(sys, path.posix.join(dir, 'deploys'));
     for (const run of fs.existsSync(deploys) ? fs.readdirSync(deploys) : []) {
       const d = path.join(deploys, run);
@@ -1754,7 +1760,7 @@ function loginsToRedo(sys, to, L) {
   return [
     ...lines,
     `git credentials or SSH keys for your remotes, as ${to.name} (never copied)`,
-    `cloud CLIs the runner used (aws, gcloud, az, ...), as ${to.name} (never copied)`,
+    `cloud CLIs the Guildwise app used (aws, gcloud, az, ...), as ${to.name} (never copied)`,
   ];
 }
 
@@ -1769,21 +1775,23 @@ function migrateUser(sys, opts = {}) {
   const L = opts.L || DEFAULT_LAYOUT;
   const MIGRATE_MARKER = L.migrateMarker;
   const fromName = opts.from || sys.env.SUDO_USER;
-  if (!fromName) throw new AdminError('name the user whose runner to move: --from <user>');
+  if (!fromName) throw new AdminError('name the user whose Guildwise app to move: --from <user>');
   const from = requireUser(sys, fromName);
   const to = requireUser(sys, opts.to || L.user, `run \`${adminHint(L, ['user', 'create'])}\` first`);
   if (from.uid === 0) throw new AdminError('refusing to migrate root');
-  if (from.uid === to.uid) throw new AdminError('the runner already runs as that user');
+  if (from.uid === to.uid) throw new AdminError('the Guildwise app already runs as that user');
   // never from or into another runner's account: each instance keeps its own token, policy and clones
   if (L.instance && to.name !== L.user)
     throw new AdminError(`instance ${L.instance} migrates only into ${L.user}`);
   if (from.name === RUNNER_USER || from.name.startsWith(`${RUNNER_USER}-`))
-    throw new AdminError(`${from.name} is a runner user: one runner's data is never moved into another`);
+    throw new AdminError(
+      `${from.name} is an app user: the data of one Guildwise app is never moved into another`,
+    );
   if (fs.existsSync(P(sys, MIGRATE_MARKER)))
     throw new AdminError(`a migration is waiting for --finish (${MIGRATE_MARKER}); finish it first`);
   const oldData = runnerDataRoot(from, opts.dataDir);
   const oldPolicy = path.posix.join(from.home, '.config/aom-runner/policy.json');
-  if (!fs.existsSync(P(sys, oldData))) throw new AdminError(`no runner data at ${oldData}`);
+  if (!fs.existsSync(P(sys, oldData))) throw new AdminError(`no Guildwise app data at ${oldData}`);
   // R21: nothing is ever carried over from a runner below the floor; only 1.10.0 runners write policy.json
   const policyText = readOwnedFile(sys, oldPolicy, from.uid);
   let policy;
@@ -1795,7 +1803,7 @@ function migrateUser(sys, opts = {}) {
   const version = installedRunnerVersion(sys, from.home);
   if (policy?.version !== 1 || (version && compareVersions(version, RUNNER_FLOOR) < 0))
     throw new AdminError(
-      `the runner state of ${from.name} was written by a runner below ${RUNNER_FLOOR}${version ? ` (installed: ${version})` : ''}: nothing is carried over. Install the runner fresh as ${to.name} instead.`,
+      `the Guildwise app data of ${from.name} was written by a version below ${RUNNER_FLOOR}${version ? ` (installed: ${version})` : ''}: nothing is carried over. Install the Guildwise app fresh as ${to.name} instead.`,
     );
   const dirs = pairingDirs(sys, from, oldData);
   const busy = busyReason(sys, from, dirs);
@@ -1804,7 +1812,7 @@ function migrateUser(sys, opts = {}) {
   const newPolicy = path.posix.join(to.home, '.config/aom-runner/policy.json');
   for (const p of [newData, newPolicy])
     if (fs.existsSync(P(sys, p)))
-      throw new AdminError(`${p} already exists: refusing to overwrite the runner user's data`);
+      throw new AdminError(`${p} already exists: refusing to overwrite the app user's data`);
 
   // own clones only [rv6-3]: repo roots under <old HOME>/guildwise-runner/src; the person's own folders (their .env
   // files) are never copied, and neither is anything a tampered config lists (~/.ssh)
@@ -1910,7 +1918,7 @@ function migrateUser(sys, opts = {}) {
   for (const r of notCopied)
     note(
       sys,
-      `  not copied (not one of the runner's own clones in ${ownClones}): ${r} -- clone it fresh as ${to.name}`,
+      `  not copied (not one of the Guildwise app's own clones in ${ownClones}): ${r} -- clone it fresh as ${to.name}`,
     );
   note(
     sys,
@@ -1920,13 +1928,13 @@ function migrateUser(sys, opts = {}) {
   if (Array.isArray(policy.signingKeys) && policy.signingKeys.length > 0)
     note(
       sys,
-      `  release signing key files are never moved: add them again as the runner user (\`${runnerCmd(sys, L, to, 'signing add-key')}\`)`,
+      `  release signing key files are never moved: add them again as the app user (\`${runnerCmd(sys, L, to, 'signing add-key')}\`)`,
     );
   note(sys, `Redo these logins as ${to.name}:`);
   for (const l of loginsToRedo(sys, to, L)) note(sys, `  ${l}`);
   note(
     sys,
-    `Then start the runner as ${to.name}, and after its first good start run: ${adminHint(L, ['migrate-user', '--finish'])}`,
+    `Then start the Guildwise app as ${to.name}, and after its first good start run: ${adminHint(L, ['migrate-user', '--finish'])}`,
   );
   return { stats, marker };
 }
@@ -1955,11 +1963,11 @@ function disableOldService(sys, from) {
           allowFail: true,
         });
   const still = oldServiceEnabled(sys, from);
-  if (r.code === 0 && !still) note(sys, `Stopped and disabled ${from.name}'s old runner service.`);
+  if (r.code === 0 && !still) note(sys, `Stopped and disabled ${from.name}'s old Guildwise app service.`);
   else
     note(
       sys,
-      `Disable ${from.name}'s old runner service now (it would start again at the next login). ${oldServiceHint(sys, from)}`,
+      `Disable ${from.name}'s old Guildwise app service now (it would start again at the next login). ${oldServiceHint(sys, from)}`,
     );
 }
 
@@ -1995,12 +2003,12 @@ function migrateFinish(sys, opts = {}) {
   }
   if (!good)
     throw new AdminError(
-      `the runner has not started well as ${to.name} yet (no connected status since ${m.startedAt}); start it, check the workstation page, then run --finish again`,
+      `the Guildwise app has not started well as ${to.name} yet (no connected status since ${m.startedAt}); start it, check the Computers page, then run --finish again`,
     );
   const enabled = oldServiceEnabled(sys, from);
   if (enabled)
     throw new AdminError(
-      `${from.name}'s old runner service is still enabled (${enabled}): it would start again with the same token. ${oldServiceHint(sys, from)}, then run --finish again`,
+      `${from.name}'s old Guildwise app service is still enabled (${enabled}): it would start again with the same token. ${oldServiceHint(sys, from)}, then run --finish again`,
     );
   const removed = [];
   // removed with the old user's own rights (runuser / sudo -u), so a path swapped for a symlink cannot make root delete
@@ -2023,11 +2031,11 @@ function migrateFinish(sys, opts = {}) {
   }
   rm(m.oldPolicy);
   if (!sys.dryRun) fs.rmSync(P(sys, MIGRATE_MARKER), { force: true });
-  note(sys, `Removed ${from.name}'s copies of the runner's secrets:`);
+  note(sys, `Removed ${from.name}'s copies of the Guildwise app's secrets:`);
   for (const r of removed) note(sys, `  ${r}`);
   note(
     sys,
-    `Your own logins in ${from.home} (~/.claude, ~/.config/gh) were not touched; log out of them if only the runner used them.`,
+    `Your own logins in ${from.home} (~/.claude, ~/.config/gh) were not touched; log out of them if only the Guildwise app used them.`,
   );
   return { removed };
 }
@@ -2088,7 +2096,7 @@ function verifyInstall(sys, opts = {}) {
     for (const n of fs.readdirSync(P(sys, '/etc/sudoers.d')))
       if (n === runnerName || n.startsWith(`${runnerName}_`) || n.startsWith(`${runnerName}-`))
         problems.push(
-          `/etc/sudoers.d/${n} gives the runner sudo (run \`${adminHint(L, ['cleanup-legacy'])}\`)`,
+          `/etc/sudoers.d/${n} gives the Guildwise app sudo (run \`${adminHint(L, ['cleanup-legacy'])}\`)`,
         );
   } catch {
     // no drop-in folder
@@ -2104,10 +2112,10 @@ function verifyInstall(sys, opts = {}) {
   const cmd = shortCommandPath(L);
   const cmdSt = lstatOf(sys, cmd);
   if (cmdSt && markerUser(sys, cmd) === L.user) {
-    if (cmdSt.uid !== rootUid) problems.push(`${cmd} is not owned by root (run the installer again)`);
+    if (cmdSt.uid !== rootUid) problems.push(`${cmd} is not owned by root (run setup again)`);
     if (cmdSt.mode & 0o022)
       problems.push(
-        `${cmd} is writable by group or others (mode ${(cmdSt.mode & 0o777).toString(8)}; run the installer again)`,
+        `${cmd} is writable by group or others (mode ${(cmdSt.mode & 0o777).toString(8)}; run setup again)`,
       );
   }
   if (u) {
@@ -2115,7 +2123,7 @@ function verifyInstall(sys, opts = {}) {
     for (const v of pathVars)
       for (const entry of v.split(':').filter(Boolean))
         if (entry === u.home || entry.startsWith(`${u.home}/`))
-          problems.push(`root's PATH includes the runner's HOME (${entry})`);
+          problems.push(`root's PATH includes the app user's HOME (${entry})`);
   }
   for (const p of problems) sys.err(`problem: ${p}`);
   if (problems.length === 0)
@@ -2219,7 +2227,9 @@ async function apply(sys, o) {
   const accept = o['accept-root-equivalent'] || envFlag(env, 'ACCEPT_ROOT_EQUIVALENT') === '1';
   const acceptShared = o['accept-shared-daemon'] || envFlag(env, 'ACCEPT_SHARED_DAEMON') === '1';
   if (!['dedicated', 'current'].includes(runnerUser || ''))
-    throw new AdminError('--runner-user dedicated|current is required (or --yes for the dedicated user)');
+    throw new AdminError(
+      '--runner-user dedicated|current is required (or --yes for --runner-user dedicated)',
+    );
   if (!['rootless', 'host', 'shared', 'none'].includes(docker))
     throw new AdminError('--docker must be rootless, host, shared or none');
   if (docker === 'host' && !accept) throw new AdminError('--docker host needs --accept-root-equivalent');
@@ -2227,7 +2237,7 @@ async function apply(sys, o) {
     throw new AdminError('--docker shared needs --accept-shared-daemon');
   const L = o.L || DEFAULT_LAYOUT;
   if (L.instance && runnerUser !== 'dedicated')
-    throw new AdminError('--instance needs the dedicated runner user (--runner-user dedicated, or --yes)');
+    throw new AdminError('--instance needs its own app user (--runner-user dedicated, or --yes)');
   let user = L.user;
   if (runnerUser === 'dedicated') {
     userCreate(sys, { L });
@@ -2252,7 +2262,7 @@ async function apply(sys, o) {
     if (!user) throw new AdminError('with --runner-user current, name the user: --user <name>');
     note(
       sys,
-      `Keeping the current user ${user}: the runner refuses to start while that user is root-equivalent, unless accepted.`,
+      `Keeping the current user ${user}: the Guildwise app refuses to start while that user is root-equivalent, unless accepted.`,
     );
   }
   cleanupLegacy(sys, { L, user, dataDir: o['data-dir'] });
@@ -2336,7 +2346,7 @@ function fixUsernsBwrap(sys, L) {
   const profile = `/etc/apparmor.d/${L.user}-bwrap`;
   writeRootFile(sys, profile, bwrapProfileText(L), 0o644);
   mustRun(sys, 'apparmor_parser', ['-r', profile]);
-  return 'The sandbox may now create its private space.';
+  return 'The private space can now be created.';
 }
 
 /**
@@ -2374,7 +2384,7 @@ function adminFix(sys, ids, opts = {}) {
 /** The runner's own command line, run as the runner user (root never runs runner-tree code as root). */
 function asRunner(sys, u, args) {
   const bin = path.posix.join(u.home, '.local/bin/guildwise-runner');
-  checkSafeAbs(bin, 'the runner command');
+  checkSafeAbs(bin, 'the Guildwise app command');
   return sys.platform === 'darwin'
     ? { cmd: 'sudo', args: ['-u', u.name, '-H', '--', bin, ...args] }
     : { cmd: 'runuser', args: ['-u', u.name, '--', bin, ...args] };
@@ -2390,7 +2400,7 @@ function adminFixNeeded(sys, opts = {}) {
   try {
     report = JSON.parse(String(r.stdout || ''));
   } catch {
-    throw new AdminError('the runner did not return its checks');
+    throw new AdminError('the Guildwise app did not return its checks');
   }
   const ids = [];
   for (const rec of Array.isArray(report && report.checks) ? report.checks : []) {
@@ -2423,7 +2433,7 @@ function serviceControl(sys, verb, opts = {}) {
     if (fs.existsSync(P(sys, L.mergeCheckUnit)))
       mustRun(sys, 'systemctl', [verb, L.mergeCheckService], { allowFail: true });
   }
-  note(sys, `Runner service: ${verb} done.`);
+  note(sys, `Guildwise app service: ${verb} done.`);
 }
 
 /** The person's app link file (read by the desktop app). */
@@ -2501,7 +2511,7 @@ async function appLink(sys, opts = {}) {
     ensureUserDirs(sys, op, path.posix.dirname(linkPath));
     writeUserFile(sys, op, linkPath, `${JSON.stringify(opFile)}\n`, 0o600);
   }
-  note(sys, `Linked the Guildwise app of ${operator} to the runner (port ${port}).`);
+  note(sys, `Linked the desktop app of ${operator} to the Guildwise app on this computer (port ${port}).`);
   if (opts.restart !== false) serviceControl(sys, 'restart', { L });
   // the one line the Windows app reads (only to the pipe of the process that asked)
   if (!op) sys.out(JSON.stringify(opFile));
@@ -2644,18 +2654,18 @@ function uninstallGuards(sys, dryRun) {
   }
   for (const k of ['SUDO_USER', 'DOAS_USER'])
     if (env[k] && isRunnerUserName(env[k]))
-      throw new AdminError(`uninstall refuses the runner user ${env[k]}: an administrator must run it.`, 2);
+      throw new AdminError(`uninstall refuses the app user ${env[k]}: an administrator must run it.`, 2);
   for (const k of ['SUDO_UID', 'PKEXEC_UID'])
     if (env[k] !== undefined && env[k] !== '' && runnerUids.has(Number(env[k])))
       throw new AdminError(
-        `uninstall refuses the runner user (uid ${env[k]}): an administrator must run it.`,
+        `uninstall refuses the app user (uid ${env[k]}): an administrator must run it.`,
         2,
       );
   const ancestors = typeof sys.ancestors === 'function' ? sys.ancestors() : [];
   const theirs = ancestors.find((a) => runnerUids.has(a.uid));
   if (theirs)
     throw new AdminError(
-      `uninstall refuses to run below a process of a runner user (pid ${theirs.pid}): an administrator must run it.`,
+      `uninstall refuses to run below a process of an app user (pid ${theirs.pid}): an administrator must run it.`,
       2,
     );
   if (!dryRun && !(typeof sys.isTTY === 'function' && sys.isTTY()))
@@ -2772,7 +2782,7 @@ function localWork(sys, ctx) {
           Number.isInteger(s.pid) &&
           sys.pidAlive(s.pid)
         )
-          work.shifts.push(`${s.activeShifts} shift(s) of the running runner (pid ${s.pid})`);
+          work.shifts.push(`${s.activeShifts} shift(s) of the running Guildwise app (pid ${s.pid})`);
       } catch {
         // no status
       }
@@ -2882,7 +2892,7 @@ function mountsBelow(sys, abs) {
 
 /** The dedicated runner's home: only a real folder named after the runner user, owned by it, with nothing mounted below. */
 function removeRunnerHome(sys, L, u) {
-  checkSafeAbs(u.home, 'the runner home');
+  checkSafeAbs(u.home, "the app user's home");
   if (path.posix.basename(u.home) !== u.name || NEVER_HOME.includes(u.home) || !isRunnerUserName(u.name))
     throw new AdminError(`${u.home} does not look like the home of ${u.name}: not removed`);
   if (sys.platform === 'darwin' && u.home !== L.macHome)
@@ -2896,7 +2906,7 @@ function removeRunnerHome(sys, L, u) {
   const mounts = sys.platform === 'darwin' ? [] : mountsBelow(sys, u.home);
   if (mounts.length)
     throw new AdminError(
-      `${mounts[0]} is still mounted inside ${u.home} (rootless Docker or a sandbox): run \`loginctl terminate-user ${u.name}\` or restart, then run uninstall again`,
+      `${mounts[0]} is still mounted inside ${u.home} (rootless Docker or a private space): run \`loginctl terminate-user ${u.name}\` or restart, then run uninstall again`,
     );
   fs.rmSync(P(sys, u.home), { recursive: true, force: true });
 }
@@ -2981,7 +2991,7 @@ function uninstallPlan(sys, L, ctx) {
         ];
     add(
       'service',
-      `Runner service of ${u.name} (${units[units.length - 1]})`,
+      `Guildwise app service of ${u.name} (${units[units.length - 1]})`,
       () => units.some(exists),
       () => {
         disableOldService(sys, u);
@@ -2991,14 +3001,14 @@ function uninstallPlan(sys, L, ctx) {
   } else if (mac)
     add(
       'service',
-      `Runner service ${L.launchdLabel} (${L.launchdPlist})`,
+      `Guildwise app service ${L.launchdLabel} (${L.launchdPlist})`,
       () => exists(L.launchdPlist),
       () => serviceRemove(sys, { L }),
     );
   else
     add(
       'service',
-      `Runner service ${L.service} and merge check service ${L.mergeCheckService} (${L.systemdUnit}, ${L.mergeCheckUnit})`,
+      `Guildwise app service ${L.service} and merge check service ${L.mergeCheckService} (${L.systemdUnit}, ${L.mergeCheckUnit})`,
       () => exists(L.systemdUnit) || exists(L.mergeCheckUnit),
       () => serviceRemove(sys, { L }),
     );
@@ -3008,7 +3018,7 @@ function uninstallPlan(sys, L, ctx) {
     const cmd = shortCommandPath(L);
     add(
       'command',
-      `Command ${cmd} (runs the runner as ${L.user})`,
+      `Command ${cmd} (runs the Guildwise app as ${L.user})`,
       () => isOurCommand(sys, L),
       () => {
         if (isOurCommand(sys, L)) removeRootPath(sys, cmd);
@@ -3037,7 +3047,7 @@ function uninstallPlan(sys, L, ctx) {
           sys,
           r.code === 0
             ? `Forgot the pairing ${s.label} with ${s.serverUrl} on this computer.`
-            : `Could not run the runner's unpair for ${s.label} (${s.serverUrl}); its files go with the runner.`,
+            : `Could not run the Guildwise app's unpair for ${s.label} (${s.serverUrl}); its files go with the app.`,
         );
       }
     },
@@ -3203,7 +3213,7 @@ function uninstallPlan(sys, L, ctx) {
     const paths = [runnerRoot, ctx.dataRoot, path.posix.join(u.home, '.config/aom-runner'), `${clones}/src`];
     add(
       'home',
-      `The runner's own files in ${u.home} (${paths.join(', ')}, its command links in ~/.local/bin)`,
+      `The Guildwise app's own files in ${u.home} (${paths.join(', ')}, its command links in ~/.local/bin)`,
       () => paths.some(exists) || bins.some(ownLink),
       () => {
         for (const b of bins) if (ownLink(b)) rmAs(sys, u, b, '-f');
@@ -3215,13 +3225,13 @@ function uninstallPlan(sys, L, ctx) {
   } else {
     add(
       'home',
-      `Home folder of ${L.user} (${u ? u.home : mac ? L.macHome : `/home/${L.user}`}: runner, data, clones, worktrees, logs, its logins and Docker data)`,
+      `Home folder of ${L.user} (${u ? u.home : mac ? L.macHome : `/home/${L.user}`}: the Guildwise app, data, clones, worktrees, logs, its logins and Docker data)`,
       () => Boolean(u && exists(u.home)),
       () => removeRunnerHome(sys, L, u),
     );
     add(
       'user',
-      `Runner user ${L.user}`,
+      `App user ${L.user}`,
       () => Boolean(lookupUser(sys, L.user)),
       () => {
         const cur = lookupUser(sys, L.user);
@@ -3298,19 +3308,19 @@ function staysList(sys, L, ctx) {
   ];
   if (ctx.mode === 'current')
     stays.push(`The user ${ctx.user.name}, their home folder, groups and subordinate ids.`);
-  for (const o of ctx.others) stays.push(`The other runner ${o}, its service and its files.`);
+  for (const o of ctx.others) stays.push(`The other app user ${o}, its service and its files.`);
   if (ctx.mode !== 'current' && lstatOf(sys, shortCommandPath(L)) && !isOurCommand(sys, L))
     stays.push(`${shortCommandPath(L)}: not a Guildwise command, left as it is.`);
   if (ctx.others.length && !L.instance)
-    stays.push(`The shared tools in ${ADMIN_DIR} (guildwise-admin, node): another runner still uses them.`);
+    stays.push(`The shared tools in ${ADMIN_DIR} (guildwise-admin, node): another app user still uses them.`);
   if (sharesDedicated(L, ctx))
     stays.push(
-      `The AppArmor profiles and desktop app link file of ${RUNNER_USER}: that runner uses them (they share its names).`,
+      `The AppArmor profiles and desktop app link file of ${RUNNER_USER}: that app user uses them (they share its names).`,
     );
   if (L.instance) stays.push(`The shared tools folder ${ADMIN_DIR} and everything in it but ${L.toolsDir}.`);
   if (isWsl(sys))
     stays.push(
-      'The WSL distribution itself and its Windows task: on Windows, `wsl --unregister guildwise-runner` removes the whole distribution.',
+      'The private space in WSL itself and its Windows task: on Windows, `wsl --unregister guildwise-runner` removes the whole private space.',
     );
   return stays;
 }
@@ -3330,7 +3340,7 @@ function checkUninstallDataDir(sys, u, dataRoot) {
     throw new AdminError(`--data-dir ${dataRoot} is not a real folder: not removed`, 64);
   if (!['config.json', 'pairings.json'].some((f) => lstatOf(sys, path.posix.join(dataRoot, f))))
     throw new AdminError(
-      `--data-dir ${dataRoot} holds no runner config.json or pairings.json: it does not look like a runner's data folder`,
+      `--data-dir ${dataRoot} holds no config.json or pairings.json of the Guildwise app: it does not look like its data folder`,
       64,
     );
 }
@@ -3377,7 +3387,7 @@ function leaveServerAs(sys, u, ctx, s) {
   const r = sys.run(c.cmd, c.args, { timeoutMs: 45000 });
   const res = parseLeaveResult(r.stdout) || {
     outcome: 'not_told',
-    detail: 'the runner on this computer could not ask the server (too old or it failed)',
+    detail: 'the Guildwise app on this computer could not ask the server (too old or it failed)',
   };
   if (res.outcome === 'left' || res.outcome === 'already_unlinked') {
     ctx.left.add(s.id);
@@ -3415,15 +3425,15 @@ async function uninstall(sys, opts = {}) {
   let name = L.user;
   if (opts.user) {
     if (L.instance)
-      throw new AdminError('--user is for a runner that runs as a person: not with --instance', 64);
+      throw new AdminError('--user is for a Guildwise app that runs as a person: not with --instance', 64);
     name = checkUserName(opts.user);
     if (isRunnerUserName(name) || name === 'root')
-      throw new AdminError(`--user names the person a runner runs as, not ${name}`, 64);
+      throw new AdminError(`--user names the person the Guildwise app runs as, not ${name}`, 64);
     mode = 'current';
   }
   let u = lookupUser(sys, name);
   if (mode === 'current' && !u) throw new AdminError(`user ${name} does not exist`);
-  if (u && u.uid === 0) throw new AdminError('the runner user may never be root');
+  if (u && u.uid === 0) throw new AdminError('the app user may never be root');
   if (!u && record && record.user === name && Number.isInteger(record.uid) && typeof record.home === 'string')
     u = { name, uid: record.uid, gid: record.gid, home: checkSafeAbs(record.home, 'the recorded home') };
   const dataRoot = u ? runnerDataRoot(u, opts.dataDir) : null;
@@ -3454,7 +3464,7 @@ async function uninstall(sys, opts = {}) {
   const present = items.filter((i) => i.present());
   if (present.length === 0) {
     if (record && !dryRun) removeRootPath(sys, recordPath);
-    note(sys, `Nothing of runner ${name} is left on this computer.`);
+    note(sys, `Nothing of the Guildwise app ${name} is left on this computer.`);
     if (
       mode === 'dedicated' &&
       !L.instance &&
@@ -3466,12 +3476,12 @@ async function uninstall(sys, opts = {}) {
       if (me && lstatOf(sys, path.posix.join(me.home, '.local/share/guildwise/runner')))
         note(
           sys,
-          `A runner runs as ${me.name}: run \`sudo ${SELF_PATH} uninstall --user ${me.name}\` to remove it.`,
+          `A Guildwise app runs as ${me.name}: run \`sudo ${SELF_PATH} uninstall --user ${me.name}\` to remove it.`,
         );
     }
     return 0;
   }
-  note(sys, `Will be removed (runner ${name}${L.instance ? `, instance ${L.instance}` : ''}):`);
+  note(sys, `Will be removed (the Guildwise app ${name}${L.instance ? `, instance ${L.instance}` : ''}):`);
   for (const i of present) note(sys, `  - ${i.label}`);
   note(sys, 'Stays on this computer:');
   for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);
@@ -3482,7 +3492,7 @@ async function uninstall(sys, opts = {}) {
     note(sys, 'Dry run: nothing was changed.');
     return 0;
   }
-  const answer = String(await sys.ask(`Type ${UNINSTALL_WORD} to remove runner ${name}: `)).trim();
+  const answer = String(await sys.ask(`Type ${UNINSTALL_WORD} to remove the Guildwise app ${name}: `)).trim();
   if (answer !== UNINSTALL_WORD) {
     note(sys, 'Nothing was changed.');
     return 1;
@@ -3532,7 +3542,7 @@ async function uninstall(sys, opts = {}) {
   }
   removeRootPath(sys, recordPath);
   removeIfEmpty(sys, STATE_DIR);
-  note(sys, `Runner ${name} is removed.`);
+  note(sys, `The Guildwise app ${name} is removed.`);
   for (const s of ctx.servers)
     note(
       sys,
@@ -3544,7 +3554,7 @@ async function uninstall(sys, opts = {}) {
   for (const s of staysList(sys, L, ctx)) note(sys, `  - ${s}`);
   note(
     sys,
-    `To install again: run the installer command from the server's Add a workstation page${L.instance ? ` (the same --instance ${L.instance} works)` : ''}.`,
+    `To install again: run the install command from the Add a computer page of the server${L.instance ? ` (the same --instance ${L.instance} works)` : ''}.`,
   );
   return 0;
 }
@@ -3562,12 +3572,12 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   user create
   service install [--runner-root <dir>] [--ca-file <pem>] [--start]
                   [--merge-check-cpu <n>%] [--merge-check-memory <n>G] | service remove
-  command install | command remove   (/usr/local/bin/<runner user>: runs the runner as its user; exit 3: a file of
+  command install | command remove   (/usr/local/bin/<app user>: runs the Guildwise app as its user; exit 3: a file of
                                       that name that is not a Guildwise command was left as it is)
   docker rootless|none [--user <name>]
   docker host --accept-root-equivalent [--desktop-socket /Users/<u>/.docker/run/docker.sock (macOS)]
   docker shared --docker-socket <path> --accept-shared-daemon
-                                 then, as the runner user: <runner command> policy record-shared-docker
+                                 then, as the app user: <app command> policy record-shared-docker
   cleanup-legacy [--data-dir <dir>]
   readers add|remove <user> [--path <clones folder>]
   migrate-user [--from <user>] [--to <user>] [--data-dir <dir>] | migrate-user --finish
@@ -3583,7 +3593,7 @@ const USAGE = `usage: sudo ${SELF_PATH} <command> [options]
   uninstall [--user <person> [--data-dir <dir>]]   (shows the list, then asks you to type UNINSTALL; root even for --dry-run)
 desktop app: --progress-file <name> on fix and service start|stop|restart (/var/run/guildwise-app/<name>.jsonl)
 every command: --dry-run (print what would change; changes nothing)
-every command: --instance <name> for a named runner (user, service, CA, Docker of guildwise-runner-<name>)`;
+every command: --instance <name> for a named Guildwise app (user, service, CA, Docker of guildwise-runner-<name>)`;
 
 const OPTIONS = {
   'dry-run': { type: 'boolean' },

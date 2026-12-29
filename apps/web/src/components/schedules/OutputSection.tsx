@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { useWorkstationIntegrations } from '../../api/queries/integrations.ts';
 import { emptyOutput, type OutputDraft, WEBHOOK_FORMAT_LABEL } from '../../lib/schedules.ts';
+import { serviceLink } from '../../lib/service-home.ts';
 import { Button, Select, TextInput } from '../ui.tsx';
 
 const KIND_LABEL: Record<OutputDraft['kind'], string> = {
@@ -60,7 +61,13 @@ function ConnectionPicker({
         ))}
       </Select>
       {d.workstationId && connected.length === 0 && !data.isLoading && (
-        <Link className="text-sm text-accent underline sm:col-span-2" to="/integrations">
+        <Link
+          className="text-sm text-accent underline sm:col-span-2"
+          to={serviceLink(d.workstationId, d.kind === 'whatsapp' ? 'whatsapp' : 'google-sheets', {
+            connect: true,
+          })}
+          data-testid="output-connect-link"
+        >
           Open the Integrations page
         </Link>
       )}

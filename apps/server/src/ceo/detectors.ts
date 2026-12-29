@@ -282,7 +282,7 @@ export async function detectEnvWaits(db: Queryable, now: Date): Promise<Detected
       count: 1,
       subject: {
         title: `${w.ref} has waited more than ${w.alert_min} minutes for a free test environment on ${w.ws_name}`,
-        detail: 'It starts by itself when an environment on that workstation stops.',
+        detail: 'It starts by itself when an environment on that computer stops.',
         cardId: w.card_id,
         cardRef: w.ref,
         projectKey: w.key,
@@ -379,7 +379,7 @@ export async function detectHygiene(db: Queryable): Promise<Detected[]> {
         f.kind === 'dirty_worktree'
           ? `Leftover worktree with changes on ${f.workstation_name}`
           : `${HYGIENE_PROBLEM_LABEL[f.kind as HygieneProblemKind] ?? f.kind}: ${f.subject_name}`,
-      detail: `${f.detail}${f.files?.length ? ` Files: ${(f.files as string[]).slice(0, 8).join(', ')}${f.files.length > 8 ? ', ...' : ''}.` : ''} (workstation ${f.workstation_name})`,
+      detail: `${f.detail}${f.files?.length ? ` Files: ${(f.files as string[]).slice(0, 8).join(', ')}${f.files.length > 8 ? ', ...' : ''}.` : ''} (computer ${f.workstation_name})`,
       ...(f.project_key ? { projectKey: f.project_key } : {}),
     },
     evidence: { kind: f.kind, workstationId: f.workstation_id, subject: f.subject, files: f.files },

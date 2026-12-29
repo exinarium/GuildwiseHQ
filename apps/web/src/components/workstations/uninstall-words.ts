@@ -134,7 +134,7 @@ export const UNINSTALL_WORDS = {
   runsAs: 'Runs as',
   dedicated: 'Its own user',
   person: 'My own user',
-  instanceLabel: 'Runner name (only if it was installed with --instance)',
+  instanceLabel: 'Install name (only if it was installed with --instance)',
   instanceRule: 'Lowercase letters, digits and inner dashes, at most 15 characters.',
   personLabel: 'Your user name on that computer',
   personRule: 'The user name you sign in with on that computer, in lowercase (not root).',
@@ -145,24 +145,25 @@ export const UNINSTALL_WORDS = {
     `Run it in PowerShell on ${name}, signed in as the Windows user who set up Guildwise:`,
   dryRun: 'To only see the list first:',
   copy: 'Copy',
-  passwordUnix: 'It asks for your administrator password. Agents and the runner’s own user cannot start it.',
+  passwordUnix:
+    'It asks for your administrator password. Agents and the Guildwise app’s private space cannot start it.',
   passwordWindows:
-    'It runs as the administrator (root) inside Guildwise’s own Linux. Agents and the runner’s own user cannot start it.',
+    'It runs as the administrator (root) inside Guildwise’s own Linux. Agents and the Guildwise app’s private space cannot start it.',
   listsFirst:
     'It first lists what it removes and what stays, then asks you to type UNINSTALL. With --dry-run it only shows the list and changes nothing.',
   localWork:
     'It warns by name about work that exists only on this computer: agents working now, commits not pushed and unsaved files. It stops unless you also type LOSE WORK.',
   stays:
-    'Homebrew, Node, git, Docker Desktop, Claude Code and your other programs stay, and so do your own folders. Another named runner on this computer is not touched.',
-  staysPerson: 'You and your home folder stay; only the runner’s own files go.',
+    'Homebrew, Node, git, Docker Desktop, Claude Code and your other programs stay, and so do your own folders. Another named install of the Guildwise app on this computer is not touched.',
+  staysPerson: 'You and your home folder stay; only the Guildwise app’s own files go.',
   retireBefore:
     'It stops Guildwise and forgets the pairing on the computer, but it cannot tell Guildwise. Afterwards, retire',
   retireAfter: 'on the Computers page, so its agents and cards move on.',
   again: 'Run it again if it was interrupted: it finishes what was left.',
   windowsAfter: 'When it has finished:',
-  unregister: 'Remove the runner’s own Linux:',
+  unregister: 'Remove Guildwise’s own Linux:',
   unregisterWarn:
-    'This deletes everything still inside it, also any runner you installed there with a name. It never touches your own Linux distributions.',
+    'This deletes everything still inside it, also any named install of the Guildwise app there. It never touches your other Linux systems in WSL.',
   ownDistro: (distro: string) => `Guildwise ran inside your ${distro}. It stays, without Guildwise.`,
   task: 'Delete the task that kept it running:',
   taskOr: `or delete ${RUNNER_TASK} in Task Scheduler.`,
@@ -172,7 +173,7 @@ export const UNINSTALL_WORDS = {
   codespaces: 'Delete the codespace on GitHub, then retire',
   onComputers: 'on the Computers page.',
   sharedWindows:
-    'Other runners on this PC can share Guildwise’s own Linux and its start-up task: they stay. To remove them too, uninstall each runner, then use the steps for the runner without a name.',
+    'Other installs of the Guildwise app on this PC can share Guildwise’s own Linux and its start-up task: they stay. To remove them too, uninstall each one, then use the steps for the install without a name.',
   appTitle: 'Remove the Guildwise app',
   appFirst: 'Removing the app does not remove Guildwise from the computer: run the command above first.',
   readMore: 'Read more',

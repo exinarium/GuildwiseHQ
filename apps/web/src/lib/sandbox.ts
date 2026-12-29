@@ -4,19 +4,20 @@ import { type RoleForRuntimeCheck, type RuntimeInfo, writeLimitPlacement } from 
 export const SANDBOX_DOCS_URL =
   'https://github.com/exinarium/GuildwiseHQ/blob/main/docs/RUNNER.md#windows-run-the-runner-inside-wsl2';
 
-const CONSEQUENCE = 'an agent could read files your user can read, including the runner token.';
+const CONSEQUENCE =
+  'an agent could read any file your user can read, including the access key of the Guildwise app.';
 
 /** What to do about it, by the cause the runner reported (platform, config `off`, missing tools, test override). */
 export function sandboxAdvice(reason?: string | null): string {
   const r = reason ?? '';
   if (/override/i.test(r)) return 'This state is forced by a test override.';
-  if (/\bwindows\b/i.test(r)) return 'Run the runner in WSL2 to sandbox it.';
-  if (/bwrap|socat/i.test(r)) return 'Install bubblewrap and socat to sandbox it.';
+  if (/\bwindows\b/i.test(r)) return 'Run the Guildwise app in WSL2 to give it a private space.';
+  if (/bwrap|socat/i.test(r)) return 'Install bubblewrap and socat to give it a private space.';
   if (/sandbox-exec|seatbelt/i.test(r))
-    return 'On macOS the runner needs /usr/bin/sandbox-exec to sandbox it.';
+    return 'On macOS the Guildwise app needs /usr/bin/sandbox-exec for its private space.';
   if (/"off"/.test(r))
-    return 'Set the runtime sandbox back to "required" in the runner config to sandbox it.';
-  return 'Run the runner in WSL2, or on Linux with bubblewrap and socat, to sandbox it.';
+    return 'Set "sandbox" back to "required" in the Guildwise app\'s config.json to turn the private space back on.';
+  return 'Run the Guildwise app in WSL2, or on Linux with bubblewrap and socat, to give it a private space.';
 }
 
 /** The default consequence sentence (cause unknown). */
@@ -26,9 +27,9 @@ export const UNSANDBOXED_CONSEQUENCE = `${CONSEQUENCE} ${sandboxAdvice(null)}`;
 export const unsandboxedConsequence = (reason?: string | null): string =>
   `${CONSEQUENCE} ${sandboxAdvice(reason)}`;
 
-/** The sentence shown on an agent card: `Runs without an OS sandbox on <workstation>: ...`. */
+/** The sentence shown on an agent card: `Runs without a private space on <computer>: ...`. */
 export const agentWarning = (workstation: string, reason?: string | null): string =>
-  `Runs without an OS sandbox on ${workstation}: ${reason ? unsandboxedConsequence(reason) : UNSANDBOXED_CONSEQUENCE}`;
+  `Runs without a private space on ${workstation}: ${reason ? unsandboxedConsequence(reason) : UNSANDBOXED_CONSEQUENCE}`;
 
 export const unsandboxedRuntimes = (runtimes: RuntimeInfo[]): RuntimeInfo[] =>
   runtimes.filter((r) => r.sandbox === 'unsandboxed');

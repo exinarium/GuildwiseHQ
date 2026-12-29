@@ -185,7 +185,7 @@ export async function requestHygiene(
   const ws = await one(tx, `SELECT name FROM workstations WHERE id=$1 AND status='active'`, [
     input.workstationId,
   ]);
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const spec = await hygieneSpecFor(tx, input.workstationId, input.trigger);
   if (spec.repos.length === 0) return null;
   const { requestId } = await createDevOpsRequestIn(ctx, tx, {
@@ -215,7 +215,7 @@ export async function runHygieneNow(
       `SELECT w.user_id, ${HAS_DEVOPS} AS has_devops FROM workstations w WHERE w.id=$1 AND w.status='active'`,
       [workstationId],
     );
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     if (!ws.has_devops) throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
     const res = await requestHygiene(ctx, tx, {
       workstationId,
@@ -243,7 +243,7 @@ export async function setHygieneInterval(
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [
       workstationId,
     ]);
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     await ctx.store.append(
       [
         {
@@ -423,7 +423,7 @@ export async function workingBranchQuestionEvents(
       ? `Keep ${current} as the working branch of ${where}${q.because ? ` for ${q.because}` : ''}, or use another branch?`
       : `Which branch is the working branch of ${where}?`;
   const doing = q.missing
-    ? `The runner could not start ${q.missing.cardRef}: working branch '${q.missing.base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}. ${q.missing.createFailed ? `The runner tried to create it from the default branch and could not: ${q.missing.createFailed}. ` : 'The runner could not tell which branch to create it from. '}Cards on this repository are retried with a growing pause until the branch is set.`
+    ? `The Guildwise app could not start ${q.missing.cardRef}: working branch '${q.missing.base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}. ${q.missing.createFailed ? `The Guildwise app tried to create it from the default branch and could not: ${q.missing.createFailed}. ` : 'The Guildwise app could not tell which branch to create it from. '}Cards on this repository are retried with a growing pause until the branch is set.`
     : current
       ? `Confirming the working branch of ${where}${q.because ? ` because of ${q.because}` : ''}. Hygiene commits and pushes unsaved work to this branch and agents merge their cards into it.${q.reason === 'phase' ? ' A branch you name here applies to this phase only; the repository keeps its default and uses it again when the phase is done.' : ''}`
       : `Repository hygiene found no confirmed working branch for ${where}, so it did not commit or push anything. ${
@@ -728,7 +728,7 @@ export async function hygieneReportEvents(
     const deskItemId = randomUUID();
     const stored =
       sw.branch || sw.stash
-        ? `Unsaved edits in ${spec1.name} (${sw.files.length} file${sw.files.length === 1 ? '' : 's'}) were stored safely on that workstation ${sw.stash ? `in a git stash (git stash list: '${sw.stash}')` : `on the branch ${sw.branch}${sw.pushed ? ' and uploaded' : ''}`}. Nothing was changed in your files and nothing reached the working branch.`
+        ? `Unsaved edits in ${spec1.name} (${sw.files.length} file${sw.files.length === 1 ? '' : 's'}) were stored safely on that computer ${sw.stash ? `in a git stash (git stash list: '${sw.stash}')` : `on the branch ${sw.branch}${sw.pushed ? ' and uploaded' : ''}`}. Nothing was changed in your files and nothing reached the working branch.`
         : `Unsaved edits in ${spec1.name} were left alone.`;
     const skipped = sw.skipped.length
       ? ` ${sw.skipped.length} file${sw.skipped.length === 1 ? ' that looks' : 's that look'} like a password or key (${sw.skipped.slice(0, 5).join(', ')}) ${sw.skipped.length === 1 ? 'was' : 'were'} not copied.`
@@ -778,7 +778,7 @@ export async function hygieneReportEvents(
       if (!card) continue;
       const where = [
         c.origin ? 'origin' : '',
-        c.local ? 'this workstation' : '',
+        c.local ? 'this computer' : '',
         c.worktree ? 'its worktree' : '',
       ]
         .filter(Boolean)
@@ -846,7 +846,7 @@ export async function hygieneReportEvents(
           kind: 'alert',
           subkind: DESK_SUBKIND.savedWork,
           title: `${rw.branch} in ${spec1.name} was rewritten on the remote; your commits are kept aside`,
-          body: `Someone force-updated ${rw.branch} on the remote, so repository hygiene moved the local ${rw.branch} to match it instead of merging the old commits back in (nothing was pushed to ${rw.branch}). ${rw.commits.length} local commit${rw.commits.length === 1 ? ' was' : 's were'} never on the remote and ${rw.commits.length === 1 ? 'is' : 'are'} kept in a stash entry on that workstation (no branch, nothing uploaded; recover with: git branch <name> stash@{n}^1, see git stash list):\n${rw.commits.map((c) => `- ${c}`).join('\n')}\n\nCherry-pick what you still want onto ${rw.branch}.`,
+          body: `Someone force-updated ${rw.branch} on the remote, so repository hygiene moved the local ${rw.branch} to match it instead of merging the old commits back in (nothing was pushed to ${rw.branch}). ${rw.commits.length} local commit${rw.commits.length === 1 ? ' was' : 's were'} never on the remote and ${rw.commits.length === 1 ? 'is' : 'are'} kept in a stash entry on that computer (no branch, nothing uploaded; recover with: git branch <name> stash@{n}^1, see git stash list):\n${rw.commits.map((c) => `- ${c}`).join('\n')}\n\nCherry-pick what you still want onto ${rw.branch}.`,
           options: [],
           blocking: false,
           pinned: false,
@@ -1102,7 +1102,7 @@ export async function leftoverContainersDeskEvents(
     return `- ${f.name} — ${f.image} — ${days} days old — ${f.state || 'unknown state'} — ${f.ports.join(', ') || 'no ports'} — ${WHY_TEXT[f.why]} (${f.detail})${labels ? ` — ${labels}` : ''}`;
   });
   const title =
-    `${findings.length} leftover container${findings.length === 1 ? '' : 's'} on a workstation`.slice(0, 280);
+    `${findings.length} leftover container${findings.length === 1 ? '' : 's'} on a computer`.slice(0, 280);
   const body = `${lines.join('\n')}\n\nHygiene never removes a container without a DevOps request label. Remove one with \`docker rm -f <name>\` if you do not need it.`;
   if (open) {
     const prev = (
@@ -1192,7 +1192,7 @@ export async function notPushedDeskEvents(
             kind: 'alert',
             subkind: DESK_SUBKIND.notPushed,
             title: `${wb} in ${spec1.name} was not pushed (${r.notPushedSha.slice(0, 10)})`.slice(0, 300),
-            body: `Repository hygiene did not push ${wb} in ${spec1.name}: ${r.notPushed ?? 'the runner did not make or record its tip'}. If that commit is yours, push it yourself.`,
+            body: `Repository hygiene did not push ${wb} in ${spec1.name}: ${r.notPushed ?? 'the Guildwise app did not make or record its tip'}. If that commit is yours, push it yourself.`,
             options: [],
             blocking: false,
             pinned: false,

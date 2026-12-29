@@ -96,7 +96,7 @@ import {
   useToast,
 } from '../components/ui.tsx';
 import { WorkingBranchQuestion } from '../components/WorkingBranchQuestion.tsx';
-import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
+import { HeldApproveControls, WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import {
   answerChoicesOf,
@@ -114,11 +114,12 @@ import {
 } from '../lib/desk.ts';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf } from '../lib/integrations.ts';
 import { lastGood } from '../lib/lastGood.ts';
 import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { currentEndpoint } from '../lib/push.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
 import { DESK_WORDS } from './desk/words.ts';
@@ -561,7 +562,13 @@ function DeskItemView({
           </Button>
         </div>
       </div>
-      {isCeoDecision(item) ? <CeoDecisionItem item={item} /> : <DeskItem item={item} />}
+      {/* Keyed by id only: another item starts with its own state, a refetch of the same item keeps what is typed.
+          The key is on the inner item, not on this view, so Previous/Next stay mounted and keep focus. */}
+      {isCeoDecision(item) ? (
+        <CeoDecisionItem key={item.id} item={item} />
+      ) : (
+        <DeskItem key={item.id} item={item} />
+      )}
     </div>
   );
 }
@@ -774,13 +781,50 @@ export function DeskListRow({
   );
 }
 
-/** Ada's recommendation as stored on the item, or one muted line when there is none (never an empty box). */
+/**
+ * Which one recommendation an open item shows: Ada's own box, the server's recommended line, the line that says there
+ * is none, or that line with the standing fact of the step ('fact': a default that is not advice). Never two.
+ */
+export function recommendationShown(item: DeskItemDto): 'ada' | 'line' | 'fact' | 'none' {
+  if (item.ceo?.recommendation) return 'ada';
+  const d = item.decision;
+  if (d?.recommended && d.choices.some((c) => c.id === d.recommended?.choiceId))
+    return d.recommended.fact ? 'fact' : 'line';
+  return 'none';
+}
+
+/**
+ * Ada's recommendation as stored on the item, or one muted line when nobody recommends (never an empty box). Nothing
+ * when the recommended line shows the server's recommendation instead.
+ */
 export function AdaRecommends({ item, box = true }: { item: DeskItemDto; box?: boolean }) {
-  if (item.ceo?.recommendation) return box ? <CeoRecommendation item={item} /> : null;
-  if (item.status !== 'open') return null;
+  const shown = recommendationShown(item);
+  if (shown === 'ada') return box ? <CeoRecommendation item={item} /> : null;
+  if (item.status !== 'open' || shown === 'line') return null;
+  if (item.subkind === DESK_SUBKIND.workstationHold) return <HoldNoRecommendation item={item} />;
   return (
     <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
       {DESK_WORDS.noRecommendation}
+      {shown === 'fact' && ` ${item.decision?.recommended?.reason ?? ''}`}
+    </p>
+  );
+}
+
+/** A step that waits for an approval on a computer, with no recommendation: what it does, and that nothing runs yet. */
+function HoldNoRecommendation({ item }: { item: DeskItemDto }) {
+  const h = item.hold;
+  const computer =
+    h?.workstationName ?? (typeof item.data?.workstationName === 'string' ? item.data.workstationName : null);
+  const what = (h?.summary ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.\s]+$/, '')
+    .slice(0, 300);
+  return (
+    <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
+      {DESK_WORDS.holdNoRecommendation}{' '}
+      {what && `${DESK_WORDS.holdWhatItDoes(what, h?.card?.ref ?? null, computer)} `}
+      {DESK_WORDS.holdNothingRuns(computer)}
     </p>
   );
 }
@@ -1084,8 +1128,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
 /** Dismiss asks first: it closes the item without an answer and tells the asker. */
 /**
  * "Sign in from the web" on the two workstation sign-in notices. The server may carry `data.workstationId` and
- * `data.key` (`mcp_signin:<workstation>:<server>`) on the item; without them the link goes to /integrations, which picks
- * the workstation.
+ * `data.key` (`mcp_signin:<workstation>:<server>`) on the item. AI sign-ins go to Settings > AI accounts, MCP servers to
+ * the computer's Integrations page; without a computer the page picks it.
  */
 function SignInFromWeb({ item }: { item: DeskItemDto }) {
   const data = (item as { data?: { workstationId?: string; key?: string } }).data;
@@ -1109,7 +1153,7 @@ function SignInFromWeb({ item }: { item: DeskItemDto }) {
   return (
     <p className="mt-2 text-sm">
       <Link
-        to={integrationsLink(data?.workstationId, focus, { connect: !mcp || !!server })}
+        to={serviceLink(data?.workstationId, focus, { connect: !mcp || !!server })}
         className="text-brand-text underline"
         data-testid="desk-sign-in-web"
       >
@@ -1543,6 +1587,9 @@ export function ToolDeskItem({ item }: { item: DeskItemDto }) {
   const data = item.data ?? {};
   const onList = data.onList === true;
   const needsPasskey = data.needsPasskey === true;
+  const computer = typeof data.workstationName === 'string' ? data.workstationName : 'the computer';
+  // the hold the tool waits on, given only to the computer's owner while it is open
+  const hold = needsPasskey && item.hold?.open ? item.hold : null;
   const decide = (resolution: 'approved' | 'rejected') =>
     resolve.mutate(
       { id: item.id, body: { resolution } },
@@ -1551,6 +1598,11 @@ export function ToolDeskItem({ item }: { item: DeskItemDto }) {
         onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not answer this item'),
       },
     );
+  const notNow = (
+    <Button variant="secondary" disabled={resolve.isPending} onClick={() => decide('rejected')}>
+      Not now
+    </Button>
+  );
   return (
     <div className="mt-4 flex flex-col gap-3" data-testid="desk-tool">
       <div className="text-xs font-medium uppercase tracking-wide text-subtle">Tool install</div>
@@ -1566,7 +1618,12 @@ export function ToolDeskItem({ item }: { item: DeskItemDto }) {
         {needsPasskey ? (
           <>
             <span className="font-medium">Needs your passkey</span>
-            <span className="text-subtle"> Approve it on the computer with your passkey.</span>
+            <span className="text-subtle">
+              {' '}
+              {hold
+                ? `Approve it on ${computer}: run the command there, or use your passkey.`
+                : `Only the person whose computer it is can approve it, on ${computer}.`}
+            </span>
           </>
         ) : (
           <>
@@ -1579,19 +1636,24 @@ export function ToolDeskItem({ item }: { item: DeskItemDto }) {
         )}
       </div>
       <ErrorBox error={resolve.error} />
-      <div className="flex gap-2">
-        <Button
-          variant="primary"
-          disabled={needsPasskey}
-          loading={resolve.isPending}
-          onClick={() => decide('approved')}
-        >
-          Approve
-        </Button>
-        <Button variant="secondary" disabled={resolve.isPending} onClick={() => decide('rejected')}>
-          Not now
-        </Button>
-      </div>
+      {hold ? (
+        // one question, one place: the computer's approve command and passkey sit on the tool item itself
+        <div className="flex flex-col gap-3" data-testid="desk-tool-hold">
+          <HeldApproveControls hold={hold}>{notNow}</HeldApproveControls>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <Button
+            variant="primary"
+            disabled={needsPasskey}
+            loading={resolve.isPending}
+            onClick={() => decide('approved')}
+          >
+            Approve
+          </Button>
+          {notNow}
+        </div>
+      )}
     </div>
   );
 }
@@ -2004,13 +2066,14 @@ function localStepBlock(item: { subkind?: string | null; data?: { command?: stri
 /** The one recommended choice of an open item and its one-line reason (who recommends: Ada, the asker or the rule). */
 export function RecommendedLine({ item }: { item: DeskItemDto }) {
   const d = item.decision;
-  if (!d) return null;
-  const choice = d.choices.find((c) => c.id === d.recommended.choiceId);
+  const rec = d?.recommended;
+  if (!d || !rec || recommendationShown(item) !== 'line') return null;
+  const choice = d.choices.find((c) => c.id === rec.choiceId);
   if (!choice) return null;
   const who =
-    d.recommended.by === 'ada'
+    rec.by === 'ada'
       ? 'Ada recommends'
-      : d.recommended.by === 'asker'
+      : rec.by === 'asker'
         ? `Recommended by ${item.askedBy.agentName ?? item.askedBy.userName ?? 'the asker'}`
         : 'Recommended';
   return (
@@ -2018,7 +2081,7 @@ export function RecommendedLine({ item }: { item: DeskItemDto }) {
       <span className="font-medium text-fg">
         {who}: {choice.label}.
       </span>{' '}
-      {d.recommended.reason}
+      {rec.reason}
     </p>
   );
 }

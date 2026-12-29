@@ -9,7 +9,7 @@ export const RELEASE_SHIP_STUCK_GRACE_SECONDS = 120;
 export const RELEASE_SHIP_OFFLINE_SECONDS = 1800;
 
 export const RELEASE_SHIP_LOST_TEXT =
-  'The workstation stopped answering while it prepared the release commit (it went offline, was removed or lost the request) and never reported a result. If the commit was already pushed, Retry recognises it and makes nothing twice.';
+  'The computer stopped answering while it prepared the release commit (it went offline, was removed or lost the request) and never reported a result. If the commit was already pushed, Retry recognises it and makes nothing twice.';
 
 /**
  * No `release.ship` of the ship (alias `s`) can still produce a result: none is pending or sent on an active workstation

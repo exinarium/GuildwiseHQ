@@ -40,6 +40,21 @@ const acct = (extra: object = {}) => ({
   ...extra,
 });
 
+/** Picks a role in the hire sheet by clicking its tile. The radio itself is sr-only (1 px, absolutely placed), so a forced
+ * click on it lands on whatever tile sits at that pixel; the tile is the label that holds the radio. */
+const pickRole = async (sheet: ReturnType<Page['getByRole']>, name: string) => {
+  const radio = sheet.getByRole('radio', { name, exact: true }).first();
+  const tile = sheet
+    .locator('label')
+    .filter({ has: page.getByRole('radio', { name, exact: true }) })
+    .first();
+  // the sheet can re-render right after it opens; retry until the role is really chosen
+  await expect(async () => {
+    await tile.click();
+    await expect(radio).toBeChecked({ timeout: 1000 });
+  }).toPass();
+};
+
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
   await inviteAndAccept(admin, TEAMER);
@@ -81,17 +96,17 @@ test('the hire sheet shows only role, name and project; three fields hire with d
   await expect(sheet.getByText('Works on')).toBeVisible();
   await expect(sheet.getByTestId('hire-more')).not.toHaveAttribute('open', '');
   await expect(sheet.getByLabel('Effort')).toBeHidden();
-  await sheet
-    .getByRole('radio', { name: /Tester/ })
-    .first()
-    .check({ force: true });
+  await pickRole(sheet, 'Tester');
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByTestId('team-tile-Kestrel')).toBeVisible();
   await expect(page.getByTestId('team-tile-Kestrel').getByTestId('team-activity')).toContainText('Free');
-  const row = (await q('SELECT workstation_id, effort FROM agents WHERE name=$1', ['Kestrel']))[0] as any;
+  const row = (
+    await q('SELECT workstation_id, effort, role_key FROM agents WHERE name=$1', ['Kestrel'])
+  )[0] as any;
   expect(row.workstation_id).toBe(workstationId);
+  expect(row.role_key).toBe('tester');
   expect(row.effort).toBe('medium'); // the role's default
 });
 
@@ -101,12 +116,7 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   const sheet = page.getByRole('form', { name: 'Hire an agent' });
   const more = sheet.getByText('More roles', { exact: true });
   if (await more.isVisible()) await more.click();
-  // the sheet can re-render right after it opens; retry until the role is really chosen
-  const builder = sheet.getByRole('radio', { name: /Builder/ }).first();
-  await expect(async () => {
-    await builder.check({ force: true });
-    await expect(builder).toBeChecked({ timeout: 1000 });
-  }).toPass();
+  await pickRole(sheet, 'Builder');
   await sheet.getByLabel('Name', { exact: true }).fill('Kestrel');
   await sheet.getByText('Model, effort, computer').click();
   await sheet.getByLabel('Effort').selectOption('high');
@@ -118,7 +128,10 @@ test('opening more and choosing values hires with exactly those; a taken name fa
   await sheet.getByLabel('Name', { exact: true }).fill('Falcon');
   await sheet.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const row = (await q('SELECT effort, workstation_id FROM agents WHERE name=$1', ['Falcon']))[0] as any;
+  const row = (
+    await q('SELECT effort, workstation_id, role_key FROM agents WHERE name=$1', ['Falcon'])
+  )[0] as any;
+  expect(row.role_key).toBe('builder');
   expect(row.effort).toBe('high');
   expect(row.workstation_id).toBe(workstationId);
 });
@@ -196,7 +209,7 @@ test('AI plan capacity: a known plan shows its number on the Team page and the A
   await setRuntimes([acct()]);
   await page.goto('/team');
   await expect(page.getByTestId('team-capacity')).toContainText('of 3 seats busy');
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   await expect(page.getByTestId('account-plan-line').first()).toContainText(
     'Claude Max 5x · 3 agents at once',
   );
@@ -212,7 +225,7 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
     page.getByTestId('team-capacity').getByRole('link', { name: 'Choose your plan' }),
   ).toBeVisible();
 
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   const picker = page.getByTestId('plan-picker');
   await expect(picker).toContainText('Which Claude plan is this?');
   await picker.getByRole('radio', { name: /Ultra \(Max 20x\)/ }).check();
@@ -224,7 +237,7 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
   await expect(page.getByTestId('team-capacity')).toContainText('of 10 seats busy');
 
   // Change: pick another plan, then cancel leaves it as it is
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   await expect(page.getByTestId('estimate-note').first()).toBeVisible();
   await expect(page.getByTestId('shift-limit-link').first()).toHaveAttribute(
     'href',
@@ -247,7 +260,7 @@ test('AI plan capacity: an unreadable plan asks for a choice and the number foll
 
   // an API key sign-in reads as the API key row
   await setRuntimes([acct({ source: 'api_key', plan: undefined, planFacts: { apiKey: true } })]);
-  await page.goto(`/workstations/${workstationId}/integrations`);
+  await page.goto(`/settings/ai?computer=${workstationId}&service=claude-code`);
   await expect(page.getByTestId('account-plan-line').first()).toContainText('An API key · 4 agents at once');
   await page.goto('/team');
   await expect(page.getByTestId('team-capacity')).toContainText('of 4 seats busy');
@@ -343,13 +356,7 @@ test('write limit: the hire dialog disables the architect on a not-working runti
   const sheet = page.getByRole('form', { name: 'Hire an agent' });
   const more = sheet.getByText('More roles', { exact: true });
   if (await more.isVisible()) await more.click();
-  await expect(async () => {
-    await sheet
-      .getByRole('radio', { name: /Architect/ })
-      .first()
-      .check({ force: true });
-    await expect(sheet.getByRole('radio', { name: /Architect/ }).first()).toBeChecked({ timeout: 1000 });
-  }).toPass();
+  await pickRole(sheet, 'Architect');
   await sheet.getByLabel('Name', { exact: true }).fill('Wlui');
   await sheet.getByText('Model, effort, computer').click();
   await expect(sheet.getByText('the Seatbelt profile does not load').first()).toBeVisible();

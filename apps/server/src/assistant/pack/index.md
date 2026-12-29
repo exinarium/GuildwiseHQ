@@ -138,7 +138,7 @@ The help topics. A line without a mark is an in-app help article; a line marked 
 - Computers and the Guildwise app: What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and connecting git hosts.
 - Cloud computers (VPS and Codespaces): Run your agents on a server (VPS over SSH) or a GitHub Codespace instead of your own computer, with automatic pairing, sleeping when idle…
 - Setting up a computer: if something goes wrong: Setup troubleshooting: expired links, restart, permissions, git version, private space.
-- Integrations: Connect Claude, git hosts, Jira and MCP servers from the web.
+- Integrations: Connect issue trackers, MCP servers and delivery services from the web.
 - Converting a project: Converting from research to code or another workflow, what is kept, and the conversion process.
 - Chat with agents: Starting a chat with an agent, threads, asking the BA and archiving chats.
 - Writing to us: How to contact us, where to see your requests, what we receive with your message.

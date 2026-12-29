@@ -378,7 +378,7 @@ set_flag() {
 
 # --help / -h: the options, then exit 0 before anything is installed (release-readiness O6).
 print_help() {
-  printf '%s installer. Usage: install.sh [options]\n\nOptions:\n' "${APP_NAME}"
+  printf '%s setup. Usage: install.sh [options]\n\nOptions:\n' "${APP_NAME}"
   printf '  %s\n' "${OPTIONS_HELP//$'\n'/$'\n'  }"
   printf '\nRun without options to answer the questions one by one instead.\n'
 }
@@ -427,10 +427,10 @@ validate_flags() {
   case "${OPT_DOCKER}" in ''|rootless|host|shared|none) ;; *) bad_flag "--docker is rootless, host, shared or none (got ${OPT_DOCKER})." ;; esac
   case "${OPT_DEPLOY}" in ''|ask|off) ;; *) bad_flag "--deploy is ask or off (got ${OPT_DEPLOY})." ;; esac
   if [ "${OPT_DOCKER}" = host ] && [ "${OPT_ACCEPT_ROOT_EQ}" != 1 ]; then
-    bad_flag "--docker host makes the runner root-equivalent: it needs --accept-root-equivalent as well."
+    bad_flag "--docker host makes the Guildwise app root-equivalent: it needs --accept-root-equivalent as well."
   fi
   if [ "${OPT_DOCKER}" = shared ]; then
-    [ "${OPT_ACCEPT_SHARED}" = 1 ] || bad_flag "--docker shared lets the runner control every container on that daemon: it needs --accept-shared-daemon as well."
+    [ "${OPT_ACCEPT_SHARED}" = 1 ] || bad_flag "--docker shared lets the Guildwise app control every container on that daemon: it needs --accept-shared-daemon as well."
     [[ "${OPT_DOCKER_SOCKET}" =~ ^/(var/)?run/[A-Za-z0-9_-][A-Za-z0-9._-]*/docker\.sock$ ]] || bad_flag "--docker shared needs --docker-socket /run/<name>/docker.sock (got ${OPT_DOCKER_SOCKET:-nothing})."
   fi
   if [ -n "${OPT_DEVOPS_ORGS}" ] && [ "${OPT_DEVOPS_ORGS}" != none ]; then
@@ -457,7 +457,7 @@ validate_flags() {
     bad_flag "--allow-unsigned-from is an exact origin such as https://hq.example.com (got ${OPT_ALLOW_UNSIGNED_FROM})."
   fi
   if [ -n "${OPT_FROM_FILE}" ] && [ ! -f "${OPT_FROM_FILE}/manifest.json" ]; then
-    bad_flag "--from-file is a folder holding manifest.json, manifest.json.minisig and the runner .tgz (no manifest.json in ${OPT_FROM_FILE})."
+    bad_flag "--from-file is a folder holding manifest.json, manifest.json.minisig and the aom-runner-<version>.tgz of the Guildwise app (no manifest.json in ${OPT_FROM_FILE})."
   fi
   if [ -n "${OPT_CA_FILE}" ]; then
     if [ ! -f "${OPT_CA_FILE}" ] || [ ! -r "${OPT_CA_FILE}" ]; then
@@ -469,7 +469,7 @@ validate_flags() {
     [[ "${OPT_INSTANCE}" =~ ^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$ ]] ||
       bad_flag "--instance is a short name of lowercase letters, digits and inner dashes, at most 15 (got ${OPT_INSTANCE})."
     case "${OPT_INSTANCE}" in node|guildwise-admin|deploy-compose|docker) bad_flag "--instance ${OPT_INSTANCE} is a reserved name; pick another." ;; esac
-    [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--instance gives the runner its own dedicated user: it cannot go with --runner-user current."
+    [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--instance gives the Guildwise app a private space of its own: it cannot go with --runner-user current."
     OPT_RUNNER_USER=dedicated
     DEDICATED_USER="guildwise-runner-${OPT_INSTANCE}"
     # shellcheck disable=SC2034 # used by linux.sh
@@ -505,9 +505,9 @@ validate_app_flags() {
     bad_flag "--pairing-code is the code from the Computers page."
   fi
   if [ -n "${OPT_SERVER}" ] && [ "${OPT_SERVER%/}" != "${SERVER_URL}" ]; then
-    bad_flag "--server ${OPT_SERVER} is not the server this installer came from (${SERVER_URL})."
+    bad_flag "--server ${OPT_SERVER} is not the server this setup command came from (${SERVER_URL})."
   fi
-  [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--app always gives the runner its own account: it cannot go with --runner-user current."
+  [ "${OPT_RUNNER_USER}" = current ] && bad_flag "--app always gives the Guildwise app a private space of its own: it cannot go with --runner-user current."
   OPT_RUNNER_USER=dedicated
   OPT_YES=1
   [ -n "${OPT_PAIRING_CODE}" ] && PAIRING_CODE="${OPT_PAIRING_CODE}"
@@ -533,11 +533,11 @@ app_step_key() {
     "Checking this"*) printf 'system' ;;
     "Installing the baseline"|"Installing Node"*|"Xcode"*|"Homebrew"|"Checking Docker") printf 'tools' ;;
     "Administrator rights"*) printf 'admin' ;;
-    "Downloading the runner"|"Installing the runner"|"Installing Claude Code"|"Installing the PDF renderer") printf 'download' ;;
-    "Looking for an older runner"|"Runner user") printf 'user' ;;
+    "Downloading the Guildwise app"|"Installing the Guildwise app"|"Installing Claude Code"|"Installing the PDF renderer") printf 'download' ;;
+    "Looking for an older Guildwise app"|"Private space") printf 'user' ;;
     "Pairing with"*|Paired|Connected) printf 'pair' ;;
     "Setting local permissions") printf 'policy' ;;
-    "Starting the runner"*) printf 'service' ;;
+    "Starting the Guildwise app"*) printf 'service' ;;
     *) printf '%s' "$1" ;;
   esac
 }
@@ -558,8 +558,8 @@ app_finish() {
   # only a new computer gets the one safety choice in the app; a repair or re-run changes it with the passkey
   local first=""
   [ "${FRESH_POLICY}" = 1 ] && first="--first-choice"
-  if run_admin app-link --for-user "${OPT_FOR_USER}" ${first}; then report "app-link" ok "the app can reach the runner"
-  else die "Could not link the Guildwise app to the runner." "Press the button in the app again."; fi
+  if run_admin app-link --for-user "${OPT_FOR_USER}" ${first}; then report "app-link" ok "the app can reach this computer"
+  else die "Could not link the Guildwise app to this computer." "Press the button in the app again."; fi
   run_admin fix --needed >/dev/null 2>&1 || warn "Some administrator fixes did not finish; the app lists them."
 }
 
@@ -582,9 +582,9 @@ as_root() {
 ROOT_ACTIONS=(
   "install the baseline packages (build tools, git, curl, unzip, the Playwright/Chromium libraries, fonts, rootless Docker prerequisites)"
   "install the root-owned tools and the rootless Docker binaries in ${ADMIN_DIR}"
-  "create the runner user and its service; remove what 1.10.0 dropped (sudoers rules, a sealed sudo password)"
-  "set up the runner's Docker (a subordinate id range, an AppArmor profile where needed, lingering)"
-  "place the runner's short command in /usr/local/bin (owned by root; it runs the runner as its own user)"
+  "create the Guildwise app's private space (a user account of its own) and its service; remove what 1.10.0 dropped (sudoers rules, a sealed sudo password)"
+  "set up the Docker of the private space (a subordinate id range, an AppArmor profile where needed, lingering)"
+  "place the short command of the Guildwise app in /usr/local/bin (owned by root; it runs the Guildwise app in its private space)"
 )
 
 # A runner already lives on this computer: the dedicated user, its system service or LaunchDaemon, or files of a runner
@@ -611,13 +611,13 @@ link_preflight() {
 # step uses `sudo -n` and never asks again (owner 2026-11-21: "the user is busy authorizing everything once").
 authorize_once() {
   if [ "$(id -u)" -eq 0 ]; then AUTHORIZED=1; step_ok "Running as root: no separate authorization"; return; fi
-  have sudo || die "Administrator rights are needed once, and sudo is not installed." "Install sudo, or run the installer as root, then run the command again."
+  have sudo || die "Administrator rights are needed once, and sudo is not installed." "Install sudo, or run the setup command as root, then run the command again."
   say "    These steps need administrator rights, asked for once now:"
   local a; for a in "${ROOT_ACTIONS[@]}"; do say "      - ${a}"; done
   sudo -v || die "Administrator rights were not given." "Run the command again and enter your password when asked."
   # F3: a host that keeps no sudo timestamp (timestamp_timeout=0) would ask at every step
   sudo -n true 2>/dev/null ||
-    die "sudo keeps no authorization on this computer: run the installer as root (sudo bash <installer>)." "Run it as root this once; nothing else changes."
+    die "sudo keeps no authorization on this computer: run the setup command as root (sudo bash <installer>)." "Run it as root this once; nothing else changes."
   AUTHORIZED=1
   ( while kill -0 "$$" 2>/dev/null; do sleep 50; sudo -n -v >/dev/null 2>&1 || exit 0; done ) >/dev/null 2>&1 &
   SUDO_KEEPALIVE_PID=$!
@@ -816,18 +816,18 @@ stop_legacy_runner() {
   local pids
   pids="$(legacy_pids)"
   [ -n "${pids}" ] || return 0
-  note "Stopping the old runner (process $(printf '%s' "${pids}" | tr '\n' ' ')) ..."
+  note "Stopping the old Guildwise app (process $(printf '%s' "${pids}" | tr '\n' ' ')) ..."
   # shellcheck disable=SC2086 # one process id per word
   kill ${pids} 2>/dev/null || true
   # The install cannot go on while the old runner runs: no skip key, and the check below stops the install if it still runs.
-  wait_required "the old runner to stop" 10 no_legacy_pids && return 0
+  wait_required "the old Guildwise app to stop" 10 no_legacy_pids && return 0
   pids="$(legacy_pids)"
   [ -n "${pids}" ] || return 0
   # shellcheck disable=SC2086
   kill -9 ${pids} 2>/dev/null || true
   sleep 1
   pids="$(legacy_pids)"
-  [ -z "${pids}" ] || die "The old runner is still running (process $(printf '%s' "${pids}" | tr '\n' ' ')) after 10 seconds; the install cannot go on while it runs." "Stop the old runner yourself (or restart the computer), then run the installer again."
+  [ -z "${pids}" ] || die "The old Guildwise app is still running (process $(printf '%s' "${pids}" | tr '\n' ' ')) after 10 seconds; setup cannot go on while it runs." "Stop the old Guildwise app yourself (or restart the computer), then run the command again."
 }
 
 # write_quarantine_manifest <out file> <paths...>: every file and link with its size and sha256.
@@ -835,7 +835,7 @@ write_quarantine_manifest() {
   local out="$1" p f
   shift
   {
-    printf '# Old %s runner files, quarantined %s by the installer from %s.\n' "${APP_NAME}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${SERVER_URL}"
+    printf '# Old files of the Guildwise app, quarantined %s by the %s setup from %s.\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${APP_NAME}" "${SERVER_URL}"
     printf '# Nothing in old-runner.tgz was read or reused. Columns: type, size in bytes, sha256, path.\n'
     for p in "$@"; do
       find "${p}" \( -type f -o -type l \) -print 2>/dev/null | while IFS= read -r f; do
@@ -852,11 +852,11 @@ quarantine_paths() {
   local mode="$1" p
   shift
   for p in "$@"; do
-    case "${p}" in ""|/|"${HOME}"|"${HOME}/") die "Refusing to move ${p:-an empty path} away as an old runner folder." "Check AOM_RUNNER_HOME, then run the command again." ;; esac
+    case "${p}" in ""|/|"${HOME}"|"${HOME}/") die "Refusing to move ${p:-an empty path} away as an old Guildwise app folder." "Check AOM_RUNNER_HOME, then run the command again." ;; esac
   done
   if [ "${mode}" = remove ]; then
-    rm -rf -- "$@" || die "Could not remove the old runner files." "Remove them yourself: $*"
-    good "Removed the old runner: $*"
+    rm -rf -- "$@" || die "Could not remove the old Guildwise app files." "Remove them yourself: $*"
+    good "Removed the old Guildwise app: $*"
     return
   fi
   local base="${HOME}/.guildwise-quarantine" dir rel=() tar_mode=()
@@ -869,11 +869,11 @@ quarantine_paths() {
   # its folder are still readable only by you).
   if tar --version 2>/dev/null | grep -q 'GNU tar'; then tar_mode=(--mode='a-x,go-rwx'); fi
   (umask 077 && tar -C / -czf "${dir}/old-runner.tgz" ${tar_mode[@]+"${tar_mode[@]}"} -- "${rel[@]}") ||
-    die "Could not pack the old runner into ${dir}." "Nothing was removed. Free some disk space, then run the command again."
+    die "Could not pack the old Guildwise app into ${dir}." "Nothing was removed. Free some disk space, then run the command again."
   chmod 600 "${dir}/old-runner.tgz" "${dir}/MANIFEST.txt"
-  rm -rf -- "$@" || die "The old runner was packed into ${dir}, but the originals could not be removed." "Remove them yourself: $*"
+  rm -rf -- "$@" || die "The old Guildwise app was packed into ${dir}, but the originals could not be removed." "Remove them yourself: $*"
   QUARANTINE_DIR="${dir}"
-  good "Old runner moved to ${dir} (old-runner.tgz and MANIFEST.txt, readable only by you)"
+  good "The old Guildwise app was moved to ${dir} (old-runner.tgz and MANIFEST.txt, readable only by you)"
   note "Nothing from it is read or reused: no token, key, sealed sudo password, policy or clone. Delete the folder after you have looked at it."
 }
 
@@ -886,32 +886,32 @@ handle_legacy() {
   pids="$(legacy_pids)"
   if [ "${#found[@]}" -eq 0 ] && [ -z "${pids}" ]; then
     LEGACY_RESULT=none
-    step_ok "No older runner on this computer"
+    step_ok "No older Guildwise app on this computer"
     return
   fi
   v="$(existing_runner_version)"
-  what="runner files"; [ -n "${v}" ] && what="runner ${v}"
+  what="Guildwise app files"; [ -n "${v}" ] && what="Guildwise app ${v}"
   if [ -z "${mode}" ]; then
     if [ "${REQUIRE_SIGNED_RUNNERS}" != 1 ]; then
       LEGACY_RESULT=kept
-      step_ok "Found an existing ${what}: keeping it and its settings (to replace it instead, run the installer with --legacy quarantine)"
+      step_ok "Found an existing ${what}: keeping it and its settings (to replace it instead, run the setup command with --legacy quarantine)"
       return
     fi
     if existing_install_trusted; then
       LEGACY_RESULT=kept
-      step_ok "Found the signed runner ${v} this installer set up: keeping it (upgrading it if this server offers a newer one)"
+      step_ok "Found the signed Guildwise app ${v} that this setup installed: keeping it (upgrading it if this server offers a newer one)"
       return
     fi
     mode=quarantine
-    note "This server accepts only signed runners (${SIGNED_RUNNER_FLOOR} or newer, set up by this installer). The ${what} found here cannot be trusted, so it is stopped and replaced; nothing from it is reused."
+    note "This server accepts only signed releases of the Guildwise app (${SIGNED_RUNNER_FLOOR} or newer, installed by this setup). The ${what} found here cannot be trusted, so it is stopped and replaced; nothing from it is reused."
   else
     note "You asked to ${mode} the ${what} found here."
   fi
   stop_legacy_runner
   [ "${#found[@]}" -gt 0 ] && quarantine_paths "${mode}" "${found[@]}"
   if [ "${mode}" = remove ]; then LEGACY_RESULT=removed; else LEGACY_RESULT=quarantined; fi
-  warn "If sudo was granted to the old runner, change this user's password now: the old runner's sealed sudo password may be known."
-  step_ok "The old runner is stopped and ${LEGACY_RESULT}"
+  warn "If sudo was granted to the old Guildwise app, change this user's password now: its sealed sudo password may be known."
+  step_ok "The old Guildwise app is stopped and ${LEGACY_RESULT}"
 }
 
 # ---- the runner's account (R20) ------------------------------------------------------------------------------------------
@@ -926,21 +926,21 @@ choose_runner_user() {
   local mode="${OPT_RUNNER_USER}" kept_mine=0
   [ "${LEGACY_RESULT}" = kept ] && [ -n "$(existing_runner_version)" ] && kept_mine=1
   if [ "$(id -u)" -eq 0 ]; then
-    [ "${mode}" = current ] && die "The runner cannot run as root." "Run the installer as your normal user, or use --runner-user dedicated."
+    [ "${mode}" = current ] && die "The Guildwise app cannot run as root." "Run the setup command as your normal user, or use --runner-user dedicated."
     mode=dedicated
   elif [ -z "${mode}" ]; then
     if [ "${kept_mine}" = 1 ]; then mode=current; else mode=dedicated; fi
   fi
   if [ "${mode}" = dedicated ] && [ "${kept_mine}" = 1 ]; then
-    die "A runner is already installed for your own user (${H_RUNNER_ROOT})." "Keep it: run the installer with --runner-user current. Move it to the dedicated user: sudo ${ADMIN_HINT} migrate-user. Replace it: run the installer with --legacy quarantine."
+    die "The Guildwise app is already installed for your own user (${H_RUNNER_ROOT})." "Keep it: run the setup command with --runner-user current. Move it into a private space: sudo ${ADMIN_HINT} migrate-user. Replace it: run the setup command with --legacy quarantine."
   fi
   if [ "${mode}" = dedicated ]; then
     dedicated_supported
-    note "The runner gets its own user, ${DEDICATED_USER}: no sudo, not in the docker group, its own clones of your repositories. Your folders stay yours; its work reaches you through git."
+    note "The Guildwise app gets a private space: its own user account ${DEDICATED_USER}, with no sudo, not in the docker group, and its own clones of your repositories. Your folders stay yours; its work reaches you through git."
   else
-    note "The runner runs as you ($(id -un)). To give it its own user instead: sudo ${ADMIN} migrate-user (after this install)."
+    note "The Guildwise app runs as you ($(id -un)). To give it a private space instead: sudo ${ADMIN} migrate-user (after this install)."
     if root_equivalent_user; then
-      warn "Your user can become root without a password (sudo without a password, or the docker group). A 1.10.0 runner refuses to start as such a user unless you accept it in the runner setup; the safer choice is --runner-user dedicated."
+      warn "Your user can become root without a password (sudo without a password, or the docker group). A Guildwise app of version 1.10.0 or newer refuses to start as such a user unless you accept it in the Guildwise app setup; the safer choice is --runner-user dedicated."
     fi
   fi
   RUNNER_MODE="${mode}"
@@ -962,13 +962,13 @@ node_platform() {
 install_admin_tools() {
   [ "${ADMIN_TOOLS_READY}" = 1 ] && return 0
   if [ "${STAGE_SIGNED}" != 1 ] && [ "${OPT_ALLOW_UNSIGNED_FROM}" != "${SERVER_URL}" ]; then
-    die "The root-owned tool guildwise-admin is installed only from a signed runner release, and this server's release is not signed." "Use --runner-user current, or on a test machine allow this server with --allow-unsigned-from ${SERVER_URL}."
+    die "The root-owned tool guildwise-admin is installed only from a signed release of the Guildwise app, and this server's release is not signed." "Use --runner-user current, or on a test machine allow this server with --allow-unsigned-from ${SERVER_URL}."
   fi
   as_root true || die "Administrator rights (sudo) are needed to install the root-owned tools in ${ADMIN_DIR}." "Ask an administrator, or use --runner-user current."
   local plat entry url sha f t ext src
   plat="$(node_platform)" || die "There is no Node runtime for $(uname -s) $(uname -m)." "Use --runner-user current."
   entry="$(manifest_get "${STAGE_MANIFEST}" "node:${plat}")" ||
-    die "The runner release lists no Node runtime for ${plat}." "Ask your administrator to publish a release with one, or use --runner-user current."
+    die "The Guildwise app release lists no Node runtime for ${plat}." "Ask your administrator to publish a release with one, or use --runner-user current."
   url="${entry% *}"; sha="${entry##* }"
   if [ "$(cat "${ADMIN_DIR}/node/.sha256" 2>/dev/null)" != "${sha}" ]; then
     f="${STAGE_DIR}/node-runtime"
@@ -993,12 +993,12 @@ install_admin_tools() {
     for ext in mjs cjs js sh; do
       if [ -f "${STAGE_PKG}/aom-runner/admin/${t}.${ext}" ]; then src="${STAGE_PKG}/aom-runner/admin/${t}.${ext}"; break; fi
     done
-    [ -n "${src}" ] || die "The runner release has no ${t}." "Ask your administrator to publish a complete ${SIGNED_RUNNER_FLOOR} (or newer) release."
+    [ -n "${src}" ] || die "The Guildwise app release has no ${t}." "Ask your administrator to publish a complete ${SIGNED_RUNNER_FLOOR} (or newer) release."
 
     if [ -n "${OPT_INSTANCE}" ]; then
       # An instance's copy runs under its own Node: only the interpreter line changes (from the top-level Node).
       [ "$(head -n 1 "${src}")" = "#!/usr/local/lib/guildwise/node/bin/node" ] ||
-        die "The runner release's ${t} does not start with the bundled Node line." "Ask your administrator to publish a complete release."
+        die "The ${t} of the Guildwise app release does not start with the bundled Node line." "Ask your administrator to publish a complete release."
       { printf '#!%s/node/bin/node\n' "${ADMIN_DIR}"; tail -n +2 "${src}"; } >"${STAGE_DIR}/${t}.instance" ||
         die "Could not prepare ${t} for instance ${OPT_INSTANCE}." "Run the command again."
       src="${STAGE_DIR}/${t}.instance"
@@ -1013,7 +1013,7 @@ install_admin_tools() {
 # written later, by `guildwise-admin service install`, once the runner is in place).
 setup_runner_user() {
   if [ "${RUNNER_MODE}" = current ]; then
-    step_ok "The runner runs as you ($(id -un))"
+    step_ok "The Guildwise app runs as you ($(id -un))"
     return
   fi
   install_admin_tools
@@ -1027,7 +1027,7 @@ setup_runner_user() {
   RUNNER_ROOT="${home}/.local/share/guildwise/runner"
   BIN_DIR="${home}/.local/bin"
   DATA_DIR="${home}/.aom-runner"
-  step_ok "Runner user ${DEDICATED_USER} is ready (home ${home})"
+  step_ok "The private space is ready (user ${DEDICATED_USER}, home ${home})"
 }
 
 # ---- download and verify (R18-U, R21): the 1.10.0 release paths, signature before anything is unpacked ------------------
@@ -1074,62 +1074,62 @@ stage_runner_release() {
     cp "${OPT_FROM_FILE}/manifest.json" "${m}" || die "Could not read ${OPT_FROM_FILE}/manifest.json."
     [ -f "${OPT_FROM_FILE}/manifest.json.minisig" ] && { cp "${OPT_FROM_FILE}/manifest.json.minisig" "${s}" || die "Could not read the signature in ${OPT_FROM_FILE}."; }
   else
-    note "Fetching the runner release manifest from ${SERVER_URL} ..."
+    note "Fetching the Guildwise app release manifest from ${SERVER_URL} ..."
     local rc=0
     server_curl -fsSL --retry 3 -o "${m}" "$(release_url manifest.json)" || rc=$?
     if [ "${rc}" != 0 ]; then
       rm -f "${m}"
       # only an HTTP error answer means the server has no manifest; anything else is a connection or certificate problem
       [ "${rc}" = 22 ] ||
-        die "Could not fetch the runner release manifest from ${SERVER_URL}: $(curl_reason "${rc}")." "Check that this computer can reach ${SERVER_URL} (and pass --ca-file for a private certificate authority), then run the command again."
+        die "Could not fetch the Guildwise app release manifest from ${SERVER_URL}: $(curl_reason "${rc}")." "Check that this computer can reach ${SERVER_URL} (and pass --ca-file for a private certificate authority), then run the command again."
       if [ "${REQUIRE_SIGNED_RUNNERS}" = 1 ]; then
-        die "This server requires signed runners but offers no runner release manifest." "Ask your administrator to publish a signed runner release, then create a new install command."
+        die "This server requires signed releases of the Guildwise app but offers no release manifest." "Ask your administrator to publish a signed release of the Guildwise app, then create a new install command."
       fi
-      die "This ${APP_NAME} server offers no ${SIGNED_RUNNER_FLOOR} runner release (no release manifest)." "Ask your administrator to publish the runner release, then create a new install command."
+      die "This ${APP_NAME} server offers no ${SIGNED_RUNNER_FLOOR} release of the Guildwise app (no release manifest)." "Ask your administrator to publish the Guildwise app release, then create a new install command."
     elif ! server_curl -fsSL --retry 3 -o "${s}" "$(release_url manifest.json.minisig)"; then
       rm -f "${s}"
     fi
   fi
   if [ -s "${s}" ] && [ -z "${RELEASE_PUBKEY}" ]; then
-    [ "${REQUIRE_SIGNED_RUNNERS}" = 1 ] && die "This server requires signed runners but names no key to check them with." "Ask your administrator to set the runner release key, then create a new install command."
-    warn "The runner release is signed, but this server names no key to check the signature with; it is checked by its checksum only."
+    [ "${REQUIRE_SIGNED_RUNNERS}" = 1 ] && die "This server requires signed releases of the Guildwise app but names no key to check them with." "Ask your administrator to set the release key of the Guildwise app, then create a new install command."
+    warn "The Guildwise app release is signed, but this server names no key to check the signature with; it is checked by its checksum only."
     rm -f "${s}"
   fi
   if [ -s "${s}" ]; then
     tc="$(verify_minisig "${RELEASE_PUBKEY}" "${m}" "${s}" 2>"${STAGE_DIR}/verify.err")" ||
-      die "The runner release signature did not verify: $(head -n1 "${STAGE_DIR}/verify.err")." "Do not install it. Tell your administrator: the release may have been changed."
+      die "The signature of the Guildwise app release did not verify: $(head -n1 "${STAGE_DIR}/verify.err")." "Do not install it. Tell your administrator: the release may have been changed."
     STAGE_SIGNED=1
     good "Release signature verified (\"${tc}\")"
   elif [ "${REQUIRE_SIGNED_RUNNERS}" = 1 ]; then
-    die "This server requires signed runners, but its runner release is not signed." "Ask your administrator to sign the runner release, then create a new install command."
+    die "This server requires signed releases of the Guildwise app, but its release is not signed." "Ask your administrator to sign the Guildwise app release, then create a new install command."
   else
-    warn "This server's runner release is not signed. That is accepted because \"Only signed runners\" is off here; the download is checked by its checksum only."
+    warn "This server's release of the Guildwise app is not signed. That is accepted because this server does not require signed releases; the download is checked by its checksum only."
   fi
-  STAGE_VERSION="$(manifest_get "${m}" version)" || die "The runner release manifest is not valid (no version)." "Tell your administrator."
-  STAGE_SHA="$(manifest_get "${m}" sha256)" || die "The runner release manifest is not valid (no sha256)." "Tell your administrator."
-  file="$(manifest_get "${m}" file)" || die "The runner release manifest is not valid (no file)." "Tell your administrator."
-  [ "${file}" = "aom-runner-${STAGE_VERSION}.tgz" ] || die "The runner release manifest names an unexpected file (${file})." "Tell your administrator."
+  STAGE_VERSION="$(manifest_get "${m}" version)" || die "The Guildwise app release manifest is not valid (no version)." "Tell your administrator."
+  STAGE_SHA="$(manifest_get "${m}" sha256)" || die "The Guildwise app release manifest is not valid (no sha256)." "Tell your administrator."
+  file="$(manifest_get "${m}" file)" || die "The Guildwise app release manifest is not valid (no file)." "Tell your administrator."
+  [ "${file}" = "aom-runner-${STAGE_VERSION}.tgz" ] || die "The Guildwise app release manifest names an unexpected file (${file})." "Tell your administrator."
   if [ -n "${RELEASE_VERSION}" ] && [ "${RELEASE_VERSION}" != "${STAGE_VERSION}" ]; then
-    note "This server now offers runner ${STAGE_VERSION} (the command was made for ${RELEASE_VERSION})."
+    note "This server now offers Guildwise app ${STAGE_VERSION} (the command was made for ${RELEASE_VERSION})."
   fi
   tgz_url="$(release_url "${file}")"
   STAGE_TGZ="${STAGE_DIR}/${file}"
   if [ -n "${OPT_FROM_FILE}" ]; then
-    cp "${OPT_FROM_FILE}/${file}" "${STAGE_TGZ}" || die "${OPT_FROM_FILE} has no ${file}." "Put the runner .tgz next to manifest.json, then run the command again."
+    cp "${OPT_FROM_FILE}/${file}" "${STAGE_TGZ}" || die "${OPT_FROM_FILE} has no ${file}." "Put the release .tgz next to manifest.json, then run the command again."
   else
-    note "Downloading runner ${STAGE_VERSION} from ${SERVER_URL} ..."
+    note "Downloading Guildwise app ${STAGE_VERSION} from ${SERVER_URL} ..."
     server_curl -fsSL --retry 3 -o "${STAGE_TGZ}" "${tgz_url}" ||
-      die "Could not download the runner from ${SERVER_URL}." "Check that this computer can reach ${SERVER_URL} in a browser, then run the command again."
+      die "Could not download the Guildwise app from ${SERVER_URL}." "Check that this computer can reach ${SERVER_URL} in a browser, then run the command again."
   fi
   got="$(sha256_of "${STAGE_TGZ}")" || die "No sha256sum or shasum found to check the download." "Install coreutils, then run the command again."
   [ "${got}" = "${STAGE_SHA}" ] ||
-    die "The downloaded runner did not match its checksum (expected ${STAGE_SHA:0:12}..., got ${got:0:12}...)." "The download was damaged or changed on the way. Try again; if it repeats, contact us."
+    die "The downloaded Guildwise app did not match its checksum (expected ${STAGE_SHA:0:12}..., got ${got:0:12}...)." "The download was damaged or changed on the way. Try again; if it repeats, contact us."
   good "Checksum verified (${STAGE_SHA:0:12}...)"
   STAGE_PKG="${STAGE_DIR}/pkg"
   mkdir -p "${STAGE_PKG}"
-  tar -xzf "${STAGE_TGZ}" -C "${STAGE_PKG}" || die "The runner archive could not be unpacked." "Run the command again."
-  if [ "${STAGE_SIGNED}" = 1 ]; then step_ok "Runner ${STAGE_VERSION} downloaded and verified (signature and checksum)"
-  else step_ok "Runner ${STAGE_VERSION} downloaded (checksum verified)"; fi
+  tar -xzf "${STAGE_TGZ}" -C "${STAGE_PKG}" || die "The Guildwise app archive could not be unpacked." "Run the command again."
+  if [ "${STAGE_SIGNED}" = 1 ]; then step_ok "Guildwise app ${STAGE_VERSION} downloaded and verified (signature and checksum)"
+  else step_ok "Guildwise app ${STAGE_VERSION} downloaded (checksum verified)"; fi
 }
 
 link_runner_commands() {
@@ -1149,7 +1149,7 @@ install_short_command() {
   local rc=0
   run_admin command install >/dev/null 2>&1 || rc=$?
   case "${rc}" in
-    0) SHORT_COMMAND="${RUNNER_NAME}"; good "Command ${SHORT_COMMAND} runs the runner as ${RUNNER_NAME} (in /usr/local/bin, owned by root)" ;;
+    0) SHORT_COMMAND="${RUNNER_NAME}"; good "Command ${SHORT_COMMAND} runs the Guildwise app as ${RUNNER_NAME} (in /usr/local/bin, owned by root)" ;;
     3) warn "/usr/local/bin/${RUNNER_NAME} is not a Guildwise command and was left as it is; use: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner <command>" ;;
     *) warn "Could not place the command /usr/local/bin/${RUNNER_NAME} (run: sudo ${ADMIN_HINT} command install   to see why); use: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner <command>" ;;
   esac
@@ -1183,10 +1183,10 @@ place_runner_release() {
   local before target
   before="$(existing_runner_version)"
   if [ -n "${before}" ]; then
-    note "A runner ${before} is already installed here: keeping it and its settings (upgrading only if this server offers a newer one)."
-    report "Runner" info "existing runner ${before}"
+    note "Guildwise app ${before} is already installed here: keeping it and its settings (upgrading only if this server offers a newer one)."
+    report "Guildwise app" info "existing Guildwise app ${before}"
     if version_newer "${before}" "${STAGE_VERSION}"; then
-      step_ok "The installed runner ${before} is newer than this server's ${STAGE_VERSION}: kept as it is"
+      step_ok "The installed Guildwise app ${before} is newer than this server's ${STAGE_VERSION}: kept as it is"
       install_runner_ca
       repair_runner_tree
       link_runner_commands
@@ -1195,20 +1195,20 @@ place_runner_release() {
   fi
   target="${RUNNER_ROOT}/${STAGE_VERSION}"
   if as_runner test -x "${target}/aom-runner/aom-runner" && [ "$(as_runner cat "${target}/.sha256" 2>/dev/null)" = "${STAGE_SHA}" ]; then
-    step_ok "Runner ${STAGE_VERSION} is already installed here and unchanged"
+    step_ok "Guildwise app ${STAGE_VERSION} is already installed here and unchanged"
   else
     as_runner rm -rf "${target}"
     as_runner mkdir -p "${target}" || die "Could not create ${target}." "Run the command again."
-    as_runner tar -xzf - -C "${target}" <"${STAGE_TGZ}" || die "The runner archive could not be unpacked." "Run the command again."
+    as_runner tar -xzf - -C "${target}" <"${STAGE_TGZ}" || die "The Guildwise app archive could not be unpacked." "Run the command again."
     printf '%s' "${STAGE_SHA}" | write_as_runner "${target}/.sha256"
-    if [ -n "${before}" ] && [ "${before}" != "${STAGE_VERSION}" ]; then step_ok "Runner upgraded from ${before} to ${STAGE_VERSION}"
-    else step_ok "Runner ${STAGE_VERSION} installed"; fi
+    if [ -n "${before}" ] && [ "${before}" != "${STAGE_VERSION}" ]; then step_ok "Guildwise app upgraded from ${before} to ${STAGE_VERSION}"
+    else step_ok "Guildwise app ${STAGE_VERSION} installed"; fi
   fi
   keep_release_proof
   install_runner_ca
   repair_runner_tree
   as_runner env RUNNER_ROOT="${RUNNER_ROOT}" bash -c "$(declare -f switch_current); switch_current \"\$1\"" guildwise "${target}/aom-runner" ||
-    die "Could not switch to runner ${STAGE_VERSION}." "Run the command again."
+    die "Could not switch to Guildwise app ${STAGE_VERSION}." "Run the command again."
   link_runner_commands
 }
 
@@ -1241,7 +1241,7 @@ install_runner_ca() {
   if [ -n "${OPT_CA_FILE}" ]; then
     { write_as_runner "${dest}" <"${OPT_CA_FILE}" && as_runner chmod 644 "${dest}"; } ||
       die "Could not copy ${OPT_CA_FILE} to ${dest}." "Run the command again."
-    good "The runner trusts the certificate authority in ${OPT_CA_FILE} (copied to ${dest})"
+    good "The Guildwise app trusts the certificate authority in ${OPT_CA_FILE} (copied to ${dest})"
   fi
   if as_runner test -f "${dest}"; then RUNNER_CA="${dest}"; fi
 }
@@ -1264,11 +1264,11 @@ paired_server() {
 pair_runner() {
   if app_install && [ -z "${PAIRING_CODE}" ]; then note "Skipped: the Guildwise app connects with your code next."; return 0; fi
   local name="${GUILDWISE_NAME:-${DEFAULT_NAME}}"
-  [ -n "${name}" ] || name="$(hostname 2>/dev/null || echo 'My workstation')"
+  [ -n "${name}" ] || name="$(hostname 2>/dev/null || echo 'My computer')"
   local already=0
   if is_paired; then
     already=1
-    note "This computer's runner is already paired with $(paired_server). A link from the same account keeps that workstation."
+    note "The Guildwise app on this computer is already paired with $(paired_server). A link from the same account keeps it the same computer."
   fi
   local extra=()
   [ "${GUILDWISE_MOCK:-}" = 1 ] && extra+=(--mock)
@@ -1277,14 +1277,14 @@ pair_runner() {
   # this Windows user can read): the runner re-links that same workstation and deletes the file once read.
   if [ -n "${GUILDWISE_PREVIOUS_FILE:-}" ] && [ -f "${GUILDWISE_PREVIOUS_FILE}" ]; then
     extra+=(--previous-file "${GUILDWISE_PREVIOUS_FILE}")
-    note "This PC ran office work only: the same workstation becomes a full one."
+    note "This PC ran office work only: the same computer now does every kind of work."
   fi
   local out
   out="$(runner pair --server "${SERVER_URL}" --code "${PAIRING_CODE}" --name "${name}" ${extra[@]+"${extra[@]}"} 2>&1)"
   local rc=$?
   if [ "${rc}" = 0 ]; then
     case "${out}" in
-      *Re-linked*) step_ok "Re-linked the same workstation \"${name}\": its agents, DevOps engineer and switches stay"; report "Paired" ok "re-linked ${name}" ;;
+      *Re-linked*) step_ok "Re-linked the same computer \"${name}\": its agents, DevOps engineer and switches stay"; report "Paired" ok "re-linked ${name}" ;;
       *) step_ok "Paired as \"${name}\""; report "Paired" ok "${name}" ;;
     esac
     return
@@ -1292,18 +1292,18 @@ pair_runner() {
   case "${out}" in
     *relink_refused*)
       warn "$(printf '%s\n' "${out}" | sed -n 's/^relink_refused ([a-z_]*): //p' | head -n1)"
-      warn "A NEW workstation would be created: it gets its own new DevOps engineer with every DevOps switch off, and the DevOps grant on this computer has to be given again. The old workstation stops working on this computer; when you unlink it on the Computers page, its DevOps engineer is retired."
+      warn "A NEW computer would be created: it gets its own new DevOps engineer with every DevOps switch off, and the DevOps grant on this computer has to be given again. The old computer entry stops working on this computer; when you unlink it on the Computers page, its DevOps engineer is retired."
       # asked even under --yes: only a person at the keyboard (or --new-workstation) may say yes to this
-      ask_typed_yes "Create a NEW workstation? Type yes to continue, anything else stops:" || die "Stopped: nothing was changed and this computer keeps its workstation." "To keep it, make the link while signed in to the same account. To create a new workstation anyway, run the command again with --new-workstation."
+      ask_typed_yes "Create a NEW computer? Type yes to continue, anything else stops:" || die "Stopped: nothing was changed and this stays the same computer." "To keep it, make the link while signed in to the same account. To create a new computer anyway, run the command again with --new-workstation."
       if out="$(runner pair --server "${SERVER_URL}" --code "${PAIRING_CODE}" --name "${name}" ${extra[@]+"${extra[@]}"} --new-workstation 2>&1)"; then
-        step_ok "Paired as a new workstation \"${name}\""
-        report "Paired" ok "new workstation ${name}"
+        step_ok "Paired as a new computer \"${name}\""
+        report "Paired" ok "new computer ${name}"
         return
       fi ;;
   esac
   case "${out}" in
     *signed_runner_required*)
-      die "This server accepts only signed runners and refused this one." "Create a new install command on the Add a workstation page and run it; if it repeats, tell your administrator." ;;
+      die "This server accepts only signed releases of the Guildwise app and refused this one." "Create a new install command with Add a computer (Settings > Computers) and run it; if it repeats, tell your administrator." ;;
     *401*|*invalid*|*expired*)
       if [ "${already}" = 1 ]; then
         # The same command was run again: its single-use code is spent, and the pairing it made is still in place.
@@ -1311,7 +1311,7 @@ pair_runner() {
         report "Pairing" info "code already used; kept existing pairing"
         return
       fi
-      die "The one-time pairing code was refused (it is single-use and expires after 30 minutes)." "Go back to the Add a workstation page, choose your system again and copy the new command." ;;
+      die "The one-time pairing code was refused (it is single-use and expires after 30 minutes)." "Go back to Add a computer (Settings > Computers), choose your system again and copy the new command." ;;
     *) die "Pairing failed: ${out}" "Check that this computer can reach ${SERVER_URL}, then run the command again." ;;
   esac
 }
@@ -1322,9 +1322,9 @@ pair_runner() {
 add_repo_folders() {
   if [ -n "${RUNNER_AS}" ]; then
     local own="${RUNNER_HOME}/src"
-    [ -n "${GUILDWISE_REPO_DIRS:-}" ] && warn "GUILDWISE_REPO_DIRS is ignored for the dedicated user: it works only in its own clones (${own})."
+    [ -n "${GUILDWISE_REPO_DIRS:-}" ] && warn "GUILDWISE_REPO_DIRS is ignored for the private space: it works only in its own clones (${own})."
     as_runner mkdir -p "${own}"
-    if runner repos add "${own}" >/dev/null 2>&1; then good "The runner clones your repositories into ${own}; you get its work through git (it pushes branches to your remote)"
+    if runner repos add "${own}" >/dev/null 2>&1; then good "The Guildwise app clones your repositories into ${own}; you get its work through git (it pushes branches to your remote)"
     else step_warn "Could not register ${own}. Add it later as ${RUNNER_NAME}: $(runner_cmd) repos add ${own}"; fi
     report "Code folders" ok "${own}"
     return
@@ -1332,7 +1332,7 @@ add_repo_folders() {
   local dirs="${GUILDWISE_REPO_DIRS:-}"
   if [ -z "${dirs}" ]; then
     if [ "${CHOOSE_FOLDERS:-0}" = 1 ]; then
-      note "The runner looks for your git projects in these folders. Most people keep them in ~/src."
+      note "The Guildwise app looks for your git projects in these folders. Most people keep them in ~/src."
       dirs="$(ask_text "Folder(s) with your code (separate several with spaces)" "${HOME}/src")"
     else
       dirs="${HOME}/src"
@@ -1543,10 +1543,10 @@ choose_ai_provider() {
         token="$(ask_secret "Its key, if it needs one (press Enter for none):")" || token="" ;;
       *) return 1 ;;
     esac
-    [ -n "${url}" ] || { step_warn "No URL given: the agents stay on Claude. Set another provider later under Workstations > Model providers."; return 1; }
+    [ -n "${url}" ] || { step_warn "No URL given: the agents stay on Claude. Set another provider later under Settings > AI accounts > Model keys."; return 1; }
   fi
   if ! backend_supported; then
-    step_warn "Your runner is too old for this choice; set it up under Workstations > Model providers after the install"
+    step_warn "Your Guildwise app is too old for this choice; set it up under Settings > AI accounts > Model keys after the install"
     return 0
   fi
   [ -n "${model}" ] || model="$(pick_gateway_model "${url}" "${token}")"
@@ -1585,7 +1585,7 @@ sign_in_runner_user() {
     return
   fi
   say ""
-  say "    Your agents run on Claude. The runner has its own account on this computer (${RUNNER_NAME}), so it signs in once:"
+  say "    Your agents run on Claude. The Guildwise app has its own account on this computer (${RUNNER_NAME}), so it signs in once:"
   say "      1) Claude subscription (Pro, Max, Team or Enterprise): you sign in with your Claude account in a browser."
   say "      2) Anthropic API key: you pay for exactly what the agents use."
   say ""
@@ -1643,7 +1643,7 @@ sign_in_to_claude() {
   say "         Best if your company gives you a key instead of a subscription."
   say ""
   if ! interactive; then
-    step_skipped "no keyboard" "run \`claude\` and follow the prompts (or see the Add a workstation page)"
+    step_skipped "no keyboard" "run \`claude\` and follow the prompts (or see Add a computer in Settings > Computers)"
     return
   fi
   local choice
@@ -1739,7 +1739,7 @@ install_docker_binaries() {
   local want=""
   for part in docker extras compose; do
     entry="$(manifest_get "${STAGE_MANIFEST}" "docker:${plat}:${part}")" ||
-      die "The runner release lists no rootless Docker (${part}) for ${plat}." "Ask your administrator to publish a release with one, or use --docker none."
+      die "The Guildwise app release lists no rootless Docker (${part}) for ${plat}." "Ask your administrator to publish a release with one, or use --docker none."
     want="${want}${entry##* }"
   done
   if [ "$(cat "${dir}/.sha256" 2>/dev/null)" = "${want}" ]; then good "Rootless Docker binaries are up to date in ${dir}"; return 0; fi
@@ -1765,24 +1765,24 @@ install_docker_binaries() {
 # setup_runner_docker (as the runner): Docker's own rootless set-up tool, as a systemd user service with lingering.
 setup_runner_docker() {
   local uid sock dir="${ADMIN_DIR}/docker"
-  uid="$(as_runner id -u)" || die "Could not read the runner's user id." "Run the command again."
+  uid="$(as_runner id -u)" || die "Could not read the user id of the private space." "Run the command again."
   sock="/run/user/${uid}/docker.sock"
   local envs=(env XDG_RUNTIME_DIR="/run/user/${uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus" PATH="${dir}:/usr/local/bin:/usr/bin:/bin" DOCKER_CLI_PLUGIN_EXTRA_DIRS="${dir}/cli-plugins")
   if as_runner "${envs[@]}" docker -H "unix://${sock}" info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q rootless; then
-    good "The runner's own rootless Docker is running (${sock})"; return 0
+    good "The private space has its own rootless Docker running (${sock})"; return 0
   fi
-  wait_until "the runner's user session to start" 10 "" as_runner test -S "/run/user/${uid}/bus" || true
+  wait_until "the user session of the private space to start" 10 "" as_runner test -S "/run/user/${uid}/bus" || true
   # ports order: published ports bind to 127.0.0.1 by default (the default bridge only)
   # shellcheck disable=SC2016 # the runner's own shell expands $HOME
   as_runner sh -c 'mkdir -p "$HOME/.config/docker" && { [ -f "$HOME/.config/docker/daemon.json" ] || printf "%s\n" "{\"ip\":\"127.0.0.1\"}" >"$HOME/.config/docker/daemon.json"; }' ||
-    die "Could not write the runner's ~/.config/docker/daemon.json." "Run the command again."
+    die "Could not write ~/.config/docker/daemon.json in the private space." "Run the command again."
   local force=()
   [ "${DOCKER_FOUND}" = rootful ] || [ "${DOCKER_FOUND}" = shared ] && force=(--force)
   as_runner "${envs[@]}" "${dir}/dockerd-rootless-setuptool.sh" install ${force[@]+"${force[@]}"} ||
     die "Docker's rootless set-up did not finish for ${RUNNER_NAME}." "Run the command again; \`journalctl --user -u docker\` as ${RUNNER_NAME} shows why."
   as_runner "${envs[@]}" docker -H "unix://${sock}" info --format '{{json .SecurityOptions}}' 2>/dev/null | grep -q rootless ||
-    die "The runner's Docker does not report rootless mode." "Run the command again."
-  good "The runner has its own rootless Docker (${sock})"
+    die "The Docker of the private space does not report rootless mode." "Run the command again."
+  good "The private space has its own rootless Docker (${sock})"
 }
 
 # The root parts of the answers, done by guildwise-admin (root-owned, from the verified release). Setup has written them
@@ -1806,30 +1806,30 @@ apply_root_choices() {
     host)
       # Only a yes given here (the flag, or typed in setup at this keyboard) counts: policy.json alone cannot buy it.
       [ "${OPT_ACCEPT_ROOT_EQ}" = 1 ] || interactive ||
-        die "policy.json asks for the installed Docker, but root-equivalence was not accepted here." "Run the installer with --docker host --accept-root-equivalent, or run $(runner_cmd) setup on this computer."
+        die "policy.json asks for the installed Docker, but root-equivalence was not accepted here." "Run the setup command with --docker host --accept-root-equivalent, or run $(runner_cmd) setup on this computer."
       install_admin_tools
       local mac=()
       [ "$(uname -s)" = Darwin ] && [ -n "${sock}" ] && mac=(--desktop-socket "${sock}")
       run_admin docker host --accept-root-equivalent ${mac[@]+"${mac[@]}"} --user "${RUNNER_NAME}" ||
         die "guildwise-admin could not give ${RUNNER_NAME} the installed Docker." "Run: sudo ${ADMIN_HINT} docker host --accept-root-equivalent --user ${RUNNER_NAME}   to see why."
-      good "Docker for the runner: the installed daemon (root-equivalent, accepted)"
+      good "Docker for the Guildwise app: the installed daemon (root-equivalent, accepted)"
       report "Docker" ok "host" ;;
     shared)
       [ "${OPT_ACCEPT_SHARED}" = 1 ] || interactive ||
-        die "policy.json asks for a shared Docker daemon, but it was not accepted here." "Run the installer with --docker shared --docker-socket <path> --accept-shared-daemon, or run $(runner_cmd) setup on this computer."
+        die "policy.json asks for a shared Docker daemon, but it was not accepted here." "Run the setup command with --docker shared --docker-socket <path> --accept-shared-daemon, or run $(runner_cmd) setup on this computer."
       [ -n "${sock}" ] || die "policy.json names no socket for the shared Docker daemon." "Run $(runner_cmd) setup again."
       # the root-owned docker CLI guildwise-admin asks the daemon with (never one found on PATH)
       install_docker_binaries
       run_admin docker shared --docker-socket "${sock}" --accept-shared-daemon --user "${RUNNER_NAME}" ||
         die "guildwise-admin could not give ${RUNNER_NAME} the shared Docker daemon." "Run: sudo ${ADMIN_HINT} docker shared --docker-socket ${sock} --accept-shared-daemon --user ${RUNNER_NAME}   to see why."
       record_shared_docker
-      good "Docker for the runner: the shared rootless daemon at ${sock} (accepted; runners that share it can each control the other's containers)"
+      good "Docker for the Guildwise app: the shared rootless daemon at ${sock} (accepted; every Guildwise app that shares it can control the containers of the others)"
       report "Docker" ok "shared" ;;
     *)
       if [ "${RUNNER_MODE}" = dedicated ]; then
-        run_admin docker none --user "${RUNNER_NAME}" || die "guildwise-admin could not remove the runner's Docker access." "Run: sudo ${ADMIN_HINT} docker none --user ${RUNNER_NAME}"
+        run_admin docker none --user "${RUNNER_NAME}" || die "guildwise-admin could not remove Docker access for the Guildwise app." "Run: sudo ${ADMIN_HINT} docker none --user ${RUNNER_NAME}"
       fi
-      good "Docker for the runner: none"
+      good "Docker for the Guildwise app: none"
       if [ "${OPT_DOCKER}" = none ]; then report "Docker" off "--docker none"; else report "Docker" off "chosen in setup"; fi ;;
   esac
 }
@@ -1860,21 +1860,21 @@ record_shared_docker() {
   local rc=0 manual
   # Never skipped: without the record step the runner refuses to start (no sealed acceptance), so the install stops here
   record_supported ||
-    die "This runner release cannot record the shared Docker daemon in its sealed policy (no policy record-shared-docker command): the runner would refuse to start." "Install the current runner release (run the installer from your Guildwise server again), or choose another Docker mode (--docker rootless or none)."
+    die "This release of the Guildwise app cannot record the shared Docker daemon in its sealed policy (no \`guildwise-runner policy record-shared-docker\`): the Guildwise app would refuse to start." "Install the current release of the Guildwise app (run the setup command from your Guildwise server again), or choose another Docker mode (--docker rootless or none)."
   if [ "${RUNNER_MODE}" = dedicated ] || [ -n "${RUNNER_AS}" ]; then manual="sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/guildwise-runner policy record-shared-docker"
   else manual="${RUNNER_HOME}/.local/bin/guildwise-runner policy record-shared-docker"; fi
   runner_fresh policy record-shared-docker || rc=$?
   [ "${rc}" = 3 ] &&
     die "Could not start a fresh login of ${RUNNER_NAME} to record the shared Docker daemon (sudo -n -u ${RUNNER_NAME} was refused)." "Log out and in again, then run: ${manual}"
   [ "${rc}" = 0 ] ||
-    die "The runner could not record the shared Docker daemon in its sealed policy (exit ${rc})." "Run: ${manual}   to see why."
+    die "The Guildwise app could not record the shared Docker daemon in its sealed policy (exit ${rc})." "Run: ${manual}   to see why."
 }
 
 # "Setting local permissions": guildwise-runner setup (as the runner's account) asks for and writes the policy; the
 # root parts then go through guildwise-admin. The installer itself passes on only the flags you gave it.
 set_local_permissions() {
   if ! setup_supported; then
-    step_warn "This runner version has no setup command; local permissions stay as they are."
+    step_warn "This version of the Guildwise app has no setup command; local permissions stay as they are."
     return
   fi
   local explicit=0 args rc=0
@@ -1884,7 +1884,7 @@ set_local_permissions() {
   # An upgrade of a runner kept for your user, with no keyboard and no flags: nothing is decided for you. The runner keeps
   # working (sandboxed work runs; steps outside the sandbox wait for setup).
   if [ "${RUNNER_MODE}" = current ] && [ "${LEGACY_RESULT}" = kept ] && [ "${OPT_YES}" != 1 ] && [ "${explicit}" = 0 ] && ! interactive; then
-    step_warn "Local permissions not changed (no keyboard to ask on). Run \`$(runner_cmd) setup\` on this computer; until then DevOps, deploys and other steps outside the sandbox wait, and sandboxed work keeps running."
+    step_warn "Local permissions not changed (no keyboard to ask on). Run \`$(runner_cmd) setup\` on this computer; until then DevOps, deploys and other steps outside the private space wait; work inside the private space keeps running."
     return
   fi
   # The dedicated runner from an earlier install must not run while setup writes policy.json and the root choices are
@@ -1916,7 +1916,7 @@ set_local_permissions() {
     # `guildwise-runner setup`.
     args+=(--guided)
   else
-    note "First: how much DevOps may do here without asking (Standard, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
+    note "First: how much DevOps may do here without asking (Balanced, accepted by typing one sentence, or Strict: ask for everything; Enter keeps Strict)."
     note "One screen of choices follows, by name, with the safe choice filled in: which DevOps helpers may work here, Docker, publishing, install scripts, video transcripts and the browser for end-to-end tests. Press Enter to accept."
   fi
   if interactive; then
@@ -1924,9 +1924,9 @@ set_local_permissions() {
   else
     runner "${args[@]}" </dev/null || rc=$?
   fi
-  [ "${rc}" = 0 ] || die "Runner setup did not finish (exit ${rc})." "Run the command again, or run $(runner_cmd) setup as ${RUNNER_NAME}."
+  [ "${rc}" = 0 ] || die "Setup of the Guildwise app did not finish (exit ${rc})." "Run the command again, or run $(runner_cmd) setup as ${RUNNER_NAME}."
   apply_root_choices
-  step_ok "Local permissions set (written and sealed by the runner, as ${RUNNER_NAME}, in ${RUNNER_HOME}/.config/aom-runner/policy.json, readable only by ${RUNNER_NAME})"
+  step_ok "Local permissions set (written and sealed by the Guildwise app, as ${RUNNER_NAME}, in ${RUNNER_HOME}/.config/aom-runner/policy.json, readable only by ${RUNNER_NAME})"
 }
 
 # ---- doctor and finish -----------------------------------------------------------------------------------------------------
@@ -1982,7 +1982,7 @@ connect_step() {
     connect_runner "${target}" --terminal || rc=$?
   else
     # an older runner release: no skip key; a short total limit instead of its 10 minutes
-    say "    Waiting for ${what} (at most 3 minutes). This runner version has no skip key: it goes on by itself after that."
+    say "    Waiting for ${what} (at most 3 minutes). This version of the Guildwise app has no skip key: it goes on by itself after that."
     report "${CURRENT_STEP}" waiting "${what}" 180
     connect_runner "${target}" --terminal --timeout 180 || rc=$?
   fi
@@ -2065,7 +2065,7 @@ run_fix() {
 fix_hint() {
   if [ "$1" = admin ]; then
     if [ -x "${ADMIN}" ]; then printf 'To fix it, run: sudo %s fix %s' "${ADMIN_HINT}" "$2"
-    else printf 'To fix it, run this installer again with its own runner user (the default) or use the Guildwise app.'; fi
+    else printf 'To fix it, run this setup again with a private space (the default) or use the Guildwise app.'; fi
     return
   fi
   case "$2" in
@@ -2188,7 +2188,7 @@ wait_for_projects() {
   PROJECT_PROBLEMS=()
   if ! ready_supported; then
     PROJECTS_STATE=unknown
-    note "This runner version cannot check the projects; the Computers page shows how they are prepared."
+    note "This version of the Guildwise app cannot check the projects; the Computers page shows how they are prepared."
     return 0
   fi
   local tmp
@@ -2218,14 +2218,14 @@ wait_for_projects() {
     0) case "${out}" in *"projects: none"*) PROJECTS_STATE=none ;; *) PROJECTS_STATE=ready ;; esac ;;
     4) PROJECTS_STATE=preparing ;;
     *) PROJECTS_STATE=missing
-       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("The runner readiness check (ready) ended with exit ${rc}: ${out:-no output}") ;;
+       [ "${#PROJECT_PROBLEMS[@]}" -gt 0 ] || PROJECT_PROBLEMS+=("The readiness check of the Guildwise app (ready) ended with exit ${rc}: ${out:-no output}") ;;
   esac
   return 0
 }
 
 runner_connected() { runner status 2>/dev/null | grep -q ', connected'; }
 
-wait_until_connected() { wait_until "the runner to connect to ${SERVER_URL}" 30 "" runner_connected; }
+wait_until_connected() { wait_until "the Guildwise app to connect to ${SERVER_URL}" 30 "" runner_connected; }
 
 # ---- approvals on this computer (easy-runner-setup) ---------------------------------------------------------------------
 # The runner's local approvals page: a plain link (no secret in it). Each browser is paired once: the page shows a code,
@@ -2357,7 +2357,7 @@ summary() {
     printf '%s%s is installed, but these are still missing:%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
     skipped_list
     local m; for m in "${PROJECT_PROBLEMS[@]}"; do say "    - ${m}"; done
-    say "  Fix each as its line says. This computer carries on by itself once they are fixed; you do not need to run the installer again."
+    say "  Fix each as its line says. This computer carries on by itself once they are fixed; you do not need to run setup again."
     [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
     help_footer
     report "summary" "done" "failed: still missing: ${PROJECT_PROBLEMS[*]}"
@@ -2366,7 +2366,7 @@ summary() {
   if [ "${FAILED}" = 0 ] && [ "${DOCTOR_FAILED:-0}" = 0 ] && [ "${PROJECTS_STATE}" = preparing ]; then
     printf '%s%s is installed and still preparing your projects.%s\n' "${C_YELLOW}${C_BOLD}" "${APP_NAME}" "${C_RESET}"
     skipped_list
-    say "  It carries on by itself; follow it on ${SERVER_URL}/settings/computers (Development environment). You do not need to run the installer again."
+    say "  It carries on by itself; follow it on ${SERVER_URL}/settings/computers (Development environment). You do not need to run setup again."
     report "summary" "done" "failed: still preparing"
     return
   fi
@@ -2380,19 +2380,19 @@ summary() {
     fi
     [ -n "${APPROVALS_URL:-}" ] && say "  Approvals on this computer: ${APPROVALS_URL} (open it in a browser on this computer)."
     if [ -n "${RUNNER_AS}" ] && [ -n "${SHORT_COMMAND}" ]; then
-      say "  The runner runs as ${RUNNER_NAME} and works in its own clones. Its commands: ${SHORT_COMMAND} <command> (for example: ${SHORT_COMMAND} setup to change its permissions, ${SHORT_COMMAND} approvals passkey add)."
+      say "  The Guildwise app works in its private space (user ${RUNNER_NAME}) on its own clones. Its commands: ${SHORT_COMMAND} <command> (for example: ${SHORT_COMMAND} setup to change its permissions, ${SHORT_COMMAND} approvals passkey add)."
     elif [ -n "${RUNNER_AS}" ]; then
-      say "  The runner runs as ${RUNNER_NAME} and works in its own clones; change its permissions with: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner setup"
+      say "  The Guildwise app works in its private space (user ${RUNNER_NAME}) on its own clones; change its permissions with: sudo -u ${RUNNER_NAME} -H ${BIN_DIR}/guildwise-runner setup"
     fi
-    [ -n "${OPT_INSTANCE}" ] && say "  This is runner instance ${OPT_INSTANCE}, paired with ${SERVER_URL}; manage its root part with: sudo ${ADMIN_HINT} <command>"
-    [ -n "${QUARANTINE_DIR}" ] && say "  The old runner is in ${QUARANTINE_DIR}; delete it after you have looked at it."
+    [ -n "${OPT_INSTANCE}" ] && say "  This is Guildwise app instance ${OPT_INSTANCE}, paired with ${SERVER_URL}; manage its root part with: sudo ${ADMIN_HINT} <command>"
+    [ -n "${QUARANTINE_DIR}" ] && say "  The old Guildwise app is in ${QUARANTINE_DIR}; delete it after you have looked at it."
     if [ "${#WARNINGS[@]}" -gt 0 ]; then
       say ""
       say "  A few things to look at later:"
       local w; for w in "${WARNINGS[@]}"; do say "    - ${w}"; done
     fi
     say ""
-    say "  Next: open ${SERVER_URL}/settings/computers, then hire an agent onto this workstation."
+    say "  Next: open ${SERVER_URL}/settings/computers, then hire an agent onto this computer."
     say "  Run this same command again any time to upgrade or repair the installation."
     report "summary" "done" "success"
   else
@@ -2407,7 +2407,7 @@ summary() {
 # --legacy-only: only the "Looking for an older runner" step (the Windows installer runs it inside your Ubuntu).
 legacy_only() {
   STEP_TOTAL=1
-  step "Looking for an older runner"
+  step "Looking for an older Guildwise app"
   handle_legacy
   say "LEGACY_RESULT=${LEGACY_RESULT}"
 }

@@ -91,7 +91,7 @@ describe('installer --app', () => {
     const run = (...a: string[]) =>
       runSh(setup, withRunDir('parse_flags "$@"'), { args: ['--app', '--for-user', 'alice', ...a] }).stderr;
     expect(run('--server', 'https://evil.example.com')).toContain(
-      'is not the server this installer came from',
+      'is not the server this setup command came from',
     );
     expect(run('--pairing-code', 'a b')).toContain('--pairing-code is the code');
     expect(run('--runner-user', 'current')).toContain('cannot go with --runner-user current');
@@ -104,7 +104,7 @@ describe('installer --app', () => {
     const r = runSh(
       setup,
       withRunDir(
-        'parse_flags "$@"; report "Checking this computer" start; report "Runner user" ok "made"; report "Pairing with x" fail "bad \\"code\\""',
+        'parse_flags "$@"; report "Checking this computer" start; report "Private space" ok "made"; report "Pairing with x" fail "bad \\"code\\""',
       ),
       { args: ['--app', '--for-user', 'alice', '--progress-file', PROGRESS] },
     );

@@ -58,10 +58,19 @@ export function useSetupState(projectId: string | undefined, waiting = false) {
         modeHistory: d.modeHistory ?? [],
       };
     },
-    refetchInterval: (q) =>
-      waiting || q.state.data?.publish?.status === 'pending' || q.state.data?.scan ? 3000 : false,
+    refetchInterval: (q) => setupPollMs(q.state.data, waiting),
     retry: false,
   });
+}
+
+/**
+ * How often the setup state is read again: every 3 s while a save is on its way or a scan runs, every 10 s while the
+ * computer holds the save for an approval (that can last hours), else not.
+ */
+export function setupPollMs(s: SetupStateDto | undefined, waiting = false): number | false {
+  const pub = s?.publish;
+  if (pub?.status === 'pending' && pub.wait?.state === 'held' && !s?.scan) return 10_000;
+  return waiting || pub?.status === 'pending' || s?.scan ? 3000 : false;
 }
 
 function useSetupMutation<V, R>(projectId: string, fn: (v: V) => Promise<R>) {
@@ -93,6 +102,29 @@ export const usePublishSetup = (projectId: string) =>
   useSetupMutation(projectId, (v: PublishSetupRequest) =>
     post<{ commandId: string; hash: string }>(`/projects/${projectId}/delivery/setup/publish`, v),
   );
+
+/**
+ * "Save again" after the computer refused the save or its approval ran out: the draft is checked once more and then
+ * sent as a new save (a new command; the old one is superseded on the server). Files chosen for removal in the dialog
+ * are not sent again: they are not part of the draft.
+ */
+export function useSaveAgain(projectId: string) {
+  const preview = usePreviewSetup(projectId);
+  const publish = usePublishSetup(projectId);
+  return {
+    isPending: preview.isPending || publish.isPending,
+    error: preview.error ?? publish.error,
+    run: async (setup: unknown, onlyEnv?: string) => {
+      const checked = await preview.mutateAsync({ setup } as SaveSetupDraftRequest);
+      if (!checked.ok || !checked.hash) return null;
+      return publish.mutateAsync({
+        setup,
+        setupHash: checked.hash,
+        ...(onlyEnv ? { onlyEnv } : {}),
+      } as PublishSetupRequest);
+    },
+  };
+}
 
 /** "Try it without changing anything" for one environment of the saved version. */
 export const useSetupDryRun = (projectId: string) =>

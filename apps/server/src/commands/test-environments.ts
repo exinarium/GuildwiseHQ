@@ -369,7 +369,7 @@ export async function applyEnvLimitRefusal(
       if (req && ['queued', 'running', 'needs_approval'].includes(req.status))
         await cancelDevopsRequestIn(ctx, tx, req, { kind: 'system', name: 'the server' }, 'system', {
           reason: 'no_longer_needed',
-          note: 'the workstation had no free test environment; the card waits and starts again by itself',
+          note: 'the computer had no free test environment; the card waits and starts again by itself',
           cardNote: false,
         });
     }
@@ -452,7 +452,7 @@ async function startTestRunInner(
   const role = p.role ?? 'tester';
   const now = ctx.clock.now();
   const wsId = card.home_workstation_id as string | null;
-  if (!wsId) return { skip: 'the card has no workstation yet' };
+  if (!wsId) return { skip: 'the card has no computer yet' };
   const ws = await one(
     tx,
     `SELECT w.id, w.name, w.connected, w.last_seen_at FROM workstations w
@@ -460,9 +460,9 @@ async function startTestRunInner(
       WHERE w.id=$1 AND w.status='active'`,
     [wsId],
   );
-  if (!ws?.connected) return { skip: 'its workstation is offline' };
+  if (!ws?.connected) return { skip: 'its computer is offline' };
   const caps = await capsOf(tx, ws.id);
-  if (!caps.testEnv) return { skip: 'the runner on its workstation cannot start test environments' };
+  if (!caps.testEnv) return { skip: 'the Guildwise app on its computer cannot start test environments' };
   // A reviewed classic card is tested at its reviewed commit: rebasing here would lapse the review. The same holds for
   // a server stage (Test deploy) or a strict stage, whichever pass starts the environment.
   const noRebase =
@@ -482,7 +482,7 @@ async function startTestRunInner(
   if (slots.full) {
     await noteEnvWaitIn(ctx, tx, card, ws as { id: string; name: string }, slots.live, caps.max);
     return {
-      skip: 'the workstation runs its maximum number of environments',
+      skip: 'the computer runs its maximum number of environments',
       code: ENV_LIMIT_CODE,
       live: slots.live,
       limit: caps.max,
@@ -496,7 +496,7 @@ async function startTestRunInner(
         AND (a.allowed_project_ids IS NULL OR $2::uuid = ANY (a.allowed_project_ids)) LIMIT 1`,
     [ws.id, project.id, role],
   );
-  if (!tester) return { skip: `no ${role} is hired on its workstation` };
+  if (!tester) return { skip: `no ${role} is hired on its computer` };
 
   const repos = await rows(
     tx,
@@ -509,7 +509,7 @@ async function startTestRunInner(
     ? ((await one(tx, 'SELECT * FROM cards WHERE id=$1', [card.worktree_card_id])) as Row)
     : card;
   const cardRepo = repos.find((r) => r.id === card.repo_id);
-  if (!cardRepo) return { skip: 'the card repository is not cloned on its workstation' };
+  if (!cardRepo) return { skip: 'the card repository is not cloned on its computer' };
   if (!wcard.worktree_path) return { skip: 'the card has no worktree yet' };
   const cardBranch = (wcard.branch_name ??
     cardBranchName(project.branch_prefix ?? '', wcard as never).name) as string;
@@ -539,7 +539,7 @@ async function startTestRunInner(
       `SELECT 1 AS ok FROM agents WHERE workstation_id=$1 AND org_id=$2 AND is_devops AND status='active' LIMIT 1`,
       [ws.id, project.org_id],
     );
-    if (!agent) return { skip: 'there is no run plan and no DevOps engineer on its workstation to make one' };
+    if (!agent) return { skip: 'there is no run plan and no DevOps engineer on its computer to make one' };
   }
 
   const envId = randomUUID();
@@ -1148,7 +1148,7 @@ export async function runProblemEvents(
         card,
         problem,
         detail,
-        'Check that the deployed target answers from the workstation of the tester, then resolve this item and the card returns to the Test queue.',
+        'Check that the deployed target answers from the computer of the tester, then resolve this item and the card returns to the Test queue.',
       ),
     );
   // The environment the runner could not use is over.
@@ -1200,7 +1200,7 @@ export async function runProblemEvents(
         card,
         { kind: 'system' },
         'system',
-        `${PROBLEM_TEXT[problem]}${detail ? ` (${detail})` : ''}. The workstation runs its limit of test environments; ${card.ref} waits for a free one.`,
+        `${PROBLEM_TEXT[problem]}${detail ? ` (${detail})` : ''}. The computer runs its limit of test environments; ${card.ref} waits for a free one.`,
       ),
     ]);
   if ('skip' in started || !started.requestId)

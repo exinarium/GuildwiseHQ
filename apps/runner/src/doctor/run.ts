@@ -5,9 +5,11 @@ import {
   PREFLIGHT_REPORT_VERSION,
   type PreflightReport,
   PreflightReportSchema,
+  type RunnerCommandFor,
   resolveFix,
   v1Report,
 } from '@aom/shared';
+import { cliHint } from '../policy/local-command.ts';
 import { redactSecrets } from '../secrets/redact.ts';
 import { AI_SIGN_IN_TITLE, type AiSignInInput, aiSignInCheck } from './checks/ai-sign-in.ts';
 import { FREE_DISK_TITLE, freeDiskCheck } from './checks/disk.ts';
@@ -151,14 +153,18 @@ export async function evaluateDoctor(p: DoctorProbes): Promise<Evaluated[]> {
 
 /**
  * The text lines, as doctor always printed them. Under a "Needs you" record, one more line with the command or what to
- * do on this platform (every needs_you record carries a fix).
+ * do on this platform (every needs_you record carries a fix), with this runner's own command (`cmd`).
  */
-export function renderText(evals: Evaluated[], platform?: FixPlatform): string[] {
+export function renderText(
+  evals: Evaluated[],
+  platform?: FixPlatform,
+  cmd: RunnerCommandFor = cliHint,
+): string[] {
   return evals.flatMap((e) => {
     const out = e.lines.map((l) => `${prefixOf(l.ok)}  ${l.name}: ${redactSecrets(l.detail)}`);
     const how =
       platform && e.record.state === 'needs_you' && e.record.fixId
-        ? fixCommandOf(e.record.fixId, platform)
+        ? fixCommandOf(e.record.fixId, platform, cmd)
         : undefined;
     if (how) out.push(`      to fix: ${how}`);
     return out;

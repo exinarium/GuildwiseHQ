@@ -127,7 +127,7 @@ const END_REASON_FOR: Record<RunStopCause, RunEndReason> = {
 };
 
 /** Why the server ended an environment whose stop the runner never confirmed (after one re-send). */
-export const RUN_STOP_TIMEOUT_REASON = 'no stop confirmation from the runner';
+export const RUN_STOP_TIMEOUT_REASON = 'no stop confirmation from the Guildwise app';
 
 /** The runner's end reason for a stop cause (what `run.stop` sends). */
 export function runEndReasonFor(cause: RunStopCause): RunEndReason {
@@ -200,9 +200,9 @@ export function stopCauseText(
     case 'failed':
       return 'it failed';
     case 'env_limit':
-      return 'the workstation already ran its limit of environments; the card waits for a free one';
+      return 'the computer already ran its limit of environments; the card waits for a free one';
     case 'runner_restarted':
-      return 'the runner restarted';
+      return 'the Guildwise app restarted';
     case 'stopped':
       return 'stopped';
     default:

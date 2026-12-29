@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type ComputerWaitComputer,
   DESK_SUBKIND,
   type DeskDecisionDevice,
   type HeldItem,
@@ -10,7 +11,7 @@ import {
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
-import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
+import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { currentDecisionDevice } from '../desk/decision-device.ts';
 import { conflict, notFound } from '../errors.ts';
@@ -40,6 +41,19 @@ const KIND_LABELS: Record<string, string> = {
   sudo: 'a sudo step',
 };
 export const holdKindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
+
+/**
+ * The runner's summary as a person reads it: the project's name in place of its id (an `env.ensure` summary names the
+ * project by id). The stored summary stays as the runner reported it.
+ */
+export function plainHoldSummary(
+  summary: string,
+  projectId: string | null,
+  projectName: string | null,
+): string {
+  if (!projectId || !projectName) return summary;
+  return summary.split(projectId).join(projectName);
+}
 
 /** The Desk text of a hold: its summary, and for a grouped approval every step it runs and what runs without a yes. */
 export function holdBody(item: Pick<HeldItem, 'summary' | 'group'>): string {
@@ -163,6 +177,21 @@ interface HoldRow {
   command_id: string | null;
 }
 
+/** Whether a tool request of this computer still has its open `tool` Desk item. */
+async function openToolItemOf(
+  tx: Tx,
+  workstationId: string,
+  requestId: string | undefined,
+): Promise<boolean> {
+  if (!requestId) return false;
+  return !!(await one<{ x: number }>(
+    tx,
+    `SELECT 1 AS x FROM desk_items
+      WHERE kind='tool' AND status='open' AND data->>'requestId' = $1 AND data->>'workstationId' = $2 LIMIT 1`,
+    [requestId, workstationId],
+  ));
+}
+
 /**
  * `approvals.held`: the runner's full list. A new hold gets a row and one Desk item; one that is still reported only
  * updates its row (the Desk shows the row's live values); one that is no longer reported (decided anywhere, withdrawn,
@@ -227,7 +256,16 @@ export async function syncWorkstationHolds(
       const orgId = await orgForHold(tx, ws.id, subject);
       if (!orgId) continue; // a workstation that serves no organization has no Desk to show it on
       const rowId = randomUUID();
-      const deskItemId = randomUUID();
+      // one question, one place: a tool request already has its tool item, which shows how to approve it here
+      const onToolItem = item.kind === 'tool.approve' && (await openToolItemOf(tx, ws.id, item.commandId));
+      const deskItemId = onToolItem ? null : randomUUID();
+      const project = subject.projectId
+        ? await one<{ name: string }>(tx, 'SELECT name FROM projects WHERE id=$1', [subject.projectId])
+        : null;
+      const shown = {
+        ...item,
+        summary: plainHoldSummary(item.summary, subject.projectId, project?.name ?? null),
+      };
       await exec(
         tx,
         `INSERT INTO workstation_holds (id, workstation_id, user_id, org_id, hold_id, kind, summary, command_hash,
@@ -255,6 +293,7 @@ export async function syncWorkstationHolds(
           deskItemId,
         ],
       );
+      if (!deskItemId) continue;
       events.push({
         streamId: streamId.desk(deskItemId),
         event: {
@@ -264,7 +303,7 @@ export async function syncWorkstationHolds(
             kind: 'alert',
             subkind: DESK_SUBKIND.workstationHold,
             title: `Waiting for your approval on ${w.name}: ${holdKindLabel(item.kind)}`.slice(0, 200),
-            body: holdBody(item),
+            body: holdBody(shown),
             options: [],
             blocking: false,
             pinned: true,
@@ -420,6 +459,44 @@ export async function heldCountsFor(
   return new Map(list.map((r) => [r.workstation_id, Number(r.n)]));
 }
 
+const HOLD_DTO_SELECT = `SELECT h.*, w.name AS ws_name, w.user_id AS ws_user_id, c.ref AS card_ref, c.title AS card_title,
+            p.name AS project_name,
+            (SELECT rc.last_error FROM runner_commands rc WHERE rc.id = h.deny_command_id AND rc.status = 'failed') AS deny_error
+       FROM workstation_holds h
+       JOIN workstations w ON w.id = h.workstation_id
+       LEFT JOIN cards c ON c.id = h.card_id
+       LEFT JOIN projects p ON p.id = h.project_id`;
+
+/** One hold row (with {@link HOLD_DTO_SELECT}'s joins) as the Desk shows it, live. */
+function holdDtoOf(r: Row, runners: RunnerRegistry): WorkstationHoldDto {
+  const online = runners.isOnline(r.workstation_id);
+  const conn = online ? runners.get(r.workstation_id) : undefined;
+  const denyCommand = r.approve_command ? heldDenyCommand(`held:${r.hold_id}`, r.approve_command) : null;
+  const denyError = r.deny_error as string | null;
+  return {
+    id: r.id,
+    holdId: r.hold_id,
+    workstationId: r.workstation_id,
+    workstationName: r.ws_name,
+    kind: r.kind,
+    kindLabel: holdKindLabel(r.kind),
+    summary: plainHoldSummary(r.summary, r.project_id ?? null, r.project_name ?? null),
+    heldAt: iso(r.held_at) as string,
+    expiresAt: iso(r.expires_at) as string,
+    online,
+    open: r.closed_at == null,
+    closeReason: r.close_reason ?? null,
+    card: r.card_id ? { id: r.card_id, ref: r.card_ref, title: r.card_title } : null,
+    devopsRequestId: r.devops_request_id ?? null,
+    approveCommand: r.approve_command ?? null,
+    denyCommand,
+    passkeyKind: isPasskeyKindName(r.kind),
+    canRelayDeny: online && conn?.relaysHeldDeny === true && r.closed_at == null,
+    denyRequestedAt: denyError ? null : iso(r.deny_requested_at),
+    denyError: denyError ?? null,
+  };
+}
+
 /** The live DTOs of holds by Desk item id (for the Desk). */
 export async function holdDtosByDeskItem(
   db: Queryable,
@@ -428,41 +505,134 @@ export async function holdDtosByDeskItem(
 ): Promise<Map<string, WorkstationHoldDto>> {
   const out = new Map<string, WorkstationHoldDto>();
   if (!deskItemIds.length) return out;
+  const list = await rows(db, `${HOLD_DTO_SELECT} WHERE h.desk_item_id = ANY($1::uuid[])`, [deskItemIds]);
+  for (const r of list) out.set(r.desk_item_id, holdDtoOf(r, runners));
+  return out;
+}
+
+/**
+ * The open hold that waits on the computer for each tool request (by request id), for the computer's owner only: the
+ * tool item then shows how to approve it there. Other viewers get nothing (the approve command is the owner's).
+ */
+export async function toolHoldDtosByRequest(
+  db: Queryable,
+  runners: RunnerRegistry,
+  viewerId: string,
+  tools: Array<{ workstationId: string; requestId: string }>,
+): Promise<Map<string, WorkstationHoldDto>> {
+  const out = new Map<string, WorkstationHoldDto>();
+  if (!tools.length) return out;
   const list = await rows(
     db,
-    `SELECT h.*, w.name AS ws_name, c.ref AS card_ref, c.title AS card_title,
-            (SELECT rc.last_error FROM runner_commands rc WHERE rc.id = h.deny_command_id AND rc.status = 'failed') AS deny_error
-       FROM workstation_holds h
-       JOIN workstations w ON w.id = h.workstation_id
-       LEFT JOIN cards c ON c.id = h.card_id
-      WHERE h.desk_item_id = ANY($1::uuid[])`,
-    [deskItemIds],
+    `${HOLD_DTO_SELECT}
+      WHERE h.kind = 'tool.approve' AND h.closed_at IS NULL
+        AND (h.workstation_id::text, h.command_id) IN (SELECT * FROM unnest($1::text[], $2::text[]))
+      ORDER BY h.first_seen_at`,
+    [tools.map((t) => t.workstationId), tools.map((t) => t.requestId)],
+  );
+  for (const r of list)
+    if (maySeeComputerHolds(viewerId, r.ws_user_id)) out.set(r.command_id, holdDtoOf(r, runners));
+  return out;
+}
+
+/** The rule of every hold view (Desk, card page, approvals page): only the computer's owner sees what it holds. */
+export const maySeeComputerHolds = (
+  viewerId: string | null | undefined,
+  ownerId: string | null | undefined,
+): boolean => !!viewerId && !!ownerId && viewerId === ownerId;
+
+/** The newest hold of a command, as a page that waits on it may show it. */
+export interface CommandHold {
+  open: boolean;
+  closeReason: string | null;
+  /** When the hold was closed (ISO); null while it is open. */
+  closedAt: string | null;
+  /** Null unless the viewer may see that computer's holds. */
+  computer: ComputerWaitComputer | null;
+}
+
+/** The first-time questions on that computer are not finished (its runner reported the `setup` local step). */
+export const setupPendingOn = (runners: RunnerRegistry, workstationId: string): boolean =>
+  runners.isOnline(workstationId) &&
+  !!runners.get(workstationId)?.localSteps?.some((s) => s.kind === 'setup');
+
+/** What a page may show of the computer a command waits on when it holds nothing for it (name, connected). */
+export async function waitComputer(
+  db: Queryable,
+  runners: RunnerRegistry,
+  viewerId: string | null,
+  workstationId: string | null,
+): Promise<ComputerWaitComputer | null> {
+  if (!workstationId) return null;
+  const w = await one<{ id: string; name: string; user_id: string | null }>(
+    db,
+    `SELECT id, name, user_id FROM workstations WHERE id=$1`,
+    [workstationId],
+  );
+  if (!w || !maySeeComputerHolds(viewerId, w.user_id)) return null;
+  return {
+    workstationId: w.id,
+    name: w.name,
+    online: runners.isOnline(w.id),
+    holdId: null,
+    reason: setupPendingOn(runners, w.id) ? 'setup' : null,
+    approveCommand: null,
+    deskItemId: null,
+    expiresAt: null,
+  };
+}
+
+/**
+ * The newest hold of each command (an open one first), with what the page may show. The computer's name, the approve
+ * command and the Desk item go only to that computer's owner ({@link maySeeComputerHolds}); everyone else gets null.
+ */
+export async function holdsForCommands(
+  db: Queryable,
+  runners: RunnerRegistry,
+  viewerId: string | null,
+  commandIds: string[],
+): Promise<Map<string, CommandHold>> {
+  const out = new Map<string, CommandHold>();
+  const ids = commandIds.filter((id) => typeof id === 'string' && id.length > 0);
+  if (!ids.length) return out;
+  const list = await rows<{
+    command_id: string;
+    hold_id: string;
+    workstation_id: string;
+    closed_at: Date | null;
+    close_reason: string | null;
+    approve_command: string | null;
+    desk_item_id: string | null;
+    expires_at: Date;
+    ws_name: string;
+    ws_user_id: string | null;
+  }>(
+    db,
+    `SELECT DISTINCT ON (h.command_id) h.command_id, h.hold_id, h.workstation_id, h.closed_at, h.close_reason,
+            h.approve_command, h.desk_item_id, h.expires_at, w.name AS ws_name, w.user_id AS ws_user_id
+       FROM workstation_holds h JOIN workstations w ON w.id = h.workstation_id
+      WHERE h.command_id = ANY($1::text[])
+      ORDER BY h.command_id, (h.closed_at IS NULL) DESC, h.held_at DESC`,
+    [ids],
   );
   for (const r of list) {
-    const online = runners.isOnline(r.workstation_id);
-    const conn = online ? runners.get(r.workstation_id) : undefined;
-    const denyCommand = r.approve_command ? heldDenyCommand(`held:${r.hold_id}`, r.approve_command) : null;
-    const denyError = r.deny_error as string | null;
-    out.set(r.desk_item_id, {
-      id: r.id,
-      holdId: r.hold_id,
-      workstationId: r.workstation_id,
-      workstationName: r.ws_name,
-      kind: r.kind,
-      summary: r.summary,
-      heldAt: iso(r.held_at) as string,
-      expiresAt: iso(r.expires_at) as string,
-      online,
+    const mine = maySeeComputerHolds(viewerId, r.ws_user_id);
+    out.set(r.command_id, {
       open: r.closed_at == null,
       closeReason: r.close_reason ?? null,
-      card: r.card_id ? { id: r.card_id, ref: r.card_ref, title: r.card_title } : null,
-      devopsRequestId: r.devops_request_id ?? null,
-      approveCommand: r.approve_command ?? null,
-      denyCommand,
-      passkeyKind: isPasskeyKindName(r.kind),
-      canRelayDeny: online && conn?.relaysHeldDeny === true && r.closed_at == null,
-      denyRequestedAt: denyError ? null : iso(r.deny_requested_at),
-      denyError: denyError ?? null,
+      closedAt: iso(r.closed_at),
+      computer: mine
+        ? {
+            workstationId: r.workstation_id,
+            name: r.ws_name,
+            online: runners.isOnline(r.workstation_id),
+            holdId: r.hold_id,
+            reason: setupPendingOn(runners, r.workstation_id) ? 'setup' : null,
+            approveCommand: r.approve_command && localCommandOk(r.approve_command) ? r.approve_command : null,
+            deskItemId: r.desk_item_id ?? null,
+            expiresAt: iso(r.expires_at) as string,
+          }
+        : null,
     });
   }
   return out;
@@ -486,21 +656,21 @@ export async function relayHeldDeny(
     `SELECT name, user_id FROM workstations WHERE id=$1 AND status='active'`,
     [workstationId],
   );
-  if (!w || w.user_id !== user.id) throw notFound('workstation not found');
+  if (!w || w.user_id !== user.id) throw notFound('computer not found');
   const held = heldItemsOf(ctx.services.runners, workstationId);
   if (!held.online)
     throw conflict(
       'workstation_offline',
-      'This workstation is offline. Refuse it when its runner is connected.',
+      'This computer is offline. Refuse it when its Guildwise app is connected.',
     );
   const item = held.items.find((i) => i.id === holdId);
-  if (!item) throw notFound('This item is no longer held by the workstation.', 'held_item_not_found');
+  if (!item) throw notFound('This item is no longer held by the computer.', 'held_item_not_found');
   const conn = ctx.services.runners.get(workstationId);
   if (!conn?.relaysHeldDeny) {
     const cmd = item.command ? heldDenyCommand(`held:${item.id}`, item.command) : null;
     throw conflict(
       'deny_not_supported',
-      `This runner is too old to refuse from the web.${cmd ? ` On ${w.name} run: ${cmd}` : ''}`,
+      `This Guildwise app is too old to refuse from the web.${cmd ? ` On ${w.name} run: ${cmd}` : ''}`,
     );
   }
   const commandId = await enqueueRunnerCommand(

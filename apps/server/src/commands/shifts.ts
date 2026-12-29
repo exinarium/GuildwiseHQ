@@ -1362,6 +1362,8 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
           ]
         : []),
       ...(card && msg.syncMain ? await mainSyncEvents(tx, ws, card, msg.syncMain) : []),
+      // The card branch could not be brought up to date with the working branch (a conflict): a note on the card.
+      ...(card && msg.branchUpdate?.result === 'conflict' ? [branchUpdateConflictMessage(card, msg)] : []),
       // The runner could not fully prepare the new card worktree (submodules, dependencies): a note on the card.
       ...(card && msg.worktreePrep && !msg.worktreePrep.ok
         ? [
@@ -1705,6 +1707,20 @@ export async function applyShiftSession(
   );
 }
 
+/** `shift.started.branchUpdate` with a conflict: the card thread says which files and that the builder resolves it first. */
+export function branchUpdateConflictMessage(card: Row, msg: RunnerToServerOf<'shift.started'>): AppendInput {
+  const u = msg.branchUpdate!;
+  const files = u.files ?? [];
+  const working = msg.worktree?.baseBranch ?? 'the working branch';
+  return cardMessage(
+    card,
+    { kind: 'system' },
+    'system',
+    `The card branch could not be brought up to date with origin's ${working}${u.tip ? ` ${u.tip.slice(0, 9)}` : ''}: the merge conflicts${files.length ? ` in ${files.slice(0, 10).join(', ')}${files.length > 10 ? ` and ${files.length - 10} more` : ''}` : ''}. The branch was left${u.from ? ` at ${u.from.slice(0, 9)}` : ' as it was'}; the builder resolves the conflict first.`,
+    { branchUpdate: u },
+  );
+}
+
 const SYNC_NOTES: Record<NonNullable<RunnerToServerOf<'shift.started'>['syncMain']>['result'], string> = {
   merged_into_working:
     'The latest main branch was merged into the working branch and pushed before work started.',
@@ -1812,7 +1828,7 @@ function mainBranchUnsetNotice(card: Row, from: string): AppendInput {
 /** One open alert per workstation and project when the runner refuses to commit for lack of an identity (backlog #65). */
 async function noCommitIdentityNotice(tx: Tx, ws: WsRef, card: Row): Promise<AppendInput[]> {
   const w = await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
-  const title = `Nothing can be committed on ${w?.name ?? 'a workstation'}: no commit identity is set`;
+  const title = `Nothing can be committed on ${w?.name ?? 'a computer'}: no commit identity is set`;
   const open = await one(
     tx,
     `SELECT id FROM desk_items WHERE project_id=$1 AND subkind=$2 AND status='open' AND title=$3`,
@@ -2066,10 +2082,10 @@ export async function applyShiftRejected(
             : msg.reason === 'usage_limited'
               ? `Paused: the model usage limit resets at ${(msg.detail ?? '').trim().slice(0, 100) || (msg.limitedUntil ? `${new Date(msg.limitedUntil).toISOString().slice(11, 16)} UTC` : 'a later time')}. The card is back in the queue without penalty and work resumes by itself.`
               : msg.reason === 'auth_expired'
-                ? 'The Claude login on this workstation has expired, so the shift could not run. The card is back in the queue without penalty and resumes once the login works again.'
+                ? 'The Claude login on this computer has expired, so the shift could not run. The card is back in the queue without penalty and resumes once the login works again.'
                 : msg.reason === 'busy' && msg.capacity
                   ? await shiftCapMessage(tx, ws.id, msg.capacity)
-                  : `Shift rejected by the runner (${msg.reason}${msg.detail ? `: ${msg.detail}` : ''}); the card is back in the queue.`;
+                  : `Shift rejected by the Guildwise app (${msg.reason}${msg.detail ? `: ${msg.detail}` : ''}); the card is back in the queue.`;
   const released = await releaseClaimEvents(tx, card, 'runner_rejected', text, 'rejected', extra, rejection);
   // The reason is stored on the shift itself (measurement): what the runner said, not only that it said no.
   // The structured code next to it: detectors and reports read the code, never the free text.
@@ -2113,7 +2129,7 @@ export async function shiftCapMessage(
   const holders = capacity.holders
     .map((h) => `${h.cardRef ?? h.kind}${h.agentName ? ` (${h.agentName})` : ''}`)
     .join(', ');
-  return `Waiting: workstation ${ws?.name ?? workstationId} is at its shift limit (${limit}, ${label}; ${capacity.running} running).${holders ? ` Slots held by ${holders}.` : ''} The card is back in the queue.`;
+  return `Waiting: computer ${ws?.name ?? workstationId} is at its shift limit (${limit}, ${label}; ${capacity.running} running).${holders ? ` Slots held by ${holders}.` : ''} The card is back in the queue.`;
 }
 
 /** How many identical rejections of one card in a row raise a desk item. */
@@ -2139,7 +2155,7 @@ async function raiseRejectionStormItem(
       kind: 'alert',
       subkind: 'worktree_rejections',
       title: `${card.ref} keeps being turned away: ${rejection.reason.replaceAll('_', ' ')}`,
-      body: `The runner rejected the shifts of ${card.ref} (${card.title}) ${streak} times in a row for the same reason: ${rejection.detail}. The dispatcher holds the card back for longer after each rejection. Fix the cause on the workstation (the repository, its worktree, the runtime), or release the back-off on the card page to retry now.`,
+      body: `The Guildwise app turned down the shifts of ${card.ref} (${card.title}) ${streak} times in a row for the same reason: ${rejection.detail}. The dispatcher holds the card back for longer after each rejection. Fix the cause on the computer (the repository, its worktree, the runtime), or release the back-off on the card page to retry now.`,
       cardId: card.id,
       projectId: card.project_id,
       data: { reason: rejection.reason, detail: rejection.detail },

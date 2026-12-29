@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { runnerCommandText } from '../security/runner-command.ts';
+import { type RunnerCommandFor, runnerCommandText } from '../security/runner-command.ts';
 
 /**
  * Docker for a run environment: the project switch AND the workstation side. One place for the reasons and the words, so
@@ -23,11 +23,7 @@ export const RunDockerAccessSchema = z.object({
 });
 export type RunDockerAccess = z.infer<typeof RunDockerAccessSchema>;
 
-/**
- * Builds the runner command of the workstation for a subcommand: `cliHint` in the runner, the workstation's reported
- * command on the web. The default is the placeholder form, for where the workstation's command is not known.
- */
-export type RunnerCommandFor = (sub: string) => string;
+/** The default: the placeholder form, for where the workstation's command is not known (the web shows the help apart). */
 const unknownRunnerCommand: RunnerCommandFor = (sub) => runnerCommandText(null, sub).text;
 
 /** Where each switch is changed, with that workstation's own runner command. */

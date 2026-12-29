@@ -97,6 +97,9 @@ function input(
   };
 }
 
+/** Kinds whose registry entry has no standing recommendation: only Ada or the asker recommends. */
+const NO_STANDING_RECOMMENDATION = ['workstation_hold'];
+
 function check(kind: DeskItemKind, subkind: string | null) {
   const spec = deskChoiceSpecOf(kind, subkind);
   expect(spec, `${kind}/${subkind} has a registry entry`).not.toBeNull();
@@ -106,10 +109,16 @@ function check(kind: DeskItemKind, subkind: string | null) {
   expect(decision.choices.length, `${kind}/${subkind} choices`).toBeGreaterThanOrEqual(spec?.min ?? 2);
   const ids = decision.choices.map((ch) => ch.id);
   expect(new Set(ids).size, `${kind}/${subkind} unique ids`).toBe(ids.length);
-  expect(ids).toContain(decision.recommended.choiceId);
-  expect(decision.recommended.reason.length).toBeGreaterThan(0);
-  expect(decision.recommended.reason.length).toBeLessThanOrEqual(200);
-  expect(decision.recommended.reason).not.toMatch(/\n/);
+  if (subkind && NO_STANDING_RECOMMENDATION.includes(subkind)) {
+    expect(decision.recommended, `${kind}/${subkind} has no standing recommendation`).toBeNull();
+  } else {
+    const rec = decision.recommended;
+    expect(rec, `${kind}/${subkind} has a recommendation`).not.toBeNull();
+    expect(ids).toContain(rec?.choiceId);
+    expect(rec?.reason.length).toBeGreaterThan(0);
+    expect(rec?.reason.length).toBeLessThanOrEqual(200);
+    expect(rec?.reason).not.toMatch(/\n/);
+  }
   for (const ch of decision.choices) expect(['optional', 'none']).toContain(ch.note);
 }
 
@@ -154,6 +163,38 @@ describe('deskDecisionFor', () => {
     expect(d?.recommended).toMatchObject({ choiceId: 'rejected', by: 'rule' });
   });
 
+  it('a workstation hold has no recommendation unless Ada gives one', () => {
+    const none = deskDecisionFor(input('alert', 'workstation_hold'));
+    expect(none?.choices.map((ch) => ch.id)).toEqual(['approve', 'deny']);
+    expect(none?.recommended).toBeNull();
+    expect(
+      deskDecisionFor(input('alert', 'workstation_hold', { ada: { text: 'Deny', reason: 'x' } }))
+        ?.recommended,
+    ).toEqual({ choiceId: 'deny', by: 'ada', reason: 'x' });
+    expect(
+      deskDecisionFor(input('alert', 'workstation_hold', { ada: { text: 'Approve' } }))?.recommended,
+    ).toMatchObject({ choiceId: 'approve', by: 'ada' });
+  });
+
+  it('marks the ceo_permission and general approval defaults as facts, keeping their default choice', () => {
+    expect(deskDecisionFor(input('approval', 'ceo_permission'))?.recommended).toEqual({
+      choiceId: 'rejected',
+      reason: 'Nothing runs until you allow it.',
+      by: 'rule',
+      fact: true,
+    });
+    expect(deskDecisionFor(input('approval', 'something_new'))?.recommended).toMatchObject({
+      choiceId: 'rejected',
+      fact: true,
+    });
+    expect(deskDecisionFor(input('approval', 'large_merge'))?.recommended?.fact).toBeUndefined();
+    // Ada's own recommendation is advice, never a fact
+    expect(
+      deskDecisionFor(input('approval', 'ceo_permission', { ada: { text: 'Allow', reason: 'Safe.' } }))
+        ?.recommended,
+    ).toEqual({ choiceId: 'approved', reason: 'Safe.', by: 'ada' });
+  });
+
   it("prefers Ada's recommendation over the asker's and the rule", () => {
     const d = deskDecisionFor(
       input('approval', 'requirement_gap', {
@@ -168,6 +209,17 @@ describe('deskDecisionFor', () => {
     });
   });
 
+  it("names the CEO by the configured name when Ada's recommendation has no reason, Ada by default", () => {
+    const named = deskDecisionFor(
+      input('approval', 'requirement_gap', { ada: { text: 'Finish anyway' }, ceoName: 'Cora' }),
+    );
+    expect(named?.recommended).toEqual({ choiceId: 'approved', reason: 'Cora recommends this.', by: 'ada' });
+    const plain = deskDecisionFor(input('approval', 'requirement_gap', { ada: { text: 'Finish anyway' } }));
+    expect(plain?.recommended?.reason).toBe('Ada recommends this.');
+    const proposal = deskDecisionFor(input('approval', 'ceo_recommendation', { ceoName: 'Cora', data: {} }));
+    expect(proposal?.recommended?.reason).toBe('Cora proposes this; the reason is above.');
+  });
+
   it("uses the asker's recommendation with its reason", () => {
     const d = deskDecisionFor(
       input('question', null, {
@@ -178,24 +230,24 @@ describe('deskDecisionFor', () => {
     );
     expect(d?.recommended).toEqual({ choiceId: 'o2', reason: 'Cheaper.', by: 'asker' });
     const plain = deskDecisionFor(input('question', null, { recommendation: 'o1', askerName: 'Barbara' }));
-    expect(plain?.recommended.reason).toBe('Barbara recommends this option.');
+    expect(plain?.recommended?.reason).toBe('Barbara recommends this option.');
   });
 
   it('ignores a recommendation that maps to no choice', () => {
     const d = deskDecisionFor(input('approval', 'large_merge', { ada: { text: 'maybe merge it later' } }));
-    expect(d?.recommended.by).toBe('rule');
+    expect(d?.recommended?.by).toBe('rule');
   });
 
   it('gives a question without options complete choices (no free text needed)', () => {
     const d = deskDecisionFor(input('question', null, { options: [] }));
     expect(d?.choices.map((ch) => ch.id)).toEqual(['own_judgement', 'dismiss']);
-    expect(d?.recommended.choiceId).toBe('own_judgement');
+    expect(d?.recommended?.choiceId).toBe('own_judgement');
   });
 
   it('gives a legacy parked loop without options its card choices', () => {
     const d = deskDecisionFor(input('escalation', 'loop_parked', { options: [] }));
     expect(d?.choices.map((ch) => ch.id)).toEqual(['to_ba', 'retry', 'cancel_card']);
-    expect(d?.recommended.choiceId).toBe('to_ba');
+    expect(d?.recommended?.choiceId).toBe('to_ba');
   });
 
   it('reports the passkey only from the input, never on its own', () => {
@@ -209,16 +261,16 @@ describe('deskDecisionFor', () => {
     const repos = [{ repoName: 'web', commit: 'abc', state: 'failed', link: '' }];
     const off = deskDecisionFor(input('alert', 'ci_blocked', { isDecision: true, data: { repos } }));
     expect(off?.choices.map((c) => c.id)).toEqual(['run_ci', 'fix_card', 'acknowledged']);
-    expect(off?.recommended.choiceId).toBe('run_ci');
-    expect(off?.recommended.reason).toContain('web');
+    expect(off?.recommended?.choiceId).toBe('run_ci');
+    expect(off?.recommended?.reason).toContain('web');
     const on = deskDecisionFor(input('alert', 'ci_blocked', { isDecision: true, ciFixCard: true }));
-    expect(on?.recommended.choiceId).toBe('fix_card');
+    expect(on?.recommended?.choiceId).toBe('fix_card');
   });
 
   it('gives a DevOps request Allow once, Always allow (when offered) and Reject', () => {
     const plain = deskDecisionFor(input('approval', 'devops'));
     expect(plain?.choices.map((c) => c.id)).toEqual(['once', 'rejected']);
-    expect(plain?.recommended.choiceId).toBe('once');
+    expect(plain?.recommended?.choiceId).toBe('once');
     const both = deskDecisionFor(input('approval', 'devops', { data: { allowAlways: true } }));
     expect(both?.choices.map((c) => c.id)).toEqual(['once', 'always', 'rejected']);
     expect(both?.choices.find((c) => c.id === 'always')?.effect).toEqual({
@@ -230,7 +282,7 @@ describe('deskDecisionFor', () => {
       input('approval', 'devops', { data: { allowOnce: false, devopsSwitch: 'allowDocker' } }),
     );
     expect(docker?.choices.map((c) => c.label)).toEqual(['Turn on Docker', 'Reject']);
-    expect(docker?.recommended.choiceId).toBe('always');
+    expect(docker?.recommended?.choiceId).toBe('always');
   });
 
   it('a DevOps request with nothing to allow still has two choices: Reject (recommended) and Not needed', () => {
@@ -241,10 +293,10 @@ describe('deskDecisionFor', () => {
   });
 
   it('recommends a tool on the trusted list and declines one off it', () => {
-    expect(deskDecisionFor(input('tool', null, { data: { onList: true } }))?.recommended.choiceId).toBe(
+    expect(deskDecisionFor(input('tool', null, { data: { onList: true } }))?.recommended?.choiceId).toBe(
       'approved',
     );
-    expect(deskDecisionFor(input('tool', null, { data: { onList: false } }))?.recommended.choiceId).toBe(
+    expect(deskDecisionFor(input('tool', null, { data: { onList: false } }))?.recommended?.choiceId).toBe(
       'rejected',
     );
   });

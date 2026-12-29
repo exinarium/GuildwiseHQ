@@ -80,7 +80,7 @@ export type DevopsSwitch = (typeof DEVOPS_SWITCHES)[number];
 export const DEVOPS_SWITCH_LABEL: Readonly<Record<DevopsSwitch, string>> = {
   allowInstall: 'Install packages and tools',
   allowDocker: 'Docker',
-  allowedPaths: 'Writable paths outside the agent sandbox',
+  allowedPaths: 'Writable paths outside the private space',
 };
 
 export const DevopsApprovalDataSchema = z.object({

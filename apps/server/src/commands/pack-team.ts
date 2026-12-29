@@ -355,7 +355,7 @@ export async function hirePackAgents(
       req.workstationId,
       user.id,
     ]);
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     if (!runnerAtLeast(ws.runner_version, MIN_RUNNER_FOR_PACK_SEATS))
       throw conflict(
         'runner_too_old',

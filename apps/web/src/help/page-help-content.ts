@@ -1211,8 +1211,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'Name, system and app version, whether it is connected, and an Unpair button. Check for updates, next to the app version, asks the Guildwise app to look for a new version now. Click the name to expand: runtimes, shifts running, repositories and the DevOps engineer panel.',
       },
       {
-        name: 'Git hosts',
-        text: 'In the expanded card: whether this computer is connected to GitHub, GitLab, Bitbucket and Azure DevOps. Connect shows the command to run on that computer; Check again refreshes the status. Your login stays on the computer.',
+        name: 'Code hosting and AI accounts',
+        text: "In the expanded card: a short status of this computer's code hosts and AI accounts, with a link to Settings, where they are connected, changed and disconnected.",
       },
       {
         name: 'Connection dot',
@@ -1320,7 +1320,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
   '/integrations': {
     title: 'Integrations',
     intro:
-      'Every login a computer needs, in one place: Claude, git hosts, Jira and MCP servers. Connect from the browser; your token is encrypted for that computer.',
+      "A computer's issue trackers, MCP servers and delivery services (WhatsApp, Google Sheets). Connect from the browser; your token is encrypted for that computer. Code hosting and AI accounts are in Settings; the page shows their status with a link.",
     controls: [
       {
         name: 'Tile',
@@ -1335,8 +1335,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'The command to run on the computer instead, for headless machines.',
       },
       {
-        name: 'AI runtime',
-        text: "One tile per program or provider (Codex, the Gemini CLI, Anthropic, OpenAI and others): whether it is installed, who is signed in and whose key is in effect. Sign in runs the program's own login on the computer, Set key stores a key for it, Add a named account makes another login or key, and Make main swaps a named account with the main one.",
+        name: 'Code hosting, AI accounts',
+        text: 'Connected, Not connected or Needs attention for the code hosts and the AI accounts of this computer, with a link to Settings, Code hosting and Settings, AI accounts, where they are set up.',
       },
     ],
     article: 'integrations',

@@ -502,7 +502,7 @@ export async function createDevOpsRequestIn(
   const ws = await one(tx, `SELECT id, user_id FROM workstations WHERE id=$1 AND status='active'`, [
     input.workstationId,
   ]);
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const agent = await devopsAgentOn(tx, input.workstationId, input.orgId ?? null, {
     strict: input.strictOrg === true,
   });
@@ -510,8 +510,8 @@ export async function createDevOpsRequestIn(
     throw conflict(
       'no_devops_agent',
       input.strictOrg
-        ? 'this workstation has no DevOps engineer for this organization'
-        : 'this workstation has no DevOps engineer',
+        ? 'this computer has no DevOps engineer for this organization'
+        : 'this computer has no DevOps engineer',
     );
   const requestId = randomUUID();
   const author: Parameters<typeof threadMessage>[2] =
@@ -586,7 +586,7 @@ async function assertContextVisible(
       c.workstationId,
       userId,
     ]);
-    if (!w) throw notFound('workstation not found');
+    if (!w) throw notFound('computer not found');
   }
   if (c.projectId) await loadVisibleProject(tx, userId, c.projectId, { allowInterest: true });
   if (c.cardId) await loadVisibleCard(tx, userId, c.cardId);
@@ -631,7 +631,7 @@ export async function createDevOpsRequest(
         [req.workstationId, user.id, req.context?.projectId ?? null],
       );
       if (lost) throw conflict(COMPUTER_REMOVED, computerRemovedMessage(lost.name));
-      throw notFound('workstation not found');
+      throw notFound('computer not found');
     }
     const card = req.cardId ? (await loadVisibleCard(tx, user.id, req.cardId)).card : undefined;
     await assertContextVisible(tx, user.id, req.context);
@@ -846,7 +846,7 @@ export async function patchDevOpsAccess(
       `SELECT user_id, devops_access FROM workstations WHERE id=$1 AND status='active'`,
       [workstationId],
     );
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     // 1.10.0: the runner has no root path any more (no sudo grant, no stored sudo password).
     if (patch.sudo === true)
       throw badRequest(
@@ -950,7 +950,7 @@ export async function resumeBlockedDevopsIn(
     if (!devopsSwitchOn(access, ap.blockedBy, ap.alwaysPath)) continue;
     // Rework 1 (REVIEW B1): a re-queue, NOT an approval. Nobody saw the action or the commands the agent named, so the
     // next shift gets no "the manager approved" text; it works within its now wider access and asks again if needed.
-    const note = `"${DEVOPS_SWITCH_LABEL[ap.blockedBy]}" was turned on for this workstation; the request is back in the queue. Nothing it asked for was approved: anything outside the access still needs your yes.`;
+    const note = `"${DEVOPS_SWITCH_LABEL[ap.blockedBy]}" was turned on for this computer; the request is back in the queue. Nothing it asked for was approved: anything outside the access still needs your yes.`;
     await ctx.store.append(
       [
         {
@@ -1001,8 +1001,8 @@ export function blockedText(
       body: [
         `${agentName} wants to run this on ${workstationName}:`,
         ask.command,
-        `Docker is off for ${workstationName}. Turn it on to let this request use Docker through the runner's gatekeeper.`,
-        'Turn on Docker turns "Docker" on for this workstation; the request then continues by itself. A single command cannot be allowed: Docker access is the whole gatekeeper, not one command.',
+        `Docker is off for ${workstationName}. Turn it on to let this request use Docker through the Guildwise app's gatekeeper.`,
+        'Turn on Docker turns "Docker" on for this computer; the request then continues by itself. A single command cannot be allowed: Docker access is the whole gatekeeper, not one command.',
         'If you do not want this, press Cancel (or Reject) here.',
       ].join('\n\n'),
     };
@@ -1018,11 +1018,11 @@ export function blockedText(
       body: [
         `${agentName} wants to run this on ${workstationName}:`,
         ask.command,
-        `"${label}" is off for this workstation, so the runner stopped it.`,
+        `"${label}" is off for this computer, so the Guildwise app stopped it.`,
         sw === 'allowedPaths' && ask.grantFolder
-          ? `Allow once opens ${ask.grantFolder} for writing for this request (created if missing): anything DevOps runs in that request can write there.${ask.alwaysOffered ? ` Always opens it for every DevOps request on this workstation.` : ''}`
+          ? `Allow once opens ${ask.grantFolder} for writing for this request (created if missing): anything DevOps runs in that request can write there.${ask.alwaysOffered ? ` Always opens it for every DevOps request on this computer.` : ''}`
           : ask.alwaysOffered
-            ? `Allow once runs exactly this command for this request. Always allow also turns "${label}" on${ask.alwaysPath ? ` for ${ask.alwaysPath}` : ''} for this workstation.`
+            ? `Allow once runs exactly this command for this request. Always allow also turns "${label}" on${ask.alwaysPath ? ` for ${ask.alwaysPath}` : ''} for this computer.`
             : 'Allow once runs exactly this command for this request.',
         ...(ask.alwaysOffered
           ? []
@@ -1039,8 +1039,8 @@ export function blockedText(
   return {
     title: `DevOps is waiting: "${label}" is off on ${workstationName}`,
     body: [
-      `${agentName} needs "${label}" for this request, and that switch is off for the workstation ${workstationName}. The request waits (nothing is retried) and continues by itself once the switch is on.`,
-      `Turn it on: Workstations page, ${workstationName}, DevOps engineer, tick "${label}".`,
+      `${agentName} needs "${label}" for this request, and that switch is off for the computer ${workstationName}. The request waits (nothing is retried) and continues by itself once the switch is on.`,
+      `Turn it on: Computers page, ${workstationName}, DevOps engineer, tick "${label}".`,
       ...(command && sw === 'allowInstall'
         ? [
             'Or on the computer itself: paste the command shown with this item, or use Approvals on this computer.',
@@ -1212,7 +1212,7 @@ export async function handOverSwitchItem(
   const grantFolder = d.grantFolder as string | undefined; // same subject key, so the same folder
   const text = blockedText(
     sw,
-    String(d.workstationName ?? 'this workstation'),
+    String(d.workstationName ?? 'this computer'),
     String(agentRow?.name ?? 'The DevOps engineer'),
     (d.command as string | undefined) ?? null,
     exact
@@ -1430,8 +1430,8 @@ export async function resolveDevOpsApprovalIn(
           },
           message(
             party === 'manager'
-              ? `Approved by an Owner/Admin${note ? `: ${note}` : ''}. Waiting for the workstation's user to agree, because it is their machine.`
-              : `The workstation's user agrees${note ? `: ${note}` : ''}. Waiting for an Owner or Admin to approve.`,
+              ? `Approved by an Owner/Admin${note ? `: ${note}` : ''}. Waiting for the person whose computer it is to agree, because it is their machine.`
+              : `The person whose computer it is agrees${note ? `: ${note}` : ''}. Waiting for an Owner or Admin to approve.`,
             { agreed: party },
           ),
         ],
@@ -1795,7 +1795,7 @@ export async function applyDevopsReport(
       const onceOffered = !(switchOnly && sw === 'allowDocker');
       const text = blockedText(
         sw,
-        String(wsRow?.name ?? 'this workstation'),
+        String(wsRow?.name ?? 'this computer'),
         String(agentRow?.name ?? 'The DevOps engineer'),
         command,
         exact
@@ -1980,7 +1980,7 @@ export function devopsShiftEndEvents(
   // REVIEW S1: refused at the workstation (a local no, or no answer in 24 h) ends the request; a re-queue held it again
   const requeue = !refusedLocally && (outcome === 'rejected' || outcome === 'lost' || outcome === 'stopped');
   const text = refusedLocally
-    ? `Refused on the workstation: ${finalText || 'the person at the computer said no'}. The request is closed; press Retry on the request if it is still needed.`
+    ? `Refused on the computer: ${finalText || 'the person at the computer said no'}. The request is closed; press Retry on the request if it is still needed.`
     : requeue
       ? `The DevOps shift did not complete (${outcome}); the request is back in the queue.`
       : `The DevOps shift ended without a report (${outcome}).${finalText ? `\n\n${finalText}` : ''}`;
@@ -2091,7 +2091,7 @@ export function cardFenceNotice(shift: Row, violations: { rule: string; detail: 
           kind: 'alert',
           subkind: DESK_SUBKIND.devopsCardWorktree,
           title: 'DevOps changed a card worktree: check it by hand',
-          body: `The DevOps engineer changed a card's working folder, which it never may. The workstation undid what it could, but not everything: please look at the folder named below before the card goes on.\n\n${v.detail.slice(0, 3000)}`,
+          body: `The DevOps engineer changed a card's working folder, which it never may. The Guildwise app undid what it could, but not everything: please look at the folder named below before the card goes on.\n\n${v.detail.slice(0, 3000)}`,
           options: [],
           blocking: false,
           pinned: true,

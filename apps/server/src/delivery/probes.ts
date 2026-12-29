@@ -78,7 +78,7 @@ export async function requestProbe(
     `SELECT id, user_id, name FROM workstations WHERE id=$1 AND status='active'`,
     [workstationId],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   // The ssh hosts and Docker of a computer belong to its owner. Another member may only ask the target's own deploying
   // computer to look at THAT target's server (its own host, nothing they type), which is what the target is for.
   const targetsOwn = !!target && target.workstation_id === ws.id;

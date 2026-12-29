@@ -30,6 +30,7 @@ import { ciBlockedKey } from '../delivery/ci-gate.ts';
 import { holdFailureFacts } from '../delivery/ci-manual.ts';
 import { liveFixCards } from '../delivery/ci-streak.ts';
 import { latestMerge } from '../delivery/gate.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import {
   detectTriageNeeds,
   endTriageRun,
@@ -178,6 +179,7 @@ export async function operatorStep(ctx: Ctx, now: Date): Promise<OperatorRun> {
 
 async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
   const orgId = ceo.orgId;
+  const name = await ceoName(ctx.pool, orgId);
   const level = involvementOf(ceo.policy).level;
   // Urgent wakes first, so the cap of a pass can only ever defer a normal condition.
   const found = (await detectOperatorConditions(ctx, ceo, now)).sort(
@@ -196,7 +198,7 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
       await touchRow(ctx.pool, open.id, now);
       continue;
     }
-    const v = operatorGate(gateInput(f, ceo, level));
+    const v = operatorGate({ ...gateInput(f, ceo, level), ceoName: name });
     let decision: WakeDecision | undefined;
     if (open?.outcome === 'woke_ada' || !open) {
       // What Ada was told before: on the open row, or on the row that closed within the cool-down.
@@ -211,7 +213,7 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
         if (!decision.wake) {
           // Ada already knows it: the row stays open (her next brief lists it) and remembers it, with no wake.
           if (open) await rememberRow(ctx.pool, open.id, decision.memory, f.saw, now);
-          else await insertRow(ctx.pool, knownRow(f, ceo, level), now, decision.memory);
+          else await insertRow(ctx.pool, knownRow(f, ceo, level, name), now, decision.memory);
           await countWake(ctx.pool, orgId, wakeReason(f), 'held', now);
           held++;
           continue;
@@ -237,7 +239,7 @@ async function operatorPass(ctx: Ctx, ceo: CeoState, now: Date) {
       deferred++;
       continue;
     }
-    const { wakeSent, ...row } = await carryOut(ctx, ceo, f, v, level, now, decision);
+    const { wakeSent, ...row } = await carryOut(ctx, ceo, f, v, level, now, decision, name);
     // Only a wake that was really written is remembered: one held back (a wake already waits on the subject, or Ada
     // just acted on it) leaves the memory as it was, so the next pass sees the change again and asks again.
     const memory = row.outcome === 'woke_ada' && wakeSent ? decision?.memory : undefined;
@@ -318,7 +320,7 @@ function wakeReason(f: Found): string {
 }
 
 /** The row of a condition that came back within the cool-down and that Ada already knows: listed, not woken. */
-function knownRow(f: Found, ceo: CeoState, level: InvolvementLevel): NewLogRow {
+function knownRow(f: Found, ceo: CeoState, level: InvolvementLevel, name: string): NewLogRow {
   return {
     orgId: ceo.orgId,
     projectId: f.projectId,
@@ -332,7 +334,7 @@ function knownRow(f: Found, ceo: CeoState, level: InvolvementLevel): NewLogRow {
     level,
     verdict: 'wake',
     outcome: 'woke_ada',
-    did: 'Ada already knew of it: no new wake.',
+    did: `${name} already knew of it: no new wake.`,
   };
 }
 
@@ -360,6 +362,7 @@ function gateInput(f: Found, ceo: CeoState, level: InvolvementLevel) {
 
 export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Date): Promise<Found[]> {
   const orgId = ceo.orgId;
+  const name = await ceoName(ctx.pool, orgId);
   const out: Found[] = [];
   const db = ctx.pool;
 
@@ -393,7 +396,7 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
           deskSubkind: 'ci_blocked',
           act: {
             action: 'resolve-notice',
-            params: { item: alert.id, note: `Fix card ${refs || 'already'} filed by Ada` },
+            params: { item: alert.id, note: `Fix card ${refs || 'already'} filed by ${name}` },
             reason: 'The failing CI already has its fix card: the alert needs nothing from you.',
           },
         });
@@ -456,7 +459,7 @@ export async function detectOperatorConditions(ctx: Ctx, ceo: CeoState, now: Dat
       act: {
         action: 'pin-bump',
         params: { item: n.id },
-        reason: `The pin lags the latest merge (${short(merge.commit)}): asking the workstation to move it.`,
+        reason: `The pin lags the latest merge (${short(merge.commit)}): asking the computer to move it.`,
       },
     });
   }
@@ -669,7 +672,8 @@ async function carryOut(
   v: ReturnType<typeof operatorGate>,
   level: InvolvementLevel,
   now: Date,
-  decision?: WakeDecision | undefined,
+  decision: WakeDecision | undefined,
+  name: string,
 ): Promise<NewLogRow & { wakeSent?: boolean }> {
   // A set that changed wakes Ada about the first member that is new to her, not about the oldest one: she may just
   // have acted on the oldest card, and a wake about it would be held back while the new card is not known to her.
@@ -738,7 +742,7 @@ async function carryOut(
         ...base,
         verdict: 'wake',
         outcome: 'woke_ada',
-        did: `A wake for it is held back for now (a wake on ${subject.label} is already waiting, or Ada just acted on it); asked again on the next pass (${w.cause}).`,
+        did: `A wake for it is held back for now (a wake on ${subject.label} is already waiting, or ${name} just acted on it); asked again on the next pass (${w.cause}).`,
         why: v.reason,
         wakeSent,
       };
@@ -749,10 +753,10 @@ async function carryOut(
       outcome: 'woke_ada',
       did:
         why === 'due'
-          ? `Asked Ada again: the deadline passed (${w.cause}).`
+          ? `Asked ${name} again: the deadline passed (${w.cause}).`
           : why === 'changed'
-            ? `Asked Ada to decide (${w.cause}${added.length ? `: ${added.join(', ')} ${added.length === 1 ? 'is' : 'are'} new` : ': it changed'}).`
-            : `Asked Ada to decide (${w.cause}).`,
+            ? `Asked ${name} to decide (${w.cause}${added.length ? `: ${added.join(', ')} ${added.length === 1 ? 'is' : 'are'} new` : ': it changed'}).`
+            : `Asked ${name} to decide (${w.cause}).`,
       why: v.reason,
     };
   }

@@ -119,7 +119,7 @@ test('record the workstations video', async ({ browser }) => {
     await click(page, limit);
     await page.keyboard.press('Escape');
     await pause(1500);
-    const git = laptop.getByTestId('git-connections');
+    const git = laptop.getByTestId('setup-lives-in-code').first();
     await git.scrollIntoViewIfNeeded();
     const gb = await git.boundingBox();
     if (gb) await page.mouse.move(gb.x + 60, gb.y + 12, { steps: 25 });
@@ -171,11 +171,11 @@ test('record the workstations video', async ({ browser }) => {
   await narrate('c5-a', async () => {
     await laptop.scrollIntoViewIfNeeded();
     await click(page, laptop.getByRole('button', { name: "Retire Alex's laptop", exact: true }));
-    const form = page.getByRole('form', { name: 'Retire workstation' });
+    const form = page.getByRole('form', { name: 'Retire computer' });
     await expect(form).toBeVisible();
     await expect(form.getByTestId('retire-agents')).toContainText('Max');
     await pause(2500);
-    await click(page, form.getByRole('radio', { name: /Move its agents to another workstation/ }));
+    await click(page, form.getByRole('radio', { name: /Move its agents to another computer/ }));
     await expect(form.getByLabel('Move to', { exact: true })).toBeVisible();
     await pause(2500);
     await click(page, form.getByRole('button', { name: 'Cancel' }));

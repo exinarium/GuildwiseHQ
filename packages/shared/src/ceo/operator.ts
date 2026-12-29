@@ -134,24 +134,28 @@ export interface OperatorGateInput {
   needsJudgment: boolean;
   /** The GW2-07 switch that governs the condition (environment problem, budget extension). */
   switchKind?: InvolvementKind | undefined;
+  /** The CEO's configured name, for the reasons the owner reads (Ada when not given). */
+  ceoName?: string | undefined;
 }
 
 /** Whether Ada may act on a condition now. The order of the rules is part of the spec. */
 export function operatorGate(i: OperatorGateInput): OperatorVerdict {
+  const name = i.ceoName?.trim() || 'Ada';
   if (i.hardNever) return { do: 'desk', why: 'this is always yours' };
   if (i.reservedKey && !i.reservedDelegated) return { do: 'desk', why: 'this is reserved for you' };
   // The triage gates each item itself (also at Hands-on, where it only suggests).
   if (i.kind === 'release_backlog') return { do: 'act' };
-  if (i.level === 'hands_on') return { do: 'report', why: 'you are at Hands-on: Ada waits for you' };
+  if (i.level === 'hands_on') return { do: 'report', why: `you are at Hands-on: ${name} waits for you` };
   if (i.switchKind && i.switchOf(i.switchKind) === 'owner')
     return { do: 'desk', why: 'your setting for this is Ask me' };
   if (OPERATOR_SECTION3_KINDS.includes(i.kind)) {
     // Never `desk`: CI and pins are not asked of the owner at Hands-off and Check-ins.
     if (i.classMode !== 'decide')
-      return { do: 'report', why: 'your setting for this action keeps it from Ada' };
+      return { do: 'report', why: `your setting for this action keeps it from ${name}` };
     return { do: 'act' };
   }
-  if (i.classMode === 'never') return { do: 'report', why: 'your setting for this action keeps it from Ada' };
+  if (i.classMode === 'never')
+    return { do: 'report', why: `your setting for this action keeps it from ${name}` };
   if (i.needsJudgment) return { do: 'wake', reason: 'a choice is needed' };
   return { do: 'act' };
 }

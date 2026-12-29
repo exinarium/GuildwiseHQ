@@ -1,5 +1,5 @@
 ### Computers and the Guildwise app
-What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and connecting git hosts.
+What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and where to connect code hosts.
 - What is a computer: A computer is your own machine: a laptop, desktop or server. It holds your git repositories and is where agents run their work. You can have one computer or many. Each agent is assigned to one computer and only that one.
 - Add a computer: First choose where your agents should run: My computer (below), A VPS (SSH) or GitHub Codespaces. The last two are explained in Cloud computers.
 - Claude sign-in: Setup asks how agents should use Claude:

@@ -23,7 +23,7 @@ export async function runnerFix(id: string, deps: RunnerFixDeps): Promise<FixRes
         : id === 'install-yt-dlp'
           ? deps.installYtDlp
           : undefined;
-    if (!run) return { id, ok: false, detail: 'This fix cannot run from the runner.' };
+    if (!run) return { id, ok: false, detail: 'The Guildwise app cannot run this fix itself.' };
     const r = await run();
     return { id, ok: r.ok, detail: plain(r.detail) };
   } catch (err) {

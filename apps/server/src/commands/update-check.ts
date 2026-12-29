@@ -30,7 +30,7 @@ export async function requestUpdateCheck(
     `SELECT connected FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   if (!w.connected)
     throw conflict(
       'workstation_offline',

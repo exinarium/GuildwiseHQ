@@ -245,7 +245,7 @@ describe('A24: holds waiting on a workstation in the daily report', () => {
 
   it('an older digest without the field still parses, and prints no such section', () => {
     expect(FloorDigestSchema.shape.localHolds.safeParse(undefined).success).toBe(true);
-    expect(renderFloorReportFallback(base)).not.toContain('Waiting for approval on a workstation');
+    expect(renderFloorReportFallback(base)).not.toContain('Waiting for approval on a computer');
   });
 
   it('lists each hold with workstation, kind, card and age, and makes the day worth a report', () => {
@@ -269,7 +269,7 @@ describe('A24: holds waiting on a workstation in the daily report', () => {
       ],
     };
     const text = renderFloorReportFallback(d);
-    expect(text).toContain('## Waiting for approval on a workstation (over 1 hour)');
+    expect(text).toContain('## Waiting for approval on a computer (over 1 hour)');
     expect(text).toContain('devops.task for TOY-4 on Studio, waiting 3 h 5 min');
     expect(text).toContain('env.ensure for - on Studio, waiting 1 h 5 min');
     expect(floorDigestIsEmpty(d)).toBe(false);

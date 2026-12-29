@@ -108,7 +108,7 @@ export async function listCloud(
 
 async function load(ctx: Ctx, orgId: string, id: string): Promise<Row> {
   const r = await one(ctx.pool, `${BASE_SQL} AND cw.id=$1 AND cw.org_id=$2`, [id, orgId]);
-  if (!r) throw notFound('cloud workstation not found');
+  if (!r) throw notFound('cloud computer not found');
   return r;
 }
 
@@ -127,8 +127,8 @@ async function assertSlotFree(ctx: Ctx, orgId: string, projectId: string | null)
     throw conflict(
       'cloud_workstation_exists',
       projectId
-        ? 'this project already has a cloud workstation'
-        : 'this organization already has a cloud workstation (choose a project to add one for it, or remove the existing one)',
+        ? 'this project already has a cloud computer'
+        : 'this organization already has a cloud computer (choose a project to add one for it, or remove the existing one)',
     );
   if (projectId) {
     const p = await one(ctx.pool, `SELECT 1 FROM projects WHERE id=$1 AND org_id=$2`, [projectId, orgId]);
@@ -245,7 +245,7 @@ async function installVps(
       `UPDATE cloud_workstations SET config = config || jsonb_build_object('hostFingerprint', $2::text) WHERE id=$1`,
       [id, session.fingerprint],
     );
-    await setState(ctx, id, 'installing', 'Installing the runner (this takes a few minutes)');
+    await setState(ctx, id, 'installing', 'Installing the Guildwise app (this takes a few minutes)');
     // The same installer a person would paste into a terminal, run unattended with a fresh one-time pairing code.
     const inst = await createInstallerSession(ctx, user as AuthSession['user'], {
       os: 'linux',
@@ -266,7 +266,7 @@ async function installVps(
         ctx,
         id,
         'failed',
-        `The installer stopped (exit ${res.code}). ${tail(res.stdout || res.stderr)}`,
+        `Setup stopped (exit ${res.code}). ${tail(res.stdout || res.stderr)}`,
       );
       return;
     }
@@ -277,7 +277,7 @@ async function installVps(
       [inst.id],
     );
     if (!paired?.workstation_id) {
-      await setState(ctx, id, 'failed', 'The runner was installed but did not pair. Try again.');
+      await setState(ctx, id, 'failed', 'The Guildwise app was installed but did not pair. Try again.');
       return;
     }
     const now = ctx.clock.now();
@@ -596,8 +596,8 @@ export async function notifyProblem(ctx: Ctx, r: Row, kind: string, text: string
   const title =
     kind === 'billing'
       ? `Codespaces credits ran out for "${r.name}"`
-      : `The cloud workstation "${r.name}" needs attention`;
-  const body = `${text} Agents cannot use this workstation until it runs again. You pay GitHub for Codespaces, not Guildwise: check your GitHub billing, then press "Wake" on the Workstations page.`;
+      : `The cloud computer "${r.name}" needs attention`;
+  const body = `${text} Agents cannot use this computer until it runs again. You pay GitHub for Codespaces, not Guildwise: check your GitHub billing, then press "Wake" on the Computers page.`;
   const deskId = randomUUID();
   await withAppendTx(ctx.pool, async (tx) => {
     await ctx.store.append(

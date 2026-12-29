@@ -124,7 +124,7 @@ const template = (name: string): string => {
 
 const banner = (os: string, p: InstallerParams, comment: string): string =>
   [
-    `${comment} ${BRAND_NAME} workstation installer for ${os}.`,
+    `${comment} ${BRAND_NAME} setup for ${os}: makes this computer ready for your team and installs the Guildwise app.`,
     `${comment} Generated ${p.generatedAt.toISOString()}. Contains a one-time pairing code that expires ${p.expiresAt.toISOString()};`,
     `${comment} it contains no other secret. Read it before you run it: it only installs software for your own user,`,
     `${comment} asks for administrator rights just to install system packages, and reports its progress to ${p.serverUrl}.`,

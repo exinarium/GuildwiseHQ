@@ -48,5 +48,5 @@ export const DESKTOP_WORDS = {
   online: 'Online',
   expired: 'This download link is older than 30 minutes.', // undrawn
   again: 'Download again', // undrawn
-  scriptSection: 'Or run the installer in a terminal', // undrawn
+  scriptSection: 'Or install it from a terminal', // undrawn
 };

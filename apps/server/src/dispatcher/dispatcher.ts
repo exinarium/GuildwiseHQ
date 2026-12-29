@@ -1,6 +1,7 @@
 import { UNLIMITED_SHIFTS } from '@aom/shared';
 import pg from 'pg';
 import { bootstrapPass } from '../bootstrap/pass.ts';
+import { toolHoldPass } from '../bootstrap/tool-holds.ts';
 import { ceoPass } from '../ceo/pass.ts';
 import { sweepCeoReviews } from '../ceo/review.ts';
 import { withCommitAs } from '../commands/commit-as.ts';
@@ -318,6 +319,8 @@ export class Dispatcher {
     await this.safely('dependency-rebuild', () => rebuildRetryPass(this.ctx), 0);
     // 'Only the order' cards whose dependency landed after they were verified go back to be checked again with it.
     await this.safely('order-gate', () => orderGatePass(this.ctx), 0);
+    // A tool request whose hold ended on the computer with no answer heard here: checked again and closed from evidence.
+    await this.safely('tool-holds', () => toolHoldPass(this.ctx), undefined);
     await this.safely('bootstrap', () => bootstrapPass(this.ctx), undefined);
     // The regression loop files its DevOps requests and reruns before the claims, so they are dispatched in this pass.
     await this.safely('regression-loop', () => regressionLoopPass(this.ctx), undefined);

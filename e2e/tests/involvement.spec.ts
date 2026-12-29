@@ -705,7 +705,11 @@ test.describe('Authority tab: rows set by the involvement level', () => {
     expect(after.policy.delegated).toContain('working_branch');
     await page.goto('/org/ceo?tab=authority');
     await page.getByRole('button', { name: /Take back: Choosing which branch/ }).click();
+    const savedResponse = page.waitForResponse(
+      (r) => r.url().endsWith('/api/ceo/policy') && r.request().method() === 'PUT',
+    );
     await page.getByTestId('ceo-policy-save').click();
+    expect((await savedResponse).status()).toBe(200);
     await expect(page.getByRole('alert')).toHaveCount(0);
     const saved = await getPolicy(newOwner);
     expect(saved.policy.delegated).not.toContain('working_branch');

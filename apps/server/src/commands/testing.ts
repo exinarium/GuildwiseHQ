@@ -347,7 +347,7 @@ export async function suiteOutcomeEvents(
     };
     const parts = [
       items.length && !filed.length && !seen.length
-        ? `Suite failed only in the sandbox: ${items.length} failure${items.length === 1 ? '' : 's'} passed in CI on ${(headSha ?? '').slice(0, 12)}. No bug card was filed.`
+        ? `Suite failed only on the computer: ${items.length} failure${items.length === 1 ? '' : 's'} passed in CI on ${(headSha ?? '').slice(0, 12)}. No bug card was filed.`
         : `Suite failed: ${evidence.summary}`,
     ];
     if (bugs.length > 1 || seen.length) {
@@ -360,7 +360,7 @@ export async function suiteOutcomeEvents(
       );
     const lines = [parts.join(' ')];
     if (items.length)
-      lines.push('', renderCiCounts(counts), '', 'Sandbox only:', ...renderSandboxOnlySection(items));
+      lines.push('', renderCiCounts(counts), '', 'Only on the computer:', ...renderSandboxOnlySection(items));
     else if (ciEvidence) lines.push('', renderCiCounts(counts));
     if (loopOn && !followed) lines.push('', 'The regression loop stops: there is nothing to fix.');
     events.push(cardMessage(card, { kind: 'agent', agentId }, 'evidence', lines.join('\n')));
@@ -404,11 +404,11 @@ async function openSuiteBug(
 }
 
 export const PROBLEM_TEXT: Record<TestEnvProblem, string> = {
-  sandbox: 'The agent hit a sandbox or permission problem',
-  tooling: 'The agent hit a problem with the tools on this workstation',
-  app_not_deployed: 'The application is not deployed or not running on this workstation',
-  docker_missing: 'Docker is not installed or not running on this workstation',
-  run_plan_missing: 'There is no run plan for this project on this workstation yet',
+  sandbox: 'The agent hit a problem with its private space or a permission',
+  tooling: 'The agent hit a problem with the tools on this computer',
+  app_not_deployed: 'The application is not deployed or not running on this computer',
+  docker_missing: 'Docker is not installed or not running on this computer',
+  run_plan_missing: 'There is no run plan for this project on this computer yet',
   run_failed: 'The test environment did not come up',
   target_unreachable: 'The deploy target under test does not answer',
 };
@@ -544,7 +544,7 @@ export async function environmentNotReadyEvents(
       ...(known ? { problemKey: known.key } : {}),
     }));
   } catch {
-    return hardStop('This workstation has no DevOps engineer to ask.');
+    return hardStop('This computer has no DevOps engineer to ask.');
   }
   return [
     {

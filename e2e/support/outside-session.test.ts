@@ -50,6 +50,11 @@ test('the result lists ran, all skipped and did not run, and is not ok when stor
   assert.equal(good.ok, true);
 });
 
+test('the project bootstrap (a tool approved on the computer) is a local-approval test project', () => {
+  assert.ok(LOCAL_APPROVAL_TEST_PROJECTS.includes('bootstrap'));
+  assert.ok(OUTSIDE_SESSION_PROJECTS.includes('bootstrap'));
+});
+
 test('the outside-session run holds every local-approval project and only projects of the config', () => {
   for (const p of [...LOCAL_APPROVAL_PROJECTS, ...LOCAL_APPROVAL_TEST_PROJECTS])
     assert.ok(OUTSIDE_SESSION_PROJECTS.includes(p), p);

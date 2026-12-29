@@ -37,7 +37,7 @@ export function readPolicy(file: string, sealMarker?: string): Policy {
       keyLost(dirname(file)));
   if (check === 'bad' || check === 'unsealed' || sealedBefore)
     throw new Error(
-      `${file} was changed outside the runner (its seal does not match): check it, then run \`${cliHint('policy accept')}\` and setup again`,
+      `${file} was changed outside the Guildwise app (its seal does not match): check it, then run \`${cliHint('policy accept')}\` and setup again`,
     );
   const r = PolicySchema.safeParse(body);
   if (!r.success)

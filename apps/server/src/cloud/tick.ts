@@ -148,7 +148,11 @@ async function checkStarting(ctx: Ctx, r: Row, now: Date): Promise<void> {
     )
       await problem(ctx, r, new GithubError('other', 'the codespace did not start', 0));
     else if (now.getTime() - new Date(r.last_wake_at ?? now).getTime() > 15 * MIN)
-      await problem(ctx, r, new GithubError('other', 'the runner did not connect within 15 minutes', 0));
+      await problem(
+        ctx,
+        r,
+        new GithubError('other', 'the Guildwise app did not connect within 15 minutes', 0),
+      );
   } catch (e) {
     await problem(ctx, r, e);
   }

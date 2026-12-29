@@ -11,6 +11,7 @@ import {
 } from '@aom/shared';
 import { one, type Queryable } from '../db/sql.ts';
 import { mainUsable } from '../dispatcher/accounts.ts';
+import { DEFAULT_CEO_NAME } from '../push/ceo-name.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
 
@@ -98,7 +99,7 @@ export async function ceoReachable(db: Queryable, orgId: string, now: Date): Pro
   if (!c || !c.enabled || !c.agentId) return { ok: false, reason: 'no CEO' };
   const row = await one(
     db,
-    `SELECT a.runtime, a.model, a.status AS agent_status, ws.id AS ws_id, ws.name AS ws_name, ws.status AS ws_status, ws.connected,
+    `SELECT a.runtime, a.model, a.status AS agent_status, a.name AS ceo_name, ws.id AS ws_id, ws.name AS ws_name, ws.status AS ws_status, ws.connected,
             ws.last_seen_at, ws.runtimes, ws.model_override AS ws_model_override,
             COALESCE((SELECT $4 = ANY(cap.capabilities) FROM workstation_capabilities cap WHERE cap.workstation_id = ws.id), false) AS capable,
             (${wsServesOrgSql('ws', 'a.org_id')}) AS serves
@@ -108,10 +109,11 @@ export async function ceoReachable(db: Queryable, orgId: string, now: Date): Pro
   );
   // The workstation's switch (GWP-462) decides the runtime the CEO runs on, so a no-Claude workstation can host it.
   const a = row ? effectiveAgentRow(row as typeof row & { runtime: string; model: string }) : row;
-  if (!a || a.agent_status !== 'active') return { ok: false, reason: 'the CEO agent is not active' };
-  if (!a.ws_id || a.ws_status !== 'active') return { ok: false, reason: 'the CEO has no workstation' };
+  const name = (typeof row?.ceo_name === 'string' && row.ceo_name.trim()) || DEFAULT_CEO_NAME;
+  if (!a || a.agent_status !== 'active') return { ok: false, reason: `${name} is not active` };
+  if (!a.ws_id || a.ws_status !== 'active') return { ok: false, reason: `${name} has no computer yet` };
   const base = { workstationId: a.ws_id as string, workstationName: a.ws_name as string };
-  if (!a.serves) return { ok: false, reason: 'this workstation does not serve the organization', ...base };
+  if (!a.serves) return { ok: false, reason: `${a.ws_name} does not work for the organization`, ...base };
   const since = new Date(now.getTime() - ONLINE_WINDOW_MS);
   if (!a.connected || !a.last_seen_at || new Date(a.last_seen_at) < since)
     return { ok: false, reason: `${a.ws_name} is offline`, ...base };
@@ -126,8 +128,12 @@ export async function ceoReachable(db: Queryable, orgId: string, now: Date): Pro
       ...base,
     };
   if (rt.sandbox === 'unavailable')
-    return { ok: false, reason: `${a.ws_name} cannot sandbox agents`, ...base };
+    return { ok: false, reason: `${a.ws_name} cannot give agents a private space`, ...base };
   if (!a.capable)
-    return { ok: false, reason: `the runner on ${a.ws_name} is too old for the CEO: update it`, ...base };
+    return {
+      ok: false,
+      reason: `the Guildwise app on ${a.ws_name} is too old for ${name}: update it`,
+      ...base,
+    };
   return { ok: true, ...base };
 }

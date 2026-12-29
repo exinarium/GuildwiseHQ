@@ -46,7 +46,7 @@ describe('the signed-runner sweep (R21)', () => {
     const mails: MailMessage[] = [];
     // the reinstall notices only (every pairing also mails its owner: release-readiness O3)
     t.app.ctx.mailer = {
-      send: async (m) => void (m.subject.startsWith('A new workstation') || mails.push(m)),
+      send: async (m) => void (m.subject.startsWith('A new computer') || mails.push(m)),
       close: () => {},
     };
     const admin = await t.superAdminSession();

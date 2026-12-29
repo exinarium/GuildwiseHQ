@@ -1,7 +1,24 @@
 import { HeldItemSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { holdBody, holdKindLabel } from '../src/commands/workstation-holds.ts';
+import { holdBody, holdKindLabel, plainHoldSummary } from '../src/commands/workstation-holds.ts';
 import { heldDenyCommand } from '../src/commands/workstation-notices.ts';
+
+describe('the plain words of a hold', () => {
+  const P = '0192f3a0-0000-7000-8000-000000000077';
+  it('names the project in an env.ensure summary instead of its id', () => {
+    expect(plainHoldSummary(`prepare the environment of project ${P} with installs`, P, 'Toy shop')).toBe(
+      'prepare the environment of project Toy shop with installs',
+    );
+  });
+  it('keeps the summary when the project or its name is not known', () => {
+    expect(plainHoldSummary(`prepare ${P}`, null, 'Toy shop')).toBe(`prepare ${P}`);
+    expect(plainHoldSummary(`prepare ${P}`, P, null)).toBe(`prepare ${P}`);
+  });
+  it('labels every kind code in plain words', () => {
+    expect(holdKindLabel('env.ensure')).toBe('preparing an environment');
+    expect(holdKindLabel('devops.task')).toBe('a DevOps task');
+  });
+});
 
 /** Grouped approvals: one Desk item for a group, listing every step one yes runs. */
 describe('the Desk text of a grouped hold', () => {

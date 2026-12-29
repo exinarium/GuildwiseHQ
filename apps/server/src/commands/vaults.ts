@@ -305,7 +305,7 @@ export async function resolveVaultConflictIn(
   const ws = await one(tx, `SELECT id, user_id FROM workstations WHERE id=$1 AND status='active'`, [
     workstationId,
   ]);
-  if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+  if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
   const v = await one(tx, 'SELECT * FROM vaults WHERE id=$1', [vaultId]);
   if (!v) throw notFound('vault not found');
   const wv = await one(
@@ -726,7 +726,7 @@ export async function applyVaultConflict(
     kind: 'escalation',
     subkind: 'vault_conflict',
     title: `${orgTerms(orgMode?.mode).Vault} sync conflict: ${defaultVaultName(v.name, orgMode?.mode)}`,
-    body: `Local and remote edits to ${msg.files.length ? msg.files.join(', ') : `the ${orgTerms(orgMode?.mode).vault}`} cannot be merged automatically. Syncing of this ${orgTerms(orgMode?.mode).vault} is paused on this workstation until you resolve it.`,
+    body: `Local and remote edits to ${msg.files.length ? msg.files.join(', ') : `the ${orgTerms(orgMode?.mode).vault}`} cannot be merged automatically. Syncing of this ${orgTerms(orgMode?.mode).vault} is paused on this computer until you resolve it.`,
     pinned: true,
     blocking: false,
     orgId: v.org_id,

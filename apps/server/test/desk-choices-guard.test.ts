@@ -90,6 +90,12 @@ describe('desk choices guard', () => {
     ).toBeNull();
   });
 
+  it('(f2) accepts a workstation hold, whose kind has no standing recommendation', async () => {
+    const hold = created({ kind: 'alert', subkind: 'workstation_hold', blocking: false });
+    expect(missingChoices(hold)).toBeNull();
+    await expect(createDeskChoicesInterceptor()({} as never, [hold])).resolves.toEqual([hold]);
+  });
+
   it('(g) accepts a plain FYI alert and ignores other events', () => {
     expect(missingChoices(created({ kind: 'alert', subkind: 'fyi' }))).toBeNull();
     expect(

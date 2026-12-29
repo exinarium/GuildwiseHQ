@@ -1,10 +1,11 @@
 import type { IntegrationStatus, WorkstationIntegrationsResponse } from '@aom/shared';
-import { Loader2 } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
+  computerWaitKey,
   integrationErrorMessage,
   useBeginIntegrationSession,
+  useCancelIntegrationSession,
   useConnectIntegration,
   useInstallRuntime,
   useIntegrationRequest,
@@ -13,9 +14,12 @@ import {
   useWorkstationIntegrations,
 } from '../../api/queries/integrations.ts';
 import { AccountCapacity } from '../../components/ai-capacity/AccountCapacity.tsx';
+import { WaitStatus } from '../../components/ui/WaitStatus.tsx';
 import { Button, TextInput } from '../../components/ui.tsx';
 import { sealIntegration } from '../../lib/runner-seal.ts';
 import { newId } from '../../lib/secure.ts';
+import { settingsLink } from '../../lib/service-home.ts';
+import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
 import {
   foundOffer,
   mainStatus,
@@ -56,7 +60,7 @@ export function AiSignIn() {
         <span className="font-semibold">Guildwise</span>
         <Button
           variant="secondary"
-          onClick={() => navigate(wsId ? `/settings/computers/${wsId}/integrations` : '/')}
+          onClick={() => navigate(wsId ? settingsLink('ai', { computer: wsId }) : '/')}
         >
           {DRAWN.saveAndClose}
         </Button>
@@ -144,11 +148,13 @@ export function AiSignInScreen({
     case 'browser':
       return (
         <Browser
+          key={phase.sessionId}
           workstationId={workstationId}
           data={data}
           provider={phase.provider}
           sessionId={phase.sessionId}
           onState={(state, status, err) => dispatch({ type: 'request', state, status, error: err })}
+          onRetry={() => void startSignIn(phase.provider)}
         />
       );
     case 'key':
@@ -161,6 +167,7 @@ export function AiSignInScreen({
           onSent={(provider, requestId) => dispatch({ type: 'key_sent', provider, requestId })}
           onState={(state, status, err) => dispatch({ type: 'request', state, status, error: err })}
           onCancel={() => dispatch({ type: 'reset' })}
+          onRetry={() => dispatch({ type: 'open_key' })}
         />
       );
     case 'done':
@@ -300,9 +307,10 @@ function Installing({
     }
   }, [state, req.data?.error, onDone, onState]);
   return (
-    <section className="flex items-center gap-2" aria-live="polite">
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-      <p>{label}</p>
+    // No web time-out here: a runtime download takes minutes and a second install must not start; the request's own
+    // expiry ends it as a failure with its own "Try again".
+    <section className="flex items-center gap-2">
+      <WaitStatus phase="waiting" label={label} data-testid="ai-install-status" />
     </section>
   );
 }
@@ -313,12 +321,15 @@ function Browser({
   provider,
   sessionId,
   onState,
+  onRetry,
 }: {
   workstationId: string;
   data: WorkstationIntegrationsResponse;
   provider: ProviderId;
   sessionId: string;
   onState: (state: string, status: IntegrationStatus | null, error: string | null) => void;
+  /** Begins a new sign-in after the stuck one was cancelled. */
+  onRetry: () => void;
 }) {
   const p = PROVIDER_NAMES[provider];
   const req = useIntegrationRequest(workstationId, sessionId);
@@ -326,7 +337,26 @@ function Browser({
   const [code, setCode] = useState('');
   const [attempt, setAttempt] = useState(0);
   const opened = useRef(false);
+  /** The session's updatedAt when the last code was sent; any later update is the computer's answer. */
+  const sentAt = useRef<string | null>(null);
   const d = req.data;
+  const sentState = sentAt.current !== null && d?.state === 'awaiting_code' && d.updatedAt === sentAt.current;
+  // the time-out only while the computer must act (the person may take minutes on the provider's page)
+  // a pasted code is sent to the computer, so the wait for it to take the code is a computer wait too,
+  // until the session changes (even a rejected code puts the person back at the code field)
+  const browserLate = useWaitTimeout(
+    sentState ? `${sessionId}:sent:${attempt}` : computerWaitKey(sessionId, d?.state ?? 'starting'),
+  );
+  const cancel = useCancelIntegrationSession(workstationId, sessionId);
+  // the server refuses a second live sign-in for the same provider, so the stuck one is cancelled first
+  const tryAgain = async () => {
+    try {
+      await cancel.mutateAsync();
+    } catch {
+      // the session may have ended already; the new sign-in is what matters
+    }
+    onRetry();
+  };
   const url = safeUrl(d?.prompt?.url);
   useEffect(() => {
     if (url && !opened.current) {
@@ -341,7 +371,6 @@ function Browser({
   const submit = async () => {
     if (!data.key || !code.trim()) return;
     const next = attempt + 1;
-    setAttempt(next);
     const envelope = await sealIntegration({
       key: data.key,
       serverTime: data.serverTime,
@@ -353,7 +382,15 @@ function Browser({
       fields: { value: code.trim() },
     });
     setCode('');
-    await send.mutateAsync(envelope);
+    sentAt.current = d?.updatedAt ?? '';
+    setAttempt(next);
+    try {
+      await send.mutateAsync(envelope);
+    } catch (e) {
+      // not sent: the person is back at the code field, so there is nothing to wait for
+      sentAt.current = null;
+      throw e;
+    }
   };
   return (
     <section className="flex flex-col gap-3">
@@ -378,10 +415,13 @@ function Browser({
           </Button>
         </div>
       )}
-      <p className="flex items-center gap-2" aria-live="polite">
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-        {DRAWN.waitingFor(p)}
-      </p>
+      <WaitStatus
+        phase={browserLate ? 'no_answer' : 'waiting'}
+        label={DRAWN.waitingFor(p)}
+        computer={data.workstation.name}
+        onTryAgain={() => void tryAgain()}
+        data-testid="ai-browser-status"
+      />
     </section>
   );
 }
@@ -393,6 +433,7 @@ function KeyDialog({
   onSent,
   onState,
   onCancel,
+  onRetry,
 }: {
   workstationId: string;
   data: WorkstationIntegrationsResponse;
@@ -400,6 +441,8 @@ function KeyDialog({
   onSent: (p: ProviderId, requestId: string) => void;
   onState: (state: string, status: IntegrationStatus | null, error: string | null) => void;
   onCancel: () => void;
+  /** Back to the key form (the key was cleared on purpose and is typed again). */
+  onRetry: () => void;
 }) {
   const [provider, setProvider] = useState<'claude' | 'chatgpt'>('claude');
   const [value, setValue] = useState('');
@@ -438,6 +481,7 @@ function KeyDialog({
     }
   };
   const waiting = !!requestId && !error;
+  const keyLate = useWaitTimeout(waiting ? requestId : null);
   return (
     <section className="flex flex-col gap-3">
       <h1 className="text-2xl font-semibold">{UNDRAWN.keyTitle}</h1>
@@ -450,7 +494,7 @@ function KeyDialog({
           <input type="radio" checked={provider === 'chatgpt'} onChange={() => setProvider('chatgpt')} />
           {UNDRAWN.keyFor.chatgpt}
         </label>
-        <Link to={`/settings/computers/${workstationId}/integrations`} className="underline">
+        <Link to={settingsLink('ai', { computer: workstationId, service: 'keys' })} className="underline">
           {UNDRAWN.keyFor.other}
         </Link>
       </fieldset>
@@ -471,12 +515,13 @@ function KeyDialog({
           {UNDRAWN.somethingElse}
         </Button>
       </div>
-      {waiting && (
-        <p className="flex items-center gap-2" aria-live="polite">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-          {DRAWN.waitingFor(PROVIDER_NAMES[provider])}
-        </p>
-      )}
+      <WaitStatus
+        phase={waiting ? (keyLate ? 'no_answer' : 'waiting') : 'idle'}
+        label={DRAWN.waitingFor(PROVIDER_NAMES[provider])}
+        computer={data.workstation.name}
+        onTryAgain={onRetry}
+        data-testid="ai-key-status"
+      />
     </section>
   );
 }
@@ -513,7 +558,10 @@ export function Done({
       </div>
       <AccountCapacity scope={SCOPE_OF[provider]} workstationId={workstationId} />
       <div className="flex gap-2">
-        <Link to="/integrations" className="rounded bg-black px-3 py-2 text-white">
+        <Link
+          to={settingsLink('ai', { computer: workstationId })}
+          className="rounded bg-black px-3 py-2 text-white"
+        >
           {DRAWN.next}
         </Link>
         <Button variant="secondary" onClick={onAnother}>

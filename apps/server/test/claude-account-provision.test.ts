@@ -26,6 +26,7 @@ const hours = (n: number) => new Date(w.t.clock.now().getTime() + n * 3_600_000)
 const helloWith = async (
   accounts: unknown[] | undefined,
   capabilities: string[] = [CLAUDE_ACCOUNTS_CAPABILITY],
+  local?: { cli?: string },
 ) => {
   if (r) {
     r.close();
@@ -44,6 +45,7 @@ const helloWith = async (
     runtimes: [MOCK_RUNTIME[0], { ...CLAUDE, ...(accounts ? { accounts } : {}) }] as never,
     capabilities,
     repos: [{ remoteUrl: REPO_SSH, localPath: '/tmp/toy', headBranch: 'main' }],
+    ...(local ? { local } : {}),
   });
   await nr.waitFor('welcome');
   await w.t.app.ctx.notifier.flush();
@@ -151,7 +153,7 @@ describe('claude.account.ensure at hello', () => {
     expect(await ensures()).toHaveLength(0);
     const open = await notices('claude_account_login');
     expect(open).toHaveLength(1);
-    expect(open[0]?.title).toMatch(/Update the runner .* account work/);
+    expect(open[0]?.title).toMatch(/Update the Guildwise app .* account work/);
     expect(open[0]?.body).toContain('0.1.33');
   });
 });
@@ -191,13 +193,15 @@ describe('answers and sign-in notices', () => {
   it('needs_owner and failed give the exact commands', async () => {
     await reset();
     await w.hire('Ada', 'builder', 'junior', { runtime: 'claude-code', model: 'sonnet' });
-    await helloWith([acct('main')]);
+    const cli = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
+    await helloWith([acct('main')], [CLAUDE_ACCOUNTS_CAPABILITY], { cli });
     await q(`DELETE FROM runner_commands`);
     await setAccount('work');
     await answerEnsure('work', { key: 'work', state: 'needs_owner', aliasAdded: false });
     let open = await notices('claude_account_login');
-    expect(open[0]?.body).toContain('guildwise-runner accounts add work');
-    expect(open[0]?.body).toContain('guildwise-runner accounts login work');
+    // the command this runner reported, so it works on that computer as it is shown
+    expect(open[0]?.body).toContain(`\`${cli} accounts add work\``);
+    expect(open[0]?.body).toContain(`\`${cli} accounts login work\``);
 
     await setAccount('work');
     await answerEnsure('work', {
@@ -208,6 +212,21 @@ describe('answers and sign-in notices', () => {
     });
     open = await notices('claude_account_login');
     expect(open).toHaveLength(1);
+    expect(open[0]?.body).toContain('the folder is outside your home');
+    expect(open[0]?.body).toContain(`\`${cli} accounts add work\``);
+    expect(open[0]?.body).toContain(`\`${cli} accounts login work\``);
+  });
+
+  it('a runner that did not report its command: the notice shows the placeholder, never a bare guildwise-runner', async () => {
+    await reset();
+    await w.hire('Ada', 'builder', 'junior', { runtime: 'claude-code', model: 'sonnet' });
+    await helloWith([acct('main')]);
+    await q(`DELETE FROM runner_commands`);
+    await setAccount('work');
+    await answerEnsure('work', { key: 'work', state: 'needs_owner', aliasAdded: false });
+    const open = await notices('claude_account_login');
+    expect(open[0]?.body).toContain('`<runner command> accounts add work`');
+    expect(open[0]?.body).not.toContain('`guildwise-runner accounts');
   });
 
   it('ready closes the notice; an expired or never completed login of a reported account raises it', async () => {

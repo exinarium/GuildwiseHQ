@@ -16,7 +16,7 @@ export function freeDiskCheck(free: () => number): Evaluated {
   } catch {
     return ev('waiting', 'The free space could not be measured.');
   }
-  const head = `${amount(n)} free on the drive that holds the runner's data.`;
+  const head = `${amount(n)} free on the drive that holds the Guildwise app's data.`;
   if (n < FREE_DISK_FAIL_BYTES)
     return ev('failed', `${head} No agent can start until at least 1 GB is free.`, true);
   if (n < FREE_DISK_WARN_BYTES)

@@ -3,12 +3,12 @@ import { z } from 'zod';
 import {
   AppChecksSchema,
   fixCommandOf,
+  fixHintOf,
   fixWebPathOf,
   InstallerCheckReportSchema,
   InstallerCheckSchema,
   isQuietState,
   OrgHealthResponseSchema,
-  PREFLIGHT_FIX_HINTS,
   PREFLIGHT_FIX_IDS,
   PREFLIGHT_FIX_WEB_PATH,
   PREFLIGHT_FIXES,
@@ -17,6 +17,9 @@ import {
   PREFLIGHT_STATES_V1,
   PreflightCheckSchema,
   PreflightReportSchema,
+  preflightFixHints,
+  RUNNER_COMMAND_HELP,
+  unknownRunnerHint,
   v1Report,
   v1StateOf,
   worstState,
@@ -86,22 +89,55 @@ describe('preflight states (optional and warning)', () => {
   });
 });
 
+const k = (s: string): string => `guildwise-runner-uat ${s}`;
+
 describe('fix commands and pages', () => {
   it('has a hint and a web page for every fix id', () => {
     for (const id of PREFLIGHT_FIX_IDS) {
-      expect(PREFLIGHT_FIX_HINTS[id]).toBeTruthy();
+      expect(preflightFixHints(k)[id]).toBeTruthy();
       expect(PREFLIGHT_FIX_WEB_PATH[id]).toMatch(/^\//);
       expect(PREFLIGHT_FIXES[id]).toBeDefined();
     }
   });
 
   it('gives the runner or admin command where it runs, and the hint for manual fixes', () => {
-    expect(fixCommandOf('install-yt-dlp', 'darwin')).toBe('guildwise-runner fix install-yt-dlp');
-    expect(fixCommandOf('set-up-docker', 'linux')).toBe('sudo guildwise-admin fix set-up-docker');
-    expect(fixCommandOf('sign-in-ai', 'darwin')).toBe('run guildwise-runner connect ai --terminal');
-    expect(fixCommandOf('nope', 'linux')).toBeUndefined();
+    expect(fixCommandOf('install-yt-dlp', 'darwin', k)).toBe('guildwise-runner-uat fix install-yt-dlp');
+    expect(fixCommandOf('set-up-docker', 'linux', k)).toBe('sudo guildwise-admin fix set-up-docker');
+    expect(fixCommandOf('sign-in-ai', 'darwin', k)).toBe('run guildwise-runner-uat connect ai --terminal');
+    expect(fixCommandOf('nope', 'linux', k)).toBeUndefined();
     expect(fixWebPathOf('create-approval-passkey', 'c1')).toBe('/settings/computers/c1/approvals');
     expect(fixWebPathOf('nope', 'c1')).toBeUndefined();
+  });
+
+  it("writes that computer's own runner command in every runner fix hint", () => {
+    const full = (s: string): string =>
+      `sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner ${s}`;
+    expect(preflightFixHints(full)).toMatchObject({
+      'install-pdf-renderer': `run ${full('fix install-pdf-renderer')}`,
+      'install-yt-dlp': `run ${full('fix install-yt-dlp')}`,
+      'free-disk-space': `free some disk space, then run ${full('doctor')}`,
+      'connect-code-hosting': `run ${full('connect github --terminal')}`,
+      'sign-in-ai': `run ${full('connect ai --terminal')}`,
+      'install-ai-runtime': `run ${full('connect ai --terminal')}`,
+      'trust-approval-passkey': `run ${full('passkey trust')}`,
+      'userns-bwrap': 'run sudo guildwise-admin fix userns-bwrap',
+      'add-ssh-key':
+        "add this computer's SSH key to your code host, or connect it under Settings > Code hosting.",
+    });
+    expect(fixHintOf('trust-approval-passkey', k)).toBe('run guildwise-runner-uat passkey trust');
+    expect(fixHintOf('nope', k)).toBeUndefined();
+    expect(fixHintOf('toString', k)).toBeUndefined();
+  });
+
+  it('shows the placeholder and the help line where the command is not known', () => {
+    expect(fixCommandOf('sign-in-ai', 'darwin', unknownRunnerHint)).toBe(
+      `run <runner command> connect ai --terminal (${RUNNER_COMMAND_HELP})`,
+    );
+    expect(fixCommandOf('install-yt-dlp', 'linux', unknownRunnerHint)).toBe(
+      `<runner command> fix install-yt-dlp (${RUNNER_COMMAND_HELP})`,
+    );
+    for (const hint of Object.values(preflightFixHints(unknownRunnerHint)))
+      expect(hint).not.toMatch(/guildwise-runner (fix|doctor|connect|passkey)/);
   });
 });
 

@@ -32,7 +32,7 @@ export async function ceoGate(
     if (until.getTime() > now.getTime())
       return {
         code: 'backoff',
-        text: `waiting: backoff until ${hhmm(until)} after ${failures.startFailures} shift${failures.startFailures === 1 ? '' : 's'} the runner did not start (${failures.lastError ?? 'unknown reason'})`,
+        text: `waiting: backoff until ${hhmm(until)} after ${failures.startFailures} shift${failures.startFailures === 1 ? '' : 's'} the Guildwise app did not start (${failures.lastError ?? 'unknown reason'})`,
         until,
       };
   }

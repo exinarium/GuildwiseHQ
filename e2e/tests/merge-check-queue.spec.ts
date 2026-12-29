@@ -598,7 +598,13 @@ test('"It is fixed: test again" on the Desk page resumes the lane: the waiting c
   const tested = service.jobs.get(second.jobId)?.view.result as { tested: { base: string; tree: string } };
   expect(git(paths.origin, 'rev-parse', 'main^{tree}').trim()).toBe(tested.tested.tree);
   expect(git(paths.origin, 'rev-parse', 'main^1').trim()).toBe(tested.tested.base);
-  expect((await entries(ids.waiting))[0]?.status).toBe('landed');
+  // the card is done before its entry moves from landing to landed
+  await waitFor(
+    'the entry of the waiting card landed',
+    () => entries(ids.waiting),
+    (xs) => xs[0]?.status === 'landed',
+    30_000,
+  );
   // only one open pause item was ever made for this lane
   expect((await pauseItems()).filter((i) => i.status === 'open')).toHaveLength(0);
 });
@@ -892,7 +898,7 @@ test('a lane whose workstation stops offering the check: the running job ends at
   expect(cancels.map((c) => c.payload.jobId)).toContain(held.jobId);
   const open = await openPauseItems();
   expect(open).toHaveLength(1);
-  expect(open[0]?.title).toBe('The merge check of main waits for a workstation');
+  expect(open[0]?.title).toBe('The merge check of main waits for a computer');
   expect(open[0]?.body).toContain(x.ref);
   expect(open[0]?.body).toContain('Merge Check Box');
   expect(open[0]?.body).toContain('merge-check:1');

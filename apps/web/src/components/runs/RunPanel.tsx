@@ -20,9 +20,12 @@ import {
   useStopRun,
 } from '../../api/queries/runs.ts';
 import { Badge, Button, ConfirmDialog, ErrorBox, Panel, useToast } from '../ui.tsx';
-import { runnerCommandString, useWorkstationCli } from '../workstations/RunnerCommand.tsx';
+import { runnerCommandHelp, runnerCommandString, useWorkstationCli } from '../workstations/RunnerCommand.tsx';
 import { RunLogs } from './RunLogs.tsx';
 import { useRunKeepAlive } from './useRunKeepAlive.ts';
+
+/** The Docker switches whose place names a runner command (the project switch is changed in the app). */
+const RUNNER_COMMAND_OFF: ReadonlySet<string> = new Set(['ceiling', 'docker_none', 'setup']);
 
 /** What the environment is for: a card's test copy, a try of the run steps, or a manual run. */
 export function purposeLabel(env: Pick<RunEnvironmentDto, 'purpose' | 'cardRef' | 'origin'>): string {
@@ -114,6 +117,11 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
   // the run's workstation's own runner command, for the Docker line's "change it in" places
   const ws = useWorkstationCli(env.workstationId);
   const dockerLine = runDockerLine(env.docker, (sub) => runnerCommandString(ws, sub));
+  // the help line when the line names a runner command of a workstation whose command is not known
+  const dockerHelp =
+    env.docker && !env.docker.allowed && env.docker.off.some((k) => RUNNER_COMMAND_OFF.has(k))
+      ? runnerCommandHelp(ws).trim()
+      : '';
   const live = isLiveRunState(env.state);
   const remote =
     typeof location !== 'undefined' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -414,6 +422,11 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             data-testid="run-docker"
           >
             {dockerLine}
+            {dockerHelp && (
+              <span className="block text-xs text-muted" data-testid="run-docker-help">
+                {dockerHelp}
+              </span>
+            )}
           </p>
         )}
 

@@ -1,6 +1,6 @@
 ---
 title: Computers and the Guildwise app
-summary: What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and connecting git hosts.
+summary: What a computer is, the Add a computer wizard, setting up by hand, Claude sign-in, Windows and where to connect code hosts.
 keywords: [workstation, installer, runner, guildwise app, computer, WSL2, setup, wizard, credentials, src folder, windows task, jira, jira-connect, git host, git-connect, ssh, ssh key, github, gitlab, bitbucket, azure devops, plain git, connect, uninstall, remove, uninstalling]
 formerly: [workstation, workstations, runner, runners, installer]
 order: 18
@@ -61,7 +61,7 @@ While setup runs, this page lists the health checks as they finish: Node, git, C
 
 Each shows **ok**, **warn** or **fail**. A **fail** means something is missing or broken and the line says what. A **warn** (Docker, yt-dlp) is optional.
 
-Afterwards, a computer's card on the **Computers** page shows its name and app version, whether it is **Connected** or **Offline**, and an **Unpair** button. Click the name to expand it: its runtimes (with a private space warning if one cannot private space agents), how many shifts are running, its repositories, its git hosts and the DevOps engineer panel. To run the checks again, run `guildwise-runner doctor` on that computer.
+Afterwards, a computer's card on the **Computers** page shows its name and Guildwise app version, whether it is **Connected** or **Offline**, and an **Unpair** button. Click the name to expand it: its runtimes (with a private space warning if one cannot give agents a private space), how many shifts are running, its repositories, a Code hosting and AI accounts status with a link to Settings, and the DevOps engineer panel. To run the checks again, run `guildwise-runner doctor` on that computer.
 
 ## The Guildwise app {#desktop-app}
 
@@ -149,7 +149,7 @@ Each repository of a project has a git host: GitHub, GitLab, Bitbucket Cloud, Az
 
 For pull requests, the repository list and creating new repositories, the computer must be **connected** to that host. Your login or token stays on the computer; Guildwise HQ only learns whether it works.
 
-Open the computer card on the **Computers** page: **Git hosts** shows Connected, Not connected (no token saved), Token refused (hover for the HTTP status and the likely missing scope) or Could not check (the host could not be reached) for each host. Click **Connect** for the one command to run in a terminal on that computer:
+Open **Settings, Code hosting**: each computer shows GitHub, GitLab, Bitbucket, Azure DevOps and SSH as Connected, Not connected or Needs attention (for example a refused token, with the HTTP status and the likely missing scope). That is the one place to connect, change and disconnect them; the computer card on the **Computers** page shows a short status with a link there. **Connect** also shows the one command to run in a terminal on that computer:
 
 - `guildwise-runner git-connect github` opens a browser to sign in (GitHub CLI).
 - `guildwise-runner git-connect gitlab` signs in with the GitLab CLI or asks for a personal access token.
@@ -180,7 +180,7 @@ The DevOps engineer can walk you through any of these in a chat (**Ask DevOps** 
 
 In a terminal, the same is `guildwise-runner git-connect github --ssh` (add `--key-file <path>` or `--agent`; `--check` tests it). A repository can use the other method: the owner picks **Access** under the repository in the project settings, and the computer switches that clone between https and ssh by itself. The private key never leaves the computer and agents never read it.
 
-**Jira.** Below the git hosts the computer card has a **Jira** line: *Connected as ...*, *Not connected* or *Refused*. Agents use it to read the files attached to a Jira ticket through your computer (see [Intake and outbox](/help/intake-and-outbox#jira-attachments)). To connect, run `guildwise-runner jira-connect` in a terminal on that computer: it asks for your Jira address, e-mail and an API token, checks them with Jira and saves them on that computer (`secrets/jira.json`, readable by you only); the page only learns the state.
+**Jira.** The computer card has a **Jira** line: *Connected as ...*, *Not connected* or *Refused*. Agents use it to read the files attached to a Jira ticket through your computer (see [Intake and outbox](/help/intake-and-outbox#jira-attachments)). To connect, run `guildwise-runner jira-connect` in a terminal on that computer: it asks for your Jira address, e-mail and an API token, checks them with Jira and saves them on that computer (`secrets/jira.json`, readable by you only); the page only learns the state.
 
 SSH only covers git itself. Pull requests, branch rules and the repository list still need the token or CLI login: with SSH only, finishing a card pushes the branch and you or the manager open the pull request by hand, and Project settings says so under the repository.
 
@@ -207,7 +207,7 @@ What it limits:
 - There are no pull requests. Finished work is merged after review and test, and the project shows "Pull requests are not available until you connect a git host" where a pull request would be.
 - Uninstalling the Guildwise app removes its private copy, but the clone in your repository folder still holds every commit.
 
-To connect GitHub later, open the project's repositories and press **Connect GitHub**. If GitHub is not connected on that computer yet, you are sent to its Git hosts to sign in; sign in on the computer that holds the code. Then:
+To connect GitHub later, open the project's repositories and press **Connect GitHub**. If GitHub is not connected on that computer yet, you are sent to Settings, Code hosting to sign in; sign in on the computer that holds the code. Then:
 
 1. The Guildwise app creates an empty private repository under your default owner, which counts as one Guildwise created, so **Only repositories Guildwise creates** allows it.
 2. It pushes every branch and every tag, including the branches of cards that are still open. Nothing is forced.
@@ -296,7 +296,9 @@ Setup can download the browser end-to-end tests use (Playwright Chromium, about 
 
 ## The Guildwise app command {#runner-command}
 
-Each install of the Guildwise app has its own short command: `guildwise-runner` for a single install, `guildwise-runner-<name>` for a named install (for example `guildwise-runner-uat`). Setup places it in `/usr/local/bin`, owned by root, on Linux and macOS. It runs the Guildwise app as its own user and gives nobody new rights. Type it as yourself, for example `guildwise-runner-uat approvals passkey add`.
+Each install of the Guildwise app has its own short command: `guildwise-runner` for a single install, `guildwise-runner-<name>` for a named install (for example `guildwise-runner-uat`).
+
+Setup places it in `/usr/local/bin`, owned by root, on Linux and macOS. It runs the Guildwise app as its own user and gives nobody new rights. Type it as yourself, for example `guildwise-runner-uat approvals passkey add`.
 
 A computer that setup has not updated yet has no short command. There, use the full form with the Guildwise app's own user and its home: `sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner <command>` on Linux, `sudo -u guildwise-runner -H /var/guildwise-runner/.local/bin/guildwise-runner <command>` on macOS (for a named Guildwise app, `guildwise-runner-<name>` as the user and in the home folder). Do not type `sudo -u <runner user> -H guildwise-runner …`: sudo does not find the program by that name. Run setup again to add the short command.
 
@@ -361,7 +363,7 @@ The server's own check at pairing cannot prove what code runs on a remote machin
 
 Under **Computers → Model providers**, the computer's owner can turn on **Run every agent on this computer on one backend and model** and pick a backend that is set up there (a gateway, Bedrock or Vertex AI) and a model. While it is on, every shift on that computer runs on that backend and model, including the CEO's and the DevOps engineer's. The CEO runs restricted there (full power needs Claude Code on a Claude model). DevOps follows the switch on a gateway, on Bedrock or on Vertex AI for its requests only (its chats, release prep and scans are refused there); see [DevOps](/help/devops-and-hygiene). Nothing falls back to Claude. The computer card and each of its agents show a **Computer override** badge. A card raised to another model still runs on that model when this computer can run it (for example Opus with a working Claude sign-in); otherwise the switch wins, so a team with no Claude account never asks for a Claude sign-in. Each agent's own model is never changed: **Turn off** gives every agent its own model back on its next shift. A chat on its default model follows the switch too; a model picked for one message or for the conversation counts like a raised card. A computer counts as having no Claude account when the Guildwise app finds no Claude credential there (no sign-in in `~/.claude`, no token or API key, no `apiKeyHelper`); Claude then shows as **not signed in**.
 
-**A team with no Claude account.** In setup, answer **2** (another provider with an API key) or **3** (a model server on this computer or your network, such as llama-server, Ollama, vLLM or LM Studio; key optional) to **Which AI should your agents use?**. Setup registers it and turns the switch on, and no Claude sign-in is asked. Claude stays the default; unattended installs use `GUILDWISE_AI=gateway` with `GUILDWISE_GATEWAY_URL`, `GUILDWISE_GATEWAY_MODEL` and, if needed, `GUILDWISE_GATEWAY_TOKEN`. Later, a computer with no Claude account shows **Use another provider** under **Model providers**: enter the URL (without `/v1`, for example `http://localhost:8080`), the key if any and the model, and one click stores it and turns the switch on. While the switch is on, the "sign in to Claude" notice is not raised for that computer.
+**A team with no Claude account.** In setup, answer **2** (another provider with an API key) or **3** (a model server on this computer or your network, such as llama-server, Ollama, vLLM or LM Studio; key optional) to **Which AI should your agents use?**. Setup registers it and turns the switch on, and no Claude sign-in is asked. Claude stays the default; unattended installs use `GUILDWISE_AI=gateway` with `GUILDWISE_GATEWAY_URL`, `GUILDWISE_GATEWAY_MODEL` and, if needed, `GUILDWISE_GATEWAY_TOKEN`. Later, a computer with no Claude account shows **Use another provider** under **Settings, AI accounts**, in that computer's **Model keys**: enter the URL (without `/v1`, for example `http://localhost:8080`), the key if any and the model, and one click stores it and turns the switch on. While the switch is on, the "sign in to Claude" notice is not raised for that computer.
 
 ## Unpairing {#unpairing}
 

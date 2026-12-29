@@ -72,6 +72,16 @@ export interface ClaimResult {
   rebase: boolean;
   /** Merge the latest main branch first (before the worktree is created): see `ShiftStart.prepare.syncMain`. */
   syncMain?: { mainBranch?: string; workingBranch: string };
+  /**
+   * Bring the card branch up to date with origin's working branch before a build shift (a merge, by the runner, outside
+   * the box): see `ShiftStart.prepare.updateBranch`. Absent: the branch is not moved.
+   */
+  updateBranch?: { workingBranch: string };
+  /**
+   * `aom git update-branch` during the shift: see `ShiftStart.prepare.updateBranchCommand`. `refused`: the command is
+   * refused with that reason. Absent (a read-only checkout, no worktree): the command is not offered.
+   */
+  updateBranchCommand?: { workingBranch: string; refused?: 'stacked' | 'reviewed' | 'stage' };
   maxShiftMinutes: number;
   /** The Claude account the shift runs on; absent = main (docs/design/claude-accounts.md). */
   accountKey?: string;
@@ -391,6 +401,46 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
                                                       WHERE rd.stream_id = $2 AND rd.type = 'DependencyRecheckDue'), 0))`,
         [card.id, streamId.card(card.id)],
       ));
+    // A classic card with a review verdict is not rebased before the stages after the review: the reviewed commit is
+    // the one that is tested and landed (the landing itself rebases), as in the lean team flow.
+    const keepsReviewed = !!(
+      wf &&
+      isClassicVerdictWorkflow(wf.definition) &&
+      card.reviewed_sha &&
+      POST_REVIEW_STAGES.has(card.stage)
+    );
+    // A card built on another card's branch is never rebased onto the working branch: that would copy the base card's
+    // commits onto it (its own update moves it: stack.ts). This wins over the order re-check and the stage's rule.
+    const rebase = !worktree?.stack && (recheckRebase || ((stage?.rebaseBefore ?? false) && !keepsReviewed));
+    // A build on a card branch cut earlier (a design made before the dependencies landed, a rework, a branch left in the
+    // clone) is brought up to date with origin's working branch by the runner before the session, by a merge. Never for
+    // a stacked card, one in another card's worktree or a read-only checkout, never when the pre-shift rebase already
+    // runs, never on a classic card whose reviewed commit must stay. The runner skips it when nothing is to merge.
+    const updateBranch: ClaimResult['updateBranch'] =
+      card.stage === 'build' &&
+      worktree !== null &&
+      !worktree.readOnly &&
+      !worktree.stack &&
+      !card.worktree_card_id &&
+      !rebase &&
+      !keepsReviewed
+        ? { workingBranch: worktree.baseBranch }
+        : undefined;
+    // The builder's in-shift `aom git update-branch`: the same rules as the update above, except the pre-shift rebase
+    // (a build whose rebase ran may still update during the shift). A refusal travels with its reason.
+    const updateBranchCommand: ClaimResult['updateBranchCommand'] =
+      worktree !== null && !worktree.readOnly
+        ? {
+            workingBranch: worktree.baseBranch,
+            ...(worktree.stack || card.worktree_card_id
+              ? { refused: 'stacked' as const }
+              : keepsReviewed
+                ? { refused: 'reviewed' as const }
+                : card.stage !== 'build'
+                  ? { refused: 'stage' as const }
+                  : {}),
+          }
+        : undefined;
     return {
       cardId: card.id,
       agentId: a.id,
@@ -400,21 +450,10 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
       stage: card.stage,
       overflow,
       worktree,
-      // A classic card with a review verdict is not rebased before the stages after the review: the reviewed commit is
-      // the one that is tested and landed (the landing itself rebases), as in the lean team flow.
-      // A card built on another card's branch is never rebased onto the working branch: that would copy the base card's
-      // commits onto it (its own update moves it: stack.ts). This wins over the order re-check and the stage's rule.
-      rebase:
-        !worktree?.stack &&
-        (recheckRebase ||
-          ((stage?.rebaseBefore ?? false) &&
-            !(
-              wf &&
-              isClassicVerdictWorkflow(wf.definition) &&
-              card.reviewed_sha &&
-              POST_REVIEW_STAGES.has(card.stage)
-            ))),
+      rebase,
       ...(syncMain ? { syncMain } : {}),
+      ...(updateBranch ? { updateBranch } : {}),
+      ...(updateBranchCommand ? { updateBranchCommand } : {}),
       maxShiftMinutes: stage?.maxShiftMinutes ?? 60,
       ...(accountKey ? { accountKey } : {}),
     };

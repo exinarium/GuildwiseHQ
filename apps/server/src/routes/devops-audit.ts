@@ -43,7 +43,7 @@ export function devopsAuditRoutes(ctx: Ctx) {
       async (req) => {
         const s = await requireUser(ctx, req);
         const w = await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [req.params.id]);
-        if (w?.user_id !== s.user.id) throw notFound('workstation not found');
+        if (w?.user_id !== s.user.id) throw notFound('computer not found');
         return {
           entries: await workstationDevopsAudit(ctx, req.params.id, {
             limit: req.query.limit,

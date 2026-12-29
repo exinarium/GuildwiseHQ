@@ -319,7 +319,7 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
           ? `, and ${nameList(holders.map((h) => (h.ref ? `${h.ref} (${h.agent})` : h.agent)))} ${holders.length === 1 ? 'is' : 'are'} using it`
           : '';
         return waiting(
-          `the local model endpoint ${first.e.endpoint} on ${first.a.workstation_name} runs ${first.e.limit} shift${first.e.limit === 1 ? '' : 's'} at a time (its limit)${using}. Raise the limit under Workstations, Model providers, Local model endpoints.`,
+          `the local model endpoint ${first.e.endpoint} on ${first.a.workstation_name} runs ${first.e.limit} shift${first.e.limit === 1 ? '' : 's'} at a time (its limit)${using}. Raise the limit under Computers, Model providers, Local model endpoints.`,
         );
       }
     }
@@ -338,15 +338,15 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   async function placementReason(c: Row, free: Row[], roleLower: string): Promise<string> {
     const allFail = (key: string) => free.every((a) => !a[key]);
     if (allFail('office_ok'))
-      return `every eligible ${roleLower} works on a workstation that does office work only, and this stage needs code, files or a shell. Hire one on a workstation with the Linux feature.`;
+      return `every eligible ${roleLower} works on a computer that does office work only, and this stage needs code, files or a shell. Hire one on a computer with the Linux feature.`;
     if (allFail('home_ok')) {
       const ws = (
         await rows(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [c.home_workstation_id])
       )[0];
-      return `the card's worktree lives on workstation ${ws?.name ?? 'another machine'}, which has no eligible ${roleLower}.`;
+      return `the card's worktree lives on computer ${ws?.name ?? 'another machine'}, which has no eligible ${roleLower}.`;
     }
     if (allFail('worktree_ok'))
-      return `the card shares the worktree of another card, whose workstation has no eligible ${roleLower}.`;
+      return `the card shares the worktree of another card, whose computer has no eligible ${roleLower}.`;
     if (allFail('repo_ok')) {
       const repo = (await rows(ctx.pool, 'SELECT name FROM project_repos WHERE id=$1', [c.repo_id]))[0];
       // a clone on an eligible workstation where git fails is named, instead of the generic "holds repo"
@@ -360,10 +360,10 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
       if (broken[0]) {
         const more = new Set(broken.map((b) => b.name)).size - 1;
         return `the clone of ${repo?.name ?? 'the repository'} on ${broken[0].name} is broken: ${broken[0].error}${
-          more > 0 ? ` (and on ${more} more workstation${more === 1 ? '' : 's'})` : ''
+          more > 0 ? ` (and on ${more} more computer${more === 1 ? '' : 's'})` : ''
         }.`;
       }
-      return `no workstation with an eligible ${roleLower} holds repo ${repo?.name ?? 'of this card'}.`;
+      return `no computer with an eligible ${roleLower} holds repo ${repo?.name ?? 'of this card'}.`;
     }
     if (allFail('env_ok')) {
       const env = (
@@ -375,13 +375,13 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
           [c.project_id, free.map((a) => a.workstation_id)],
         )
       )[0];
-      return `the development environment on ${env?.name ?? 'the workstation'} is not ready (${
+      return `the development environment on ${env?.name ?? 'the computer'} is not ready (${
         env?.state === 'preparing'
           ? 'the DevOps engineer is setting it up'
           : (env?.summary ?? 'see Project settings, Repositories')
       }).`;
     }
-    if (allFail('vault_ok')) return `no workstation with an eligible ${roleLower} holds the project's vault.`;
+    if (allFail('vault_ok')) return `no computer with an eligible ${roleLower} holds the project's vault.`;
     if (allFail('env_ready')) {
       const e = (
         await rows(
@@ -393,10 +393,10 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
       )[0];
       return e
         ? `starting its test environment (${e.activity ?? e.state}).`
-        : 'its test environment has not been started yet (the card waits for a workstation that can start it).';
+        : 'its test environment has not been started yet (the card waits for a computer that can start it).';
     }
     if (allFail('caps_ok'))
       return `no eligible ${roleLower} has the capabilities this card needs (${(c.required_capabilities ?? []).join(', ')}).`;
-    return `no workstation can host this card for an eligible ${roleLower}.`;
+    return `no computer can host this card for an eligible ${roleLower}.`;
   }
 }

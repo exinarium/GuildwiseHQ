@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CorrectDialog as DeskCorrectDialog } from '../components/ceo/CeoDecisions.tsx';
-import { CorrectButton } from '../components/ceo/CorrectDialog.tsx';
+import { CorrectButton, type CorrectTarget } from '../components/ceo/CorrectDialog.tsx';
 import { deskItem, stubApi, U, wrap } from './ceo-fixtures.tsx';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,7 +32,7 @@ const corrections = (compensation: unknown) =>
     }),
   ] as [string, () => unknown];
 
-async function open(target = { actionId: U(41), label: 'Merge TOY-1' }) {
+async function open(target: CorrectTarget = { actionId: U(41), label: 'Merge TOY-1' }) {
   wrap(<CorrectButton target={target} />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Correct' }));
@@ -76,6 +76,23 @@ describe('Correct this: the way back for a decision that cannot be undone', () =
       expect(
         calls.find((c) => c.method === 'POST' && c.url === '/api/ceo/corrections')?.body,
       ).not.toHaveProperty('compensate'),
+    );
+  });
+
+  it('names the CEO by the configured name in the words of a decision that cannot be undone', async () => {
+    stubApi('owner', [['GET /api/ceo/corrections/offer', () => ({ offer: null })]]);
+    const { dialog } = await open({
+      actionId: U(41),
+      label: 'Merge TOY-1',
+      involvementDecisionId: U(42),
+      irreversible: true,
+      ceoName: 'Cora',
+    });
+    expect(within(dialog).getByTestId('correct-cant-undo')).toHaveTextContent(
+      "This can't be undone. Tell Cora what you would have done; Cora will do that next time.",
+    );
+    expect(within(dialog).getByTestId('correct-will-remember')).toHaveTextContent(
+      'Cora will remember: Ask me first',
     );
   });
 

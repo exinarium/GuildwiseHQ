@@ -46,12 +46,12 @@ import { SignedRunnersInstallNote } from './SignedRunners.tsx';
 
 type Where = 'local' | 'server' | 'vps' | 'codespaces';
 const WHERE: Array<{ value: Where; label: string; sub: string }> = [
-  { value: 'local', label: 'My computer', sub: 'Windows, Mac or Linux, with the installer' },
+  { value: 'local', label: 'My computer', sub: 'Windows, Mac or Linux, with the Guildwise app' },
   // the always-on server route: the one-line Linux command, run over SSH on a machine with no screen
   {
     value: 'server',
     label: 'A server that is always on',
-    sub: 'Agents keep working while your laptop is closed.',
+    sub: 'Your team keeps working while your laptop is closed.',
   },
   { value: 'vps', label: 'A VPS (SSH)', sub: 'Any Linux server you can log in to' },
   { value: 'codespaces', label: 'GitHub Codespaces', sub: 'A cloud machine from GitHub' },
@@ -130,13 +130,13 @@ export function AddWorkstationWizard({
       open={open}
       onOpenChange={close}
       size="xl"
-      title="Add a workstation"
-      description="A workstation is a computer of yours that runs your agents. This takes about ten minutes and you do not need to know anything about servers."
+      title="Add a computer"
+      description="Connect a computer of yours for your team to work on. This takes about ten minutes and you do not need to know anything about servers."
     >
       <div className="flex flex-col gap-5" data-testid="add-workstation">
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-sm font-semibold text-fg">Where should your agents run?</legend>
-          <div role="radiogroup" aria-label="Where agents run" className="grid gap-2 sm:grid-cols-3">
+          <legend className="mb-1 text-sm font-semibold text-fg">Where should your team work?</legend>
+          <div role="radiogroup" aria-label="Where your team works" className="grid gap-2 sm:grid-cols-3">
             {WHERE.map((o) => (
               <button
                 key={o.value}
@@ -168,7 +168,7 @@ export function AddWorkstationWizard({
             <SignedRunnersInstallNote />
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-1 text-sm font-semibold text-fg">
-                1. Which computer will run your agents?
+                1. Which computer will your team work on?
               </legend>
               <div role="radiogroup" aria-label="Operating system" className="grid gap-2 sm:grid-cols-3">
                 {OS_OPTIONS.map((o) => (
@@ -214,15 +214,15 @@ export function AddWorkstationWizard({
               )}
               {os === 'windows' && (
                 <p className="text-sm text-muted">
-                  Windows runs the agents inside <strong>WSL2</strong>, Microsoft's built-in Linux. It keeps
-                  them safely fenced in. The installer sets it up for you.
+                  On Windows your team works inside <strong>WSL2</strong>, Microsoft's built-in Linux, in a
+                  private space of its own. Setup takes care of it for you.
                 </p>
               )}
             </fieldset>
 
             <div className="max-w-sm">
               <TextInput
-                label="Name for this workstation (optional)"
+                label="Name for this computer (optional)"
                 id="workstation-name"
                 value={name}
                 maxLength={80}
@@ -244,7 +244,7 @@ export function AddWorkstationWizard({
 
             <section aria-labelledby="install-steps" className="flex flex-col gap-3">
               <h3 id="install-steps" className="text-sm font-semibold text-fg">
-                2. Run the installer on that computer
+                2. Install the Guildwise app on that computer
               </h3>
               <ol className="flex flex-col gap-2" data-testid="install-steps">
                 {guideSteps(os).map((s, i) => (
@@ -311,7 +311,7 @@ export function AddWorkstationWizard({
             )}
 
             <p className="border-t border-line pt-3 text-sm text-muted">
-              Already have the runner on this computer?{' '}
+              Already have the Guildwise app on this computer?{' '}
               <button
                 type="button"
                 data-testid="pair-with-code"
@@ -365,13 +365,13 @@ function CommandBox({ session }: { session: InstallerSession }) {
         </a>
         <span className="text-xs text-subtle">
           Works for 30 minutes
-          {session.release ? ` · runner ${session.release.version}` : ''}
+          {session.release ? ` · Guildwise app ${session.release.version}` : ''}
         </span>
       </div>
       {!session.release && (
         <Callout tone="warning" data-testid="no-release">
-          This server has no runner download yet, so the installer cannot finish. Ask your platform
-          administrator to publish the runner release.
+          This server has no download of the Guildwise app yet, so the install cannot finish. Ask your
+          platform administrator to publish a release.
         </Callout>
       )}
     </div>
@@ -416,7 +416,7 @@ function Progress({
           const { done, current } = stage[id];
           const label = {
             started: started
-              ? 'The installer is running on your computer'
+              ? 'The Guildwise app is installing on your computer'
               : 'Waiting for you to run the command',
             paired: status?.workstationName
               ? `Paired as ${status.workstationName}`
@@ -473,7 +473,7 @@ function Progress({
       )}
 
       {status && status.steps.length > 0 && (
-        <Disclosure summary="Installer log" data-testid="install-log">
+        <Disclosure summary="Install log" data-testid="install-log">
           <ul className="space-y-0.5 font-mono text-xs text-muted">
             {status.steps.map((s) => (
               <li key={`${s.at}-${s.step}-${s.status}`}>
@@ -601,7 +601,7 @@ export function InstallFailure({
       tone={expired ? 'warning' : 'danger'}
       role="alert"
       data-testid="install-failure"
-      title={expired ? 'This command has expired' : 'The installer did not finish'}
+      title={expired ? 'This command has expired' : 'The install did not finish'}
     >
       <p>
         {expired
@@ -616,7 +616,7 @@ export function InstallFailure({
           data-testid="install-help"
         >
           <LifeBuoy aria-hidden="true" className="size-4" />
-          Read the installer help
+          Read the install help
         </Link>
         {ext.helpTabs?.some((t) => t.id === 'contact') && (
           <Link

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { githubAccessRefusal } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   accessFacts,
@@ -183,6 +184,17 @@ describe('github.access changes (limit and default owner)', () => {
     expect(
       applyAccessChange(memoryAccessStore(), 'github.com', { limit: { mode: 'all', repos: [] } }).ok,
     ).toBe(false);
+  });
+
+  it('each refusal sentence maps to a reason the page can show in plain words, and widening is not refused', () => {
+    const store = signedIn();
+    const owner = applyAccessChange(store, 'github.com', { defaultOwner: 'someone-else' });
+    expect(owner.ok ? null : githubAccessRefusal(owner.error)).toBe('unknown_owner');
+    const widened = applyAccessChange(store, 'github.com', { limit: { mode: 'all', repos: [] } });
+    expect(widened.ok).toBe(true);
+    recordDisconnect(store, 'github.com');
+    const off = applyAccessChange(store, 'github.com', { limit: { mode: 'all', repos: [] } });
+    expect(off.ok ? null : githubAccessRefusal(off.error)).toBe('not_connected');
   });
 
   it('narrowing is not widening', () => {

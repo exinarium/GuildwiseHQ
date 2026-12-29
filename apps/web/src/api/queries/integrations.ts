@@ -115,6 +115,11 @@ export function useRemoveIntegration(workstationId: string) {
 export const REQUEST_TERMINAL = ['done', 'failed', 'expired', 'cancelled', 'connected'];
 export const isRequestTerminal = (state: string | undefined): boolean =>
   !!state && REQUEST_TERMINAL.includes(state);
+/** States where the computer must act; the web's time-out applies only here (the person acts in the others). */
+export const COMPUTER_WAIT_STATES: ReadonlySet<string> = new Set(['pending', 'starting', 'completing']);
+/** The time-out key of a session or request: a new key per computer state, null while the person acts or it ended. */
+export const computerWaitKey = (id: string | null, state: string | null | undefined): string | null =>
+  id && state && COMPUTER_WAIT_STATES.has(state) ? `${id}:${state}` : null;
 
 /** Polls one request or session every second until it ends; refetches the page when it succeeded. */
 export function useIntegrationRequest(workstationId: string, requestId: string | null) {

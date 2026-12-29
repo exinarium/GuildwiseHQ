@@ -185,7 +185,7 @@
       'This computer has no Windows Hello or Touch ID. Plug in a security key, then try again.',
     failedRefused: 'This computer did not accept it. Nothing was saved.',
     tryAgain:
-      'Go back to the app and try again, or add one in a terminal with the runner command of this computer and: approvals passkey add',
+      'Go back to the app and try again, or add one in a terminal with the Guildwise app command of this computer and: approvals passkey add',
     sectionTitle: 'Approval passkey',
     sectionEmpty: 'No approval passkey on this computer.',
   };
@@ -257,7 +257,7 @@
           status: 403,
           data: {
             error:
-              'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal with the runner command of this computer and: setup',
+              'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal with the Guildwise app command of this computer and: setup',
           },
         };
     }
@@ -413,14 +413,14 @@
   function pairSteps(p, note) {
     return [
       note ? h('p', { class: 'notice', text: note }) : null,
-      h('p', { text: 'Type this code where the installer asks for it:' }),
+      h('p', { text: 'Type this code where setup asks for it in your terminal:' }),
       h(
         'div',
         { class: 'pair-code-box' },
         h('div', { class: 'pair-code', text: p.code }),
         copyButton(p.code),
       ),
-      h('h2', { text: 'No installer open?' }),
+      h('h2', { text: 'Setup not running?' }),
       h('p', {
         text: 'Paste this command into a terminal on this computer and press Enter. Type yes when it asks.',
       }),
@@ -441,14 +441,14 @@
       return [
         h('p', {
           class: 'error',
-          text: 'This browser was not paired. The installer did not get a yes.',
+          text: 'This browser was not paired. Setup did not get a yes.',
         }),
       ];
     return [
-      h('p', { text: 'Your installer asks: Pair the browser that shows' }),
+      h('p', { text: 'Setup in your terminal asks: Pair the browser that shows' }),
       h('div', { class: 'check-text', text: checkText }),
       h('p', {
-        text: 'If the installer shows the same, type yes there and press Enter. This page opens by itself.',
+        text: 'If setup shows the same, type yes there and press Enter. This page opens by itself.',
       }),
     ];
   }
@@ -486,8 +486,8 @@
           ...pairSteps(
             p,
             p.installNote === 'used'
-              ? 'This pairing link was already used. If the installer asks about a browser, answer no.'
-              : 'The installer is no longer waiting. This browser is not paired yet.',
+              ? 'This pairing link was already used. If setup asks about a browser, answer no.'
+              : 'Setup is no longer waiting. This browser is not paired yet.',
           ),
         );
         S.pairTimer = setInterval(async () => {
@@ -518,7 +518,7 @@
           } else if (state === 'none') {
             stopTimers();
             steps.replaceChildren(
-              ...pairSteps(p, 'The installer is no longer waiting. This browser is not paired yet.'),
+              ...pairSteps(p, 'Setup is no longer waiting. This browser is not paired yet.'),
             );
             S.pairTimer = setInterval(async () => {
               if (await signIn()) showMain();
@@ -555,10 +555,10 @@
             text: `The local settings file is not valid, so the safe defaults apply: ${st.policyError}`,
           })
         : null,
-      row('Runner version', st.version),
+      row('Guildwise app version', st.version),
       row('Guildwise server', ...servers),
       row('Instance', st.instance),
-      row('Runner account', st.runnerUser),
+      row('Account the Guildwise app uses', st.runnerUser),
       row('Docker', st.docker),
       row(
         'Working now',
@@ -604,7 +604,7 @@
               text: 'Let DevOps helpers install tools',
               onclick: () =>
                 ask(
-                  'Let the DevOps helpers install the tools your projects need, in the runner’s own folder?',
+                  'Let the DevOps helpers install the tools your projects need, in the Guildwise app’s own folder?',
                   null,
                   'Yes, allow',
                   async () => send({ action: 'devops.install', on: true }),
@@ -614,7 +614,7 @@
             commandBox(b.command),
           )
         : h('p', {
-            text: `Turn on "${b.switchLabel}" on the website: Workstations page, this computer, DevOps engineer.`,
+            text: `Turn on "${b.switchLabel}" on the website: Computers page, this computer, DevOps engineer.`,
           }),
     );
   }
@@ -1097,7 +1097,7 @@
         : h('p', { class: 'muted', text: 'No organization offers a DevOps helper to this computer yet.' }),
       check(
         'Let DevOps helpers install the tools your projects need',
-        'The website’s “Install packages and tools” switch for this computer, sent from here. In the runner’s own folder, never system-wide. Safe choice: off.',
+        'The website’s “Install packages and tools” switch for this computer, sent from here. In the Guildwise app’s own folder, never system-wide. Safe choice: off.',
         a.devopsInstall,
         toggle(
           (on) =>
@@ -1110,7 +1110,7 @@
       // quiet-approvals row 8: this computer's own downloads, kept apart from the website switch above (row 7)
       check(
         'DevOps may download the tools projects need without asking',
-        'Only downloads with a published checksum, into the runner’s own folder. Anything else still asks you.',
+        'Only downloads with a published checksum, into the Guildwise app’s own folder. Anything else still asks you.',
         a.toolInstall,
         toggle(
           (on) =>
@@ -1207,7 +1207,7 @@
         ? null
         : h('p', {
             class: 'muted',
-            text: `${passkeyWords.sectionEmpty} Create one in a terminal with the runner command of this computer and: approvals passkey add`,
+            text: `${passkeyWords.sectionEmpty} Create one in a terminal with the Guildwise app command of this computer and: approvals passkey add`,
           }),
       (a.approvalPasskeys || []).map((k) =>
         h(
@@ -1537,11 +1537,12 @@
     mq.addEventListener('change', theme);
     const hello = await api('GET', '/api/hello');
     if (hello.status !== 200) {
-      document
-        .getElementById('app')
-        .replaceChildren(
-          h('p', { class: 'error', text: 'Open this page at the 127.0.0.1 address the runner shows.' }),
-        );
+      document.getElementById('app').replaceChildren(
+        h('p', {
+          class: 'error',
+          text: 'Open this page at the 127.0.0.1 address the Guildwise app shows.',
+        }),
+      );
       return;
     }
     S.hello = hello.data;
@@ -1571,7 +1572,11 @@
       return showMain();
     }
     if (pm) return showInstallerPair(pm[1]);
-    showSignIn(S.key ? 'This browser is not paired with this runner (or it was forgotten).' : null);
+    showSignIn(
+      S.key
+        ? 'This browser is not paired with the Guildwise app on this computer (or it was forgotten).'
+        : null,
+    );
   }
 
   // for the rendering test (a minimal DOM): the renderers, without starting anything

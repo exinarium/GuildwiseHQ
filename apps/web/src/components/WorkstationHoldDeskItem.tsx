@@ -1,5 +1,5 @@
-import { type ApprovalItemDto, type DeskItemDto, holdAgeText } from '@aom/shared';
-import { useState } from 'react';
+import { type ApprovalItemDto, type DeskItemDto, holdAgeText, type WorkstationHoldDto } from '@aom/shared';
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import { passkeySupport, usePasskeyHeldApproval } from '../api/queries/passkey-approval.ts';
@@ -39,99 +39,41 @@ export function GroupSteps({ actions, ranWithout }: { actions: string[]; ranWith
 }
 
 /**
- * A24: the Desk item of something a workstation holds until its owner decides. The decision stays on the workstation:
- * Deny is relayed (it can only refuse), Approve exists only for a passkey kind with a live challenge and goes through the
- * passkey relay, and the approvals page is always one click away. This item never approves anything on its own.
+ * How to approve one hold on its computer: the approve command for that computer and, for a passkey kind with a live
+ * challenge, "Approve with passkey" (the computer checks the passkey itself). `notes` show under the command, `children`
+ * are further buttons in the same row. Used by the hold's own item and by a tool item that waits on the computer.
  */
-export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
-  const hold = item.hold;
-  const wsId = hold?.workstationId ?? '';
-  const live = hold?.open === true && hold.online;
+export function HeldApproveControls({
+  hold,
+  notes,
+  children,
+}: {
+  hold: WorkstationHoldDto;
+  notes?: ReactNode;
+  children?: ReactNode;
+}) {
+  const wsId = hold.workstationId;
+  const live = hold.open && hold.online;
   // The live list tells whether a passkey can approve this one right now; only polled for a passkey kind.
-  const approvals = useWorkstationApprovals(live && hold?.passkeyKind ? wsId : undefined);
-  const passkeys = useWorkstationPasskeys(live && hold?.passkeyKind ? wsId : undefined);
+  const approvals = useWorkstationApprovals(live && hold.passkeyKind ? wsId : undefined);
+  const passkeys = useWorkstationPasskeys(live && hold.passkeyKind ? wsId : undefined);
   const { approve, busy, error } = usePasskeyHeldApproval(wsId, passkeys.data?.rpId);
-  const deny = useDenyHeldItem(wsId);
-  const [confirming, setConfirming] = useState(false);
   const [approving, setApproving] = useState(false);
-  if (!hold) return null;
   const live2: ApprovalItemDto | undefined = approvals.data?.items.find((i) => i.id === hold.holdId);
   const support = passkeySupport(passkeys.data?.origin);
   const canApprove = live && hold.passkeyKind && !!live2?.passkeyApprovable && !support;
-  const approvalsPage = `/settings/computers/${hold.workstationId}/approvals`;
-  const sent = !!hold.denyRequestedAt;
-  // the hold's own request, and every DevOps request waiting in a grouped hold: each gets its own Cancel
-  const requestIds = [
-    ...new Set([
-      ...(hold.devopsRequestId ? [hold.devopsRequestId] : []),
-      ...stringList(item.data?.devopsRequestIds),
-    ]),
-  ];
-  const ageMinutes = Math.max(0, Math.floor((Date.now() - Date.parse(hold.heldAt)) / 60_000));
-
   return (
-    <div className="mt-2 flex flex-col gap-3" data-testid="workstation-hold-item">
-      <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
-        <Badge tone="warning">{hold.kind}</Badge>
-        <span data-testid="hold-for">
-          {hold.card ? (
-            <>
-              for{' '}
-              <Link to={`/cards/${hold.card.id}`} className="font-medium text-brand-text underline">
-                {hold.card.ref}
-              </Link>
-            </>
-          ) : hold.devopsRequestId ? (
-            'for a DevOps request'
-          ) : (
-            'for this workstation'
-          )}
-        </span>
-        <span>
-          on{' '}
-          <Link
-            to={`/settings/computers?open=${hold.workstationId}`}
-            className="font-medium text-brand-text underline"
-            data-testid="hold-workstation"
-          >
-            {hold.workstationName}
-          </Link>
-        </span>
-        <span data-testid="hold-age">waiting {holdAgeText(ageMinutes)}</span>
-      </div>
-      <p className="text-sm break-words text-fg" data-testid="hold-summary">
-        {hold.summary}
-      </p>
-      <GroupSteps actions={stringList(item.data?.actions)} ranWithout={stringList(item.data?.ranWithout)} />
-      {!hold.online && hold.open && (
-        <Callout tone="warning" role="status" data-testid="hold-offline">
-          Workstation offline: it still waits there and shows here until the workstation reports again.
-        </Callout>
-      )}
+    <>
       <LocalCommand
         command={hold.approveCommand}
         kind="held"
         heldId={hold.holdId}
         testId="hold-approve-command"
       />
-      {sent && (
-        <p className="text-sm text-muted" data-testid="hold-deny-sent">
-          Refusal sent to {hold.workstationName}…
-        </p>
-      )}
-      {hold.denyError && (
-        <p className="text-sm text-danger" role="alert" data-testid="hold-deny-error">
-          {hold.denyError}
-        </p>
-      )}
+      {notes}
       {error && error.itemId === hold.holdId && (
         <p className="text-sm text-danger" role="alert" data-testid="hold-approve-error">
           {error.message}
-        </p>
-      )}
-      {deny.error && (
-        <p className="text-sm text-danger" role="alert">
-          {errorMessage(deny.error)}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -145,24 +87,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
             Approve with passkey
           </Button>
         )}
-        <Button
-          variant="secondary"
-          disabled={sent || deny.isPending}
-          onClick={() => setConfirming(true)}
-          data-testid="hold-deny"
-        >
-          Deny
-        </Button>
-        {requestIds.map((id) => (
-          <DevOpsRequestActions key={id} requestId={id} source="desk" />
-        ))}
-        <Link
-          to={approvalsPage}
-          className="text-sm font-medium text-brand-text underline"
-          data-testid="hold-open-approvals"
-        >
-          Open approvals page
-        </Link>
+        {children}
       </div>
       {live2 && (
         <ConfirmDialog
@@ -203,6 +128,115 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
             )}
           </div>
         </ConfirmDialog>
+      )}
+    </>
+  );
+}
+
+/**
+ * A24: the Desk item of something a workstation holds until its owner decides. The decision stays on the workstation:
+ * Deny is relayed (it can only refuse), Approve exists only for a passkey kind with a live challenge and goes through the
+ * passkey relay, and the approvals page is always one click away. This item never approves anything on its own.
+ */
+export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
+  const hold = item.hold;
+  const deny = useDenyHeldItem(hold?.workstationId ?? '');
+  const [confirming, setConfirming] = useState(false);
+  if (!hold) return null;
+  const approvalsPage = `/settings/computers/${hold.workstationId}/approvals`;
+  const sent = !!hold.denyRequestedAt;
+  // the hold's own request, and every DevOps request waiting in a grouped hold: each gets its own Cancel
+  const requestIds = [
+    ...new Set([
+      ...(hold.devopsRequestId ? [hold.devopsRequestId] : []),
+      ...stringList(item.data?.devopsRequestIds),
+    ]),
+  ];
+  const ageMinutes = Math.max(0, Math.floor((Date.now() - Date.parse(hold.heldAt)) / 60_000));
+
+  return (
+    <div className="mt-2 flex flex-col gap-3" data-testid="workstation-hold-item">
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+        {hold.kindLabel && (
+          <Badge tone="warning" data-testid="hold-kind">
+            {hold.kindLabel}
+          </Badge>
+        )}
+        <span data-testid="hold-for">
+          {hold.card ? (
+            <>
+              for{' '}
+              <Link to={`/cards/${hold.card.id}`} className="font-medium text-brand-text underline">
+                {hold.card.ref}
+              </Link>
+            </>
+          ) : hold.devopsRequestId ? (
+            'for a DevOps request'
+          ) : (
+            'for this workstation'
+          )}
+        </span>
+        <span>
+          on{' '}
+          <Link
+            to={`/settings/computers?open=${hold.workstationId}`}
+            className="font-medium text-brand-text underline"
+            data-testid="hold-workstation"
+          >
+            {hold.workstationName}
+          </Link>
+        </span>
+        <span data-testid="hold-age">waiting {holdAgeText(ageMinutes)}</span>
+      </div>
+      <p className="text-sm break-words text-fg" data-testid="hold-summary">
+        {hold.summary}
+      </p>
+      <GroupSteps actions={stringList(item.data?.actions)} ranWithout={stringList(item.data?.ranWithout)} />
+      {!hold.online && hold.open && (
+        <Callout tone="warning" role="status" data-testid="hold-offline">
+          Workstation offline: it still waits there and shows here until the workstation reports again.
+        </Callout>
+      )}
+      <HeldApproveControls
+        hold={hold}
+        notes={
+          <>
+            {sent && (
+              <p className="text-sm text-muted" data-testid="hold-deny-sent">
+                Refusal sent to {hold.workstationName}…
+              </p>
+            )}
+            {hold.denyError && (
+              <p className="text-sm text-danger" role="alert" data-testid="hold-deny-error">
+                {hold.denyError}
+              </p>
+            )}
+          </>
+        }
+      >
+        <Button
+          variant="secondary"
+          disabled={sent || deny.isPending}
+          onClick={() => setConfirming(true)}
+          data-testid="hold-deny"
+        >
+          Deny
+        </Button>
+        {requestIds.map((id) => (
+          <DevOpsRequestActions key={id} requestId={id} source="desk" />
+        ))}
+        <Link
+          to={approvalsPage}
+          className="text-sm font-medium text-brand-text underline"
+          data-testid="hold-open-approvals"
+        >
+          Open approvals page
+        </Link>
+      </HeldApproveControls>
+      {deny.error && (
+        <p className="text-sm text-danger" role="alert">
+          {errorMessage(deny.error)}
+        </p>
       )}
       <ConfirmDialog
         open={confirming}

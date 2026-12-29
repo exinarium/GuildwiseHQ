@@ -55,6 +55,6 @@ export function conflictSetAsideAlert(move: ConflictMove, label: string): { titl
     : '';
   return {
     title: `${label}: the conflict resolution was ${what}`.slice(0, 200),
-    body: `The runner did not move ${move.branch}. Reason${by}: ${reason}.${extrasOf(move)}${kept}\n\nWhat happens next: the card goes back to Rework or Build, and DevOps tries again (up to 2 attempts); after that the conflict comes to the desk.`,
+    body: `The Guildwise app did not move ${move.branch}. Reason${by}: ${reason}.${extrasOf(move)}${kept}\n\nWhat happens next: the card goes back to Rework or Build, and DevOps tries again (up to 2 attempts); after that the conflict comes to the desk.`,
   };
 }

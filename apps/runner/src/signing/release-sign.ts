@@ -83,9 +83,8 @@ export async function signArtefact(o: {
   const { payload: p, key } = o;
   if (key.keyId !== p.keyId) throw new Error(`key ${key.keyId} is not the requested key ${p.keyId}`);
   if (o.allowedRoot && !insideRoot(o.allowedRoot, o.artefactPath))
-    throw new Error(`refused: ${o.artefactPath} is not a prepared release artefact of this workstation`);
-  if (!existsSync(o.artefactPath))
-    throw new Error(`the artefact ${o.artefactPath} is not on this workstation`);
+    throw new Error(`refused: ${o.artefactPath} is not a prepared release artefact of this computer`);
+  if (!existsSync(o.artefactPath)) throw new Error(`the artefact ${o.artefactPath} is not on this computer`);
   const sha = sha256File(o.artefactPath);
   if (sha !== p.artefactSha256)
     throw new Error(
@@ -130,7 +129,7 @@ export function verifyArtefactSignature(o: {
   expectedSha256?: string;
   writeBeside?: boolean;
 }): { ok: true; keyId: string } | { ok: false; reason: string } {
-  if (!existsSync(o.artefactPath)) return { ok: false, reason: 'the artefact is not on this workstation' };
+  if (!existsSync(o.artefactPath)) return { ok: false, reason: 'the artefact is not on this computer' };
   const bytes = readFileSync(o.artefactPath);
   if (o.expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== o.expectedSha256)
     return { ok: false, reason: 'the artefact on disk is not the one that was signed' };

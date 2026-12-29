@@ -83,17 +83,17 @@ export const BACKENDS: readonly BackendDef[] = [
       },
       {
         key: 'awsProfile',
-        label: 'AWS profile on this workstation',
+        label: 'AWS profile on this computer',
         secret: false,
         optional: true,
-        hint: "A profile in the runner user's AWS config (SSO, assume-role or credential_process). The runner renews its keys itself. Leave the keys empty. Needs AWS CLI v2.",
+        hint: 'A profile in the AWS config of the user the Guildwise app runs as (SSO, assume-role or credential_process). The Guildwise app renews its keys itself. Leave the keys empty. Needs AWS CLI v2.',
       },
       {
         key: 'roleArn',
         label: 'IAM role to assume',
         secret: false,
         optional: true,
-        hint: 'The runner assumes this role with the access key above and renews the temporary keys itself.',
+        hint: 'The Guildwise app assumes this role with the access key above and renews the temporary keys itself.',
       },
       {
         key: 'externalId',
@@ -111,7 +111,7 @@ export const BACKENDS: readonly BackendDef[] = [
       },
     ],
     dataNote:
-      "Requests go from this workstation straight to Amazon Bedrock in your AWS account with the credentials you enter. Guildwise never sees them or the traffic. Anthropic's usage limits of a Claude subscription do not apply; AWS bills the tokens. A DevOps engineer's requests go through this workstation's runner, which signs them; the credential never enters its safety box. With an AWS profile or a role, the runner gets and renews the temporary keys on this workstation.",
+      "Requests go from this computer straight to Amazon Bedrock in your AWS account with the credentials you enter. Guildwise never sees them or the traffic. Anthropic's usage limits of a Claude subscription do not apply; AWS bills the tokens. A DevOps engineer's requests go through the Guildwise app on this computer, which signs them; the credential never enters the DevOps engineer's safety box. With an AWS profile or a role, the Guildwise app gets and renews the temporary keys on this computer.",
     models: [
       { id: 'us.anthropic.claude-opus-5-5', label: 'Claude Opus 5.5 (US profile)', tier: 'large' },
       { id: 'us.anthropic.claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (US profile)', tier: 'medium' },
@@ -146,7 +146,7 @@ export const BACKENDS: readonly BackendDef[] = [
       { key: 'baseUrl', label: 'Vertex endpoint URL', secret: false, optional: true },
     ],
     dataNote:
-      "Requests go from this workstation straight to Google Vertex AI in your Google Cloud project with the service account you enter. Guildwise never sees the key or the traffic. Google Cloud bills the tokens. A DevOps engineer's requests go through this workstation's runner, which adds a short-lived access token; the key never enters its safety box.",
+      "Requests go from this computer straight to Google Vertex AI in your Google Cloud project with the service account you enter. Guildwise never sees the key or the traffic. Google Cloud bills the tokens. A DevOps engineer's requests go through the Guildwise app on this computer, which adds a short-lived access token; the key never enters the DevOps engineer's safety box.",
     models: [
       { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'large' },
       { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', tier: 'medium' },
@@ -181,7 +181,7 @@ export const BACKENDS: readonly BackendDef[] = [
       },
     ],
     dataNote:
-      'Requests go from this workstation to the gateway you enter. The gateway, and whichever provider it forwards to, are outside Guildwise and see your prompts and code.',
+      'Requests go from this computer to the gateway you enter. The gateway, and whichever provider it forwards to, are outside Guildwise and see your prompts and code.',
     warning: GATEWAY_WARNING,
     models: [],
   },
@@ -286,7 +286,7 @@ const AWS_EXTERNAL_ID = /^[\w+=,.@:/-]{2,1224}$/;
 /** Why an organization's Bedrock credential cannot use these fields (it names a workstation's AWS profile), or null. */
 export function bedrockOrgSourceProblem(fields: Record<string, string>): string | null {
   return (fields.awsProfile ?? '').trim()
-    ? "an organization's Bedrock credential cannot use an AWS profile of a workstation: use an access key, with a role to assume if you want renewing keys"
+    ? "an organization's Bedrock credential cannot use an AWS profile of one computer: use an access key, with a role to assume if you want renewing keys"
     : null;
 }
 
@@ -340,7 +340,7 @@ export function validateBackendFields(
     if (v('bearerToken') && someKey) return 'enter either a Bedrock API key or an AWS access key, not both';
     if (someKey && !hasKeys) return 'an AWS access key needs both the key id and the secret';
     if (!v('bearerToken') && !hasKeys)
-      return 'enter a Bedrock API key, an AWS access key, or an AWS profile of this workstation';
+      return 'enter a Bedrock API key, an AWS access key, or an AWS profile of this computer';
     return url('baseUrl', 'the Bedrock endpoint URL');
   }
   if (id === 'vertex') {

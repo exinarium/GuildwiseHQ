@@ -175,7 +175,7 @@ export async function sendMails(ctx: Ctx, ws: WsRef, mails: Mail[]): Promise<voi
 
 export const claudeAuthText = (workstation: string): { title: string; body: string } => ({
   title: `Claude login expired on ${workstation}`,
-  body: `Agents on ${workstation} cannot work until Claude Code is signed in again. On that machine run \`claude\` and then \`/login\` (or \`claude setup-token\` and set the token in the runner config, which does not expire the same way). Work waiting for ${workstation} is paused, not failed, and resumes by itself once the login works.`,
+  body: `Your team cannot work on ${workstation} until Claude Code is signed in again. On that computer run \`claude\` and then \`/login\` (or \`claude setup-token\` and save the token in the Guildwise app's settings, which does not expire the same way). Work waiting for ${workstation} is paused, not failed, and resumes by itself once the login works.`,
 });
 
 /** After a runtimes report or hello: raise or clear the "Claude login expired" notice of the workstation. */
@@ -490,7 +490,7 @@ export async function syncBrokenCloneNotices(ctx: Ctx, ws: WsRef, hits: BrokenCl
 
 Cards of ${projectNames} that need ${repoNames} cannot start on ${w.name} until the clone works again.
 
-How to fix it on ${w.name}: if the .git folder holds empty files left by an interrupted command (for example commondir, MERGE_HEAD, config.lock, or files named *.claude-sandbox-quarantine-*), move the empty ones aside. \`find ${localPath}/.git -maxdepth 1 -type f -empty\` lists them. Never delete a file that is not empty. If git still fails, clone the repository again. This notice closes by itself once the runner finds the clone healthy again (it re-checks every 10 minutes, and at every start).`;
+How to fix it on ${w.name}: if the .git folder holds empty files left by an interrupted command (for example commondir, MERGE_HEAD, config.lock, or files named \`*.claude-sandbox-quarantine-*\`), move the empty ones aside. \`find ${localPath}/.git -maxdepth 1 -type f -empty\` lists them. Never delete a file that is not empty. If git still fails, clone the repository again. This notice closes by itself once the Guildwise app finds the clone healthy again (it re-checks every 10 minutes, and at every start).`;
     wanted.push({
       key: `broken_clone:${ws.id}:${createHash('sha256').update(localPath).digest('hex').slice(0, 16)}`,
       subkind: DESK_SUBKIND.brokenClone,
@@ -534,7 +534,7 @@ export function lowDiskText(
   }
   return {
     title: `Low disk space on ${workstation}: ${free} free`,
-    body: `${workstation} has ${free} free on the drive that holds the runner's data (${s.path}); the warning limit is ${formatDiskGb(s.warnBytes)}. Below ${formatDiskGb(s.stopBytes)} it starts no new shifts (running shifts go on) until ${formatDiskGb(s.resumeBytes)} is free again. ${uses} Free space by removing card folders of finished cards, pruning Docker or clearing caches; the runner deletes nothing itself. This notice closes by itself once ${formatDiskGb(s.warnClearBytes)} is free.`,
+    body: `${workstation} has ${free} free on the drive that holds the Guildwise app's data (${s.path}); the warning limit is ${formatDiskGb(s.warnBytes)}. Below ${formatDiskGb(s.stopBytes)} it starts no new shifts (running shifts go on) until ${formatDiskGb(s.resumeBytes)} is free again. ${uses} Free space by removing card folders of finished cards, pruning Docker or clearing caches; the Guildwise app deletes nothing itself. This notice closes by itself once ${formatDiskGb(s.warnClearBytes)} is free.`,
   };
 }
 
