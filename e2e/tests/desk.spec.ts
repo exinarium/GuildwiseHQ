@@ -250,7 +250,7 @@ test('AC4: asking something the ledger already answers shows the matches on the 
   expect(raised[0]?.ids.length).toBeGreaterThan(0);
 });
 
-test('AC5: the desk is sorted pinned, blocking, affected-card count, then age; urgent items carry a badge', async () => {
+test('AC5: the waiting group is sorted pinned, blocking, affected-card count, then age; urgent items carry a badge', async () => {
   // P: older, 1 card. X: younger but holds up a dependent card, so it affects 2 and sorts first.
   const p = await createCard('Sort P', { build: ['question', 'ok'] });
   await waitFor(
@@ -274,7 +274,9 @@ test('AC5: the desk is sorted pinned, blocking, affected-card count, then age; u
   await expect(list.getByRole('button', { name: `Mock question for ${x.ref}?`, exact: true })).toBeVisible();
   // A floor report can land on the desk whenever the wall clock is past 08:00 on the jumped test clock: it is a heads-up, not
   // urgent, and sorts after everything that is. These checks are about the urgent items.
-  const rows = list.locator('[data-testid^="desk-card-"]');
+  // The list shows "Waiting on you" first and the notices (FYI, such as an urgent "Ada is offline") after it, by design:
+  // the order is checked inside the waiting group.
+  const rows = page.getByTestId('desk-waiting').locator('[data-testid^="desk-card-"]');
   const urgent = rows.filter({ has: page.getByText('Urgent', { exact: true }) });
   const titles = await urgent.getByTestId('desk-row-title').allInnerTexts();
   const idx = (ref: string) => titles.indexOf(`Mock question for ${ref}?`);
@@ -283,7 +285,7 @@ test('AC5: the desk is sorted pinned, blocking, affected-card count, then age; u
   const xItem = await openItem(`Mock question for ${x.ref}?`);
   await expect(xItem.getByTestId('affected-count')).toContainText('Affects 2 cards');
   await expect(xItem.getByTestId('urgent-badge')).toBeVisible();
-  // Every urgent row is ahead of any row that is not.
+  // Every urgent row of the waiting group is ahead of any row that is not.
   const urgentCount = await urgent.count();
   for (let i = 0; i < urgentCount; i++)
     await expect(rows.nth(i).getByText('Urgent', { exact: true })).toBeVisible();
@@ -291,10 +293,12 @@ test('AC5: the desk is sorted pinned, blocking, affected-card count, then age; u
   const apiItems = (await (await api.get('/api/desk')).json()).items as Array<{
     title: string;
     urgent: boolean;
+    attention: string;
   }>;
-  const apiUrgent = apiItems.filter((i) => i.urgent);
+  const apiWaiting = apiItems.filter((i) => i.attention !== 'fyi');
+  const apiUrgent = apiWaiting.filter((i) => i.urgent);
   expect(apiUrgent.map((i) => i.title)).toEqual(titles);
-  expect(apiItems.slice(0, apiUrgent.length)).toEqual(apiUrgent);
+  expect(apiWaiting.slice(0, apiUrgent.length)).toEqual(apiUrgent);
   await page.screenshot({ path: shotPath('desk-sorted.png'), fullPage: true });
 });
 

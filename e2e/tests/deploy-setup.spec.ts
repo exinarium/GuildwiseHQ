@@ -89,6 +89,7 @@ let api: APIRequestContext;
 let projectId: string;
 let before: Record<string, string>;
 let volume: string;
+let workstationId = '';
 
 test.beforeAll(async ({ browser }) => {
   await inviteAndAccept(await apiAs(ADMIN.email, ADMIN.password), DEPLOYER);
@@ -172,6 +173,20 @@ volumes:
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Office PC', HOME);
+  // this test's own computer: other specs name computers 'Office PC' too, so everything below goes by its id
+  const own = await waitFor(
+    'this computer is paired',
+    async () =>
+      (
+        (await (await api.get('/api/workstations')).json()).workstations as Array<{
+          id: string;
+          name: string;
+        }>
+      ).filter((w) => w.name === 'Office PC'),
+    (w) => w.length === 1,
+    30_000,
+  );
+  workstationId = own[0]!.id;
   addRepoRoot(join(DIR, 'repos'), HOME);
   // the first-time questions are finished at setup, so approving a held command is not refused
   ownerSetupBeforeStart(HOME, { setupDone: true });
@@ -180,8 +195,9 @@ volumes:
     'its DevOps engineer',
     () =>
       q<{ id: string; org_id: string }>(
-        `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
-         WHERE a.is_devops AND a.status='active' AND w.name='Office PC'`,
+        `SELECT a.id, a.org_id FROM agents a
+         WHERE a.is_devops AND a.status='active' AND a.workstation_id=$1`,
+        [workstationId],
       ),
     (r) => r.length === 1,
     30_000,
@@ -191,7 +207,7 @@ volumes:
   await waitFor(
     'runner connected',
     async () => (await (await api.get('/api/workstations')).json()).workstations as any[],
-    (w) => w[0]?.connected === true,
+    (w) => w.find((x) => x.id === workstationId)?.connected === true,
     30_000,
   );
   const proj = await api.post('/api/projects', { data: { key: 'DPS', name: 'Deploy setup project' } });
@@ -203,11 +219,17 @@ volumes:
   expect(add.status()).toBe(201);
   await waitFor(
     'the workstation holds the repo',
-    async () => (await (await api.get('/api/workstations')).json()).workstations[0].repos.length,
+    async () =>
+      (await (await api.get('/api/workstations')).json()).workstations.find(
+        (w: any) => w.id === workstationId,
+      )?.repos.length,
     (n) => n === 1,
     30_000,
   );
-  const caps = await q<{ capabilities: string[] }>('SELECT capabilities FROM workstation_capabilities');
+  const caps = await q<{ capabilities: string[] }>(
+    'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
+    [workstationId],
+  );
   expect(caps.some((c) => c.capabilities.includes('deploy-setup:1'))).toBe(true);
 });
 
@@ -305,7 +327,8 @@ async function approveHoldsWhile<T>(work: () => Promise<T>): Promise<T> {
   const loop = (async () => {
     while (!done) {
       const rows = await q<{ hold_id: string }>(
-        'SELECT hold_id FROM workstation_holds WHERE closed_at IS NULL',
+        'SELECT hold_id FROM workstation_holds WHERE closed_at IS NULL AND workstation_id=$1',
+        [workstationId],
       );
       for (const r of rows) {
         if (approved.has(r.hold_id)) continue;

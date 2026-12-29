@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs } from '../support/api.ts';
 import { BUDGETEER } from '../support/env.ts';
+import { stopRunnerAndWait } from '../support/runner.ts';
 
 // Organization, Org chart: roles and seniority as a tree, the escalation lines (a senior of the role, then the BA,
 // then the manager), faces with status and workstation, grouping by department, the project filter, the agent card
@@ -125,6 +126,34 @@ test('the list view says the same in words and is the mobile layout; no serious 
   });
   expect(overflow).toBeLessThanOrEqual(1);
   await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+test('with the computer offline the tiles stay readable in both themes: no serious accessibility violations', async () => {
+  await stopRunnerAndWait(api);
+  await page.goto('/org-chart');
+  const views = [
+    { name: 'Chart', testId: 'org-chart' },
+    { name: 'List', testId: 'org-list' },
+  ];
+  for (const view of views) {
+    await page
+      .getByRole('radio', { name: view.name })
+      .or(page.getByRole('button', { name: view.name }))
+      .first()
+      .click();
+    await expect(page.getByTestId(view.testId)).toBeVisible();
+    await expect(tile(page, 'Bud', view.testId)).toHaveAttribute('data-status', 'offline');
+    for (const theme of ['light', 'dark'] as const) {
+      await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+      }, theme);
+      const results = await new AxeBuilder({ page }).include('main').analyze();
+      expect(
+        results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+        `${view.name} view, ${theme} theme`,
+      ).toEqual([]);
+    }
+  }
 });
 
 test('Settings > More pages lists Org chart under Organization', async () => {

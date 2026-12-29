@@ -3,6 +3,7 @@ import {
   type DeliverySetup,
   type ProbeReport,
   planChanges,
+  runnerCommandText,
   SETUP_GENERATOR,
 } from '@aom/shared';
 import { HttpResponse, http } from 'msw';
@@ -65,7 +66,7 @@ const waitComputer = (held: boolean, setup = false) => ({
   online: true,
   holdId: held ? MOCK_HOLD_ID : null,
   reason: setup ? ('setup' as const) : null,
-  approveCommand: held ? `guildwise-runner approve ${MOCK_HOLD_ID}` : null,
+  approveCommand: held ? runnerCommandText(null, `approve ${MOCK_HOLD_ID}`).text : null,
   deskItemId: held ? MOCK_DESK_ITEM : null,
   expiresAt: held ? new Date(Date.now() + 86_400_000).toISOString() : null,
 });

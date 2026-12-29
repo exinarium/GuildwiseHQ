@@ -51,7 +51,6 @@ export function AgentTile({
       className={cx(
         'group flex items-center gap-2.5 rounded-card border border-line bg-surface p-2.5 text-left shadow-sm transition-[border-color,box-shadow] duration-100',
         'hover:border-brand hover:shadow-md focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
-        agent.status === 'offline' && 'opacity-80',
         paused && 'border-dashed',
         className,
       )}

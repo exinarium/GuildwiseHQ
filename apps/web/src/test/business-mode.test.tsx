@@ -512,6 +512,30 @@ describe('automation wizard actions', () => {
     expect(w.getByTestId('tile-devops_request')).toHaveTextContent('Ask DevOps');
     expect(w.getByTestId('tile-regression_run')).toBeInTheDocument();
   });
+  it('dims only the icon and title of an action the trigger rules out, not the reason', async () => {
+    const user = userEvent.setup();
+    wrap(<ScheduleWizard open onOpenChange={() => {}} />);
+    const wizard = within(await screen.findByTestId('schedule-wizard'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/auth/me', expect.anything()));
+    await user.click(wizard.getByTestId('tile-event'));
+    await user.click(screen.getByTestId('wizard-next'));
+    const tile = await wizard.findByTestId('tile-github');
+    expect(tile).toBeDisabled();
+    expect(tile).toHaveClass('cursor-not-allowed');
+    expect(tile.className).not.toMatch(/opacity-/);
+    const [icon, text] = Array.from(tile.children) as HTMLElement[];
+    const [title, reason] = Array.from((text as HTMLElement).children) as HTMLElement[];
+    expect(icon).toHaveClass('opacity-60');
+    expect(title).toHaveClass('opacity-60');
+    expect(reason).toHaveTextContent('Not available with this trigger.');
+    expect((reason as HTMLElement).className).not.toMatch(/opacity-/);
+    // an available action is not dimmed at all
+    const open = wizard.getByTestId('tile-create_card');
+    expect(open).toBeEnabled();
+    expect(
+      Array.from(open.querySelectorAll('*')).some((e) => /opacity-/.test(e.getAttribute('class') ?? '')),
+    ).toBe(false);
+  });
   it('tucks Ask DevOps and the regression run under More actions in the Business view', async () => {
     mode = 'business';
     const w = await actionStep();
