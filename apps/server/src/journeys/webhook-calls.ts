@@ -124,7 +124,7 @@ async function tryOnce(ctx: Ctx, callId: string): Promise<boolean> {
         );
       await recordAttempt(ctx, tx, inst, def, call, call.attempts, {
         ok: false,
-        error: 'the workstation did not answer (offline?)',
+        error: 'the computer did not answer (offline?)',
         durationMs: 0,
         retryable: true,
       });
@@ -135,7 +135,7 @@ async function tryOnce(ctx: Ctx, callId: string): Promise<boolean> {
     if (!step || !ws || ws.status !== 'active') {
       await recordAttempt(ctx, tx, inst, def, call, attempt, {
         ok: false,
-        error: 'the workstation of this step is not available: choose another one',
+        error: 'the computer for this step is not available: choose another one',
         durationMs: 0,
         retryable: false,
       });
@@ -266,7 +266,7 @@ export async function applyJourneyWebhookResult(
       : !parsed.success
         ? {
             ok: false,
-            error: 'the workstation answered something unexpected',
+            error: 'the computer answered something unexpected',
             retryable: true,
             durationMs: 0,
           }

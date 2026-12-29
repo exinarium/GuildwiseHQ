@@ -42,6 +42,9 @@ export const SCOPE: Scope = {
     'apps/server/src/release/manual.ts',
     // server: the desk item that asks the owner to take over a standing order (the file also holds texts for agents)
     { path: 'apps/server/src/ceo/orders.ts', only: ['escalateOrder'] },
+    // server: the run history of an automation and the call history of a journey webhook step
+    'apps/server/src/commands/schedule-delivery.ts',
+    'apps/server/src/journeys/webhook-calls.ts',
     // the Guildwise app: setup, checks, window and the other messages people read
     'apps/runner/src/setup',
     'apps/runner/src/doctor',
@@ -62,6 +65,8 @@ export const SCOPE: Scope = {
     'apps/runner/src/update/verify.ts',
     'apps/runner/src/update/apply.ts',
     'apps/runner/src/integrations/poll.ts',
+    'apps/runner/src/integrations/google-sheets.ts',
+    'apps/runner/src/integrations/whatsapp.ts',
     'apps/runner/src/repo/create.ts',
     'apps/runner/src/forge/ssh.ts',
     'apps/runner/src/runs/text.ts',
