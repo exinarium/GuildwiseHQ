@@ -2,6 +2,7 @@ import {
   type CeoPolicy,
   clonePolicy,
   DEFAULT_CEO_POLICY,
+  type DeskItemDto,
   involvementPreset,
   ORG_TERMS,
   type SetupHubStep,
@@ -15,10 +16,11 @@ import { meKey } from '../api/queries/auth.ts';
 import { Breadcrumbs, crumbsFor } from '../components/shell/Breadcrumbs.tsx';
 import { SidebarBody } from '../components/shell/Sidebar.tsx';
 import { ToastProvider } from '../components/ui.tsx';
+import { AdaRecommends, RecommendedLine } from '../pages/Desk.tsx';
 import { SetupInvolvement } from '../pages/SetupInvolvement.tsx';
 import { SettingsAda } from '../pages/settings/SettingsAda.tsx';
 import { SettingsLayout } from '../pages/settings/SettingsLayout.tsx';
-import { jsonRes, meFor } from './ceo-fixtures.tsx';
+import { deskItem, jsonRes, meFor } from './ceo-fixtures.tsx';
 
 afterEach(() => {
   cleanup();
@@ -228,5 +230,26 @@ describe('Other places that name the CEO', () => {
     cleanup();
     renderAt('/', sidebar, meWith(null));
     expect(screen.getByRole('button', { name: 'Ask Ada or search (Ctrl K)' })).toBeInTheDocument();
+  });
+
+  it('the Desk recommendation lines name the CEO', () => {
+    const recommended = deskItem({
+      decision: {
+        choices: [{ id: 'yes', label: 'Approve' }],
+        recommended: { choiceId: 'yes', by: 'ada', reason: 'Ada Lovelace wrote it.' },
+      },
+    } as unknown as Partial<DeskItemDto>);
+    renderAt('/', <RecommendedLine item={recommended} />, meWith('Morgana'));
+    const line = screen.getByTestId('desk-recommended');
+    expect(line).toHaveTextContent('Morgana recommends: Approve.');
+    // The reason is the asker's text and keeps its words.
+    expect(line).toHaveTextContent('Ada Lovelace wrote it.');
+  });
+
+  it('the Desk says the CEO has no recommendation, by name', () => {
+    renderAt('/', <AdaRecommends item={deskItem()} />, meWith('Morgana'));
+    expect(screen.getByTestId('desk-no-recommendation').textContent).toMatch(
+      /^Morgana has no recommendation/,
+    );
   });
 });
