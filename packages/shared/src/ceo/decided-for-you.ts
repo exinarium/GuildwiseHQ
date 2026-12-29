@@ -18,11 +18,9 @@ export const DECIDED_FOR_YOU = {
   handledHeading: 'Handled by the team',
 } as const;
 
-/** The CEO's name when the organization has not given its CEO another name. */
-export const DEFAULT_CEO_NAME = 'Ada';
+import { DEFAULT_CEO_NAME, withCeoName } from './ceo-name.ts';
 
-/** The CEO's real name in place of the whole word "Ada" (never inside a word such as "Adapter"). */
-export const withCeoName = (s: string, name: string): string => (name ? s.replace(/\bAda\b/g, name) : s);
+export { DEFAULT_CEO_NAME, withCeoName };
 
 export const DecidedSubjectSchema = z.object({
   kind: z.string(),
