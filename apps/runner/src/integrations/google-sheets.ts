@@ -43,7 +43,7 @@ export class GoogleSheetsIntegration implements IntegrationAdapter {
     const sa = this.store().load()?.accounts[instance];
     if (!sa)
       return baseStatus('google-sheets', instance, 'workstation', now, 'not_connected', {
-        detail: 'No service account key is saved for this account on this workstation.',
+        detail: 'No service account key is saved for this account on this computer.',
       });
     const r = await checkServiceAccount(sa, this.fetchImpl, () => now.getTime());
     if (r.ok)
