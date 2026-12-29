@@ -2447,6 +2447,18 @@ export const TOOL_POLICY_FEATURE = 'tool-policy:1';
  * (`guildwise-runner-uat approve <id>`). The runner puts the short prefix into held items and local steps only then.
  */
 export const SHORT_CLI_FEATURE = 'short-cli:1';
+/** Announced in `welcome.features` by a server that reads `tool.answered`. */
+export const TOOL_ANSWER_FEATURE = 'tool-answer:1';
+/**
+ * `tool.answered` (acked): a tool request the runner held for a local answer was decided on this computer, with the
+ * passkey or by a refusal relayed from the web. Sent once per request until acked; the server closes the Desk item.
+ */
+export const ToolAnsweredSchema = msg('tool.answered', {
+  requestId: z.uuid(),
+  decision: z.enum(['approved', 'refused']),
+  how: z.enum(['local', 'passkey', 'web']),
+}).strict();
+export type ToolAnswered = z.infer<typeof ToolAnsweredSchema>;
 /**
  * `tool.request` (acked): the runner asks on the Desk before installing a tool. No URL and no path: the server only
  * names the tool; the runner installs only a request it raised itself.
@@ -3743,6 +3755,7 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   ToolchainsReportSchema,
   PreflightReportMsgSchema,
   ToolRequestSchema,
+  ToolAnsweredSchema,
   ToolsReportSchema,
   CapabilitiesReportSchema,
   PacksReportMsgSchema,
@@ -3866,6 +3879,7 @@ export const RUNNER_ACKED_TYPES: ReadonlySet<string> = new Set<RunnerToServerTyp
   'command.result',
   'vault.conflict',
   'tool.request',
+  'tool.answered',
   'run.plan.saved',
   'run.replay.failed',
   'integration.session',

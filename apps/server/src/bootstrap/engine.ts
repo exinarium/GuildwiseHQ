@@ -26,7 +26,7 @@ import { orgScope, userActor } from '../commands/common.ts';
 import { hireCrewIn } from '../commands/crews.ts';
 import { addRepoIn, createProjectIn } from '../commands/projects.ts';
 import { startRunIn } from '../commands/runs.ts';
-import { orgToolPolicy } from '../commands/tools.ts';
+import { orgToolPolicy, runnerHasToolManager } from '../commands/tools.ts';
 import { deliver, environmentRequestEvents } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
@@ -491,6 +491,35 @@ export async function applyBootstrapStepResult(
 }
 
 /** Try again: only from failed. The step goes back to waiting with a new attempt, and the job carries on by itself. */
+/**
+ * Retry after `tools_declined`: the computer forgets the declined (or unanswered) tools of this project first, so the
+ * re-sent step asks again instead of finding the old decline. Only to a runner with the tool manager; sent before the
+ * step itself (same transaction, queued in order).
+ */
+async function askToolsAgainIn(tx: Tx, job: Row, key: BootstrapStepKey): Promise<void> {
+  if (key !== 'tools' || !job.workstation_id || !job.project_id) return;
+  const row = await one(
+    tx,
+    'SELECT error_code, started_at FROM bootstrap_steps WHERE job_id=$1 AND step=$2',
+    [job.id, key],
+  );
+  if (row?.error_code !== 'tools_declined') return;
+  if (!(await runnerHasToolManager(tx, job.workstation_id as string))) return;
+  const declined = await rows<{ tool_id: string }>(
+    tx,
+    `SELECT DISTINCT data->>'toolId' AS tool_id FROM desk_items
+      WHERE kind='tool' AND project_id=$1 AND data->>'workstationId' = $2 AND status <> 'open'
+        AND answer_option IS DISTINCT FROM 'approved' AND data->>'toolId' IS NOT NULL
+        AND ($3::timestamptz IS NULL OR answered_at >= $3::timestamptz)`,
+    [job.project_id, job.workstation_id, row.started_at ?? null],
+  );
+  for (const t of declined)
+    await enqueueRunnerCommand(tx, job.workstation_id as string, 'tool.retry', {
+      toolId: t.tool_id,
+      projectId: job.project_id as string,
+    });
+}
+
 export async function retryStep(
   ctx: Ctx,
   userId: string,
@@ -502,6 +531,7 @@ export async function retryStep(
     if (!job) return false;
     const step = (await loadSteps(tx, jobId)).find((s) => s.key === key);
     if (!step || step.state !== 'failed') return false;
+    await askToolsAgainIn(tx, job, key);
     await ctx.store.append(
       [ev(job, 'BootstrapStepRetried', { step: key, attempt: step.attempt + 1, by: userId })],
       { tx },

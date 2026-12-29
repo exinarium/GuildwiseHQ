@@ -35,7 +35,7 @@ import {
 } from '@aom/shared';
 import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
 import { gapListKey, gapListOf } from '../commands/finalize.ts';
-import { holdDtosByDeskItem, openHoldCount } from '../commands/workstation-holds.ts';
+import { holdDtosByDeskItem, openHoldCount, toolHoldDtosByRequest } from '../commands/workstation-holds.ts';
 import { iso, type Queryable, type Row, rows } from '../db/sql.ts';
 import { CI_BLOCKED_SUBKIND } from '../delivery/ci-gate.ts';
 import { withDecision } from '../desk/choices.ts';
@@ -824,7 +824,7 @@ export async function listDesk(
         r,
       ),
     );
-  if (holds) await attachHolds(db, holds.runners, items);
+  if (holds) await attachHolds(db, holds.runners, userId, items);
   await attachCiFixCards(db, items);
   if (opts.snoozed)
     return { items, counts: { open: 0, blocking: 0, urgent: 0, snoozed: items.length, waiting: 0, fyi: 0 } };
@@ -1049,11 +1049,41 @@ export async function listDeskHistory(
   return { entries, nextCursor: more && cursor ? encodeHistoryCursor(cursor.at, cursor.id) : null };
 }
 
-/** A24: the live state of the hold behind each `workstation_hold` item. */
-async function attachHolds(db: Queryable, runners: RunnerRegistry, items: DeskItemDto[]): Promise<void> {
+/**
+ * A24: the live state of the hold behind each `workstation_hold` item, and of the hold an open `tool` item waits on (for
+ * the computer's owner: the tool item shows how to approve it on the computer).
+ */
+async function attachHolds(
+  db: Queryable,
+  runners: RunnerRegistry,
+  userId: string,
+  items: DeskItemDto[],
+): Promise<void> {
   const ids = items.filter((i) => i.subkind === 'workstation_hold').map((i) => i.id);
   const holds = await holdDtosByDeskItem(db, runners, ids);
   for (const i of items) if (holds.has(i.id)) i.hold = holds.get(i.id) ?? null;
+  const openTools = items.filter((i) => i.kind === 'tool' && i.status === 'open');
+  if (!openTools.length) return;
+  // the request and the computer are not on the Desk data (ids only the server needs): read from the item row
+  const raw = await rows<{ id: string; workstation_id: string | null; request_id: string | null }>(
+    db,
+    `SELECT id, data->>'workstationId' AS workstation_id, data->>'requestId' AS request_id
+       FROM desk_items WHERE id = ANY($1::uuid[])`,
+    [openTools.map((i) => i.id)],
+  );
+  const byId = new Map(openTools.map((i) => [i.id, i]));
+  const tools = raw.flatMap((x) => {
+    const item = byId.get(x.id);
+    return item && x.workstation_id && x.request_id
+      ? [{ item, workstationId: x.workstation_id, requestId: x.request_id }]
+      : [];
+  });
+  if (!tools.length) return;
+  const toolHolds = await toolHoldDtosByRequest(db, runners, userId, tools);
+  for (const t of tools) {
+    const h = toolHolds.get(t.requestId);
+    if (h && h.workstationId === t.workstationId) t.item.hold = h;
+  }
 }
 
 /**
@@ -1113,7 +1143,7 @@ export async function getDeskDto(
     ),
     r,
   );
-  if (runners) await attachHolds(db, runners, [dto]);
+  if (runners) await attachHolds(db, runners, userId, [dto]);
   await attachCiFixCards(db, [dto]);
   return withDecision(dto, r);
 }

@@ -117,6 +117,12 @@ const runnerToServer: Record<string, Record<string, unknown>> = {
     onList: true,
     needsPasskey: false,
   },
+  'tool.answered': {
+    ...env('tool.answered'),
+    requestId: U.a,
+    decision: 'approved',
+    how: 'local',
+  },
   'tools.report': {
     ...env('tools.report'),
     tools: [

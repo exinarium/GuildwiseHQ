@@ -47,7 +47,6 @@ import { canAnswerItem, DESK_VISIBLE, deskScopeSql, dismissOnlyCloses } from '..
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { resolveShipReleaseIn } from '../release/approve.ts';
 import { dismissReleaseShipIn, retryReleaseShipIn, startReleaseShipIn } from '../release/ship.ts';
-import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import {
   afterPlaybookRunDecision,
   PLAYBOOK_WORKSTATION_SUBKIND,
@@ -85,8 +84,8 @@ import { resolveTimedOutTwice } from './pr-size-check.ts';
 import { resolveRepoCreateIn, retryRepoCreateIn } from './repo-create.ts';
 import { resolveSizeExceptionIn } from './size-exception.ts';
 import { testerLoopAnswered } from './tester-loop.ts';
+import { toolItemEffectsIn } from './tool-items.ts';
 import { resolveVaultConflictIn } from './vaults.ts';
-import { environmentRequestEvents } from './workstation-setup.ts';
 
 const itemScope = (item: Row) =>
   item.project_id ? projectScope(item.org_id, item.project_id) : orgScope(item.org_id);
@@ -602,28 +601,17 @@ async function closeLockedItemIn(
     // notice-only: nothing else happens in this transaction
   } else if (item.kind === 'tool') {
     // The server decides nothing about what may be installed: it relays the answer, the runner checks it again.
-    const d = (item.data ?? {}) as { workstationId?: string; requestId?: string; needsPasskey?: boolean };
-    if (resolution === 'approved' && d.needsPasskey)
-      throw conflict('needs_passkey', 'This tool needs your passkey; approve it with the passkey sheet.');
-    if (d.workstationId && d.requestId && (resolution === 'approved' || resolution === 'rejected')) {
-      await enqueueRunnerCommand(
+    if (resolution === 'approved' || resolution === 'rejected') {
+      const out = await toolItemEffectsIn(
+        ctx,
         tx,
-        d.workstationId,
-        resolution === 'approved' ? 'tool.install' : 'tool.decline',
-        { requestId: d.requestId },
+        item,
+        resolution === 'approved' ? 'approved' : 'declined',
+        {
+          relay: true,
+        },
       );
-      after.workstationToDeliver = d.workstationId;
-      // the environment check runs again, so the project goes on with the tool in place
-      if (resolution === 'approved' && item.project_id) {
-        const events = await environmentRequestEvents(
-          ctx,
-          tx,
-          item.project_id,
-          d.workstationId,
-          'tool_approved',
-        );
-        if (events.length) await ctx.store.append(events, { tx });
-      }
+      if (out.workstationToDeliver) after.workstationToDeliver = out.workstationToDeliver;
     }
   } else if (item.kind === 'approval' && item.subkind === 'devops') {
     // M3 kinds: resolving the item acts on the DevOps request / paused vault in the same transaction.
