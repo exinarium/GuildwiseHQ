@@ -128,11 +128,6 @@ export const ALLOW: readonly AllowEntry[] = [
     reason: 'Heading of the agents who worked on a run, not the group',
   },
   {
-    file: 'apps/web/src/components/workstations/PairDialog.tsx',
-    text: 'guildwise-runner-',
-    reason: 'The short command of a named install, built as it is typed in a terminal',
-  },
-  {
     file: 'apps/web/src/components/workstations/uninstall-words.ts',
     text: 'Guildwise HQ runner',
     reason: 'The Windows task name as the system shows it; the page shows it in a code box',
