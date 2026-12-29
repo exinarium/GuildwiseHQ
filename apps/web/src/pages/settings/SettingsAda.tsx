@@ -1,4 +1,9 @@
-import { INVOLVEMENT_PAGE_SUB, INVOLVEMENT_PAGE_TITLE, withCeoName, INVOLVEMENT_EXTRA as X } from '@aom/shared';
+import {
+  INVOLVEMENT_PAGE_SUB,
+  INVOLVEMENT_PAGE_TITLE,
+  withCeoName,
+  INVOLVEMENT_EXTRA as X,
+} from '@aom/shared';
 import { UserCog } from 'lucide-react';
 import { InvolvementTab } from '../../components/ceo/InvolvementTab.tsx';
 import { useCeoName } from '../../components/ceo/useCeoName.ts';

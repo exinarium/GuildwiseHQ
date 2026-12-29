@@ -52,7 +52,7 @@ import {
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
 import { GoWithAdaButton, goWithAdaChoice } from '../components/ceo/GoWithAda.tsx';
-import { useConfiguredCeoName } from '../components/ceo/useCeoName.ts';
+import { useCeoName, useConfiguredCeoName } from '../components/ceo/useCeoName.ts';
 import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
 import { DependencyCancelledSummary } from '../components/DependencyCancelledSummary.tsx';
 import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
@@ -123,7 +123,6 @@ import { currentEndpoint } from '../lib/push.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
 import { serviceLink } from '../lib/service-home.ts';
 import { useOrgTerms } from '../lib/terms.ts';
-import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
 import { DESK_WORDS } from './desk/words.ts';
 

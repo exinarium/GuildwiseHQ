@@ -1,3 +1,4 @@
+import { withCeoName } from '@aom/shared';
 import {
   Building2,
   CircleUser,
@@ -10,7 +11,6 @@ import {
   Watch,
   Wrench,
 } from 'lucide-react';
-import { withCeoName } from '@aom/shared';
 import type { ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router';
 import { useCeoName } from '../../components/ceo/useCeoName.ts';
@@ -59,7 +59,7 @@ export function SettingsLayout() {
   const role = useActiveOrgRole();
   const ceoName = useCeoName();
   const label = (s: string) => withCeoName(s, ceoName);
-  const nav =role === 'member' ? SETTINGS_NAV.filter((n) => n.to !== '/settings/ada') : SETTINGS_NAV;
+  const nav = role === 'member' ? SETTINGS_NAV.filter((n) => n.to !== '/settings/ada') : SETTINGS_NAV;
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 md:flex-row md:items-start">
       <nav

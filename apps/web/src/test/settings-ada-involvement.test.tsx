@@ -16,9 +16,9 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { ToastProvider } from '../components/ui.tsx';
 import { SettingsAda } from '../pages/settings/SettingsAda.tsx';
-import { meKey } from '../api/queries/auth.ts';
 import { Fail, jsonRes, meFor, stubApi } from './ceo-fixtures.tsx';
 
 afterEach(() => vi.unstubAllGlobals());

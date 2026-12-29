@@ -34,7 +34,10 @@ const meWith = (ceoName: string | null, role: Role = 'owner') => {
   return { ...me, activeOrg: { ...me.activeOrg, ceoName } };
 };
 
-const policy = (): CeoPolicy => ({ ...clonePolicy(DEFAULT_CEO_POLICY), involvement: involvementPreset('check_ins') });
+const policy = (): CeoPolicy => ({
+  ...clonePolicy(DEFAULT_CEO_POLICY),
+  involvement: involvementPreset('check_ins'),
+});
 
 const involvementStep = (over: Partial<SetupHubStep> = {}): SetupHubStep => ({
   id: 'involvement',
@@ -134,7 +137,9 @@ describe('Settings menu: the CEO entry', () => {
 
 describe('Breadcrumb on /settings/ada', () => {
   it('names the CEO when a name is given, and stays Ada without one', () => {
-    expect(crumbsFor('/settings/ada', '', [], undefined, ORG_TERMS.dev, 'Morgana').at(-1)?.label).toBe('Morgana');
+    expect(crumbsFor('/settings/ada', '', [], undefined, ORG_TERMS.dev, 'Morgana').at(-1)?.label).toBe(
+      'Morgana',
+    );
     expect(crumbsFor('/settings/ada', '', []).at(-1)?.label).toBe('Ada');
   });
 
@@ -170,7 +175,9 @@ describe('The CEO settings page', () => {
     await screen.findByTestId('involvement-tab');
     const row = screen.getByTestId('involvement-kind-design_approval');
     fireEvent.click(within(row).getByRole('button', { name: 'Morgana decides' }));
-    expect(await screen.findByRole('heading', { name: 'Let Morgana decide this on her own?' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Let Morgana decide this on her own?' }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Let Morgana decide' })).toBeInTheDocument();
   });
 
@@ -241,6 +248,8 @@ describe('Other places that name the CEO', () => {
 
   it('the Desk says the CEO has no recommendation, by name', () => {
     renderAt('/', <AdaRecommends item={deskItem()} />, meWith('Morgana'));
-    expect(screen.getByTestId('desk-no-recommendation').textContent).toMatch(/^Morgana has no recommendation/);
+    expect(screen.getByTestId('desk-no-recommendation').textContent).toMatch(
+      /^Morgana has no recommendation/,
+    );
   });
 });
