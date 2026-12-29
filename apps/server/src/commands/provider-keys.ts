@@ -251,7 +251,7 @@ export async function applyProviderKeyResult(
       ? { error: parsed.error }
       : ok
         ? {}
-        : { error: 'the workstation could not store the key' }),
+        : { error: 'the computer could not store the key' }),
     ...(parsed?.warning ? { warning: parsed.warning } : {}),
     at: ctx.clock.now(),
   });
@@ -386,7 +386,7 @@ export function applyPromoteResult(
     ok: good,
     ...(good
       ? {}
-      : { error: typeof r.error === 'string' ? r.error.slice(0, 300) : 'the workstation could not do it' }),
+      : { error: typeof r.error === 'string' ? r.error.slice(0, 300) : 'the computer could not do it' }),
     at: ctx.clock.now(),
   });
 }

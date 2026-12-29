@@ -91,7 +91,7 @@ export async function applyReleasePrResult(
   const state = !r || !r.ok ? 'failed' : r.url ? 'opened' : r.nothingToDo ? 'nothing' : 'opened';
   const message = r
     ? (r.error ?? r.notice ?? null)
-    : (error ?? 'the workstation could not open the pull request');
+    : (error ?? 'the computer could not open the pull request');
   await exec(
     ctx.pool,
     `UPDATE repo_pr_requests SET state=$2, url=$3, message=$4, base=COALESCE($5, base), updated_at=$6 WHERE request_id=$1`,

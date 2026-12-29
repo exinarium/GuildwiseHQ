@@ -204,7 +204,7 @@ export async function applyRestackResult(
     }
     const r = CardRestackResultSchema.safeParse(rawResult);
     if (!ok || !r.success) {
-      await ctx.store.append([failed('error', error ?? 'the runner gave no readable answer', true)], { tx });
+      await ctx.store.append([failed('error', error ?? 'the Guildwise app gave no readable answer', true)], { tx });
       return;
     }
     const res = r.data;

@@ -782,10 +782,10 @@ export const platformAuditProjectors: Record<string, Projector> = {
   // ---- security hardening (1.10.0): always audited, whoever caused them
   SecuritySettingChanged: always(async (_tx, e) => {
     const p = ev<'SecuritySettingChanged'>(e).payload;
-    const name = p.key === 'requireSignedRunners' ? 'Only signed runners' : 'Require two-factor login';
+    const name = p.key === 'requireSignedRunners' ? 'Only a signed Guildwise app' : 'Require two-factor login';
     return {
       action: e.event.type,
-      summary: `${name} turned ${p.value ? 'on' : 'off'}${p.unlinked ? ` (${p.unlinked} unsigned workstation(s) unlinked)` : ''}`,
+      summary: `${name} turned ${p.value ? 'on' : 'off'}${p.unlinked ? ` (${p.unlinked} unsigned computer(s) unlinked)` : ''}`,
       details: { key: p.key, value: p.value, ...(p.unlinked !== undefined ? { unlinked: p.unlinked } : {}) },
       meta: p.meta,
     };

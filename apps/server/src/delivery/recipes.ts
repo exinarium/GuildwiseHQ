@@ -121,7 +121,7 @@ export async function requestRecipeInspect(
   const vault = await projectVault(ctx.pool, projectId);
   if (!vault) return { queued: false, reason: NO_PROJECT_VAULT };
   const ws = await workstationForVault(ctx.pool, projectId, vault, vault.orgId);
-  if (!ws) return { queued: false, reason: 'no workstation can read the project vault' };
+  if (!ws) return { queued: false, reason: 'no computer can read the project vault' };
   const pending = await one(
     ctx.pool,
     `SELECT 1 FROM runner_commands WHERE type='recipe.inspect' AND status IN ('pending','sent')
@@ -703,7 +703,7 @@ export function recipeDiff(
       ['smoke', o.smoke, e.smoke],
       ['secrets', o.secrets, e.secrets],
       ['env file', o.envFile, e.envFile],
-      ['runs outside the sandbox', o.docker, e.docker],
+      ['runs outside the private space', o.docker, e.docker],
       ['timeout', o.timeoutSec, e.timeoutSec],
     ];
     for (const [label, a, b] of fields)

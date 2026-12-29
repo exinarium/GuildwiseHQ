@@ -169,7 +169,7 @@ export async function repoCreateRpc(
     return [
       false,
       undefined,
-      "the project owner has no connected workstation: the repository is created with the owner's GitHub login there. Ask them to start their runner",
+      "the project owner has no connected computer: the repository is created with the owner's GitHub login there. Ask them to start the Guildwise app on their computer",
     ];
 
   const live = () =>

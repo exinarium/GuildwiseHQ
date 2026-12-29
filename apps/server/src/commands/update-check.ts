@@ -86,7 +86,7 @@ export async function applyUpdateCheckResult(
       : {
           outcome: 'failed',
           version: null,
-          detail: (error ?? 'the runner gave no usable answer').slice(0, 300),
+          detail: (error ?? 'the Guildwise app gave no usable answer').slice(0, 300),
         };
   await exec(
     ctx.pool,

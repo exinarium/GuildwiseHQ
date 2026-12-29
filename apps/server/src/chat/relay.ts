@@ -1275,7 +1275,7 @@ export class ChatRelay {
       if (held.includes(t.id)) continue;
       const c = this.inflight.get(t.id);
       if (c) this.release(c);
-      const reason = 'the runner restarted before the reply was ready';
+      const reason = 'the Guildwise app restarted before the reply was ready';
       // a reconcile always follows a gap: what happened in it was not watched
       const decision =
         t.mode === 'owner' && t.message_id

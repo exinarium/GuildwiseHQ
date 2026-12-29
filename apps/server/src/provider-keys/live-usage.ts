@@ -302,7 +302,7 @@ export async function enforceProviderCap(ctx: Ctx, orgId: string, provider: stri
     if (l.orgId !== orgId || l.provider !== provider) continue;
     live.delete(l.id);
     stoppedOf(ctx).set(l.id, now.getTime()); // once: the stop below is not repeated by the next report
-    const text = `Stopped: the organization's ${label} key reached its monthly cap while this was running. Raise the cap or override it for this month under Settings > Model providers, or run it on a workstation with its own ${label} key.`;
+    const text = `Stopped: the organization's ${label} key reached its monthly cap while this was running. Raise the cap or override it for this month under Settings > Model providers, or run it on a computer with its own ${label} key.`;
     if (l.kind === 'shift') ctx.services.gateway.stopShift(l.workstationId, l.id, 'manager');
     // a chat, a session turn or a delegate: the runner knows each by this id
     else ctx.services.runners.send(l.workstationId, 'chat.cancel', { chatId: l.id }, now);

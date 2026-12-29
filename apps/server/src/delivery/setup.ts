@@ -651,7 +651,7 @@ export function signedReleaseLint(
       level: 'error',
       code: 'signed_release_unavailable',
       env: e.name,
-      message: `${e.name}: copying the signed runner release belongs to a place that takes only signed runners; ${e.target} does not. Turn on Runner signing for it under Places, or remove the step.`,
+      message: `${e.name}: copying the signed release of the Guildwise app belongs to a place that takes only signed releases of the Guildwise app; ${e.target} does not. Make it take only signed releases under Places, or remove the step.`,
     });
   }
   return out;

@@ -389,7 +389,7 @@ export async function applyCommitStatusResult(
       return;
     }
     const code = r && !r.ok ? r.code : 'error';
-    const text = (r && !r.ok ? r.error : (error ?? 'the workstation did not answer properly')).slice(0, 400);
+    const text = (r && !r.ok ? r.error : (error ?? 'the computer did not answer properly')).slice(0, 400);
     await exec(
       tx,
       `UPDATE pr_size_statuses SET post_state='failed', error_code=$2, error=$3, retryable=$4, updated_at=$5

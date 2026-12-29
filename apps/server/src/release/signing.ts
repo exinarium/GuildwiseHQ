@@ -54,7 +54,7 @@ import { reconcileSignatureItem, reconcileTargetItems } from './signing-desk.ts'
 const SIGN_TTL_MS = 24 * 60 * 60_000;
 /** Packaging takes minutes; an unanswered `release.prepare` (workstation gone, a runner without it) expires after this. */
 export const PREPARE_TTL_MS = 30 * 60_000;
-const EXPIRED = 'expired: the workstation did not answer in time';
+const EXPIRED = 'expired: the computer did not answer in time';
 const KEY_CHANGED = "the target's signing key changed: package and sign again";
 
 const sha256 = (text: string) => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
@@ -404,7 +404,7 @@ export async function applyArtefactPrepared(
       ORDER BY created_at DESC LIMIT 1`,
     [workstationId, msg.releaseId, msg.targetId],
   );
-  if (!cmd) return 'no release.prepare was sent to this workstation for that release and target';
+  if (!cmd) return 'no release.prepare was sent to this computer for that release and target';
   if (!waiting(cmd)) return `that release.prepare is ${cmd.status} already`;
   const t = await one(tx, 'SELECT id, name, org_id, project_id, signing FROM deploy_targets WHERE id=$1', [
     msg.targetId,
@@ -415,7 +415,7 @@ export async function applyArtefactPrepared(
     : !s || s.publicKey !== cmd.payload.publicKey || s.keyId !== cmd.payload.keyId
       ? KEY_CHANGED
       : !msg.manifest
-        ? 'the report carries no manifest: the runner must send the artefact text'
+        ? 'the report carries no manifest: the Guildwise app must send the artefact text'
         : sha256(msg.manifest) !== msg.artefactSha256
           ? 'the manifest does not hash to the reported sha256'
           : cmd.payload.version !== msg.version
@@ -481,7 +481,7 @@ export async function applyReleasePrepareResult(
   await failCommandFinal(
     ctx.pool,
     commandId,
-    error || 'packaging failed on the workstation',
+    error || 'packaging failed on the computer',
     ctx.clock.now(),
   );
 }
@@ -641,9 +641,9 @@ export async function applyReleaseSignResult(
       reconcileSignatureItem(ctx, tx, payload.releaseId, payload.targetId),
     );
   };
-  if (!ok) return failed(error || 'not signed on the workstation');
+  if (!ok) return failed(error || 'not signed on the computer');
   const r = ReleaseSignResultSchema.safeParse(result);
-  if (!r.success) return failed('the workstation answered without a signature');
+  if (!r.success) return failed('the computer answered without a signature');
   const fail = await withAppendTx(ctx.pool, async (tx) => {
     const t = await one(tx, 'SELECT * FROM deploy_targets WHERE id=$1 AND removed_at IS NULL', [
       payload.targetId,
@@ -652,7 +652,7 @@ export async function applyReleaseSignResult(
     if (!t || !s) return 'the target no longer has a signing key';
     const a = await currentArtefact(tx, payload.releaseId, payload.targetId);
     if (!a || a.artefact_sha256 !== payload.artefactSha256 || r.data.artefactSha256 !== a.artefact_sha256)
-      return 'the runner was packaged again since: sign the new artefact';
+      return 'the Guildwise app was packaged again since: sign the new artefact';
     if (r.data.keyId !== s.keyId)
       return `signed with key ${r.data.keyId}, but ${t.name} trusts only ${s.keyId}`;
     const v = checkSignature(s, a, r.data.minisig);

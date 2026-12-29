@@ -655,7 +655,7 @@ export async function applySplitNoticeResult(
           prReviewId: n.pr_review_id,
           noticeId,
           code,
-          error: (r && !r.ok ? r.error : (error ?? 'the workstation did not answer properly')).slice(0, 400),
+          error: (r && !r.ok ? r.error : (error ?? 'the computer did not answer properly')).slice(0, 400),
           retryable: code === 'unreachable' || code === 'error' || code === 'no_token',
           at,
         }),

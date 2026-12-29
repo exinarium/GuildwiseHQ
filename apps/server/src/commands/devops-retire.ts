@@ -105,18 +105,18 @@ export async function devopsRetireEvents(
   const events: AppendInput[] = [];
   const why =
     opts.reason === 'workstation_unpaired'
-      ? 'The workstation was unpaired, so this request cannot run.'
+      ? 'The computer was unpaired, so this request cannot run.'
       : opts.reason === 'serving_off'
-        ? 'The workstation no longer works for this organization, so this request cannot run.'
-        : 'The workstation is gone, so this request cannot run.';
+        ? 'The computer no longer works for this organization, so this request cannot run.'
+        : 'The computer is gone, so this request cannot run.';
   for (const a of opts.agents) {
     const released = await releaseClaimsOfAgentEvents(
       db,
       { id: a.id as string },
       opts.actor,
       opts.reason === 'serving_off'
-        ? `${a.name} was retired: its workstation no longer works for this organization. The card is back in the queue with the last handoff attached.`
-        : `${a.name} was retired with its workstation; the card is back in the queue with the last handoff attached.`,
+        ? `${a.name} was retired: its computer no longer works for this organization. The card is back in the queue with the last handoff attached.`
+        : `${a.name} was retired with its computer; the card is back in the queue with the last handoff attached.`,
       opts.skip?.cardIds,
     );
     events.push(...released.events);

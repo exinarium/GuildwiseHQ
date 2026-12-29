@@ -148,7 +148,7 @@ export async function requestCiInspect(
   const vault = await projectVault(ctx.pool, projectId);
   if (!vault) return { queued: false, reason: NO_PROJECT_VAULT };
   const ws = await workstationForVault(ctx.pool, projectId, vault, vault.orgId);
-  if (!ws) return { queued: false, reason: 'no workstation can read the project vault' };
+  if (!ws) return { queued: false, reason: 'no computer can read the project vault' };
   const blocked = await ciBlockedReason(ctx.pool, ws);
   if (blocked && !blocked.endsWith('is offline.')) return { queued: false, reason: blocked };
   const pending = await one(

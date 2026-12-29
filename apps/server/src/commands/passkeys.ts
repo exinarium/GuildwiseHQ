@@ -476,6 +476,6 @@ export async function applyPasskeyCommandResult(
   if (!type || !PASSKEY_COMMANDS.has(type)) return false;
   const now = ctx.clock.now();
   if (ok) await completeCommand(ctx.pool, commandId, true, undefined, now);
-  else await failCommandFinal(ctx.pool, commandId, error ?? 'refused by the workstation', now);
+  else await failCommandFinal(ctx.pool, commandId, error ?? 'refused by the computer', now);
   return true;
 }

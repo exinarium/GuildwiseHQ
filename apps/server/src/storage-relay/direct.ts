@@ -198,13 +198,13 @@ export class DirectUploads {
     };
     if (!conn) return fail(storageError('not_found', 'This storage connection does not exist.'));
     if (!this.deps.isOnline(conn.workstationId))
-      return fail(storageError('runner_offline', "The firm's workstation is offline."));
+      return fail(storageError('runner_offline', "The firm's computer is offline."));
     const expected = this.originOf(req.connectionId);
     if (!expected) return fail(storageError('invalid', 'This storage cannot take direct uploads.'));
     const grantId = randomUUID();
     const answer = this.wait<OpenAnswer>(this.openWait, grantId, conn.workstationId, {
       ok: false,
-      error: storageError('timeout', 'The workstation did not answer in time.'),
+      error: storageError('timeout', 'The computer did not answer in time.'),
     });
     const sent = this.deps.send(conn.workstationId, 'storage.grant.open', {
       grantId,
@@ -224,7 +224,7 @@ export class DirectUploads {
     });
     if (!sent) {
       this.openWait.get(grantId)?.resolve({ ok: false, error: storageError('runner_offline', 'offline') });
-      return fail(storageError('runner_offline', "The firm's workstation is offline."));
+      return fail(storageError('runner_offline', "The firm's computer is offline."));
     }
     const r = await answer;
     if (!r.ok) return fail(r.error);
@@ -269,7 +269,7 @@ export class DirectUploads {
     const start = this.now();
     const gone: Verified = {
       ok: false,
-      error: storageError('runner_offline', "The firm's workstation is offline."),
+      error: storageError('runner_offline', "The firm's computer is offline."),
     };
     if (!g)
       return Promise.resolve({
@@ -363,7 +363,7 @@ export class DirectUploads {
   onDisconnect(workstationId: string): void {
     for (const [id, o] of this.origins) if (o.workstationId === workstationId) this.origins.delete(id);
     for (const [id, g] of this.grants) if (g.workstationId === workstationId) this.grants.delete(id);
-    const off = storageError('runner_offline', "The firm's workstation is offline.");
+    const off = storageError('runner_offline', "The firm's computer is offline.");
     for (const [, w] of [...this.openWait])
       if (w.workstationId === workstationId) w.resolve({ ok: false, error: off });
     for (const [, w] of [...this.offsetWait]) if (w.workstationId === workstationId) w.resolve(null);

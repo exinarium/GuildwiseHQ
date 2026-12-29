@@ -438,12 +438,12 @@ export function devopsQueueText(pos: DevopsQueuePosition): string {
   if (!pos) return '';
   if (pos.state === 'running') return 'running now: the DevOps engineer is working on it';
   if (pos.state === 'held')
-    return 'held on the workstation: it waits for a yes on that computer (Approvals on this computer) before the DevOps engineer starts';
+    return 'held on the computer: it waits for a yes on that computer (Approvals on this computer) before the DevOps engineer starts';
   if (pos.state === 'needs_approval') return 'waiting for an approval before the DevOps engineer goes on';
   if (pos.behind) {
     const line = pos.behind.summary.replace(/\s+/g, ' ').trim();
     const summary = line.length > 80 ? `${line.slice(0, 79)}…` : line;
-    return `waiting for DevOps request ${pos.behind.requestId.slice(0, 8)} ("${summary}"), which is held on the workstation until someone says yes there`;
+    return `waiting for DevOps request ${pos.behind.requestId.slice(0, 8)} ("${summary}"), which is held on the computer until someone says yes there`;
   }
   const place = `number ${pos.position} of ${pos.of} in the DevOps queue`;
   return pos.shiftWait ? `${place} and ${freeShiftWaitText(pos.shiftWait)}` : place;

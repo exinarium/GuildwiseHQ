@@ -198,7 +198,7 @@ export async function applyForgeReposResult(
         ? null
         : ((parsed.success ? parsed.data.error : undefined) ??
           error ??
-          'the workstation could not list repositories'),
+          'the computer could not list repositories'),
       ctx.clock.now(),
     ],
   );

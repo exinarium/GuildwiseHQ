@@ -175,7 +175,7 @@ export class StorageRelay {
     if (this.pending.size >= this.deps.config.maxInFlight)
       return fail('unavailable', 'Too many uploads are running: try again in a moment.');
     if (!this.deps.isOnline(conn.workstationId))
-      return fail('runner_offline', "The firm's workstation is offline, so the file cannot be stored now.");
+      return fail('runner_offline', "The firm's computer is offline, so the file cannot be stored now.");
 
     const transferId = randomUUID();
     const deadline = start + this.deps.config.writeTimeoutMs;
@@ -204,7 +204,7 @@ export class StorageRelay {
       onGone: () =>
         settle({
           ok: false,
-          error: storageError('unavailable', 'The workstation disconnected during the upload.'),
+          error: storageError('unavailable', 'The computer disconnected during the upload.'),
         }),
     });
     const send = (type: string, payload: Record<string, unknown>) =>
@@ -232,7 +232,7 @@ export class StorageRelay {
       if (!opened)
         return await fail(
           'runner_offline',
-          "The firm's workstation is offline, so the file cannot be stored now.",
+          "The firm's computer is offline, so the file cannot be stored now.",
         );
       // The first credit means "open accepted"; an early result ends it.
       const openBy = Math.min(deadline, this.now() + 10_000);
@@ -240,7 +240,7 @@ export class StorageRelay {
       if (outcome) return await finish(outcome);
       if (upTo === 0) {
         abort('timeout');
-        return await fail('timeout', 'The workstation did not accept the upload in time.');
+        return await fail('timeout', 'The computer did not accept the upload in time.');
       }
 
       const hash = createHash('sha256');
@@ -313,7 +313,7 @@ export class StorageRelay {
           done.reference.sha256 !== digest ||
           done.reference.connectionId !== req.connectionId
         )
-          return await fail('invalid', 'The workstation returned an unexpected receipt.');
+          return await fail('invalid', 'The computer returned an unexpected receipt.');
       }
       return await finish(done);
     } finally {
@@ -358,13 +358,13 @@ export class StorageRelay {
     if (!this.deps.isOnline(conn.workstationId))
       return fail(
         'runner_offline',
-        "The firm's workstation is offline, so the file cannot be removed now.",
+        "The firm's computer is offline, so the file cannot be removed now.",
         true,
       );
     if (this.deps.supportsDelete && !(await this.deps.supportsDelete(conn.workstationId)))
       return fail(
         'unavailable',
-        'The runner on this workstation is too old to remove files: update it.',
+        'The Guildwise app on this computer is too old to remove files: update it.',
         true,
       );
     if (this.pendingDeletes.size >= (this.deps.config.maxDeletesInFlight ?? 8))
@@ -399,7 +399,7 @@ export class StorageRelay {
           ok: false,
           error: storageError(
             'runner_offline',
-            "The firm's workstation is offline, so the file cannot be removed now.",
+            "The firm's computer is offline, so the file cannot be removed now.",
           ),
           notTried: true,
         });
@@ -457,7 +457,7 @@ export class StorageRelay {
       if (p.workstationId === workstationId)
         p.settle({
           ok: false,
-          error: storageError('unavailable', 'The workstation disconnected during the removal.'),
+          error: storageError('unavailable', 'The computer disconnected during the removal.'),
         });
   }
 }

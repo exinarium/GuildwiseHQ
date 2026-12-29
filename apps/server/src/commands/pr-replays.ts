@@ -169,7 +169,7 @@ export async function applyMergedPrList(
     const fail = (reason: ReplayFailureReason, extra: Record<string, unknown> = {}) =>
       emit(replayId, 'PrReplayFailed', { reason, ...extra });
     if (!ok || !parsed.success) {
-      await fail('error', { detail: (error ?? 'the workstation did not answer properly').slice(0, 400) });
+      await fail('error', { detail: (error ?? 'the computer did not answer properly').slice(0, 400) });
       return;
     }
     const r = parsed.data;

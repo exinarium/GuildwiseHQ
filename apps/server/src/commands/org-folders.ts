@@ -52,7 +52,7 @@ export async function applyOrgFolderResult(
   const reason = (
     (parsed.success ? parsed.data.error : undefined) ??
     error ??
-    'The runner could not apply the folder.'
+    'The Guildwise app could not apply the folder.'
   ).slice(0, 600);
   await exec(
     ctx.pool,

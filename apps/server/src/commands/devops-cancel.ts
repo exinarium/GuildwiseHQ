@@ -28,7 +28,7 @@ const PLACE: Record<DevOpsCancelSource, string> = {
   desk: 'from the Desk',
   list: 'from the DevOps requests list',
   approvals: 'from the Approvals page',
-  workstation: 'on the workstation with its runner command (deny)',
+  workstation: 'on the computer with the deny command of the Guildwise app',
   devops: 'by the DevOps engineer',
   ceo: 'by Ada, who filed it',
   system: 'by the server',
@@ -233,7 +233,7 @@ export async function cancelDevOpsRequest(
   return {
     request: detail.request,
     changed: message === null,
-    message: message ?? 'Cancelled. The workstation drops it.',
+    message: message ?? 'Cancelled. The computer drops it.',
   };
 }
 

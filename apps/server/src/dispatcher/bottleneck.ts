@@ -239,7 +239,7 @@ export async function unparkPass(ctx: Ctx): Promise<number> {
                   { kind: 'system' },
                   'system',
                   c.request_status === 'done'
-                    ? `${move?.status === 'applied' ? "The runner applied DevOps's resolution" : 'DevOps finished its conflict attempt'}: ${c.result_summary ?? 'no summary'}. The card goes on to Rework, then review and test run again.${notRunText}`
+                    ? `${move?.status === 'applied' ? "The Guildwise app applied DevOps's resolution" : 'DevOps finished its conflict attempt'}: ${c.result_summary ?? 'no summary'}. The card goes on to Rework, then review and test run again.${notRunText}`
                     : `DevOps could not finish its conflict attempt (${c.result_summary ?? 'it failed'}). The card goes on to Rework.`,
                 ),
               ]
