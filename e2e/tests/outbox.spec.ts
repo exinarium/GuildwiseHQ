@@ -7,6 +7,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, OUTBOXER, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import { git } from '../support/vault.ts';
 
 // M8: the outbox (docs/PLAN.md M8 AC). One user, one runner (mock runtime) with a fake `gh` and a fake Jira REST server,
@@ -107,6 +108,9 @@ const deskItemOf = (cardId: string) =>
     (r) => r.length > 0,
     120_000,
   ).then((r) => r[0].id as string);
+
+const deskTitleOf = async (itemId: string) =>
+  (await q<{ title: string }>('SELECT title FROM desk_items WHERE id=$1', [itemId]))[0]?.title as string;
 
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
@@ -233,6 +237,7 @@ test('AC approve with an edit: the BA drafts the update, nothing is posted until
   expect(await q(`SELECT 1 FROM runner_commands WHERE type='outbound.post'`)).toHaveLength(0);
 
   await page.goto('/desk');
+  await openDeskItem(page, await deskTitleOf(itemId));
   const item = page.getByTestId(`desk-item-${itemId}`);
   await expect(item).toContainText('Approve resolution for GitHub acme/toy#12');
   await expect(item.getByTestId('outbound-text')).toHaveValue('Export archived items is done and ready.');
@@ -270,6 +275,7 @@ test('AC reject: a rejected draft is never posted', async () => {
   const c = await ticketCard('Rejected update', 'acme/toy#13');
   const itemId = await deskItemOf(c.id);
   await page.goto('/desk');
+  await openDeskItem(page, await deskTitleOf(itemId));
   const item = page.getByTestId(`desk-item-${itemId}`);
   await item.getByTestId('outbound-reject').click();
   await item.getByTestId('outbound-reason').fill('not for the customer');
@@ -312,6 +318,7 @@ test('AC leak check: a draft that names agents or review internals is blocked; t
 
   // the manager cannot slip internals in through an edit either: the desk refuses it
   await page.goto('/desk');
+  await openDeskItem(page, await deskTitleOf(itemId));
   const item = page.getByTestId(`desk-item-${itemId}`);
   await item.getByTestId('outbound-text').fill('Bob did this.');
   await item.getByTestId('outbound-approve').click();
@@ -342,11 +349,7 @@ test('AC failures land on the desk and can be retried; the post goes out once', 
   )[0];
   expect(alert).toMatchObject({ kind: 'alert', status: 'open' });
   await page.goto('/desk');
-  // the Desk shows one focused item at a time: choose ours from the list when another item is in front
-  const alertCard = page.getByRole('article', { name: /Could not post the update to GitHub acme\/toy#15/ });
-  const alertRow = page.getByRole('button', { name: /^Could not post the update to GitHub acme\/toy#15/ });
-  await expect(alertRow.or(alertCard).first()).toBeVisible();
-  if (!(await alertCard.isVisible())) await alertRow.first().click();
+  const alertCard = await openDeskItem(page, /^Could not post the update to GitHub acme\/toy#15/);
   await expect(alertCard).toContainText('HTTP 502');
 
   rmSync(GH_FAIL, { force: true });

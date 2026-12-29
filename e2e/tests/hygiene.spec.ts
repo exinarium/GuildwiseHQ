@@ -186,9 +186,7 @@ test('AC1: while the working branch is unset, hygiene reports the uncommitted ch
   expect((await repoRow())?.known_branches).toEqual(['develop', 'trunk']);
 
   await page.goto('/desk');
-  const art = page.getByRole('article', {
-    name: /Which branch is the working branch of notes-app \(HYG\)\?/,
-  });
+  const art = await openDeskItem(page, /Which branch is the working branch of notes-app \(HYG\)\?/);
   await expect(art).toBeVisible();
   await expect(art.getByTestId('desk-kind')).toHaveText('Working branch');
   await expect(art).toContainText('Atlas'); // the DevOps engineer asks
@@ -204,7 +202,7 @@ test('AC2: answering sets the branch on the repository with a ledger entry; hygi
   test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const head = originHead();
   await page.goto('/desk');
-  const art = page.getByRole('article', { name: /Which branch is the working branch of notes-app/ });
+  const art = await openDeskItem(page, /Which branch is the working branch of notes-app/);
   await art.getByRole('radio', { name: /^trunk/ }).check();
   await art.getByRole('button', { name: 'Set working branch' }).click();
   await waitFor('the branch is stored', repoRow, (r) => r?.working_branch === 'trunk', 30_000);

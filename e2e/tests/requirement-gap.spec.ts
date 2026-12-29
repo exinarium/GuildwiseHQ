@@ -3,6 +3,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, GAPPER, paths, shotPath } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import { git } from '../support/vault.ts';
 
 // The requirement checklist gate at finalize: the reviewer records the checklist with its approval; a card whose checklist
@@ -295,7 +296,7 @@ test('a required item not met: Finalize is refused, the card waits, and the owne
 
   // the Desk shows it with the two decisions and no Dismiss
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: title });
+  const el = await openDeskItem(page, title);
   await expect(el).toBeVisible();
   await expect(el.getByTestId('desk-kind')).toContainText('Requirement gap');
   await expect(el).toContainText(`[requirement] ${LINUX}: not met, no owner-approved value to use`);
@@ -377,7 +378,7 @@ test('"Keep it open" on the Desk: the card is not finalized, goes back to Build,
   const before = await card(gapRef);
   const main = originMain();
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: held.title });
+  const el = await openDeskItem(page, held.title);
   await el.getByRole('button', { name: 'Keep it open', exact: true }).click();
   await expect(el).toHaveCount(0);
   const back = await waitCard(gapRef, 'back in Build', (c) => c?.stage === 'build', 30_000);
@@ -417,7 +418,7 @@ test('"Finish anyway" on the Desk: agreement recorded, one linked follow-up per 
   );
 
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: open.title });
+  const el = await openDeskItem(page, open.title);
   await el.getByTestId('desk-approve').click();
   await expect(el).toHaveCount(0);
   await waitCard(gapRef, 'done', (c) => c?.status === 'done', 120_000);
@@ -612,7 +613,7 @@ test('an item the CEO annotated stays in Waiting on you (computer and phone) and
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: open.title });
+  const el = await openDeskItem(page, open.title);
   await expect(el).toContainText('Finish anyway');
   await expect(el).toContainText('Only a nit is left.');
   await expect(el.getByTestId('desk-approve')).toHaveText('Finish anyway');

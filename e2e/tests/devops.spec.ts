@@ -12,7 +12,7 @@ import {
   pairRunner,
   startRunner,
 } from '../support/runner.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import { expandWorkstation, openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   makeVault,
@@ -324,7 +324,7 @@ test('AC5b: a request outside the granted access waits on an approval and resume
     { kind: 'approval', subkind: 'devops', pinned: true, status: 'open', blocking: true },
   ]);
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: 'DevOps needs approval: install docker' });
+  const item = await openDeskItem(page, 'DevOps needs approval: install docker');
   await expect(item).toBeVisible();
   await expect(item.getByTestId('urgent-badge')).toBeVisible();
   await item.getByRole('button', { name: 'Approve' }).click();
@@ -496,7 +496,7 @@ test('AC2: vault sync pushes local edits, pulls remote edits and pauses on a con
   expect(deskRows[0]).toMatchObject({ kind: 'escalation', pinned: true, status: 'open' });
   expect(deskRows[0]?.id).toBe(ev[0]?.payload.deskItemId);
   await page.goto('/desk');
-  const conflictItem = page.getByRole('article', { name: /Vault sync conflict/ });
+  const conflictItem = await openDeskItem(page, /Vault sync conflict/);
   await expect(conflictItem).toContainText('conflict.md');
   await conflictItem.getByRole('button', { name: /Conflict resolved/ }).click();
   await expect(conflictItem).toHaveCount(0);
@@ -521,7 +521,7 @@ test('AC3: answering a question on the desk writes projects/<name>/decisions/<da
   // The real M2 path: a builder asks, the manager answers on the desk, the QuestionAnswered hook writes the file.
   const ref = await createCard('Needs a decision for the vault', { build: ['question', 'ok'] });
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: `Mock question for ${ref}?` });
+  const item = await openDeskItem(page, `Mock question for ${ref}?`);
   await expect(item).toBeVisible({ timeout: 90_000 });
   await item.getByRole('button', { name: 'Answer' }).click(); // the recommended option is preselected
   await expect(item).toHaveCount(0);
