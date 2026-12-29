@@ -185,10 +185,14 @@ export function makeLoginSpawner(deps: LoginSpawnerDeps = {}): LoginSpawner {
         kill: () => undefined,
       };
     }
+    // util-linux script runs its -c command through $SHELL: under sudo that is the app account's
+    // /usr/sbin/nologin ("This account is currently not available"). Give it a real shell; the
+    // macOS plans name /bin/sh themselves.
+    const childEnv = plan.via === 'script-linux' ? { ...env, SHELL: '/bin/sh' } : env;
     const child = run(plan.cmd, plan.args, {
       reject: false,
       stdin: 'pipe',
-      env,
+      env: childEnv,
       extendEnv: false,
       ...(spec.cwd ? { cwd: spec.cwd } : {}),
       timeout: spec.timeoutMs,

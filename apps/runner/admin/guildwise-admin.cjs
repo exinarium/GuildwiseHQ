@@ -3300,12 +3300,26 @@ function isWsl(sys) {
   return /microsoft|wsl/i.test(readSystemFile(sys, '/proc/sys/kernel/osrelease'));
 }
 
+/** The deb and rpm of the desktop app install these (package `guildwise`). */
+const DESKTOP_APP_LINUX = ['/opt/Guildwise', '/usr/share/applications/guildwise.desktop'];
+
+/** How a person removes the desktop app here; null on Linux when it is not installed. */
+function desktopAppLine(sys) {
+  if (isWsl(sys))
+    return 'The Guildwise desktop app on Windows, if you use it: remove it in Windows under Settings > Apps > Installed apps.';
+  if (sys.platform === 'darwin')
+    return 'The Guildwise desktop app, if you use it: move the Guildwise app from Applications to the Bin.';
+  if (!DESKTOP_APP_LINUX.some((p) => lstatOf(sys, p))) return null;
+  return 'The Guildwise desktop app: remove it with your package tool (for example `sudo apt remove guildwise` or `sudo dnf remove guildwise`).';
+}
+
 function staysList(sys, L, ctx) {
   const stays = [
     `General programs: ${GENERAL_PROGRAMS}.`,
     'Your own folders and logins (~/.claude, ~/.config/gh and everything else in your home).',
-    'The Guildwise desktop app: remove it yourself as docs/RUNNER.md "Uninstalling a runner" describes.',
   ];
+  const app = desktopAppLine(sys);
+  if (app) stays.push(app);
   if (ctx.mode === 'current')
     stays.push(`The user ${ctx.user.name}, their home folder, groups and subordinate ids.`);
   for (const o of ctx.others) stays.push(`The other app user ${o}, its service and its files.`);

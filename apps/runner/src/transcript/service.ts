@@ -1,5 +1,5 @@
 import { slugify, type TranscriptRef } from '@aom/shared';
-import { YTDLP_INSTALL_COMMAND, ytDlpPath } from '../toolchain/extras.ts';
+import { YTDLP_INSTALL_COMMAND, ytDlpPath, ytDlpTmpDir } from '../toolchain/extras.ts';
 import {
   fetchTranscript,
   MAX_TRANSCRIPT_CHARS,
@@ -13,6 +13,7 @@ export const defaultTranscriptDeps = (): TranscriptDeps => ({
   exec: spawnExec,
   fetch,
   ytDlp: () => ytDlpPath(),
+  tmpRoot: () => ytDlpTmpDir(),
 });
 
 /** Deterministic stand-in for the mock runtime: a fake transcript, or none when the URL says `no-transcript`. */

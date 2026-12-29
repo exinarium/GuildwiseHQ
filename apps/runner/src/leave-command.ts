@@ -3,6 +3,7 @@ import type { SignedReleaseProof } from '@aom/shared';
 import { loadConfig } from './config.ts';
 import { toLeaveUrl } from './connection/client.ts';
 import { LEAVE_TIMEOUT_MS, type LeaveResult, leaveServer } from './connection/leave.ts';
+import { type InstanceCa, loadInstanceCa } from './health/instance-ca.ts';
 import { entryConfigPath, findPairing, loadIndex } from './pairings.ts';
 import { resolveDataDir } from './paths.ts';
 import { cliHint } from './policy/local-command.ts';
@@ -16,11 +17,14 @@ export interface LeaveCommandDeps {
   leave: typeof leaveServer;
   proof: (version: string) => SignedReleaseProof | null;
   print: (line: string) => void;
+  /** The CA copy the service trusts (`--ca-file` at setup); absent: none is used. */
+  instanceCa?: () => InstanceCa;
 }
 const defaultDeps: LeaveCommandDeps = {
   leave: leaveServer,
   proof: (v) => currentReleaseProof(v),
   print: (l) => console.log(l),
+  instanceCa: () => loadInstanceCa(),
 };
 
 /** The hello of a leave socket: the minimal hello of a runner that runs nothing, with purpose 'leave' and the proof. */
@@ -60,12 +64,14 @@ export async function leaveCommand(
   const entry = findPairing(loadIndex(root), selector);
   const config = loadConfig(entryConfigPath(root, entry));
   const release = deps.proof(RUNNER_VERSION);
+  const ca = release ? deps.instanceCa?.() : undefined;
   const result: LeaveResult = release
     ? await deps.leave({
         url: toLeaveUrl(config.serverUrl),
         token: config.runnerToken,
         hello: leaveHello(release),
         timeoutMs: timeoutOf(opts.timeout),
+        ...(ca?.kind === 'ok' ? { ca: ca.pem } : {}),
       })
     : {
         outcome: 'refused',

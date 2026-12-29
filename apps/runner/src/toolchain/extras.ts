@@ -16,9 +16,9 @@
  * release with the pinned sha256 (`pins.ts` `YTDLP`). It is never installed system-wide, and the runner never uses a
  * yt-dlp from PATH: {@link ytDlpPath} is the only place transcripts and the doctor look.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { execa } from 'execa';
 import { TreePins } from '../box/tool-box.ts';
 import { cliHint } from '../policy/local-command.ts';
@@ -93,6 +93,32 @@ export function ytDlpPath(
 export const ytDlpLink = (home: string = accountHome()): string =>
   join(toolchainsRoot(home), 'bin', 'yt-dlp');
 
+/**
+ * yt-dlp (a one-file build) unpacks itself into TMPDIR on every start: a folder of the app, never the system temp
+ * folder (hardened servers mount /tmp noexec). Next to the toolchains root, outside its pinned tree.
+ */
+export const ytDlpTmpDir = (home?: string): string => join(dirname(toolchainsRoot(home)), 'tmp', 'yt-dlp');
+
+/** `<bin> --version` with TMPDIR in a private run folder of the app (removed afterwards); null when it does not run. */
+export async function ytDlpVersion(bin: string, root: string = ytDlpTmpDir()): Promise<string | null> {
+  let dir: string | undefined;
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    dir = mkdtempSync(join(root, 'run-'));
+    const r = await execa(bin, ['--version'], {
+      reject: false,
+      stdin: 'ignore',
+      timeout: 10_000,
+      env: { TMPDIR: dir },
+    }).catch(() => undefined);
+    return r && r.exitCode === 0 ? String(r.stdout).trim() : null;
+  } catch {
+    return null;
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Installs the pinned yt-dlp through the user-install machinery (refuses root; the runner's own home only). */
 export async function installYtDlp(
   deps: Partial<UserInstallDeps> = {},
@@ -162,12 +188,7 @@ const defaultDoctorDeps = (): YtDlpDoctorDeps => ({
   processHome: homedir(),
   pathEnv: process.env.PATH ?? '',
   exists: existsSync,
-  version: async (bin) => {
-    const r = await execa(bin, ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-      () => undefined,
-    );
-    return r && r.exitCode === 0 ? String(r.stdout).trim() : null;
-  },
+  version: (bin) => ytDlpVersion(bin),
   pin: YTDLP.version,
 });
 

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -222,4 +223,55 @@ describe('makeLoginSpawner: the options each plan is started with', () => {
     ).toThrow('no script');
     expect(readdirSync(bad)).toEqual([]);
   });
+});
+
+describe('makeLoginSpawner: the shell script gives the command (SHELL under sudo is nologin)', () => {
+  const NOLOGIN = '/usr/sbin/nologin';
+
+  it('linux: script always gets SHELL=/bin/sh, the rest of the environment unchanged', async () => {
+    const envs: Array<Record<string, string>> = [];
+    for (const shell of [NOLOGIN, '/bin/bash', undefined]) {
+      const f = fakeRun();
+      const p = makeLoginSpawner({ platform: 'linux', run: f.run })(
+        spec({ env: { KEEP_ME: 'yes', ...(shell ? { SHELL: shell } : {}) } }),
+      );
+      expect(f.calls[0]?.args).toEqual(LINUX_ARGV);
+      envs.push(f.calls[0]?.options.env as Record<string, string>);
+      f.end({ exitCode: 0 });
+      await p.done;
+    }
+    for (const env of envs) {
+      expect(env.SHELL).toBe('/bin/sh');
+      expect(env.KEEP_ME).toBe('yes');
+    }
+    const { SHELL: _a, ...first } = envs[0] as Record<string, string>;
+    const { SHELL: _b, ...second } = envs[1] as Record<string, string>;
+    expect(first).toEqual(second);
+  });
+
+  it('darwin: the shell variable is passed on as it is', async () => {
+    const f = fakeRun();
+    const p = makeLoginSpawner({ platform: 'darwin', run: f.run })(spec({ env: { SHELL: NOLOGIN } }));
+    const env = f.calls[0]?.options.env as Record<string, string>;
+    expect(env.SHELL).toBe(NOLOGIN);
+    f.end({ exitCode: 0 });
+    await p.done;
+  });
+
+  const hasScript = process.platform === 'linux' && spawnSync('script', ['--version']).status === 0;
+  it.skipIf(!hasScript)(
+    'linux, real spawner (skipped where script is missing): the command runs with SHELL=/usr/sbin/nologin',
+    async () => {
+      const p = makeLoginSpawner({ platform: 'linux' })({
+        cmd: '/bin/echo',
+        args: ['gw-login-marker'],
+        pty: true,
+        timeoutMs: 20_000,
+        env: { SHELL: NOLOGIN },
+      });
+      expect(await p.done).toBe(0);
+      expect(p.output()).toContain('gw-login-marker');
+      expect(p.output()).not.toContain('This account is currently not available');
+    },
+  );
 });

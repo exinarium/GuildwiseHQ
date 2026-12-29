@@ -225,6 +225,40 @@ describe.each([
     expect(mutating(m.calls)).toEqual([]);
   });
 
+  it('the stays list says in plain words how to remove the desktop app, never pointing to docs/RUNNER.md', async () => {
+    const { m } = await installed();
+    expect(await adm(['uninstall', '--dry-run'], m.sys, instance)).toBe(0);
+    const text = out(m);
+    expect(text).not.toContain('docs/RUNNER.md');
+    if (mac) expect(text).toContain('move the Guildwise app from Applications to the Bin');
+    else expect(text).not.toContain('The Guildwise desktop app');
+  });
+
+  if (!mac) {
+    it('linux with the desktop app package installed: remove it with the package tool', async () => {
+      const m0 = machine(platform, {});
+      mkdirSync(join(m0.root, 'opt/Guildwise'), { recursive: true });
+      m0.setHandle(undefined);
+      await install(m0, instance);
+      m0.out.length = 0;
+      expect(await adm(['uninstall', '--dry-run'], m0.sys, instance)).toBe(0);
+      expect(out(m0)).toContain('remove it with your package tool');
+      expect(out(m0)).not.toContain('docs/RUNNER.md');
+    });
+
+    it('in WSL: remove it in Windows under Installed apps', async () => {
+      const m0 = machine(platform, {});
+      mkdirSync(join(m0.root, 'proc/sys/kernel'), { recursive: true });
+      writeFileSync(join(m0.root, 'proc/sys/kernel/osrelease'), '5.15.0-microsoft-standard-WSL2\n');
+      m0.setHandle(undefined);
+      await install(m0, instance);
+      m0.out.length = 0;
+      expect(await adm(['uninstall', '--dry-run'], m0.sys, instance)).toBe(0);
+      expect(out(m0)).toContain('Installed apps');
+      expect(out(m0)).not.toContain('docs/RUNNER.md');
+    });
+  }
+
   it.each(['y', 'yes', '', 'uninstall'])('the answer %j leaves everything as it was', async (answer) => {
     const { m } = await installed({ answers: [answer] });
     const after = state(m);
@@ -348,6 +382,26 @@ describe.each([
         );
       },
     );
+
+    it('the CA copy of the server is still there at every leave call, and removed after them', async () => {
+      const seen: boolean[] = [];
+      const handle: Handle = (c) => {
+        const id = leaveOf(c);
+        if (!id) return undefined;
+        seen.push(existsSync(join(m.root, L.caFile)));
+        return {
+          code: 0,
+          stdout: `${JSON.stringify({ outcome: 'left', detail: 'ok', serverUrl: 'https://a.example' })}\n`,
+          stderr: '',
+        };
+      };
+      const { m } = await installed({ answers: ['UNINSTALL'], handle });
+      expect(existsSync(join(m.root, L.caFile))).toBe(true);
+      expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+      expect(seen).toEqual([true, true]);
+      expect(existsSync(join(m.root, L.caFile))).toBe(false);
+      expect(out(m)).not.toContain('Still to do: retire');
+    });
 
     it('the dry run tells no server', async () => {
       const { m } = await installed({

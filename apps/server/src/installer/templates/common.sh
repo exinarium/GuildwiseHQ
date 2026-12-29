@@ -1400,7 +1400,9 @@ install_gh() {
   if as_runner sh -c '
     set -e
     url=$1; sum=$2; dest=$3; cfg=$4; file=$5
-    tmp=$(mktemp -d)
+    # The work folder is inside the tool folder, in the data folder of the app: the system temp folder may not allow programs.
+    mkdir -p "$(dirname "$dest")"
+    tmp=$(mktemp -d "$(dirname "$dest")/.install.XXXXXX")
     trap "rm -rf \"$tmp\"" EXIT
     curl -fsSL --proto "=https" -o "$tmp/$file" "$url"
     if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$file" | cut -d" " -f1)
@@ -1410,7 +1412,6 @@ install_gh() {
     case "$file" in *.zip) unzip -q "$tmp/$file" -d "$tmp/x" ;; *) tar -xzf "$tmp/$file" -C "$tmp/x" ;; esac
     top=$(find "$tmp/x" -mindepth 1 -maxdepth 1 -type d | head -n 1)
     [ -n "$top" ] && [ -x "$top/bin/gh" ] || exit 4
-    mkdir -p "$(dirname "$dest")"
     rm -rf "$dest"
     mv "$top" "$dest"
     mkdir -p "$cfg"
