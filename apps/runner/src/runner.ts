@@ -169,6 +169,7 @@ import {
   SAFETY_STATE_FEATURE,
   SEAL_AAD_CAPABILITY,
   SESSION_TURNS_CAPABILITY,
+  TURN_DROPPED,
   SESSION_VERBS_CAPABILITY,
   SETUP_SCAN_CAPABILITY,
   type ServerToRunner,
@@ -2107,7 +2108,7 @@ export class Runner {
     this.client.on('disconnected', () => {
       this.writeStatus(false);
       // A CEO owner or order turn keeps running: its reply goes through the durable outbox and arrives on reconnect.
-      void this.chat.cancelAll('workstation offline: the connection to the server dropped', {
+      void this.chat.cancelAll(`${TURN_DROPPED.offline}: the connection to the server dropped`, {
         keepFullPower: true,
       });
     });
@@ -3007,7 +3008,7 @@ export class Runner {
       this.supervisor.settledAll(),
       new Promise((r) => setTimeout(r, this.opts.exitGraceMs ?? 10_000).unref()),
     ]);
-    await this.chat.cancelAll('runner stopped');
+    await this.chat.cancelAll(TURN_DROPPED.stopped);
     await this.client.stop();
     // A verified install cannot be cancelled midway (it stages, then renames), so wait only the grace for it.
     this.pdfRepairRun?.abort.abort();

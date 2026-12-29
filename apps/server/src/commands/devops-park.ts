@@ -19,7 +19,11 @@ import { threadMessage } from './devops.ts';
  * item per park, addressed to the workstation owner, closes itself with a note that the work resumed.
  */
 
-const GRANT_TEXT = 'DevOps is not granted to this agent on this workstation';
+/** The refusal's first words; older Guildwise apps say "workstation", so both are accepted. */
+const GRANT_TEXTS = [
+  'DevOps is not granted to this agent on this computer',
+  'DevOps is not granted to this agent on this workstation',
+] as const;
 const BOX_TEXT = 'DevOps cannot work on this computer yet:';
 
 export interface DevopsBlock {
@@ -55,7 +59,7 @@ export function classifyDevopsRejection(
   }
   if (msg.reason !== 'internal') return null;
   const detail = msg.detail ?? '';
-  if (detail.startsWith(GRANT_TEXT)) {
+  if (GRANT_TEXTS.some((t) => detail.startsWith(t))) {
     const cmd = COMMAND_RE.exec(detail)?.[1];
     return {
       cause: 'grant',

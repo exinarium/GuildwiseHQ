@@ -206,7 +206,7 @@ describe('chat on the runner (mock adapter)', () => {
       await h.server.waitFor('chat.delta', (d) => d.chatId === msg.chatId);
       h.server.drop();
       const err = await h.server.waitFor('chat.error', (e) => e.chatId === msg.chatId, 20_000);
-      expect(err.error).toMatch(/workstation offline/);
+      expect(err.error).toMatch(/^computer offline/);
       expect(h.server.of('chat.done')).toHaveLength(0);
     } finally {
       delete process.env.AOM_MOCK_CHAT_TOKEN_MS;
