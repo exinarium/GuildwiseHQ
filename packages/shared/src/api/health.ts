@@ -48,6 +48,8 @@ export const HealthComputerSchema = z.object({
     .optional(),
   connected: z.boolean(),
   lastSeenAt: IsoTime.nullable(),
+  /** When the computer was linked (paired); absent from an older server. */
+  pairedAt: IsoTime.nullable().optional(),
   runnerVersion: z.string().nullable(),
   /** null: no report yet. */
   preflight: z

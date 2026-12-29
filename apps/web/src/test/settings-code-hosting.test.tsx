@@ -274,6 +274,43 @@ describe('Settings > Code hosting: states', () => {
     }
   });
 
+  it('says Not signed in. Click Connect to sign in here. for a not-connected GitHub, GitLab, Bitbucket and Azure DevOps', async () => {
+    const off = (kind: string, instance: string, detail: string) => ({
+      kind,
+      instance,
+      state: 'not_connected',
+      checkedAt: NOW,
+      scope: 'machine',
+      detail,
+    });
+    srv.page = makePage([
+      off('gitlab', 'gitlab.com', 'Run `guildwise-runner-uat git-connect gitlab` on this computer.'),
+      off('bitbucket-cloud', 'bitbucket.org', 'Run `guildwise-runner-uat git-connect bitbucket-cloud`.'),
+      off('azure-devops', 'dev.azure.com', 'Run `guildwise-runner-uat git-connect azure-devops`.'),
+    ]);
+    srv.ws = [
+      wsDto([
+        {
+          provider: 'github',
+          host: 'github.com',
+          state: 'not_connected',
+          checkedAt: NOW,
+          detail:
+            'Run `gh auth login --web` (or `guildwise-runner-uat git-connect github`) on this workstation.',
+        },
+      ]),
+    ];
+    renderIt();
+    for (const h of ['github', 'gitlab', 'bitbucket-cloud', 'azure-devops']) {
+      const r = await row(h);
+      await waitFor(() => expect(r).toHaveAttribute('data-state', 'not_connected'));
+      const detail = await screen.findByTestId(`code-${WS}-${h}-detail`);
+      expect(detail).toHaveTextContent(/^Not signed in\. Click Connect to sign in here\.$/);
+      expect(r.textContent).not.toMatch(/`|gh auth|git-connect|workstation/);
+      expect(screen.getByTestId(`code-${WS}-${h}-toggle`)).toHaveTextContent('Connect');
+    }
+  });
+
   it('marks an offline computer, keeps its last known state and disables the actions', async () => {
     srv.own = [summary({ connected: false, lastSeenAt: '2026-12-01T10:00:00.000Z' })];
     srv.page = makePage([gh()], { connected: false });

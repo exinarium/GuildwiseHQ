@@ -61,6 +61,13 @@ describe('organization health', () => {
     expect(c).toMatchObject({ mine: true, canManage: true, preflight: null, check: { state: 'idle' } });
   });
 
+  it('gives the time the computer was linked', async () => {
+    const paired = (await q('SELECT paired_at FROM workstations WHERE id=$1', [w.workstationId]))[0]
+      ?.paired_at as Date;
+    const c = await mine();
+    expect(c.pairedAt).toBe(new Date(paired).toISOString());
+  });
+
   it('stores a report from the runner', async () => {
     await reset();
     r = await w.connectRunner({ capabilities: [PREFLIGHT_CAPABILITY] });

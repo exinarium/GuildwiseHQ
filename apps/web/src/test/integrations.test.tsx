@@ -369,13 +369,32 @@ describe('Integrations page: tiles', () => {
     expect(within(screen.getByTestId('tile-jira')).queryByTestId('tile-terminal-help')).toBeNull();
   });
 
-  it('a workstation whose command is not known shows the placeholder, the help and no Copy button', async () => {
+  it('a workstation whose command is not known never shows the placeholder: a sentence, the help and no Copy button', async () => {
     page();
     const terminal = within(await screen.findByTestId('tile-jira')).getByTestId('tile-terminal');
-    expect(terminal).toHaveTextContent('<runner command> jira-connect');
+    expect(within(terminal).getByTestId('tile-terminal-unknown')).toHaveTextContent(
+      /The command shows here as soon as .+ has connected\./,
+    );
     expect(within(terminal).getByTestId('tile-terminal-help')).toHaveTextContent('Settings › Computers');
     expect(within(terminal).queryByRole('button', { name: 'Copy' })).toBeNull();
     expect(terminal).not.toHaveTextContent(/(^|[^-])guildwise-runner jira-connect/);
+    expect(document.body.textContent).not.toContain('<runner command>');
+  });
+
+  it('shows the real short command of that computer', async () => {
+    server.workstations = [
+      knownWorkstation({
+        connected: false,
+        localAuthority: { ...LOCAL, cli: null, shortCli: 'guildwise-runner-uat' },
+      }),
+    ];
+    page();
+    await waitFor(() =>
+      expect(within(screen.getByTestId('tile-jira')).getByTestId('tile-terminal')).toHaveTextContent(
+        'guildwise-runner-uat jira-connect',
+      ),
+    );
+    expect(document.body.textContent).not.toContain('<runner command>');
   });
 });
 

@@ -81,6 +81,14 @@ describe('Settings > Organization (s-09)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Organization' })).toBeInTheDocument();
     expect(screen.queryByTestId('org-who')).toBeNull();
   });
+
+  it('its page column never grows wider than its place (the tab strip scrolls inside itself)', async () => {
+    renderIt(<SettingsOrg />);
+    const tabs = await screen.findByRole('tablist');
+    const column = tabs.closest('.max-w-4xl');
+    expect(column).not.toBeNull();
+    expect(column).toHaveClass('w-full', 'min-w-0', 'mx-auto');
+  });
 });
 
 describe('Settings > AI accounts (s-05)', () => {

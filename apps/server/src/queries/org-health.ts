@@ -75,7 +75,7 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
   const admin = who.role === 'owner' || who.role === 'admin';
   const list = await rows(
     ctx.pool,
-    `SELECT w.id, w.name, w.platform, w.user_id, w.connected, w.last_seen_at, w.runner_version,
+    `SELECT w.id, w.name, w.platform, w.user_id, w.connected, w.last_seen_at, w.paired_at, w.runner_version,
             w.runner_install, w.runner_instance,
             w.preflight, w.preflight_checked_at, w.preflight_requested_at, w.connected_at,
             w.preflight_request_id, w.preflight_answered_id,
@@ -130,6 +130,7 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
       install: installOf(w.runner_install, w.runner_instance),
       connected: w.connected === true,
       lastSeenAt: iso(w.last_seen_at),
+      pairedAt: iso(w.paired_at),
       runnerVersion: w.runner_version ?? null,
       preflight:
         checks && w.preflight_checked_at

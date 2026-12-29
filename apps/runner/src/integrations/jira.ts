@@ -43,7 +43,7 @@ export class JiraIntegration implements IntegrationAdapter {
     const cfg = resolveJira(this.env.paths.secrets, this.env.config().jira, this.keyOf());
     if (!cfg)
       return baseStatus('jira', '', 'workstation', now, 'not_connected', {
-        detail: 'No Jira credentials are saved on this workstation.',
+        detail: 'Jira is not connected on this computer.',
       });
     const st = await new JiraAdapter({
       config: cfg,

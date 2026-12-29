@@ -1,6 +1,6 @@
 ### Troubleshooting
 Day-to-day problems: offline computers, missing handoffs, vault conflicts, mismatched agents, waiting projects and cloud computers.
-- A computer shows "Offline": The Guildwise app process stopped or the connection timed out. On that computer, check the state:
+- A computer shows "Offline": A computer you just linked shows Being set up until the setup on it has finished and the Guildwise app has connected for the first time; that is not Offline. If it still shows after 30 minutes, run the setup command on that computer again.
 - An agent finished but I do not see a handoff: The shift may have run past its time limit (an hour by default; the server stops it) or the Guildwise app crashed. Check:
 - "The Guildwise app is running: stop it first": When rotating the Guildwise app's token to refresh the connection:
 - Vault sync is paused with a conflict: Vault sync stops if a local change conflicts with a remote change. Open Vaults in the sidebar, find the vault (it shows Sync paused: conflict and the conflicting files), and resolve it:

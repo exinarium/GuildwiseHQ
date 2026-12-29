@@ -66,6 +66,14 @@ const jiraEnv = (dir: string, over: Partial<AdapterEnv> = {}) =>
     ...over,
   }) as unknown as AdapterEnv;
 
+describe('Jira status without credentials', () => {
+  it('says Jira is not connected on this computer', async () => {
+    const st = await new JiraIntegration(jiraEnv(secretsDir(), { sealKey: keyA })).status();
+    expect(st.state).toBe('not_connected');
+    expect(st.detail).toBe('Jira is not connected on this computer.');
+  });
+});
+
 describe('Jira credentials are sealed at rest', () => {
   it('save writes an envelope without the token or the e-mail and loads back the same values', () => {
     const dir = secretsDir();

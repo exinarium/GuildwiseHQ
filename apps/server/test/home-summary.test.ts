@@ -36,6 +36,8 @@ const runShift = (agentId: string, cardId: string | null, kind = 'card', started
 describe('GET /api/home', () => {
   it('counts agents working, computers, cards done this week and last week, and lists Live now', async () => {
     await freshState();
+    // the computer connected before and is offline now (a never-connected one is being set up, see below)
+    await q(`UPDATE workstations SET last_seen_at = now() - interval '1 day' WHERE id=$1`, [w.workstationId]);
     const grace = await w.hire('Grace', 'builder', 'senior');
     const edsger = await w.hire('Edsger', 'reviewer', 'senior');
     await w.hire('Ida', 'tester', 'junior');
@@ -58,6 +60,27 @@ describe('GET /api/home', () => {
     expect(h.projects).toEqual([
       { projectId: w.projectId, phase: null, cardsDone: 2, cardsTotal: 3, noneDone: false },
     ]);
+  });
+
+  it('counts a linked computer that never connected as being set up, not as offline', async () => {
+    await freshState();
+    await w.hire('Grace', 'builder', 'senior');
+    await q('UPDATE workstations SET connected=false, last_seen_at=NULL WHERE id=$1', [w.workstationId]);
+    expect((await home()).computers).toMatchObject({
+      total: 1,
+      online: 0,
+      onlyName: 'Desk',
+      offlineNames: [],
+      settingUp: 1,
+      settingUpNames: ['Desk'],
+    });
+    // connected before, now offline: offline as today
+    await q(`UPDATE workstations SET last_seen_at = now() - interval '1 day' WHERE id=$1`, [w.workstationId]);
+    expect((await home()).computers).toMatchObject({
+      offlineNames: ['Desk'],
+      settingUp: 0,
+      settingUpNames: [],
+    });
   });
 
   it('reports the AI plan from runs only: used today, the provider, a reported reset, never a share', async () => {

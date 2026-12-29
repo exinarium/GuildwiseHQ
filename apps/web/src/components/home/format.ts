@@ -52,8 +52,19 @@ export function aiPlanTile(p: HomeSummary['aiPlan']): Tile {
 export function computersTile(c: HomeSummary['computers']): Tile {
   if (c.total === 0) return { value: 'None yet', sub: 'Connect one to start' };
   if (c.total === 1 && c.online === 1) return { value: '1 online', sub: c.onlyName ?? '' };
+  // linked but never connected yet (first install still running): being set up, not offline
+  const settingUp = c.settingUp ?? 0;
+  if (c.total === 1 && settingUp === 1) return { value: HOME_WORDS.beingSetUp, sub: c.onlyName ?? '' };
   const value = `${c.online} of ${c.total} online`;
-  const offline = c.total - c.online;
+  const offline = c.total - c.online - settingUp;
+  if (offline === 0 && settingUp > 0)
+    return {
+      value,
+      sub:
+        settingUp === 1
+          ? HOME_WORDS.oneBeingSetUp(c.settingUpNames?.[0] ?? '')
+          : HOME_WORDS.computersBeingSetUp(settingUp),
+    };
   if (offline === 0) return { value, sub: HOME_WORDS.allOnline };
   if (offline === 1) return { value, sub: `${c.offlineNames[0] ?? ''} is offline` };
   return { value, sub: HOME_WORDS.computersOffline(offline) };

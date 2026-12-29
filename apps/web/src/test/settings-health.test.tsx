@@ -142,6 +142,44 @@ describe('buildHealthLines', () => {
     });
   });
 
+  it('a linked computer that never connected is being set up, not offline (no fix in the first 30 minutes)', () => {
+    const c = computer({ name: 'Desk', connected: false, lastSeenAt: null, pairedAt: iso(5 * 60_000) });
+    const lines = buildHealthLines(data([c]), NOW);
+    expect(lines.find((l) => l.key === 'computer')).toEqual({
+      key: 'computer',
+      title: 'Computer',
+      detail: 'Desk is being set up',
+      tone: 'neutral',
+      section: 'computers',
+    });
+    expect(lines.find((l) => l.key === `offline-${U(1)}`)).toBeUndefined();
+    expect(lines.find((l) => l.key === `setting-up-${U(1)}`)).toEqual({
+      key: `setting-up-${U(1)}`,
+      title: 'Desk',
+      detail: 'Being set up. It appears here as soon as the setup on that computer is finished.',
+      tone: 'neutral',
+      section: 'computers',
+    });
+  });
+
+  it('after 30 minutes without a first connection the setup line asks to run the setup command again', () => {
+    const c = computer({ connected: false, lastSeenAt: null, pairedAt: iso(45 * 60_000) });
+    const line = buildHealthLines(data([c]), NOW).find((l) => l.key === `setting-up-${U(1)}`);
+    expect(line).toMatchObject({
+      detail: `${HEALTH_WORDS.settingUp} Still not here after 30 minutes? Run the setup command on that computer again.`,
+      tone: 'waiting',
+      fix: { label: 'Fix', to: `/settings/computers#computer-${U(1)}` },
+    });
+  });
+
+  it('a computer that connected before and stopped answering stays offline', () => {
+    const c = computer({ connected: false, lastSeenAt: iso(2 * 86_400_000), pairedAt: iso(3 * 86_400_000) });
+    const lines = buildHealthLines(data([c]), NOW);
+    expect(lines.find((l) => l.key === 'computer')?.detail).toBe('No computer connected');
+    expect(lines.find((l) => l.key === `offline-${U(1)}`)?.tone).toBe('failing');
+    expect(lines.find((l) => l.key === `setting-up-${U(1)}`)).toBeUndefined();
+  });
+
   it('shows the not-set-up words when there is no computer', () => {
     const lines = buildHealthLines(data([], 0), NOW);
     expect(lines.map((l) => [l.detail, l.fix?.label ?? null])).toEqual([
@@ -427,6 +465,56 @@ describe('Settings > Computers', () => {
     expect(panel).toHaveTextContent('Dana work here.');
     expect(within(panel).getByRole('button', { name: 'Try to reconnect' })).toBeInTheDocument();
     await waitFor(() => expect(panel).toHaveTextContent('Connect another computer to move its work.'));
+  });
+
+  it('shows a linked computer that never connected as being set up, without Try to reconnect, in the first 30 minutes', async () => {
+    reply = data([
+      computer({
+        connected: false,
+        lastSeenAt: null,
+        pairedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      }),
+    ]);
+    renderAt('/settings/computers');
+    const panel = await screen.findByTestId(`setting-up-${U(1)}`);
+    expect(panel).toHaveTextContent(
+      'Being set up. It appears here as soon as the setup on that computer is finished.',
+    );
+    expect(screen.queryByTestId(`setting-up-late-${U(1)}`)).toBeNull();
+    expect(screen.queryByTestId(`offline-${U(1)}`)).toBeNull();
+    expect(screen.queryByText(/stopped answering/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try to reconnect' })).toBeNull();
+    const card = screen.getByTestId(`computer-${U(1)}`);
+    expect(card).toHaveTextContent('Being set up');
+    expect(card).not.toHaveTextContent('Offline');
+    expect(card).not.toHaveTextContent('last seen never');
+  });
+
+  it('after 30 minutes the being-set-up computer asks to run the setup command again, still without a button', async () => {
+    reply = data([
+      computer({
+        connected: false,
+        lastSeenAt: null,
+        pairedAt: new Date(Date.now() - 45 * 60_000).toISOString(),
+      }),
+    ]);
+    renderAt('/settings/computers');
+    const late = await screen.findByTestId(`setting-up-late-${U(1)}`);
+    expect(late).toHaveTextContent(
+      'Still not here after 30 minutes? Run the setup command on that computer again.',
+    );
+    expect(screen.queryByRole('button', { name: 'Try to reconnect' })).toBeNull();
+    expect(screen.queryByTestId(`offline-${U(1)}`)).toBeNull();
+  });
+
+  it('the Settings overview says the computer is being set up instead of No computer connected', async () => {
+    reply = data([
+      computer({ name: 'Desk', connected: false, lastSeenAt: null, pairedAt: new Date().toISOString() }),
+    ]);
+    renderAt('/settings');
+    expect(await screen.findByText('Desk is being set up')).toBeInTheDocument();
+    expect(screen.queryByText('No computer connected')).toBeNull();
+    expect(screen.queryByText(/^Offline/)).toBeNull();
   });
 
   it("links a waiting release to its project's environments page, where it is moved", async () => {

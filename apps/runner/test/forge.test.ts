@@ -116,6 +116,9 @@ describe('GitHub adapter (gh stubbed)', () => {
     expect(await ok.status?.()).toMatchObject({ provider: 'github', state: 'connected', account: 'octo' });
     const out = new GitHubForge(env({ exec: new FakeExec([[/^gh api user/, { exitCode: 1 }]]) }));
     expect((await out.status?.())?.state).toBe('not_connected');
+    // the terminal keeps the sign-in command, with the word computer
+    expect((await out.status?.())?.detail).toMatch(/gh auth login --web.* on this computer\.$/);
+    expect((await out.status?.())?.detail).not.toContain('workstation');
     expect((await new GitHubForge(env()).status?.())?.state).toBe('unavailable');
   });
 

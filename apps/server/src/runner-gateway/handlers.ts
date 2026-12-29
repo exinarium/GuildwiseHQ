@@ -34,6 +34,7 @@ import {
   type ServerToRunner,
   SHIFT_LIMIT_REPORT_CAPABILITY,
   SHORT_CLI_FEATURE,
+  SHORT_CLI_RE,
   streamId,
   TOOL_ANSWER_FEATURE,
   TOOL_POLICY_FEATURE,
@@ -1500,7 +1501,7 @@ export class RunnerHandlers {
       ctx.pool,
       // runner_update is cleared: a runner that can update itself reports it again right after `welcome`. The start-up
       // refusal is kept after the runner exits (it connects only to say why), and cleared by a hello without one.
-      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8, runner_build=$9, runner_build_stamp=$10, runner_install=$11, runner_instance=$12 WHERE id=$1`,
+      `UPDATE workstations SET runtimes=$2, runner_version=$3, hostname=$4, platform=$5, last_seen_at=$6, runner_update=NULL, integrations_version=$7, startup_refused=$8, runner_build=$9, runner_build_stamp=$10, runner_install=$11, runner_instance=$12, runner_short_cli=$13 WHERE id=$1`,
       [
         conn.workstationId,
         JSON.stringify(msg.runtimes),
@@ -1517,6 +1518,8 @@ export class RunnerHandlers {
         // command clears it, so it is never stale
         install?.kind ?? null,
         install?.instance ?? null,
+        // its short command, shown for this computer while it is offline (validated again on read)
+        msg.local?.shortCli && SHORT_CLI_RE.test(msg.local.shortCli) ? msg.local.shortCli : null,
       ],
     );
     conn.seenWrittenAt = now.getTime();

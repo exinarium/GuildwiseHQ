@@ -40,8 +40,14 @@ const RETIRED_IN_V12 = [
 ];
 
 describe('the DevOps role text keeps every instruction', () => {
-  it('is version 12', () => {
-    expect(role?.version).toBe(12);
+  it('is version 13', () => {
+    expect(role?.version).toBe(13);
+  });
+  it('the purpose says computer, not workstation (v13)', () => {
+    expect(role?.purpose).toBe(
+      'Does any task in the real environment of its computer: deploys, files, installs, system updates, services, git sync. One per user per computer.',
+    );
+    expect(role?.purpose).not.toContain('workstation');
   });
   it('every sentence of the previous text is still there (only list markers changed)', () => {
     const now = text.replace(/^\d+[a-z]?\.\s+/gm, '');

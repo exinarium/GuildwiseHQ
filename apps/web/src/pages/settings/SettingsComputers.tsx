@@ -13,9 +13,10 @@ import {
   OfflinePanel,
   osOf,
   SafetyButton,
+  SettingUpPanel,
 } from '../../components/health/ComputerHealth.tsx';
 import { type CheckPhase, useCheckPhases } from '../../components/health/checkRun.ts';
-import { isOffline } from '../../components/health/lines.ts';
+import { isOffline, isSettingUp } from '../../components/health/lines.ts';
 import { HEALTH_WORDS as W } from '../../components/health/words.ts';
 import {
   Badge,
@@ -194,6 +195,7 @@ export function SettingsComputers() {
 /** A computer known only from the health report (another member's): its state, checks and (for Owner/Admin) the uninstall panel. */
 function ComputerCard({ c, phase }: { c: HealthComputer; phase?: CheckPhase }) {
   const offline = isOffline(c, Date.now());
+  const settingUp = isSettingUp(c);
   return (
     <section
       id={`computer-${c.id}`}
@@ -204,17 +206,23 @@ function ComputerCard({ c, phase }: { c: HealthComputer; phase?: CheckPhase }) {
         <div>
           <h2 className="font-medium">{c.name}</h2>
           <p className="text-sm text-subtle">
-            {offline
-              ? `${osOf(c.platform)} · last seen ${c.lastSeenAt ? dayOf(c.lastSeenAt) : 'never'}`
-              : `${osOf(c.platform)} · ${c.agentsWorking > 0 ? `${c.agentsWorking} agents working` : 'idle'}`}
+            {settingUp
+              ? `${osOf(c.platform)} · ${W.settingUpBadge.toLowerCase()}`
+              : offline
+                ? `${osOf(c.platform)} · last seen ${c.lastSeenAt ? dayOf(c.lastSeenAt) : 'never'}`
+                : `${osOf(c.platform)} · ${c.agentsWorking > 0 ? `${c.agentsWorking} agents working` : 'idle'}`}
             {c.ownerName ? ` · ${c.ownerName}` : ''}
           </p>
         </div>
-        <Badge tone={offline ? 'danger' : c.connected ? 'success' : 'neutral'}>
-          {offline || !c.connected ? 'Offline' : 'Online'}
-        </Badge>
+        {settingUp ? (
+          <Badge tone="neutral">{W.settingUpBadge}</Badge>
+        ) : (
+          <Badge tone={offline ? 'danger' : c.connected ? 'success' : 'neutral'}>
+            {offline || !c.connected ? 'Offline' : 'Online'}
+          </Badge>
+        )}
       </div>
-      {offline ? <OfflinePanel c={c} /> : <HealthRows c={c} />}
+      {settingUp ? <SettingUpPanel c={c} /> : offline ? <OfflinePanel c={c} /> : <HealthRows c={c} />}
       <ChecksBlock c={c} phase={phase} />
       <SafetyButton c={c} offline={offline} />
       {c.canManage && <UninstallPanel c={c} cli={null} />}

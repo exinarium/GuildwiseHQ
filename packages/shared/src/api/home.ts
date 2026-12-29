@@ -30,8 +30,12 @@ export const HomeSummarySchema = z.object({
     online: z.number().int().nonnegative(),
     /** Name of the only computer when total === 1. */
     onlyName: z.string().nullable(),
-    /** Offline computers, first three by name. */
+    /** Offline computers that connected before, first three by name. */
     offlineNames: z.array(z.string()).max(3),
+    /** Linked computers that never connected yet (first install still running); not counted as offline. */
+    settingUp: z.number().int().nonnegative().optional(),
+    /** Computers being set up, first three by name. */
+    settingUpNames: z.array(z.string()).max(3).optional(),
   }),
   cardsDone: z.object({
     thisWeek: z.number().int().nonnegative(),

@@ -607,10 +607,10 @@ export const BUILTIN_ROLES: RoleDefinition[] = [
   }),
   role({
     key: 'devops',
-    version: 12,
+    version: 13,
     name: 'DevOps engineer',
     purpose:
-      'Does any task in the real environment of its workstation: deploys, files, installs, system updates, services, git sync. One per user per workstation.',
+      'Does any task in the real environment of its computer: deploys, files, installs, system updates, services, git sync. One per user per computer.',
     department: 'operations',
     instructions: DEVOPS_INSTRUCTIONS,
     coreRules: [

@@ -290,7 +290,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
       try {
         saveInvolvementAnswer(dirs, dirname(policyFile), { orgId: o.orgId, level: lvl });
         say(
-          `Involvement: ${INVOLVEMENT_WORDS.levels[lvl].title} for ${o.orgName}. You can change what comes to you later on the website, in Settings for your CEO.`,
+          `Involvement: ${INVOLVEMENT_WORDS.levels[lvl].title} for ${o.orgName}. ${withCeoName('You can change what comes to you later in Settings > Ada.', o.ceoName ?? DEFAULT_CEO_NAME)}`,
         );
         // GW2-07 8.1: row 2 on this computer, once per run (it belongs to the computer, not the organization)
         if (!devopsOffered && devopsOfferApplies(lvl)) {
@@ -304,7 +304,12 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions): Promise<Set
           }
         }
       } catch {
-        say('Involvement: not saved here. You can choose it later on the website, in Settings for your CEO.');
+        say(
+          withCeoName(
+            'Involvement: not saved here. You can choose it later in Settings > Ada.',
+            o.ceoName ?? DEFAULT_CEO_NAME,
+          ),
+        );
       }
     }
     // GWP-569: a later computer of organizations that already chose Hands-off or Check-ins gets the same row-2

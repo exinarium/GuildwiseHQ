@@ -86,6 +86,14 @@ describe('integration registry', () => {
     ).toBeNull();
   });
 
+  it('the Connect Claude Code window says it plainly: one person, own sign-in for about a year', () => {
+    const m = integrationKind('claude-code')?.methods.find((x) => x.id === 'setup_token');
+    expect(m?.warning).toBe(
+      'A Claude subscription is for one person. This computer gets its own sign-in that lasts about a year.',
+    );
+    expect(m?.warning).not.toMatch(/token mode|refresh token|~\/\.claude/);
+  });
+
   it('knows where a credential lives', () => {
     const claude = integrationKind('claude-code');
     const gh = integrationKind('github');
