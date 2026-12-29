@@ -84,7 +84,9 @@ describe('backendRoleProblem with the workstation switch', () => {
     expect(adapter.boxModelMissing({ model })).toMatch(/not ARNs/);
     for (const m of [devops.model, devopsBedrock.model, devopsVertex.model]) {
       // a read-only scan runs outside any box: still refused on every backend; no switch reaches this rule
-      expect(devopsWorkProblem('claude-code', m, 'scan')).toMatch(/outside the runner's safety box/);
+      expect(devopsWorkProblem('claude-code', m, 'scan')).toMatch(
+        /a read-only scan on a backend model would run outside the Guildwise app's safety box/,
+      );
       // GWP-566: release prep runs in the outer box narrowed for it, which carries the backend's model calls
       expect(devopsWorkProblem('claude-code', m, 'prep')).toBeNull();
     }
