@@ -293,6 +293,8 @@ export const PASSKEY_APPROVABLE_KINDS = [
   // CI runs: release one granted secret to one job of one exact CI checks version (sha256)
   'ci.secret_release',
   'group',
+  // mirrors the runner's PASSKEY_KINDS: a tool off the trusted list, approved with the passkey on that computer
+  'tool.approve',
 ] as const;
 /** How long a passkey challenge published by the runner stays valid. */
 export const PASSKEY_CHALLENGE_TTL_SEC = 300;

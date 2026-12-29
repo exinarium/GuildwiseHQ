@@ -3,8 +3,17 @@ import { mkdirSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
-import { BASE_URL, DATABASE_URL, E2E_DIR, paths, ROOT, runEmail } from '../support/env.ts';
-import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  BASE_URL,
+  DATABASE_URL,
+  E2E_DIR,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  paths,
+  ROOT,
+  runEmail,
+} from '../support/env.ts';
+import { addRepoRoot, approveHeld, killRunner, pairRunner, startRunner } from '../support/runner.ts';
 import { openDeskItem } from '../support/ui.ts';
 
 // "Start the project" as one tracked job (2.0 B5): eight steps, each with its own stored state, shown live on /new/<jobId>
@@ -278,27 +287,64 @@ test('no git, AI or database sign-in is stored in the job or sent through its AP
 
 let nextJob = '';
 
-/** The owner answers the open tool install of this job's project on the Desk: Approve, as a person does. */
-const approveToolOnDesk = async (jobId: string) => {
-  const [tool] = await q<{ id: string; title: string; data: { needsPasskey?: boolean } }>(
+/**
+ * The owner answers the open tool install of this job's project on the computer that raised it: one Desk item with the approve
+ * command (no separate "Waiting for your approval" alert), then `approve <hold>` in the owner's terminal.
+ */
+const approveToolOnComputer = async (jobId: string) => {
+  const [tool] = await q<{ id: string; title: string; data: { requestId?: string } }>(
     `SELECT d.id, d.title, d.data FROM desk_items d JOIN bootstrap_jobs j ON j.project_id = d.project_id
       WHERE j.id=$1 AND d.org_id=$2 AND d.kind='tool' AND d.status='open'`,
     [jobId, orgId],
   );
   expect(tool, 'one open tool install of this project on the Desk').toBeTruthy();
-  // a passkey item cannot be approved on the Desk: that would be a product fault, not a test to bend
-  expect(tool!.data.needsPasskey).not.toBe(true);
+  expect(tool!.data.requestId, 'the tool item names its request').toBeTruthy();
   await page.goto('/desk');
   const item = await openDeskItem(page, tool!.title);
-  await item.getByRole('button', { name: 'Approve', exact: true }).click();
-  await expect(item).toHaveCount(0);
+  // one item for the question: the tool item carries the approve command, there is no separate alert for the hold
+  await expect(item.getByTestId('desk-tool-hold')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Waiting for your approval', { exact: false })).toHaveCount(0);
+  const [hold] = await waitFor(
+    'the hold of the tool install',
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT hold_id FROM workstation_holds WHERE command_id=$1 AND closed_at IS NULL`,
+        [tool!.data.requestId],
+      ),
+    (r) => r.length >= 1,
+    60_000,
+  );
+  approveHeld(HOME, hold!.hold_id);
+  await expect
+    .poll(
+      async () =>
+        (
+          await q<{ status: string; answer_option: string | null }>(
+            'SELECT status, answer_option FROM desk_items WHERE id=$1',
+            [tool!.id],
+          )
+        )[0],
+      { timeout: 120_000, intervals: [2_000] },
+    )
+    .toMatchObject({ status: 'answered', answer_option: 'approved' });
 };
 const toolsStateOrDesk = async (jobId: string) => {
   const s = await stepOf(jobId, 'tools');
   return s.state === 'running' && s.needsYou?.kind === 'desk' ? 'desk' : s.state;
 };
 
-test('a tool that cannot be downloaded waits for its approval on the Desk, then fails the tools step with the drawn failed state; Try again re-runs it', async () => {
+test('a tool that cannot be downloaded waits for its approval on the computer, then fails the tools step with the drawn failed state; Try again re-runs it', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+  test.setTimeout(600_000);
+  // every download fails the same way: the runner reaches the network only through a proxy that refuses
+  killRunner('SIGTERM', HOME);
+  startRunner({ NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:9' }, HOME);
+  await waitFor(
+    'runner connected',
+    async () => (await (await api.get('/api/workstations')).json()).workstations as any[],
+    (w) => w[0]?.connected === true,
+    60_000,
+  );
   // its own name: a second "Salon bookings" would want the same folder, which the repository step refuses
   // Go is not on this computer and the test stack cannot reach its download host, so the download fails
   nextJob = await draftAndStart('NEXT', { builtWith: 'go', name: 'Groomer shop' });
@@ -329,10 +375,10 @@ test('a tool that cannot be downloaded waits for its approval on the Desk, then 
   await expect(row.getByRole('link', { name: 'Open Desk' })).toBeVisible();
   await page.screenshot({ path: `${E2E_DIR}-results/bootstrap-np07-waiting-desk.png`, fullPage: true });
 
-  // (b) the owner approves the Go install on the Desk
+  // (b) the owner approves the Go install on the computer
   await row.getByRole('link', { name: 'Open Desk' }).click();
   await expect(page).toHaveURL(/\/desk/);
-  await approveToolOnDesk(nextJob);
+  await approveToolOnComputer(nextJob);
 
   // (c) the step runs again, the download fails and the tools line shows the failure
   await expect
@@ -376,7 +422,7 @@ test('a tool that cannot be downloaded waits for its approval on the Desk, then 
     .poll(() => toolsStateOrDesk(nextJob), { timeout: 180_000, intervals: [2_000] })
     .toMatch(/^(desk|failed|done)$/);
   if ((await toolsStateOrDesk(nextJob)) === 'desk') {
-    await approveToolOnDesk(nextJob);
+    await approveToolOnComputer(nextJob);
     await expect
       .poll(async () => (await stepOf(nextJob, 'tools')).state, { timeout: 180_000, intervals: [2_000] })
       .toMatch(/^(failed|done)$/);
@@ -384,6 +430,7 @@ test('a tool that cannot be downloaded waits for its approval on the Desk, then 
 });
 
 test('Skip on the tools step marks it skipped and the job goes on by itself; steps not safe to skip never offer Skip', async () => {
+  test.skip(!nextJob, 'the tools test did not run');
   const tools = await stepOf(nextJob, 'tools');
   test.skip(tools.state !== 'failed', 'the tools step did not fail');
   await page.goto(`/new/${nextJob}`);
