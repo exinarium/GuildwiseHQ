@@ -108,7 +108,7 @@ describe('a local no (REVIEW S1)', () => {
     const again = { ...devopsStart(agentId, start.devops.requestId), shiftId: uuidv7() };
     h.server.send('shift.start', again);
     const refused = await h.server.waitFor('shift.rejected', (m) => m.shiftId === again.shiftId);
-    expect(refused).toMatchObject({ refusedLocally: true, detail: 'refused on this workstation earlier' });
+    expect(refused).toMatchObject({ refusedLocally: true, detail: 'refused on this computer earlier' });
     expect(h.server.of('shift.accepted').some((m) => m.shiftId === again.shiftId)).toBe(false);
     await new Promise((r) => setTimeout(r, 300));
     expect(new HeldStore(a.dir).list().filter((r) => r.kind === 'devops.task')).toEqual([]);

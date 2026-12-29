@@ -108,7 +108,7 @@ describe('a mention that works', () => {
     await comment(card.id, '@una fix it');
     let start = await r.waitFor('chat.start', (f) => f.threadId === card.id);
     expect(start.mentionWork).toBeUndefined();
-    expect(start.message).toContain('runner on its workstation is too old');
+    expect(start.message).toContain('Guildwise app on its computer is too old');
     answer(start, 'ok');
     await until(async () => (await q(`SELECT status FROM card_mentions`))[0]?.status === 'replied');
     await setCaps([CLAUDE_ACCOUNTS_CAPABILITY, MENTION_WORK_CAPABILITY]);
