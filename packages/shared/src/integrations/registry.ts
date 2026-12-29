@@ -132,7 +132,7 @@ export const INTEGRATION_KINDS: readonly IntegrationKind[] = [
         ],
         expiry: 'The token lasts about one year.',
         warning:
-          'A Claude subscription is for individual use. This moves the computer to token mode: agents no longer depend on the refresh token of ~/.claude.',
+          'A Claude subscription is for one person. This computer gets its own sign-in that lasts about a year.',
       },
       {
         id: 'api_key',

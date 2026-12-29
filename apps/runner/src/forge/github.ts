@@ -142,7 +142,7 @@ export class GitHubForge implements Forge {
       return {
         ...base,
         state: 'not_connected',
-        detail: `Run \`gh auth login --web${this.host !== 'github.com' ? ` --hostname ${this.host}` : ''}\` (or \`${cliHint('git-connect github')}\`) on this workstation.`,
+        detail: `Run \`gh auth login --web${this.host !== 'github.com' ? ` --hostname ${this.host}` : ''}\` (or \`${cliHint('git-connect github')}\`) on this computer.`,
       };
     return { ...base, state: 'connected', method: 'cli', account: who.stdout.trim().slice(0, 200) };
   }

@@ -88,7 +88,7 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
   const whoLine = `${org.data.name} · you are ${role === 'admin' ? 'an Admin' : role === 'owner' ? 'the Owner' : 'a Member'}`;
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col">
+    <div className="mx-auto flex w-full min-w-0 max-w-4xl flex-col">
       {framed ? (
         // inside Settings, the section frame already shows the "Organization" header
         <p className="mb-3 text-sm text-subtle" data-testid="org-who">

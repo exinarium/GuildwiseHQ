@@ -114,6 +114,30 @@ describe('setup --guided', () => {
     );
   });
 
+  it('says where to change the answer in the form Settings > <CEO name>', async () => {
+    const m = asking();
+    const file = join(m.dataRoot, 'setup-offers.json');
+    const offers = JSON.parse(readFileSync(file, 'utf8'));
+    offers.orgs[0].ceoName = 'Cora';
+    writeFileSync(file, JSON.stringify(offers));
+    const { p } = answering('1', '3');
+    const lines: string[] = [];
+    await runSetup({ ...m.deps(p), out: (l) => lines.push(l) }, parseSetupOptions({ guided: true }, {}));
+    const out = lines.join('\n');
+    expect(out).toContain(
+      `Involvement: ${INVOLVEMENT_WORDS.levels.hands_on.title} for Acme. You can change what comes to you later in Settings > Cora.`,
+    );
+    expect(out).not.toContain('Settings for your CEO');
+  });
+
+  it('says Settings > Ada when the server sends no CEO name', async () => {
+    const m = asking();
+    const { p } = answering('1', '3');
+    const lines: string[] = [];
+    await runSetup({ ...m.deps(p), out: (l) => lines.push(l) }, parseSetupOptions({ guided: true }, {}));
+    expect(lines.join('\n')).toContain('You can change what comes to you later in Settings > Ada.');
+  });
+
   it('asks nothing and writes nothing without a keyboard or with --yes', async () => {
     for (const opts of [{ guided: true }, { yes: true }, { guided: true, yes: true }]) {
       const m = asking();
