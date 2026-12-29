@@ -4,6 +4,17 @@ Test-only change. No product code (apps/server, apps/runner/src, apps/web, packa
 `e2e/tests/*.spec.ts` listed below, one new e2e support helper, `apps/runner/test/fixtures/fake-flow-docker.sh` and
 one new runner unit test for that fixture.
 
+## Who does what
+
+Builders may not edit anything under `e2e/**` (the post-shift guard refuses `builder_edited_e2e`; ledger decision on
+GWP-190: the tester makes those edits in the Test stage). So the work is split:
+
+- **Builder (Build stage):** `apps/runner/test/fixtures/fake-flow-docker.sh` (item 3d) and the new runner unit test
+  `apps/runner/test/fake-flow-docker.test.ts` (item 3e). Run the runner tests that use the fixture, lint, typecheck.
+- **Tester (Test stage), recorded with `aom e2e-change`:** every `e2e/**` change of items 1-7 (operator-loop,
+  public-api-journey, deploy-setup, deploy-setup-journey, runner-command, journeys, desk, shift-start-model specs, and
+  the new `e2e/support/server-events.ts` helper of item 1, or the same wrapper inline as desk-chat.spec.ts has it).
+
 ## The question
 
 Seven Playwright tests fail in the full browser suite (development 986c97e56 + GWP-858 + GWP-862) because the tests
