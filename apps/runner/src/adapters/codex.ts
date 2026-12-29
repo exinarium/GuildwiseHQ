@@ -1643,7 +1643,9 @@ export class CodexAdapter implements RuntimeAdapter {
       { harness },
     );
     if (problem || !harness)
-      throw new Error(`codex_role_refused: ${problem ?? 'the CEO needs the private space of the Guildwise app here'}`);
+      throw new Error(
+        `codex_role_refused: ${problem ?? 'the CEO needs the private space of the Guildwise app here'}`,
+      );
     let ceo: ReturnType<typeof harnessCeoProfile>;
     try {
       ceo = harnessCeoProfile({ ...input, chat });
@@ -2280,7 +2282,9 @@ export class CodexAdapter implements RuntimeAdapter {
     const aomOnly = !o.perms.allowedTools.includes('shell') || o.chat;
     // GWP-652: `aom file` reads with the box's masks only where every command runs in the box and the shell runs only aom
     if (o.readBox && (!aomOnly || seatbelt))
-      throw new Error("codex_role_refused: the read box needs the aom-only shell in the Guildwise app's private space");
+      throw new Error(
+        "codex_role_refused: the read box needs the aom-only shell in the Guildwise app's private space",
+      );
     const authFile = join(codexHome, 'auth.json');
     // GWP-657: every model answer of a session that may only run aom passes the exec gate (aom-only mode)
     const aomOnlyLogin =
@@ -2466,7 +2470,8 @@ export class CodexAdapter implements RuntimeAdapter {
         writeScope,
       );
     // never reached for a path-limited session (refused above), checked again: no unconfined launch
-    if (writeScope) throw new Error("codex_role_refused: path-limited edit needs the Guildwise app's private space");
+    if (writeScope)
+      throw new Error("codex_role_refused: path-limited edit needs the Guildwise app's private space");
     await this.assertCanRun(input.account);
     const { codexHome, own } = this.openSession(input, perms, input.agent.roleKey, false);
     try {

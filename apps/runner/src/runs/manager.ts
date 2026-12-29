@@ -530,9 +530,7 @@ export class RunManager {
     for (const s of p.sources) {
       const repo = await this.deps.findRepo(s.remoteUrlNormalized);
       if (!repo)
-        throw new Error(
-          `there is no local clone of ${s.name} (${s.remoteUrlNormalized}) on this computer`,
-        );
+        throw new Error(`there is no local clone of ${s.name} (${s.remoteUrlNormalized}) on this computer`);
       const commit = await this.resolveCommit(repo.localPath, s.branch);
       if (!commit) throw new Error(`branch "${s.branch}" does not exist in the local clone of ${s.name}`);
       let dir = slug(s.name);

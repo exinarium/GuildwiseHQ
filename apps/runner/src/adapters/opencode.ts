@@ -1115,7 +1115,9 @@ export class OpencodeAdapter implements RuntimeAdapter {
           return { bin: c.bin, args: c.args, env: c.env };
         },
       });
-      process.stderr.write("opencode: started in the Guildwise app's private space (Seatbelt, sandbox-exec)\n");
+      process.stderr.write(
+        "opencode: started in the Guildwise app's private space (Seatbelt, sandbox-exec)\n",
+      );
     } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new OpencodeStreamParser({
       model: input.agent.model,

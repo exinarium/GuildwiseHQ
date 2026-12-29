@@ -325,7 +325,10 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
   /** Installs Codex for the runner user (`runtime-install.ts`); the runner registers it at once. */
   async install(): Promise<Outcome> {
     if (this.def.runtime !== 'codex' || !this.env.installRuntime)
-      return { error: `This Guildwise app cannot install ${this.def.label} from the app.`, code: 'unsupported' };
+      return {
+        error: `This Guildwise app cannot install ${this.def.label} from the app.`,
+        code: 'unsupported',
+      };
     const r = await this.env.installRuntime('codex');
     if (!r.ok) return { error: r.reason, code: 'failed', status: await this.status('') };
     await this.handle?.afterChange();
@@ -344,10 +347,10 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     const key = fields.apiKey?.trim();
     if (!key) return { error: 'Nothing was entered.', code: 'failed' };
     const h = this.handle;
-    if (!h) return { error: `This Guildwise app cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
+    if (!h)
+      return { error: `This Guildwise app cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
     const bin = h.bin();
-    if (!bin)
-      return { error: `${this.def.label} is not installed on this computer.`, code: 'unavailable' };
+    if (!bin) return { error: `${this.def.label} is not installed on this computer.`, code: 'unavailable' };
     const where = this.mainLoginFolder(h);
     if (!where.ok) return { error: where.error, code: 'failed' };
     writeCodexFileStore(
@@ -394,7 +397,8 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     if (method !== want)
       return { error: 'This sign-in cannot be started from here yet.', code: 'unsupported' };
     const h = this.handle;
-    if (!h) return { error: `This Guildwise app cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
+    if (!h)
+      return { error: `This Guildwise app cannot manage ${this.def.label} sign-ins.`, code: 'unsupported' };
     const bin = h.bin();
     if (!bin)
       return {

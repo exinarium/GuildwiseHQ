@@ -270,7 +270,10 @@ export class StorageService {
         if (!force && a.expiresAt - 60_000 > this.now()) return a.accessToken;
         const p = oauthProvider(conn.kind as 'onedrive' | 'google_drive', this.deps.oauthEnv ?? {});
         if (!p)
-          throw new StorageError('invalid', 'This Guildwise app has no sign-in app configured for this storage.');
+          throw new StorageError(
+            'invalid',
+            'This Guildwise app has no sign-in app configured for this storage.',
+          );
         let t: Tokens;
         try {
           t = await refreshTokens(p, a.refreshToken, this.fetchFn, this.now());
@@ -358,7 +361,9 @@ export class StorageService {
           return { discarded: await this.rollbackSubmission(submissionId) };
         }
         default:
-          return { error: storageError('invalid', 'This command is not supported by this Guildwise app version.') };
+          return {
+            error: storageError('invalid', 'This command is not supported by this Guildwise app version.'),
+          };
       }
     } catch (err) {
       return { error: this.typed(err) };

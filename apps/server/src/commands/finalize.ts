@@ -989,7 +989,12 @@ export async function resolveLargeMergeIn(
           actor: userActor(user.id),
           scope,
         },
-        cardMessage(card, { kind: 'system' }, 'system', 'Merge approved on the desk; the Guildwise app is merging.'),
+        cardMessage(
+          card,
+          { kind: 'system' },
+          'system',
+          'Merge approved on the desk; the Guildwise app is merging.',
+        ),
         ...arming,
       ],
       { tx },

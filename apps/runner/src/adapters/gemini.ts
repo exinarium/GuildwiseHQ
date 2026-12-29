@@ -1517,7 +1517,8 @@ export class GeminiAdapter implements RuntimeAdapter {
       return 'the Gemini CLI has no Google Gemini key on this computer for DevOps: add one under Settings > AI accounts > Model keys (the safety box never holds a Google login or a key)';
     // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
     const why = modelRouteProblem(this.devopsModelRoute(agent));
-    if (why) return `the Gemini CLI cannot be carried by the Guildwise app's audited model route for DevOps: ${why}`;
+    if (why)
+      return `the Gemini CLI cannot be carried by the Guildwise app's audited model route for DevOps: ${why}`;
     return null;
   }
 

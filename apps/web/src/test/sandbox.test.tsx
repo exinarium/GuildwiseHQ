@@ -424,7 +424,10 @@ describe('live refresh', () => {
 
 describe('the advice matches the reasons of older and newer Guildwise apps', () => {
   it.each([
-    ['Native Windows: install the runner in WSL2 (docs/RUNNER.md, "Windows: run the runner inside WSL2")', /WSL2/],
+    [
+      'Native Windows: install the runner in WSL2 (docs/RUNNER.md, "Windows: run the runner inside WSL2")',
+      /WSL2/,
+    ],
     [
       'Native Windows: install the Guildwise app in WSL2 (docs/RUNNER.md, section `Windows: run the runner inside WSL2`)',
       /WSL2/,

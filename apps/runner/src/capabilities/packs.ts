@@ -937,8 +937,7 @@ esac
     if (l?.desired.source !== 'authored' || l.sha !== p.sha || !l.dir)
       return { ok: false, error: 'this computer does not hold that revision', bundles: [] };
     this.verify(l);
-    if (l.integrity !== 'ok')
-      return { ok: false, error: 'the files changed on this computer', bundles: [] };
+    if (l.integrity !== 'ok') return { ok: false, error: 'the files changed on this computer', bundles: [] };
     const { tree } = readPackTree(l.dir);
     const body = JSON.stringify({ tree });
     const bundles = [];

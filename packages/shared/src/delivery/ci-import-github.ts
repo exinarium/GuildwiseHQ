@@ -569,7 +569,8 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         blocks.push({
           decision: 'needs_decision',
           kind: 'sudo',
-          detail: "uses sudo: the private space has no root: provide the tool through the computer's toolchains",
+          detail:
+            "uses sudo: the private space has no root: provide the tool through the computer's toolchains",
         });
       if (findSecret(run))
         blocks.push({

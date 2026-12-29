@@ -553,9 +553,7 @@ export async function unlinkWorkstationIn(
         actor,
         scope: { orgId: c.org_id, projectId: c.project_id, audience: 'project' },
       });
-      events.push(
-        cardMessage(c, { kind: 'system' }, 'system', 'Claim released: the computer was unlinked.'),
-      );
+      events.push(cardMessage(c, { kind: 'system' }, 'system', 'Claim released: the computer was unlinked.'));
     }
     // End shifts that were still open on this workstation.
     const open = await rows(

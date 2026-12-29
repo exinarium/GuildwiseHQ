@@ -312,7 +312,11 @@ export function runnerChromiumStatus(
 ): RunnerChromiumStatus {
   const version = o.version === undefined ? runnerPlaywrightVersion() : o.version;
   if (!version)
-    return { supported: false, cause: 'version', reason: "the Guildwise app's playwright-core version is unknown" };
+    return {
+      supported: false,
+      cause: 'version',
+      reason: "the Guildwise app's playwright-core version is unknown",
+    };
   const b = chromiumBuildFor(version, o.platform ?? (process.platform as Platform), o.arch ?? process.arch);
   if (!b.ok)
     return b.reason === 'platform'

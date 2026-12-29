@@ -4748,7 +4748,10 @@ export class ShiftSupervisor {
     if (!mayFetchPinned(msg))
       return { ok: false, error: '`aom fetch-pinned` is for builder and DevOps shifts' } as IpcRpcResponse;
     if (!this.deps.fetchPinned)
-      return { ok: false, error: '`aom fetch-pinned` is not available on this Guildwise app' } as IpcRpcResponse;
+      return {
+        ok: false,
+        error: '`aom fetch-pinned` is not available on this Guildwise app',
+      } as IpcRpcResponse;
     const outDirs = [s.sandbox?.tmp, s.sandbox?.scratch].filter((d): d is string => typeof d === 'string');
     const body = await this.deps.fetchPinned(msg, params, { outDirs });
     const url = body.file.url;
@@ -4920,7 +4923,8 @@ export class ShiftSupervisor {
       installRunning: (dir) => installRunning(dir),
       runRepairCheck: async (input) => {
         const runs = this.deps.runs;
-        if (!runs) return { status: 'error', summary: 'no check private space on this Guildwise app', durationMs: 0 };
+        if (!runs)
+          return { status: 'error', summary: 'no check private space on this Guildwise app', durationMs: 0 };
         const key = `repair-${input.headSha.slice(0, 8)}`;
         const tmps: string[] = [];
         try {
@@ -5517,7 +5521,8 @@ export class ShiftSupervisor {
     params: Record<string, unknown>,
   ): Promise<IpcRpcResponse> {
     const run = s.msg.kind === 'devops' ? s.msg.devops?.run : undefined;
-    if (!this.deps.runs) return { ok: false, error: 'running a branch is not available on this Guildwise app' };
+    if (!this.deps.runs)
+      return { ok: false, error: 'running a branch is not available on this Guildwise app' };
     if (!run || s.msg.kind !== 'devops' || !s.msg.agent.isDevops || !s.msg.devops)
       return { ok: false, error: '`aom run` is only for the DevOps engineer of a "run this branch" request' };
     const asked = typeof params.env === 'string' && params.env ? params.env : run.envId;

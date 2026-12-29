@@ -60,7 +60,9 @@ describe('launchMacScopedBox for a whole CLI', () => {
         sandbox: w.plan,
         missing: () => 'sandbox-exec is missing (macOS only)',
       }),
-    ).rejects.toThrow(/^the Guildwise app's private space on macOS \(Seatbelt\) cannot start here \(sandbox-exec is missing/);
+    ).rejects.toThrow(
+      /^the Guildwise app's private space on macOS \(Seatbelt\) cannot start here \(sandbox-exec is missing/,
+    );
   });
 
   it('still refuses anything hidden from the shell, also for a whole CLI', async () => {

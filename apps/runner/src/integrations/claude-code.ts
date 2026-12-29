@@ -467,7 +467,8 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (instance === '' || instance === MAIN_ACCOUNT)
       return { error: 'Sign in needs an account key.', code: 'unsupported' };
     const registry = this.env.claudeAccounts;
-    if (!registry) return { error: 'This Guildwise app cannot manage additional accounts.', code: 'unsupported' };
+    if (!registry)
+      return { error: 'This Guildwise app cannot manage additional accounts.', code: 'unsupported' };
     const log = this.env.log;
     let account = registry.get(instance);
     if (!account) {

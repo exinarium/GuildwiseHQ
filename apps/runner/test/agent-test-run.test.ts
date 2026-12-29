@@ -149,9 +149,7 @@ describe('testFilesRpc', () => {
       expect(sent).toEqual([]);
     }
     const { input } = base({ worktree: w.root, health: health('no cgroup delegation') });
-    expect((await testFilesRpc(input)).error).toContain(
-      'the test service is not available on this computer',
-    );
+    expect((await testFilesRpc(input)).error).toContain('the test service is not available on this computer');
   });
 });
 

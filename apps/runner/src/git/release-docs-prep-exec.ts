@@ -206,7 +206,9 @@ export function sandboxedDocsPrepExec(deps: DocsPrepSandboxDeps): DocsPrepExecFa
         throw refused(`may run ${cmd} only inside its worktree or scratch folder, not in ${opts.cwd}`);
       const platform = deps.platform ?? process.platform;
       if (platform !== 'linux')
-        throw refused(`needs the private space (Linux bubblewrap) to run ${cmd}; this computer runs ${platform}`);
+        throw refused(
+          `needs the private space (Linux bubblewrap) to run ${cmd}; this computer runs ${platform}`,
+        );
       if (!(await deps.launcher.sandboxAvailable()))
         throw refused(
           `cannot run ${cmd}: the private space (bubblewrap) is not available or cannot start here (install bubblewrap: \`apt install bubblewrap\`)`,
@@ -231,7 +233,8 @@ export function sandboxedDocsPrepExec(deps: DocsPrepSandboxDeps): DocsPrepExecFa
           `release prep ${label}: ${[cmd, ...args.slice(0, 4)].join(' ')}${args.length > 4 ? ' …' : ''} (sandboxed: bwrap)`,
         );
         const r = await spawn(c.cmd, c.args, { cwd, env, timeoutMs: opts.timeoutMs });
-        if (r.spawnError) throw refused(`could not start the private space (bubblewrap) for ${cmd}: ${r.spawnError}`);
+        if (r.spawnError)
+          throw refused(`could not start the private space (bubblewrap) for ${cmd}: ${r.spawnError}`);
         const first = r.stderr.split('\n').find((l) => l.trim() !== '') ?? '';
         if (r.exitCode !== 0 && !r.timedOut && first.startsWith('bwrap: '))
           throw refused(`could not start ${cmd} in the private space: ${first.trim()}`);

@@ -170,7 +170,9 @@ describe('browser tool status on macOS', () => {
     const r2 = browserToolStatus(missing, mac);
     expect(r2).toEqual({
       ready: false,
-      reason: expect.stringMatching(/not in \/b yet \(the Guildwise app installs it on start; `guildwise-runner/),
+      reason: expect.stringMatching(
+        /not in \/b yet \(the Guildwise app installs it on start; `guildwise-runner/,
+      ),
     });
     const both = browserToolStatus(missing, noSandboxExec);
     expect(both.ready).toBe(false);

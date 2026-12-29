@@ -2,7 +2,14 @@
 // Pure: the caller reads the file and passes the TypeScript module, so this needs no file system.
 import type * as TS from 'typescript';
 import type { AllowEntry, Scope, ScopeEntry } from './core-scope.ts';
-import { type HumanText, htmlTexts, humanTexts, markdownTexts, powerShellTexts, shellTexts } from './extract.ts';
+import {
+  type HumanText,
+  htmlTexts,
+  humanTexts,
+  markdownTexts,
+  powerShellTexts,
+  shellTexts,
+} from './extract.ts';
 import { findOldWords, type OldWordHit } from './words.ts';
 
 /** The most specific scope entry that holds a file (relative path, with `/`), if any. */

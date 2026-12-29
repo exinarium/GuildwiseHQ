@@ -52,7 +52,8 @@ export async function setGatewayBackend(
   };
   const bad = validateBackendFields('gateway', fields, { endpoints: deps.store.endpoints() });
   if (bad) return { ok: false, error: bad };
-  if (!deps.publicKey.publicKey) return { ok: false, error: 'this Guildwise app cannot seal keys: update it' };
+  if (!deps.publicKey.publicKey)
+    return { ok: false, error: 'this Guildwise app cannot seal keys: update it' };
   const generation = Math.floor((deps.now ?? Date.now)() / 1000);
   const ciphertext = await sealProviderKey(deps.publicKey.publicKey, JSON.stringify(fields), {
     scope: 'workstation',

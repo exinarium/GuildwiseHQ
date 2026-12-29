@@ -465,7 +465,8 @@ async function buildOne(i: ImageRunInput, im: PostMergeImageJob, base: Base): Pr
             ...base,
             name,
             outcome: 'skipped',
-            reason: 'compose services are not built by this Guildwise app yet: describe the image as a Dockerfile',
+            reason:
+              'compose services are not built by this Guildwise app yet: describe the image as a Dockerfile',
             durationMs: 0,
           } as PostMergeImageResult)
         : {

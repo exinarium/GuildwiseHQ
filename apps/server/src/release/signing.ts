@@ -478,12 +478,7 @@ export async function applyReleasePrepareResult(
   error: string | undefined,
 ): Promise<void> {
   if (ok) return completeCommand(ctx.pool, commandId, true, undefined, ctx.clock.now());
-  await failCommandFinal(
-    ctx.pool,
-    commandId,
-    error || 'packaging failed on the computer',
-    ctx.clock.now(),
-  );
+  await failCommandFinal(ctx.pool, commandId, error || 'packaging failed on the computer', ctx.clock.now());
 }
 
 // ---------------------------------------------------------------- route 1: the workstation holding the key

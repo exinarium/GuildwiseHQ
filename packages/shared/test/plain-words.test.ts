@@ -232,11 +232,7 @@ describe('findOldWords', () => {
   });
 
   it('box: only the box agents work in, never a part of a page', () => {
-    for (const t of [
-      'the runner\'s harness box cannot start',
-      'the sealed test box',
-      "an agent's box",
-    ])
+    for (const t of ["the runner's harness box cannot start", 'the sealed test box', "an agent's box"])
       expect(
         findOldWords(t).map((h) => h.old),
         t,

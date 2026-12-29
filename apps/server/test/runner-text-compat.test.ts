@@ -19,7 +19,11 @@ describe('texts the server compares accept the old and the new words', () => {
   });
 
   it('any other turn error is not retried', () => {
-    for (const error of ['agent failed', 'the claude process exited with code 1', 'the Guildwise app stopped early'])
+    for (const error of [
+      'agent failed',
+      'the claude process exited with code 1',
+      'the Guildwise app stopped early',
+    ])
       expect(isTransientTurnError(error), error).toBe(false);
   });
 

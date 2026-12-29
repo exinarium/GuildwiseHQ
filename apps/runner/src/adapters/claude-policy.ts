@@ -1573,13 +1573,19 @@ export function sandboxState(
   pathVar?: string,
 ): SandboxState {
   if (cfg.sandbox === 'off')
-    return { state: 'unsandboxed', reason: '`sandbox` is set to "off" in the settings of the Guildwise app (config.json)' };
+    return {
+      state: 'unsandboxed',
+      reason: '`sandbox` is set to "off" in the settings of the Guildwise app (config.json)',
+    };
   const missing = sandboxMissing(platform, pathVar);
   if (!missing)
     return { state: 'enforced', reason: platform === 'darwin' ? 'macOS Seatbelt' : 'bubblewrap + socat' };
   const advice = missingAdvice(platform, missing);
   if (cfg.sandbox === 'best_effort' && cfg.allowUnsandboxed)
-    return { state: 'unsandboxed', reason: `${advice}; running outside the private space because allowUnsandboxed is set` };
+    return {
+      state: 'unsandboxed',
+      reason: `${advice}; running outside the private space because allowUnsandboxed is set`,
+    };
   return {
     state: 'unavailable',
     reason:

@@ -6,6 +6,7 @@ import { oldWordsPattern, scanFile, scopeEntryFor } from '@aom/shared/plain-word
 import type { Command } from 'commander';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { ALLOW, SCOPE } from '../../../packages/shared/src/plain-words/core-scope.ts';
 import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
 import { appsList } from '../src/apps/cli.ts';
 import { loadConfig } from '../src/config.ts';
@@ -24,7 +25,6 @@ import {
 import { involvementQuestionLines, safetyQuestionLines } from '../src/setup/trust.ts';
 import { belowFloor } from '../src/update/floor.ts';
 import { acceptablePin } from '../src/update/verify.ts';
-import { ALLOW, SCOPE } from '../../../packages/shared/src/plain-words/core-scope.ts';
 import { admin, fakeSystem } from './admin/fake-system.ts';
 
 /** Old words a person must not read in the Guildwise app's messages. */

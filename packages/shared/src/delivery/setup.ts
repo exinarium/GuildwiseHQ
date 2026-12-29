@@ -738,7 +738,9 @@ function validateReleaseCopyShape(hosting: SetupEnv['hosting'], steps: DeploySte
     return out;
   }
   if (!kinds.includes('build_image_local')) {
-    out.push('Copying the signed release of the Guildwise app needs the step that builds the image on this computer.');
+    out.push(
+      'Copying the signed release of the Guildwise app needs the step that builds the image on this computer.',
+    );
     return out;
   }
   if (kinds.indexOf('build_image_local') < at) out.push(before);
