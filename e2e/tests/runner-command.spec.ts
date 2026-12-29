@@ -21,7 +21,8 @@ const OWNER = {
 };
 
 const PLACEHOLDER = '<runner command>';
-const HELP = /The command is guildwise-runner \(guildwise-runner-<name> for a named install\) on a computer set up with a recent version of the Guildwise app/;
+const HELP =
+  /The command is guildwise-runner \(guildwise-runner-<name> for a named install\) on a computer set up with a recent version of the Guildwise app/;
 
 type Local = { cli?: string; shortCli?: string };
 type Frame = { type: string; id: string; [k: string]: unknown };
