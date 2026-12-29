@@ -858,7 +858,7 @@ test("agent output: WhatsApp sends from the owner's workstation; a guest may not
   await row.getByTestId('test-delivery').click();
   // pending while the workstation sends; a quick answer is shown at once
   await expect(row.getByTestId('test-result')).toContainText(
-    /\+27821234567: (sent to the workstation; the result appears in the history|failed: WhatsApp is not connected on this workstation)/,
+    /\+27821234567: (sent to the workstation; the result appears in the history|failed: WhatsApp is not connected on this computer)/,
   );
   const run = await waitFor(
     "the workstation's answer",
@@ -867,7 +867,7 @@ test("agent output: WhatsApp sends from the owner's workstation; a guest may not
     30_000,
   );
   expect(run.trigger).toBe('test');
-  expect(run.error).toContain('WhatsApp is not connected on this workstation');
+  expect(run.error).toContain('WhatsApp is not connected on this computer');
   // the run keeps no message text, and the command's payload is emptied once answered
   expect(run.delivery).toMatchObject({ kind: 'runner', channel: 'whatsapp', destination: 0 });
   expect(JSON.stringify(run.delivery)).not.toContain('Test delivery');
@@ -879,7 +879,7 @@ test("agent output: WhatsApp sends from the owner's workstation; a guest may not
   for (const cmd of cmds) expect(cmd.payload).toEqual({});
   await row.getByTestId('toggle-history').click();
   await expect(row.getByTestId('run-row').first()).toContainText(
-    'WhatsApp is not connected on this workstation',
+    'WhatsApp is not connected on this computer',
   );
 
   // a guest of the project may edit the automation, but not where the owner's WhatsApp account sends to
@@ -974,7 +974,7 @@ test("agent output: a Google Sheet from the wizard is sent by the owner's workst
   const row = page.getByTestId('schedule-Result to a sheet');
   await row.getByTestId('test-delivery').click();
   await expect(row.getByTestId('test-result')).toContainText(
-    /(sent to the workstation; the result appears in the history|failed: Google Sheets is not connected on this workstation)/,
+    /(sent to the workstation; the result appears in the history|failed: Google Sheets is not connected on this computer)/,
   );
   const run = await waitFor(
     "the workstation's answer",
@@ -983,7 +983,7 @@ test("agent output: a Google Sheet from the wizard is sent by the owner's workst
     30_000,
   );
   expect(run.trigger).toBe('test');
-  expect(run.error).toContain('Google Sheets is not connected on this workstation');
+  expect(run.error).toContain('Google Sheets is not connected on this computer');
   expect(run.delivery).toMatchObject({ kind: 'runner', channel: 'google_sheet', destination: 0 });
   expect(JSON.stringify(run.delivery)).not.toContain('Test delivery');
   const cmds = await q<any>(
@@ -993,7 +993,7 @@ test("agent output: a Google Sheet from the wizard is sent by the owner's workst
   for (const cmd of cmds) expect(cmd.payload).toEqual({});
   await row.getByTestId('toggle-history').click();
   await expect(row.getByTestId('run-row').first()).toContainText(
-    'Google Sheets is not connected on this workstation',
+    'Google Sheets is not connected on this computer',
   );
 
   // a guest may not point the owner's service account at another sheet
