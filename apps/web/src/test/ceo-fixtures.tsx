@@ -4,7 +4,28 @@ import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { Ceo } from '../pages/Ceo.tsx';
+
+/**
+ * A query client that already knows the signed-in person, so a component that shows the CEO's name sends no
+ * `/api/auth/me` request (tests that count requests stay exact). `null`: nobody signed in, the name is Ada.
+ */
+export function clientWithMe(me: unknown = null, qc?: QueryClient): QueryClient {
+  const client =
+    qc ?? new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  client.setQueryData(meKey, me);
+  client.setQueryDefaults(meKey, { staleTime: Number.POSITIVE_INFINITY });
+  return client;
+}
+
+/** A `render` wrapper for components that need only the signed-in person (the CEO's name). */
+export function withMe(me: unknown = null) {
+  const qc = clientWithMe(me);
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  );
+}
 
 export const U = (n: number) => `0192f3a0-0000-7000-8000-0000000000${String(n).padStart(2, '0')}`;
 

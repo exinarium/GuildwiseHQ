@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { AiPlanCard } from '../components/crew/AiPlanCard.tsx';
 import { CrewPicker, crewSummary } from '../components/crew/CrewPicker.tsx';
+import { withMe } from './ceo-fixtures.tsx';
 
 const claude3: AiSeats = { state: 'known', seats: 3, label: 'Claude' };
 
@@ -86,6 +87,7 @@ describe('crew picker and the seat warning', () => {
       <MemoryRouter>
         <CrewPicker value="solo" onChange={onChange} seats={claude3} />
       </MemoryRouter>,
+      { wrapper: withMe() },
     );
     await userEvent.setup().click(screen.getByRole('radio', { name: /Full crew/ }));
     expect(onChange).toHaveBeenCalledWith('full');
