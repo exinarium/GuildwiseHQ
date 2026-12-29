@@ -404,6 +404,14 @@ export const SESSION_TOOLS_DENIED = [
 ];
 
 /**
+ * Claude Code tools no session of the runner uses: over 10,324 sessions Workflow was never called and ReportFindings 9
+ * times, yet their definitions cost about 8,300 and 900 tokens of every session's context. A bare-name deny removes a
+ * tool from the model's context; an older Claude Code that does not know a name only warns at start. A cost rule, not a
+ * safety rule (those are SESSION_TOOLS_DENIED).
+ */
+export const UNUSED_TOOLS_DENIED = ['Workflow', 'ReportFindings'];
+
+/**
  * The stash list is shared by every worktree of a clone, and repository hygiene keeps the user's saved work there: an
  * agent may stash and `git stash apply` its own changes, but never drop, pop or clear an entry.
  */
@@ -429,6 +437,7 @@ export const GIT_PUSH_DENIED = [
 
 const ALWAYS_DENIED = [
   ...SESSION_TOOLS_DENIED,
+  ...UNUSED_TOOLS_DENIED,
   ...GIT_PUSH_DENIED,
   'Bash(git reset --hard:*)',
   ...STASH_REMOVING_DENIED,
@@ -995,6 +1004,7 @@ function buildDevopsSettings(
   ];
   const deny = [
     ...SESSION_TOOLS_DENIED,
+    ...UNUSED_TOOLS_DENIED,
     // git push is allowed (owner decision): it keeps the vaults in sync across workstations with the user's git
     // credentials. Creating a new repository still goes through `aom repo create`.
     // With the guard attached, deletes are the guard's to judge (deleteRoots). A `Bash(rm -rf /*)` deny matches every
@@ -1185,6 +1195,7 @@ export function buildDevopsBoxSettings(
       'NotebookEdit',
       'mcp__*',
       ...SESSION_TOOLS_DENIED,
+      ...UNUSED_TOOLS_DENIED,
       ...(ctx.policyDir ? policyDirDenies(ctx.policyDir) : []),
       // the user's own Claude login and accounts: never readable from the box
       ...['.claude', '.claude.json'].flatMap((f) => {
