@@ -123,7 +123,7 @@ export function HeldApproveControls({
                 {live2.passkey
                   ? `, valid until ${new Date(live2.passkey.expiresAt).toLocaleTimeString()}`
                   : ''}
-                . The workstation's own Approvals page shows the same code.
+                . The computer's own Approvals page shows the same code.
               </p>
             )}
           </div>
