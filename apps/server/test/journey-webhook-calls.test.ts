@@ -139,7 +139,7 @@ describe('outbound webhook step', () => {
 
   it('a runner refusal (a private target: no HTTP status, not retryable) fails the call after one try, keeps the reason and follows the failed handoff; a later sweep sends nothing', async () => {
     const reason =
-      'the address is on this workstation or its private network, which webhooks may not reach unless the workstation owner allowed it';
+      'the address is on this computer or its private network, which webhooks may not reach unless the owner of the computer allowed it';
     const id = await start(
       await create(
         [call({ url: 'http://127.0.0.1:4555/flaky' }), manual('after'), manual('failed')],

@@ -202,7 +202,7 @@ describe('delivery.send on the runner', () => {
     });
     expect(r).toEqual({
       ok: false,
-      error: 'WhatsApp is not connected on this workstation',
+      error: 'WhatsApp is not connected on this computer',
       retryable: false,
     });
     expect(lines.join('\n')).not.toContain('SECRET BODY');

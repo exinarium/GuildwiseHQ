@@ -312,7 +312,7 @@ export async function applyDeliverySendResult(
   const outcome: AttemptResult = !ok
     ? {
         ok: false,
-        error: (error ?? 'the workstation could not send').slice(0, 500),
+        error: (error ?? 'the computer could not send').slice(0, 500),
         retryable: true,
         durationMs: 0,
       }

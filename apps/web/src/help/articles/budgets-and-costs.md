@@ -21,7 +21,7 @@ You can see costs in several places:
 
 ## The Costs page {#costs-page}
 
-Open it from **Costs** in the sidebar. It covers the range you pick (**This month**, **Last 30 days**, **Last month**, or **From** and **To**), and the **Project** filter.
+Open it from **Settings** > **More pages** > **Costs** (under Organization; Owner and Admin), or search for it (Ctrl K). It covers the range you pick (**This month**, **Last 30 days**, **Last month**, or **From** and **To**), and the **Project** filter.
 
 - **Total spend** and **Org overhead**: overhead is spend on chats and BA work outside a project.
 - **By day**, **By project**, **By agent** and **By model**: each with spend, tokens and share.
@@ -54,7 +54,7 @@ Members who are not Owner or Admin see the progress but cannot change the budget
 
 To change how costs appear:
 
-1. Go to **Costs** (sidebar: Organization; Owner and Admin).
+1. Go to **Costs** (**Settings** > **More pages**, under Organization; Owner and Admin).
 2. Open the **Currency and prices** panel (the prices used for the estimates are listed under it).
 3. Enter the **Currency** code (e.g., `EUR`) and the rate ("units per 1 USD"; e.g., `0.92` for euros), then click **Save currency**.
 
