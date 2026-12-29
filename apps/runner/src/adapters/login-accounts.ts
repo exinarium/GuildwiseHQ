@@ -527,7 +527,7 @@ export function swapMainLoginAccount(
   const cfg = loadConfig(configPath);
   const cur = cfg.runtimes[def.runtime];
   const acct = cur?.accounts.find((a) => a.key === key);
-  if (!cur || !acct) return { ok: false, error: `there is no account ${key} on this workstation` };
+  if (!cur || !acct) return { ok: false, error: `there is no account ${key} on this computer` };
   const acctRoot = expandHome(acct.loginDir ?? `~/${def.ownedDirName(key)}`, home);
   const newMainFolder = def.loginFolder(acctRoot);
   const oldRoot = def.rootOfLoginFolder(resolve(currentMainFolder));
@@ -585,7 +585,7 @@ export function ensureLoginAccount(
       } catch {
         // not supported everywhere
       }
-      writeFileSync(join(root, OWNER_MARKER), `created by the Guildwise runner for account ${key}\n`, {
+      writeFileSync(join(root, OWNER_MARKER), `created by the Guildwise app for account ${key}\n`, {
         mode: 0o600,
       });
     }

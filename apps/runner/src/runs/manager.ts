@@ -221,13 +221,13 @@ export interface RunCaller {
 
 /** `checkLaunch({ requireSandbox: true })` when the step would run outside the sandbox. */
 export const CI_SANDBOX_REQUIRED =
-  'CI checks run only in the sandbox, and the sandbox (bubblewrap) is not available on this workstation';
+  'CI checks run only in the private space, and the private space (bubblewrap) is not available on this computer';
 
 const DOCKER_CMDS = new Set(['docker', 'docker-compose', 'podman', 'podman-compose']);
 /** The user-bus variables `systemd-run --user` needs and a sandboxed service must not inherit. */
 const SCOPE_ONLY_ENV = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
 const sandboxNote = (k: 'sandboxed' | 'docker' | 'off'): string =>
-  k === 'sandboxed' ? '' : k === 'docker' ? ' (outside the sandbox: Docker)' : ' (no sandbox)';
+  k === 'sandboxed' ? '' : k === 'docker' ? ' (outside the private space: Docker)' : ' (no private space)';
 const isDockerCommand = (cmd: string[]): boolean =>
   DOCKER_CMDS.has(basename(cmd[0] ?? '')) || (cmd[1] === 'compose' && basename(cmd[0] ?? '') === 'docker');
 
@@ -315,7 +315,7 @@ export class RunManager {
           this.watch(env, svc);
         } else if (svc.state !== 'stopped' && svc.state !== 'failed') {
           svc.state = 'exited';
-          svc.lastError = 'the process was gone when the runner restarted';
+          svc.lastError = 'the process was gone when the Guildwise app restarted';
         }
       }
       if (env.state === 'stopping') {
@@ -324,7 +324,7 @@ export class RunManager {
         // the runner went down while the plan was being replayed: hand over to the DevOps engineer
         await this.replayFailed(
           env,
-          'The runner restarted while the saved plan was being replayed.',
+          'The Guildwise app restarted while the saved plan was being replayed.',
           '',
           false,
         );
@@ -333,10 +333,10 @@ export class RunManager {
           env,
           'stopped',
           'runner_restarted',
-          'The runner restarted and the services were not running any more.',
+          'The Guildwise app restarted and the services were not running any more.',
         );
       } else {
-        env.activity = alive ? 'runner restarted: services re-adopted' : env.activity;
+        env.activity = alive ? 'the Guildwise app restarted: services re-adopted' : env.activity;
         this.recompute(env);
         this.save(env);
       }
@@ -441,7 +441,7 @@ export class RunManager {
     const limit = this.deps.maxEnvironments();
     return {
       ok: false,
-      error: `this workstation already runs ${live.length} environment${live.length === 1 ? '' : 's'} (limit ${limit}); stop one first`,
+      error: `this computer already runs ${live.length} environment${live.length === 1 ? '' : 's'} (limit ${limit}); stop one first`,
       code: ENV_LIMIT_CODE,
       live: live.length,
       limit,
@@ -530,9 +530,7 @@ export class RunManager {
     for (const s of p.sources) {
       const repo = await this.deps.findRepo(s.remoteUrlNormalized);
       if (!repo)
-        throw new Error(
-          `there is no local clone of ${s.name} (${s.remoteUrlNormalized}) on this workstation`,
-        );
+        throw new Error(`there is no local clone of ${s.name} (${s.remoteUrlNormalized}) on this computer`);
       const commit = await this.resolveCommit(repo.localPath, s.branch);
       if (!commit) throw new Error(`branch "${s.branch}" does not exist in the local clone of ${s.name}`);
       let dir = slug(s.name);
@@ -620,8 +618,8 @@ export class RunManager {
     const root = resolve(this.deps.paths.worktrees);
     const wt = resolve(rc.cardWorktreePath);
     if (wt !== root && !wt.startsWith(`${root}/`) && !wt.startsWith(`${root}\\`))
-      throw new Error("the card worktree is not inside this runner's worktrees folder");
-    if (!existsSync(wt)) throw new Error('the card worktree does not exist on this workstation');
+      throw new Error("the card worktree is not inside this Guildwise app's worktrees folder");
+    if (!existsSync(wt)) throw new Error('the card worktree does not exist on this computer');
     env.activity = 'rebasing the card branch';
     this.save(env);
     this.report(env);
@@ -1120,7 +1118,7 @@ export class RunManager {
     if (!env)
       return {
         ok: false,
-        error: 'this workstation does not know the environment (any more): start it again',
+        error: 'this computer does not know the environment (any more): start it again',
       };
     if (!env.plan)
       return {
@@ -1339,7 +1337,7 @@ export class RunManager {
     caller: RunCaller,
   ): Promise<IpcRpcResponse> {
     const env = this.envs.get(envId);
-    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this workstation' };
+    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this computer' };
     if (env.requestId && env.requestId !== caller.requestId)
       return { ok: false, error: 'this environment belongs to another DevOps request' };
     // After a failed replay the environment has no request yet: the DevOps engineer the server filed for it takes over
@@ -1356,7 +1354,7 @@ export class RunManager {
       if (env.replaying)
         return {
           ok: false,
-          error: 'the runner is replaying the saved plan; wait until it has finished or failed',
+          error: 'the Guildwise app is replaying the saved plan; wait until it has finished or failed',
         };
       if (!isLiveEnv(env) || env.state === 'stopping')
         return {
@@ -1397,7 +1395,7 @@ export class RunManager {
       `Expires: ${env.ttlAt}`,
       `Port range for allocated ports: ${env.portRange.from}-${env.portRange.to} (a service's default port is used when it is free)`,
       runDockerLine(dockerOf(env), cliHint) ?? 'Docker: not allowed',
-      'Steps and services run in the runner sandbox: host network, writes only to the worktrees below, the shared package caches and a private /tmp (HOME is /tmp/home); credential folders and the runner data are unreadable.',
+      "Steps and services run in the Guildwise app's private space: host network, writes only to the worktrees below, the shared package caches and a private /tmp (HOME is /tmp/home); credential folders and the Guildwise app data are unreadable.",
       'Repositories (detached run worktrees, no branch; your own commands may read and build there):',
       ...env.sources.map(
         (s) =>
@@ -1525,7 +1523,7 @@ export class RunManager {
     if (await this.launcher.sandboxAvailable()) return 'sandboxed';
     if (cfg.mode === 'best_effort' && cfg.allowUnsandboxed) return 'off';
     throw new Error(
-      'the service sandbox (bubblewrap) is not available on this workstation: install bubblewrap (apt install bubblewrap), or allow unsandboxed runs in the runner config (sandbox "best_effort" with allowUnsandboxed)',
+      'the private space for services (bubblewrap) is not available on this computer: install bubblewrap (`apt install bubblewrap`), or allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)',
     );
   }
 
@@ -1909,7 +1907,7 @@ export class RunManager {
       return {
         ok: true,
         result: {
-          message: `Step "${s.name}" is still running (the runner keeps going). Check with \`aom run status\` or wait with \`aom run step --name "${s.name}" --wait\`.${tail ? `\nLast output:\n${tail}` : ''}`,
+          message: `Step "${s.name}" is still running (the Guildwise app keeps going). Check with \`aom run status\` or wait with \`aom run step --name "${s.name}" --wait\`.${tail ? `\nLast output:\n${tail}` : ''}`,
           exitCode: 3,
         },
       };
@@ -2449,7 +2447,7 @@ export class RunManager {
       return {
         ok: true,
         result: {
-          message: `Service "${svc.def.name}" is still starting (the runner keeps checking, up to ${svc.def.startTimeoutSec} s). Check with \`aom run status\`.${tail ? `\nLast output:\n${tail}` : ''}`,
+          message: `Service "${svc.def.name}" is still starting (the Guildwise app keeps checking, up to ${svc.def.startTimeoutSec} s). Check with \`aom run status\`.${tail ? `\nLast output:\n${tail}` : ''}`,
           exitCode: 3,
         },
       };
@@ -2808,7 +2806,7 @@ export class RunManager {
     return {
       ok: true,
       result: {
-        message: `Ready. The plan was saved for this project on this workstation.${urls.length ? `\n${urls.join('\n')}` : ''}\nNow end the request with \`aom devops-done\`; the services keep running.`,
+        message: `Ready. The plan was saved for this project on this computer.${urls.length ? `\n${urls.join('\n')}` : ''}\nNow end the request with \`aom devops-done\`; the services keep running.`,
         exitCode: 0,
       },
     };
@@ -2887,7 +2885,7 @@ export class RunManager {
     params: Record<string, unknown>,
   ): Promise<IpcRpcResponse> {
     const env = this.envs.get(envId);
-    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this workstation' };
+    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this computer' };
     if (method === 'env.logs') return this.logs(env, params);
     if (!isLiveEnv(env)) return { ok: false, error: `the environment is ${env.state}` };
     const r = await this.restart({ envId, update: false, ttlAt: env.ttlAt, revive: false });

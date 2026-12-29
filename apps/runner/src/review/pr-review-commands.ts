@@ -186,7 +186,7 @@ export class PrReviewCommands {
         outcome: 'failed',
         durationMs: 0,
         code: 'runtime_unavailable',
-        error: `${payload.runtime} is not set up on this workstation`,
+        error: `${payload.runtime} is not set up on this computer`,
         retryable: true,
       };
     return runPrReview(
@@ -198,7 +198,7 @@ export class PrReviewCommands {
         signal,
         heads: async (p) => {
           const repo = await e.findRepo(p.remoteUrlNormalized);
-          if (!repo) throw new Error('this workstation has no clone of the repository');
+          if (!repo) throw new Error('this computer has no clone of the repository');
           this.clones.set(p.remoteUrlNormalized, repo.localPath);
           if (p.replay) {
             // an already merged pull request: the head is pinned and the base comes from the merge commit

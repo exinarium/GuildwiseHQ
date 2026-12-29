@@ -2,9 +2,11 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SHIFT_LIMIT_SOURCE_LABEL } from '@aom/shared';
-import { oldWordsPattern } from '@aom/shared/plain-words';
+import { oldWordsPattern, scanFile, scopeEntryFor } from '@aom/shared/plain-words';
 import type { Command } from 'commander';
+import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { ALLOW, SCOPE } from '../../../packages/shared/src/plain-words/core-scope.ts';
 import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
 import { appsList } from '../src/apps/cli.ts';
 import { loadConfig } from '../src/config.ts';
@@ -261,5 +263,104 @@ describe('plain words: what the Guildwise app shows people', () => {
       .map((s) => ({ s, words: oldWordsIn(s) }))
       .filter((h) => h.words.length > 0);
     expect(hits).toEqual([]);
+  });
+});
+
+/** The files whose error and status texts reach a card, the Desk, a web page or a person's terminal. */
+const MESSAGE_FILES = [
+  'git/release-facts.ts',
+  'git/sync-service.ts',
+  'git/release-format.ts',
+  'git/release-docs-prep-exec.ts',
+  'vaults/manager.ts',
+  'checks/agent-test-run.ts',
+  'runner.ts',
+  'runs/manager.ts',
+  'shifts/supervisor.ts',
+  'sandbox/path-limited.ts',
+  'health/role-smoke.ts',
+  'ceo/turn-files.ts',
+  'adapters/codex.ts',
+  'adapters/gemini.ts',
+  'adapters/opencode.ts',
+  'adapters/claude-code.ts',
+  'adapters/claude-policy.ts',
+  'adapters/claude-account-provision.ts',
+  'adapters/harness-box.ts',
+  'adapters/harness-session.ts',
+  'integrations/claude-code.ts',
+  'integrations/login-runtimes.ts',
+  'integrations/mcp.ts',
+  'integrations/jira.ts',
+  'integrations/poll.ts',
+  'browser/status.ts',
+  'capabilities/packs.ts',
+  'external/github.ts',
+  'repo/access.ts',
+  'repo/create.ts',
+  'forge/github.ts',
+  'review/pr-review-commands.ts',
+  'sessions/registry.ts',
+  'storage/local.ts',
+  'storage/errors.ts',
+  'storage/service.ts',
+  'storage/vault.ts',
+  'capabilities/registry.ts',
+  'capabilities/pack-credentials.ts',
+  'direct/store.ts',
+  'direct/backend-cli.ts',
+  'direct/office-key.ts',
+  'secrets/targets.ts',
+  'adapters/claude-main-swap.ts',
+  'adapters/login-accounts.ts',
+  'repo/clone.ts',
+  'repo/local.ts',
+  'git/empty-repo.ts',
+  'git/ci-sources.ts',
+  'forge/commit-status.ts',
+  'delivery/exec.ts',
+  'delivery/commit-probe.ts',
+  'review/run.ts',
+  'review/post.ts',
+  'toolchain/extras.ts',
+  'toolchain/registry.ts',
+  'toolchain/playwright.ts',
+  'transcript/fetch.ts',
+  'box/bwrap.ts',
+  'relay/config.ts',
+  'external/outbound.ts',
+  'integrations/index.ts',
+  'integrations/github.ts',
+  'checks/post-merge-images.ts',
+].map((f) => `apps/runner/src/${f}`);
+
+const REPO = join(import.meta.dirname, '../../..');
+
+describe('plain words: the message texts of the Guildwise app', () => {
+  it('every message file is in the scope of the plain-words check', () => {
+    expect(MESSAGE_FILES.filter((rel) => !scopeEntryFor(rel, SCOPE))).toEqual([]);
+  });
+
+  it.each(MESSAGE_FILES)('%s has no old word outside the allow-list', (rel) => {
+    const { findings } = scanFile(ts, rel, readFileSync(join(REPO, rel), 'utf8'), SCOPE, ALLOW);
+    expect(findings.map((f) => `${f.line}: ${f.hit.old} in "${f.text.trim()}"`)).toEqual([]);
+  });
+
+  it('an old word put back into a message is found', () => {
+    const rel = 'apps/runner/src/vaults/manager.ts';
+    const code = readFileSync(join(REPO, rel), 'utf8');
+    expect(code).toContain('is not configured on this computer');
+    const back = code.replace('is not configured on this computer', 'is not configured on this workstation');
+    const { findings } = scanFile(ts, rel, back, SCOPE, ALLOW);
+    expect(findings.map((f) => f.hit.old)).toContain('workstation');
+  });
+
+  it('each allow-list entry of these files has a reason and is still needed', () => {
+    for (const [i, a] of ALLOW.entries()) {
+      if (!MESSAGE_FILES.includes(a.file)) continue;
+      expect(a.reason.trim(), a.text).not.toBe('');
+      const { usedAllow } = scanFile(ts, a.file, readFileSync(join(REPO, a.file), 'utf8'), SCOPE, ALLOW);
+      expect(usedAllow, a.text).toContain(i);
+    }
   });
 });

@@ -278,7 +278,7 @@ describe('the voice check', () => {
   });
   it('fails when the environment selects another voice', () => {
     expect(checkVideoVoice({ available: true, label: 'Piper en_GB-cori-high' }, lib, 'ws')).toMatch(
-      /^voice unavailable: the workstation's environment selects Piper/,
+      /^voice unavailable: the computer's environment selects Piper/,
     );
   });
   it('passes on the same installed voice', () => {

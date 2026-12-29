@@ -219,7 +219,7 @@ describe('Write changelog: dispatch', () => {
     const run = await latest();
     expect(run.status).toBe('failed');
     expect(run.failed.error).toMatch(
-      /^Write changelog: no agent on .+ can write the changelog entries\. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that workstation \(not paused\)\. Bring it back \(or turn the step off\), then Retry prep\. Or write the entries under ## \[Unreleased\] by hand and Skip prep\.$/,
+      /^Write changelog: no agent on .+ can write the changelog entries\. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that computer \(not paused\)\. Bring it back \(or turn the step off\), then Retry prep\. Or write the entries under ## \[Unreleased\] by hand and Skip prep\.$/,
     );
     expect((await tasks())[0].code).toBe('no_writer');
     expect((await cmds()).map(stepTag)).toEqual(['analyse']);

@@ -174,7 +174,7 @@ export async function resolveOutboundIn(
         card,
         { kind: 'system' },
         'system',
-        `The update for ${draft.external_key} was approved${edited ? ' (edited)' : ''}; your workstation posts it.`,
+        `The update for ${draft.external_key} was approved${edited ? ' (edited)' : ''}; your computer posts it.`,
       ),
     ],
     { tx },

@@ -244,9 +244,9 @@ export async function applyIntegrationCommandResult(
   const failure =
     res.error ??
     (!ok
-      ? (error ?? 'the workstation could not do this').slice(0, 300)
+      ? (error ?? 'the computer could not do this').slice(0, 300)
       : parsed && !parsed.success
-        ? 'the workstation sent an answer this server could not read'
+        ? 'the computer sent an answer this server could not read'
         : undefined);
   const now = ctx.clock.now();
   const req = await one(

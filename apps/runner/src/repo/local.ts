@@ -63,12 +63,12 @@ export class LocalRepoCreator {
       /* not done yet */
     }
     const originsRoot = localOriginsRoot();
-    if (!originsRoot) return { ok: false, error: 'this runner has no folder for local repositories' };
+    if (!originsRoot) return { ok: false, error: 'this Guildwise app has no folder for local repositories' };
     const root = this.deps.repoRoots()[0];
     if (!root)
       return {
         ok: false,
-        error: `this workstation has no repository root: run \`${cliHint('repos add <path>')}\` first`,
+        error: `this computer has no repository root: run \`${cliHint('repos add <path>')}\` first`,
       };
     if (!existsSync(root)) return { ok: false, error: `the repository root ${root} does not exist` };
     const realRoot = realpathSync(root);

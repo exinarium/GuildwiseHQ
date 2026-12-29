@@ -68,7 +68,7 @@ async function postOnCommit(
 ): Promise<PrReviewPostResult> {
   const { postCommitComment, findCommitCommentByMarker } = deps.poster;
   if (!postCommitComment || !findCommitCommentByMarker)
-    return { ok: false, code: 'unsupported', error: 'this workstation cannot post commit comments' };
+    return { ok: false, code: 'unsupported', error: 'this computer cannot post commit comments' };
   const spec = payload.spec;
   const markers = [prReviewMarker(payload.runId), payload.headMarker].filter((m): m is string => !!m);
   for (const marker of markers) {

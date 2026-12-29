@@ -44,7 +44,7 @@ export function pathLimitedEnforcement(i: {
       return {
         kind: 'refused',
         reason: pathLimitedEditRefusal(
-          `the runner's macOS sandbox (Seatbelt) cannot start here (${sb.reason})`,
+          `the Guildwise app's private space on macOS (Seatbelt) cannot start here (${sb.reason})`,
         ),
       };
     return { kind: 'seatbelt' };
@@ -53,7 +53,7 @@ export function pathLimitedEnforcement(i: {
     return {
       kind: 'refused',
       reason: pathLimitedEditRefusal(
-        `the runner's sandbox runs on Linux and WSL2 only, and it is not available on ${i.platform}`,
+        `the Guildwise app's private space runs on Linux and WSL2 only, and it is not available on ${i.platform}`,
       ),
     };
   if (i.runtime === 'codex' && i.codexSandbox === 'native')
@@ -62,7 +62,7 @@ export function pathLimitedEnforcement(i: {
   if (!probe.ok)
     return {
       kind: 'refused',
-      reason: pathLimitedEditRefusal(`the runner's sandbox cannot start here (${probe.reason})`),
+      reason: pathLimitedEditRefusal(`the Guildwise app's private space cannot start here (${probe.reason})`),
     };
   return { kind: 'runner-box' };
 }

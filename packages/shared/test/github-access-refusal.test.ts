@@ -12,6 +12,12 @@ describe('githubAccessRefusal', () => {
       'unknown_owner',
     );
     expect(githubAccessRefusal('the GitHub limit could not be read: Unexpected token')).toBe('unreadable');
+    expect(githubAccessRefusal('command github.access is not supported by this Guildwise app version')).toBe(
+      'unsupported',
+    );
+  });
+
+  it('still maps the unsupported answer of an older runner, in its old wording', () => {
     expect(githubAccessRefusal('command github.access is not supported by this runner version')).toBe(
       'unsupported',
     );

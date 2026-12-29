@@ -73,9 +73,9 @@ export async function checkTestFilesAtHead(
 export async function serviceProblem(health: () => Promise<MergeCheckHealth>): Promise<string | null> {
   try {
     const h = await health();
-    return h.unavailable ? `the test service is not available on this workstation: ${h.unavailable}` : null;
+    return h.unavailable ? `the test service is not available on this computer: ${h.unavailable}` : null;
   } catch (err) {
-    return `the test service is not available on this workstation: ${err instanceof Error ? err.message : String(err)}`;
+    return `the test service is not available on this computer: ${err instanceof Error ? err.message : String(err)}`;
   }
 }
 
@@ -157,7 +157,7 @@ export class AgentTestRuns {
       logs: [],
     });
     const repo = await this.deps.findRepo(p.repo.remoteUrlNormalized);
-    if (!repo) return notRun('checkout', `the workstation has no clone of ${p.repo.name}`);
+    if (!repo) return notRun('checkout', `the computer has no clone of ${p.repo.name}`);
     // the newest working branch: the runner's own git, outside any box; never an old base silently
     const fetched = await this.deps.git(repo.localPath, ['fetch', '--quiet', 'origin', p.baseBranch]);
     if (fetched.exitCode !== 0)

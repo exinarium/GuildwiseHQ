@@ -553,9 +553,7 @@ export async function unlinkWorkstationIn(
         actor,
         scope: { orgId: c.org_id, projectId: c.project_id, audience: 'project' },
       });
-      events.push(
-        cardMessage(c, { kind: 'system' }, 'system', 'Claim released: the workstation was unlinked.'),
-      );
+      events.push(cardMessage(c, { kind: 'system' }, 'system', 'Claim released: the computer was unlinked.'));
     }
     // End shifts that were still open on this workstation.
     const open = await rows(
@@ -586,10 +584,10 @@ export async function unlinkWorkstationIn(
     const wsName = (await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [id]))?.name;
     const why =
       by === 'signed_required'
-        ? `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired because it runs an unsigned or outdated runner, so this request cannot run. Reinstall the runner with this server's installer and ask once more.`
+        ? `The computer${wsName ? ` "${wsName}"` : ''} was unpaired because it runs an unsigned or outdated Guildwise app, so this request cannot run. Reinstall the Guildwise app with this server's setup and ask once more.`
         : by === 'uninstall'
-          ? `The workstation${wsName ? ` "${wsName}"` : ''} left Guildwise when its runner was uninstalled, so this request cannot run. Pair a computer and ask once more.`
-          : `The workstation${wsName ? ` "${wsName}"` : ''} was unpaired${by === 'admin' ? ' by a platform administrator' : ''}, so this request cannot run. Pair the machine again and ask once more.`;
+          ? `The computer${wsName ? ` "${wsName}"` : ''} left Guildwise when its Guildwise app was uninstalled, so this request cannot run. Pair a computer and ask once more.`
+          : `The computer${wsName ? ` "${wsName}"` : ''} was unpaired${by === 'admin' ? ' by a platform administrator' : ''}, so this request cannot run. Pair the machine again and ask once more.`;
     const requests = await rows(
       tx,
       `SELECT id, org_id, thread_id, approval FROM devops_requests

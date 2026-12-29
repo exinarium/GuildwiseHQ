@@ -199,7 +199,7 @@ export function boxedModelEnv(
 export const devopsBackendUnboxed = (what: string): string =>
   devopsGuaranteeProblem(
     ['approval', 'worktrees', 'grants'],
-    `${what} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
+    `${what} on a backend model would run outside the Guildwise app's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
   );
 
 export { ceoReadBoxFallback } from './ceo-read-box.ts';
@@ -991,7 +991,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // positive evidence only: a configured token or key, one in the environment, an apiKeyHelper or the machine login
     if (bk || !account.main || account.mainHoldsCredential()) return;
     throw new Error(
-      'claude_not_signed_in: this workstation has no Claude sign-in; sign in, or turn on "Run every agent on this workstation on one backend and model" under Workstations',
+      'claude_not_signed_in: this computer has no Claude sign-in; sign in, or turn on "Run every agent on this computer on one backend and model" under Computers',
     );
   }
 
@@ -1063,7 +1063,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const missing = sandboxMissing(this.host.platform, this.host.pathVar);
     if (missing)
       throw new Error(
-        `A scan runs inside the OS sandbox and this computer cannot provide it: ${missing}. Install bubblewrap and socat (apt install bubblewrap socat), or run the runner in WSL2/Linux/macOS; then scan again.`,
+        `A scan runs inside the OS private space and this computer cannot provide it: ${missing}. Install bubblewrap and socat (apt install bubblewrap socat), or run the Guildwise app in WSL2/Linux/macOS; then scan again.`,
       );
   }
 
@@ -1101,10 +1101,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       return 'the safety box carries Bedrock model and inference profile ids, not ARNs, for now';
     const cfg = this.host.providers?.getBackend(b.backend, agent?.orgId, agent?.account);
     if (!cfg)
-      return `${b.backend} is not set up on this workstation: add its credentials under Settings > AI accounts > Model keys`;
+      return `${b.backend} is not set up on this computer: add its credentials under Settings > AI accounts > Model keys`;
     // GWP-522: checked offline (no token is minted before routing)
     if (b.backend === 'vertex' && !parseServiceAccount(cfg.fields.serviceAccountJson))
-      return 'the Vertex AI service account key on this workstation cannot be used';
+      return 'the Vertex AI service account key on this computer cannot be used';
     return null;
   }
 
@@ -1663,8 +1663,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (!cred)
       throw new Error(
         account && account !== 'main'
-          ? `${b.backend} has no account ${account} on this workstation: add it under Settings, AI accounts, Model keys`
-          : `${b.backend} is not set up on this workstation: add its credentials under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
+          ? `${b.backend} has no account ${account} on this computer: add it under Settings, AI accounts, Model keys`
+          : `${b.backend} is not set up on this computer: add its credentials under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
       );
     let vertexKeyFile: string | undefined;
     if (b.backend === 'vertex' && !o.boxed)
@@ -1709,7 +1709,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const gw = bk.backend === 'gateway' ? gatewayModelCredential(bk.env, bk.source) : null;
       if (!gw)
         throw new Error(
-          `runtime_role_refused: ${devopsGuaranteeProblem(['approval', 'worktrees', 'grants'], `the runner's safety box cannot carry a ${bk.backend} credential yet, and it never enters the box: use a Claude model or a gateway`)}`,
+          `runtime_role_refused: ${devopsGuaranteeProblem(['approval', 'worktrees', 'grants'], `the Guildwise app's safety box cannot carry a ${bk.backend} credential yet, and it never enters the box: use a Claude model or a gateway`)}`,
         );
       return gw;
     }
@@ -2584,7 +2584,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         : undefined;
     if (input.agent.isDevops && input.kind === 'release_prep' && !guard)
       throw new Error(
-        'the DevOps guard could not be attached to this release prep shift (no guard settings or no runner paths)',
+        'the DevOps guard could not be attached to this release prep shift (no guard settings or no paths of the Guildwise app)',
       );
     if (guard) input = { ...input, env: { ...input.env, AOM_DEVOPS_GUARD: guard.file } };
     // A role that edits or commits must not get its own main clone as a read-only folder: that bind would cover the
@@ -2622,7 +2622,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (settings.sandbox)
       for (const d of shadowedWrites(settings.sandbox.filesystem, input.cwd))
         process.stderr.write(
-          `WARN sandbox: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
+          `WARN private space: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
         );
     const own = this.openSessionSettings(dir, input.shiftId);
     let lease: SkillLease | undefined;
@@ -2767,7 +2767,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (seatbelt && bk && bk.backend !== 'gateway') {
       bk.cleanup();
       throw new Error(
-        `runtime_role_refused: ${pathLimitedEditRefusal("the backend credential cannot be kept from the agent's commands in the macOS sandbox")}`,
+        `runtime_role_refused: ${pathLimitedEditRefusal("the backend credential cannot be kept from the agent's commands in the private space on macOS")}`,
       );
     }
     const bin = this.host.scopedBin?.() ?? this.boxedBin();
@@ -2781,7 +2781,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const cred = this.modelCredential(input.account);
       if (!cred)
         throw new Error(
-          `runtime_role_refused: ${pathLimitedEditRefusal('no Claude credential the runner can carry to the model was found here')}`,
+          `runtime_role_refused: ${pathLimitedEditRefusal('no Claude credential the Guildwise app can carry to the model was found here')}`,
         );
       const mr = this.modelRoute('none');
       const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
@@ -3096,7 +3096,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (input.work && chatSettings.sandbox)
       for (const d of shadowedWrites(chatSettings.sandbox.filesystem, input.cwd))
         process.stderr.write(
-          `WARN sandbox: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
+          `WARN private space: ${d} hides a writable path (denyWrite is bound after allowWrite)\n`,
         );
     const own = this.openSessionSettings(dir, input.chatId);
     let lease: SkillLease | undefined;

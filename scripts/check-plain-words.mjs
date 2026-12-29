@@ -6,14 +6,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
-import {
-  findOldWords,
-  htmlTexts,
-  humanTexts,
-  markdownTexts,
-  powerShellTexts,
-  shellTexts,
-} from '../packages/shared/src/plain-words/index.ts';
+import { scanFile } from '../packages/shared/src/plain-words/index.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CORE_SCOPE = join(ROOT, 'packages/shared/src/plain-words/core-scope.ts');
@@ -57,29 +50,6 @@ function collect(abs, scope, out) {
   }
 }
 
-function entryFor(rel, scope) {
-  let best;
-  for (const e of scope.include) {
-    const entry = typeof e === 'string' ? { path: e } : e;
-    if (rel === entry.path || rel.startsWith(`${entry.path}/`)) {
-      if (!best || entry.path.length > best.path.length) best = entry;
-    }
-  }
-  return best;
-}
-
-function textsOf(rel, code, scope) {
-  if (rel.endsWith('.md')) return markdownTexts(code);
-  if (rel.endsWith('.sh')) return shellTexts(code);
-  if (rel.endsWith('.ps1')) return powerShellTexts(code);
-  if (rel.endsWith('.html')) return htmlTexts(code);
-  const entry = entryFor(rel, scope);
-  return humanTexts(ts, rel, code, {
-    browser: scope.browser.some((re) => re.test(rel)),
-    ...(entry?.only ? { only: entry.only } : {}),
-  });
-}
-
 export async function run(argv) {
   const { paths, config } = parseArgs(argv);
   const { SCOPE, ALLOW } = await import(pathToFileURL(config).href);
@@ -97,17 +67,9 @@ export async function run(argv) {
   const findings = [];
   for (const abs of files) {
     const rel = toRel(abs);
-    const code = readFileSync(abs, 'utf8');
-    for (const t of textsOf(rel, code, SCOPE)) {
-      const hits = findOldWords(t.text, { kind: t.kind, file: rel });
-      if (!hits.length) continue;
-      const allow = ALLOW.findIndex((a) => a.file === rel && t.text.includes(a.text));
-      if (allow >= 0) {
-        used.add(allow);
-        continue;
-      }
-      for (const h of hits) findings.push({ rel, line: t.line, column: t.column, text: t.text, hit: h });
-    }
+    const scanned = scanFile(ts, rel, readFileSync(abs, 'utf8'), SCOPE, ALLOW);
+    for (const i of scanned.usedAllow) used.add(i);
+    findings.push(...scanned.findings);
   }
   // With explicit paths, only the entries of the files scanned can be unused.
   const scanned = new Set(files.map(toRel));

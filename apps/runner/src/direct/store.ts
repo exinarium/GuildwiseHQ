@@ -415,17 +415,17 @@ export class ProviderStore {
       if (source === 'org')
         return {
           stored: false,
-          error: 'a named account holds the workstation’s own key, not the organization’s',
+          error: 'a named account holds the computer’s own key, not the organization’s',
         };
       if (!allowedAccountName(p.account)) return { stored: false, error: 'that account name is not allowed' };
       const names = Object.keys(this.namedAccounts());
       if (!names.includes(p.account) && names.length >= MAX_NAMED_ACCOUNTS)
-        return { stored: false, error: `a workstation keeps at most ${MAX_NAMED_ACCOUNTS} named accounts` };
+        return { stored: false, error: `a computer keeps at most ${MAX_NAMED_ACCOUNTS} named accounts` };
     }
     if (p.keyId !== this.deps.keys.publicKey.keyId)
       return {
         stored: false,
-        error: 'the key was encrypted for another runner key (the runner key changed): enter it again',
+        error: 'the key was encrypted for another key of the Guildwise app (its key changed): enter it again',
       };
     if (source === 'org') {
       const refused = this.generationProblem(p.orgId as string, p.provider, p.generation);
@@ -905,7 +905,7 @@ export class ProviderStore {
   async promote(provider: ProviderKeyId, account: string): Promise<ProviderAccountPromoteResult> {
     if (!allowedAccountName(account)) return { ok: false, error: 'that account name is not allowed' };
     if (!this.deps.keys.publicKey.publicKey)
-      return { ok: false, error: 'this runner cannot seal keys: update it' };
+      return { ok: false, error: 'this Guildwise app cannot seal keys: update it' };
     const named = this.namedAccounts();
     const acct = named[account]?.[provider];
     if (!acct) return { ok: false, error: `there is no ${provider} key under the account ${account}` };
@@ -1033,7 +1033,7 @@ export class ProviderStore {
   }): Promise<ProviderKeyResealResult> {
     const { provider, orgId } = p;
     const stored = this.orgs()[orgId]?.[provider];
-    if (!stored?.bound) return { ok: false, error: 'this workstation does not hold the organization key' };
+    if (!stored?.bound) return { ok: false, error: 'this computer does not hold the organization key' };
     // keyless endpoints have nothing to seal: the server shares the settings itself
     if (!stored.ciphertext) return { ok: false, error: 'this key has no secret to share' };
     if (!p.approval)
@@ -1052,7 +1052,7 @@ export class ProviderStore {
       };
     }
     if (approval.orgId !== orgId || approval.provider !== provider || approval.sourceKeyId !== own)
-      return { ok: false, error: 'the approval is for another key or workstation' };
+      return { ok: false, error: 'the approval is for another key or computer' };
     if (approval.exp <= now || approval.exp > now + RESEAL_APPROVAL_MAX_MS)
       return { ok: false, error: 'the approval expired: approve the sharing again' };
     if (approval.generation !== stored.generation || (p.generation && p.generation !== stored.generation))
@@ -1064,15 +1064,15 @@ export class ProviderStore {
       spkiHash = await spkiSha256(p.targetPublicKey);
       spkiKeyId = await keyIdOfSpki(p.targetPublicKey);
     } catch {
-      return { ok: false, error: 'the target workstation’s public key is not valid' };
+      return { ok: false, error: 'the target computer’s public key is not valid' };
     }
     if (
       spkiKeyId !== p.targetKeyId ||
       approval.targetKeyId !== spkiKeyId ||
       approval.targetPublicKeySha256 !== spkiHash
     )
-      return { ok: false, error: 'the target workstation’s key is not the one that was approved' };
-    if (spkiKeyId === own) return { ok: false, error: 'the target is this workstation' };
+      return { ok: false, error: 'the target computer’s key is not the one that was approved' };
+    if (spkiKeyId === own) return { ok: false, error: 'the target is this computer' };
     if (!this.approvals.claim(`reseal:${approval.nonce}`, approval.exp))
       return { ok: false, error: 'this approval was already used: approve the sharing again' };
     let plain: string;

@@ -2610,8 +2610,8 @@ export class ShiftSupervisor {
             msg.shiftId,
             'auth_expired',
             gate.login === 'none'
-              ? `The Claude account ${accountKey} is not signed in on this workstation.`
-              : `The Claude login of account ${accountKey} on this workstation has expired.`,
+              ? `The Claude account ${accountKey} is not signed in on this computer.`
+              : `The Claude login of account ${accountKey} on this computer has expired.`,
             undefined,
             undefined,
             undefined,
@@ -2666,7 +2666,7 @@ export class ShiftSupervisor {
       this.reject(
         msg.shiftId,
         'auth_expired',
-        'The Claude login on this workstation has expired.',
+        'The Claude login on this computer has expired.',
         undefined,
         undefined,
         undefined,
@@ -3110,8 +3110,8 @@ export class ShiftSupervisor {
           s,
           'status',
           s.branchUpdate?.result === 'merged'
-            ? `the runner merged origin's ${s.worktree.baseBranch}${base} into the card branch: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`
-            : `the runner rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
+            ? `the Guildwise app merged origin's ${s.worktree.baseBranch}${base} into the card branch: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`
+            : `the Guildwise app rebased the card branch onto origin's ${s.worktree.baseBranch}${base}: ${preShift.moved.from.slice(0, 7)} -> ${preShift.moved.to.slice(0, 7)}`,
         );
       }
       // GWP-358 gap 4: a read-only shift's repository is pinned from the clone the runner owns before anything is read
@@ -3163,7 +3163,7 @@ export class ShiftSupervisor {
         if (!view || view.state !== 'healthy') {
           const detail = view
             ? `the test environment is ${view.state}`
-            : 'this runner does not know the test environment (any more)';
+            : 'this Guildwise app does not know the test environment (any more)';
           this.reject(msg.shiftId, 'environment_not_ready', detail, undefined, {
             problem: 'run_failed',
             detail,
@@ -3296,7 +3296,7 @@ export class ShiftSupervisor {
       texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
     for (const st of s.startSettle ?? [])
       if (st.keptAt)
-        texts.instructions += `\nThe runner ${st.operation ? `aborted a half-finished ${st.operation}` : "restored another branch's files"} left in this worktree; the worktree as it was is kept at \`${st.keptAt}\` (\`git diff HEAD ${st.keptAt}\` shows it).\n`;
+        texts.instructions += `\nThe Guildwise app ${st.operation ? `aborted a half-finished ${st.operation}` : "restored another branch's files"} left in this worktree; the worktree as it was is kept at \`${st.keptAt}\` (\`git diff HEAD ${st.keptAt}\` shows it).\n`;
     // The skills, playbooks and personas the role lists, as a name-and-description index (`aom skill show <key>` loads one).
     // The project's own skills and subagents (`.agents/skills`, `.claude/skills`, `.claude/agents` of its checkout) join the
     // registry for this project; what changed since the last look is reported so the registry page lists it.
@@ -3541,7 +3541,7 @@ export class ShiftSupervisor {
         redact: (text: string) => redact(redactValues(text, secrets)),
       }) ?? {
         available: false as const,
-        reason: 'this runner does not provide the browser tool',
+        reason: 'this Guildwise app does not provide the browser tool',
       };
       const g = RUNTIME_GUARANTEES[msg.agent.runtime];
       const harnessBox = this.deps.adapters.get(msg.agent.runtime)?.usesEgressProxy?.() === true;
@@ -3636,7 +3636,7 @@ export class ShiftSupervisor {
           this.addProgress(
             s,
             'status',
-            `No value is stored on this workstation for the test account setting(s) ${f.missing.join(', ')} of ${testEnv.target.name}.`,
+            `No value is stored on this computer for the test account setting(s) ${f.missing.join(', ')} of ${testEnv.target.name}.`,
           );
       }
     }
@@ -4071,7 +4071,7 @@ export class ShiftSupervisor {
           holdCommit = [...holdCommit, ...(await uncommittedOutOfScope(input))];
           const why =
             r.skipped.reason === 'history_unreadable'
-              ? `The out-of-scope discard was skipped: the shift's commits could not be read in the runner's private repository (${r.skipped.why ?? 'unknown reason'}). Nothing was reverted.`
+              ? `The out-of-scope discard was skipped: the shift's commits could not be read in the Guildwise app's private repository (${r.skipped.why ?? 'unknown reason'}). Nothing was reverted.`
               : `The out-of-scope discard was skipped: HEAD moved from ${r.skipped.from.slice(0, 8)} to ${r.skipped.to.slice(0, 8)} ` +
                 `outside this shift's commits (a reset, rebase or rewrite of ${s.worktree.branchName}). Nothing was reverted.`;
           const text =
@@ -4256,7 +4256,7 @@ export class ShiftSupervisor {
       this.reject(
         msg.shiftId,
         'auth_expired',
-        'The Claude login on this workstation has expired.',
+        'The Claude login on this computer has expired.',
         undefined,
         undefined,
         undefined,
@@ -4748,7 +4748,10 @@ export class ShiftSupervisor {
     if (!mayFetchPinned(msg))
       return { ok: false, error: '`aom fetch-pinned` is for builder and DevOps shifts' } as IpcRpcResponse;
     if (!this.deps.fetchPinned)
-      return { ok: false, error: '`aom fetch-pinned` is not available on this runner' } as IpcRpcResponse;
+      return {
+        ok: false,
+        error: '`aom fetch-pinned` is not available on this Guildwise app',
+      } as IpcRpcResponse;
     const outDirs = [s.sandbox?.tmp, s.sandbox?.scratch].filter((d): d is string => typeof d === 'string');
     const body = await this.deps.fetchPinned(msg, params, { outDirs });
     const url = body.file.url;
@@ -4830,14 +4833,14 @@ export class ShiftSupervisor {
       const s = this.active.get(shiftId);
       const rec = s ? undefined : this.strayRecords().get(shiftId);
       const msg = s?.msg ?? rec?.msg;
-      if (!msg) return { stopped: false, why: `the runner holds no shift ${shiftId}` };
+      if (!msg) return { stopped: false, why: `the Guildwise app holds no shift ${shiftId}` };
       const leftovers: string[] = [];
       if (s) leftovers.push('active entry');
       if (existsSync(join(this.deps.paths.activeShifts, `${shiftId}.json`)))
         leftovers.push('persisted record');
       if (s?.worktree && worktreeHolders(s.worktree.path).includes(shiftId)) leftovers.push('worktree hold');
       if (s?.releaseCardBarrier) leftovers.push('card barrier hold');
-      if (s?.checkAbort || s?.prepAbort) leftovers.push('runner work');
+      if (s?.checkAbort || s?.prepAbort) leftovers.push('work of the Guildwise app');
       if (s?.credential || s?.token) leftovers.push('shift credential');
       const outbox = this.deps.outbox
         .list()
@@ -4891,7 +4894,7 @@ export class ShiftSupervisor {
         const s = this.active.get(shiftId);
         if (s) {
           s.prepAbort?.abort();
-          if (s.checkAbort) cleared.push('runner work');
+          if (s.checkAbort) cleared.push('work of the Guildwise app');
           for (const [id, cb] of s.pendingReports) {
             s.pendingReports.delete(id);
             cb({ accepted: false, error: 'claim lost: cleared by DevOps' } as unknown as ReportVerdict);
@@ -4920,7 +4923,8 @@ export class ShiftSupervisor {
       installRunning: (dir) => installRunning(dir),
       runRepairCheck: async (input) => {
         const runs = this.deps.runs;
-        if (!runs) return { status: 'error', summary: 'no check sandbox on this runner', durationMs: 0 };
+        if (!runs)
+          return { status: 'error', summary: 'no check private space on this Guildwise app', durationMs: 0 };
         const key = `repair-${input.headSha.slice(0, 8)}`;
         const tmps: string[] = [];
         try {
@@ -5111,7 +5115,7 @@ export class ShiftSupervisor {
         if (req.method === 'maintenance.containers') return this.maintenanceContainersRpc(s, req.params);
         if (req.method === 'maintenance.ci_rerun') return this.maintenanceCiRerunRpc(s, req.params);
         if (req.method === 'maintenance.container_scope')
-          return { ok: false, error: 'only the runner asks this' } as IpcRpcResponse;
+          return { ok: false, error: 'only the Guildwise app asks this' } as IpcRpcResponse;
         // quiet-approvals [B1]: inside the box only builder-equivalent verbs, beside T3's scan allowlist (fail closed)
         if (s.devopsMode === 'box') {
           if (!insideBoxRpc(req.method))
@@ -5219,7 +5223,7 @@ export class ShiftSupervisor {
           if (!g)
             return {
               ok: false,
-              error: 'the code graph is not available on this workstation',
+              error: 'the code graph is not available on this computer',
             } as IpcRpcResponse;
           const r = await g.rpc(req.method, req.params, s.msg.graph);
           if (r.ok)
@@ -5275,7 +5279,7 @@ export class ShiftSupervisor {
             return {
               ok: false,
               error:
-                '`aom browser` is for card shifts of roles that run browsers, on a runner that provides it',
+                '`aom browser` is for card shifts of roles that run browsers, on a computer whose Guildwise app provides it',
             };
           return this.deps.browser.rpc(s.msg.shiftId, req.params);
         }
@@ -5352,7 +5356,7 @@ export class ShiftSupervisor {
       : {
           ok: false,
           error:
-            'the organization graph is not available on this workstation (it is read where the organization vault is kept)',
+            'the organization graph is not available on this computer (it is read where the organization vault is kept)',
         };
   }
 
@@ -5367,7 +5371,7 @@ export class ShiftSupervisor {
   ): Promise<IpcRpcResponse> {
     const batch = s.msg.baTask?.batch;
     const external = this.deps.external?.();
-    if (!batch || !external) return { ok: false, error: 'this runner has no ticket adapters' };
+    if (!batch || !external) return { ok: false, error: 'this Guildwise app has no ticket adapters' };
     try {
       if (method === 'source.read') {
         const ref = String(params.ref ?? '').trim();
@@ -5406,7 +5410,7 @@ export class ShiftSupervisor {
   /** `aom ceo act file-doc` in a CEO shift: a file of its scratch or temp folder, staged then filed under her policy. */
   private async ceoFileDoc(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     const http = this.deps.http;
-    if (!http) return { ok: false, error: 'this runner cannot reach the server for files' };
+    if (!http) return { ok: false, error: 'this Guildwise app cannot reach the server for files' };
     const sb = s.sandbox;
     if (!sb) return { ok: false, error: 'this shift has no working directory' };
     try {
@@ -5468,7 +5472,7 @@ export class ShiftSupervisor {
   /** `aom doc file`: a file of the shift's working directory becomes a document that waits for the owner's approval. */
   private async docFile(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     const http = this.deps.http;
-    if (!http) return { ok: false, error: 'this runner cannot reach the server for files' };
+    if (!http) return { ok: false, error: 'this Guildwise app cannot reach the server for files' };
     const workDir = s.worktree?.path ?? s.sandbox?.scratch;
     if (!workDir) return { ok: false, error: 'this shift has no working directory' };
     try {
@@ -5490,7 +5494,7 @@ export class ShiftSupervisor {
   private async batchAttach(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     const sb = s.sandbox;
     const http = this.deps.http;
-    if (!sb || !http) return { ok: false, error: 'this runner cannot reach the server for files' };
+    if (!sb || !http) return { ok: false, error: 'this Guildwise app cannot reach the server for files' };
     try {
       return {
         ok: true,
@@ -5517,7 +5521,8 @@ export class ShiftSupervisor {
     params: Record<string, unknown>,
   ): Promise<IpcRpcResponse> {
     const run = s.msg.kind === 'devops' ? s.msg.devops?.run : undefined;
-    if (!this.deps.runs) return { ok: false, error: 'running a branch is not available on this runner' };
+    if (!this.deps.runs)
+      return { ok: false, error: 'running a branch is not available on this Guildwise app' };
     if (!run || s.msg.kind !== 'devops' || !s.msg.agent.isDevops || !s.msg.devops)
       return { ok: false, error: '`aom run` is only for the DevOps engineer of a "run this branch" request' };
     const asked = typeof params.env === 'string' && params.env ? params.env : run.envId;
@@ -5548,7 +5553,7 @@ export class ShiftSupervisor {
     )
       return {
         ok: false,
-        error: `"${params.name}" is a unit suite: the runner runs it on this card and reports the result itself. Do not run or report unit tests.`,
+        error: `"${params.name}" is a unit suite: the Guildwise app runs it on this card and reports the result itself. Do not run or report unit tests.`,
       };
     return testerRpc(
       {
@@ -5626,7 +5631,7 @@ export class ShiftSupervisor {
   /** `aom card attachments`: copies the attachments of the shift's card again (the server says which ones it may read). */
   private async cardAttachments(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     if (!this.deps.http || !s.sandbox)
-      return { ok: false, error: 'attachments are not available on this runner' };
+      return { ok: false, error: 'attachments are not available on this Guildwise app' };
     const listed = await this.deps.rpc(
       s.msg.shiftId,
       'card.attachments',
@@ -5714,7 +5719,7 @@ export class ShiftSupervisor {
       await this.submit(s, {
         kind: 'comment',
         note:
-          `The card branch \`${r.restored.branch}\` was gone from the clone; the runner put it back on ${sha7} (its last recorded commit) and committed the work on top. ` +
+          `The card branch \`${r.restored.branch}\` was gone from the clone; the Guildwise app put it back on ${sha7} (its last recorded commit) and committed the work on top. ` +
           `Commits made in this shift after ${sha7} are not separate commits any more; their files are in that commit.` +
           (r.restored.hint && r.restored.hint !== r.restored.sha
             ? ` The worktree's own history ended at ${r.restored.hint.slice(0, 7)}.`
@@ -5875,7 +5880,7 @@ export class ShiftSupervisor {
       return undefined;
     } catch (err) {
       if (err instanceof RebaseConflictError || err instanceof RebaseError)
-        return `the card branch carries commits that are only on this clone's local ${wt.baseBranch}, and the runner could not leave them out: ${err.message}`;
+        return `the card branch carries commits that are only on this clone's local ${wt.baseBranch}, and the Guildwise app could not leave them out: ${err.message}`;
       if (err instanceof AppIdentityError) return appIdentityWire(err);
       return `the card branch could not be checked for commits only on this clone's local ${wt.baseBranch}: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -6240,7 +6245,7 @@ export class ShiftSupervisor {
       );
       await this.submit(s, {
         kind: 'comment',
-        note: `The runner put back what this ${s.msg.agent.roleKey} shift changed in the repository: ${list}. A read-only role may not change refs, git configuration, hooks or the worktree pointer. If a ref was moved by hand (for example a commit on main in the clone), run \`git update-ref <ref> <value>\` in ${snap.pin.commonDir} to put it back; the clone's index and files were not touched.`,
+        note: `The Guildwise app put back what this ${s.msg.agent.roleKey} shift changed in the repository: ${list}. A read-only role may not change refs, git configuration, hooks or the worktree pointer. If a ref was moved by hand (for example a commit on main in the clone), run \`git update-ref <ref> <value>\` in ${snap.pin.commonDir} to put it back; the clone's index and files were not touched.`,
       }).catch(() => undefined);
     } catch (err) {
       await this.failRestore(
@@ -6306,7 +6311,7 @@ export class ShiftSupervisor {
       this.log.warn(`${msg.brief.card.ref} shift ${msg.shiftId}: put back other cards' branches: ${list}`);
       await this.submit(s, {
         kind: 'comment',
-        note: `The runner put back ${list}: it changed during this shift, which ran without the other-branch fence (main-clone shield unavailable). To keep the change, run \`${keep}\` in ${wt.path}.`,
+        note: `The Guildwise app put back ${list}: it changed during this shift, which ran without the other-branch fence (main-clone shield unavailable). To keep the change, run \`${keep}\` in ${wt.path}.`,
       }).catch(() => undefined);
     }
     if (raced.length > 0)
@@ -6372,7 +6377,7 @@ export class ShiftSupervisor {
     });
     await this.submit(s, {
       kind: 'comment',
-      note: `The runner could not put the repository ${snap.pin.commonDir} back after this shift: ${why}. It is quarantined: no shift starts on it until the restore is verified.`,
+      note: `The Guildwise app could not put the repository ${snap.pin.commonDir} back after this shift: ${why}. It is quarantined: no shift starts on it until the restore is verified.`,
     }).catch(() => undefined);
   }
 
@@ -6537,7 +6542,7 @@ export class ShiftSupervisor {
     if (!s.msg.agent.permissions.allowedTools.includes('edit'))
       return { ok: false, error: 'your role does not change the worktree, so it does not install packages' };
     if (!this.deps.devopsInstall)
-      return { ok: false, error: '`aom devops install` is not available on this workstation' };
+      return { ok: false, error: '`aom devops install` is not available on this computer' };
     const parsed = parseDependencyChange(params);
     if (!parsed.ok) return { ok: false, error: parsed.reason };
     const dir = s.worktree.path;
@@ -6641,7 +6646,7 @@ export class ShiftSupervisor {
         ? {
             report: { repos: [] },
             commands: [],
-            summary: "Repository hygiene: the git work runs as the runner's routine housekeeping.",
+            summary: "Repository hygiene: the git work runs as the Guildwise app's routine housekeeping.",
           }
         : await runHygiene(spec, this.worktreePaths(), {
             ledger: this.ledger,
@@ -7197,7 +7202,7 @@ export class ShiftSupervisor {
     const inside = (p: string, r: string): boolean => p === r || p.startsWith(`${r}/`);
     const roots = [...(this.deps.config.repoRoots ?? []), this.deps.paths.worktrees].map((r) => real(r));
     if (!roots.some((r) => inside(dir, r)))
-      return denied(`${repo} is not inside a repository folder or a worktree of this runner`);
+      return denied(`${repo} is not inside a repository folder or a worktree of this Guildwise app`);
     let agentIds: string[] = [];
     try {
       agentIds = readdirSync(this.deps.paths.agents);
@@ -7208,12 +7213,12 @@ export class ShiftSupervisor {
       .filter((id): id is string => typeof id === 'string' && id.length > 0)
       .map((id) => real(agentTmpDir(this.deps.paths, id)));
     if (inside(dir, real(this.deps.paths.agents)) || agentTmps.some((t) => inside(dir, t)))
-      return denied(`${repo} is in a folder an agent can write: the runner does not run git there`);
+      return denied(`${repo} is in a folder an agent can write: the Guildwise app does not run git there`);
     // review 22-3: a clone in a folder a DevOps box could write holds box-written config; the runner's git never runs there
     const granted = inGrantFolder(dir, grantFolders(this.deps.paths.root));
     if (granted)
       return denied(
-        `${repo} is in ${granted}, a folder opened for DevOps to write: the runner does not run git there. Work in the clone the runner made (it clones project repositories itself).`,
+        `${repo} is in ${granted}, a folder opened for DevOps to write: the Guildwise app does not run git there. Work in the clone the Guildwise app made (it clones project repositories itself).`,
       );
     const refspecs = Array.isArray(params.refspecs)
       ? params.refspecs.filter((r): r is string => typeof r === 'string' && r.length > 0)
@@ -7264,7 +7269,7 @@ export class ShiftSupervisor {
       if (typeof cls === 'object') return refuse(cls.error);
       if (cls === 'forbidden')
         return refuse(
-          `origin host ${origin.host} is an address the runner never reaches (link-local or reserved)`,
+          `origin host ${origin.host} is an address the Guildwise app never reaches (link-local or reserved)`,
         );
       const t1 = tier1Refusal(cfg.entries, runnerSsh, helper);
       if (t1) return refuse(t1);
@@ -7390,7 +7395,7 @@ export class ShiftSupervisor {
       this.log.error(`${s.msg.brief.card.ref} shift ${s.msg.shiftId}: ${v.detail}`);
       await this.submit(s, {
         kind: 'comment',
-        note: `The runner could not roll ${wt.branchName} back to ${target.slice(0, 8)} after this shift: ${why}. The branch may still hold changes this shift was not allowed to make; it should be at ${target}.`,
+        note: `The Guildwise app could not roll ${wt.branchName} back to ${target.slice(0, 8)} after this shift: ${why}. The branch may still hold changes this shift was not allowed to make; it should be at ${target}.`,
       }).catch(() => undefined);
       return false;
     }
@@ -7425,7 +7430,7 @@ export class ShiftSupervisor {
     if (!(await this.rollBack(s, restoreSha, 'history rollback'))) return;
     await this.submit(s, {
       kind: 'comment',
-      note: `The runner reset ${wt.branchName} from ${to} back to ${from}: a ${input.roleKey} shift may not rewrite the branch below its starting point. Changes of this shift after ${from} were discarded.`,
+      note: `The Guildwise app reset ${wt.branchName} from ${to} back to ${from}: a ${input.roleKey} shift may not rewrite the branch below its starting point. Changes of this shift after ${from} were discarded.`,
     }).catch(() => undefined);
   }
 
@@ -7798,7 +7803,7 @@ export class ShiftSupervisor {
         error:
           'there is no knowledge vault for this project (register the organization vault or a project vault in Settings, Vaults), so the note cannot be published',
       };
-    if (!this.deps.writeVault) return { ok: false, error: 'this runner cannot write into a vault' };
+    if (!this.deps.writeVault) return { ok: false, error: 'this Guildwise app cannot write into a vault' };
     const sub = msg.brief.card.fields.subCategory;
     const prepared = preparePublication({
       request,
@@ -7941,7 +7946,7 @@ export class ShiftSupervisor {
     if (!wt || !s.startSha)
       return {
         refused:
-          'the project has confirmed handoff checks, but this shift has no card worktree or start commit on this workstation, so they cannot run and nothing was handed on. Ask with `aom question --topic environment`, quoting this.',
+          'the project has confirmed handoff checks, but this shift has no card worktree or start commit on this computer, so they cannot run and nothing was handed on. Ask with `aom question --topic environment`, quoting this.',
       };
     if (data === 'buildHandoff') {
       // do not run minutes of checks for a refusal the server would give anyway
@@ -8376,7 +8381,7 @@ export class ShiftSupervisor {
       logDir: join(s.sandbox?.scratch ?? join(tmpdir(), 'aom-checks'), 'checks'),
       signal: s.checkAbort.signal,
       launch: async (argv, k) => {
-        if (!runs) throw new Error('this runner cannot run unit suites');
+        if (!runs) throw new Error('this Guildwise app cannot run unit suites');
         // An ordinary card's whole suites (its handoff did not finish them) get their own per-run test database, so two
         // testers never share `aom_test`; a suite card keeps the shared one.
         const runId = s.msg.brief.handoffUnfinished ? checkRunId(s.msg.shiftId, s.startSha ?? '') : undefined;
@@ -8525,7 +8530,7 @@ export class ShiftSupervisor {
           branch: c.target.branch.slice(0, 300),
           repoPath: c.target.repoPath.slice(0, 1000),
           status: 'not_applied',
-          reason: `the runner could not check the resolution: ${String(err)}`.slice(0, 2000),
+          reason: `the Guildwise app could not check the resolution: ${String(err)}`.slice(0, 2000),
           refusedBy: 'other',
           checksNotRun: [],
         };
@@ -8740,7 +8745,7 @@ export class ShiftSupervisor {
         notRun: suites.map((x) => ({
           name: x.name.slice(0, 200),
           command: x.cmd.join(' ').slice(0, 1000),
-          reason: 'the checks cannot run on this computer (no check sandbox)',
+          reason: 'the checks cannot run on this computer (no check private space)',
         })),
       };
     const shiftKey = s.msg.shiftId.slice(0, 8);
@@ -9284,7 +9289,7 @@ export class ShiftSupervisor {
     });
     return clear
       ? `${prefix}${list} is writable for this shift: write inside it by its full path, with any command (appending \`; echo exit=$?\` is fine). If a write failed, report the error (an approval cannot change why it failed).`
-      : `${prefix}the runner cannot tell where this writes; write inside ${list} with a redirection (\`> /full/path\`) or a plain \`cp\`/\`mkdir\`/\`tee\` target. Nothing outside it can be opened from here.`;
+      : `${prefix}the Guildwise app cannot tell where this writes; write inside ${list} with a redirection (\`> /full/path\`) or a plain \`cp\`/\`mkdir\`/\`tee\` target. Nothing outside it can be opened from here.`;
   }
 
   /** The last card worktree check of a DevOps shift (its end, whichever way it ends). */
@@ -9382,7 +9387,7 @@ export class ShiftSupervisor {
       !(report.kind === 'outcome' && report.outcomeId === 'devops_done')
     )
       return rejected(
-        'The runner returned format/lint findings on your resolution. Report `aom devops-done --summary "Resolved: ..."` after fixing them, or `aom devops-done --summary "Not resolved: <why>"`.',
+        'The Guildwise app returned format/lint findings on your resolution. Report `aom devops-done --summary "Resolved: ..."` after fixing them, or `aom devops-done --summary "Not resolved: <why>"`.',
       );
     // T7: DevOps resolved on its scratch branch; the runner moves the real branch forward (never DevOps itself)
     if (terminal) await this.applyConflictFfSafe(s, report);
@@ -9396,7 +9401,7 @@ export class ShiftSupervisor {
     // this report may leave the runner (it would arrive after shift.ended).
     if (terminal && s.conflictFf && s.stopAbort.signal.aborted)
       return rejected(
-        'the shift was stopped while the runner checked the resolution; nothing was moved or reported',
+        'the shift was stopped while the Guildwise app checked the resolution; nothing was moved or reported',
       );
 
     // An unfinished build shift goes on next shift only when it made progress: something must be committed.
@@ -9967,8 +9972,8 @@ export function mainSyncNote(sync: NonNullable<ActiveShift['syncMain']>, outOfSc
 
 const refusedReport = (f: Parameters<typeof describeRefusal>[0]): string =>
   f.reason === 'mass_deletion' || f.reason === 'tree_revert'
-    ? `The runner did not commit your pending changes as Work in progress: ${describeRefusal(f)}. Nothing in the worktree was changed. If the deletion is intended, commit it yourself with a message that says why, then report again. If it is not, restore the files from HEAD and report again. If you did not make these changes, ask with aom question.`
-    : `The runner did not commit your pending changes as Work in progress: ${describeRefusal(f)}. Nothing in the worktree was changed. ${refusalAdvice(f)} Then report again. If you did not make these changes, ask with aom question.`;
+    ? `The Guildwise app did not commit your pending changes as Work in progress: ${describeRefusal(f)}. Nothing in the worktree was changed. If the deletion is intended, commit it yourself with a message that says why, then report again. If it is not, restore the files from HEAD and report again. If you did not make these changes, ask with aom question.`
+    : `The Guildwise app did not commit your pending changes as Work in progress: ${describeRefusal(f)}. Nothing in the worktree was changed. ${refusalAdvice(f)} Then report again. If you did not make these changes, ask with aom question.`;
 
 const rejected = (error: string, matches?: LedgerMatch[]): IpcReportResponse => ({
   accepted: false,

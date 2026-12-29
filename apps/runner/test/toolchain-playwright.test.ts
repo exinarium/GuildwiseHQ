@@ -215,7 +215,7 @@ describe('the Chromium build of a Playwright version', () => {
     const b = chromiumBuildFor('1.66.0', 'linux', 'x64');
     expect(b).toMatchObject({ ok: false, reason: 'version' });
     expect(b.ok ? '' : b.message).toContain('Playwright 1.66.0');
-    expect(b.ok ? '' : b.message).toContain('update the runner');
+    expect(b.ok ? '' : b.message).toContain('update the Guildwise app');
   });
 
   it('windows (no pinned file) is not managed', () => {
@@ -328,7 +328,7 @@ describe('what a Chromium request means (platform, then version, then build)', (
   it('an unknown version fails', () => {
     expect(chromiumRequestFor({ playwrightVersion: '1.99.0' }, 'linux', 'x64')).toMatchObject({
       kind: 'fail',
-      message: expect.stringContaining('update the runner'),
+      message: expect.stringContaining('update the Guildwise app'),
     });
   });
 

@@ -46,7 +46,7 @@ export class RepoAccessUpdater {
   async run(p: RepoAccessPayload): Promise<RepoAccessResult> {
     const clone = await this.deps.findExisting(normalizeRemoteUrl(p.remoteUrl));
     if (!clone)
-      return { ok: true, state: 'no_clone', detail: 'No clone of this repository on this workstation.' };
+      return { ok: true, state: 'no_clone', detail: 'No clone of this repository on this computer.' };
     const cwd = clone.localPath;
     const env = this.deps.forge();
     const current = await originUrl(cwd);

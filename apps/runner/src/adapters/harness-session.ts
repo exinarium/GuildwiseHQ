@@ -286,7 +286,7 @@ export function probeHarnessSandbox(
     return {
       ok: false,
       reason:
-        'the sandbox of the Gemini CLI and opencode runtimes uses bubblewrap and runs on Linux (and WSL2); on macOS the runner uses its Seatbelt box; there is no Windows sandbox for them yet',
+        'the private space of the Gemini CLI and opencode runtimes uses bubblewrap and runs on Linux (and WSL2); on macOS the Guildwise app uses its private space (Seatbelt); there is no Windows private space for them yet',
     };
   const t = now();
   if (cached && t - cached.at < PROBE_TTL_MS) return cached.result;
@@ -334,7 +334,7 @@ export function probeHarnessSandbox(
               reason:
                 'runner-managed bubblewrap (user, PID, IPC and network namespaces) with an egress proxy',
             }
-          : { ok: false, reason: `the sandbox does not start here: ${text || `exit ${r.status}`}` };
+          : { ok: false, reason: `the private space does not start here: ${text || `exit ${r.status}`}` };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

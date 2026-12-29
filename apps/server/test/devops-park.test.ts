@@ -48,6 +48,12 @@ describe('classifyDevopsRejection', () => {
       agentId: SHIFT.agent_id,
       command: CMD,
     });
+    // The same refusal in the words of a newer Guildwise app, still without the structured field.
+    const newer = GRANT_DETAIL.replace('on this workstation', 'on this computer');
+    expect(classifyDevopsRejection({ reason: 'internal', detail: newer }, SHIFT)).toMatchObject({
+      cause: 'grant',
+      command: CMD,
+    });
     const box = classifyDevopsRejection(
       {
         reason: 'internal',

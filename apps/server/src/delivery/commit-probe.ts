@@ -141,7 +141,7 @@ export class CommitProbeHub {
         : {
             kind: 'failed',
             error: msg.error ?? 'fetch_failed',
-            message: msg.message ?? 'the workstation could not read the commit',
+            message: msg.message ?? 'the computer could not read the commit',
           };
     for (const w of p.waiters) w(answer);
   }

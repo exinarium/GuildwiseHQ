@@ -1026,7 +1026,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     if (!runDry && !ciWait) {
       const g = await signingGate(ctx.pool, project.id, t, commit);
       if (g.required && 'refusal' in g) {
-        refuse(RUNNER_SIGNATURE_REQUIRED, g.refusal, [`a signed runner for ${targetName}`], commit);
+        refuse(RUNNER_SIGNATURE_REQUIRED, g.refusal, [`a signed Guildwise app for ${targetName}`], commit);
         continue;
       }
       if (g.required) signing = g.signing;
@@ -1576,7 +1576,7 @@ export async function applyDeployResult(
     ? parsed.data
     : {
         outcome: 'failed' as const,
-        summary: error ?? 'the workstation did not answer in a form the server understands',
+        summary: error ?? 'the computer did not answer in a form the server understands',
         logTail: '',
         durationMs: 0,
       };

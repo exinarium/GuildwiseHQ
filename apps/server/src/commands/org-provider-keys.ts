@@ -588,7 +588,7 @@ export async function applyOrgKeyResult(
       provider,
       workstationId,
       stored ? 'stored' : 'failed',
-      stored ? null : (parsed?.error ?? 'the workstation could not store the key').slice(0, 300),
+      stored ? null : (parsed?.error ?? 'the computer could not store the key').slice(0, 300),
       ctx.clock.now(),
       commandId,
     ],

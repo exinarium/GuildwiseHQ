@@ -110,7 +110,7 @@ export function checkEnvVar(key: string, value: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key))
     throw new ToolchainError(`"${key}" is not a valid variable name`);
   if (RESERVED.test(key) || isGlibcUnsafeEnv(key))
-    throw new ToolchainError(`${key} is managed by the runner and cannot be set by a toolchain`);
+    throw new ToolchainError(`${key} is managed by the Guildwise app and cannot be set by a toolchain`);
   if (value.length > 1000 || /[\r\n\0]/.test(value))
     throw new ToolchainError(`the value of ${key} must be one line of at most 1000 characters`);
   if (!ENV_ALLOW.has(key) && SECRETISH.test(key))
@@ -149,7 +149,7 @@ function realDir(raw: string, what: string, c: ValidateContext): string {
   }
   if (forbiddenReadPath(real, c.runnerRoot, c.home))
     throw new ToolchainError(
-      `${what} "${raw}" is not allowed: it is the root, the home folder (or a parent of it), the runner's data folder or a credential store`,
+      `${what} "${raw}" is not allowed: it is the root, the home folder (or a parent of it), the Guildwise app's data folder or a credential store`,
     );
   return real;
 }
@@ -634,7 +634,7 @@ export function toolchainRpc(
   params: Record<string, unknown>,
   isDevops: boolean,
 ): { ok: true; result: unknown } | { ok: false; error: string } {
-  if (!registry) return { ok: false, error: 'toolchains are not available on this runner' };
+  if (!registry) return { ok: false, error: 'toolchains are not available on this Guildwise app' };
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
   try {
     if (method === 'toolchain.list')

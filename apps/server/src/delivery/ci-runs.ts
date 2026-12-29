@@ -391,7 +391,7 @@ export async function applyCiRunResult(
   if (!ok) {
     await finishRun(ctx, run, {
       outcome: 'error',
-      error: `the workstation could not run it: ${error ?? 'unknown error'}`,
+      error: `the computer could not run it: ${error ?? 'unknown error'}`,
       jobs: [],
       durationMs: null,
       workstationId,
@@ -402,7 +402,7 @@ export async function applyCiRunResult(
   if (!parsed.success || parsed.data.runId !== run.id) {
     await finishRun(ctx, run, {
       outcome: 'error',
-      error: "the workstation's answer could not be read",
+      error: "the computer's answer could not be read",
       jobs: [],
       durationMs: null,
       workstationId,
@@ -468,7 +468,7 @@ export async function sweepStaleCiRuns(ctx: Ctx): Promise<number> {
     [now, CI_RUN_STARTED_CAPABILITY],
   );
   for (const r of stale) {
-    const computer = r.workstation_name ?? 'the workstation';
+    const computer = r.workstation_name ?? 'the computer';
     const pickedUp = r.command_status && (r.command_status !== 'pending' || r.command_attempts > 0);
     await finishRun(ctx, r, {
       outcome: 'error',

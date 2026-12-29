@@ -31,6 +31,8 @@ import {
   streamId,
   type ThreadMessageDto,
   type TranscriptLine,
+  TURN_DROPPED,
+  TURN_DROPPED_BEFORE,
   type Usage,
 } from '@aom/shared';
 import { resolvePersona } from '../capabilities/registry.ts';
@@ -60,9 +62,13 @@ import { runtimeProblem, runtimeReports } from './offer.ts';
 const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 const ORPHAN_MS = 30 * 60_000;
 
-/** The reasons a runner gives when it drops a turn because the connection or the runner went away: the turn is retried. */
+/**
+ * The reasons a Guildwise app gives when it drops a turn because the connection or the app went away: the turn is
+ * retried. Older apps send the old words, so both are accepted.
+ */
 export function isTransientTurnError(error: string): boolean {
-  return error.startsWith('workstation offline') || error === 'runner stopped';
+  if ([TURN_DROPPED.offline, TURN_DROPPED_BEFORE.offline].some((p) => error.startsWith(p))) return true;
+  return error === TURN_DROPPED.stopped || error === TURN_DROPPED_BEFORE.stopped;
 }
 
 export function turnDto(r: Row): SessionTurnDto {

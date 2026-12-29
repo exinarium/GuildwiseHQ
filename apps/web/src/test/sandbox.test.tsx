@@ -421,3 +421,21 @@ describe('live refresh', () => {
     expect(keys).toEqual(expect.arrayContaining(['workstations', 'agents', 'hr']));
   });
 });
+
+describe('the advice matches the reasons of older and newer Guildwise apps', () => {
+  it.each([
+    [
+      'Native Windows: install the runner in WSL2 (docs/RUNNER.md, "Windows: run the runner inside WSL2")',
+      /WSL2/,
+    ],
+    [
+      'Native Windows: install the Guildwise app in WSL2 (docs/RUNNER.md, section `Windows: run the runner inside WSL2`)',
+      /WSL2/,
+    ],
+    ['sandbox is set to "off" in the runner config', /back to "required"/],
+    ['`sandbox` is set to "off" in the settings of the Guildwise app (config.json)', /back to "required"/],
+    ['bwrap and socat are missing: run the Guildwise app in WSL2 or on macOS/Linux', /bubblewrap and socat/],
+  ])('%s', (reason, advice) => {
+    expect(sandboxAdvice(reason)).toMatch(advice);
+  });
+});

@@ -146,7 +146,7 @@ export async function applyAdaRepairResult(
   const decision = (REPAIR_DECISIONS as readonly string[]).includes(String(r.decision))
     ? (r.decision as (typeof REPAIR_DECISIONS)[number])
     : 'failed';
-  const report = String(r.report ?? error ?? 'The workstation did not answer the repair.').slice(0, 4000);
+  const report = String(r.report ?? error ?? 'The computer did not answer the repair.').slice(0, 4000);
   const card = await one(ctx.pool, `SELECT id FROM cards WHERE org_id=$1 AND ref=$2`, [
     orgId,
     p.data.card.ref,

@@ -113,7 +113,7 @@ export function checkAccountDir(dir: string, home: string, root: string): string
   };
   if (!inside(home, d) || d === resolve(home))
     return 'the folder must be inside your home directory (and not the home itself)';
-  if (inside(root, d)) return 'the folder must not be inside the runner data folder';
+  if (inside(root, d)) return "the folder must not be inside the Guildwise app's data folder";
   if (inside(join(home, '.claude'), d)) return '~/.claude is the main account; pick another folder';
   return undefined;
 }
@@ -339,7 +339,7 @@ export async function ensureClaudeAccount(
       ...(aliasExisting ? { aliasExisting } : {}),
       ...(aliasConflict ? { aliasConflict } : {}),
       detail:
-        `This workstation does not let the web change your home folder. On it run: ${ownerCommands(key)}`.slice(
+        `This computer does not let the web change your home folder. On it run: ${ownerCommands(key)}`.slice(
           0,
           600,
         ),
@@ -353,7 +353,7 @@ export async function ensureClaudeAccount(
         // not supported everywhere
       }
       // whoever chose the path, a folder the runner just created is runner-owned
-      writeFileSync(join(dir, OWNER_MARKER), `created by the Guildwise runner for account ${key}\n`, {
+      writeFileSync(join(dir, OWNER_MARKER), `created by the Guildwise app for account ${key}\n`, {
         mode: 0o600,
       });
     }
@@ -381,7 +381,7 @@ export async function ensureClaudeAccount(
       ...(state === 'awaiting_login'
         ? {
             detail:
-              `Sign in from the browser (Settings, AI accounts, Claude, account ${key}), or on the workstation: ${terminal}`.slice(
+              `Sign in from the browser (Settings, AI accounts, Claude, account ${key}), or on the computer: ${terminal}`.slice(
                 0,
                 600,
               ),
@@ -395,7 +395,7 @@ export async function ensureClaudeAccount(
       aliasAdded: false,
       ...(aliasExisting ? { aliasExisting } : {}),
       detail:
-        `Could not set the account up: ${err instanceof Error ? err.message : String(err)}. On the workstation run: ${ownerCommands(key)}`.slice(
+        `Could not set the account up: ${err instanceof Error ? err.message : String(err)}. On the computer run: ${ownerCommands(key)}`.slice(
           0,
           600,
         ),

@@ -231,7 +231,7 @@ describe('runCiJobs', () => {
     expect(seen[0]).toMatchObject({ KEEP_JOB: 'j', KEEP_STEP: 's', CI: 'true' });
     for (const k of ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'BASH_ENV', 'GIT_DIR'])
       expect(seen[0]).not.toHaveProperty(k);
-    expect(r[0]?.logTail.join('\n')).toContain('left out: LD_PRELOAD (managed by the runner)');
+    expect(r[0]?.logTail.join('\n')).toContain('left out: LD_PRELOAD (managed by the Guildwise app)');
   });
 
   it('runs a step in its own folder (relative to the repository), else in the job folder', async () => {

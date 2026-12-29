@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAIN_ACCOUNT, ORG_ACCOUNT, SETUP_SCAN_CAPABILITY } from '@aom/shared';
-import { oldWordsPattern } from '@aom/shared/plain-words';
+import { oldWordsPattern, scanFile, scopeEntryFor } from '@aom/shared/plain-words';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { ALLOW, SCOPE } from '../../../packages/shared/src/plain-words/core-scope.ts';
 import { orderEligibility } from '../src/ceo/orders.ts';
 import { claudeAccountLoginText, claudeAccountUsageText } from '../src/commands/claude-account-notices.ts';
 import { blockedText } from '../src/commands/devops.ts';
@@ -676,5 +678,85 @@ describe('the notices made by helpers use the plain words', () => {
       expect(b.replace('https://example.com/acme.git', '')).not.toMatch(OLD_WORDS);
       expect(b).toContain('this computer');
     }
+  });
+});
+
+/** Server files whose status, run history and Desk texts people read. */
+const STATUS_FILES = [
+  'commands/agent-test-runs.ts',
+  'commands/integrations.ts',
+  'commands/storage-connections.ts',
+  'commands/pack-hire.ts',
+  'commands/pack-holders.ts',
+  'commands/pack-authoring.ts',
+  'commands/provider-keys.ts',
+  'commands/org-provider-keys.ts',
+  'commands/pr-replays.ts',
+  'commands/pr-size-check.ts',
+  'commands/pr-size-status.ts',
+  'commands/pr-review-runs.ts',
+  'commands/schedule-triggers.ts',
+  'commands/forges.ts',
+  'commands/release-pr.ts',
+  'commands/suite-jobs.ts',
+  'commands/devops-retire.ts',
+  'commands/devops-refusal.ts',
+  'commands/devops-follow.ts',
+  'commands/devops-cancel.ts',
+  'commands/phase-followups.ts',
+  'commands/repo-create.ts',
+  'commands/update-check.ts',
+  'commands/stack.ts',
+  'commands/org-folders.ts',
+  'commands/agent-mentions.ts',
+  'commands/drafts.ts',
+  'commands/outbox.ts',
+  'commands/finalize.ts',
+  'commands/sharing.ts',
+  'commands/workstations.ts',
+  'commands/dependency-decisions.ts',
+  'commands/passkeys.ts',
+  'storage-relay/hub.ts',
+  'storage-relay/direct.ts',
+  'delivery/ci-runs.ts',
+  'delivery/ci-checks.ts',
+  'delivery/recipes.ts',
+  'delivery/commit-probe.ts',
+  'delivery/runs.ts',
+  'delivery/setup.ts',
+  'release/signing.ts',
+  'queries/misc.ts',
+  'queries/provider-accounts.ts',
+  'queries/ceo.ts',
+  'provider-keys/caps.ts',
+  'provider-keys/live-usage.ts',
+  'chat/ceo-turns.ts',
+  'chat/relay.ts',
+  'dispatcher/shift-wait.ts',
+  'dispatcher/devops.ts',
+  'dispatcher/bottleneck.ts',
+  'projections/journey-waits.ts',
+  'projections/platform-audit.ts',
+  'governance/offboarding.ts',
+].map((f) => `apps/server/src/${f}`);
+
+const REPO = join(import.meta.dirname, '../../..');
+
+describe('server texts people read (status, run history, desk)', () => {
+  it('every file is in the scope of the plain-words check', () => {
+    expect(STATUS_FILES.filter((rel) => !scopeEntryFor(rel, SCOPE))).toEqual([]);
+  });
+
+  it.each(STATUS_FILES)('%s has no old word outside the allow-list', (rel) => {
+    const { findings } = scanFile(ts, rel, readFileSync(join(REPO, rel), 'utf8'), SCOPE, ALLOW);
+    expect(findings.map((f) => `${f.line}: ${f.hit.old} in "${f.text.trim()}"`)).toEqual([]);
+  });
+
+  it('an old word put back into a status text is found', () => {
+    const rel = 'apps/server/src/commands/repo-create.ts';
+    const code = readFileSync(join(REPO, rel), 'utf8');
+    expect(code).toContain('start the Guildwise app on their computer');
+    const back = code.replace('start the Guildwise app on their computer', 'start their runner');
+    expect(scanFile(ts, rel, back, SCOPE, ALLOW).findings.map((f) => f.hit.old)).toContain('runner');
   });
 });

@@ -442,6 +442,14 @@ export async function startTestRunIn(
   return r;
 }
 
+/**
+ * The skip texts of a test start that just wait (the computer is offline, the card has no computer or worktree yet).
+ * "no workstation yet" was the older wording of "no computer yet"; both wait.
+ */
+export function waitsQuietly(skip: string): boolean {
+  return /offline|no worktree yet|no (?:computer|workstation) yet/.test(skip);
+}
+
 async function startTestRunInner(
   ctx: Ctx,
   tx: Tx,
@@ -915,7 +923,7 @@ export async function testDeployPass(ctx: Ctx): Promise<void> {
         // A full workstation: the card waits for a free environment (no Desk item, no DevOps request, no attempt).
         if (started.code === ENV_LIMIT_CODE) return null;
         // Waiting for the workstation (offline) is normal; the rest needs a person, once.
-        if (/offline|no worktree yet|no workstation yet/.test(started.skip)) return null;
+        if (waitsQuietly(started.skip)) return null;
         const subjectKey = `test_deploy:${card.id}`;
         if (!(await openItemForSubject(tx, card.org_id, subjectKey)))
           await raiseOrCoalesce(

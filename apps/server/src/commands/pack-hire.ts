@@ -336,10 +336,10 @@ export async function applyPersonaReadResult(
     `SELECT 1 FROM packs p JOIN workstations w ON w.id=$2 WHERE p.id=$1 AND p.removed_at IS NULL AND ${HOLDS_PACK_SQL}`,
     [req.pack_id, workstationId],
   );
-  if (!holds) return fail(ctx, req, 'that workstation does not hold the pack');
+  if (!holds) return fail(ctx, req, 'that computer does not hold the pack');
   if (!good) {
     const msg =
-      (parsed?.success ? parsed.data.error : undefined) ?? 'the workstation could not read the persona';
+      (parsed?.success ? parsed.data.error : undefined) ?? 'the computer could not read the persona';
     return fail(ctx, req, msg);
   }
   const data = parsed.data;
@@ -719,7 +719,7 @@ export async function expirePackRequests(ctx: Ctx): Promise<void> {
     `SELECT * FROM pack_requests WHERE status='pending' AND created_at < $1`,
     [new Date(ctx.clock.now().getTime() - 2 * PERSONA_READ_TTL_MS)],
   );
-  for (const r of stale) await fail(ctx, r, 'the workstation did not answer in time: try again');
+  for (const r of stale) await fail(ctx, r, 'the computer did not answer in time: try again');
 }
 
 async function completeReview(ctx: Ctx, req: Row): Promise<void> {

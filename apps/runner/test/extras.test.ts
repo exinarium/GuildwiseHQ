@@ -181,7 +181,7 @@ describe('[S5] ytDlpPath and the doctor', () => {
       {
         ok: 'warn',
         name: 'yt-dlp (not used)',
-        detail: `${join(m.pathBin, 'yt-dlp')}: the runner uses only ${m.own}; remove this copy if nothing else needs it`,
+        detail: `${join(m.pathBin, 'yt-dlp')}: the Guildwise app uses only ${m.own}; remove this copy if nothing else needs it`,
       },
     ]);
   });

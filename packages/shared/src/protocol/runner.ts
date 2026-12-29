@@ -253,6 +253,13 @@ export const RUNNER_TOKEN_PREFIX = 'aomr_';
 export const WS_CLOSE = { unauthorized: 4401, forbidden: 4403, superseded: 4409 } as const;
 /** The close reason of a 4403 sent because the workstation was unpaired in the web app: the runner then stops cleanly. */
 export const UNPAIRED_CLOSE_REASON = 'workstation unpaired';
+/**
+ * The chat error a Guildwise app sends when it drops a turn because its connection or the app itself went away; the
+ * server retries such a turn. `offline` is a prefix (a reason may follow after a colon). Older apps send
+ * `TURN_DROPPED_BEFORE`, which the server still accepts.
+ */
+export const TURN_DROPPED = { offline: 'computer offline', stopped: 'the Guildwise app stopped' } as const;
+export const TURN_DROPPED_BEFORE = { offline: 'workstation offline', stopped: 'runner stopped' } as const;
 export const HEARTBEAT_SEC = 15;
 /**
  * Path of the one-shot leave socket: the runner says its computer leaves (on uninstall) and the server unlinks it. Same

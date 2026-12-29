@@ -159,7 +159,7 @@ describe('wording', () => {
         now: new Date('2026-12-25T14:17:30Z'),
       }),
     ).toBe(
-      'waits for a free shift on workstation "devbox", which is at its shift limit (waiting 12 minutes, since 14:05 UTC)',
+      'waits for a free shift on computer "devbox", which is at its shift limit (waiting 12 minutes, since 14:05 UTC)',
     );
   });
 });
@@ -279,7 +279,7 @@ describe('a DevOps request on a full workstation', () => {
     expect(shift).toBeTruthy();
     await q(`UPDATE shifts SET local_hold_at=$2 WHERE id=$1`, [shift, w.t.clock.now()]);
     expect(await queueText(id)).toBe(
-      'held on the workstation: it waits for a yes on that computer (Approvals on this computer) before the DevOps engineer starts',
+      'held on the computer: it waits for a yes on that computer (Approvals on this computer) before the DevOps engineer starts',
     );
     expect(await waitOf('devops_requests', id)).toEqual({ reason: null, since: null });
   });

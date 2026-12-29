@@ -362,16 +362,16 @@ describe('agent toolchain registry', () => {
     expect(add({ DB_PASSWORD: 'abc' })).toThrow(/credential/);
     expect(add({ API_KEY: 'abc' })).toThrow(/credential/);
     expect(add({ FOO: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' })).toThrow(/secret/);
-    expect(add({ PATH: '/evil' })).toThrow(/managed by the runner/);
-    expect(add({ HOME: '/evil' })).toThrow(/managed by the runner/);
-    expect(add({ LD_PRELOAD: '/evil.so' })).toThrow(/managed by the runner/);
-    expect(add({ GLIBC_TUNABLES: 'glibc.malloc.check=3' })).toThrow(/managed by the runner/);
-    expect(add({ GCONV_PATH: '/x' })).toThrow(/managed by the runner/);
-    expect(add({ LOCPATH: '/x' })).toThrow(/managed by the runner/);
-    expect(add({ MALLOC_ARENA_MAX: '2' })).toThrow(/managed by the runner/);
+    expect(add({ PATH: '/evil' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ HOME: '/evil' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ LD_PRELOAD: '/evil.so' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ GLIBC_TUNABLES: 'glibc.malloc.check=3' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ GCONV_PATH: '/x' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ LOCPATH: '/x' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ MALLOC_ARENA_MAX: '2' })).toThrow(/managed by the Guildwise app/);
     for (const n of ['NLSPATH', 'HOSTALIASES', 'RES_OPTIONS', 'LOCALDOMAIN', 'TZDIR', 'GETCONF_DIR'])
-      expect(add({ [n]: 'x' })).toThrow(/managed by the runner/);
-    expect(add({ AOM_SHIFT_TOKEN: 'x' })).toThrow(/managed by the runner/);
+      expect(add({ [n]: 'x' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ AOM_SHIFT_TOKEN: 'x' })).toThrow(/managed by the Guildwise app/);
     expect(add({ 'BAD NAME': 'x' })).toThrow(/valid variable/);
     expect(add({ FOO: 'a\nb' })).toThrow(/one line/);
     for (const k of ['JAVA_HOME', 'GOROOT', 'DOTNET_ROOT', 'ANDROID_HOME'])

@@ -407,7 +407,7 @@ export function opencodeModelCredential(
       };
     }
     default:
-      return { problem: `${String(p.id)} cannot be carried by the runner's audited model route` };
+      return { problem: `${String(p.id)} cannot be carried by the Guildwise app's audited model route` };
   }
 }
 
@@ -882,7 +882,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const p = this.providers(orgId, { provider: id, account }).find((x) => x.id === id);
     if (!p)
       throw new Error(
-        `${id || 'the provider'} is not set up on this workstation: add its key under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
+        `${id || 'the provider'} is not set up on this computer: add its key under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
       );
     return p;
   }
@@ -1101,7 +1101,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
     };
     let harness: LaunchedHarness;
     if (seatbelt && opts.readBox)
-      throw new Error("the read box needs the runner's bubblewrap box, not Seatbelt");
+      throw new Error("the read box needs the Guildwise app's private space with bubblewrap, not Seatbelt");
     if (seatbelt) {
       // macOS: the whole CLI in the runner's Seatbelt box. The keys are not in the box (routes + bearer).
       const { cmd: _c, ...rest } = launch;
@@ -1115,7 +1115,9 @@ export class OpencodeAdapter implements RuntimeAdapter {
           return { bin: c.bin, args: c.args, env: c.env };
         },
       });
-      process.stderr.write("opencode: started in the runner's Seatbelt box (sandbox-exec)\n");
+      process.stderr.write(
+        "opencode: started in the Guildwise app's private space (Seatbelt, sandbox-exec)\n",
+      );
     } else harness = await (this.host.launch ?? launchInHarnessSandbox)(launch);
     const parser = new OpencodeStreamParser({
       model: input.agent.model,
@@ -1165,10 +1167,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
     const id = agent.model.split('/')[0] ?? '';
     const p = this.providers(agent.orgId, { provider: id, account: agent.account }).find((x) => x.id === id);
     if (!p || !opencodeRoute(p))
-      return `${id || 'the provider'} is not set up on this workstation for DevOps: add its key or endpoint under Settings > AI accounts > Model keys (the safety box never holds a key)`;
+      return `${id || 'the provider'} is not set up on this computer for DevOps: add its key or endpoint under Settings > AI accounts > Model keys (the safety box never holds a key)`;
     // GWP-564: the same dry check as the boxed start: the audited model route must be buildable
     const why = this.modelRouteProblem(p, agent.model);
-    if (why) return `${id} cannot be carried by the runner's audited model route for DevOps: ${why}`;
+    if (why) return `${id} cannot be carried by the Guildwise app's audited model route for DevOps: ${why}`;
     return null;
   }
 

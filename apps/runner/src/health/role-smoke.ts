@@ -192,7 +192,7 @@ export async function runRoleSmoke(deps: RoleSmokeDeps): Promise<SmokeResult[]> 
       out.push({
         roleKey: role.key,
         ok: false,
-        detail: `the role's sandbox cannot be made: ${sb.message}`.slice(0, 400),
+        detail: `the role's private space cannot be made: ${sb.message}`.slice(0, 400),
       });
       continue;
     }
@@ -253,7 +253,7 @@ export async function runRoleSmoke(deps: RoleSmokeDeps): Promise<SmokeResult[]> 
         out.push({
           roleKey: role.key,
           ok: false,
-          detail: 'the runner did not receive the expected report from aom',
+          detail: 'the Guildwise app did not receive the expected report from `aom`',
         });
       } else out.push({ roleKey: role.key, ok: true });
     } catch (err) {

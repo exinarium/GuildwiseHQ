@@ -367,7 +367,7 @@ export async function buildChatStart(
     agent.workstation_id,
   ]);
   if (!ws || ws.status !== 'active' || !ctx.services.runners.isOnline(ws.id))
-    return { ok: false, reason: 'offline', message: 'the workstation is offline' };
+    return { ok: false, reason: 'offline', message: 'the computer is offline' };
   const ownerId = await orgOwnerId(ctx.pool, turn.org_id);
   // Full power belongs to the Owner and stays on his machine: another user's workstation runs the restricted profile.
   const fullPowerHost = ws.user_id === ownerId;
@@ -518,7 +518,7 @@ export function replyData(
     ...(waitedMs ? { waitedMs } : {}),
     ...(msg.degraded ? { degraded: msg.degraded } : {}),
     ...(msg.degraded === CEO_DEGRADED_FULL_POWER_OFF
-      ? { notice: 'Full power is off on this workstation: this reply ran in the restricted mode.' }
+      ? { notice: 'Full power is off on this computer: this reply ran in the restricted mode.' }
       : msg.degraded === CEO_DEGRADED_FULL_POWER_RUNTIME
         ? {
             notice:

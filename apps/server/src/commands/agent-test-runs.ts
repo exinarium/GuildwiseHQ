@@ -61,13 +61,13 @@ export async function testServiceOn(
   _projectId: string,
   workstationId: string | null | undefined,
 ): Promise<{ on: true } | { on: false; reason: string }> {
-  if (!workstationId) return { on: false, reason: 'the card has no workstation' };
+  if (!workstationId) return { on: false, reason: 'the card has no computer' };
   const cap = await one(
     db,
     `SELECT 1 FROM workstation_capabilities c WHERE c.workstation_id=$1 AND $2 = ANY(c.capabilities)`,
     [workstationId, AGENT_TEST_RUN_CAPABILITY],
   );
-  return cap ? { on: true } : { on: false, reason: "the card's workstation has no test service" };
+  return cap ? { on: true } : { on: false, reason: "the card's computer has no test service" };
 }
 
 const shortId = (id: string) => `T-${id.slice(-8)}`;
@@ -96,7 +96,7 @@ export async function closeStaleAgentTestRuns(ctx: Ctx, tx: Tx, card: Row): Prom
         new Date(now.getTime() + DELIVERY_MS),
       );
   const minutes = Math.round(AGENT_TEST_RUN_STALE_MS / 60_000);
-  const reason = `no answer from the workstation within ${minutes} minutes (it was offline or the runner stopped); run it again`;
+  const reason = `no answer from the computer within ${minutes} minutes (it was offline or the Guildwise app stopped); run it again`;
   await ctx.store.append(
     stale.flatMap((s) => [
       {
@@ -272,7 +272,7 @@ function toDto(r: Row, now?: Date): AgentTestRunDto {
   return {
     runId: r.id,
     status: stale ? 'error' : r.status,
-    reason: stale ? 'no answer from the workstation; run it again' : (r.reason ?? null),
+    reason: stale ? 'no answer from the computer; run it again' : (r.reason ?? null),
     files: (r.files as string[]) ?? [],
     place: r.place ?? null,
     headSha: r.head_sha,
@@ -389,8 +389,8 @@ export async function applyAgentTestRunResult(
     let queuedMs: number | null = null;
     if (!ok || !parsed.success || parsed.data.result.jobId !== runId) {
       reason = !ok
-        ? `the workstation could not run it: ${error ?? 'unknown error'}`
-        : "the workstation's answer could not be read";
+        ? `the computer could not run it: ${error ?? 'unknown error'}`
+        : "the computer's answer could not be read";
     } else {
       r = parsed.data.result;
       queuedMs = parsed.data.queuedMs ?? null;

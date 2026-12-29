@@ -98,7 +98,7 @@ describe('the provider store: two slots, three backends', () => {
     });
     expect(store.set({ provider: 'bedrock', keyId: 'other', ciphertext: bad, models: [] })).toMatchObject({
       stored: false,
-      error: expect.stringMatching(/another runner key/),
+      error: expect.stringMatching(/another key of the Guildwise app/),
     });
   });
 
@@ -599,7 +599,7 @@ console.log(${JSON.stringify(RESULT)});
   it('refuses a backend that is not set up, and roles that need the owner’s login', async () => {
     const x = await setup();
     await expect(x.start('bedrock:us.anthropic.claude-sonnet-4-6')).rejects.toThrow(
-      /not set up on this workstation/,
+      /not set up on this computer/,
     );
     const devops = (BUILTIN_ROLES.find((r) => r.key === 'devops') ?? builder) as typeof builder;
     x.store.set({

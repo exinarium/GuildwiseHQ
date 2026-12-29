@@ -517,7 +517,7 @@ describe('provider store', () => {
   it('refuses a key sealed for another runner key, an empty key and a missing key', () => {
     const { store } = mk();
     expect(store.set({ provider: 'openai', keyId: 'old', ciphertext: S('abc'), models: [] }).error).toContain(
-      'another runner key',
+      'another key of the Guildwise app',
     );
     expect(
       store.set({ provider: 'openai', keyId: 'key-1', ciphertext: 'garbage', models: [] }).error,

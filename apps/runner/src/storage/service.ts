@@ -263,14 +263,17 @@ export class StorageService {
       this.mutex.run(id, async () => {
         const conn = this.store.get(id);
         if (!conn || conn.auth?.type !== 'oauth')
-          throw new StorageError('not_found', 'This storage is not set up on this workstation.');
+          throw new StorageError('not_found', 'This storage is not set up on this computer.');
         if (conn.needsReauth)
           throw new StorageError('auth_expired', 'The sign-in expired: reconnect this storage.');
         const a = conn.auth;
         if (!force && a.expiresAt - 60_000 > this.now()) return a.accessToken;
         const p = oauthProvider(conn.kind as 'onedrive' | 'google_drive', this.deps.oauthEnv ?? {});
         if (!p)
-          throw new StorageError('invalid', 'This runner has no sign-in app configured for this storage.');
+          throw new StorageError(
+            'invalid',
+            'This Guildwise app has no sign-in app configured for this storage.',
+          );
         let t: Tokens;
         try {
           t = await refreshTokens(p, a.refreshToken, this.fetchFn, this.now());
@@ -302,7 +305,7 @@ export class StorageService {
     if (cur?.auth?.type === 'oauth' && !cur.needsReauth) return cur.auth.accessToken;
     if (cur?.needsReauth)
       throw new StorageError('auth_expired', 'The sign-in expired: reconnect this storage.');
-    throw new StorageError('not_found', 'This storage is not set up on this workstation.');
+    throw new StorageError('not_found', 'This storage is not set up on this computer.');
   }
 
   private connector(id: string, conn: StoredConnection): StorageConnector {
@@ -358,7 +361,9 @@ export class StorageService {
           return { discarded: await this.rollbackSubmission(submissionId) };
         }
         default:
-          return { error: storageError('invalid', 'This command is not supported by this runner version.') };
+          return {
+            error: storageError('invalid', 'This command is not supported by this Guildwise app version.'),
+          };
       }
     } catch (err) {
       return { error: this.typed(err) };
@@ -476,7 +481,7 @@ export class StorageService {
   private async test(id: string): Promise<Record<string, unknown>> {
     const conn = this.store.get(id);
     if (!conn) {
-      const e = storageError('not_found', 'This storage is not set up on this workstation.');
+      const e = storageError('not_found', 'This storage is not set up on this computer.');
       return { health: this.report(id, 'not_on_workstation', e), error: e };
     }
     if (conn.needsReauth) {
@@ -531,7 +536,7 @@ export class StorageService {
       return {
         error: storageError(
           'invalid',
-          `This runner has no ${p.kind === 'onedrive' ? 'Microsoft' : 'Google'} app configured; see RUNNER.md.`,
+          `This Guildwise app has no ${p.kind === 'onedrive' ? 'Microsoft' : 'Google'} app configured; see RUNNER.md.`,
         ),
       };
     for (const f of this.flows.values()) if (f.connectionId === p.connectionId) f.ctl.abort();
@@ -689,7 +694,7 @@ export class StorageService {
       );
     };
     if (!conn)
-      return answer({ error: storageError('not_found', 'This storage is not set up on this workstation.') });
+      return answer({ error: storageError('not_found', 'This storage is not set up on this computer.') });
     if (conn.needsReauth)
       return answer({ error: storageError('auth_expired', 'The sign-in expired: reconnect this storage.') });
     try {
@@ -726,7 +731,7 @@ export class StorageService {
       this.log(`storage.write conn=${m.connectionId} kind=${conn?.kind ?? '-'} size=${m.size} ${e.code} 0ms`);
       this.result(m.transferId, { error: e });
     };
-    if (!conn) return fail(storageError('not_found', 'This storage is not set up on this workstation.'));
+    if (!conn) return fail(storageError('not_found', 'This storage is not set up on this computer.'));
     if (conn.needsReauth)
       return fail(storageError('auth_expired', 'The sign-in expired: reconnect this storage.'));
     const rendered = renderStoragePath({ folder: m.folder, name: m.name }, m.vars, m.ext);
@@ -795,7 +800,7 @@ export class StorageService {
     if (!conn)
       return void (await this.fail(
         t,
-        storageError('not_found', 'This storage is not set up on this workstation.'),
+        storageError('not_found', 'This storage is not set up on this computer.'),
       ));
     const spooled: Spooled = { file: t.file, size: t.bytes, sha256: sha, contentType: t.contentType };
     const signal = abortAfter(t.deadline - this.now(), t.controller.signal);
@@ -1165,7 +1170,7 @@ export class StorageService {
       this.grantLog(meta, e.code);
       this.grantResult(m.grantId, { ok: false, error: e });
     };
-    if (!conn) return fail(storageError('not_found', 'This storage is not set up on this workstation.'));
+    if (!conn) return fail(storageError('not_found', 'This storage is not set up on this computer.'));
     if (conn.needsReauth)
       return fail(storageError('auth_expired', 'The sign-in expired: reconnect this storage.'));
     const rendered = renderStoragePath({ folder: m.folder, name: m.name }, m.vars, m.ext);
@@ -1325,7 +1330,7 @@ export class StorageService {
       const c = this.capable(gs.connectionId);
       const conn = this.store.get(gs.connectionId);
       if (!c || !conn)
-        return await refuse(storageError('not_found', 'This storage is not set up on this workstation.'));
+        return await refuse(storageError('not_found', 'This storage is not set up on this computer.'));
       const signal = AbortSignal.timeout(10 * 60_000);
       const info = await c.stat(gs.g, signal);
       if (!info) return await refuse(storageError('invalid', 'The file did not arrive: try again.'));

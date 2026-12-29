@@ -425,7 +425,7 @@ describe('GWP-159: refusals still come before any accept', () => {
     const rej = await s.harness.server.waitFor('shift.rejected', (m) => m.shiftId === again.shiftId, 30_000);
     expect(rej.reason).toBe('busy');
     expect(String(rej.detail)).toMatch(
-      /another shift of DevOps request \S+ is still running on this workstation/,
+      /another shift of DevOps request \S+ is still running on this computer/,
     );
     expect(acceptsOf(s.harness, again.shiftId)).toEqual([]);
     release();

@@ -579,7 +579,7 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
   it('macOS: the refusal names the Seatbelt cause; nothing is launched', async () => {
     const mac = await world({ platform: 'darwin', seatbeltOk: false });
     await expect(mac.start('writer')).rejects.toThrow(
-      /runtime_role_refused: path-limited edit cannot be enforced on this computer: the runner's macOS sandbox \(Seatbelt\) cannot start here \(sandbox-exec is missing/,
+      /runtime_role_refused: path-limited edit cannot be enforced on this computer: the Guildwise app's private space on macOS \(Seatbelt\) cannot start here \(sandbox-exec is missing/,
     );
     expect(mac.launches).toEqual([]);
     expect(mac.macLaunches).toEqual([]);

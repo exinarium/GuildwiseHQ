@@ -133,8 +133,7 @@ export class SessionRegistry {
   /** May this agent resume this session? Says why not (and which limit) otherwise. */
   decide(sessionId: string, agentId: string, configDir: string, accountKey = 'main'): ResumeDecision {
     const r = this.get(sessionId);
-    if (!r)
-      return { state: 'fresh_unknown_session', detail: 'this workstation has no record of that session' };
+    if (!r) return { state: 'fresh_unknown_session', detail: 'this computer has no record of that session' };
     if (r.agentId !== agentId)
       return {
         state: 'fresh_other_agent',

@@ -104,14 +104,14 @@ export function browserBoxTools(
     return macBoxMissing(exists)
       ? {
           ok: false,
-          reason: `the runner's browser on macOS needs ${SANDBOX_EXEC}, which is missing on this workstation`,
+          reason: `the Guildwise app's browser on macOS needs ${SANDBOX_EXEC}, which is missing on this computer`,
           platform: 'darwin',
         }
       : { ok: true, tools: { sandboxExec: SANDBOX_EXEC } };
   if (platform !== 'linux')
     return {
       ok: false,
-      reason: "the runner's browser needs Linux (bubblewrap and socat) or macOS (sandbox-exec)",
+      reason: "the Guildwise app's browser needs Linux (bubblewrap and socat) or macOS (`sandbox-exec`)",
     };
   const bwrap = find('bwrap');
   const socat = find('socat');
@@ -119,7 +119,7 @@ export function browserBoxTools(
   if (!bwrap || !socat)
     return {
       ok: false,
-      reason: `the runner's browser needs Linux with bubblewrap and socat; ${missing.join(' and ')} not found on this workstation`,
+      reason: `the Guildwise app's browser needs Linux with bubblewrap and socat; ${missing.join(' and ')} not found on this computer`,
     };
   return { ok: true, tools: { bwrap, socat } };
 }
@@ -134,7 +134,7 @@ export type BoxStartState = { ok: false; reason: string } | null;
 
 const buildReason = (build: Extract<RunnerBrowserBuild, { ready: false }>): string =>
   build.reason === 'missing'
-    ? `${build.detail} (the runner installs it on start; \`${cliHint('pdf-renderer install')}\` installs it now)`
+    ? `${build.detail} (the Guildwise app installs it on start; \`${cliHint('pdf-renderer install')}\` installs it now)`
     : build.detail;
 
 /**

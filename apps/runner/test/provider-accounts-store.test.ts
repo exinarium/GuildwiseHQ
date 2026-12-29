@@ -176,7 +176,7 @@ describe('key slots with account names (S-A)', () => {
         ciphertext: await sealOrg(keys, ORG, 'openai', 'sk-org', 1),
         models: [],
       }),
-    ).toMatchObject({ stored: false, error: expect.stringMatching(/workstation’s own key/) });
+    ).toMatchObject({ stored: false, error: expect.stringMatching(/computer’s own key/) });
   });
 
   it('keeps a generation and a revocation floor per account (a removed key cannot be replayed)', async () => {

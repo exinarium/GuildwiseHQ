@@ -602,7 +602,7 @@ export async function rehomeAgentIn(
       scope: projectScope(c.org_id, c.project_id),
     });
     releases.push(
-      cardMessage(c, { kind: 'system' }, 'system', `Claim released: ${a.name} moved to another workstation.`),
+      cardMessage(c, { kind: 'system' }, 'system', `Claim released: ${a.name} moved to another computer.`),
     );
   }
   for (const t of tasks) {
@@ -892,7 +892,7 @@ export async function rehomeCard(ctx: Ctx, user: AuthSession['user'], idOrRef: s
           card,
           { kind: 'system' },
           'system',
-          `${user.displayName} re-homed the card: the ${card.stage} stage restarts from the base branch on any workstation.`,
+          `${user.displayName} re-homed the card: the ${card.stage} stage restarts from the base branch on any computer.`,
         ),
       ],
       { tx },

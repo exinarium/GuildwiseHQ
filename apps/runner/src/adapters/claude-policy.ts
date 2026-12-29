@@ -1554,9 +1554,9 @@ export interface SandboxState {
 /** A user-facing reason for a platform that cannot run the sandbox (what to do about it included). */
 function missingAdvice(platform: NodeJS.Platform, missing: string): string {
   if (platform === 'win32')
-    return 'Native Windows: install the runner in WSL2 (docs/RUNNER.md, "Windows: run the runner inside WSL2")';
+    return 'Native Windows: install the Guildwise app in WSL2 (docs/RUNNER.md, section `Windows: run the runner inside WSL2`)';
   if (platform === 'linux') return `${missing}: install them (apt install bubblewrap socat)`;
-  return `${missing}: run the runner in WSL2 or on macOS/Linux`;
+  return `${missing}: run the Guildwise app in WSL2 or on macOS/Linux`;
 }
 
 /**
@@ -1573,18 +1573,24 @@ export function sandboxState(
   pathVar?: string,
 ): SandboxState {
   if (cfg.sandbox === 'off')
-    return { state: 'unsandboxed', reason: 'sandbox is set to "off" in the runner config' };
+    return {
+      state: 'unsandboxed',
+      reason: '`sandbox` is set to "off" in the settings of the Guildwise app (config.json)',
+    };
   const missing = sandboxMissing(platform, pathVar);
   if (!missing)
     return { state: 'enforced', reason: platform === 'darwin' ? 'macOS Seatbelt' : 'bubblewrap + socat' };
   const advice = missingAdvice(platform, missing);
   if (cfg.sandbox === 'best_effort' && cfg.allowUnsandboxed)
-    return { state: 'unsandboxed', reason: `${advice}; running unsandboxed because allowUnsandboxed is set` };
+    return {
+      state: 'unsandboxed',
+      reason: `${advice}; running outside the private space because allowUnsandboxed is set`,
+    };
   return {
     state: 'unavailable',
     reason:
       cfg.sandbox === 'best_effort'
-        ? `${advice}. Or set runtimes["claude-code"].allowUnsandboxed to true to run without an OS sandbox (not recommended)`
+        ? `${advice}. Or set runtimes["claude-code"].allowUnsandboxed to true to run without the private space (not recommended)`
         : advice,
   };
 }
@@ -1611,8 +1617,8 @@ export function sandboxDoctorLines(
       'In Ubuntu: sudo apt update && sudo apt install -y git gh bubblewrap socat curl',
       'Install Node 22 (nvm install 22) and Claude Code (npm i -g @anthropic-ai/claude-code), then clone repos under ~/ (not /mnt/c)',
       `Install and pair the Guildwise app inside Ubuntu (${cliHint('pair')} ...), then run it as a systemd user service`,
-      'Full steps: docs/RUNNER.md, "Windows: run the runner inside WSL2"',
-      'Opt-in without sandbox (not recommended): runtimes["claude-code"] { "sandbox": "best_effort", "allowUnsandboxed": true } in config.json',
+      'Full steps: docs/RUNNER.md, section `Windows: run the runner inside WSL2`',
+      'Opt-in without the private space (not recommended): `runtimes["claude-code"] { "sandbox": "best_effort", "allowUnsandboxed": true }` in config.json',
     ].entries())
       out.push({ ok: 'warn', name: i === 0 ? 'windows' : '       ', detail: step });
   // Only when the runner reported its services (an old or stopped runner reports none): the lines above stay as they were.
@@ -1689,7 +1695,7 @@ export function testServiceDoctorLines(
             ? {
                 ok: 'warn',
                 name: 'test service',
-                detail: `${project} ${d.name} ${testServiceDomain(d)} opened but not answering on this workstation (as of ${at})`,
+                detail: `${project} ${d.name} ${testServiceDomain(d)} opened but not answering on this computer (as of ${at})`,
               }
             : {
                 ok: true,
@@ -1706,7 +1712,7 @@ export function testServiceDoctorLines(
     out.push({
       ok: true,
       name: 'test services',
-      detail: 'none declared by the projects this runner has worked on',
+      detail: 'none declared by the projects this Guildwise app has worked on',
     });
   return out;
 }

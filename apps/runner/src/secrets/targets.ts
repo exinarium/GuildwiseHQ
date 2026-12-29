@@ -66,7 +66,7 @@ export class TargetSecrets {
     if (p.keyId !== this.deps.keys.publicKey.keyId)
       return {
         stored: false,
-        error: 'the value was encrypted for another key (the runner key changed): enter it again',
+        error: 'the value was encrypted for another key (the Guildwise app key changed): enter it again',
       };
     let plain: string;
     try {

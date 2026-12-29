@@ -191,6 +191,7 @@ import {
   TOOL_MANAGER_CAPABILITY,
   TOOL_POLICY_FEATURE,
   TRACKER_POST_AS_CAPABILITY,
+  TURN_DROPPED,
   UNLIMITED_SHIFTS,
   uuidv7,
   VAULT_REMOVE_CAPABILITY,
@@ -1378,7 +1379,7 @@ export class Runner {
       sandboxState: (a) =>
         a instanceof ClaudeCodeAdapter
           ? a.sandboxStatus()
-          : { state: 'unavailable', reason: 'this runtime has no enforced sandbox' },
+          : { state: 'unavailable', reason: 'this runtime has no enforced private space' },
       fetch: globalThis.fetch,
       log: (l) => this.log.info(l),
     });
@@ -1466,7 +1467,7 @@ export class Runner {
     // Any account's login or usage state changing is logged (tagged with the account) and reported to the server.
     this.claudeAccounts.onChange((a) => {
       const tag = a.main ? 'the Claude' : `account=${a.key}: the Claude`;
-      const where = a.main ? 'work on this workstation' : `work on account ${a.key}`;
+      const where = a.main ? 'work on this computer' : `work on account ${a.key}`;
       const login = a.auth.state;
       if (login !== 'ok')
         this.log.warn(
@@ -2107,7 +2108,7 @@ export class Runner {
     this.client.on('disconnected', () => {
       this.writeStatus(false);
       // A CEO owner or order turn keeps running: its reply goes through the durable outbox and arrives on reconnect.
-      void this.chat.cancelAll('workstation offline: the connection to the server dropped', {
+      void this.chat.cancelAll(`${TURN_DROPPED.offline}: the connection to the server dropped`, {
         keepFullPower: true,
       });
     });
@@ -2337,7 +2338,7 @@ export class Runner {
     const worktree = this.paths.worktreePath(p.projectKey, p.ref, p.projectId);
     if (this.busyWorktreePaths().includes(worktree)) return { ok: false, busy: true };
     if (!existsSync(worktree))
-      return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
+      return { ok: false, error: `the worktree of ${p.ref} is not on this computer` };
     const scope = this.scopeFor(p.postAs);
     const refusal = appOriginRefusal(scope, repo.remoteUrl);
     if (refusal) return { ok: false, error: refusal };
@@ -2366,7 +2367,7 @@ export class Runner {
     const worktree = this.paths.worktreePath(p.projectKey, p.ref, p.projectId);
     if (this.busyWorktreePaths().includes(worktree)) return { ok: false, busy: true };
     if (!existsSync(worktree))
-      return { ok: false, error: `the worktree of ${p.ref} is not on this workstation` };
+      return { ok: false, error: `the worktree of ${p.ref} is not on this computer` };
     const scope = this.scopeFor(p.postAs);
     const refusal = appOriginRefusal(scope, repo.remoteUrl);
     if (refusal) return { ok: false, error: refusal };
@@ -2560,7 +2561,7 @@ export class Runner {
     try {
       saveConfig(this.paths.config, changed.config);
     } catch (err) {
-      return { ok: false, error: `could not write the runner config: ${String(err)}` };
+      return { ok: false, error: `could not write the Guildwise app config: ${String(err)}` };
     }
     this.opts.config.orgSourceFolders = changed.config.orgSourceFolders;
     await this.reportOrgFolders();
@@ -3007,7 +3008,7 @@ export class Runner {
       this.supervisor.settledAll(),
       new Promise((r) => setTimeout(r, this.opts.exitGraceMs ?? 10_000).unref()),
     ]);
-    await this.chat.cancelAll('runner stopped');
+    await this.chat.cancelAll(TURN_DROPPED.stopped);
     await this.client.stop();
     // A verified install cannot be cancelled midway (it stages, then renames), so wait only the grace for it.
     this.pdfRepairRun?.abort.abort();
@@ -3746,7 +3747,7 @@ export class Runner {
     if (scope === 'codex' || scope === 'gemini') {
       const reg = scope === 'codex' ? this.codexAccounts : this.geminiAccounts;
       if (!reg.get(key) || key === 'main')
-        return { ok: false, error: `there is no account ${key} on this workstation` };
+        return { ok: false, error: `there is no account ${key} on this computer` };
       const r = swapMainLoginAccount(this.paths.config, reg.def, key, homedir(), reg.main.folder);
       reg.refresh();
       return r.ok ? { ok: true } : { ok: false, error: r.error };
@@ -4729,11 +4730,11 @@ export class Runner {
                 action: 'hold',
                 kind: 'tool.approve',
                 summary:
-                  `install ${req.label} ${req.version} for the project, in the runner's own folder`.slice(
+                  `install ${req.label} ${req.version} for the project, in the Guildwise app's own folder`.slice(
                     0,
                     300,
                   ),
-                detail: `Tool: ${req.label} ${req.version}\n${req.onList ? 'On the trusted list, with no pinned file for this computer yet.' : 'Not on the trusted list.'} Approving lets the tool's own resolver install it, checksum-checked, into the runner's own folder (never system-wide).`,
+                detail: `Tool: ${req.label} ${req.version}\n${req.onList ? 'On the trusted list, with no pinned file for this computer yet.' : 'Not on the trusted list.'} Approving lets the tool's own resolver install it, checksum-checked, into the Guildwise app's own folder (never system-wide).`,
                 commandHash: createHash('sha256').update(`tool.approve:${req.requestId}`).digest('hex'),
               },
               commandId: req.requestId,
@@ -4779,7 +4780,7 @@ export class Runner {
   /** `repo.initial_commit`: the owner's one click for an empty repository (an empty first commit, pushed, never forced). */
   private async initialCommit(p: RepoInitialCommitPayload): Promise<RepoInitialCommitResult> {
     const repo = await this.findRepo(p.remoteUrlNormalized);
-    if (!repo) return { ok: false, error: 'this workstation has no clone of the repository' };
+    if (!repo) return { ok: false, error: 'this computer has no clone of the repository' };
     const identity = await resolveCommitIdentity(repo.localPath, p.commitAs ?? null);
     if (!identity) return { ok: false, error: NO_IDENTITY_WIRE };
     const r = await makeInitialCommit({
@@ -5421,7 +5422,7 @@ export class Runner {
       ]);
       return describeBundle(p, snap, this.approvedBundles.get(p));
     } catch (err) {
-      return `WARNING: the recipe could not be read on this workstation (${err instanceof Error ? err.message : String(err)}); the run refuses anything but recipe hash ${p.hash}.`;
+      return `WARNING: the recipe could not be read on this computer (${err instanceof Error ? err.message : String(err)}); the run refuses anything but recipe hash ${p.hash}.`;
     }
   }
 
@@ -5707,7 +5708,7 @@ export class Runner {
     if (!requestId || !this.supervisor.devopsRequestActive(requestId, msg.shiftId)) return false;
     this.supervisor.refuseBusy(
       msg.shiftId,
-      `another shift of DevOps request ${requestId.slice(0, 8)} is still running on this workstation`,
+      `another shift of DevOps request ${requestId.slice(0, 8)} is still running on this computer`,
     );
     return true;
   }
@@ -5938,7 +5939,7 @@ export class Runner {
     const refusedAt = requestId ? this.refusedRequests.get(requestId) : undefined;
     if (requestId && refusedAt !== undefined) {
       if (Date.now() - refusedAt < 24 * 3_600_000) {
-        this.supervisor.refuseStart(msg.shiftId, 'refused on this workstation earlier', {
+        this.supervisor.refuseStart(msg.shiftId, 'refused on this computer earlier', {
           refusedLocally: true,
         });
         return;
@@ -6330,7 +6331,7 @@ export class Runner {
       return {
         ok: false,
         error:
-          'Docker is off for this workstation (the Docker switch of the DevOps engineer on the Workstations page)',
+          'Docker is off for this computer (the Docker switch of the DevOps engineer on the Computers page)',
       };
     if (!bridgeImage)
       return {
@@ -7282,7 +7283,7 @@ export class Runner {
           (await this.opts.onUpdateCheck?.()) ?? {
             outcome: 'disabled',
             version: null,
-            detail: 'this runner has no updater',
+            detail: 'this Guildwise app has no updater',
           },
         );
       } else if (command === 'provider.account.promote') {
@@ -7890,7 +7891,7 @@ export class Runner {
       } else if (command === 'git.ssh') {
         const p = CommandPayloadSchemas['git.ssh'].parse(payload);
         const ssh = this.forgeEnv.ssh;
-        if (!ssh) throw new Error('ssh is not available on this runner');
+        if (!ssh) throw new Error('ssh is not available on this computer');
         let result: Awaited<ReturnType<typeof runSshAction>>;
         try {
           result = await runSshAction(this.exec, ssh, {
@@ -8056,7 +8057,7 @@ export class Runner {
         this.targetSecrets.clear(p.targetId, p.name);
         done(true, { cleared: true });
       } else {
-        done(false, undefined, `command ${command} is not supported by this runner version`);
+        done(false, undefined, `command ${command} is not supported by this Guildwise app version`);
       }
     } catch (err) {
       done(false, undefined, err instanceof Error ? err.message : String(err));

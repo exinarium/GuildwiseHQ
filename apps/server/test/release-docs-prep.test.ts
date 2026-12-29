@@ -574,7 +574,7 @@ describe('the Update user guide step', () => {
     const write = run.repos[0].steps.find((s: any) => s.step === 'guide' && s.phase === 'write');
     expect(write.state).toBe('failed');
     expect(write.error).toMatch(
-      /^Update user guide: no agent on .+ can write the user guide update\. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that workstation \(not paused\)\. Bring it back \(or turn the step off\), then Retry prep\.$/,
+      /^Update user guide: no agent on .+ can write the user guide update\. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that computer \(not paused\)\. Bring it back \(or turn the step off\), then Retry prep\.$/,
     );
     expect((await tasks())[0].code).toBe('no_writer');
     expect((await cmds()).map(stepTag)).toEqual(['analyse', 'guide:check']);

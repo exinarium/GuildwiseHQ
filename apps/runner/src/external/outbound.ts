@@ -91,7 +91,7 @@ export class OutboundExecutor {
     });
     if (!leak.ok) return { ok: false, error: `refused before posting: ${leakMessage(leak.matches)}` };
     const adapter = this.deps.adapters.get(payload.ref.system);
-    if (!adapter) return { ok: false, error: `this workstation has no adapter for ${payload.ref.system}` };
+    if (!adapter) return { ok: false, error: `this computer has no adapter for ${payload.ref.system}` };
     const draft: ApprovedDraft = {
       draftId: payload.draftId,
       ref: payload.ref,

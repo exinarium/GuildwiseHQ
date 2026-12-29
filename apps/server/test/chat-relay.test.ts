@@ -143,7 +143,7 @@ describe('chat with an agent', () => {
     await hangUp(r);
   });
 
-  it('says so when the workstation is offline and queues nothing', async () => {
+  it('says so when the computer is offline and queues nothing', async () => {
     await freshState();
     const agent = await w.hire('Wes', 'builder', 'junior');
     const chat = await newChat(agent.id);

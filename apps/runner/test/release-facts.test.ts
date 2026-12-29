@@ -470,7 +470,7 @@ describe('repo.release_facts submodule pointers', () => {
     const p = pointedRepo();
     const sup = superWith(p.repo.origin, p.old);
     const [noClone] = (await read(sup, p.repo, undefined)).submodules ?? [];
-    expect(noClone).toMatchObject({ state: 'unknown', reason: 'no clone of pointed on this workstation' });
+    expect(noClone).toMatchObject({ state: 'unknown', reason: 'no clone of pointed on this computer' });
     const broken = join(p.repo.root, 'broken');
     sh(p.repo.root, 'git', ['clone', p.repo.origin, broken]);
     sh(broken, 'git', ['remote', 'set-url', 'origin', join(p.repo.root, 'missing.git')]);

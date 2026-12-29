@@ -415,7 +415,7 @@ describe.each(['gemini', 'codex'] as const)(
     it('no API key: boxMissing names it (a login never enters the box) and nothing is launched', async () => {
       const w = await world(runtime, { key: false });
       const p = w.adapter.boxMissing({ model: 'm' });
-      expect(p).toMatch(/key on this workstation for DevOps/);
+      expect(p).toMatch(/key on this computer for DevOps/);
       expect(p).toMatch(/never holds/);
       await expect(w.start({ boxRequestId: 'req1', devopsBox: true })).rejects.toThrow(
         /cannot start on this computer/,
@@ -736,7 +736,7 @@ describe('GWP-509: Codex in its own sandbox and its login shell', () => {
   it('a login shell the guard shell does not cover refuses the outer box, naming it', () => {
     const covered = guardShellPaths();
     expect(codexShellCoverage('/usr/bin/zsh', covered, realShellPath(), '0.163.0')).toMatch(
-      /login shell \(\/usr\/bin\/zsh\), which the runner's guard shell does not cover: make bash/,
+      /login shell \(\/usr\/bin\/zsh\), which the Guildwise app's guard shell does not cover: make bash/,
     );
     expect(codexShellCoverage('', covered, realShellPath(), '0.163.0')).toMatch(/none set/);
     expect(codexShellCoverage(covered[0] as string, covered, realShellPath(), '0.163.0')).toBeNull();

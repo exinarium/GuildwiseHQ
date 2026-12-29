@@ -249,13 +249,13 @@ export function prepWriterUnavailable(
   o: { workstation?: string; reason?: string; what?: string } = {},
 ): string {
   const spec = PREP_TASK_KINDS[kind];
-  const ws = o.workstation || 'the workstation that has the repository';
+  const ws = o.workstation || 'the computer that has the repository';
   const what = o.what ?? (kind === 'new_video' ? 'the video' : spec.what({ kind } as ReleasePrepTask));
   const manual = spec.manual ? ` ${spec.manual}` : '';
   if (code === 'no_writer')
-    return `${spec.step}: no agent on ${ws} can write ${what}. Release prep is written by the ${joinRoles(spec.roles)} engineer, so it needs the active ${joinRoles(spec.roles)} agent of that workstation (not paused). Bring it back (or turn the step off), then Retry prep.${manual}`;
+    return `${spec.step}: no agent on ${ws} can write ${what}. Release prep is written by the ${joinRoles(spec.roles)} engineer, so it needs the active ${joinRoles(spec.roles)} agent of that computer (not paused). Bring it back (or turn the step off), then Retry prep.${manual}`;
   if (code === 'writer_unreachable')
-    return `${spec.step}: no agent on ${ws} could write ${what} within 2 hours${o.reason ? ` (${o.reason})` : ''}. Check the runner and the agents' model accounts, then Retry prep.${manual}`;
+    return `${spec.step}: no agent on ${ws} could write ${what} within 2 hours${o.reason ? ` (${o.reason})` : ''}. Check the Guildwise app and the agents' model accounts, then Retry prep.${manual}`;
   return `${spec.step}: ${what} could not be written${o.reason ? `: ${o.reason}` : ''}`;
 }
 

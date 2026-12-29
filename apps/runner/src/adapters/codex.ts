@@ -665,7 +665,7 @@ export function codexLoginUpstream(
   testUpstream?: string,
 ): { upstream: string; token: string } | { refuse: string } {
   const refuse = {
-    refuse: 'the login of this Codex session cannot be read, so the runner cannot check its commands',
+    refuse: 'the login of this Codex session cannot be read, so the Guildwise app cannot check its commands',
   };
   let j: unknown;
   try {
@@ -1036,7 +1036,7 @@ export function codexShellCoverage(
       resolved(shell) === resolved(real) ||
       covered.some((c) => resolved(c) === resolved(shell)));
   if (!ok)
-    return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the runner's guard shell does not cover: make bash the runner user's login shell`;
+    return `Codex starts commands with this computer's login shell (${shell || 'none set'}), which the Guildwise app's guard shell does not cover: make bash the Guildwise app user's login shell`;
   return devopsVersionProblem(CODEX_SHORT, CODEX_DEVOPS_PROVEN_VERSIONS, version ?? null);
 }
 
@@ -1161,7 +1161,7 @@ export class CodexAdapter implements RuntimeAdapter {
     const p = this.host.platform ?? process.platform;
     return p === 'linux' || p === 'darwin'
       ? undefined
-      : 'the Codex sandbox is supported by this runner on Linux (WSL2) and macOS only';
+      : 'the Codex sandbox is supported by the Guildwise app on Linux (WSL2) and macOS only';
   }
 
   /**
@@ -1171,7 +1171,7 @@ export class CodexAdapter implements RuntimeAdapter {
    */
   ceoReadBoxMissing(): string | null {
     if (this.sandboxKind() !== 'harness')
-      return "Codex: the read box needs the runner's harness box, and Codex runs in its own sandbox here";
+      return "Codex: the read box needs the Guildwise app's private space, and Codex runs in its own sandbox here";
     const platform = this.host.platform ?? process.platform;
     return harnessReadBoxMissing({
       runtime: 'Codex',
@@ -1300,7 +1300,7 @@ export class CodexAdapter implements RuntimeAdapter {
           version,
           auth,
           'unavailable',
-          `codex ${version} is older than ${CODEX_MIN_VERSION.join('.')}, the oldest version whose sandbox profiles were checked: update it (npm i -g @openai/codex)`,
+          `codex ${version} is older than ${CODEX_MIN_VERSION.join('.')}, the oldest version for which the Codex sandbox profiles were checked: update it (npm i -g @openai/codex)`,
         );
     } catch {
       return this.unavailable(version, auth, 'unavailable', 'the codex binary does not run');
@@ -1420,10 +1420,10 @@ export class CodexAdapter implements RuntimeAdapter {
     if (probe) return probe;
     if (!agent) return null;
     if (!this.devopsKey(agent.orgId))
-      return 'Codex has no OpenAI key on this workstation for DevOps: add one under Settings > AI accounts > Model keys or set runtimes.codex.apiKey (the safety box never holds a ChatGPT login or a key)';
+      return 'Codex has no OpenAI key on this computer for DevOps: add one under Settings > AI accounts > Model keys or set runtimes.codex.apiKey (the safety box never holds a ChatGPT login or a key)';
     // GWP-576: the same dry check as the boxed start: the audited model route must be buildable
     const why = modelRouteProblem(this.devopsModelRoute(agent));
-    if (why) return `Codex cannot be carried by the runner's audited model route for DevOps: ${why}`;
+    if (why) return `Codex cannot be carried by the Guildwise app's audited model route for DevOps: ${why}`;
     return null;
   }
 
@@ -1436,7 +1436,7 @@ export class CodexAdapter implements RuntimeAdapter {
     orgId?: string | undefined;
   }): HarnessModelRoute | { provider: string; problem: string } {
     const key = this.devopsKey(agent.orgId);
-    if (!key) return { provider: 'openai', problem: 'no OpenAI key on this workstation' };
+    if (!key) return { provider: 'openai', problem: 'no OpenAI key on this computer' };
     return {
       provider: 'openai',
       cred: {
@@ -1643,7 +1643,9 @@ export class CodexAdapter implements RuntimeAdapter {
       { harness },
     );
     if (problem || !harness)
-      throw new Error(`codex_role_refused: ${problem ?? 'the CEO needs the runner sandbox here'}`);
+      throw new Error(
+        `codex_role_refused: ${problem ?? 'the CEO needs the private space of the Guildwise app here'}`,
+      );
     let ceo: ReturnType<typeof harnessCeoProfile>;
     try {
       ceo = harnessCeoProfile({ ...input, chat });
@@ -1702,10 +1704,10 @@ export class CodexAdapter implements RuntimeAdapter {
     if (this.loginState(account) === 'expired')
       throw new Error(
         this.cfg.authMode === 'api_key'
-          ? 'Codex has no API key: set runtimes.codex.apiKey in the runner config'
+          ? 'Codex has no API key: set runtimes.codex.apiKey in the Guildwise app config'
           : account && account !== 'main'
-            ? `Codex account ${account} is not signed in on this workstation: sign it in from Settings, AI accounts`
-            : 'Codex is not signed in on this workstation: run `codex login` as the runner user',
+            ? `Codex account ${account} is not signed in on this computer: sign it in from Settings, AI accounts`
+            : 'Codex is not signed in on this computer: run `codex login` as the Guildwise app user',
       );
   }
 
@@ -1736,7 +1738,7 @@ export class CodexAdapter implements RuntimeAdapter {
         if (!main && this.host.accounts?.registered(account as string) === false) {
           // removed while this start waited for the lock: no copy of it is made, and none stays
           removeHomeCopiesLocked('codex', codexHome);
-          throw new Error(`Codex account ${account} is not set up on this workstation`);
+          throw new Error(`Codex account ${account} is not set up on this computer`);
         }
         if (main && this.paths && mainSignedOut('codex', src)) {
           // signed out: no agent keeps a copy of the old login
@@ -2140,7 +2142,7 @@ export class CodexAdapter implements RuntimeAdapter {
       return {
         via: 'none',
         reason:
-          'Codex has no API key: set runtimes.codex.apiKey in the runner config, or add an OpenAI key under Settings > AI accounts > Model keys',
+          'Codex has no API key: set runtimes.codex.apiKey in the Guildwise app config, or add an OpenAI key under Settings > AI accounts > Model keys',
       };
     }
     if (this.loginState(account) === 'ok') return { via: 'login' };
@@ -2148,8 +2150,8 @@ export class CodexAdapter implements RuntimeAdapter {
       via: 'none',
       reason:
         account && account !== 'main'
-          ? `Codex account ${account} is not signed in on this workstation: sign it in from Settings, AI accounts`
-          : 'Codex is not signed in on this workstation: run `codex login` as the runner user',
+          ? `Codex account ${account} is not signed in on this computer: sign it in from Settings, AI accounts`
+          : 'Codex is not signed in on this computer: run `codex login` as the Guildwise app user',
     };
   }
 
@@ -2243,7 +2245,7 @@ export class CodexAdapter implements RuntimeAdapter {
     // macOS has no second sandbox for the shell: the login file would be readable by the agent's commands
     if (seatbelt && sel.via === 'login')
       throw new Error(
-        `runtime_role_refused: ${pathLimitedEditRefusal("the login file cannot be kept from the agent's commands in the macOS sandbox; use an API key")}`,
+        `runtime_role_refused: ${pathLimitedEditRefusal("the login file cannot be kept from the agent's commands in the private space on macOS; use an API key")}`,
       );
     const { codexHome, own, files } = this.openSession(input, o.perms, o.roleKey, true);
     try {
@@ -2280,7 +2282,9 @@ export class CodexAdapter implements RuntimeAdapter {
     const aomOnly = !o.perms.allowedTools.includes('shell') || o.chat;
     // GWP-652: `aom file` reads with the box's masks only where every command runs in the box and the shell runs only aom
     if (o.readBox && (!aomOnly || seatbelt))
-      throw new Error('codex_role_refused: the read box needs the aom-only shell in the runner box');
+      throw new Error(
+        "codex_role_refused: the read box needs the aom-only shell in the Guildwise app's private space",
+      );
     const authFile = join(codexHome, 'auth.json');
     // GWP-657: every model answer of a session that may only run aom passes the exec gate (aom-only mode)
     const aomOnlyLogin =
@@ -2391,7 +2395,7 @@ export class CodexAdapter implements RuntimeAdapter {
       // Codex's own `shell_environment_policy` (inherit none) keeps its key variable from the commands it starts
       if (launch.aomOnlyShell)
         throw new Error(
-          `runtime_role_refused: ${pathLimitedEditRefusal('a shell limited to aom cannot be enforced in the macOS sandbox')}`,
+          `runtime_role_refused: ${pathLimitedEditRefusal('a shell limited to aom cannot be enforced in the private space on macOS')}`,
         );
       const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
       const { hiddenFromShell: _h, unsetForShell: _u, replaceShell: _r, cmd: _c, ...rest } = launch;
@@ -2466,7 +2470,8 @@ export class CodexAdapter implements RuntimeAdapter {
         writeScope,
       );
     // never reached for a path-limited session (refused above), checked again: no unconfined launch
-    if (writeScope) throw new Error('codex_role_refused: path-limited edit needs the runner sandbox');
+    if (writeScope)
+      throw new Error("codex_role_refused: path-limited edit needs the Guildwise app's private space");
     await this.assertCanRun(input.account);
     const { codexHome, own } = this.openSession(input, perms, input.agent.roleKey, false);
     try {

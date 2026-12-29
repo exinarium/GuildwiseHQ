@@ -93,9 +93,9 @@ export interface IntegrationServiceDeps {
 type Entry = Omit<AuditEntry, 'result' | 'detail'>;
 
 const REFUSED = {
-  allowWebOff: `Turned off on this workstation. Run \`${cliHint('integrations allow-web on')}\` there to allow it.`,
+  allowWebOff: `Turned off on this computer. Run \`${cliHint('integrations allow-web on')}\` there to allow it.`,
   machineScope: (primary: string) =>
-    `This sign-in is shared by every pairing on this machine. Connect it from ${primary} or from a terminal on the workstation.`,
+    `This sign-in is shared by every pairing on this machine. Connect it from ${primary} or from a terminal on the computer.`,
 };
 
 /**
@@ -138,9 +138,7 @@ export class IntegrationService {
     if (machine && (p.machineScopeFromWeb === 'never' || !p.primaryPairing))
       return {
         error: REFUSED.machineScope(
-          p.machineScopeFromWeb === 'never'
-            ? 'a terminal on this workstation'
-            : "the machine's primary pairing",
+          p.machineScopeFromWeb === 'never' ? 'a terminal on this computer' : "the machine's primary pairing",
         ),
         code: 'machine_scope',
       };
@@ -226,7 +224,10 @@ export class IntegrationService {
         case 'integration.install':
           return await this.install(CommandPayloadSchemas['integration.install'].parse(payload));
         default:
-          return { error: 'This command is not supported by this runner version.', code: 'unsupported' };
+          return {
+            error: 'This command is not supported by this Guildwise app version.',
+            code: 'unsupported',
+          };
       }
     } catch (err) {
       return {
@@ -377,7 +378,7 @@ export class IntegrationService {
       });
     if (live.length >= MAX_SESSIONS)
       return this.done(entry, {
-        error: 'Two sign-ins are already running on this workstation. Finish one first.',
+        error: 'Two sign-ins are already running on this computer. Finish one first.',
         code: 'busy',
       });
     const spec = await adapter.begin(p.instance, p.method, p.pre ?? {});
@@ -499,7 +500,10 @@ export class IntegrationService {
     const entry = { kind: p.kind, instance: '', op: 'install' as const, via: 'web' as const };
     const adapter = this.adapterFor(p.kind);
     if (!adapter?.install)
-      return this.done(entry, { error: 'This runner cannot install it from the app.', code: 'unsupported' });
+      return this.done(entry, {
+        error: 'This Guildwise app cannot install it from the app.',
+        code: 'unsupported',
+      });
     const refused = this.refusal(true);
     if (refused) {
       this.audit.write({ ...entry, result: 'refused', detail: refused.code ?? '' });

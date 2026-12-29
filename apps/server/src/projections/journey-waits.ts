@@ -75,7 +75,7 @@ export const journeyWaitProjectors: Record<string, Projector> = {
       p.via === 'desk'
         ? 'Link shown on the desk'
         : p.via === 'offline_email'
-          ? 'Secure link emailed (runner back online)'
+          ? 'Secure link emailed (Guildwise app back online)'
           : 'Link passed to a webhook step',
     );
   },

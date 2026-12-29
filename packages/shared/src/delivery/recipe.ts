@@ -274,7 +274,7 @@ export function lintRecipe(i: LintInput): LintItem[] {
         level: 'error',
         code: 'secret_in_file',
         path: f.path,
-        message: `${f.path} contains ${f.secret}: secrets are named in the recipe and kept on the workstation`,
+        message: `${f.path} contains ${f.secret}: secrets are named in the recipe and kept on the computer`,
       });
   if (i.parseError) {
     out.push({ level: 'error', code: 'parse_error', message: i.parseError });
@@ -409,7 +409,7 @@ export function ownScriptLint(recipe: Recipe, scripts: NonNullable<LintInput['ow
         code: 'secret_in_file',
         env: e.name,
         path: pin.path,
-        message: `${pin.path} contains ${f.secret}: secrets are named in the recipe and kept on the workstation`,
+        message: `${pin.path} contains ${f.secret}: secrets are named in the recipe and kept on the computer`,
       });
     }
   }

@@ -127,7 +127,7 @@ export async function applyHolders(
       if (!have.has(id))
         throw badRequest(
           'credential_share_missing',
-          `${known.get(id)?.name ?? 'a workstation'} needs the deploy key or token sealed for it`,
+          `${known.get(id)?.name ?? 'a computer'} needs the deploy key or token sealed for it`,
         );
     for (const sh of credential?.shares ?? [])
       if (!wanted.includes(sh.workstationId))
@@ -481,7 +481,7 @@ export async function applyPackCredentialResult(
   const stored = parsed?.success ? parsed.data.stored : false;
   const error = stored
     ? null
-    : ((parsed?.success ? parsed.data.error : undefined) ?? 'the workstation could not store the credential');
+    : ((parsed?.success ? parsed.data.error : undefined) ?? 'the computer could not store the credential');
   // the ciphertext is emptied whatever the answer was
   await exec(
     ctx.pool,

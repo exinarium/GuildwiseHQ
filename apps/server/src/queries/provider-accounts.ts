@@ -73,10 +73,10 @@ function keyStatus(
       : {
           detail:
             account === MAIN_ACCOUNT
-              ? 'No key is set for the main account on this workstation.'
+              ? 'No key is set for the main account on this computer.'
               : account === ORG_ACCOUNT
-                ? 'The organization has no key for this provider on this workstation.'
-                : `The account ${account} has no key on this workstation.`,
+                ? 'The organization has no key for this provider on this computer.'
+                : `The account ${account} has no key on this computer.`,
         }),
   };
 }

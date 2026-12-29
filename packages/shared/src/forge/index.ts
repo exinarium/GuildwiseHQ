@@ -314,12 +314,15 @@ const REFUSAL_FRAGMENTS: [string, GitHubAccessRefusal][] = [
   ['is not connected on this computer', 'not_connected'],
   ['is not an account or organisation this sign-in can see', 'unknown_owner'],
   ['limit could not be read', 'unreadable'],
+  ['is not supported by this guildwise app version', 'unsupported'],
+  // The wording of an older runner, kept so its answer still maps to the same code.
   ['is not supported by this runner version', 'unsupported'],
 ];
 
 /**
  * Maps the runner's error text for a refused `github.access` to a stable code. Older and newer runners send the same
- * texts, so this works for both. Unknown text, or none, is 'other'; never throws.
+ * texts (an older runner names itself "runner" in the unsupported answer), so this works for both. Unknown text, or
+ * none, is 'other'; never throws.
  */
 export function githubAccessRefusal(error: string | null | undefined): GitHubAccessRefusal {
   const text = (error ?? '').toLowerCase();

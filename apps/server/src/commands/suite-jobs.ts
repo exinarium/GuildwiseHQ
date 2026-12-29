@@ -440,8 +440,8 @@ export async function applySuiteJobResult(
         verdict: 'incomplete',
         commit: null,
         reason: !ok
-          ? `the workstation could not run it: ${error ?? 'unknown error'}`
-          : "the workstation's answer could not be read",
+          ? `the computer could not run it: ${error ?? 'unknown error'}`
+          : "the computer's answer could not be read",
         reasonKind: 'runner_error',
         summary: null,
         failures: [],
@@ -452,7 +452,7 @@ export async function applySuiteJobResult(
   }
   const r = parsed.data;
   if (r.status === 'not_run' && r.reasonKind === 'interrupted') {
-    await loseOrRequeue(ctx, job.id, r.reason ?? 'the workstation restarted during the run', workstationId);
+    await loseOrRequeue(ctx, job.id, r.reason ?? 'the computer restarted during the run', workstationId);
     return;
   }
   // the server's own reading of the summary: only a finished run with nothing failed or left over is `passed`
@@ -590,7 +590,7 @@ export async function sweepStaleSuiteJobs(ctx: Ctx): Promise<number> {
     [now],
   );
   for (const j of stale) {
-    const computer = j.workstation_name ?? 'the workstation';
+    const computer = j.workstation_name ?? 'the computer';
     const pickedUp = j.command_status && (j.command_status !== 'pending' || j.command_attempts > 0);
     await exec(
       ctx.pool,

@@ -859,7 +859,7 @@ export async function workstationDtos(
         state: 'unsupported' as const,
         // A runner announces its key when it connects: one that never connected has not started yet (UAT R25 F6).
         message: w.last_seen_at
-          ? `This runner${w.runner_version ? ` (${w.runner_version})` : ''} is too old to check rights. Update the runner on the machine, then press Verify now.`
+          ? `This Guildwise app${w.runner_version ? ` (${w.runner_version})` : ''} is too old to check rights. Update the Guildwise app on the machine, then press Verify now.`
           : RUNNER_NOT_STARTED,
         requestedAt,
       };
@@ -867,14 +867,14 @@ export async function workstationDtos(
     if (c.status === 'failed')
       return {
         state: 'failed' as const,
-        message: c.last_error ?? 'The runner could not check the rights.',
+        message: c.last_error ?? 'The Guildwise app could not check the rights.',
         requestedAt,
       };
     if (nowMs - +c.created_at > RIGHTS_CHECK_TIMEOUT_MS)
       return {
         state: 'timed_out' as const,
         message:
-          'The runner did not answer. It may be offline, busy, or too old to know this check; update it if the problem stays.',
+          'The Guildwise app did not answer. It may be offline, busy, or too old to know this check; update it if the problem stays.',
         requestedAt,
       };
     return { state: 'checking' as const, message: null, requestedAt };

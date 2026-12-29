@@ -315,7 +315,7 @@ export async function applyAuthorSaveResult(
   if (!p || authorWorkstationOf(p) !== workstationId) return;
   const parsed = ok ? PackAuthorSaveResultSchema.safeParse(result) : undefined;
   if (parsed?.success && parsed.data.ok) return; // the runner's packs.report carries the outcome
-  const msg = (parsed?.success ? parsed.data.error : undefined) ?? 'the workstation could not save the pack';
+  const msg = (parsed?.success ? parsed.data.error : undefined) ?? 'the computer could not save the pack';
   await ctx.store.append([
     packEvent(
       'PackFailed',
@@ -416,7 +416,7 @@ export function applyReadResult(payload: Record<string, unknown>, ok: boolean, r
     r.ciphertext = parsed.data.ciphertext;
   } else {
     r.status = 'failed';
-    r.error = (parsed?.success ? parsed.data.error : undefined) ?? 'the workstation could not read the pack';
+    r.error = (parsed?.success ? parsed.data.error : undefined) ?? 'the computer could not read the pack';
   }
 }
 

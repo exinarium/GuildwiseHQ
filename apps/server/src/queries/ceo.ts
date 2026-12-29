@@ -266,7 +266,7 @@ export async function ceoStatus(
     else if (!gate && Number(pending?.n ?? 0) > 0 && !running) {
       const conn = ctx.services.runners.get((reach as { workstationId?: string }).workstationId as string);
       if (!conn || !conn.reconciled)
-        waiting = { text: 'waiting: the runner is not connected yet', until: null };
+        waiting = { text: 'waiting: the Guildwise app is not connected yet', until: null };
     }
   }
   const state = !ceo.enabled ? 'disabled' : ceo.paused ? 'paused' : reach.ok ? 'active' : 'offline';

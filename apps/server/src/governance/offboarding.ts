@@ -166,18 +166,18 @@ function buildSteps(
       'tokens',
       'Links, codes and tokens',
       f.deskLinks + (o.last ? f.pairingCodes : 0),
-      `${tense('Revoked', 'Will revoke')} ${plural(f.deskLinks, 'notification link')}${o.last ? ` and ${plural(f.pairingCodes, 'pairing code')}` : ''}. Runner tokens end with the workstation. There are no personal API tokens.`,
+      `${tense('Revoked', 'Will revoke')} ${plural(f.deskLinks, 'notification link')}${o.last ? ` and ${plural(f.pairingCodes, 'pairing code')}` : ''}. The Guildwise app's tokens end with the computer. There are no personal API tokens.`,
     ),
     o.last
       ? step(
           'workstations',
-          'Workstation pairings',
+          'Computer pairings',
           f.workstations.length,
-          `${tense('Unlinked', 'Will unlink')} ${plural(f.workstations.length, 'workstation')}${f.workstations.length ? `: ${f.workstations.map((w) => w.name).join(', ')}` : ''}.`,
+          `${tense('Unlinked', 'Will unlink')} ${plural(f.workstations.length, 'computer')}${f.workstations.length ? `: ${f.workstations.map((w) => w.name).join(', ')}` : ''}.`,
         )
       : step(
           'workstations',
-          'Workstation pairings',
+          'Computer pairings',
           f.workstations.length,
           'Kept: they are still used for the other organization or a shared project. Nothing of this organization stays on them (see packs and keys).',
           'kept',
@@ -192,13 +192,13 @@ function buildSteps(
       'pack_assignments',
       'Pack assignments',
       f.orgPacksHeld.length,
-      `${tense('Taken', 'Will take')} ${plural(f.orgPacksHeld.length, 'organization pack')} off their workstations${f.authoredOnTheirStation.length ? `; kept where the files are authored on their workstation: ${f.authoredOnTheirStation.join(', ')}` : ''}.`,
+      `${tense('Taken', 'Will take')} ${plural(f.orgPacksHeld.length, 'organization pack')} off their computers${f.authoredOnTheirStation.length ? `; kept where the files are authored on their computer: ${f.authoredOnTheirStation.join(', ')}` : ''}.`,
     ),
     step(
       'org_key_shares',
       'Organization key copies',
       f.keyShares.length,
-      `${tense('Cleared', 'Will clear')} ${plural(f.keyShares.length, 'copy', 'copies')} of the organization key on their workstations.`,
+      `${tense('Cleared', 'Will clear')} ${plural(f.keyShares.length, 'copy', 'copies')} of the organization key on their computers.`,
     ),
     step(
       'agents',
@@ -447,11 +447,11 @@ export async function runOffboardingIn(
   const notes: string[] = [];
   if (strandedProviders.length)
     notes.push(
-      `The organization key (${strandedProviders.join(', ')}) was stored on workstations of this person. The clear commands are queued, but a workstation that is unlinked never receives them: the key generation was raised so it must be entered again, and a notice asks the Owner and Admins to rotate it at the provider.`,
+      `The organization key (${strandedProviders.join(', ')}) was stored on computers of this person. The clear commands are queued, but a computer that is unlinked never receives them: the key generation was raised so it must be entered again, and a notice asks the Owner and Admins to rotate it at the provider.`,
     );
   else if (f.keyShares.some((s) => s.status === 'stored'))
     notes.push(
-      'Clear commands for the organization key are queued for their workstations; they run when the workstation next connects.',
+      'Clear commands for the organization key are queued for their computers; they run when the computer next connects.',
     );
   if (f.orgKeysSet.length)
     notes.push(
@@ -459,13 +459,13 @@ export async function runOffboardingIn(
     );
   if (f.authoredOnTheirStation.length)
     notes.push(
-      `The pack${f.authoredOnTheirStation.length === 1 ? '' : 's'} ${f.authoredOnTheirStation.join(', ')} ${f.authoredOnTheirStation.length === 1 ? 'is' : 'are'} authored on their workstation and stay${f.authoredOnTheirStation.length === 1 ? 's' : ''} there: copy ${f.authoredOnTheirStation.length === 1 ? 'it' : 'them'} to another workstation.`,
+      `The pack${f.authoredOnTheirStation.length === 1 ? '' : 's'} ${f.authoredOnTheirStation.join(', ')} ${f.authoredOnTheirStation.length === 1 ? 'is' : 'are'} authored on their computer and stay${f.authoredOnTheirStation.length === 1 ? 's' : ''} there: copy ${f.authoredOnTheirStation.length === 1 ? 'it' : 'them'} to another computer.`,
     );
   if (!last)
     notes.push(
       f.guestOrgs > 0 && f.otherOrgs === f.guestOrgs
-        ? 'They are still a guest on a project another organization shared with them, so their account, workstations and notification devices stay.'
-        : 'They are still a member of another organization, so their account, workstations and notification devices stay.',
+        ? 'They are still a guest on a project another organization shared with them, so their account, computers and notification devices stay.'
+        : 'They are still a member of another organization, so their account, computers and notification devices stay.',
     );
   const report: OffboardingReport = {
     orgId,

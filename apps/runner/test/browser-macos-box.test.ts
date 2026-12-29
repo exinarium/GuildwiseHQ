@@ -170,13 +170,15 @@ describe('browser tool status on macOS', () => {
     const r2 = browserToolStatus(missing, mac);
     expect(r2).toEqual({
       ready: false,
-      reason: expect.stringMatching(/not in \/b yet \(the runner installs it on start; `guildwise-runner/),
+      reason: expect.stringMatching(
+        /not in \/b yet \(the Guildwise app installs it on start; `guildwise-runner/,
+      ),
     });
     const both = browserToolStatus(missing, noSandboxExec);
     expect(both.ready).toBe(false);
     if (!both.ready) {
       expect(both.reason).toBe(
-        "the runner's browser on macOS needs /usr/bin/sandbox-exec, which is missing on this workstation; the verified Chromium is not in /b yet (the runner installs it on start; `guildwise-runner pdf-renderer install` installs it now)",
+        "the Guildwise app's browser on macOS needs /usr/bin/sandbox-exec, which is missing on this computer; the verified Chromium is not in /b yet (the Guildwise app installs it on start; `guildwise-runner pdf-renderer install` installs it now)",
       );
     }
     const probe = browserToolStatus(build, mac, { ok: false, reason: 'sandbox-exec: invalid profile' });
@@ -198,12 +200,12 @@ describe('browser tool status on macOS', () => {
     expect(browserToolStatus(missing, noBox)).toEqual({
       ready: false,
       reason:
-        "the runner's browser needs Linux with bubblewrap and socat; bubblewrap (bwrap) and socat not found on this workstation",
+        "the Guildwise app's browser needs Linux with bubblewrap and socat; bubblewrap (bwrap) and socat not found on this computer",
     });
     expect(browserToolStatus(build, linux)).toEqual({ ...build, tools: linux.ok ? linux.tools : null });
     expect(browserBoxTools('win32')).toEqual({
       ok: false,
-      reason: expect.stringMatching(/macOS \(sandbox-exec\)/),
+      reason: expect.stringMatching(/macOS \(`sandbox-exec`\)/),
     });
   });
 });
@@ -552,7 +554,7 @@ describe('the service with the macOS box', () => {
     const t = svc.open('s1', shiftCtx());
     expect(t.available).toBe(false);
     expect((await svc.rpc('s1', { op: 'status' })).error).toMatch(
-      /^the runner's browser is not available: the runner's browser on macOS needs \/usr\/bin\/sandbox-exec/,
+      /^the Guildwise app's browser is not available: the Guildwise app's browser on macOS needs \/usr\/bin\/sandbox-exec/,
     );
   });
 

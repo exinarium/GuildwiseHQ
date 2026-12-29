@@ -126,7 +126,7 @@ export async function listStorageConnections(
         : {
             state: 'runner_offline' as const,
             errorCode: 'runner_offline' as const,
-            message: 'The workstation is offline.',
+            message: 'The computer is offline.',
             checkedAt: iso(r.checked_at),
             lastOkAt: iso(r.last_ok_at),
           },
@@ -525,7 +525,7 @@ export async function applyStorageCommandResult(
     health?: StorageHealthReport;
     prompt?: { userCode: string; verificationUri: string; expiresAt: string };
   };
-  const failure = r.error?.message ?? (!ok ? (error ?? 'the workstation could not do this') : undefined);
+  const failure = r.error?.message ?? (!ok ? (error ?? 'the computer could not do this') : undefined);
   const now = ctx.clock.now();
   const req = await one(
     ctx.pool,

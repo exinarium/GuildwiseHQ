@@ -169,7 +169,7 @@ describe('messages name the port and the setting', () => {
     expect(doctor[0]).toEqual({
       ok: 'warn',
       name: 'test service',
-      detail: 'GWP hosted-build 127.0.0.1:4710 opened but not answering on this workstation (as of T)',
+      detail: 'GWP hosted-build 127.0.0.1:4710 opened but not answering on this computer (as of T)',
     });
     expect(doctor[1]?.ok).toBe(true);
   });

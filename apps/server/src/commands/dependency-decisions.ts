@@ -523,7 +523,7 @@ export async function dependencyCancelledAnswered(
         b,
         decision.id,
         'rebuild_not_possible',
-        'no rebuild could be asked for (the card has no home workstation, repository or branch)',
+        'no rebuild could be asked for (the card has no home computer, repository or branch)',
       ),
       { tx },
     );

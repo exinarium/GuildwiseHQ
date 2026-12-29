@@ -22,7 +22,7 @@ export function utcClock(at: Date): string {
 
 /** 'waits for a free shift on workstation "devbox", which is at its shift limit (waiting 12 minutes, since 14:05 UTC)' */
 export function freeShiftWaitText(w: { workstation: string; since: Date; now: Date }): string {
-  return `waits for a free shift on workstation "${w.workstation}", which is at its shift limit (waiting ${waitedText(
+  return `waits for a free shift on computer "${w.workstation}", which is at its shift limit (waiting ${waitedText(
     w.now.getTime() - w.since.getTime(),
   )}, since ${utcClock(w.since)})`;
 }

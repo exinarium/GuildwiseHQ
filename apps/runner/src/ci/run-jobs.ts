@@ -260,7 +260,7 @@ async function runJob(
       // job variables, then step variables (the step wins); the test Postgres URL and granted secrets always win
       const ownJobEnv = ciOwnEnv(job.env);
       if (ownJobEnv.dropped.length)
-        log(`## left out: ${ownJobEnv.dropped.join(', ')} (managed by the runner)\n`);
+        log(`## left out: ${ownJobEnv.dropped.join(', ')} (managed by the Guildwise app)\n`);
       const jobEnv = { ...i.env(job), ...ownJobEnv.env };
       const fixedEnv = { ...(services?.env ?? {}), ...secrets.env };
       const timeoutMs = (job.timeoutMin ?? CI_JOB_TIMEOUT_MIN_DEFAULT) * 60_000;
@@ -297,7 +297,7 @@ async function runJob(
         }
         const ownStepEnv = ciOwnEnv(step.env);
         if (ownStepEnv.dropped.length)
-          log(`## left out: ${ownStepEnv.dropped.join(', ')} (managed by the runner)\n`);
+          log(`## left out: ${ownStepEnv.dropped.join(', ')} (managed by the Guildwise app)\n`);
         const extraEnv = { ...jobEnv, ...ownStepEnv.env, ...fixedEnv };
         let l: CheckLaunch;
         try {

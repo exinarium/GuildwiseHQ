@@ -68,6 +68,10 @@ describe('humanTexts with findOldWords (TS, TSX, JS)', () => {
       "const label = 'Standard';",
       "const note = 'Install `aom-runner` first';",
       "const q = 'SELECT id FROM workstations WHERE runner_id = $1';",
+      'const e = sql`EXISTS (SELECT 1 FROM workstations w WHERE w.id = ${id})`;',
+      'const f = `workstation_id IN (SELECT id FROM workstations WHERE org_id = ${org})`;',
+      "const g = 'CREATE TEMP TABLE runner_x (id int)';",
+      'const h = `LEFT JOIN workstations w ON w.id = s.workstation_id`;',
       "reply.header('content-security-policy', \"sandbox; default-src 'none'\");",
       "const n = 'Run guildwise-runner).';",
       "const k = 'workstation';",
@@ -179,6 +183,7 @@ describe('findOldWords', () => {
     ['Download the installer', 'installer'],
     ['Runs in a sandbox', 'sandbox'],
     ['A dedicated user runs it', 'dedicated user'],
+    ['Commands run in the harness box', 'box'],
     ['Pick a distro', 'distro'],
     ['Ask the CEO agent', 'CEO agent'],
     ['The Standard profile asks less', 'Standard profile'],
@@ -219,6 +224,41 @@ describe('findOldWords', () => {
     expect(out).toHaveLength(text.length);
     expect(out).not.toMatch(/sandboxing/);
     expect(out.endsWith('the sandbox')).toBe(true);
+  });
+
+  it('installer and distro point to setup and Linux version', () => {
+    expect(findOldWords('Run the installer again')[0]?.use).toMatch(/^setup/);
+    expect(findOldWords('Your distro is too old')[0]?.use).toBe('Linux version');
+  });
+
+  it('box: only the box agents work in, never a part of a page', () => {
+    for (const t of ["the runner's harness box cannot start", 'the sealed test box', "an agent's box"])
+      expect(
+        findOldWords(t).map((h) => h.old),
+        t,
+      ).toContain('box');
+    for (const t of [
+      'Type in the message box',
+      'Paste it into the copy-paste box',
+      'Use the search box',
+      'Set a time box of two hours',
+      'Shown in a code box',
+      'Drawn as boxes and arrows',
+      'Tick the box above',
+      'DevOps works inside the safety box',
+    ])
+      expect(findOldWords(t), t).toEqual([]);
+  });
+
+  it("a runtime's own sandbox, named as the product names it, passes", () => {
+    for (const t of [
+      'the Claude Code sandbox blocks this command',
+      'the Codex sandbox is off',
+      'the Gemini CLI sandbox',
+      'the opencode sandbox',
+    ])
+      expect(findOldWords(t), t).toEqual([]);
+    expect(findOldWords('the sandbox could not start')).toHaveLength(1);
   });
 
   it('a single agent and a count of agents are not the group', () => {

@@ -1293,7 +1293,7 @@ describe('gate-fixes-1 S1: test services follow the website switch and the ceili
     });
     const off = await up(devopsMsg(uuidv7(), 'services', { access: access(false) }), '{}');
     expect(off).toMatchObject({ ok: false });
-    expect(off.error).toContain('Docker is off for this workstation');
+    expect(off.error).toContain('Docker is off for this computer');
     // the switch check passes, the next check (no bridge image here) answers
     const on = await up(devopsMsg(uuidv7(), 'services', { access: access(true) }), '{}');
     expect(on.error).toContain('no port bridge image');

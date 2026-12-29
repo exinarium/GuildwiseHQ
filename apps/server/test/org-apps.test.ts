@@ -322,7 +322,7 @@ describe('automated apps: app.sync and offline removal', () => {
     await reconnect();
   });
 
-  it('removing an app while the workstation is offline queues app.remove without expiry; it arrives on reconnect', async () => {
+  it('removing an app while the computer is offline queues app.remove without expiry; it arrives on reconnect', async () => {
     r1.close();
     await r1.waitClosed().catch(() => undefined);
     expect((await call(w.owner, 'DELETE', `/api/org/apps/${appId}`)).status).toBe(202);

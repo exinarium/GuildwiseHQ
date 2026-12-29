@@ -152,7 +152,7 @@ describe('decision files (QuestionAnswered -> vault.write)', () => {
     expect(writes(r).length).toBeGreaterThan(before);
   });
 
-  it('is queued while the workstation is offline and delivered on the next connect', async () => {
+  it('is queued while the computer is offline and delivered on the next connect', async () => {
     await orgVault();
     r.close();
     // the server has dropped the connection: a delivery now cannot hand the command out

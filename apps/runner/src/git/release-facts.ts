@@ -243,7 +243,7 @@ async function readFactsIn(mr: MergeRepo, input: ReleaseFactsInput): Promise<Col
   ] as const) {
     if (fetched.exitCode !== 0 || !(await hasCommitIn(mr, sha)))
       return stop(
-        `origin's ${b} (${sha.slice(0, 7)}) of ${repo} could not be fetched into the runner's merge repository: ${
+        `origin's ${b} (${sha.slice(0, 7)}) of ${repo} could not be fetched into the Guildwise app's merge repository: ${
           fetched.exitCode !== 0
             ? redactGitError(firstLine(fetched.stderr || fetched.stdout) || `exit code ${fetched.exitCode}`)
             : 'the commit is missing after the fetch'
@@ -373,7 +373,7 @@ async function classifyPointers(
     try {
       const local = await input.findRepo?.(repo.remoteUrlNormalized).catch(() => undefined);
       if (!local) {
-        out.push({ ...pointed, state: 'unknown', reason: `no clone of ${repo.name} on this workstation` });
+        out.push({ ...pointed, state: 'unknown', reason: `no clone of ${repo.name} on this computer` });
         continue;
       }
       out.push(await classifyPointer(local.localPath, pointed, repo, input.auth));

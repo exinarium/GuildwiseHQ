@@ -68,7 +68,7 @@ export async function swapClaudeMain(key: string, deps: ClaudeSwapDeps): Promise
         'the main Claude login is the machine’s own: only the primary pairing may change it from the web (integrations.machineScopeFromWeb in config.json)',
     };
   const acct = key === MAIN_ACCOUNT ? undefined : deps.registry.get(key);
-  if (!acct) return { ok: false, error: `there is no account ${key} on this workstation` };
+  if (!acct) return { ok: false, error: `there is no account ${key} on this computer` };
   if (acct.source !== 'config_dir' || !acct.configDir)
     return {
       ok: false,
@@ -83,7 +83,7 @@ export async function swapClaudeMain(key: string, deps: ClaudeSwapDeps): Promise
   if (deps.busy())
     return {
       ok: false,
-      error: 'agents are working on this workstation: wait until they are done, then try again',
+      error: 'agents are working on this computer: wait until they are done, then try again',
     };
 
   const mainCreds = join(deps.home, '.claude', '.credentials.json');
