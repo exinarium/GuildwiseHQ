@@ -394,11 +394,11 @@ test.describe('on a phone', () => {
         .getByTestId('journey-steps')
         .locator(':scope > li')
         .evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
-    expect(await order()).toEqual(['step-lead', 'step-viewing', 'step-docs', 'step-rent']);
+    await expect.poll(order).toEqual(['step-lead', 'step-viewing', 'step-docs', 'step-rent']);
     await phone.getByTestId('step-viewing').getByRole('button', { name: 'Move down' }).tap();
-    expect(await order()).toEqual(['step-lead', 'step-docs', 'step-viewing', 'step-rent']);
+    await expect.poll(order).toEqual(['step-lead', 'step-docs', 'step-viewing', 'step-rent']);
     await phone.getByTestId('step-viewing').getByRole('button', { name: 'Move up' }).tap();
-    expect(await order()).toEqual(['step-lead', 'step-viewing', 'step-docs', 'step-rent']);
+    await expect.poll(order).toEqual(['step-lead', 'step-viewing', 'step-docs', 'step-rent']);
 
     const value = phone.getByTestId('step-rent').getByLabel('Value');
     await value.tap();

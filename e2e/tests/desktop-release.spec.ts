@@ -815,7 +815,7 @@ test('the help page covers downloads per system, the system prompt and updates',
     'SHA256SUMS',
     '.rpm',
     'An update was refused.',
-    'The app does not update the runner.',
+    'Updates happen in the background.',
     'Windows protected your PC',
   ])
     await expect(help.getByText(words).first()).toBeVisible();
