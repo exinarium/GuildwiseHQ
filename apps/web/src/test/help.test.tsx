@@ -562,6 +562,10 @@ describe('plain words in the help', () => {
       /\bnamed Guildwise app\b/i,
       /\b(With|use|and|working:) terminal setup\b/,
       /\brun setup command\b/,
+      /\bReinstalling a Guildwise app\b/,
+      /\bSimulated computer\b/, // the stored name is "Simulated workstation"; say "the simulated computer"
+      /\bDevOps engineer's private space\b/i, // DevOps works outside the private space
+      /\bclears its private space\b/i,
     ];
     const found: string[] = [];
     for (const [where, text] of visibleTexts())
@@ -570,6 +574,28 @@ describe('plain words in the help', () => {
         if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 30), m.index + 50)}`);
       }
     expect(found).toEqual([]);
+  });
+
+  it('does not show the old profile name Standard, not even as a code span (the terminal says Balanced)', () => {
+    const spans = (cs: Inline[]): string[] =>
+      cs.flatMap((c) => (c.t === 'code' ? [c.v] : c.t === 'text' ? [] : spans(c.c)));
+    const found: string[] = [];
+    for (const a of ARTICLES)
+      for (const b of a.blocks) {
+        const inl =
+          b.t === 'p' || b.t === 'quote'
+            ? [b.c]
+            : b.t === 'ul' || b.t === 'ol'
+              ? b.items
+              : b.t === 'table'
+                ? [...b.head, ...b.rows.flat()]
+                : [];
+        for (const v of inl.flatMap(spans)) if (/\bStandard\b/.test(v)) found.push(`${a.slug}: ${v}`);
+        if (b.t === 'h' && /`[^`]*\bStandard\b[^`]*`/.test(b.text)) found.push(`${a.slug}: ${b.text}`);
+      }
+    expect(found).toEqual([]);
+    const text = (articleBySlug('private-space')?.blocks ?? []).flatMap(blockWords).join(' ');
+    expect(text).toContain('terminal setup offers the same two choices.');
   });
 
   it('names the Windows start-up task by its real name, as a code span', () => {

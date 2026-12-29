@@ -1,6 +1,6 @@
 ### DevOps and repository hygiene
 The DevOps engineer and Ask DevOps, approvals, conflicts, repository hygiene and saved work, the toolchain, the working branch and new repositories.
-- The DevOps engineer: You get one DevOps engineer per computer automatically. It cannot be fired, only reset (which clears its private space but keeps it assigned). It does not take cards from the queue.
+- The DevOps engineer: You get one DevOps engineer per computer automatically. It cannot be fired, only reset (which clears its memory and working files but keeps it assigned). It does not take cards from the queue.
 - The DevOps command log: Every command a DevOps shift ran is logged. The computer owner sees all of them on that computer's log page, the organization Owner sees those of the organization's shifts on Organization > DevOps commands, and the platform sees counts only.
 - The DevOps queue: Requests are served in this order: first those somebody is waiting on (a card parked on the request, an agent still working on that card, or a card held at Test deploy), then any request older than 30 minutes, then the rest by arrival. One engineer runs one request at a time;…
 - When two branches conflict: Conflict work now happens inside the safety box, in a copy of the repository the Guildwise app makes for it; when DevOps reports Resolved:, the Guildwise app itself moves the real branch forward, and only onto a conflict it saw.

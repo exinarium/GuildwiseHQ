@@ -24,7 +24,7 @@ Every agent except the DevOps engineer works in the private space. The Guildwise
 
 Each computer has one of two choices of how careful to be. **Balanced**: agents may install tools from a trusted list and run tests in containers, and anything that reaches outside the private space asks you first. **Strict**: agents ask first for every tool install and every network destination.
 
-Setup in the Guildwise app asks for the choice; terminal setup offers the same two (it shows Balanced as `Standard`). To change it later, or to see the twelve settings behind it, see [Setting local permissions](/help/workstations-and-installer#local-permissions) and [Tools](/help/tools).
+Setup in the Guildwise app asks for the choice; terminal setup offers the same two choices. To change it later, or to see the twelve settings behind it, see [Setting local permissions](/help/workstations-and-installer#local-permissions) and [Tools](/help/tools).
 
 ## When it is not ready {#not-ready}
 

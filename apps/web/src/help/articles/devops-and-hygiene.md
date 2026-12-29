@@ -9,7 +9,7 @@ Every computer has a **DevOps engineer** agent: one per machine, free and always
 
 ## The DevOps engineer {#devops-engineer}
 
-You get one DevOps engineer per computer automatically. It cannot be fired, only reset (which clears its private space but keeps it assigned). It does not take cards from the queue.
+You get one DevOps engineer per computer automatically. It cannot be fired, only reset (which clears its memory and working files but keeps it assigned). It does not take cards from the queue.
 
 The DevOps engineer handles:
 - Cloning and setting up projects.

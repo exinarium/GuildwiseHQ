@@ -183,7 +183,7 @@ Its computer was unlinked. You may also see:
 - **403 `signed_runner_required`** when pairing: the pairing code is not used up. Reinstall instead.
 - **410 `reinstall_required`** from an old Guildwise app asking for an update: older versions of the Guildwise app can never update into 1.10.0 on such a server.
 
-Click **Reinstall required** on the computer card (it opens **Add a computer**) and run the new command on the machine. Setup quarantines the old install first. See [Reinstalling a Guildwise app](/help/workstations-and-installer#reinstall).
+Click **Reinstall required** on the computer card (it opens **Add a computer**) and run the new command on the machine. Setup quarantines the old install first. See [Reinstalling the Guildwise app](/help/workstations-and-installer#reinstall).
 
 If the first start after installing failed, fix what setup log says and run the same command again; it is safe to repeat. A Guildwise app that was cleanly stopped by the server does not restart by itself.
 

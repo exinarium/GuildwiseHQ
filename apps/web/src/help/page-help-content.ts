@@ -787,7 +787,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Reset (DevOps engineer)',
-        text: "Wipe a DevOps engineer's private space. It stays assigned to its computer.",
+        text: "Clear a DevOps engineer's memory and working files. It stays assigned to its computer.",
       },
       {
         name: 'Re-roll face',
@@ -864,7 +864,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Reset (DevOps engineer)',
-        text: "Wipe a DevOps engineer's private space. It stays assigned to its computer.",
+        text: "Clear a DevOps engineer's memory and working files. It stays assigned to its computer.",
       },
       {
         name: 'Re-roll face',

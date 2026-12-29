@@ -15,7 +15,7 @@ A **simulation organization** looks and works like a normal one, but nothing rea
 - **Chats are scripted.** Agents answer with prepared, realistic replies to typical questions such as status, scope, acceptance criteria, estimates, risks, test results and deployments.
 - **It is never billed.** The Billing tab says so. There is no plan to buy and no card to add.
 - **Emails are sent as normal**, with **[Simulation]** at the start of the subject whenever the email is about the simulation organization (an invitation, a support request, a notice), even if the person also belongs to a real organization. Emails that are not about an organization, such as a password reset, are not marked.
-- **Your own computers do nothing here.** A real computer paired to a simulation organization receives no work. Hire your agents onto the **Simulated computer**.
+- **Your own computers do nothing here.** A real computer paired to a simulation organization receives no work. Hire your agents onto the simulated computer.
 
 ## Making an organization a simulation {#switch}
 
