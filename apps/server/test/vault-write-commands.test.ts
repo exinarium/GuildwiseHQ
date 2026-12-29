@@ -46,7 +46,10 @@ let orgVaultId: string | undefined;
 /** The organization vault the decision files go to: registered by the first test that needs it (each test also runs alone). */
 const orgVault = async (): Promise<string> => {
   orgVaultId ??= (
-    await ok<any>(owner('POST', '/api/vaults', { kind: 'org', remoteUrl: 'git@example.test:srv/work.git' }), 201)
+    await ok<any>(
+      owner('POST', '/api/vaults', { kind: 'org', remoteUrl: 'git@example.test:srv/work.git' }),
+      201,
+    )
   ).id as string;
   return orgVaultId;
 };
@@ -166,7 +169,9 @@ describe('decision files (QuestionAnswered -> vault.write)', () => {
     if (!res.queued) throw new Error(res.reason);
     const { commandId, path } = res;
     expect(path).toContain('while-offline');
-    expect((await q('SELECT status FROM runner_commands WHERE id=$1', [commandId]))[0]!.status).toBe('pending');
+    expect((await q('SELECT status FROM runner_commands WHERE id=$1', [commandId]))[0]!.status).toBe(
+      'pending',
+    );
     r = await w.connectRunner();
     // its own command, by path: a command left over from another test may be delivered first
     const cmd = await r.waitFor(

@@ -142,7 +142,9 @@ describe('the short command (/usr/local/bin/<runner user>)', () => {
     resetCliHint('guildwise-runner-uat');
     expect(cliHint('passkey trust')).toBe('guildwise-runner-uat passkey trust');
     resetCliHint(null);
-    expect(cliHint('passkey trust')).toMatch(/^<runner command> passkey trust \(.*sudo -u <runner user> -H/);
+    expect(cliHint('passkey trust')).toMatch(
+      /^<runner command> passkey trust \(.*sudo -u <its user> -H <its home>\/\.local\/bin\/guildwise-runner\./,
+    );
     resetCliHint();
   });
 });
