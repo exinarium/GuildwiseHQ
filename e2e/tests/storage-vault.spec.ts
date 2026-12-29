@@ -130,7 +130,7 @@ async function addConnection(kind: string, label: string): Promise<string> {
   const add = page.getByTestId('storage-add-dialog');
   await add.getByLabel('Type').selectOption(kind);
   await add.getByLabel('Display name').fill(label);
-  await expect(add.getByLabel('Workstation')).toHaveValue(workstationId);
+  await expect(add.getByLabel('Computer')).toHaveValue(workstationId);
   await page.getByTestId('storage-add-next').click();
   await expect(page.getByTestId('storage-connect-dialog')).toBeVisible();
   const row = await waitFor(

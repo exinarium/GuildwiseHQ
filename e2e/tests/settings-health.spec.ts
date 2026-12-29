@@ -53,7 +53,7 @@ test('with no computer the overview shows the "not set up" lines, each with one 
   await page.goto('/settings');
   await expect(page.getByRole('heading', { name: 'Is everything working?' })).toBeVisible();
   await expect(page.getByText('Each line that is not green has a button that fixes it.')).toBeVisible();
-  await expect(page.getByText('This page replaces the Workstations box in the sidebar')).toBeVisible();
+  await expect(page.getByText('This page replaces the Computers box in the sidebar')).toBeVisible();
   await expect(page.getByText('No computer connected')).toBeVisible();
   const lines = page.getByTestId('health-lines').locator('li');
   const n = await lines.count();

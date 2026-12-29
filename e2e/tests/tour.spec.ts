@@ -173,10 +173,10 @@ test('Help replays the tour, which walks the whole new navigation and ends by of
     'You are set',
   ])
     expect(seen, title).toContain(title);
-  await expect(page.getByTestId('tour-offer')).toHaveText('Add a workstation');
+  await expect(page.getByTestId('tour-offer')).toHaveText('Add a computer');
   await page.getByTestId('tour-offer').click();
   await expect(page).toHaveURL(/\/settings\/computers\?add=1/);
-  await expect(page.getByRole('dialog')).toContainText(/workstation/i);
+  await expect(page.getByRole('dialog')).toContainText(/computer/i);
   await expect.poll(async () => (await tourRow())?.tour_status).toBe('completed');
   await page.context().close();
 });

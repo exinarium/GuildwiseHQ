@@ -277,6 +277,6 @@ test('after Unpair: its DevOps engineers are retired with an audit entry, other 
   expect(pia).toMatchObject({ status: 'active', isDevops: false, workstationRemoved: true });
   await page.goto('/agents');
   await expect(page.getByTestId('agent-Pia').getByTestId('agent-workstation-removed')).toHaveText(
-    'Workstation removed – needs a new workstation',
+    'Computer removed – needs a new computer',
   );
 });
