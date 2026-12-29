@@ -13,7 +13,14 @@ import {
   ROOT,
   runEmail,
 } from '../support/env.ts';
-import { addRepoRoot, approveHeld, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  addRepoRoot,
+  approveHeld,
+  killRunner,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { openDeskItem } from '../support/ui.ts';
 
 // "Start the project" as one tracked job (2.0 B5): eight steps, each with its own stored state, shown live on /new/<jobId>
@@ -130,6 +137,8 @@ test.beforeAll(async ({ browser }) => {
   const root = `${E2E_DIR}/repos-bootstrap`;
   mkdirSync(root, { recursive: true });
   addRepoRoot(root, HOME);
+  // the first-time questions are finished at setup, so approving a held command is not refused
+  if (!IN_AGENT_SESSION) ownerSetupBeforeStart(HOME, { setupDone: true });
   startRunner({}, HOME);
   await waitFor(
     'runner connected',
@@ -338,6 +347,13 @@ test('a tool that cannot be downloaded waits for its approval on the computer, t
   test.setTimeout(600_000);
   // every download fails the same way: the runner reaches the network only through a proxy that refuses
   killRunner('SIGTERM', HOME);
+  // offline first, so the wait for "connected" below does not pass at once on the old state
+  await waitFor(
+    'runner offline',
+    async () => (await (await api.get('/api/workstations')).json()).workstations as any[],
+    (w) => w[0]?.connected === false,
+    30_000,
+  );
   startRunner({ NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:9' }, HOME);
   await waitFor(
     'runner connected',

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { APIRequestContext } from '@playwright/test';
 import { expect, request, test } from '@playwright/test';
-import { pool, q } from '../support/db.ts';
+import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL } from '../support/env.ts';
+import { appendEvents } from '../support/server-events.ts';
 
 // GWP-406: the API journey of the guide (4.34, example 3). One scoped key files a card with a repository, answers an
 // environment question and receives the events; the same key is refused on the never-list; a read-only key cannot
@@ -136,17 +137,34 @@ test('the key files a card with a repository', async () => {
   expect(flat).toContain(`Journey card ${tag}`);
   expect(flat).toContain(repoId);
   // an open environment question on the Desk for the card the key filed, as an agent shift raises it
-  await q(
-    `INSERT INTO desk_items (id, org_id, project_id, card_id, kind, subkind, title, blocking, options, status, created_at, updated_at)
-     VALUES ($1,$2,$3,$6,'question','environment_problem',$4,false,$5,'open',now(),now())`,
+  appendEvents(
     [
-      deskId,
-      orgId,
-      projectId,
-      `The test database is not reachable ${tag}`,
-      JSON.stringify([{ id: 'fixed', label: 'It is fixed: re-run' }]),
-      cardId,
+      {
+        streamId: `desk-${deskId}`,
+        event: {
+          type: 'QuestionRaised',
+          payload: {
+            deskItemId: deskId,
+            cardId,
+            projectId,
+            askedBy: { kind: 'system' },
+            question: `The test database is not reachable ${tag}`,
+            subkind: 'environment_problem',
+            blocking: false,
+            options: [{ id: 'fixed', label: 'It is fixed: re-run' }],
+          },
+        },
+        actor: { kind: 'system', id: null },
+        scope: { orgId, projectId, audience: 'project' },
+      },
     ],
+    'public-api-events',
+  );
+  await waitFor(
+    'the environment question is on the Desk',
+    () => q<{ status: string }>('SELECT status FROM desk_items WHERE id=$1', [deskId]),
+    (r) => r[0]?.status === 'open',
+    20_000,
   );
 });
 

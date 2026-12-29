@@ -6,9 +6,26 @@ import { type APIRequestContext, expect, test } from '@playwright/test';
 import { directEnv, localAdoptEnv, type ProbeReport, sshShipEnv } from '../../packages/shared/src/index.ts';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, E2E_DIR, JOURNEYER, paths, ROOT } from '../support/env.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  E2E_DIR,
+  IN_AGENT_SESSION,
+  JOURNEYER,
+  LOCAL_APPROVAL_REASON,
+  paths,
+  ROOT,
+} from '../support/env.ts';
 import { readJourneyState } from '../support/journey-containers.ts';
-import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  addRepoRoot,
+  approveHeld,
+  grantDevops,
+  killRunner,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { git } from '../support/vault.ts';
 
 /**
@@ -27,6 +44,9 @@ import { git } from '../support/vault.ts';
  * Own port, database and folder: AOM_E2E_PORT / AOM_E2E_DB / AOM_E2E_DIR.
  */
 test.describe.configure({ mode: 'serial', timeout: 420_000 });
+test.beforeEach(() => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+});
 
 const DIR = join(E2E_DIR, 'deploy-setup-journey');
 const HOME = paths.runnerHome('deploy-setup-journey');
@@ -167,7 +187,37 @@ test.beforeAll(async () => {
   api = await apiAs(JOURNEYER.email, JOURNEYER.password);
 });
 
-test.afterAll(() => {
+let approving = false;
+let approvals: Promise<void> | null = null;
+const approved = new Set<string>();
+
+/** The owner's yes on this computer for every hold it raises, each once, until afterAll stops it. */
+function approveHoldsOfThisComputer(): void {
+  approving = true;
+  approvals = (async () => {
+    while (approving) {
+      const rows = await q<{ hold_id: string }>(
+        'SELECT hold_id FROM workstation_holds WHERE workstation_id=$1 AND closed_at IS NULL',
+        [workstationId],
+      );
+      for (const r of rows) {
+        if (!approving || approved.has(r.hold_id)) continue;
+        approved.add(r.hold_id);
+        try {
+          approveHeld(HOME, r.hold_id);
+        } catch (e) {
+          // the test that waits for this hold fails with its own message
+          console.error(`approve ${r.hold_id}: ${(e as Error).message}`);
+        }
+      }
+      await new Promise((res) => setTimeout(res, 500));
+    }
+  })();
+}
+
+test.afterAll(async () => {
+  approving = false;
+  await approvals;
   // AOM_JOURNEY_KEEP=1 leaves the throwaway containers and the folder for a look (remove them by hand afterwards)
   if (process.env.AOM_JOURNEY_KEEP === '1') return;
   killRunner('SIGTERM', HOME);
@@ -313,6 +363,31 @@ test('setup: a throwaway server (sshd + fake docker) with the stack outside /opt
     .code as string;
   pairRunner(BASE_URL, code, 'Journey PC', HOME);
   addRepoRoot(join(DIR, 'repos'), HOME);
+  // this test's own computer (other specs pair computers as other users, and this user may have more)
+  const own = await waitFor(
+    'this computer is paired',
+    async () =>
+      ((await get('/api/workstations')).workstations as Array<{ id: string; name: string }>).filter(
+        (w) => w.name === 'Journey PC',
+      ),
+    (w) => w.length === 1,
+    30_000,
+  );
+  workstationId = own[0]!.id;
+  // the first-time questions are finished at setup, so approving a held command is not refused
+  ownerSetupBeforeStart(HOME, { setupDone: true });
+  // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start
+  const ops = await waitFor(
+    'its DevOps engineer',
+    () =>
+      q<{ id: string; org_id: string }>(
+        `SELECT a.id, a.org_id FROM agents a WHERE a.is_devops AND a.status='active' AND a.workstation_id=$1`,
+        [workstationId],
+      ),
+    (r) => r.length === 1,
+    30_000,
+  );
+  grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
   runner = startRunner(
     {
       AOM_MOCK_STEP_MS: '100',
@@ -333,16 +408,18 @@ test('setup: a throwaway server (sshd + fake docker) with the stack outside /opt
         connected: boolean;
         id: string;
       }>,
-    (w) => w[0]?.connected === true,
+    (w) => w.find((x) => x.id === workstationId)?.connected === true,
     30_000,
   );
-  workstationId = ((await get('/api/workstations')).workstations[0] as { id: string }).id;
+  approveHoldsOfThisComputer();
   const proj = await post('/api/projects', { key: 'JNY', name: 'Journey project' }, 201);
   projectId = proj.project.id;
   await post(`${base()}/repos`, { name: 'app', remoteUrl: ORIGIN, workingBranch: 'main' }, 201);
   await waitFor(
     'the computer holds the repo',
-    async () => (await get('/api/workstations')).workstations[0].repos.length,
+    async () =>
+      (await get('/api/workstations')).workstations.find((w: { id: string }) => w.id === workstationId)?.repos
+        .length,
     (n) => n === 1,
     30_000,
   );

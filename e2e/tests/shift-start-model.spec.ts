@@ -42,7 +42,18 @@ test('dispatched shifts have their start model recorded and the shift view shows
 
 test('a shift without a start model still shows its model and the benchmark does not fail', async () => {
   const legacy = await q<{ id: string; model: string }>(
-    `SELECT id, model FROM shifts WHERE start_model IS NULL AND model IS NOT NULL LIMIT 1`,
+    // a shift the admin can see: in the admin's own organization, a card shift of a project they are in, or a shift
+    // without a card when they own or administer the organization (what GET /api/shifts/:id allows)
+    `SELECT s.id, s.model FROM shifts s
+       JOIN org_members om ON om.org_id = s.org_id AND om.status = 'active'
+       JOIN users u ON u.id = om.user_id AND u.email = $1
+       LEFT JOIN cards c ON c.id = s.card_id
+      WHERE s.start_model IS NULL AND s.model IS NOT NULL
+        AND (EXISTS (SELECT 1 FROM project_members pm
+                      WHERE pm.user_id = u.id AND pm.status = 'active' AND pm.project_id = c.project_id)
+             OR (s.card_id IS NULL AND om.role IN ('owner','admin')))
+      ORDER BY s.started_at DESC LIMIT 1`,
+    [ADMIN.email],
   );
   const admin = await apiAs(ADMIN.email, ADMIN.password);
   if (legacy[0]) {

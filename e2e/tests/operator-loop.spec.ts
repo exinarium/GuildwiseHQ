@@ -5,6 +5,7 @@ import { addProjectRepo, apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DATABASE_URL, paths, ROOT, runEmail } from '../support/env.ts';
 import { pairRunner } from '../support/runner.ts';
+import { appendEvents } from '../support/server-events.ts';
 
 /**
  * Ada as the operator (GW2-07): inside the signal sweep, once per organization every few minutes, Ada checks the board and
@@ -60,6 +61,48 @@ const advance = async (ms: number): Promise<Date> => {
   expect(r.ok(), await r.text()).toBeTruthy();
   return new Date((await r.json()).now as string);
 };
+/**
+ * An environment problem an agent reported (the question the owner would otherwise get), raised through its own
+ * event so a replay (projections:rebuild) creates the item the ledger entry of its answer points at.
+ */
+const environmentProblem = async (title: string, key: string): Promise<string> => {
+  const id = randomUUID();
+  appendEvents(
+    [
+      {
+        streamId: `desk-${id}`,
+        event: {
+          type: 'QuestionRaised',
+          payload: {
+            deskItemId: id,
+            projectId,
+            askedBy: { kind: 'system' },
+            question: title,
+            subkind: 'environment_problem',
+            blocking: true,
+            options: [
+              { id: 'env-fixed', label: 'It is fixed' },
+              { id: 'env-devops', label: 'Let DevOps fix it' },
+            ],
+            subjectKey: `environment_problem:${key}`,
+            data: { workstationId },
+          },
+        },
+        actor: { kind: 'system', id: null },
+        scope: { orgId, projectId, audience: 'project' },
+      },
+    ],
+    'operator-events',
+  );
+  await waitFor(
+    'the environment problem is on the Desk',
+    () => q<{ status: string }>('SELECT status FROM desk_items WHERE id=$1', [id]),
+    (r) => r[0]?.status === 'open',
+    20_000,
+  );
+  return id;
+};
+
 /** One operator pass: past the operator interval (5 minutes). */
 const pass = () => advance(6 * 60_000);
 
@@ -216,23 +259,7 @@ test('at Check-ins Ada puts back an idle claim, starts a complete agent draft, s
   seeded.thin = await createCard('Agent draft with only a context', false, { context: 'x' });
   await madeByAgent(seeded.thin.id);
   // an environment problem an agent reported (the question the owner would otherwise get)
-  seeded.env = (
-    await q<{ id: string }>(
-      `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, title, blocking, options, subject_key, data, created_at, updated_at)
-       VALUES (gen_random_uuid(),$1,$2,'question','environment_problem','The OPL test database cannot start',true,$3::jsonb,
-               'environment_problem:opl-db',$4::jsonb,$5,$5) RETURNING id`,
-      [
-        orgId,
-        projectId,
-        JSON.stringify([
-          { id: 'env-fixed', label: 'It is fixed' },
-          { id: 'env-devops', label: 'Let DevOps fix it' },
-        ]),
-        JSON.stringify({ workstationId }),
-        now,
-      ],
-    )
-  )[0]!.id;
+  seeded.env = await environmentProblem('The OPL test database cannot start', 'opl-db');
   expect(seeded.env).toBeTruthy();
 
   // nobody is still writing the drafts (30 minutes quiet), then a first and a second pass
@@ -515,24 +542,7 @@ test('an environment problem the owner keeps ("Ask me") is left for the owner on
     headers: hdr,
   });
   expect(put.status(), await put.text()).toBe(200);
-  const now = await advance(0);
-  seeded.kept = (
-    await q<{ id: string }>(
-      `INSERT INTO desk_items (id, org_id, project_id, kind, subkind, title, blocking, options, subject_key, data, created_at, updated_at)
-       VALUES (gen_random_uuid(),$1,$2,'question','environment_problem','The OPL cache volume is full',true,$3::jsonb,
-               'environment_problem:opl-cache',$4::jsonb,$5,$5) RETURNING id`,
-      [
-        orgId,
-        projectId,
-        JSON.stringify([
-          { id: 'env-fixed', label: 'It is fixed' },
-          { id: 'env-devops', label: 'Let DevOps fix it' },
-        ]),
-        JSON.stringify({ workstationId }),
-        now,
-      ],
-    )
-  )[0]!.id;
+  seeded.kept = await environmentProblem('The OPL cache volume is full', 'opl-cache');
   const requestsBefore = (await q(`SELECT 1 FROM devops_requests WHERE org_id=$1`, [orgId])).length;
 
   await pass();
