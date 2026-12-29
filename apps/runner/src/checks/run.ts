@@ -212,6 +212,11 @@ export interface RunChecksResult {
   blocking: CheckEvidence[];
   /** The text that refuses the handoff (empty when nothing blocks). */
   refusal: string;
+  /**
+   * The refusal without the note that a result came from the shift's cache: the same refusal reads the same whether its
+   * results are fresh or cached, so the card gets it once. Absent: use `refusal`.
+   */
+  refusalKey?: string;
   /** One line for the accepted handoff: what ran. */
   summary: string;
   /**
@@ -1483,17 +1488,14 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     const e = evidence[ix] as CheckEvidence;
     return reason ? [{ name: e.name, command: e.command, reason }] : [];
   });
-  const refusal = blocking.length
-    ? refusalText(
-        blockingIdx.map((ix) => {
-          const g = guardOf[ix];
-          return { ev: evidence[ix] as CheckEvidence, log: logs[ix] ?? '', ...(g ? { guard: g } : {}) };
-        }),
-        i.scope,
-        guardText,
-        blockingIdx.flatMap((ix) => (cachedOf[ix] ? [(evidence[ix] as CheckEvidence).name] : [])),
-      )
-    : '';
+  const refusalRows = blockingIdx.map((ix) => {
+    const g = guardOf[ix];
+    return { ev: evidence[ix] as CheckEvidence, log: logs[ix] ?? '', ...(g ? { guard: g } : {}) };
+  });
+  const cachedNames = blockingIdx.flatMap((ix) => (cachedOf[ix] ? [(evidence[ix] as CheckEvidence).name] : []));
+  const refusal = blocking.length ? refusalText(refusalRows, i.scope, guardText, cachedNames) : '';
+  // the same refusal from cached results reads like the fresh one, so the card does not get it twice
+  const refusalKey = blocking.length && cachedNames.length ? refusalText(refusalRows, i.scope, guardText) : refusal;
   const bits = evidence.map((e) => {
     const n = e.kind === 'unit' ? `unit tests "${e.name}"` : e.name;
     // a timeout that could have been retried but was not (no allowance left, or the retry could not start)
@@ -1529,6 +1531,7 @@ export async function runHandoffChecks(i: RunChecksInput): Promise<RunChecksResu
     evidence,
     blocking,
     refusal,
+    refusalKey,
     summary,
     couldNotRun,
     guards,

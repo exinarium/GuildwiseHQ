@@ -92,7 +92,10 @@ describe('checks at aom handoff', () => {
     expect(first?.json.error).toContain('the check "fmt"');
     expect(first?.json.error).toContain('src/a.txt');
     expect(first?.json.error).toContain('Fix: `sh -c');
+    expect(first?.json.error).not.toContain('refused with a result from an earlier run at this commit');
     expect(again?.json.accepted).toBe(false);
+    // the agent still learns that the second answer came from the cache; the card gets the refusal once
+    expect(again?.json.error).toContain('refused with a result from an earlier run at this commit');
     expect(second?.json.accepted).toBe(true);
     expect(second?.json.message).toContain('Checks: fmt passed');
     const reports = outcomes();
@@ -106,6 +109,26 @@ describe('checks at aom handoff', () => {
     expect(refusals[0]?.checks?.[0]).toMatchObject({ name: 'fmt', status: 'failed' });
     expect(refusals[0]?.checksPolicy).toBe(2);
     expect(String((refusals[0]?.report as { note?: string } | undefined)?.note)).toContain('refused');
+  }, 60_000);
+
+  it('a refusal that really differs (another file fails) is posted on the card again', async () => {
+    const posts: Post[] = [];
+    await run({ suites: [fmtCheck()], detect: false }, async (wt, post) => {
+      commit(wt, 'a.txt', 'BAD-FORMAT\n', 'bad');
+      posts.push(await post());
+      commit(wt, 'b.txt', 'BAD-FORMAT\n', 'also bad');
+      posts.push(await post());
+      commit(wt, 'a.txt', 'ok\n', 'fixed a');
+      commit(wt, 'b.txt', 'ok\n', 'fixed b');
+      posts.push(await post());
+    });
+    const [first, other, fixed] = posts;
+    expect(first?.json.accepted).toBe(false);
+    expect(other?.json.accepted).toBe(false);
+    expect(other?.json.error).toContain('src/b.txt');
+    expect(fixed?.json.accepted).toBe(true);
+    expect(comments()).toHaveLength(2);
+    expect(outcomes()).toHaveLength(1);
   }, 60_000);
 
   it('whole repository: a finding in a file the card did not change refuses the handoff (a red branch is refused like any other)', async () => {
