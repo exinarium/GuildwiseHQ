@@ -295,7 +295,13 @@ function CodeHostRow({
           {open ? W.hide : idle ? W.connect : W.manage}
         </Button>
       </div>
-      {fact.detail && fact.state !== 'connected' && <p className="mt-1 text-xs text-subtle">{fact.detail}</p>}
+      {fact.host !== 'ssh' && fact.state === 'not_connected' ? (
+        <p className="mt-1 text-xs text-subtle" data-testid={`code-${ctx.workstationId}-${fact.host}-detail`}>
+          {W.notSignedIn}
+        </p>
+      ) : (
+        fact.detail && fact.state !== 'connected' && <p className="mt-1 text-xs text-subtle">{fact.detail}</p>
+      )}
       {open && (
         <RowBody
           host={fact.host}

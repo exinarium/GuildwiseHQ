@@ -16,6 +16,8 @@ export const CODE_WORDS = {
     unknown: 'Not reported yet',
   } satisfies Record<CodeHostState, string>,
   connect: 'Connect',
+  /** A code host that is not connected, next to the Connect button (the terminal keeps the sign-in command). */
+  notSignedIn: 'Not signed in. Click Connect to sign in here.',
   manage: 'Manage',
   hide: 'Hide',
   online: 'Online',
