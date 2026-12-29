@@ -311,11 +311,28 @@ for (const c of ALL) {
 }
 
 for (const c of ALL) {
-  test(`AC1/AC2/AC3: Settings > Computers, Git connections of "${c.name}" shows its own command`, async () => {
+  test(`AC1/AC2/AC3: Settings > Code hosting shows the git-connect command of "${c.name}" (its own); Settings > Computers shows none`, async () => {
+    // since code hosting is set up in one place, the Computers card has no git-connect command
     const card = await openCard(c);
-    const cmd = card.getByTestId('runner-command').first();
-    await expectCommand(cmd, c, 'git-connect github');
-    const text = await card.innerText();
+    await expect(card.getByTestId('git-connections')).toHaveCount(0);
+    expect(await card.innerText()).not.toContain('git-connect');
+
+    // the SSH setup of this computer, on Settings > Code hosting
+    const id = pcOf(c).workstationId;
+    await page.goto(`/settings/code?computer=${id}`);
+    const section = page.getByTestId(`code-computer-${id}`);
+    await expect(section).toBeVisible();
+    await section.getByTestId(`code-${id}-ssh-toggle`).click();
+    const panel = section.getByTestId('ssh-github');
+    await expect(panel).toBeVisible();
+    const cmd = panel.locator('code', { hasText: 'git-connect github --ssh' });
+    await expect(cmd).toHaveText(expected(c, 'git-connect github --ssh'));
+    // never the broken form: sudo with a bare program name
+    await expect(cmd).not.toHaveText(/sudo\s+(-u\s+\S+\s+)?(-H\s+)?guildwise-runner(\s|$)/);
+    // a computer that did not report its command shows the placeholder and the help line
+    if (c.prefix) await expect(panel).not.toContainText(HELP);
+    else await expect(panel).toContainText(HELP);
+    const text = await section.innerText();
     for (const other of othersOf(c)) expect(showsCommand(text, other), `shows ${other}`).toBe(false);
   });
 }
