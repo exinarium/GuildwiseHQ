@@ -8254,7 +8254,8 @@ export class ShiftSupervisor {
     // Unit runs that only ran out of time with no failing test: the server decides (first time on the card it refuses
     // and records it, later it accepts with a note), so the runner neither refuses nor keeps a count.
     if (r.blocking.length && !unfinishedOnly(r.evidence, CHECKS_POLICY)) {
-      this.postRefusal(s, r.refusal, r.evidence, headSha);
+      // posted once per refusal: the key leaves out the cached-result note, the agent still gets it
+      this.postRefusal(s, r.refusalKey ?? r.refusal, r.evidence, headSha);
       return { refused: r.refusal };
     }
     return {

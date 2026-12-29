@@ -144,6 +144,10 @@ describe('GWP-879: a refused check runs again without an empty commit', () => {
     );
     expect(second.refusal).toContain('`aom checks rerun`');
     expect(second.refusal).toContain('Never make an empty commit');
+    // the key that decides whether the card gets the refusal reads like the fresh refusal, without the cache note
+    expect(first.refusalKey).toBe(first.refusal);
+    expect(second.refusalKey).toBe(first.refusal);
+    expect(second.refusalKey).not.toBe(second.refusal);
     // what `aom checks rerun` does
     forgetCheckResultsIn([shift], worktree);
     const third = await run();

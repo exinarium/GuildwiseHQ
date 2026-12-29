@@ -230,6 +230,11 @@ describe('the runner refuses with its own code', () => {
       // the safety net: tried again after ten minutes
       w.t.clock.advance(11 * 60_000);
       await pass();
+      // the pass writes the start and sends it after it returns (the delivery is not awaited): wait for that frame
+      const retry = await envOf(card.id);
+      expect(retry).toMatchObject({ purpose: 'test', state: 'requested' });
+      expect(retry.id).not.toBe(env.id);
+      await r.waitFor('command', (f) => f.command === 'run.start' && f.payload.envId === retry.id);
       expect(startFrames().length).toBe(before + 1);
     });
   }
