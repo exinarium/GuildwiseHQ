@@ -87,7 +87,7 @@ export function PlatformInvitations() {
             <span>
               Simulation organization
               <span className="block text-xs text-subtle">
-                For testing and demos: agents run on a simulated workstation, nothing real is built and it is
+                For testing and demos: agents run on a simulated computer, nothing real is built and it is
                 never billed. You can wipe it completely later.
               </span>
             </span>

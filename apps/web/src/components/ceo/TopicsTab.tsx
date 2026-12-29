@@ -4,6 +4,7 @@ import { useCeoTopics } from '../../api/queries/ceo-topics.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { Badge, Callout, EmptyState, ErrorBox, ListSkeleton, Panel } from '../ui.tsx';
 import { ProposedTopic, useCanDecideTopics } from './TopicReview.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 const LABEL: Partial<Record<CeoTopicStatus, string>> = {
   accepted: 'Accepted, about to be sent',
@@ -57,6 +58,7 @@ function Row({ t }: { t: CeoTopicDto }) {
  * question and its area are ever sent, never the problem behind it, and nothing is sent without an Accept.
  */
 export function TopicsTab() {
+  const ceoName = useCeoName();
   const q = useCeoTopics();
   const canDecide = useCanDecideTopics(q.data);
   if (q.isPending) return <ListSkeleton label="Loading topics" rows={3} />;
@@ -69,8 +71,8 @@ export function TopicsTab() {
         title="Research topics are off"
         description={
           d.reason === 'sharing_off'
-            ? 'The CEO collects problems and suggests blog research topics only while "Share diagnostic data with Guildwise" is on (the Owner switches it on under Settings > General).'
-            : 'The CEO is not set up yet.'
+            ? `${ceoName} collects problems and suggests blog research topics only while "Share diagnostic data with Guildwise" is on (the Owner switches it on under Settings > General).`
+            : `${ceoName} is not set up yet.`
         }
       />
     );
@@ -80,8 +82,8 @@ export function TopicsTab() {
     <div className="flex flex-col gap-4" data-testid="ceo-topics">
       <Callout tone="info">
         {d.ownerOnly
-          ? 'The CEO turns problems it notices into general questions that might make good blog articles for the community. Only you can decide what is sent to Guildwise, and only the question goes: no names, no source material.'
-          : 'The CEO turns problems it notices into general questions for the Guildwise blog. An Owner or Admin accepts what is sent.'}
+          ? `${ceoName} turns the problems it notices into general questions that might make good blog articles for the community. Only you can decide what is sent to Guildwise, and only the question goes: no names, no source material.`
+          : `${ceoName} turns the problems it notices into general questions for the Guildwise blog. An Owner or Admin accepts what is sent.`}
         {d.remainingThisMonth !== null && ` You can still send ${d.remainingThisMonth} this month.`}
       </Callout>
       <Panel>

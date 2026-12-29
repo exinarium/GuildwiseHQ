@@ -372,6 +372,8 @@ describe('Settings > AI accounts: states', () => {
         li.getAttribute('data-testid'),
       );
       expect(ids).toEqual(['claude', 'chatgpt', 'gemini', 'keys'].map((s) => `ai-${ws}-${s}`));
+      expect(within(card).getByText('Guildwise app 1.12.0')).toBeInTheDocument();
+      expect(within(card).queryByText(/runner 1\.12\.0/)).toBeNull();
     }
   });
 

@@ -57,10 +57,10 @@ export function BuildSomething({ project }: { project: ProjectDto }) {
         <ol className="divide-y divide-line" data-testid="build-steps">
           {step(
             hasStation,
-            'A workstation',
+            'A computer',
             'The computer that runs the work, yours or a server you rent.',
             <ButtonLink to="/settings/computers?add=1" data-testid="build-workstation">
-              Add a workstation
+              Add a computer
             </ButtonLink>,
             'workstation',
           )}

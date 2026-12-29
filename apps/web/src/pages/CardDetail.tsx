@@ -444,7 +444,7 @@ export function CardDetailView({
                   )}
                   {canRehome && (
                     <MenuItem
-                      description="Forget its workstation and worktree: the stage restarts from the base branch."
+                      description="Forget its computer and worktree: the stage restarts from the base branch."
                       onSelect={() => setConfirm('rehome')}
                     >
                       Re-home
@@ -521,9 +521,8 @@ export function CardDetailView({
 
       {data.baWait && (
         <Callout tone="warning" role="status" data-testid="card-ba-wait" className="mb-4">
-          BA task {freeShiftWaitSince(formatClockTime(data.baWait.since))}. The workstation of the BA is at
-          its shift limit; once the task has waited two minutes, it gets the next free shift before a new
-          card.
+          BA task {freeShiftWaitSince(formatClockTime(data.baWait.since))}. The BA's computer is at its shift
+          limit; once the task has waited two minutes, it gets the next free shift before a new card.
         </Callout>
       )}
 
@@ -1053,7 +1052,7 @@ export function CardDetailView({
         open={confirm === 'rehome'}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={`Re-home ${card.ref}?`}
-        description="The card forgets its workstation and worktree. The stage restarts from the base branch."
+        description="The card forgets its computer and worktree. The stage restarts from the base branch."
         confirmLabel="Re-home card"
         pending={rehome.isPending}
         onConfirm={() =>

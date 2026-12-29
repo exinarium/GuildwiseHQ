@@ -101,7 +101,7 @@ export const APP_ERROR_TEXT: Record<AppErrorCode, string> = {
   key_invalid:
     'The private key could not be read: use the .pem file the app settings page generated (RSA, 2048 bits or more).',
   jwt_rejected: 'GitHub refused the app key or App ID: check both, or generate a new private key.',
-  clock_skew: "This workstation's clock is off: fix the system time and try again.",
+  clock_skew: "This computer's clock is off: fix the system time and try again.",
   app_not_found: 'No app was found for this App ID.',
   installation_not_found: 'The app is not installed there any more.',
   installation_suspended: 'The installation of this app is suspended.',
@@ -112,8 +112,8 @@ export const APP_ERROR_TEXT: Record<AppErrorCode, string> = {
   rate_limited: 'GitHub rate-limited this app: it is tried again later.',
   unreachable: 'GitHub could not be reached.',
   app_mismatch: 'This key belongs to another app than the one saved here.',
-  runner_too_old: 'The runner on this workstation is too old for automated apps: update it.',
-  unexpected: 'GitHub answered in a way the runner did not expect.',
+  runner_too_old: 'The Guildwise app on this computer is too old for automated apps: update it.',
+  unexpected: 'GitHub answered in a way the Guildwise app did not expect.',
 };
 
 export const AppInstallationSchema = z

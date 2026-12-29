@@ -33,7 +33,7 @@ const CORE_NAV: Array<{ to: string; label: string; icon: LucideIcon; end: boolea
     { to: '/platform/users', label: 'Accounts', icon: Users, end: false },
     { to: '/platform/blog', label: 'Blog', icon: Newspaper, end: false },
     { to: '/platform/api-keys', label: 'API keys', icon: KeyRound, end: false },
-    { to: '/platform/runners', label: 'Runners', icon: Download, end: false },
+    { to: '/platform/runners', label: 'Guildwise app', icon: Download, end: false },
     { to: '/platform/team', label: 'Platform team', icon: Wrench, end: false },
     { to: '/platform/inbound', label: 'Inbound mail', icon: MailQuestion, end: false },
     { to: '/platform/security', label: 'Security', icon: ShieldCheck, end: false },

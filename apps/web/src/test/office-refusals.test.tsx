@@ -85,7 +85,7 @@ describe('office-only workstations: the hire form', () => {
     wrap(
       <HireDialog open onOpenChange={() => undefined} prefill={{ roleKey: 'builder', projectId: PROJ }} />,
     );
-    const picker = await screen.findByRole('combobox', { name: 'Workstation' });
+    const picker = await screen.findByRole('combobox', { name: 'Computer' });
     await waitFor(() => expect(picker).toHaveTextContent('Office PC (connected) · Office work only'));
     const notice = await screen.findByTestId('office-refusal');
     expect(notice).toHaveTextContent('Linux feature');
@@ -125,7 +125,7 @@ describe('office-only workstations: the hire form', () => {
     wrap(
       <HireDialog open onOpenChange={() => undefined} prefill={{ roleKey: 'builder', projectId: PROJ }} />,
     );
-    await screen.findByRole('combobox', { name: 'Workstation' });
+    await screen.findByRole('combobox', { name: 'Computer' });
     expect(screen.queryByTestId('office-refusal')).toBeNull();
     await user.type(screen.getByLabelText('Name'), 'Bob');
     await user.click(screen.getByRole('button', { name: 'Hire' }));

@@ -93,10 +93,10 @@ export function TestServicesPanel({
     <Panel data-testid="test-services-panel">
       <h2 className="mb-1 text-lg font-semibold text-fg">Local test services</h2>
       <p className="mb-3 text-sm text-muted">
-        Build, review and test shifts of this project may connect to exactly these ports on the workstation
-        (for example a test database), and to no other local port. Only 127.0.0.1, ::1 and localhost are
-        accepted. Credentials stay in the test configuration, not here. Declare throwaway test services only.
-        A change applies from the next shift that starts.
+        Build, review and test shifts of this project may connect to exactly these ports on the computer (for
+        example a test database), and to no other local port. Only 127.0.0.1, ::1 and localhost are accepted.
+        Credentials stay in the test configuration, not here. Declare throwaway test services only. A change
+        applies from the next shift that starts.
       </p>
       <datalist id={hostsId}>
         {TEST_SERVICE_HOSTS.map((h) => (

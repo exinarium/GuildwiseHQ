@@ -1,4 +1,5 @@
 import type { AnswerQuestionRequest, QuestionDto } from '@aom/shared';
+import { DEFAULT_CEO_NAME, withCeoName } from '@aom/shared';
 import { Bookmark, CircleHelp, SkipForward } from 'lucide-react';
 import { useState } from 'react';
 import { answerText, SOURCE_LABEL } from '../../lib/discovery.ts';
@@ -46,7 +47,9 @@ export function QuestionCard({
           {answerText(q)}
         </p>
         {q.answer && SOURCE_LABEL[q.answer.source] && (
-          <p className="pl-6 text-xs text-subtle">{SOURCE_LABEL[q.answer.source]}</p>
+          <p className="pl-6 text-xs text-subtle">
+            {withCeoName(SOURCE_LABEL[q.answer.source], ceoName ?? DEFAULT_CEO_NAME)}
+          </p>
         )}
       </li>
     );
@@ -65,7 +68,7 @@ export function QuestionCard({
     );
   const proposed = q.proposed;
   const review = q.status === 'proposed';
-  const who = proposed?.byName ?? ceoName ?? 'The CEO';
+  const who = proposed?.byName ?? ceoName ?? DEFAULT_CEO_NAME;
   return (
     <li
       data-testid="question-card"

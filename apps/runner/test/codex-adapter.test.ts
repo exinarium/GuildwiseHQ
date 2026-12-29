@@ -1896,7 +1896,7 @@ describe('codex in the runner harness sandbox: the adapter', () => {
       n.adapter.start(
         shiftInput(n, { roleKey: 'writer', permissions: { ...PERMS, writableGlobs: ['docs/**'] } }),
       ),
-    ).rejects.toThrow(/path-limited edit cannot be enforced on this workstation/);
+    ).rejects.toThrow(/path-limited edit cannot be enforced on this computer/);
     expect(n.fake.calls()).toHaveLength(0);
   });
 
@@ -1948,14 +1948,14 @@ describe('codex in the runner harness sandbox: the adapter', () => {
 
     const login = mac(true, { authMode: 'login' });
     await expect(login.r.adapter.start(shiftInput(login.r, writer))).rejects.toThrow(
-      /runtime_role_refused: path-limited edit cannot be enforced on this workstation: the login file cannot be kept/,
+      /runtime_role_refused: path-limited edit cannot be enforced on this computer: the login file cannot be kept/,
     );
     expect(login.macLaunches).toEqual([]);
     expect(login.r.fake.calls()).toHaveLength(0);
 
     const down = mac(false, { authMode: 'api_key', apiKey: 'sk-openai-real' });
     await expect(down.r.adapter.start(shiftInput(down.r, writer))).rejects.toThrow(
-      /codex_role_refused: path-limited edit cannot be enforced on this workstation: the runner's operating-system write limit/,
+      /codex_role_refused: path-limited edit cannot be enforced on this computer: the Guildwise app's operating-system write limit/,
     );
     expect(down.macLaunches).toEqual([]);
     expect(down.r.fake.calls()).toHaveLength(0);

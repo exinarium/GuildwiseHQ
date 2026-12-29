@@ -237,7 +237,7 @@ describe('integration test settings', () => {
       );
     const user = userEvent.setup();
     wrap(<IntegrationTestsSettings projectId={PROJECT} canEdit />);
-    expect(await screen.findByText(/runner that can start test environments/)).toBeInTheDocument();
+    expect(await screen.findByText(/Guildwise app that can start test environments/)).toBeInTheDocument();
     await user.click(screen.getByTestId('add-suite'));
     await user.click(screen.getByTestId('integration-save'));
     expect(await screen.findByTestId('integration-problem')).toHaveTextContent(/needs a name/);
@@ -660,6 +660,6 @@ describe('remote mode and deployed targets', () => {
         workstations={[ws({ mine: false })]}
       />,
     );
-    expect(screen.getByText(/no workstation to hold the test accounts/)).toBeInTheDocument();
+    expect(screen.getByText(/no computer to hold the test accounts/)).toBeInTheDocument();
   });
 });

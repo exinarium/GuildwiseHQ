@@ -140,7 +140,7 @@ test("AC6c: the member hires a project-scoped agent onto their own workstation f
   const form = guestPage.getByRole('form', { name: 'Hire agent' });
   await form.getByLabel('Role', { exact: true }).selectOption({ label: 'Builder' });
   await allowOnlyProject(form, 'SHR');
-  await form.getByLabel('Workstation').selectOption({ index: 0 });
+  await form.getByLabel('Computer').selectOption({ index: 0 });
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Name', { exact: true }).fill('Gia');
   await form.getByRole('button', { name: 'Hire', exact: true }).click();
@@ -356,7 +356,7 @@ test("AC7b: re-homing onto the owner's workstation keeps name, history and the t
   await ownerPage.screenshot({ path: join(paths.vaults, 'sharing-needs-rehome.png') });
   await ownerPage.getByRole('button', { name: 'Re-home Gia' }).click();
   const form = ownerPage.getByRole('form', { name: 'Re-home agent' });
-  await form.getByLabel('Workstation').selectOption({ index: 0 });
+  await form.getByLabel('Computer').selectOption({ index: 0 });
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Model').fill('mock');
   await form.getByRole('button', { name: 'Re-home', exact: true }).click();

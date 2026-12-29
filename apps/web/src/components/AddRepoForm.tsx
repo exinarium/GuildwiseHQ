@@ -145,7 +145,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
         <legend className="mb-1 font-medium">What to add</legend>
         <label className="flex items-center gap-2">
           <input type="radio" name="repo-mode" checked={mode === 'clone'} onChange={() => setMode('clone')} />
-          An existing repository (cloned onto the workstations)
+          An existing repository (cloned onto the computers)
         </label>
         <label className="flex items-center gap-2">
           <input
@@ -242,7 +242,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
               )}
               <p className="text-xs text-subtle sm:col-span-3">
                 {spec.hint} It is created with the {FORGE_LABELS[kind]} login on the DevOps engineer&apos;s
-                workstation, then cloned.
+                computer, then cloned.
               </p>
             </>
           ) : (
@@ -312,7 +312,7 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
               <ErrorBox error={picker.start.error} />
               {picker.result?.state === 'failed' && (
                 <p role="alert" className="mt-2 text-sm text-danger">
-                  {picker.result.error ?? 'The workstation could not list repositories.'}
+                  {picker.result.error ?? 'The computer could not list repositories.'}
                 </p>
               )}
               {picker.result?.state === 'done' && (
@@ -351,9 +351,9 @@ export function AddRepoForm({ projectId, onError }: { projectId: string; onError
         label="Access"
         value={accessMethod}
         onChange={(e) => setAccessMethod(e.target.value as 'default' | 'https' | 'ssh')}
-        hint="How the workstation reaches the repository. SSH needs a key set up under Settings, Code hosting; pull requests still need the API token or CLI login."
+        hint="How the computer reaches the repository. SSH needs a key set up under Settings, Code hosting; pull requests still need the API token or CLI login."
       >
-        <option value="default">Workstation default</option>
+        <option value="default">Computer default</option>
         <option value="https">{GIT_ACCESS_LABELS.https}</option>
         <option value="ssh">{GIT_ACCESS_LABELS.ssh}</option>
       </Select>

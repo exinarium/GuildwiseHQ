@@ -18,7 +18,7 @@ export function describeSource(text: string): { label: string; ref: ExternalRef 
   if (!ref) return { label: 'Free text: the BA works from your description.', ref: null };
   return {
     ref,
-    label: `${ref.system === 'jira' ? 'Jira ticket' : 'GitHub issue'} ${ref.key}: the BA reads it on your workstation (read-only).`,
+    label: `${ref.system === 'jira' ? 'Jira ticket' : 'GitHub issue'} ${ref.key}: the BA reads it on your computer (read-only).`,
   };
 }
 

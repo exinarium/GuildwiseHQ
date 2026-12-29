@@ -7,6 +7,7 @@ import {
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, put, qs } from '../client.ts';
+import { meKey } from './auth.ts';
 
 export function useAgents(projectId?: string, department?: string) {
   return useQuery({
@@ -50,6 +51,7 @@ export function useHire() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['agents'] });
       void qc.invalidateQueries({ queryKey: ['hr'] });
+      void qc.invalidateQueries({ queryKey: meKey });
     },
   });
 }

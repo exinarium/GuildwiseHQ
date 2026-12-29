@@ -539,7 +539,7 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
   it('fails closed: macOS or a failing sandbox probe refuses with the guarantee, nothing is launched', async () => {
     const mac = await world({ platform: 'darwin' });
     await expect(mac.start('architect')).rejects.toThrow(
-      /runtime_role_refused: path-limited edit cannot be enforced on this workstation: .*macOS/,
+      /runtime_role_refused: path-limited edit cannot be enforced on this computer: .*macOS/,
     );
     expect(mac.launches).toEqual([]);
     const noBox = await world({ probeOk: false });
@@ -579,7 +579,7 @@ describe('Claude Code: path-limited edit in the runner sandbox', () => {
   it('macOS: the refusal names the Seatbelt cause; nothing is launched', async () => {
     const mac = await world({ platform: 'darwin', seatbeltOk: false });
     await expect(mac.start('writer')).rejects.toThrow(
-      /runtime_role_refused: path-limited edit cannot be enforced on this workstation: the runner's macOS sandbox \(Seatbelt\) cannot start here \(sandbox-exec is missing/,
+      /runtime_role_refused: path-limited edit cannot be enforced on this computer: the runner's macOS sandbox \(Seatbelt\) cannot start here \(sandbox-exec is missing/,
     );
     expect(mac.launches).toEqual([]);
     expect(mac.macLaunches).toEqual([]);
@@ -677,7 +677,7 @@ describe('Claude Code: chats of a path-limited agent run in the runner box', () 
   it('where the box cannot be enforced: a work chat is refused as a shift is, a read-only mention keeps its path', async () => {
     for (const w of [await world({ platform: 'darwin' }), await world({ probeOk: false })]) {
       await expect(w.startChat('architect', { work: true })).rejects.toThrow(
-        /runtime_role_refused: path-limited edit cannot be enforced on this workstation/,
+        /runtime_role_refused: path-limited edit cannot be enforced on this computer/,
       );
       await w.startChat('writer', { readOnly: true });
       expect(w.launches).toEqual([]);

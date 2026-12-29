@@ -23,12 +23,12 @@ export function DeliverySecrets({ projectId, d }: { projectId: string; d: Delive
     <div className="mt-4 border-t border-line pt-3" data-testid="delivery-secrets">
       <p className="mb-1 text-xs font-medium text-muted">Secrets the recipe names</p>
       <Callout tone="info" className="mb-2">
-        A value is encrypted in your browser for the runner of the workstation you choose and kept only there.
-        Guildwise never sees it, and it is hidden from every log.
+        A value is encrypted in your browser for the Guildwise app on the computer you choose and kept only
+        there. Guildwise never sees it, and it is hidden from every log.
       </Callout>
       <SecureContextNotice className="mb-2" />
       {mine.length > 1 && (
-        <Select label="On workstation" value={target} onChange={(e) => setWsId(e.target.value)}>
+        <Select label="On computer" value={target} onChange={(e) => setWsId(e.target.value)}>
           {mine.map((w) => (
             <option key={w.id} value={w.id}>
               {w.name}
@@ -48,7 +48,7 @@ export function DeliverySecrets({ projectId, d }: { projectId: string; d: Delive
                 type="password"
                 autoComplete="off"
                 value={values[n] ?? ''}
-                placeholder={h ? 'set: type to replace' : 'not set on this workstation'}
+                placeholder={h ? 'set: type to replace' : 'not set on this computer'}
                 hint={h ? `Set ${formatDateTime(h.setAt)}` : undefined}
                 error={
                   reserved
@@ -71,7 +71,7 @@ export function DeliverySecrets({ projectId, d }: { projectId: string; d: Delive
                   {
                     onSuccess: () => {
                       setValues((c) => ({ ...c, [n]: '' }));
-                      toast.success(`${n} sent to the workstation`);
+                      toast.success(`${n} sent to the computer`);
                     },
                   },
                 )

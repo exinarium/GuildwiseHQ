@@ -18,7 +18,7 @@ export {
 
 // ── drawn ──────────────────────────────────────────────────────────────────────────────────────────
 export const TEAM_TITLE = 'Team';
-export const TEAM_SUB = 'Agents with a role, limits and a log of everything they did.';
+export const TEAM_SUB = 'Your team: each agent with a role, limits and a log of everything it did.';
 export const HIRE = 'Hire';
 export const ADA_NOBODY = 'Ada suggests: nobody else yet';
 export const adaFits = (project: string) =>

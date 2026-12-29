@@ -15,7 +15,7 @@ describe('free shift wait wording', () => {
     expect(freeShiftWaitSince('14:05')).toBe('waits for a free shift since 14:05');
     expect(freeShiftWaitSince('14:05 UTC')).toBe('waits for a free shift since 14:05 UTC');
     expect(FREE_SHIFT_WAIT_QUESTION_DETAIL).toBe(
-      'The question is with an agent whose workstation is at its shift limit. It starts when a shift is free there.',
+      'The question is with an agent whose computer is at its shift limit. It starts when a shift is free there.',
     );
   });
 

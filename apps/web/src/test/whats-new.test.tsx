@@ -8,7 +8,14 @@ import { NO_TOUR, type TourApi, TourContext } from '../components/tour/TourConte
 import { WhatsNewHost } from '../components/whatsnew/WhatsNew.tsx';
 import { ARTICLES } from '../help/articles.ts';
 import { Help } from '../pages/Help.tsx';
-import { ENTRIES, entriesFor, parseEntry, unseenFor, type WhatsNewEntry } from '../whats-new/entries.ts';
+import {
+  ENTRIES,
+  entriesFor,
+  parseEntry,
+  unseenFor,
+  type WhatsNewEntry,
+  withCeoNameInBlocks,
+} from '../whats-new/entries.ts';
 import { markOld, withCurrentVideos } from './video-screens-helper.ts';
 
 // the entries about the getting-started video are offered while it is current; the hidden case has its own test
@@ -79,6 +86,30 @@ describe('the entry files', () => {
     }
     const dates = ENTRIES.map((e) => e.date);
     expect(dates).toEqual([...dates].sort().reverse());
+  });
+});
+
+describe('the CEO name in an entry', () => {
+  const e = parseEntry(
+    'x',
+    '---\ntitle: Ada plans\ndate: 2026-10-10\n---\n## Ask Ada\n\nAda now **asks Ada-style** questions; the Adapter stays. Run `ada --help`.\n\n- Ada reads it',
+  );
+
+  it('shows the configured name in every text block, but never inside code or longer words', () => {
+    const named = withCeoNameInBlocks(e.blocks, 'Max');
+    expect(JSON.stringify(named)).toContain('Ask Max');
+    expect(JSON.stringify(named)).toContain('Max now ');
+    expect(JSON.stringify(named)).toContain('asks Max-style');
+    expect(JSON.stringify(named)).toContain('the Adapter stays');
+    expect(JSON.stringify(named)).toContain('ada --help');
+    expect(JSON.stringify(named)).toContain('Max reads it');
+    expect(JSON.stringify(named)).not.toMatch(/\bAda\b/);
+  });
+
+  it('keeps the file text (body and blocks) as written, with Ada', () => {
+    withCeoNameInBlocks(e.blocks, 'Max');
+    expect(e.body).toContain('Ada now');
+    expect(JSON.stringify(e.blocks)).toContain('Ask Ada');
   });
 });
 

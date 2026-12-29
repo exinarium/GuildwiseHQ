@@ -1,3 +1,4 @@
+import { withCeoName } from '@aom/shared';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -10,6 +11,7 @@ import { useOrgTerms } from '../../lib/terms.ts';
 import { stepUnavailable, type TourStep, tourRoleOf, tourSteps, WORKSTATION_OFFER } from '../../lib/tour.ts';
 import { videoForNav } from '../../lib/videos.ts';
 import { anyWindowOpen, useAnyWindowOpen } from '../../lib/windows.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Button } from '../ui.tsx';
 import { type TourApi, TourContext } from './TourContext.tsx';
 import { TourVideo } from './TourVideo.tsx';
@@ -155,6 +157,7 @@ function Card({
   onOffer: () => void;
   onRead: () => void;
 }) {
+  const ceoName = useCeoName();
   const ref = useRef<HTMLDivElement>(null);
   const t = useOrgTerms();
   const base = helpBase(useLocation().pathname);
@@ -226,10 +229,10 @@ function Card({
       </div>
       <div aria-live="polite" className="flex flex-col gap-1.5">
         <RadixDialog.Title id="tour-title" data-testid="tour-title" className="text-lg font-semibold text-fg">
-          {step.id === 'vaults' ? t.vaultsPage : t.reword(step.title)}
+          {step.id === 'vaults' ? t.vaultsPage : withCeoName(t.reword(step.title), ceoName)}
         </RadixDialog.Title>
         <RadixDialog.Description id="tour-body" className="text-base text-muted">
-          {t.reword(step.body)}
+          {withCeoName(t.reword(step.body), ceoName)}
           {last && offer && ` ${t.reword(WORKSTATION_OFFER.text)}`}
         </RadixDialog.Description>
         {step.video && <TourVideo onShown={setVideoShown} />}

@@ -1,5 +1,6 @@
 import type { ProjectDetailResponse } from '@aom/shared';
 import { useSetProjectPolicy } from '../api/queries/projects.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { Badge, ErrorBox, Panel } from './ui.tsx';
 
 /**
@@ -15,6 +16,7 @@ export function ProjectPolicyPanel({
   project: ProjectDetailResponse['project'];
   canChange: boolean;
 }) {
+  const ceoName = useCeoName();
   const set = useSetProjectPolicy(projectId);
   const testNoEnv = project.testWithoutEnvironment ?? false;
   const projectOnly = project.decisionsProjectOnly ?? false;
@@ -54,7 +56,7 @@ export function ProjectPolicyPanel({
         <span>Keep this project's decisions at project level</span>
       </label>
       <p className="mt-2 text-sm text-muted">
-        When on, HR and the CEO cannot promote this project's answers to organization-wide orders, the desk
+        When on, HR and {ceoName} cannot promote this project's answers to organization-wide orders, the desk
         refuses the organization-wide switch for its questions, and HR ignores its questions when it looks for
         patterns. Use it for the platform project.
       </p>

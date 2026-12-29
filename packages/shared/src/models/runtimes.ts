@@ -150,11 +150,11 @@ export const PATH_LIMITED_EDIT = 'path-limited edit';
 
 /** The refusal when the write scope cannot be enforced: it names the guarantee and the reason, never the vendor. */
 export const pathLimitedEditRefusal = (reason: string): string =>
-  `${PATH_LIMITED_EDIT} cannot be enforced on this workstation: ${reason}`;
+  `${PATH_LIMITED_EDIT} cannot be enforced on this computer: ${reason}`;
 
 /** The reason when the session would run in a sandbox other than the runner's own. */
 export const NOT_RUNNER_SANDBOX_REASON =
-  "the sandbox in use has not been proven to keep writes inside the allowed paths, and the runner's own sandbox is not used for this runtime here";
+  'the sandbox this runtime uses has not been proven to keep writes inside the allowed paths, and the private space of the Guildwise app is not used for this runtime here';
 
 /**
  * A role that may edit only some paths of its worktree: the architect, the writer, a custom role with a non-empty
@@ -217,7 +217,7 @@ export const WRITE_LIMIT_UNKNOWN_NOTE =
  * run, and the session ends with this text and the reason (the ledger and the DevOps audit hold the detail).
  */
 export const CODEX_DEVOPS_TOOL_FORM_REFUSED =
-  'the runner refused a Codex tool call in a DevOps box because it is not on the allow list (a tool or namespace other than the allowed tools in functions, or an exec script outside the checked form), so it did not run';
+  'the Guildwise app refused a Codex tool call in a DevOps box because it is not on the allow list (a tool or namespace other than the allowed tools in functions, or an exec script outside the checked form), so it did not run';
 
 /**
  * The Codex versions whose real program passed the DevOps proof on a devbox (codex-devops-guard-real.test.ts, 24 Dec 2026:
@@ -240,8 +240,8 @@ export function devopsVersionProblem(
   const what =
     version !== null && SHOWN_VERSION.test(version)
       ? `${short} ${version} is installed here`
-      : `the ${short} version here is unknown (the runner could not read it)`;
-  return `${what}, but DevOps runs only on ${short} ${list}, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer`;
+      : `the ${short} version here is unknown (the Guildwise app could not read it)`;
+  return `${what}, but DevOps runs only on ${short} ${list}, the versions proven to send every command through the Guildwise app's guard: install one of them or pick another runtime for the DevOps engineer`;
 }
 
 /** What each runtime's sandbox can and cannot give a role. Claude Code is the reference and is not listed. */
@@ -339,7 +339,7 @@ export interface RuntimeEnvironment {
 
 /** The reason when the runner's write limit for path-limited edit cannot start on this workstation. */
 export const OS_WRITE_LIMIT_MISSING_REASON =
-  "the runner's operating-system write limit (bubblewrap on Linux, Seatbelt on macOS) cannot start here";
+  "the Guildwise app's operating-system write limit (bubblewrap on Linux, Seatbelt on macOS) cannot start here";
 
 export interface RoleForRuntimeCheck {
   roleKey: string;
@@ -351,7 +351,7 @@ export interface RoleForRuntimeCheck {
 export type RoleGuarantee = 'own_guard' | 'aom_only_shell' | 'path_scoped_writes';
 
 export const ROLE_GUARANTEE_TEXT: Readonly<Record<RoleGuarantee, string>> = {
-  own_guard: "the runner's DevOps safety box",
+  own_guard: "the Guildwise app's DevOps safety box",
   aom_only_shell: 'a shell limited to aom',
   path_scoped_writes: 'writes limited to certain paths',
 };
@@ -408,7 +408,7 @@ export function runtimeRoleRefusal(
         message: ceoGuaranteeProblem(
           `${g.short} here`,
           'aomShell',
-          `${g.short} runs in its own sandbox on this workstation, not the runner's`,
+          `${g.short} runs in its own sandbox on this computer, not the Guildwise app's private space`,
         ),
       };
     return null;
@@ -422,7 +422,7 @@ export function runtimeRoleRefusal(
   if (!p.allowedTools.includes('shell') && g.aomOnlyShellNeedsHarness && env.harness === false)
     return {
       guarantee: 'aom_only_shell',
-      message: `this role has no shell and needs ${ROLE_GUARANTEE_TEXT.aom_only_shell}; ${g.label} cannot provide it on this workstation because it runs in its own sandbox here, which the runner cannot limit to aom`,
+      message: `this role has no shell and needs ${ROLE_GUARANTEE_TEXT.aom_only_shell}; ${g.label} cannot provide it on this computer because it runs in its own sandbox here, which the Guildwise app cannot limit to aom`,
     };
   if (isPathLimitedEdit(role)) {
     // the runner's sandbox enforces the write scope (it decides at session start whether it can be built here)
@@ -456,12 +456,12 @@ export function devopsRuntimeProblem(runtime: string, env: RuntimeEnvironment = 
   if (!g.devopsBox)
     return devopsGuaranteeProblem(
       ALL_DEVOPS_GUARANTEES,
-      `the runner's safety box does not run ${g.short} yet, and ${g.short}'s own settings cannot hold them: use Claude Code`,
+      `the Guildwise app's safety box does not run ${g.short} yet, and ${g.short}'s own settings cannot hold them: use Claude Code`,
     );
   if (g.devopsBoxNeedsHarness && env.harness === false)
     return devopsGuaranteeProblem(
       ALL_DEVOPS_GUARANTEES,
-      `${g.short} runs in its own sandbox on this workstation, where the runner cannot put its safety box and command guard around it: set the runner to use its own sandbox for ${g.short} (runtimes.${g.runtime}.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer`,
+      `${g.short} runs in its own sandbox on this computer, where the Guildwise app cannot put its safety box and command guard around it: set the Guildwise app to use its own private space for ${g.short} (runtimes.${g.runtime}.sandbox "harness", Linux and WSL2) or pick another runtime for the DevOps engineer`,
     );
   if (g.devopsProvenVersions && env.runtimeVersion !== undefined) {
     const v = devopsVersionProblem(g.short, g.devopsProvenVersions, env.runtimeVersion);
@@ -481,7 +481,7 @@ export function devopsUnboxedProblem(runtime: string, env: RuntimeEnvironment = 
     devopsRuntimeProblem(runtime, env) ??
     devopsGuaranteeProblem(
       ALL_DEVOPS_GUARANTEES,
-      `this ${short} session would run outside the runner's safety box`,
+      `this ${short} session would run outside the Guildwise app's safety box`,
     )
   );
 }
@@ -531,13 +531,13 @@ export function devopsWorkProblem(
       if (!g.devopsScanInBox || !g.devopsGuardShell)
         return devopsGuaranteeProblem(
           ALL_DEVOPS_GUARANTEES,
-          `${DEVOPS_WORK_TEXT.scan} runs outside the runner's safety box, and ${g.short}'s own settings cannot hold them: use Claude Code for it`,
+          `${DEVOPS_WORK_TEXT.scan} runs outside the Guildwise app's safety box, and ${g.short}'s own settings cannot hold them: use Claude Code for it`,
         );
       // the scan runs in the inner box; its read-only allowlist and audit sit in the guard shell, which must run here
       if (env.guardShellMissing)
         return devopsGuaranteeProblem(
           ['approval'],
-          `the runner's command guard cannot be put in front of ${g.short}'s shell on this workstation (${env.guardShellMissing}), which ${DEVOPS_WORK_TEXT.scan} needs`,
+          `the Guildwise app's command guard cannot be put in front of ${g.short}'s shell on this computer (${env.guardShellMissing}), which ${DEVOPS_WORK_TEXT.scan} needs`,
         );
       return null;
     }
@@ -547,12 +547,12 @@ export function devopsWorkProblem(
     if (!g.devopsGuardShell)
       return devopsGuaranteeProblem(
         ['approval'],
-        `${g.short} starts its shell where the runner cannot check each command against the approvals yet, which ${DEVOPS_WORK_TEXT[work]} needs: use Claude Code for it`,
+        `${g.short} starts its shell where the Guildwise app cannot check each command against the approvals yet, which ${DEVOPS_WORK_TEXT[work]} needs: use Claude Code for it`,
       );
     if (env.guardShellMissing)
       return devopsGuaranteeProblem(
         ['approval'],
-        `the runner's command guard cannot be put in front of ${g.short}'s shell on this workstation (${env.guardShellMissing}), which ${DEVOPS_WORK_TEXT[work]} needs`,
+        `the Guildwise app's command guard cannot be put in front of ${g.short}'s shell on this computer (${env.guardShellMissing}), which ${DEVOPS_WORK_TEXT[work]} needs`,
       );
     return null;
   }
@@ -564,7 +564,7 @@ export function devopsWorkProblem(
   if (work === 'box' || work === 'outer' || work === 'prep') return null;
   return devopsGuaranteeProblem(
     ALL_DEVOPS_GUARANTEES,
-    `${DEVOPS_WORK_TEXT[work]} on a backend model would run outside the runner's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
+    `${DEVOPS_WORK_TEXT[work]} on a backend model would run outside the Guildwise app's safety box, which alone carries the backend's model calls; DevOps requests run in the box`,
   );
 }
 
@@ -597,7 +597,7 @@ export function claudeBackendRoleProblem(
       ? null
       : devopsGuaranteeProblem(
           ALL_DEVOPS_GUARANTEES,
-          `the runner's safety box cannot carry a ${b.backend} credential yet, and it never enters the box: use a Claude model`,
+          `the Guildwise app's safety box cannot carry a ${b.backend} credential yet, and it never enters the box: use a Claude model`,
         );
   return null;
 }

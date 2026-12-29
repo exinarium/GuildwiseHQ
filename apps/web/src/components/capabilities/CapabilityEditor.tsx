@@ -422,7 +422,7 @@ export function PackEditor({
           onClick={() => onSave(tree(), approve)}
           data-testid="save-pack"
         >
-          Save to workstation
+          Save to computer
         </Button>
       </div>
       {loaded.issues.length > 0 && (

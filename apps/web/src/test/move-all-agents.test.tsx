@@ -19,7 +19,7 @@ const homes = {
   workstations: [
     {
       id: WS_DEAD,
-      name: 'My workstation',
+      name: 'My computer',
       status: 'unlinked',
       connected: false,
       ownerName: 'Olga',
@@ -30,7 +30,7 @@ const homes = {
   ],
 };
 const targets = {
-  current: { id: WS_DEAD, name: 'My workstation', state: 'unpaired' },
+  current: { id: WS_DEAD, name: 'My computer', state: 'unpaired' },
   workstations: [
     {
       id: WS_MINE,
@@ -56,7 +56,7 @@ const ref = (n: number, name: string) => ({ agentId: ID(100 + n), name });
 const preview = (target: string, targetName: string, over: Record<string, unknown> = {}) => ({
   dryRun: true,
   scope: 'all',
-  source: { id: WS_DEAD, name: 'My workstation', status: 'unlinked', connected: false },
+  source: { id: WS_DEAD, name: 'My computer', status: 'unlinked', connected: false },
   target: { id: target, name: targetName },
   moved: [
     { ...ref(1, 'Una'), releasedClaims: ['GWP-12'] },
@@ -165,9 +165,9 @@ describe('move all agents from a workstation', () => {
   it.each(['owner', 'admin'])('%s sees the workstation with its agent count and the action', async (r) => {
     role = r;
     wrap(<Agents />);
-    expect(await screen.findByRole('button', { name: 'Move all agents from My workstation' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Move all agents from My workstation' })).toHaveTextContent(
-      'Move all agents from this workstation',
+    expect(await screen.findByRole('button', { name: 'Move all agents from My computer' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Move all agents from My computer' })).toHaveTextContent(
+      'Move all agents from this computer',
     );
     expect(screen.getByTestId('agent-homes')).toHaveTextContent('Unpaired');
     expect(screen.getByTestId('agent-homes')).toHaveTextContent('3 agents');
@@ -186,14 +186,14 @@ describe('move all agents from a workstation', () => {
     previewOver = { scope: 'own', moved: [{ ...ref(1, 'Una'), releasedClaims: [] }], blocked: [] };
     const user = userEvent.setup();
     wrap(<Agents />);
-    await user.click(await screen.findByRole('button', { name: 'Move all agents from My workstation' }));
+    await user.click(await screen.findByRole('button', { name: 'Move all agents from My computer' }));
     expect(await screen.findByTestId('move-all-own-note')).toHaveTextContent('Only the agents you hired');
   });
 
   it('does not post anything before the confirm click', async () => {
     const user = userEvent.setup();
     wrap(<Agents />);
-    await user.click(await screen.findByRole('button', { name: 'Move all agents from My workstation' }));
+    await user.click(await screen.findByRole('button', { name: 'Move all agents from My computer' }));
     await screen.findByTestId('move-all-count');
     expect(posted).toBeUndefined();
   });
@@ -201,7 +201,7 @@ describe('move all agents from a workstation', () => {
   it('shows how many agents will move, then the moved and skipped lists with reasons', async () => {
     const user = userEvent.setup();
     wrap(<Agents />);
-    await user.click(await screen.findByRole('button', { name: 'Move all agents from My workstation' }));
+    await user.click(await screen.findByRole('button', { name: 'Move all agents from My computer' }));
     expect(await screen.findByTestId('move-all-count')).toHaveTextContent('2 agents will move to Desk');
     expect(screen.getByTestId('move-all-preview-moved')).toHaveTextContent('Una (releases GWP-12)');
     expect(screen.getByTestId('move-all-preview-blocked')).toHaveTextContent('Busy');
@@ -219,16 +219,14 @@ describe('move all agents from a workstation', () => {
     expect(within(result).getByTestId('move-all-moved')).toHaveTextContent('Dora');
     expect(within(result).getByTestId('move-all-not-moved')).toHaveTextContent('Odd');
     expect(within(result).getByTestId('move-all-not-moved')).toHaveTextContent('Desk has no ghost runtime');
-    expect(
-      within(result).getByRole('button', { name: 'Move the rest to another workstation' }),
-    ).toBeVisible();
+    expect(within(result).getByRole('button', { name: 'Move the rest to another computer' })).toBeVisible();
   });
 
   it('disables the button when nothing would move', async () => {
     previewOver = { moved: [] };
     const user = userEvent.setup();
     wrap(<Agents />);
-    await user.click(await screen.findByRole('button', { name: 'Move all agents from My workstation' }));
+    await user.click(await screen.findByRole('button', { name: 'Move all agents from My computer' }));
     await screen.findByTestId('move-all-count');
     expect(screen.getByRole('button', { name: 'Move 0 agents' })).toBeDisabled();
   });
@@ -238,13 +236,18 @@ describe('move all agents from a workstation', () => {
       needsUnsandboxedAck: true,
       moved: [],
       blocked: [
-        { ...ref(1, 'Una'), reason: 'sandbox_gate', code: 'unsandboxed_ack_required', message: 'no sandbox' },
+        {
+          ...ref(1, 'Una'),
+          reason: 'sandbox_gate',
+          code: 'unsandboxed_ack_required',
+          message: 'no private space',
+        },
       ],
     };
     const user = userEvent.setup();
     wrap(<Agents />);
-    await user.click(await screen.findByRole('button', { name: 'Move all agents from My workstation' }));
-    expect(await screen.findByLabelText(/without an OS sandbox on Desk/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Move all agents from My computer' }));
+    expect(await screen.findByLabelText(/without a private space on Desk/)).toBeInTheDocument();
     expect(screen.getByTestId('move-all-preview-blocked')).toHaveTextContent('Una');
   });
 });

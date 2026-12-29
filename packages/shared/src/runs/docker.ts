@@ -31,16 +31,16 @@ export function runDockerPlaces(cmd: RunnerCommandFor = unknownRunnerCommand): R
   return {
     project: 'Environments > Your app > Notes for DevOps (technical details) > "Branch code may use Docker"',
     ceiling: `Approvals on this computer > "The most DevOps may get" > "Docker", or \`${cmd('setup --ceiling-docker on')}\``,
-    docker_none: `\`${cmd('setup --docker <mode>')}\` on the workstation`,
-    setup: `finish \`${cmd('setup')}\` on the workstation`,
+    docker_none: `\`${cmd('setup --docker <mode>')}\` on the computer`,
+    setup: `finish \`${cmd('setup')}\` on the computer`,
   };
 }
 
 const WHAT: Record<RunDockerOff, string> = {
   project: 'the project switch "Branch code may use Docker" is off',
-  ceiling: "the workstation's Docker limit is off",
-  docker_none: 'the workstation has no Docker (Docker mode "none")',
-  setup: 'the workstation has not finished setup',
+  ceiling: "the computer's Docker limit is off",
+  docker_none: 'the computer has no Docker (Docker mode "none")',
+  setup: 'the computer has not finished setup',
 };
 
 const isKnownOff = (k: string): k is RunDockerOff => (RUN_DOCKER_OFF as readonly string[]).includes(k);
@@ -66,7 +66,7 @@ export function runDockerLine(
   cmd: RunnerCommandFor = unknownRunnerCommand,
 ): string | null {
   if (!d) return null;
-  if (d.allowed) return 'Docker: allowed (docker/compose steps run outside the sandbox)';
+  if (d.allowed) return 'Docker: allowed (docker/compose steps run outside the private space)';
   return `Docker: not allowed: ${d.off.length ? runDockerOffText(d.off, cmd) : 'reason unknown'}`;
 }
 

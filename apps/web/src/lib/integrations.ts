@@ -59,11 +59,11 @@ export function blockReason(
 ): string | null {
   const { runner } = ctx.page;
   if (!runnerCanWeb(ctx.page, kind))
-    return `Update to runner >= ${instance !== '' && kind.minRunnerForInstance ? kind.minRunnerForInstance : kind.minRunner} to connect from here; until then run ${integrationCli(kind, instance, ctx.runner)}`;
+    return `Update the Guildwise app to >= ${instance !== '' && kind.minRunnerForInstance ? kind.minRunnerForInstance : kind.minRunner} to connect from here; until then run ${integrationCli(kind, instance, ctx.runner)}`;
   if (!runner.connected) return `${ctx.workstationName} is offline.`;
   const p = runner.policy;
   if (p && !p.allowWeb)
-    return `Turned off on this workstation (${runnerCommandText(ctx.runner, 'integrations allow-web on').text})`;
+    return `Turned off on this computer (${runnerCommandText(ctx.runner, 'integrations allow-web on').text})`;
   if (scope === 'machine' && p && (!p.primaryPairing || p.machineScopeFromWeb === 'never'))
     return 'This sign-in is shared by every pairing on this machine; connect it from the machine’s primary pairing or from a terminal.';
   return null;

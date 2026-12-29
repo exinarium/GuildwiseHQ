@@ -46,9 +46,9 @@ function StateBadge({ row }: { row: RelayRow }) {
     return <Badge>Revoked{row.revokedAt ? ` ${formatDate(row.revokedAt)}` : ''}</Badge>;
   if (state === 'connected') {
     const n = row.live?.servingWorkstations ?? 0;
-    return <Badge tone="success">Active · runner connected{n > 1 ? ` on ${n} workstations` : ''}</Badge>;
+    return <Badge tone="success">Active · Guildwise app connected{n > 1 ? ` on ${n} computers` : ''}</Badge>;
   }
-  return <Badge tone="warning">Active · runner offline</Badge>;
+  return <Badge tone="warning">Active · Guildwise app offline</Badge>;
 }
 
 /** Inbound webhooks of a Business organization: list, create, rotate, revoke. Members read; managers change. */
@@ -104,8 +104,8 @@ export function RelayTab({ canManage }: { canManage: boolean }) {
         }
       >
         <p className="mb-4 text-sm text-muted">
-          A private web address per provider. Guildwise HQ passes each request straight to the runner on your
-          workstation and keeps only the time, size and result. Secrets stay on your workstation.
+          A private web address per provider. Guildwise HQ passes each request straight to the Guildwise app
+          on your computer and keeps only the time, size and result. Secrets stay on your computer.
         </p>
         {list.isPending ? (
           <ListSkeleton />
@@ -136,7 +136,7 @@ export function RelayTab({ canManage }: { canManage: boolean }) {
                     </dd>
                   </div>
                   <div>
-                    <dt className="inline text-muted">Serving runner connected </dt>
+                    <dt className="inline text-muted">Guildwise app serving it, connected </dt>
                     <dd className="inline" data-testid={`relay-runner-${r.id}`}>
                       {r.status === 'revoked' ? '–' : r.live?.connected ? 'yes' : 'no'}
                     </dd>
@@ -148,7 +148,7 @@ export function RelayTab({ canManage }: { canManage: boolean }) {
                     </dd>
                   </div>
                   {r.status === 'active' && r.live && !r.live.everServed && (
-                    <div className="sm:col-span-2 text-muted">No runner has served it yet.</div>
+                    <div className="sm:col-span-2 text-muted">No Guildwise app has served it yet.</div>
                   )}
                 </dl>
                 {r.status === 'active' && (

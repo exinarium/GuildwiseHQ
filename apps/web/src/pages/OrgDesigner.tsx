@@ -680,7 +680,7 @@ function DepartmentsTab({ cat, projectId }: { cat: OrgCatalogueResponse; project
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted">
-        A department groups the roles and workflows of one function, so the Agents page and the boards can be
+        A department groups the roles and workflows of one function, so the Team page and the boards can be
         filtered by it.
       </p>
       {cat.canEdit && (
@@ -737,7 +737,7 @@ function DesignTab({ cat }: { cat: OrgCatalogueResponse }) {
         <p className="text-sm text-subtle" data-testid="no-ba">
           Hire a business analyst on the{' '}
           <Link to="/agents?hire=ba" className="underline">
-            Agents page
+            Team page
           </Link>{' '}
           first.
         </p>

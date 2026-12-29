@@ -48,7 +48,7 @@ describe('office-only workstations on the web', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Code projects need the Linux feature');
     expect(alert).toHaveTextContent('no administrator rights');
-    expect(alert).toHaveTextContent('Or use another workstation.');
+    expect(alert).toHaveTextContent('Or use another computer.');
     expect(screen.getByRole('link')).toHaveAttribute(
       'href',
       '/help/install-troubleshooting#administrator-rights',

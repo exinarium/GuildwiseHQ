@@ -119,11 +119,11 @@ describe('the inbound webhooks list', () => {
     ];
     renderTab(true);
     const shop = await screen.findByTestId(`relay-row-${ID(10)}`);
-    expect(shop).toHaveTextContent('Active · runner connected');
+    expect(shop).toHaveTextContent('Active · Guildwise app connected');
     expect(screen.getByTestId(`relay-runner-${ID(10)}`)).toHaveTextContent('yes');
     expect(screen.getByTestId(`relay-last-${ID(10)}`)).toHaveTextContent('forwarded · 200 · 1.3 KB');
     const forms = screen.getByTestId(`relay-row-${ID(11)}`);
-    expect(forms).toHaveTextContent('Active · runner offline');
+    expect(forms).toHaveTextContent('Active · Guildwise app offline');
     expect(screen.getByTestId(`relay-runner-${ID(11)}`)).toHaveTextContent('no');
     expect(screen.getByTestId(`relay-last-${ID(11)}`)).toHaveTextContent('No requests yet');
     const old = screen.getByTestId(`relay-row-${ID(12)}`);

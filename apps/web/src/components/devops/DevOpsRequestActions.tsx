@@ -68,7 +68,7 @@ export function DevOpsRequestActions({
         open={confirm}
         onOpenChange={setConfirm}
         title="Cancel this DevOps request?"
-        description="The workstation drops it and nothing more runs for it. You can retry it later."
+        description="The computer drops it and nothing more runs for it. You can retry it later."
         confirmLabel="Cancel request"
         pending={cancel.isPending}
         onConfirm={() =>

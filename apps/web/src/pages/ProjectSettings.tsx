@@ -275,7 +275,7 @@ export function ProjectSettings() {
                   Remove finished card branches
                   <span className="block text-xs text-subtle">
                     Repository hygiene deletes the branch of a done or cancelled card, on the git host and on
-                    the workstation, once its work is in the working branch or its pull request is closed.
+                    the computer, once its work is in the working branch or its pull request is closed.
                     Branches with work found nowhere else, and open pull requests, are never touched.
                   </span>
                 </span>

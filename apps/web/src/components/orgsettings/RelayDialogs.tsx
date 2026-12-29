@@ -38,7 +38,7 @@ export function RelayCreateDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="New inbound webhook"
-      description="Get a private web address for one provider. Guildwise HQ passes each request to your runner."
+      description="Get a private web address for one provider. Guildwise HQ passes each request to the Guildwise app."
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

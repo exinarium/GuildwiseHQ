@@ -7,7 +7,7 @@ export const HEALTH_WORDS = {
   title: 'Is everything working?',
   sub: 'One list of what your team depends on. Each line that is not green has a button that fixes it.',
   checkAgain: 'Check again',
-  footnote: 'This page replaces the Workstations box in the sidebar and the doctor command.',
+  footnote: 'This page replaces the Computers box in the sidebar and the doctor command.',
   checked: (n: number) => `Checked ${n} things just now`,
   // not drawn
   checking: 'Checking…',
@@ -17,7 +17,7 @@ export const HEALTH_WORDS = {
   tryAgain: 'Try again',
   // s-03
   computersTitle: 'Computers',
-  computersSub: 'Where your agents work. Each one has a private space the agents cannot leave.',
+  computersSub: 'Where your team works. Each computer has a private space the agents cannot leave.',
   addComputer: 'Add a computer',
   noComputer: 'No computer yet',
   noComputerSub: 'Agents need one to work on.',

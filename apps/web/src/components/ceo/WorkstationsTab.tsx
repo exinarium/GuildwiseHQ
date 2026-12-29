@@ -3,16 +3,18 @@ import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { useMoveCeo } from '../../api/queries/ceo.ts';
 import { Badge, Button, Callout, ErrorBox, Panel } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /** Where the CEO runs. It has one home workstation; moving it is deliberate, and there is no automatic failover. */
 export function WorkstationsTab({ status, owner }: { status: CeoStatusDto; owner: boolean }) {
+  const ceoName = useCeoName();
   const move = useMoveCeo();
   const [ack, setAck] = useState(false);
   const home = status.workstations.find((w) => w.current);
   const needsAck = move.error instanceof ApiError && move.error.code === 'unsandboxed_ack_required';
   return (
     <div className="flex flex-col gap-4" data-testid="ceo-workstations">
-      <Panel title="Home workstation">
+      <Panel title="Home computer">
         <p className="text-base text-fg" data-testid="ceo-home">
           {home ? home.name : (status.agent?.workstationName ?? 'None')}
           {home && (
@@ -22,11 +24,11 @@ export function WorkstationsTab({ status, owner }: { status: CeoStatusDto; owner
           )}
         </p>
         <p className="mt-1 text-sm text-muted">
-          The CEO works on this workstation only. If it goes offline the CEO waits; it does not move by
-          itself. Move it here when you want it elsewhere.
+          {ceoName} works on this computer only. If it goes offline, {ceoName} waits and does not move to
+          another computer. Move {ceoName} here when you want another computer.
         </p>
       </Panel>
-      <Panel title="Your workstations" padding="none">
+      <Panel title="Your computers" padding="none">
         <ul className="divide-y divide-line">
           {status.workstations.map((w) => (
             <li
@@ -45,25 +47,25 @@ export function WorkstationsTab({ status, owner }: { status: CeoStatusDto; owner
                 </p>
                 <p className="text-sm text-muted">
                   {w.online ? 'Online' : 'Offline'}
-                  {!w.capable && ' · the runner is too old: update it'}
+                  {!w.capable && ' · the Guildwise app is too old: update it'}
                 </p>
               </div>
               {owner && !w.current && (
                 <Button
                   disabled={!w.capable}
                   loading={move.isPending && move.variables?.workstationId === w.id}
-                  aria-label={`Move the CEO to ${w.name}`}
+                  aria-label={`Move ${ceoName} to ${w.name}`}
                   onClick={() =>
                     move.mutate({ workstationId: w.id, ...(ack ? { acknowledgeUnsandboxed: true } : {}) })
                   }
                 >
-                  Move the CEO here
+                  Move {ceoName} here
                 </Button>
               )}
             </li>
           ))}
           {status.workstations.length === 0 && (
-            <li className="px-4 py-3 text-sm text-muted">You have no workstations yet.</li>
+            <li className="px-4 py-3 text-sm text-muted">You have no computers yet.</li>
           )}
         </ul>
       </Panel>

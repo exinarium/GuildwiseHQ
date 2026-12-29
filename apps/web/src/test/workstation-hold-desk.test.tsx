@@ -202,7 +202,7 @@ describe('the hold Desk item', () => {
 
   it('when the refusal cannot be relayed (offline), the dialog gives the local deny command and posts nothing', async () => {
     show(hold({ online: false, canRelayDeny: false }));
-    expect(screen.getByTestId('hold-offline').textContent).toContain('Workstation offline');
+    expect(screen.getByTestId('hold-offline').textContent).toContain('Computer offline');
     await userEvent.click(screen.getByTestId('hold-deny'));
     expect((await screen.findByTestId('hold-deny-command-text')).textContent).toBe(`${CLI} deny abcdef1234`);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));

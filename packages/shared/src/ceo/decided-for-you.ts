@@ -18,8 +18,11 @@ export const DECIDED_FOR_YOU = {
   handledHeading: 'Handled by the team',
 } as const;
 
-/** The CEO's real name in place of "Ada" in the words above. */
-export const withCeoName = (s: string, name: string): string => (name ? s.replaceAll('Ada', name) : s);
+/** The CEO's name when the organization has not given its CEO another name. */
+export const DEFAULT_CEO_NAME = 'Ada';
+
+/** The CEO's real name in place of the whole word "Ada" (never inside a word such as "Adapter"). */
+export const withCeoName = (s: string, name: string): string => (name ? s.replace(/\bAda\b/g, name) : s);
 
 export const DecidedSubjectSchema = z.object({
   kind: z.string(),
@@ -85,7 +88,7 @@ export function chipText(
   },
   ceoName = '',
 ): string | null {
-  const name = ceoName.trim() || 'Ada';
+  const name = ceoName.trim() || DEFAULT_CEO_NAME;
   switch (e.basis) {
     case 'level':
       return `Your level: ${LEVEL_WORDS[e.level]}`;

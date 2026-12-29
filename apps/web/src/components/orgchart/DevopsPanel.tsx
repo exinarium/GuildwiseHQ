@@ -8,10 +8,10 @@ export function DevopsPanel({ chart, onOpen }: { chart: OrgChart; onOpen: (a: Or
   const byId = new Map(chart.agents.map((a) => [a.id, a]));
   if (chart.workstations.length === 0) return null;
   return (
-    <Panel title="Workstations and DevOps" data-testid="org-devops">
+    <Panel title="Computers and DevOps" data-testid="org-devops">
       <p className="mb-3 text-sm text-muted">
-        Every workstation has its own DevOps engineer. It looks after that machine and reports to the
-        manager's desk, not to the BA.
+        Every computer has its own DevOps engineer. It looks after that machine and reports to the manager's
+        desk, not to the BA.
       </p>
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {chart.workstations.map((w) => {

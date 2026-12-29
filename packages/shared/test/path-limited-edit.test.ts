@@ -59,7 +59,7 @@ describe('path-limited edit on every runtime', () => {
   it("Codex outside the runner's sandbox: refused, naming the guarantee and not the vendor", () => {
     for (const r of [architect, writer]) {
       const p = runtimeRoleProblem(CODEX_RUNTIME, r, { harness: false });
-      expect(p).toMatch(/^path-limited edit cannot be enforced on this workstation: /);
+      expect(p).toMatch(/^path-limited edit cannot be enforced on this computer: /);
       expect(p).not.toMatch(VENDORS);
       expect(codexRoleProblem(r)).toBe(p);
       expect(codexRoleProblem(r, { harness: true })).toBeNull();
@@ -68,14 +68,14 @@ describe('path-limited edit on every runtime', () => {
 
   it('the refusal text names the guarantee and the reason', () => {
     expect(pathLimitedEditRefusal('no bwrap')).toBe(
-      'path-limited edit cannot be enforced on this workstation: no bwrap',
+      'path-limited edit cannot be enforced on this computer: no bwrap',
     );
   });
 
   it('other roles keep their answers', () => {
     expect(runtimeRoleProblem(OPENCODE_RUNTIME, { roleKey: 'devops', permissions: perms() })).toBeNull();
     for (const runtime of [CODEX_RUNTIME, GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-      // GWP-509: DevOps runs in the runner's safety box on every harness runtime (Codex: not in its own sandbox); GWP-650: Codex
+      // GWP-509: DevOps runs in the Guildwise app's safety box on every harness runtime (Codex: not in its own sandbox); GWP-650: Codex
       // only on a proven version (the version rule applies where the version is known)
       const devops = runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() });
       expect(devops).toBeNull();

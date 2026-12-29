@@ -6,6 +6,7 @@ import {
   SCHEDULE_PRESETS,
   type ScheduleDto,
   WEBHOOK_FORMATS,
+  withCeoName,
 } from '@aom/shared';
 import {
   CalendarClock,
@@ -50,6 +51,7 @@ import {
 } from '../../lib/schedules.ts';
 import { useOrgTerms } from '../../lib/terms.ts';
 import { CardFormFields } from '../CardFormFields.tsx';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { HelpHint } from '../help/HelpHint.tsx';
 import { cx } from '../ui/cx.ts';
 import {
@@ -203,6 +205,7 @@ function WizardDialog({
   onCreated: ((c: CreateScheduleResponse) => void) | undefined;
   initial: Partial<WizardState> | undefined;
 }) {
+  const ceoName = useCeoName();
   const me = useMe().data;
   const business = isBusinessView(me?.activeOrg);
   const projects = useProjects();
@@ -324,7 +327,7 @@ function WizardDialog({
     }
   };
 
-  const actionTiles = actionTilesFor(business);
+  const actionTiles = actionTilesFor(business, ceoName);
   const orgLevel = wizardIsOrgLevel(s);
   const blockedOrgLevel = orgLevel && !isManager;
   const tileDisabled = (id: ActionTile): string | null => {
@@ -519,6 +522,7 @@ function TriggerFields({
   projects: Array<{ id: string; key: string; name: string }>;
   isOwner: boolean;
 }) {
+  const ceoName = useCeoName();
   const cardFilters = SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.cardFilters;
   if (s.triggerKind === 'manual')
     return <p className="text-sm text-muted">It never runs by itself. Use "Run now" on its card.</p>;
@@ -583,11 +587,14 @@ function TriggerFields({
           label="Event"
           value={s.event}
           onChange={(e) => isEventName(e.target.value) && set({ event: e.target.value })}
-          hint={SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.hint}
+          hint={
+            withCeoName(SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.hint ?? '', ceoName) ||
+            undefined
+          }
         >
           {SCHEDULE_EVENT_TRIGGERS.map((e) => (
             <option key={e.id} value={e.id}>
-              {e.label}
+              {withCeoName(e.label, ceoName)}
             </option>
           ))}
         </Select>
@@ -620,13 +627,13 @@ function TriggerFields({
         <option value="jira">Jira</option>
       </Select>
       <Select
-        label="Polling workstation"
+        label="Polling computer"
         value={s.workstationId}
         onChange={(e) => set({ workstationId: e.target.value })}
         error={errors.workstationId}
         hint="Its credentials (gh login, Jira token) are used; they never leave it."
       >
-        <option value="">Choose a workstation</option>
+        <option value="">Choose a computer</option>
         {workstations.map((w) => (
           <option key={w.id} value={w.id}>
             {w.name}
@@ -790,6 +797,7 @@ function MailTriggerFields({
   set: (p: Partial<WizardState>) => void;
   errors: Record<string, string>;
 }) {
+  const ceoName = useCeoName();
   const inboxes = useMailInboxes();
   const list = inboxes.data?.inboxes ?? [];
   return (
@@ -832,8 +840,8 @@ function MailTriggerFields({
       {s.triggerKind === 'email_reply' && (
         <p className="text-sm text-muted sm:col-span-2">
           A reply to a mail that became a card is added to that card as a comment, whether or not an
-          automation listens. This automation also runs for each reply, for example to ask the CEO to look at
-          it.
+          automation listens. This automation also runs for each reply, for example to ask {ceoName} to look
+          at it.
         </p>
       )}
     </div>
@@ -971,13 +979,13 @@ function ActionFields({
   const lockedProject = editing && (s.tile === 'create_card' || s.tile === 'regression_run');
   const ws = (
     <Select
-      label="Workstation"
+      label="Computer"
       value={s.workstationId}
       onChange={(e) => set({ workstationId: e.target.value })}
       error={errors.workstationId}
       hint="One of yours: the action runs as you, on your machine."
     >
-      <option value="">Choose a workstation</option>
+      <option value="">Choose a computer</option>
       {workstations.map((w) => (
         <option key={w.id} value={w.id}>
           {w.name}

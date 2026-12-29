@@ -38,7 +38,7 @@ const STATE_LABEL: Record<
   { text: string; tone: 'neutral' | 'amber' | 'green' | 'violet' }
 > = {
   draft: { text: 'nothing saved yet', tone: 'neutral' },
-  private: { text: 'private to my workstation', tone: 'violet' },
+  private: { text: 'private to my computer', tone: 'violet' },
   in_review: { text: 'waiting for an Owner or Admin', tone: 'amber' },
   trusted: { text: 'approved for the organization', tone: 'green' },
 };
@@ -53,10 +53,10 @@ export function MyCapabilitiesTab() {
     <div className="flex flex-col gap-4" data-testid="my-capabilities-tab">
       <PackAssignments />
       <Callout tone="info">
-        What you write here is stored on your workstation as a pack, in the standard layout, so you can export
-        it as a git-ready folder and publish it unchanged. A <strong>private</strong> pack stays on your
-        workstation: only you see it, and the server never gets its text. An <strong>organization</strong>{' '}
-        pack is reviewed by an Owner or Admin like any imported pack before anyone can use it.
+        What you write here is stored on your computer as a pack, in the standard layout, so you can export it
+        as a git-ready folder and publish it unchanged. A <strong>private</strong> pack stays on your
+        computer: only you see it, and the server never gets its text. An <strong>organization</strong> pack
+        is reviewed by an Owner or Admin like any imported pack before anyone can use it.
       </Callout>
       <div>
         <Button variant="primary" onClick={() => setCreating(true)} data-testid="new-pack">
@@ -161,12 +161,12 @@ function NewPackDialog({
           value={visibility}
           onChange={(e) => setVisibility(e.target.value as PackVisibility)}
         >
-          <option value="private">Private to my workstation</option>
+          <option value="private">Private to my computer</option>
           <option value="org">The organization (after an Owner or Admin approves it)</option>
         </Select>
         <Select label="Stored on" value={workstationId} onChange={(e) => setWorkstationId(e.target.value)}>
           {usable.length === 0 && (
-            <option value="">No workstation can author packs yet: update the runner</option>
+            <option value="">No computer can author packs yet: update the Guildwise app</option>
           )}
           {usable.map((w) => (
             <option key={w.id} value={w.id}>
@@ -270,7 +270,7 @@ function MyPackCard({
             .filter((h) => h.assignment === 'pending')
             .map((h) => h.ownerName)
             .join(', ')}{' '}
-          to accept the pack on their workstation.
+          to accept the pack on their computer.
         </p>
       )}
       <ErrorBox error={save.error ?? visibility.error ?? remove.error} />
@@ -320,9 +320,7 @@ function MyPackCard({
                 { id: pack.id, workstationId: pack.workstationId, tree: t, approve },
                 {
                   onSuccess: () =>
-                    toast.success(
-                      'Saved to your workstation. It is checked there and the result appears here.',
-                    ),
+                    toast.success('Saved to your computer. It is checked there and the result appears here.'),
                 },
               )
             }
@@ -341,7 +339,7 @@ function MyPackCard({
         description={
           pack.visibility === 'private'
             ? 'It is then listed for an Owner or Admin to review. Nobody can use it until they approve this exact version.'
-            : 'It is removed from the organization registry and stays on your workstation. Its approval lapses, and agents hired from it are flagged.'
+            : 'It is removed from the organization registry and stays on your computer. Its approval lapses, and agents hired from it are flagged.'
         }
         tone="primary"
         confirmLabel={pack.visibility === 'private' ? 'Share it' : 'Make private'}
@@ -357,7 +355,7 @@ function MyPackCard({
         open={confirm === 'delete'}
         onOpenChange={(o) => !o && setConfirm(null)}
         title={`Delete ${pack.name}?`}
-        description="Its files are removed from the workstation. Export it first if you want to keep it."
+        description="Its files are removed from the computer. Export it first if you want to keep it."
         confirmLabel="Delete pack"
         pending={remove.isPending}
         onConfirm={() => remove.mutate(pack.id, { onSuccess: () => setConfirm(null) })}
@@ -379,10 +377,10 @@ function GrantAgents({ pack }: { pack: MyPackDto }) {
     <fieldset className="flex flex-col gap-1 text-sm" data-testid="grant-agents">
       <legend className="font-medium">Agents that may use it</legend>
       <p className="text-xs text-muted">
-        Your own sessions on this workstation always can. A card shift of an agent only can when you grant it
+        Your own sessions on this computer always can. A card shift of an agent only can when you grant it
         here.
       </p>
-      {here.length === 0 && <p className="text-xs text-muted">No agent runs on this workstation.</p>}
+      {here.length === 0 && <p className="text-xs text-muted">No agent runs on this computer.</p>}
       {here.map((a) => (
         <label key={a.id} className="flex items-center gap-2">
           <input

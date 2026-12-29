@@ -142,7 +142,7 @@ function OrgDevopsLogTab() {
       <MaintenanceComputers query={maintenance} />
       <DevopsCommandLog
         title="DevOps commands"
-        intro="Every shell command your DevOps engineers ran in this organization's shifts, and the ones the runner refused. Only you, the Owner, see this log; Guildwise support sees counts only."
+        intro="Every shell command your DevOps engineers ran in this organization's shifts, and the ones the Guildwise app refused. Only you, the Owner, see this log; Guildwise support sees counts only."
         query={log}
       />
     </>

@@ -98,13 +98,13 @@ export function officeRefusal(kind: OfficeRefusalKind, reason?: OfficeReason | n
   return {
     code: OFFICE_ONLY_ERROR,
     title: REFUSAL_TITLE[kind],
-    body: `This workstation does office work only: agents there write, research and answer, with no files and no shell. Code work needs the Linux feature. ${why}`.trim(),
+    body: `This computer does office work only: agents there write, research and answer, with no files and no shell. Code work needs the Linux feature. ${why}`.trim(),
     fix:
       reason === 'no_admin'
-        ? 'Ask an administrator to run setup once, then rerun setup on this PC. Or use another workstation.'
+        ? 'Ask an administrator to run setup once, then rerun setup on this PC. Or use another computer.'
         : reason
-          ? 'Turn virtualization on in the BIOS/UEFI, then rerun setup on this PC. Or use another workstation.'
-          : 'Get administrator rights or turn virtualization on, then rerun setup on this PC. Or use another workstation.',
+          ? 'Turn virtualization on in the BIOS/UEFI, then rerun setup on this PC. Or use another computer.'
+          : 'Get administrator rights or turn virtualization on, then rerun setup on this PC. Or use another computer.',
     helpHref: reason ? OFFICE_HELP_HREF[reason] : OFFICE_HELP_HREF.office,
   };
 }

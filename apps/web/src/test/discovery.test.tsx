@@ -672,7 +672,7 @@ describe('Discovery session page', () => {
     );
     mount(`/discovery/${T}`);
     const user = userEvent.setup();
-    expect(await screen.findByText(/workstation is offline/)).toBeInTheDocument();
+    expect(await screen.findByText(/computer is offline/)).toBeInTheDocument();
     expect(screen.getByText('gave up after 3 attempts')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/continue'))).toBe(true));

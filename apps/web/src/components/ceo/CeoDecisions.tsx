@@ -1,4 +1,4 @@
-import { COMPENSATION_WORDS, type CompensationResult, type DeskItemDto } from '@aom/shared';
+import { COMPENSATION_WORDS, type CompensationResult, DEFAULT_CEO_NAME, type DeskItemDto } from '@aom/shared';
 import { Bot, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -14,6 +14,7 @@ import { ageLabel, formatDateTime } from '../../lib/time.ts';
 import { cx } from '../ui/cx.ts';
 import { Badge, Button, Callout, Dialog, ErrorBox, TextArea, useToast } from '../ui.tsx';
 import { CompensationOfferBox, CompensationResultView } from './CompensationOffer.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /**
  * A CEO decision for the owner's review: the legacy informational item, or a desk item the CEO resolved (a question or a
@@ -84,7 +85,7 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
   if (!c) return null;
   const chip = reviewChip(c);
   const reply = c.ceoReply ?? null;
-  const ceoName = item.ceoDecision?.ceoName ?? 'the CEO';
+  const ceoName = item.ceoDecision?.ceoName ?? DEFAULT_CEO_NAME;
   const proposed = c.proposedCards ?? [];
   return (
     <div
@@ -147,7 +148,7 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
         {(c.analysis || reply) && (
           <Step id="ceo" title="CEO reply" who={ceoName} waiting={!reply && !c.lesson}>
             {reply?.withoutCeo ? (
-              <p data-testid="ceo-review-without">Recorded without the CEO: it did not reply in time.</p>
+              <p data-testid="ceo-review-without">Recorded without {ceoName}: no reply came in time.</p>
             ) : reply ? (
               <>
                 <p className="font-medium" data-testid="ceo-review-stance">
@@ -164,7 +165,7 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
                 )}
               </>
             ) : c.lesson ? null : (
-              <p className="text-xs">Waiting for the CEO to reply.</p>
+              <p className="text-xs">Waiting for {ceoName} to reply.</p>
             )}
             {c.lesson && <p data-testid="ceo-lesson">Lesson recorded: {stripLesson(c.lesson)}</p>}
           </Step>
@@ -233,11 +234,11 @@ export function CeoDecisionItem({
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <Badge tone="violet" icon={<Bot aria-hidden="true" />}>
-          <span data-testid="ceo-decision-badge">CEO decision · {d.ceoName ?? 'CEO'}</span>
+          <span data-testid="ceo-decision-badge">Decided by {d.ceoName ?? DEFAULT_CEO_NAME}</span>
         </Badge>
         {onQuestion && (
           <span className="text-xs text-subtle" data-testid="ceo-decision-resolved">
-            Resolved by the CEO, nothing for you to decide
+            Resolved by {d.ceoName ?? DEFAULT_CEO_NAME}, nothing for you to decide
           </span>
         )}
         <span className="tnum ml-auto text-xs text-subtle" title={formatDateTime(item.createdAt)}>
@@ -312,6 +313,7 @@ export function CorrectDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const ceoName = useCeoName();
   const role = useActiveOrgRole();
   const toast = useToast();
   const correct = useCorrectCeoDecision();
@@ -329,7 +331,7 @@ export function CorrectDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Correct this decision"
-      description="Say what the right decision is. The CEO writes it into its memory and reviews it with the BA, so it does not make the same mistake."
+      description={`Say what the right decision is. ${ceoName} writes it into memory and reviews it with the BA, so the same mistake is not made again.`}
       footer={
         made ? (
           <Button
@@ -371,7 +373,7 @@ export function CorrectDialog({
                         setMade(r.compensation);
                         return;
                       }
-                      toast.success(r.applied ?? 'Thanks. The CEO will learn from this.');
+                      toast.success(r.applied ?? `Thanks. ${ceoName} will learn from this.`);
                       onOpenChange(false);
                     },
                   },
@@ -387,7 +389,7 @@ export function CorrectDialog({
       {made ? (
         <div className="flex flex-col gap-2" data-testid="ceo-correct-done">
           <Callout tone="success" role="status">
-            Thanks. The CEO will learn from this.
+            Thanks. {ceoName} will learn from this.
           </Callout>
           <CompensationResultView result={made} testId="ceo-correct-compensation" />
         </div>
@@ -395,7 +397,7 @@ export function CorrectDialog({
         <div className="flex flex-col gap-3">
           {d && (
             <p className="text-sm text-muted">
-              The CEO decided: <span className="text-fg">{d.decision}</span>
+              {ceoName} decided: <span className="text-fg">{d.decision}</span>
             </p>
           )}
           <TextArea
@@ -462,7 +464,7 @@ export function CeoDecisionCard({
     >
       <span className="min-w-0 flex-1">
         <Badge tone="violet" icon={<Bot aria-hidden="true" />}>
-          CEO decision · {d?.ceoName ?? 'CEO'}
+          Decided by {d?.ceoName ?? DEFAULT_CEO_NAME}
         </Badge>
         <span className="mt-1.5 line-clamp-2 block text-base font-semibold [overflow-wrap:anywhere] text-fg">
           {d?.decision ?? item.title}
@@ -489,6 +491,7 @@ export function CeoDecisionsSection({
   onOpen: (id: string) => void;
   now?: number;
 }) {
+  const ceoName = useCeoName();
   const may = useMayReview();
   const toast = useToast();
   const all = useAcknowledgeAllCeoDecisions();
@@ -520,7 +523,7 @@ export function CeoDecisionsSection({
         )}
       </div>
       <p className="mb-2 text-xs text-subtle">
-        Things the CEO decided for you. Acknowledge them, or correct one that is wrong so the CEO learns.
+        Things {ceoName} decided for you. Acknowledge them, or correct one that is wrong so {ceoName} learns.
       </p>
       {all.error && (
         <Callout tone="warning">{all.error instanceof Error ? all.error.message : 'Failed'}</Callout>

@@ -131,14 +131,14 @@ export function FormSettingsPanel({
       </fieldset>
       <TextInput
         id="form-offline-link-days"
-        label="Secure link expiry when your runner is offline (days)"
+        label="Secure link expiry when your computer is offline (days)"
         type="number"
         inputMode="numeric"
         min={1}
         max={30}
         disabled={disabled}
         value={settings.offlineLinkDays ?? ''}
-        hint="Clients who tried the form while your runner was offline get a secure link that works once. Default 7 days."
+        hint="Clients who tried the form while your computer was offline get a secure link that works once. Default 7 days."
         onChange={(e) => {
           const { offlineLinkDays: _drop, ...rest } = settings;
           const n = Number.parseInt(e.target.value, 10);

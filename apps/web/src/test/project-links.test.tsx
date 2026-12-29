@@ -80,7 +80,7 @@ describe('ProjectLinksTab (links the Owner asserts; nothing derived from code)',
     expect(row).toHaveTextContent('SHOP');
     expect(row).toHaveTextContent('uses');
     expect(row).toHaveTextContent('status-page.example');
-    expect(screen.getByText(/what your code suggests stays on your workstation/)).toBeTruthy();
+    expect(screen.getByText(/what your code suggests stays on your computer/)).toBeTruthy();
   });
 
   it('adds a link between two projects, and one to a name typed by the Owner', async () => {

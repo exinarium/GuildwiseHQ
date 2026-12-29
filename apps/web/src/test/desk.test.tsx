@@ -339,15 +339,15 @@ describe('answers by agents', () => {
   const answered = (role: string | null) =>
     item({ status: 'answered', answeredByAgentName: 'Johnny', answeredByAgentRole: role });
 
-  it('labels a CEO answer as a CEO decision and other agents by name and role', () => {
-    expect(agentAnswerLabel(answered('ceo'))).toBe('CEO decision · Johnny');
+  it('labels a CEO answer as decided by the CEO and other agents by name and role', () => {
+    expect(agentAnswerLabel(answered('ceo'))).toBe('Decided by Johnny');
     expect(agentAnswerLabel(answered('ba'))).toBe('Answered by Johnny (ba)');
     expect(agentAnswerLabel(item({}))).toBeNull();
   });
 
   it('shows the CEO badge on an answered item', () => {
     render(<AgentAnsweredBy item={answered('ceo')} />);
-    expect(screen.getByTestId('answered-by').textContent).toContain('CEO decision · Johnny');
+    expect(screen.getByTestId('answered-by').textContent).toContain('Decided by Johnny');
   });
 });
 

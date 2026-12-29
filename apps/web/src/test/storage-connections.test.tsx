@@ -185,7 +185,7 @@ describe('StorageConnectDialog', () => {
     const { unmount } = render(
       wrap(<StorageConnectDialog connection={conn({ kind: 'local' })} open onOpenChange={() => {}} />),
     );
-    await userEvent.type(screen.getByLabelText('Folder on the workstation'), '/srv/clients');
+    await userEvent.type(screen.getByLabelText('Folder on the computer'), '/srv/clients');
     await userEvent.click(screen.getByTestId('storage-seal-connect'));
     await waitFor(() => expect(seal).toHaveBeenCalledTimes(1));
     expect((seal.mock.calls[0]?.[0] as { fields?: unknown } | undefined)?.fields).toEqual({

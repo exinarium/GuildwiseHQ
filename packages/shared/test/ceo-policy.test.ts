@@ -284,7 +284,7 @@ describe('the per-subject daily limit', () => {
       desk: 'desk item',
       backlog_item: 'backlog item',
       role: 'role',
-      workstation: 'workstation',
+      workstation: 'computer',
       order: 'standing order',
       hr: 'HR recommendation',
       shift: 'shift',

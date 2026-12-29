@@ -40,7 +40,7 @@ export const CODE_WORDS = {
 export const offlineNote = (name: string) =>
   `${name} is offline. This is the last known state; changes wait until it is back.`;
 export const oldRunnerNote = (min: string) =>
-  `Update to runner >= ${min} to connect from here; until then run the command shown under “From a terminal” on each tile. The states below are read-only.`;
+  `Update the Guildwise app to ${min} or later to connect from here; until then run the command shown under “From a terminal” on each tile. The states below are read-only.`;
 export const webOffNote = 'Turned off on this computer';
 export const setUpBy = (owner: string) =>
   `Code hosting on this computer is set up by ${owner} on their own Settings > Code hosting.`;

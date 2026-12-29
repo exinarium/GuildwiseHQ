@@ -100,6 +100,8 @@ describe('a BA task that waits for a free shift', () => {
     expect(screen.getByTestId('card-ba-wait')).toHaveTextContent(
       `BA task waits for a free shift since ${formatClockTime(SINCE)}`,
     );
+    expect(screen.getByTestId('card-ba-wait')).toHaveTextContent("The BA's computer is at its shift limit");
+    expect(screen.getByTestId('card-ba-wait').textContent).not.toMatch(/workstation/i);
   });
 
   it('the card page shows nothing without a wait', () => {

@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import {
   FolderKanban,
   FolderPlus,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { isTurnInFlight, TURN_IN_FLIGHT_TEXT, useCeoStatus, useStartCeoChat } from '../../api/queries/ceo.ts';
+import { isTurnInFlight, turnInFlightText, useCeoStatus, useStartCeoChat } from '../../api/queries/ceo.ts';
 import { useChats, useUnreadChatTotal } from '../../api/queries/chats.ts';
 import { ceoChatPath } from '../../lib/openCeoChat.ts';
 import { useActiveOrgRole } from '../../lib/orgRole.ts';
@@ -299,7 +300,7 @@ export function MobileTabBar({
                 className={chooserRow}
               >
                 <MessagesSquare aria-hidden="true" className="size-5 shrink-0 text-muted" />
-                <ChooserText title={`New chat with ${ceoName}`} sub="Ask or tell your CEO something." />
+                <ChooserText title={`New chat with ${ceoName}`} sub={`Ask or tell ${ceoName} something.`} />
               </button>
             </li>
           )}
@@ -319,7 +320,9 @@ export function MobileTabBar({
           </li>
           {newCeoChat.error && (
             <li role="alert" className="px-1 text-sm text-danger" data-testid="chooser-error">
-              {isTurnInFlight(newCeoChat.error) ? TURN_IN_FLIGHT_TEXT : 'Could not start a chat. Try again.'}
+              {isTurnInFlight(newCeoChat.error)
+                ? turnInFlightText(ceoName ?? DEFAULT_CEO_NAME)
+                : 'Could not start a chat. Try again.'}
             </li>
           )}
         </ul>

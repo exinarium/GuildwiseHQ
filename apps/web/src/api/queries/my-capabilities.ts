@@ -125,10 +125,10 @@ export async function readPackContent(
     );
     if (r.status === 'ready' && r.ciphertext)
       return JSON.parse(await key.open(r.ciphertext)) as PackReadContent;
-    if (r.status === 'failed') throw new Error(r.error ?? 'the workstation could not read the pack');
+    if (r.status === 'failed') throw new Error(r.error ?? 'the computer could not read the pack');
     await sleep(opts.delayMs ?? 750);
   }
-  throw new Error('the workstation did not answer: is it online?');
+  throw new Error('the computer did not answer: is it online?');
 }
 
 // ------------------------------------------------------------------------------------------------ opt-in
@@ -218,7 +218,7 @@ export function useHireFromPack() {
         }
         await sleep(700);
       }
-      throw new Error('the workstation did not answer: is it online?');
+      throw new Error('the computer did not answer: is it online?');
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['agents'] });
@@ -242,12 +242,12 @@ export function useReviewRoleOffer() {
       for (let i = 0; i < 60; i++) {
         const r = await get<RoleOfferReview>(`/role-offers/${roleKey}/review/${requestId}`);
         if (r.status !== 'pending') {
-          if (r.status === 'failed') throw new Error(r.error ?? 'the workstation could not read the pack');
+          if (r.status === 'failed') throw new Error(r.error ?? 'the computer could not read the pack');
           return r;
         }
         await sleep(700);
       }
-      throw new Error('the workstation did not answer: is it online?');
+      throw new Error('the computer did not answer: is it online?');
     },
   });
 }

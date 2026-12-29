@@ -123,7 +123,7 @@ export function HeldApproveControls({
                 {live2.passkey
                   ? `, valid until ${new Date(live2.passkey.expiresAt).toLocaleTimeString()}`
                   : ''}
-                . The workstation's own Approvals page shows the same code.
+                . The computer's own Approvals page shows the same code.
               </p>
             )}
           </div>
@@ -173,7 +173,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
           ) : hold.devopsRequestId ? (
             'for a DevOps request'
           ) : (
-            'for this workstation'
+            'for this computer'
           )}
         </span>
         <span>
@@ -194,7 +194,7 @@ export function WorkstationHoldDeskItem({ item }: { item: DeskItemDto }) {
       <GroupSteps actions={stringList(item.data?.actions)} ranWithout={stringList(item.data?.ranWithout)} />
       {!hold.online && hold.open && (
         <Callout tone="warning" role="status" data-testid="hold-offline">
-          Workstation offline: it still waits there and shows here until the workstation reports again.
+          Computer offline: it still waits there and shows here until the computer reports again.
         </Callout>
       )}
       <HeldApproveControls

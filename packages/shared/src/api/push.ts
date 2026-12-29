@@ -47,8 +47,8 @@ export const PUSH_CATEGORY_INFO: Record<
     defaultOn: true,
   },
   runner_alerts: {
-    label: 'Runner offline, login expired, usage limit',
-    description: 'A workstation went offline, its Claude login expired or the usage limit was hit.',
+    label: 'Computer offline, login expired, usage limit',
+    description: 'A computer went offline, its Claude login expired or the usage limit was hit.',
     defaultOn: true,
   },
   platform_bugs: {
@@ -72,9 +72,9 @@ export const PUSH_CATEGORY_INFO: Record<
     defaultOn: true,
   },
   workstation_approvals: {
-    label: 'Workstation approvals',
+    label: 'Approvals on your computers',
     description:
-      'Something waits on one of your workstations for your approval (on that computer or with a passkey).',
+      'Something on one of your computers waits for your approval (on that computer or with a passkey).',
     defaultOn: true,
   },
   session_time: {

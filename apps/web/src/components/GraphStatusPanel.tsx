@@ -11,12 +11,12 @@ const STATUS_LABEL: Record<ProjectGraphRepoStatus['status'], string> = {
 };
 
 const FAIL_TEXT: Record<string, string> = {
-  no_clone: 'No workstation of the project vault holds a clone of this repository.',
-  no_vault: 'The project vault is not available on the workstation that holds the clone.',
-  vault_unavailable: 'The project vault could not be reached on the workstation.',
+  no_clone: 'No computer of the project vault holds a clone of this repository.',
+  no_vault: 'The project vault is not available on the computer that holds the clone.',
+  vault_unavailable: 'The project vault could not be reached on the computer.',
   no_commit: 'The working branch has no commit yet.',
   usage_limit: 'The model usage limit was reached; it will be tried again.',
-  error: 'The indexer stopped with an error on the workstation (see its log).',
+  error: 'The indexer stopped with an error on the computer (see its log).',
 };
 
 /**
@@ -31,12 +31,12 @@ export function GraphStatusPanel({ projectId, canChange }: { projectId: string; 
   const { vault, repos } = q.data;
   return (
     <Panel>
-      <h2 className="mb-1 text-lg font-semibold text-fg">Code map for agents</h2>
+      <h2 className="mb-1 text-lg font-semibold text-fg">Code map for the team</h2>
       <p className="mb-3 text-sm text-muted">
-        Your agents find their way in the code with a map that is built on your own workstation and kept in
-        the project vault
-        {vault?.storage === 'local' ? ' (a folder on your workstation: back it up yourself)' : ''}. Nothing
-        from your code is sent to Guildwise HQ; this page only shows how big the map is and which commit it is
+        Your team finds its way in the code with a map that is built on your own computer and kept in the
+        project vault
+        {vault?.storage === 'local' ? ' (a folder on your computer: back it up yourself)' : ''}. Nothing from
+        your code is sent to Guildwise HQ; this page only shows how big the map is and which commit it is
         based on.
       </p>
       {repos.length === 0 && <p className="text-sm text-subtle">Add a repository to build a map.</p>}

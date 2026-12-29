@@ -136,7 +136,7 @@ export function BoardroomSession() {
     <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="board-conversation">
       {!s.workstationOnline && (
         <Callout tone="warning" role="status">
-          The workstation is offline. Turns wait for it and nothing is lost.
+          The computer is offline. Turns wait for it and nothing is lost.
         </Callout>
       )}
       {archived && <ArchivedBanner>{canManage ? 'Reopen it to carry on.' : ''}</ArchivedBanner>}

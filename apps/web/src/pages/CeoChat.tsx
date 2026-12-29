@@ -1,9 +1,10 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import { History, MessageSquareOff, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import {
   isTurnInFlight,
-  TURN_IN_FLIGHT_TEXT,
+  turnInFlightText,
   useCeoChat,
   useCeoStatus,
   useStartCeoChat,
@@ -40,7 +41,7 @@ export function CeoChat() {
   const [notice, setNotice] = useState<string | null>(null);
   const asked = useRef(false);
   const hired = !!status.data?.hired && !!status.data.agent;
-  const ceoName = status.data?.agent?.name ?? 'your CEO';
+  const ceoName = status.data?.agent?.name ?? DEFAULT_CEO_NAME;
   usePageTitle(`Chat with ${ceoName}`);
 
   // Find (or create) the standing chat once; `/ceo-chat` then goes to it.
@@ -70,8 +71,8 @@ export function CeoChat() {
         title="No CEO to chat with"
         description={
           owner
-            ? 'Your CEO is not set up yet. Try again in a moment.'
-            : 'Only the organization Owner chats with the CEO.'
+            ? `${ceoName} is not set up yet. Try again in a moment.`
+            : `Only the organization Owner chats with ${ceoName}.`
         }
       />
     );
@@ -83,7 +84,7 @@ export function CeoChat() {
   const isStanding = threadId === standingId;
   const agent = status.data?.agent;
   const goStanding = () => nav('/ceo-chat', { replace: true });
-  const fail = (e: unknown) => setNotice(isTurnInFlight(e) ? TURN_IN_FLIGHT_TEXT : null);
+  const fail = (e: unknown) => setNotice(isTurnInFlight(e) ? turnInFlightText(ceoName) : null);
 
   const newChat = () => {
     setNotice(null);
@@ -173,7 +174,7 @@ export function CeoChat() {
       <BottomSheet
         open={history}
         onOpenChange={setHistory}
-        title="Earlier chats with the CEO"
+        title={`Earlier chats with ${ceoName}`}
         testId="ceo-chat-history-sheet"
       >
         <CeoChatHistory chats={ceoChats} threadId={threadId} standingId={standingId} onOpen={open} />

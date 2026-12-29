@@ -65,7 +65,7 @@ export const INVOLVEMENT_KIND_WORDS: Record<InvolvementKind, { label: string; li
   },
   devops_outside: {
     label: 'DevOps work outside the private space',
-    line: "What DevOps asks to do on your computers outside the agents' private space. Each computer's safety settings still apply.",
+    line: "What DevOps asks to do on your computers outside your team's private space. Each computer's safety settings still apply.",
   },
   recipe_approval: {
     label: 'Release steps (recipes)',
@@ -147,7 +147,7 @@ export const INVOLVEMENT_EXTRA = {
   memberTitle: "Ada's settings are for owners and admins",
   memberLine: 'Ask the owner if something Ada does needs to change.',
   memberBack: 'Back to Settings',
-  noCeo: 'Your CEO is being set up.',
+  noCeo: 'Ada is being set up.',
   switchConfirmTitle: 'Let Ada decide this on her own?',
   switchConfirmLine:
     'From now on Ada decides this without asking you. Each decision is in her daily report, where you can correct it.',
