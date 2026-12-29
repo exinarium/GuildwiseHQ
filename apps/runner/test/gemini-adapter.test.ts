@@ -1764,7 +1764,7 @@ describe('GWP-570: the Gemini CLI in the macOS Seatbelt box', () => {
       ),
     );
     expect(l.sandbox.writable).toEqual([ghome, join(ghome, '.gemini')]);
-    expect(w.warnings.some((m) => /Seatbelt box \(sandbox-exec\)/.test(m))).toBe(true);
+    expect(w.warnings).toContain("started in the Guildwise app's private space (Seatbelt, sandbox-exec)");
     // no pseudo-terminal shell inside the box
     const settings = JSON.parse(readFileSync(join(ghome, '.gemini', 'settings.json'), 'utf8'));
     expect(settings.tools.shell).toEqual({ enableInteractiveShell: false });
