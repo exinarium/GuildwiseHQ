@@ -612,7 +612,7 @@ describe('the adapter on Vertex (box credential, box probe, no key file)', () =>
       make(() => vertexConfig({ projectId: PROJECT, serviceAccountJson: '{}' })).a.boxModelMissing({
         model: `vertex:${MODEL}`,
       }),
-    ).toBe('the Vertex AI service account key on this workstation cannot be used');
+    ).toBe('the Vertex AI service account key on this computer cannot be used');
     expect(make(() => undefined).a.boxModelMissing({ model: `vertex:${MODEL}` })).toMatch(/not set up/);
   });
 

@@ -150,7 +150,7 @@ describe('testFilesRpc', () => {
     }
     const { input } = base({ worktree: w.root, health: health('no cgroup delegation') });
     expect((await testFilesRpc(input)).error).toContain(
-      'the test service is not available on this workstation',
+      'the test service is not available on this computer',
     );
   });
 });

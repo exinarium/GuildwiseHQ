@@ -101,7 +101,7 @@ export class BrowserService implements ShiftBrowser {
         ok: false,
         error: st.ready
           ? 'the browser tool is not set up for this shift'
-          : `the runner's browser is not available: ${st.reason}`,
+          : `the Guildwise app's browser is not available: ${st.reason}`,
       });
     }
     const run = e.queue.then(() => this.run(shiftId, e, params));
@@ -119,7 +119,7 @@ export class BrowserService implements ShiftBrowser {
       }
       if (!e.session) {
         const st = this.o.status();
-        if (!st.ready) throw new Error(`the runner's browser is not available: ${st.reason}`);
+        if (!st.ready) throw new Error(`the Guildwise app's browser is not available: ${st.reason}`);
         const mac = seatbeltBox(st.tools);
         try {
           e.session = await (this.o.launch ?? ((s, c) => launchBoxedBrowser(s, c, this.o.macBox)))(st, e.ctx);

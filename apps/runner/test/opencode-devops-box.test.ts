@@ -1252,14 +1252,14 @@ describe('GWP-564: the same trusted model-proxy plan and audit as Claude Code', 
     // a Gemini model id that is not a plain id
     const w2 = await world({ provider: 'google', modelId: 'a..b' });
     expect(w2.adapter.boxMissing({ model: 'google/a..b' })).toMatch(
-      /cannot be carried by the runner's audited model route for DevOps: the Gemini model id is not a plain id/,
+      /cannot be carried by the Guildwise app's audited model route for DevOps: the Gemini model id is not a plain id/,
     );
     await expect(w2.start({ boxRequestId: 'x2', devopsBox: true })).rejects.toThrow(/not a plain id/);
     expect(w2.launches).toEqual([]);
     // a provider with no key
     const w3 = await world({ provider: 'google', key: false });
     expect(w3.adapter.boxMissing({ model: 'google/model-a' })).toMatch(
-      /not set up on this workstation for DevOps/,
+      /not set up on this computer for DevOps/,
     );
     // a bad endpoint from the test hook
     const w4 = await world({ provider: 'openai', routeUpstream: 'ftp://nowhere' });
