@@ -11,6 +11,7 @@ import {
   worstState,
 } from '@aom/shared';
 import { OFFLINE_NOTICE_MS } from '../../lib/workstations.ts';
+import { codeOverviewLine } from '../settings/code-hosting-words.ts';
 import { HEALTH_WORDS } from './words.ts';
 
 export type LineTone = 'ok' | 'waiting' | 'failing' | 'neutral';
@@ -356,7 +357,7 @@ export function buildHealthLines(
     },
     'Not connected',
     { label: 'Connect', to: SECTION_PATH.code },
-    (r) => (r.state === 'needs_you' ? 'Not connected' : r.detail),
+    (r) => codeOverviewLine(r.state),
     { label: 'Connect', to: SECTION_PATH.code },
   );
   sectionLine(

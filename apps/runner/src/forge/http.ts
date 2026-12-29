@@ -79,3 +79,11 @@ export const hostOf = (url: string): string | null => {
 };
 
 export const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The host answered and refused the credential (401/403; Azure's sign-in page is already a 401 here). */
+export const isRefusal = (e: unknown): e is ForgeHttpError =>
+  e instanceof ForgeHttpError && (e.status === 401 || e.status === 403);
+
+/** The host gave no answer: fetch threw (name not found, connection refused, TLS) or timed out. Any HTTP answer is not this. */
+export const isNoAnswer = (e: unknown): boolean =>
+  e instanceof Error && !(e instanceof ForgeHttpError) && !(e instanceof SyntaxError);

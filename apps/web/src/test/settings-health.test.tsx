@@ -111,6 +111,26 @@ describe('buildHealthLines', () => {
     });
   });
 
+  it('never shows the sign-in check text on the code line: a plain sentence, no command', () => {
+    const lineFor = (state: PreflightCheck['state']) => {
+      const c = computer();
+      c.preflight?.checks.splice(2, 1, {
+        id: 'git-host-sign-in',
+        title: 'Code hosting',
+        detail: 'Run `gh auth login --web` (or `guildwise-runner git-connect github`) on this computer.',
+        state,
+      });
+      return buildHealthLines(data([c]), NOW).find((l) => l.key === 'code')?.detail ?? '';
+    };
+    for (const state of ['failed', 'warning', 'waiting'] as const) {
+      const detail = lineFor(state);
+      expect(detail).not.toMatch(/`|gh |git-connect|guildwise-runner/);
+    }
+    expect(lineFor('failed')).toBe('A code host needs attention. Open Code hosting to see which one.');
+    expect(lineFor('warning')).toBe('A code host needs attention. Open Code hosting to see which one.');
+    expect(lineFor('waiting')).toBe('A code host could not be reached. It is checked again later.');
+  });
+
   it('adds a line per offline computer with since when and what waits', () => {
     const off = computer({
       id: U(2),

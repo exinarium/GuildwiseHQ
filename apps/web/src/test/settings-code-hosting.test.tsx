@@ -311,6 +311,60 @@ describe('Settings > Code hosting: states', () => {
     }
   });
 
+  it('says the saved sign-in was refused, with Needs attention, for a refused GitLab and Azure DevOps', async () => {
+    srv.page = makePage([
+      {
+        kind: 'gitlab',
+        instance: 'gitlab.com',
+        state: 'refused',
+        checkedAt: NOW,
+        scope: 'workstation',
+        detail: 'The saved token was refused (HTTP 401: 401 Unauthorized).',
+      },
+    ]);
+    srv.ws = [
+      wsDto([
+        {
+          provider: 'azure-devops',
+          host: 'dev.azure.com',
+          state: 'not_connected',
+          problem: 'token_refused',
+          checkedAt: NOW,
+          detail: 'Azure DevOps refused the credential for acme (HTTP 401).',
+        },
+      ]),
+    ];
+    renderIt();
+    for (const h of ['gitlab', 'azure-devops']) {
+      const r = await row(h);
+      await waitFor(() => expect(r).toHaveAttribute('data-state', 'attention'));
+      expect(r).toHaveTextContent('Needs attention');
+      const detail = await screen.findByTestId(`code-${WS}-${h}-detail`);
+      expect(detail).toHaveTextContent(/^The saved sign-in was refused\. Click Connect to sign in again\.$/);
+      expect(r).not.toHaveTextContent('Not signed in');
+    }
+  });
+
+  it('an unreachable host needs attention and is not called not signed in', async () => {
+    srv.page = makePage([
+      {
+        kind: 'gitlab',
+        instance: 'gitlab.com',
+        state: 'unavailable',
+        checkedAt: NOW,
+        scope: 'workstation',
+        detail:
+          'Could not reach gitlab.com to check the saved token (fetch failed). Git itself may still work.',
+      },
+    ]);
+    renderIt();
+    const r = await row('gitlab');
+    await waitFor(() => expect(r).toHaveAttribute('data-state', 'attention'));
+    expect(r).toHaveTextContent('Needs attention');
+    expect(r).not.toHaveTextContent('Not signed in');
+    expect(r).not.toHaveTextContent('refused');
+  });
+
   it('marks an offline computer, keeps its last known state and disables the actions', async () => {
     srv.own = [summary({ connected: false, lastSeenAt: '2026-12-01T10:00:00.000Z' })];
     srv.page = makePage([gh()], { connected: false });
@@ -502,6 +556,56 @@ describe('Settings > Code hosting: rights', () => {
     renderIt();
     await screen.findByTestId(`code-computer-${WS}`);
     expect(screen.getAllByTestId(`code-computer-${WS}`)).toHaveLength(1);
+  });
+
+  it("says the owner can sign in on another member's computer, never the check's command, and offers nothing to click", async () => {
+    const failing = (state: 'needs_you' | 'failed', ownerName = 'Ben') =>
+      health({
+        ownerName,
+        preflight: {
+          checkedAt: NOW,
+          checks: [
+            {
+              id: 'git-host-sign-in',
+              title: 'Code hosting',
+              detail:
+                'Run `gh auth login --web` (or `guildwise-runner git-connect github`) on this computer.',
+              state,
+            },
+          ],
+        },
+      });
+    srv.health = [failing('needs_you')];
+    renderIt();
+    const card = await screen.findByTestId(`code-computer-${OTHER}`);
+    const record = await screen.findByTestId(`code-record-${OTHER}`);
+    expect(record).toHaveTextContent('Not signed in. Ben can sign in on this computer.');
+    expect(card.textContent).not.toMatch(/`|gh |git-connect|Click Connect/);
+    expect(within(card).queryAllByRole('button')).toHaveLength(0);
+    expect(within(card).queryAllByRole('link')).toHaveLength(0);
+  });
+
+  it("names the owner of this computer when another member's computer has no owner name", async () => {
+    srv.health = [
+      health({
+        ownerName: '',
+        preflight: {
+          checkedAt: NOW,
+          checks: [
+            {
+              id: 'git-host-sign-in',
+              title: 'Code hosting',
+              detail: 'Run `gh auth login --web` on this computer.',
+              state: 'failed',
+            },
+          ],
+        },
+      }),
+    ];
+    renderIt();
+    const record = await screen.findByTestId(`code-record-${OTHER}`);
+    expect(record).toHaveTextContent('Needs attention. The owner of this computer can sign in.');
+    expect(record.textContent).not.toMatch(/`|gh /);
   });
 
   it('says it has no record when a computer has not reported yet', async () => {

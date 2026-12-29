@@ -21,6 +21,8 @@ export interface CodeHostFact {
   detail?: string;
   /** Hosts or organizations the fact is about when they are not the default one. */
   where?: string[];
+  /** Forge: the host refused the saved sign-in (the state is `attention`). */
+  refused?: true;
 }
 
 type Forge = Exclude<CodeHost, 'ssh'>;
@@ -55,6 +57,7 @@ function fromStatuses(kind: Forge, list: IntegrationStatus[]): CodeHostFact | un
     checkedAt: best.checkedAt,
     ...(best.detail ? { detail: best.detail } : {}),
     ...(where.length ? { where } : {}),
+    ...(best.state === 'refused' ? { refused: true as const } : {}),
   };
 }
 
@@ -80,6 +83,7 @@ function fromGit(kind: Forge, list: GitConnection[]): CodeHostFact | undefined {
     checkedAt: best.checkedAt,
     ...(best.detail ? { detail: best.detail } : {}),
     ...(where.length ? { where } : {}),
+    ...(best.state !== 'connected' && best.problem === 'token_refused' ? { refused: true as const } : {}),
   };
 }
 
