@@ -165,7 +165,11 @@ test('a member override beats the organization default, from the user menu, and 
   await expect(page.getByTestId('not-available-business')).toHaveCount(0);
   expect((await (await api.get('/api/org')).json()).viewOverride).toBe('dev');
   expect((await (await api.get('/api/org')).json()).mode).toBe('business');
-  const types = await q<{ type: string }>('SELECT type FROM events WHERE seq > $1', [seq]);
+  // only background SessionThreadUpdated events of other work are left out; any other event still fails the test
+  const types = await q<{ type: string }>(
+    "SELECT type FROM events WHERE seq > $1 AND type <> 'SessionThreadUpdated' ORDER BY seq",
+    [seq],
+  );
   expect(types.map((t) => t.type)).toEqual(['OrgMemberViewSet']);
   await pickView('default');
   await page.goto('/settings/more');
