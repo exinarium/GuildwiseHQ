@@ -59,6 +59,12 @@ export function checksExpectedAt(
   return iso(new Date(checked + PREFLIGHT_INTERVAL_MS));
 }
 
+/** How the Guildwise app is installed on a computer, as stored at its last hello; null when it never said. */
+export function installOf(kind: unknown, instance: unknown): HealthComputer['install'] {
+  if (kind !== 'system' && kind !== 'own' && kind !== 'wsl') return null;
+  return { kind, instance: typeof instance === 'string' && instance ? instance : null };
+}
+
 /**
  * Settings "Is everything working?" for the whole organization: every active computer that works for it (it serves the
  * organization, or holds one of its agents), never another organization's. Each carries its last preflight records (what
@@ -70,6 +76,7 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
   const list = await rows(
     ctx.pool,
     `SELECT w.id, w.name, w.platform, w.user_id, w.connected, w.last_seen_at, w.runner_version,
+            w.runner_install, w.runner_instance,
             w.preflight, w.preflight_checked_at, w.preflight_requested_at, w.connected_at,
             w.preflight_request_id, w.preflight_answered_id,
             u.display_name AS owner_name,
@@ -120,6 +127,7 @@ export async function orgHealth(ctx: Ctx, who: Who): Promise<OrgHealthResponse> 
       canManage,
       ownerName: w.owner_name ?? '',
       cloudKind: w.cloud_provider === 'codespaces' ? 'codespaces' : w.cloud_provider === 'ssh' ? 'vps' : null,
+      install: installOf(w.runner_install, w.runner_instance),
       connected: w.connected === true,
       lastSeenAt: iso(w.last_seen_at),
       runnerVersion: w.runner_version ?? null,
