@@ -6,6 +6,7 @@ import {
   BUSINESS_WORKFLOW_KEY,
   CommitAsSchema,
   CreateProjectRequestSchema,
+  withCeoName,
   workflowUsesRepos,
 } from '@aom/shared';
 import {
@@ -35,6 +36,7 @@ import {
   useRestoreProject,
 } from '../api/queries/projects.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { DeleteProjectDialog } from '../components/DeleteProjectDialog.tsx';
 import { NEW_PROJECT_PATH } from '../components/home/words.ts';
 import { ProjectCounts } from '../components/ProjectCounts.tsx';
@@ -125,6 +127,7 @@ function ProjectCard({ p, activeOrgId }: { p: ProjectDto; activeOrgId: string | 
 
 export function Projects() {
   const me = useMe();
+  const ceoName = useCeoName();
   const canCreate = me.data?.activeOrg?.role === 'owner' || me.data?.activeOrg?.role === 'admin';
   const projects = useProjects();
   const archived = useArchivedProjects();
@@ -199,7 +202,7 @@ export function Projects() {
           <EmptyState
             icon={FolderKanban}
             title={W_EMPTY_TITLE}
-            description={W_EMPTY_LINE}
+            description={withCeoName(W_EMPTY_LINE, ceoName)}
             action={
               canCreate ? (
                 <ButtonLink to={NEW_PROJECT_PATH} variant="primary" data-testid="start-first-project">

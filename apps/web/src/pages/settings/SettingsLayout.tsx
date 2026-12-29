@@ -1,3 +1,4 @@
+import { withCeoName } from '@aom/shared';
 import {
   Building2,
   CircleUser,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router';
+import { useCeoName } from '../../components/ceo/useCeoName.ts';
 import { cx } from '../../components/ui.tsx';
 import { useActiveOrgRole } from '../../lib/orgRole.ts';
 
@@ -55,6 +57,8 @@ const pillCls = ({ isActive }: { isActive: boolean }) =>
 export function SettingsLayout() {
   // Ada's settings are for owners and admins (GW2-06 ada-18): members do not see the entry.
   const role = useActiveOrgRole();
+  const ceoName = useCeoName();
+  const label = (s: string) => withCeoName(s, ceoName);
   const nav = role === 'member' ? SETTINGS_NAV.filter((n) => n.to !== '/settings/ada') : SETTINGS_NAV;
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4 md:flex-row md:items-start">
@@ -67,7 +71,7 @@ export function SettingsLayout() {
             <li key={n.to}>
               <NavLink to={n.to} end={n.end} className={linkCls}>
                 {n.icon}
-                {n.label}
+                {label(n.label)}
               </NavLink>
             </li>
           ))}
@@ -90,7 +94,7 @@ export function SettingsLayout() {
       >
         {[...nav, ...SETTINGS_NAV_MORE].map((n) => (
           <NavLink key={n.to} to={n.to} end={'end' in n ? n.end : false} className={pillCls}>
-            {n.label}
+            {label(n.label)}
           </NavLink>
         ))}
       </nav>

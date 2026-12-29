@@ -1,4 +1,4 @@
-import { ACTION_CLASSES, CLASS_LABEL } from '@aom/shared';
+import { ACTION_CLASSES, CLASS_LABEL, DEFAULT_CEO_NAME, withCeoName } from '@aom/shared';
 
 /** The plain-words label of an action class (unknown classes fall back to the key). */
 export const classLabel = (c: string): string => (CLASS_LABEL as Record<string, string>)[c] ?? c;
@@ -13,7 +13,12 @@ export const MEMORY_SOURCE_LABEL: Record<string, string> = {
   owner_training: 'learned from your choices',
   ceo_decision: 'decided by Ada',
 };
-export const memorySourceLabel = (s: string): string => MEMORY_SOURCE_LABEL[s] ?? s;
+export const memorySourceLabel = (s: string, ceoName: string = DEFAULT_CEO_NAME): string =>
+  withCeoName(MEMORY_SOURCE_LABEL[s] ?? s, ceoName);
+
+/** The title of a group of memories, with the CEO's name. */
+export const memoryKindLabel = (kind: string, ceoName: string = DEFAULT_CEO_NAME): string =>
+  withCeoName(MEMORY_KIND_LABEL[kind] ?? kind, ceoName);
 
 export const MEMORY_KIND_LABEL: Record<string, string> = {
   rule: 'Rules',

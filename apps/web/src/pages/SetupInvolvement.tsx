@@ -8,11 +8,13 @@ import {
   type InvolvementLevel,
   involvementPreset,
   type SwitchValue,
+  withCeoName,
 } from '@aom/shared';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useChooseFirstInvolvement } from '../api/queries/ceo.ts';
 import { useSetupChecklist } from '../api/queries/setup.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { SetupFrame } from '../components/setup/SetupFrame.tsx';
 import { ErrorBox, PageSkeleton } from '../components/ui.tsx';
 import { usePageTitle } from '../lib/usePageTitle.ts';
@@ -31,6 +33,8 @@ export function SetupInvolvement() {
   const [level, setLevel] = useState<InvolvementLevel>('check_ins');
   const [kinds, setKinds] = useState<Partial<Record<InvolvementKind, SwitchValue>>>({});
   const [sheet, setSheet] = useState(false);
+  const ceoName = useCeoName();
+  const n = (s: string) => withCeoName(s, ceoName);
 
   if (q.isPending)
     return (
@@ -51,7 +55,7 @@ export function SetupInvolvement() {
     return (
       <SetupFrame>
         <p data-testid="involvement-set" className="text-base text-fg">
-          {W.setLine(step.values.involvementLevel ?? 'check_ins', 'your organization')}
+          {n(W.setLine(step.values.involvementLevel ?? 'check_ins', 'your organization'))}
         </p>
       </SetupFrame>
     );
@@ -80,9 +84,9 @@ export function SetupInvolvement() {
   return (
     <SetupFrame>
       <div data-testid="setup-involvement">
-        <h1 className="text-2xl font-semibold tracking-tight text-fg">{W.question}</h1>
-        <p className="mt-1 text-base text-muted">{W.subline}</p>
-        <div role="radiogroup" aria-label={W.question} className="mt-6 space-y-3">
+        <h1 className="text-2xl font-semibold tracking-tight text-fg">{n(W.question)}</h1>
+        <p className="mt-1 text-base text-muted">{n(W.subline)}</p>
+        <div role="radiogroup" aria-label={n(W.question)} className="mt-6 space-y-3">
           {INVOLVEMENT_LEVELS.map((l) => (
             <label
               key={l}
@@ -97,14 +101,14 @@ export function SetupInvolvement() {
                 className="mr-2"
               />
               <span className="font-semibold text-fg">{INVOLVEMENT_LABEL[l]}</span>
-              {l === 'check_ins' && <span className="ml-2 text-sm text-muted">{W.mostStartHere}</span>}
-              <span className="mt-1 block text-sm text-muted">{W.levels[l].line}</span>
+              {l === 'check_ins' && <span className="ml-2 text-sm text-muted">{n(W.mostStartHere)}</span>}
+              <span className="mt-1 block text-sm text-muted">{n(W.levels[l].line)}</span>
             </label>
           ))}
         </div>
         {level !== 'hands_off' && (
           <p className="mt-4 text-sm text-fg" data-testid="involvement-asked">
-            {W.asksYouAbout} {asked.map((k) => INVOLVEMENT_KIND_LABEL[k]).join(', ')}
+            {n(W.asksYouAbout)} {asked.map((k) => INVOLVEMENT_KIND_LABEL[k]).join(', ')}
           </p>
         )}
         <button
@@ -125,22 +129,22 @@ export function SetupInvolvement() {
                 <li key={k} className="flex items-center justify-between gap-3 py-2">
                   <span>
                     <span className="block text-sm font-medium text-fg">{INVOLVEMENT_KIND_LABEL[k]}</span>
-                    <span className="block text-sm text-muted">{W.kindLines[k]}</span>
+                    <span className="block text-sm text-muted">{n(W.kindLines[k])}</span>
                   </span>
                   <button
                     type="button"
-                    aria-label={`${INVOLVEMENT_KIND_LABEL[k]}: ${switchOf(k) === 'ada' ? W.ada : W.askMe}`}
+                    aria-label={`${INVOLVEMENT_KIND_LABEL[k]}: ${n(switchOf(k) === 'ada' ? W.ada : W.askMe)}`}
                     disabled={k === 'release_production'}
                     onClick={() => toggle(k)}
                     className="h-8 shrink-0 rounded-control border border-control px-3 text-sm"
                   >
-                    {switchOf(k) === 'ada' ? W.ada : W.askMe}
+                    {n(switchOf(k) === 'ada' ? W.ada : W.askMe)}
                     {k === 'release_production' ? ' 🔒' : ''}
                   </button>
                 </li>
               ))}
             </ul>
-            <p className="mt-3 text-sm text-muted">{W.neverAsked}</p>
+            <p className="mt-3 text-sm text-muted">{n(W.neverAsked)}</p>
             <button
               type="button"
               className="mt-3 h-9 rounded-control border border-control px-3 text-sm"
@@ -152,11 +156,11 @@ export function SetupInvolvement() {
         )}
         <section className="mt-6 rounded-card border border-line bg-surface p-4">
           <h2 className="font-semibold text-fg">
-            {W.alwaysYours} <span className="text-sm font-normal text-muted">{W.alwaysYoursNote}</span>
+            {n(W.alwaysYours)} <span className="text-sm font-normal text-muted">{n(W.alwaysYoursNote)}</span>
           </h2>
           <ul className="mt-2 space-y-1 text-sm text-muted">
             {W.alwaysYoursLines.map((t) => (
-              <li key={t}>🔒 {t}</li>
+              <li key={t}>🔒 {n(t)}</li>
             ))}
           </ul>
         </section>

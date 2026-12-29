@@ -1,5 +1,6 @@
 import { useDevOpsRequests } from '../../api/queries/devops.ts';
 import { formatDateTime } from '../../lib/time.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { FreeShiftWait } from '../FreeShiftWait.tsx';
 import { Badge, Panel } from '../ui.tsx';
 import { DevOpsRequestActions } from './DevOpsRequestActions.tsx';
@@ -38,6 +39,7 @@ const GROUND = {
 /** The DevOps requests of one card, with Cancel and Retry. Nothing renders when the card has none. */
 export function CardDevOpsRequests({ cardId }: { cardId: string }) {
   const q = useDevOpsRequests({ cardId });
+  const ceoName = useCeoName();
   const requests = q.data ?? [];
   if (requests.length === 0) return null;
   return (
@@ -66,7 +68,7 @@ export function CardDevOpsRequests({ cardId }: { cardId: string }) {
             )}
             {r.repairs?.map((x) => (
               <p key={x.ref} className="text-xs text-subtle" data-testid={`devops-repair-${x.ref}`}>
-                {`${r.closedByAda?.byName ?? 'Ada'} ran ${x.action} (DevOps ${GROUND[x.ground]}: ${x.why})`}
+                {`${r.closedByAda?.byName ?? ceoName} ran ${x.action} (DevOps ${GROUND[x.ground]}: ${x.why})`}
                 {x.decision ? `: ${x.decision.replaceAll('_', ' ')}` : ''}
                 {x.report ? `. ${x.report}` : ''}
               </p>

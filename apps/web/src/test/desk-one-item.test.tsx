@@ -1,4 +1,4 @@
-import type { DeskItemDto } from '@aom/shared';
+import { type DeskItemDto, withCeoName } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -160,8 +160,11 @@ describe('the Desk: list and one item', () => {
     expect(within(first).queryByTestId('desk-no-recommendation')).toBeNull();
     await user.click(screen.getByRole('button', { name: DESK_WORDS.next }));
     const second = await screen.findByTestId(`desk-item-${U(2)}`);
-    expect(within(second).getByTestId('desk-no-recommendation')).toHaveTextContent(
-      DESK_WORDS.noRecommendation,
+    // The fixture's CEO is called Cora, so the line names her instead of Ada.
+    await waitFor(() =>
+      expect(within(second).getByTestId('desk-no-recommendation')).toHaveTextContent(
+        withCeoName(DESK_WORDS.noRecommendation, 'Cora'),
+      ),
     );
     expect(within(second).queryByTestId('ceo-recommendation')).toBeNull();
   });

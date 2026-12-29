@@ -1,4 +1,4 @@
-import { agentPlacementProblem, isBusinessRoleKey, roleGroupInView } from '@aom/shared';
+import { agentPlacementProblem, isBusinessRoleKey, roleGroupInView, withCeoName } from '@aom/shared';
 import { type FormEvent, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useAgents, useHire, useNameSuggestions, useRoles } from '../../api/queries/agents.ts';
@@ -8,6 +8,7 @@ import { useWorkstations } from '../../api/queries/workstations.ts';
 import { getLastProjectKey } from '../../lib/lastProject.ts';
 import { useBusinessView } from '../../lib/orgMode.ts';
 import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { ModelSelect, toChoice, unionExtras } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import {
@@ -73,6 +74,7 @@ function SheetForm({
 }) {
   const toast = useToast();
   const me = useMe();
+  const ceoName = useCeoName();
   const stations = useWorkstations();
   const projects = useProjects();
   const agents = useAgents();
@@ -279,7 +281,7 @@ function SheetForm({
           </div>
           <Disclosure summary={MORE_SUMMARY} data-testid="hire-more">
             <div className="flex flex-col gap-3">
-              <p className="text-sm text-muted">{MORE_HINT}</p>
+              <p className="text-sm text-muted">{withCeoName(MORE_HINT, ceoName)}</p>
               <Select
                 label="Computer"
                 value={effectiveComputer}

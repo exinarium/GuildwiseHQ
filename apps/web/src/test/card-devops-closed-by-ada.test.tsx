@@ -1,6 +1,6 @@
 import type { DevOpsRequestDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CardDevOpsRequests } from '../components/devops/CardDevOpsRequests.tsx';
 
@@ -76,5 +76,55 @@ describe("Ada's close and repairs on the card's DevOps requests", () => {
       'Ada ran branch-restore (DevOps was stuck: no progress for 42 minutes): done. GWP-1: restored',
     );
     expect(screen.queryByTestId(`devops-closed-${ID(50)}`)).toBeNull();
+  });
+});
+
+describe('the repairs on a request nobody closed name the CEO by its configured name', () => {
+  it('says the CEO ran the repair', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url) === '/api/auth/me'
+          ? new Response(
+              JSON.stringify({ user: { id: ID(1) }, activeOrg: { id: ID(2), ceoName: 'Morgana' } }),
+              {
+                status: 200,
+              },
+            )
+          : new Response(
+              JSON.stringify({
+                requests: [
+                  request({
+                    status: 'running',
+                    actions: { cancel: true, retry: false, retryBlocked: null },
+                    repairs: [
+                      {
+                        ref: ID(5),
+                        at,
+                        action: 'branch-restore',
+                        ground: 'stuck',
+                        why: 'no progress for 42 minutes',
+                        decision: 'done',
+                        report: 'GWP-1: restored',
+                      },
+                    ],
+                  }),
+                ],
+              }),
+              { status: 200 },
+            ),
+      ),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CardDevOpsRequests cardId={ID(90)} />
+      </QueryClientProvider>,
+    );
+    const line = await screen.findByTestId(`devops-repair-${ID(5)}`);
+    await waitFor(() =>
+      expect(line.textContent).toBe(
+        'Morgana ran branch-restore (DevOps was stuck: no progress for 42 minutes): done. GWP-1: restored',
+      ),
+    );
   });
 });

@@ -394,3 +394,39 @@ describe('CopyAddressRow', () => {
     expect(screen.getByTestId('copy-address-row')).toHaveAttribute('data-state', 'failed');
   });
 });
+
+describe('Stack and tools: the CEO by its configured name', () => {
+  it('the Owner asks the CEO by name to change the stack', async () => {
+    stub(STACKED);
+    const base = fetch as unknown as (url: string) => Promise<Response>;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/auth/me'))
+          return new Response(
+            JSON.stringify({
+              user: { id: 'u1' },
+              orgs: [{ id: ORG, name: 'Org', status: 'active', role: 'owner' }],
+              activeOrg: {
+                id: ORG,
+                name: 'Org',
+                status: 'active',
+                role: 'owner',
+                features: {},
+                ceoName: 'Morgana',
+              },
+            }),
+            { status: 200 },
+          );
+        if (url.startsWith('/api/ceo/status'))
+          return new Response(
+            JSON.stringify({ hired: true, state: 'active', agent: { id: 'c1', name: 'Morgana' } }),
+            { status: 200 },
+          );
+        return base(url);
+      }),
+    );
+    renderAt('/p/TOY/stack');
+    expect(await screen.findByTestId('stack-ask-ada')).toHaveTextContent('Ask Morgana to change it');
+  });
+});

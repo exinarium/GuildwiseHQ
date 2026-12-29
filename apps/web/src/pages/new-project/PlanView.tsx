@@ -15,6 +15,7 @@ import {
   seatCheck,
   toolsForBuiltWith,
   withBuiltWith,
+  withCeoName,
 } from '@aom/shared';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
@@ -23,6 +24,7 @@ import { ApiError } from '../../api/client.ts';
 import { useAiSeats } from '../../api/queries/crews.ts';
 import { useEditPlan, usePlanDraft, useStartFromPlan } from '../../api/queries/project-plan.ts';
 import { useProjects } from '../../api/queries/projects.ts';
+import { useCeoName } from '../../components/ceo/useCeoName.ts';
 import { AiPlanCard } from '../../components/crew/AiPlanCard.tsx';
 import { CrewPicker, crewSummary } from '../../components/crew/CrewPicker.tsx';
 import { Button, ErrorBox, TextArea, TextInput } from '../../components/ui.tsx';
@@ -74,6 +76,7 @@ export function sectionSummaries(
 }
 
 export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft: () => void }) {
+  const ceoName = useCeoName();
   const plan = draft.plan as ProjectPlan;
   const computer =
     draft.computers.find((c) => c.id === plan.runsOn.workstationId)?.name ??
@@ -220,7 +223,9 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
                       <span className="text-sm font-semibold">
                         {o?.name ?? c.id}
                         {c.id === pickId && (
-                          <span className="ml-2 text-xs text-brand-soft-fg">{W.W_ADAS_PICK}</span>
+                          <span className="ml-2 text-xs text-brand-soft-fg">
+                            {withCeoName(W.W_ADAS_PICK, ceoName)}
+                          </span>
                         )}
                       </span>
                       <span className="text-xs text-muted">{c.reason}</span>

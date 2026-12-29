@@ -1,7 +1,12 @@
 import type { CardDto } from '@aom/shared';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { DependenciesPanel, dependencyLine } from '../components/DependenciesPanel.tsx';
+import { withMe } from './ceo-fixtures.tsx';
+
+/** The panel shows the CEO's name, read from the signed-in person (nobody here: Ada). */
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: withMe() });
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const dep = (over: Partial<CardDto['dependencies'][number]>): CardDto['dependencies'][number] => ({

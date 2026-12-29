@@ -1,12 +1,15 @@
 import {
   type CardDto,
+  DEFAULT_CEO_NAME,
   DEPENDENCY_KIND_LABEL,
   type DependencyWait,
   type DependencyWaitLine,
   dependencyKindOf,
   dependencyWaitLineText,
   elapsedText,
+  withCeoName,
 } from '@aom/shared';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { Badge, Panel } from './ui.tsx';
 
 type Dependency = CardDto['dependencies'][number];
@@ -56,8 +59,12 @@ export function sinceText(since: string, now: Date): string {
 }
 
 /** The badge of a line the card waits on: a decision on a cancelled dependency is Ada's, or the owner's after a failed rebuild. */
-export const waitBadge = (w: DependencyWaitLine | undefined): string =>
-  w?.awaited === 'decision' ? (w.rebuildFailed ? 'Owner decides' : 'Waits for Ada') : 'Waiting';
+export const waitBadge = (w: DependencyWaitLine | undefined, ceoName: string = DEFAULT_CEO_NAME): string =>
+  w?.awaited === 'decision'
+    ? w.rebuildFailed
+      ? 'Owner decides'
+      : withCeoName('Waits for Ada', ceoName)
+    : 'Waiting';
 
 /**
  * Dependencies on the card page (backlog #80): a dependency has landed once its work is in the working branch, even
@@ -75,6 +82,7 @@ export function DependenciesPanel({
   wait?: DependencyWait | undefined;
   now?: Date;
 }) {
+  const ceoName = useCeoName();
   const review = card.designReview;
   const waitOf = new Map((wait?.on ?? []).map((l) => [l.cardId, l]));
   const listed = new Set(card.dependencies.map((d) => d.cardId));
@@ -101,9 +109,9 @@ export function DependenciesPanel({
                       ? 'Order only'
                       : line.cancelled
                         ? 'Cancelled'
-                        : waitBadge(w)}
+                        : waitBadge(w, ceoName)}
                 </Badge>
-                <span>{line.text}</span>
+                <span>{withCeoName(line.text, ceoName)}</span>
                 {w && (
                   <span className="text-muted" data-testid="dependency-since" title={w.since}>
                     {sinceText(w.since, now)}
@@ -123,8 +131,8 @@ export function DependenciesPanel({
           })}
           {unlisted.map((w) => (
             <li key={w.cardId} data-testid="dependency-line" className="flex flex-wrap items-center gap-2">
-              <Badge tone="amber">{waitBadge(w)}</Badge>
-              <span>{`waiting for ${dependencyWaitLineText(w)}`}</span>
+              <Badge tone="amber">{waitBadge(w, ceoName)}</Badge>
+              <span>{withCeoName(`waiting for ${dependencyWaitLineText(w)}`, ceoName)}</span>
               <span className="text-muted" data-testid="dependency-since" title={w.since}>
                 {sinceText(w.since, now)}
               </span>
