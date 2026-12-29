@@ -52,9 +52,7 @@ describe('runnerCommandText', () => {
   it('shows a placeholder, never a bare program name, when unknown', () => {
     const r = runnerCommandText(null, 'doctor');
     expect(r).toEqual({ text: `${RUNNER_COMMAND_PLACEHOLDER} doctor`, known: false });
-    expect(RUNNER_COMMAND_HELP).toMatch(
-      /sudo -u <its user> -H <its home>\/\.local\/bin\/guildwise-runner/,
-    );
+    expect(RUNNER_COMMAND_HELP).toMatch(/sudo -u <its user> -H <its home>\/\.local\/bin\/guildwise-runner/);
   });
 
   it('refuses a subcommand with shell characters', () => {

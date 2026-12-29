@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CHECK_ANSWER_TIMEOUT_MS, resetCheckWatch } from '../components/health/checkRun.ts';
 import { LINUX_OWN_SERVICE, LINUX_SYSTEM_SERVICE, MAC_LABEL } from '../components/health/ComputerHealth.tsx';
+import { CHECK_ANSWER_TIMEOUT_MS, resetCheckWatch } from '../components/health/checkRun.ts';
 import { buildHealthLines, fixFor, offlineSpan, whatWaits } from '../components/health/lines.ts';
 import { HEALTH_WORDS } from '../components/health/words.ts';
 import { reconnectStep, SettingsComputers } from '../pages/settings/SettingsComputers.tsx';
@@ -215,7 +215,9 @@ describe('reconnectStep: the restart command that fits how the Guildwise app is 
 
   it('Linux, its own user: the system service, with the name of a named install', () => {
     expect(step('linux', sys())).toBe('On the computer, run: sudo systemctl restart guildwise-runner');
-    expect(step('linux', sys('uat'))).toBe('On the computer, run: sudo systemctl restart guildwise-runner-uat');
+    expect(step('linux', sys('uat'))).toBe(
+      'On the computer, run: sudo systemctl restart guildwise-runner-uat',
+    );
   });
 
   it('Linux, the person’s own account: the user service', () => {
@@ -232,7 +234,9 @@ describe('reconnectStep: the restart command that fits how the Guildwise app is 
   });
 
   it('Mac, the person’s own account: the gui domain', () => {
-    expect(step('darwin', own)).toBe('On the Mac, run: launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner');
+    expect(step('darwin', own)).toBe(
+      'On the Mac, run: launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner',
+    );
   });
 
   it('install not known: both forms, with one line that says which is which', () => {
@@ -258,7 +262,9 @@ describe('reconnectStep: the restart command that fits how the Guildwise app is 
 
   it('Windows and WSL: sign in to the PC; Codespaces: start it from Cloud computers', () => {
     expect(step('win32', null)).toBe('Sign in to the PC; Guildwise starts with it.');
-    expect(step('linux', { kind: 'wsl', instance: null })).toBe('Sign in to the PC; Guildwise starts with it.');
+    expect(step('linux', { kind: 'wsl', instance: null })).toBe(
+      'Sign in to the PC; Guildwise starts with it.',
+    );
     expect(reconnectStep({ platform: 'linux', cloudKind: 'codespaces', install: sys() })).toBe(
       'Start it again from Computers > Cloud computers.',
     );

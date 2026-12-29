@@ -85,7 +85,9 @@ describe('the CEO breadcrumbs', () => {
 
   it('/ceo-chat and a thread show the chat with the name, or CEO chat', () => {
     for (const path of ['/ceo-chat', '/ceo-chat/t1']) {
-      expect(crumbsFor(path, '', [], undefined, undefined, 'Cora').at(-1)).toEqual({ label: 'Chat with Cora' });
+      expect(crumbsFor(path, '', [], undefined, undefined, 'Cora').at(-1)).toEqual({
+        label: 'Chat with Cora',
+      });
       expect(crumbsFor(path, '', []).at(-1)).toEqual({ label: 'CEO chat' });
     }
   });

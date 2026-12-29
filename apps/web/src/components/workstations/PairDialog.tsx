@@ -89,8 +89,7 @@ export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             {copied ? 'Copied' : 'Copy command'}
           </Button>
           <p className="text-xs text-subtle" data-testid="pair-command-help">
-            {PAIR_HELP.run} {PAIR_HELP.named}{' '}
-            <code className="font-mono">guildwise-runner-uat pair …</code>.{' '}
+            {PAIR_HELP.run} {PAIR_HELP.named} <code className="font-mono">guildwise-runner-uat pair …</code>.{' '}
             {PAIR_HELP.notFound} {PAIR_HELP.updates}{' '}
             <Link to="/help/troubleshooting#workstation-disconnected" className="underline">
               {PAIR_HELP.restart}

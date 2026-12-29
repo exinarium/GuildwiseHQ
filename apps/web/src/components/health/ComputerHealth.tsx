@@ -39,7 +39,8 @@ const macOwn = `launchctl kickstart -k gui/$(id -u)/${MAC_LABEL}`;
 export function reconnectStep(c: Pick<HealthComputer, 'platform' | 'cloudKind' | 'install'>): string {
   if (c.cloudKind === 'codespaces') return 'Start it again from Computers > Cloud computers.';
   const install = c.install ?? null;
-  if (c.platform === 'win32' || install?.kind === 'wsl') return 'Sign in to the PC; Guildwise starts with it.';
+  if (c.platform === 'win32' || install?.kind === 'wsl')
+    return 'Sign in to the PC; Guildwise starts with it.';
   if (c.platform === 'darwin') {
     if (install?.kind === 'system') return `On the Mac, run: ${macSystem(install.instance)}`;
     if (install?.kind === 'own') return `On the Mac, run: ${macOwn}`;

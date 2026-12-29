@@ -14,8 +14,8 @@ vi.mock('../api/queries/workstations.ts', () => ({
   }),
 }));
 
-import { PAIR_HELP, PairDialog, pairCommand } from '../components/workstations/PairDialog.tsx';
 import { ToastProvider } from '../components/ui.tsx';
+import { PAIR_HELP, PairDialog, pairCommand } from '../components/workstations/PairDialog.tsx';
 
 describe('pairCommand', () => {
   it('is the short command with the pairing part, no placeholder', () => {
