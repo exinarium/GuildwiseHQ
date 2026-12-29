@@ -7,6 +7,7 @@ import {
   DESK_SUBKIND,
   finalLoad,
   loadAtTimeoutText,
+  maskSecrets,
   overloadedText,
   overloadedTimeout,
   streamId,
@@ -16,21 +17,46 @@ import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 
+const EXCERPT_LINES = 10;
+const EXCERPT_MAX = 1500;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences (the runner's stripAnsi pattern)
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters left after the ANSI sequences
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+
+/**
+ * The first lines of a check's output for the desk alert (GWP-879): `head` when the runner sent it (the output was longer
+ * than the tail), else `tail` (then the whole output). At most 10 lines and 1500 characters, ANSI codes and control
+ * characters removed, secrets masked. '' when the check sent no output.
+ */
+export function outputExcerpt(c: Pick<CheckEvidence, 'head' | 'tail'>): string {
+  const lines = (c.head?.length ? c.head : (c.tail ?? []))
+    .slice(0, EXCERPT_LINES)
+    .map((l) => maskSecrets(String(l).replace(ANSI, '').replace(CONTROL, '')).trimEnd())
+    .filter((l) => l.trim());
+  if (!lines.length) return '';
+  const text = lines.map((l) => `  ${l}`).join('\n');
+  return text.length <= EXCERPT_MAX ? text : `${text.slice(0, EXCERPT_MAX - 6)} [cut]`;
+}
+
 /**
  * The body of the "Handoff check ... cannot run" desk alert. A timeout names the limits (in the summary) and where the
- * owner raises the check's own limit (GWP-454); any other result keeps the tool-or-command text.
+ * owner raises the check's own limit (GWP-454); any other result keeps the tool-or-command text. When the check produced
+ * output, its first lines follow (GWP-879); without output the body is as before.
  */
 export function brokenCheckAlertBody(
-  c: Pick<CheckEvidence, 'name' | 'status' | 'summary' | 'kind' | 'load'>,
+  c: Pick<CheckEvidence, 'name' | 'status' | 'summary' | 'kind' | 'load' | 'head' | 'tail'>,
   wsName: string,
   cardRef: string,
 ): string {
+  const excerpt = outputExcerpt(c);
+  const output = excerpt ? `\nFirst lines of its output:\n${excerpt}` : '';
   if (c.status === 'timeout') {
     // GWP-744: the machine load and the busiest shifts at the timeout, when the runner sent them
     const m = finalLoad(c);
-    return `"${c.name}" timed out on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it finishes in time. A run that times out at its own limit is already retried once with twice its limit (at most ${CHECK_TIMEOUT_MAX_MIN} min). If the computer is busy, raise the check's time limit (${checkTimeLimitHint(c.kind ?? 'check')}) or the "Handoff budget cap (minutes)" in the same dialog; or unconfirm the check.${m ? ` ${loadAtTimeoutText(m)}` : ''}`;
+    return `"${c.name}" timed out on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it finishes in time. A run that times out at its own limit is already retried once with twice its limit (at most ${CHECK_TIMEOUT_MAX_MIN} min). If the computer is busy, raise the check's time limit (${checkTimeLimitHint(c.kind ?? 'check')}) or the "Handoff budget cap (minutes)" in the same dialog; or unconfirm the check.${m ? ` ${loadAtTimeoutText(m)}` : ''}${output}`;
   }
-  return `"${c.name}" cannot run on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it runs. Fix the tool or the command, or unconfirm the check (Environments > Test copies > Tests and settings).`;
+  return `"${c.name}" cannot run on ${wsName}: ${c.summary || c.status}. It refused handoffs twice in a row (last on ${cardRef}): every card that hands off stays put until it runs. Fix the tool or the command, or unconfirm the check (Environments > Test copies > Tests and settings).${output}`;
 }
 
 /**

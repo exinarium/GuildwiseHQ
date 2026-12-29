@@ -3111,11 +3111,17 @@ they share one total (below).
   it; the refusal groups the findings as "In files this card changed" and "In other files", both blocking. A check that
   produced no verdict refuses too: `timeout`, and `error` (missing tool or script, with the "X: not found" line quoted;
   could not start; budget used up; output incomplete with no findings; a non-zero exit naming no file). The refusal names
-  the check, its command, the last 20 output lines for an error or timeout, the fix command, the log path, and what to do:
+  the check, its command, the last 20 output lines for an error or timeout (and, when the output is longer, its first 10
+  lines too), the fix command, the log path, and what to do:
   fix it, commit and hand off again, or `aom question --topic environment` when the check itself cannot run. A project with
   no confirmed check of a kind is unaffected, except for the built-in assistant pack check below. Error and timeout results are never cached; other results are cached per head.
   A package install through `aom devops install` in the worktree drops the cached results of the shifts working there
   (other worktrees keep theirs); a run already in flight finishes as it is and is not cached.
+  `aom checks rerun` does the same for the agent's own worktree (GWP-879): after a change outside git (an ignored folder
+  such as node_modules removed or reinstalled) the next handoff runs every check again, and its result decides as always.
+  It is refused while the checks are running. A refusal that came from the cache says so and names the command. An empty
+  commit is never needed. The "Handoff check ... cannot run" desk alert shows the first lines of the check's output (at
+  most 10 lines and 1500 characters, ANSI codes removed) when it produced any; without output the alert is unchanged.
 - **Assistant pack (GWP-120).** The assistant knowledge pack (`apps/server/src/assistant/pack`: `index.md` and `topics/*.md`) is
   generated from the in-app help articles (`apps/web/src/help/articles/`), `docs/assistant/topics/`,
   `docs/assistant/product-facts.md` and the generator itself (`pack-builder.ts`, `scripts/build-assistant-pack.ts`). A built-in

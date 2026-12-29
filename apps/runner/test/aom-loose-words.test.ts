@@ -327,3 +327,21 @@ describe('parser: values that used to fall out as loose words', () => {
     expect(t.sent[0]?.path).toContain('report');
   });
 });
+
+describe('aom checks rerun (GWP-879)', () => {
+  it('asks the runner to drop the cached check results and prints its answer', async () => {
+    const t = cli((m) =>
+      m === 'checks.rerun' ? { message: 'The cached handoff check results were dropped.' } : undefined,
+    );
+    expect(await t.run('checks', 'rerun')).toBe(0);
+    expect(t.sent).toEqual([expect.objectContaining({ method: 'checks.rerun', params: {} })]);
+    expect(t.out.join('')).toBe('The cached handoff check results were dropped.\n');
+  });
+
+  it('refuses another sub-command and sends nothing', async () => {
+    const t = cli(() => ({}));
+    expect(await t.run('checks')).toBe(1);
+    expect(t.err.join('')).toContain('usage: aom checks rerun');
+    expect(t.sent).toEqual([]);
+  });
+});

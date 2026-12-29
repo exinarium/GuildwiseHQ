@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -143,6 +143,136 @@ describe('a test environment for a card (rebaseCard)', () => {
     const r = await m.mgr.startEnv(m.payload('main', { cardWorktreePath: outside }));
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/not inside this runner/);
+  });
+});
+
+describe("a card of a repository that holds the plan's repository as a submodule (GWP-879)", () => {
+  const running: RunManager[] = [];
+  afterEach(async () => {
+    for (const m of running.splice(0)) {
+      for (const id of m.liveEnvIds()) await m.stop({ envId: id, reason: 'failed' });
+      m.shutdown();
+    }
+  });
+
+  it("runs the plan's install in the plan repository's own run worktree, never inside core/ of the card worktree", async () => {
+    // repository A (the plan's repository) is the submodule core/ of repository B (the card's repository)
+    const a = repoWithApp();
+    const b = makeRepo();
+    sh(b.clone, 'git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', a.origin, 'core']);
+    sh(b.clone, 'git', ['commit', '-m', 'core as a submodule']);
+    sh(b.clone, 'git', ['push', 'origin', 'main']);
+    const root = tmp();
+    const paths = runnerPaths(root);
+    mkdirSync(paths.worktrees, { recursive: true });
+    const clones = new Map([
+      [a.remoteNormalized, a.clone],
+      [b.remoteNormalized, b.clone],
+    ]);
+    const sent: Array<{ type: string; payload: Record<string, any> }> = [];
+    const mgr = new RunManager({
+      paths,
+      findRepo: async (remote: string) => {
+        const localPath = clones.get(remote);
+        return localPath ? { localPath } : undefined;
+      },
+      send: (type, payload) => sent.push({ type, payload }),
+      log: { info() {}, warn() {}, error() {} },
+      maxEnvironments: () => 3,
+      launcher: new ServiceLauncher({ noScope: true }),
+      portRange: () => ({ from: 45000, to: 45400 }),
+      timing: { waitMs: 8000, healthPollMs: 40, superviseMs: 80, logFlushMs: 60, stopGraceMs: 400 },
+    });
+    running.push(mgr);
+
+    // the card worktree of B, with core/ filled as a card shift has it
+    const wt = cardWorktree(b, paths.worktrees);
+    sh(wt, 'git', ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init']);
+    expect(existsSync(join(wt, 'core', 'server.js'))).toBe(true);
+
+    const [repoA, repoB] = [randomUUID(), randomUUID()];
+    const envId = randomUUID();
+    const port = await freePort();
+    const install =
+      'mkdir -p node_modules/.pnpm && : > node_modules/.modules.yaml && pwd > node_modules/.cwd';
+    const r = await mgr.startEnv({
+      envId,
+      projectId: randomUUID(),
+      projectKey: 'TOY',
+      projectName: 'Toy',
+      purpose: 'test' as const,
+      requestId: randomUUID(),
+      sources: [
+        { repoId: repoA, name: 'guildwise-core', remoteUrlNormalized: a.remoteNormalized, branch: 'main' },
+        { repoId: repoB, name: 'cloud', remoteUrlNormalized: b.remoteNormalized, branch: 'aom/toy-1-card' },
+      ],
+      services: [],
+      portRange: { from: 45000, to: 45400 },
+      ttlAt: new Date(Date.now() + 3600_000).toISOString(),
+      allowDocker: false,
+      rebaseCard: { repoId: repoB, baseBranch: 'main', cardWorktreePath: wt },
+      replay: {
+        planId: randomUUID(),
+        version: 1,
+        plan: {
+          version: 1,
+          repos: [],
+          setup: [
+            {
+              name: 'install',
+              repoId: repoA,
+              cwd: '.',
+              cmd: ['sh', '-c', install],
+              timeoutSec: 60,
+              when: 'always',
+            },
+          ],
+          services: [
+            {
+              name: 'app',
+              repoId: repoA,
+              cwd: '.',
+              cmd: ['node', 'server.js'],
+              env: {},
+              ports: [{ name: 'http', default: port, envVar: 'PORT', url: 'http://localhost:${port}/' }],
+              health: { kind: 'http', url: 'http://127.0.0.1:${port}/' },
+              startTimeoutSec: 20,
+              after: [],
+              docker: false,
+            },
+          ],
+          notes: '',
+        },
+        buildHash: null,
+      },
+    } as never);
+    expect(r).toEqual({ ok: true });
+    await waitUntil(
+      () =>
+        sent.some(
+          (s) =>
+            (s.type === 'run.status' && s.payload.envId === envId && s.payload.state === 'healthy') ||
+            s.type === 'run.replay.failed',
+        ),
+      30_000,
+      'the plan to be replayed',
+    );
+    expect(sent.find((s) => s.type === 'run.replay.failed')).toBeUndefined();
+
+    // the step ran in A's own run worktree, under run-<env>, outside the card worktree
+    const { pathMap } = await mgr.buildGuides(envId);
+    const runA = pathMap.find((s) => s.repoId === repoA)?.worktreePath as string;
+    expect(runA).toContain(`run-${envId.slice(0, 8)}`);
+    expect(runA.startsWith(wt)).toBe(false);
+    expect(existsSync(join(runA, 'node_modules', '.modules.yaml'))).toBe(true);
+    const ranIn = readFileSync(join(runA, 'node_modules', '.cwd'), 'utf8').trim();
+    expect(realpathSync(ranIn)).toBe(realpathSync(runA));
+
+    // nothing was created inside core/ (or anywhere) of the card worktree
+    expect(existsSync(join(wt, 'core', 'node_modules'))).toBe(false);
+    expect(existsSync(join(wt, 'node_modules'))).toBe(false);
+    expect(sh(join(wt, 'core'), 'git', ['status', '--porcelain', '--ignored'])).toBe('');
+    expect(sh(wt, 'git', ['status', '--porcelain', '--ignored'])).toBe('');
   });
 });
 

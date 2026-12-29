@@ -467,6 +467,7 @@ export const AOM_LOOSE_WORDS: Readonly<Record<string, LooseWords>> = {
   'ceo-permission-mcp': 'free', // internal hook: never refused
   'browser-mcp': 'free', // internal hook: never refused
   'doc file': 0,
+  'checks rerun': 0,
   card: 1, // `aom card <REF>` (a BA task)
   'card create': 0,
   'card update': 1,
@@ -2824,6 +2825,14 @@ const VERBS: Record<string, Verb> = {
     ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r)}\n`);
     return 0;
   },
+  // `aom checks rerun`: the next handoff runs every handoff check again at this commit (after a change outside git).
+  checks: async (ctx, p) => {
+    if (p.positionals[0] !== 'rerun') throw new UsageError('usage: aom checks rerun');
+    const r = await rpc(ctx, 'checks.rerun', {});
+    const message = (r as { message?: unknown } | null)?.message;
+    ctx.io.out(`${typeof message === 'string' ? message : JSON.stringify(r)}\n`);
+    return 0;
+  },
   card: async (ctx, p) => {
     const sub = p.positionals[0];
     if (sub === 'create' || sub === 'update' || sub === 'specify') return cardDraft(ctx, p, sub);
@@ -4556,6 +4565,7 @@ export const USAGE = `usage: aom <verb> [options]
   card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers, open cards that change the same files (overlaps) (look here before you ask)
   block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
+  checks rerun                               the next handoff runs every handoff check again at this commit (after a change outside git, such as a removed or reinstalled node_modules; never make an empty commit for it)
   plan --note "<text>"                       planner: hand the card to the architect with the planning note
   group set <id> [--card <REF>] | group clear [--card <REF>]   planner/architect/BA: put an open card in a group (one builder works a group in order) or take it out
   brief --text "<text>"                      planner/architect/BA: write the Card Brief of this card for the builder (about 2000 characters at most)
