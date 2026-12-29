@@ -411,4 +411,25 @@ describe('R18-S: the states the runner decides locally', () => {
     await r.waitFor('welcome');
     expect(await localAuthority()).toMatchObject({ cli, shortCli: 'guildwise-runner' });
   });
+
+  it('keeps the short command after the runner exits (only the short one), and a hello without it clears it', async () => {
+    r.close();
+    r = await FakeRunner.connect(w.baseUrl, w.runnerToken);
+    const cli = 'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner';
+    r.send('hello', helloWith({ local: { cli, shortCli: 'guildwise-runner-uat' } }));
+    await r.waitFor('welcome');
+    expect(
+      (await q('SELECT runner_short_cli FROM workstations WHERE id=$1', [w.workstationId]))[0]?.runner_short_cli,
+    ).toBe('guildwise-runner-uat');
+    r.close();
+    await until(async () => !w.t.app.ctx.services.runners.isOnline(w.workstationId), 3000, 'offline');
+    expect(await localAuthority()).toMatchObject({ cli: null, shortCli: 'guildwise-runner-uat' });
+
+    r = await FakeRunner.connect(w.baseUrl, w.runnerToken);
+    r.send('hello', helloWith({}));
+    await r.waitFor('welcome');
+    expect(
+      (await q('SELECT runner_short_cli FROM workstations WHERE id=$1', [w.workstationId]))[0]?.runner_short_cli,
+    ).toBeNull();
+  });
 });
