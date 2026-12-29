@@ -107,7 +107,7 @@ export class CiLogHub {
         : {
             kind: 'failed',
             error: msg.error ?? 'unreadable',
-            message: msg.message ?? 'the workstation could not read the log',
+            message: msg.message ?? 'the computer could not read the log',
           };
     for (const w of p.waiters) w(answer);
   }

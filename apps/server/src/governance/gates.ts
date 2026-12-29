@@ -17,6 +17,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 
 /** After a rejection the same ask is not raised again for this long (the agent is told, and does not nag). */
 const REJECTED_QUIET_MS = 3600_000;
@@ -53,7 +54,7 @@ export async function setAgentGate(
     if (a.role_key === 'ceo')
       throw badRequest(
         'ceo_policy',
-        'the CEO keeps its own policy (Settings > CEO): gates do not apply to it',
+        `${a.name} keeps a policy of their own, on ${a.name}'s page: gates do not apply to a CEO`,
       );
     const info = GATE_INFO[req.actionClass];
     if (info.enforcement === 'always')
@@ -70,7 +71,7 @@ export async function setAgentGate(
       if (!c?.ok)
         throw unprocessable(
           'runner_too_old',
-          'update the runner on this agent’s workstation (0.1.60 or newer) to gate pack scripts',
+          'update the Guildwise app on this agent’s computer (0.1.60 or newer) to gate pack scripts',
         );
     }
     const had = await isGated(tx, agentId, req.actionClass);

@@ -21,6 +21,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { DESK_VISIBLE, IS_CEO_DECISION_SQL, UNREVIEWED_CEO_DECISION_SQL } from '../queries/desk.ts';
 import { carrierProject } from './carrier.ts';
 import { acceptCompensation } from './compensation.ts';
@@ -174,7 +175,7 @@ async function lockDecision(tx: Tx, user: AuthSession['user'], id: string): Prom
   );
   if (!item) throw notFound('desk item not found');
   if (!isOrgManager({ orgRole: await orgRoleOf(tx, user.id, item.org_id) }))
-    throw forbidden('only an Owner or Admin can review the CEO decisions');
+    throw forbidden(`only an Owner or Admin can review the decisions of ${await ceoName(tx, item.org_id)}`);
   if (item.subkind === CEO_DECISION_SUBKIND) {
     if (item.status !== 'open') throw conflict('already_resolved', `this item is already ${item.status}`);
   } else if (item.data?.acknowledgedAt || item.data?.correction)
@@ -308,7 +309,7 @@ export async function acknowledgeAllCeoDecisions(
 ): Promise<number> {
   return withAppendTx(ctx.pool, async (tx) => {
     if (!isOrgManager({ orgRole: await orgRoleOf(tx, user.id, orgId) }))
-      throw forbidden('only an Owner or Admin can review the CEO decisions');
+      throw forbidden(`only an Owner or Admin can review the decisions of ${await ceoName(tx, orgId)}`);
     const items = await rows(
       tx,
       `SELECT d.* FROM desk_items d WHERE d.org_id=$2 AND ${DESK_VISIBLE} AND ${UNREVIEWED_CEO_DECISION_SQL}

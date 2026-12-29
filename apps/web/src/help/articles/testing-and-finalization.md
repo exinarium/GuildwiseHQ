@@ -20,7 +20,7 @@ If tests fail:
 - The bug goes to a builder, then Review, on the same branch.
 - Once the fix has passed review, the original card is tested again.
 
-Testers use browsers (Playwright and Chromium). Their sandbox allows Unix sockets so browsers work, but other system access is blocked.
+Testers use browsers (Playwright and Chromium). Their private space allows Unix sockets so browsers work, but other system access is blocked.
 
 Playwright's test output folders (`test-results/`, `playwright-report/`, `blob-report/`) are discarded after the shift and never committed to your repository.
 
@@ -49,11 +49,11 @@ Agents work on a card branch of their own. In each project's settings, **How fin
 With **expert mode** on (Settings), each card also has its own **completion action**, which only you change (the BA never does):
 
 - **Commit and push to the working branch**: no pull request. The card's branch is merged into the working branch and the working branch is pushed. Small cards go straight in; large cards wait for your approval on the desk (**Approve merge**).
-- **Pull request**: push the card branch to the git host and open a pull request into the working branch (the main branch when you use one branch), when the workstation is connected to the host, or ask the desk if it cannot.
+- **Pull request**: push the card branch to the git host and open a pull request into the working branch (the main branch when you use one branch), when the computer is connected to the host, or ask the desk if it cannot.
 
-A card branch only reaches the git host when the work goes out as a pull request; with **Commit and push to the working branch** it stays on the workstation.
+A card branch only reaches the git host when the work goes out as a pull request; with **Commit and push to the working branch** it stays on the computer.
 
-When the working branch is not the main branch, the project owner opens the pull request that carries the work to the main branch from the repository's row in the project settings (**Open pull request: develop to main**); a runner on a workstation that has the repository opens it through the git host.
+When the working branch is not the main branch, the project owner opens the pull request that carries the work to the main branch from the repository's row in the project settings (**Open pull request: develop to main**); a Guildwise app on a computer that has the repository opens it through the git host.
 
 After the action, the branch is removed and the card moves to Done. If the card's changes clash with other work on the way in, the DevOps engineer tries to fix that first (see [When two branches conflict](/help/devops-and-hygiene#conflicts)).
 
@@ -69,7 +69,7 @@ If you know git and want the details, open **Settings** and tick **Show me branc
 - the **Completion action** per card (see above);
 - branch names and commit details on cards;
 - **Mark merged** on the phase page (see [Phases and follow-ups](/help/phases#phase-done));
-- the folder questions in the workstation installer.
+- the folder questions in the computer setup.
 
 ## Manual QA {#manual-qa}
 
@@ -77,13 +77,13 @@ After a card is finalized it goes to **QA** (when the project has it on, which i
 
 ## Full suite and regression {#full-suite}
 
-After finalization, a **full suite** card is created. The runner on your computer runs the entire E2E suite as a job, in batches, on a test copy of the commit outside the agents' sandbox. It has no shift time limit and can take hours; it ends as **timed out** after 240 minutes by default, with the partial results kept, and is never shown as passed. Batches that need Docker run only when the project and the computer allow Docker; otherwise they are listed as **not run: no Docker** and the rest still runs. A batch that fails does not stop the next one. The project's **Settings** show the batch in progress, the counts so far and, at the end, every batch and what did not run. When the job is final a tester reads the results, without rerunning anything: a test-side failure (a flaky test, data or environment) is reported as not filed; a genuine bug becomes a new bug card and you get a notice. These failures do not block merges.
+After finalization, a **full suite** card is created. The Guildwise app on your computer runs the entire E2E suite as a job, in batches, on a test copy of the commit outside the agents' private space. It has no shift time limit and can take hours; it ends as **timed out** after 240 minutes by default, with the partial results kept, and is never shown as passed. Batches that need Docker run only when the project and the computer allow Docker; otherwise they are listed as **not run: no Docker** and the rest still runs. A batch that fails does not stop the next one. The project's **Settings** show the batch in progress, the counts so far and, at the end, every batch and what did not run. When the job is final a tester reads the results, without rerunning anything: a test-side failure (a flaky test, data or environment) is reported as not filed; a genuine bug becomes a new bug card and you get a notice. These failures do not block merges.
 
 If you do not want these extra cards, open the project's **Settings**, find **Full test run after each card** and untick **Run the full end-to-end test suite after each finished card**. It is on by default. The project Owner and the organization's Owners and Admins can change it; everyone else sees it read-only. Turning it off only stops new suite cards; the normal testing of every card stays as it is.
 
 To run a regression suite, open the project's board and click **Run regression**, pick the **Platform** (Web, Mobile or Both) and click **Run**. One regression card per platform is queued for the testers. The button only appears on projects with a test stage.
 
-On a regression or full suite card the runner runs the confirmed unit suites in full only when **Unit suites** is on in **What the regression runs** (below; off by default). Every failing test file becomes a bug card for a builder. The same failure is not filed again when you run the suite again.
+On a regression or full suite card the Guildwise app runs the confirmed unit suites in full only when **Unit suites** is on in **What the regression runs** (below; off by default). Every failing test file becomes a bug card for a builder. The same failure is not filed again when you run the suite again.
 
 ### What the regression runs {#regression-scope}
 
@@ -107,8 +107,8 @@ Before a regression files a bug card for a failing **unit test file**, the serve
 - **Only on the computer.** When CI ran the same file on the same commit, it passed and skipped nothing, no card is filed. The failure is listed under **Only on the computer** with a link to the CI run, with counts of filed failures, failures only on the computer and failures not filed, below the **Excluded** list.
 - **Filed cards say why.** A filed card carries one line: *CI also failed*, *CI does not run this test* (also when CI skipped part of the file) or *no CI result for this commit* (CI still running, never run, or not readable).
 - **Always filed.** End-to-end failures, unit suites that gave no result, and any failure with a missing or ambiguous CI result are filed.
-- **The run stays failed** when only sandbox-only failures remain, and the regression loop does not wait on bug cards that do not exist.
-- Only unit-suite failures can be sandbox only, so this matters only when **Unit suites** is on in What the regression runs. If CI never ran on the commit, start `ci.yml` by hand on it and run the regression again.
+- **The run stays failed** when the only failures left are ones that happen only in the private space, and the regression loop does not wait on bug cards that do not exist.
+- Only unit-suite failures can happen only in the private space, so this matters only when **Unit suites** is on in What the regression runs. If CI never ran on the commit, start `ci.yml` by hand on it and run the regression again.
 
 ## Unit suites after each merge {#post-merge-units}
 

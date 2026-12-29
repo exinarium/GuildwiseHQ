@@ -196,10 +196,12 @@ describe('retiring a ledger entry', () => {
     expect(retired[0]).toEqual({ url: `/api/ledger/${ID(20)}/retire`, body: { reason: 'one-off order' } });
     // retired entries leave the default list
     await waitFor(() => expect(screen.queryByText('Working Branch')).toBeNull());
-    // and come back, greyed out with the reason, behind the filter
+    // and come back, marked Retired with the reason, behind the filter
     await user.click(screen.getByRole('button', { name: 'Show retired' }));
     const row = (await screen.findAllByTestId('ledger-entry')).find((r) => r.dataset.retired === 'true');
     expect(row).toBeDefined();
+    // not dimmed with opacity: the text keeps its contrast, the badge says it is retired
+    expect((row as HTMLElement).className).not.toMatch(/opacity-/);
     expect(within(row as HTMLElement).getByTestId('ledger-retired')).toBeInTheDocument();
     expect(within(row as HTMLElement).getByTestId('ledger-retired-reason')).toHaveTextContent(
       'one-off order',

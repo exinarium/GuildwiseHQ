@@ -590,8 +590,8 @@ async function requireAccountsRunner(
     throw conflict(
       'runner_too_old',
       other
-        ? `update the runner to ${integrationKind(kindId)?.minRunner ?? 'the latest version'} or newer to sign in to ${integrationKind(kindId)?.label ?? kindId} from here`
-        : `update the runner to ${integrationKind(kindId)?.minRunnerForInstance ?? 'the latest version'} or newer to use a named Claude account from here`,
+        ? `update the Guildwise app to ${integrationKind(kindId)?.minRunner ?? 'the latest version'} or newer to sign in to ${integrationKind(kindId)?.label ?? kindId} from here`
+        : `update the Guildwise app to ${integrationKind(kindId)?.minRunnerForInstance ?? 'the latest version'} or newer to use a named Claude account from here`,
     );
 }
 
@@ -611,11 +611,14 @@ async function gate(
   const kind = integrationKind(kindId);
   if (!kind) throw unprocessable('invalid_integration_request', 'unknown integration');
   if (!ctx.services.runners.isOnline(workstationId))
-    throw conflict('workstation_offline', 'this workstation is offline: start its runner and try again');
+    throw conflict(
+      'workstation_offline',
+      'this computer is offline: start the Guildwise app on it and try again',
+    );
   if (!integrationsSupportedBy(w.integrations_version, kind))
     throw conflict(
       'runner_too_old',
-      `update the runner to ${kind.minRunner} or newer to connect this from here; until then run: ${integrationCli(kind, instance, ctx.services.runners.get(workstationId)?.local)}`,
+      `update the Guildwise app to ${kind.minRunner} or newer to connect this from here; until then run: ${integrationCli(kind, instance, ctx.services.runners.get(workstationId)?.local)}`,
     );
   await requireAccountsRunner(ctx, workstationId, kindId, instance);
   if (keyId !== undefined) {
@@ -623,7 +626,7 @@ async function gate(
     if (!k || k.keyId !== keyId)
       throw conflict(
         'runner_key_changed',
-        "the runner's key changed: reload the page and enter the values again",
+        "the Guildwise app's key changed: reload the page and enter the values again",
       );
   }
   return w;
@@ -864,9 +867,15 @@ async function requestAction(
   if (!kind) throw unprocessable('invalid_integration_request', 'unknown integration');
   assertNotOrgApp(body.kind);
   if (!ctx.services.runners.isOnline(workstationId))
-    throw conflict('workstation_offline', 'this workstation is offline: start its runner and try again');
+    throw conflict(
+      'workstation_offline',
+      'this computer is offline: start the Guildwise app on it and try again',
+    );
   if (!integrationsSupportedBy(w.integrations_version, kind))
-    throw conflict('runner_too_old', `update the runner to ${kind.minRunner} or newer to do this from here`);
+    throw conflict(
+      'runner_too_old',
+      `update the Guildwise app to ${kind.minRunner} or newer to do this from here`,
+    );
   await requireAccountsRunner(ctx, workstationId, body.kind, body.instance);
   await withAppendTx(ctx.pool, async (tx) => {
     if (await one(tx, 'SELECT 1 AS x FROM integration_requests WHERE id=$1', [body.requestId]))

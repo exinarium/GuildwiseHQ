@@ -276,7 +276,7 @@ export class SessionTurns {
       }
       const workstationId: string | undefined =
         req.workstationId ?? agent?.workstation_id ?? t.workstation_id ?? undefined;
-      if (!workstationId) throw conflict('no_workstation', 'this session has no workstation: set one first');
+      if (!workstationId) throw conflict('no_workstation', 'this session has no computer: set one first');
       // The workstation must belong to a member of this organization and serve it, and the turn runs with its owner's logins and
       // provider keys: only the actor's own, the session creator's or the facilitating agent's workstation. A direct-model turn
       // spends the owner's provider keys, so it needs the actor's own workstation (or the agent's, with the agent's own model).
@@ -287,14 +287,14 @@ export class SessionTurns {
         agentWorkstationIds: agentWs,
       }).catch((err) => {
         if (err instanceof HttpError && err.status === 400)
-          throw conflict('no_workstation', 'the workstation of this session is not available');
+          throw conflict('no_workstation', 'the computer of this session is not available');
         throw err;
       });
       if (choice.runtime === DIRECT_RUNTIME && owned.userId !== userId && !(owned.viaAgent && !req.model))
         throw new HttpError(
           403,
           'workstation_not_yours',
-          'a direct-model turn spends the keys of the workstation owner: run it on your own workstation',
+          'a direct-model turn spends the keys of the computer’s owner: run it on your own computer',
         );
       // A model the owner (or the Boardroom's defaults) picked must be one this workstation can run: its runtime is there and, for a
       // direct model, its provider has a key stored on that machine. Refused now, with the reason, rather than hanging in the queue.

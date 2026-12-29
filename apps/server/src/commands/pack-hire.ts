@@ -254,7 +254,7 @@ export async function hireFromPack(
   if (!reader)
     throw conflict(
       'no_workstation',
-      'no workstation that holds this pack is online: start your runner (the persona text is read from it)',
+      'no computer that holds this pack is online: start the Guildwise app on yours (the persona text is read from it)',
     );
   const requestId = randomUUID();
   await withAppendTx(ctx.pool, async (tx) => {
@@ -687,7 +687,7 @@ export async function startRoleReview(ctx: Ctx, who: Who, roleKey: string): Prom
   if (!isTrustedRow(p) || p.pinned_sha !== o.sha)
     throw conflict('offer_stale', 'the pack changed again: this offer is out of date');
   const reader = await readerFor(ctx, p, undefined);
-  if (!reader) throw conflict('no_workstation', 'no workstation that holds this pack is online');
+  if (!reader) throw conflict('no_workstation', 'no computer that holds this pack is online');
   const requestId = randomUUID();
   await withAppendTx(ctx.pool, async (tx) => {
     await exec(

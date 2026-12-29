@@ -267,7 +267,7 @@ function Entry({ e }: { e: LedgerEntry }) {
       data-testid="ledger-entry"
       data-scope={e.scope}
       data-retired={retired ? 'true' : undefined}
-      className={`px-4 py-4 ${retired ? 'opacity-60' : ''} ${linked ? 'bg-brand-soft ring-2 ring-brand' : ''}`}
+      className={`px-4 py-4 ${linked ? 'bg-brand-soft ring-2 ring-brand' : ''}`}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
         <Badge tone={e.scope === 'standing_order' ? 'amber' : e.scope === 'decision' ? 'blue' : 'violet'}>

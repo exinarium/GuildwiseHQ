@@ -82,7 +82,7 @@ async function projectTarget(db: Queryable, projectId: string, targetId: string)
 
 function requireSigning(t: Row): DeployTargetSigning {
   const s = targetSigning(t);
-  if (!s) throw conflict('signing_not_configured', `${t.name} has no runner signing key`);
+  if (!s) throw conflict('signing_not_configured', `${t.name} has no signing key for the Guildwise app`);
   return s;
 }
 
@@ -98,7 +98,8 @@ export async function setTargetSigning(
   return withAppendTx(ctx.pool, async (tx) => {
     const t = await liveTargetRow(tx, targetId);
     const p = await loadVisibleProject(tx, user.id, t.project_id);
-    if (p.my_role !== 'owner') throw forbidden("only the project owner sets a target's runner signing key");
+    if (p.my_role !== 'owner')
+      throw forbidden("only the project owner sets a target's signing key for the Guildwise app");
     const before = targetSigning(t);
     let signing: DeployTargetSigning | null = null;
     if (req.signing) {
@@ -339,7 +340,7 @@ export async function prepareReleaseArtefact(
       if (req.repackage !== true)
         throw conflict(
           ARTEFACT_KEPT_FOR_ROLLBACK,
-          `the runner of ${release.version} is kept signed for a rollback of ${t.name}, so it is not packaged again. Only if the workstation that deploys ${t.name} lost its files, package it again on purpose (repackage); it then needs a new signature before it deploys`,
+          `the Guildwise app of ${release.version} is kept signed for a rollback of ${t.name}, so it is not packaged again. Only if the computer that deploys ${t.name} lost its files, package it again on purpose (repackage); it then needs a new signature before it deploys`,
         );
       repackage = true;
     }
@@ -349,7 +350,7 @@ export async function prepareReleaseArtefact(
     return { commandId: pending?.id as string, releaseId: release.id, state: 'preparing' };
   await closeIfExpired(ctx, pending);
   const vault = await projectVault(ctx.pool, projectId);
-  if (!vault) throw conflict('no_vault', 'the project has no vault, so no workstation can deploy it');
+  if (!vault) throw conflict('no_vault', 'the project has no vault, so no computer can deploy it');
   const ws = await deployWorkstation(ctx.pool, project, vault, t);
   if ('error' in ws) throw conflict(ws.reason ?? 'no_workstation', ws.error);
   const repo = await one<{ remote_url_normalized: string | null }>(
@@ -537,20 +538,26 @@ export async function requestWorkstationSignature(
   if (!a)
     throw conflict(
       ARTEFACT_NOT_PREPARED,
-      `the runner of ${release.version} is not packaged for ${t.name} yet`,
+      `the Guildwise app of ${release.version} is not packaged for ${t.name} yet`,
     );
   if (await signatureFor(ctx.pool, req.releaseId, t.id, s.keyId, a.artefact_sha256))
-    throw conflict('already_signed', `the runner of ${release.version} for ${t.name} is signed already`);
+    throw conflict(
+      'already_signed',
+      `the Guildwise app of ${release.version} for ${t.name} is signed already`,
+    );
   const pending = await latestCommand(ctx.pool, 'release.sign', req.releaseId, t.id, a.artefact_sha256);
   if (open(pending, ctx.clock.now())) return { commandId: pending?.id as string, state: 'signing' };
   await closeExpiredSign(ctx, pending, req.releaseId, t.id);
   if (!a.workstation_id)
-    throw conflict('no_workstation', 'the workstation that packaged the runner is not known');
+    throw conflict('no_workstation', 'the computer that packaged the Guildwise app is not known');
   const ws = await one(ctx.pool, `SELECT id FROM workstations WHERE id=$1 AND status='active'`, [
     a.workstation_id,
   ]);
   if (!ws)
-    throw conflict('no_workstation', 'the workstation that packaged the runner is gone: package it again');
+    throw conflict(
+      'no_workstation',
+      'the computer that packaged the Guildwise app is gone: package it again',
+    );
   const commandId = await queueSign(ctx, ctx.pool, t, s, a, release.repo_id, project, ws.id);
   void Promise.resolve(ctx.services.gateway.deliverPending(ws.id)).catch(() => undefined);
   return { commandId, state: 'signing' };
@@ -697,12 +704,12 @@ export async function uploadReleaseSignature(
     if (!a)
       throw conflict(
         ARTEFACT_NOT_PREPARED,
-        `the runner of ${release.version} is not packaged for ${t.name} yet`,
+        `the Guildwise app of ${release.version} is not packaged for ${t.name} yet`,
       );
     if (req.artefactSha256 && req.artefactSha256 !== a.artefact_sha256)
       throw conflict(
         ARTEFACT_CHANGED,
-        `the runner for ${t.name} was packaged again since that manifest was downloaded (now sha256 ${String(a.artefact_sha256).slice(0, 12)}…): download it again and sign that`,
+        `the Guildwise app for ${t.name} was packaged again since that manifest was downloaded (now sha256 ${String(a.artefact_sha256).slice(0, 12)}…): download it again and sign that`,
       );
     const v = checkSignature(s, a, req.minisig);
     if (!v.ok) throw new HttpError(422, v.code, v.message);

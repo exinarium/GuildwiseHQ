@@ -57,7 +57,7 @@ async function localComputer(db: Queryable, userId: string, workstationId: strin
   if (!((w.caps ?? []) as string[]).includes(LOCAL_REPO_CAPABILITY))
     throw conflict(
       'runner_outdated',
-      'the runner on that computer is too old to keep code on it; update it first',
+      'the Guildwise app on that computer is too old to keep code on it; update it first',
     );
   return w;
 }

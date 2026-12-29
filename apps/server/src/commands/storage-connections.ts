@@ -79,9 +79,15 @@ async function gate(ctx: Ctx, user: AuthSession['user'], orgId: string, id: stri
   const c = await ownConnection(ctx, orgId, id);
   await ownWorkstation(ctx, user.id, c.workstation_id);
   if (!ctx.services.runners.isOnline(c.workstation_id))
-    throw conflict('workstation_offline', 'this workstation is offline: start its runner and try again');
+    throw conflict(
+      'workstation_offline',
+      'this computer is offline: start the Guildwise app on it and try again',
+    );
   if (!(await supportsStorage(ctx, c.workstation_id)))
-    throw conflict('runner_too_old', 'update the runner on this workstation to connect storage from here');
+    throw conflict(
+      'runner_too_old',
+      'update the Guildwise app on this computer to connect storage from here',
+    );
   return c;
 }
 
@@ -141,7 +147,7 @@ export async function createStorageConnection(
 ): Promise<StorageConnectionDto> {
   await ownWorkstation(ctx, user.id, body.workstationId);
   if (!(await supportsStorage(ctx, body.workstationId)))
-    throw conflict('runner_too_old', 'update the runner on this workstation to use storage connections');
+    throw conflict('runner_too_old', 'update the Guildwise app on this computer to use storage connections');
   const id = randomUUID();
   await withAppendTx(ctx.pool, async (tx) => {
     await ctx.store.append(

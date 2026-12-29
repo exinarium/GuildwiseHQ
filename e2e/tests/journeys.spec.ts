@@ -310,7 +310,8 @@ test('cancel an instance from its page', async () => {
   await page.getByRole('button', { name: 'Cancel journey' }).click();
   await expect(page.getByText('cancelled', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Finished')).toBeVisible();
-  expect((await getInstance(instanceId)).status).toBe('cancelled');
+  // the page already shows "cancelled" for the step's cancelled card: the instance itself follows a moment later
+  await expect.poll(async () => (await getInstance(instanceId)).status).toBe('cancelled');
 });
 
 test('the shared record holds only status, step, timestamps and references, never answers or document content', async () => {

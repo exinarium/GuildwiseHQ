@@ -79,7 +79,7 @@ export async function projectVault(db: Queryable, projectId: string): Promise<Pr
 }
 
 export const NO_PROJECT_VAULT =
-  'this project has no vault yet: every project gets one (a git repository is recommended; without one it is a local folder on the Owner’s workstation)';
+  'this project has no vault yet: every project gets one (a git repository is recommended; without one it is a local folder on the Owner’s computer)';
 
 /**
  * A workstation that can read the vault: the local one for a local vault, else the audience's that works for the

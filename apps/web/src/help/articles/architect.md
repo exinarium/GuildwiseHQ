@@ -9,7 +9,7 @@ The **architect** is a senior agent (the most capable model) that thinks before 
 
 ## Turning it on {#turning-it-on}
 
-1. **Hire an architect** (Agents, Hire agent, role Architect). It costs more per shift than a builder.
+1. **Hire an architect** (Team, Hire agent, role Architect). It costs more per shift than a builder.
 2. Open the project's settings, **Architect**, tick **Investigate & design before build on new cards** and **Save**. Without an architect the page and your desk warn you: cards would wait in the **Design** column.
 
 On a card, **Investigate & design before build** overrides the project: off for a typo, on when the approach is uncertain. A card can be changed until its investigation has started.
@@ -34,17 +34,17 @@ Without a size unit nothing is estimated and no verdict is given. See [the size 
 
 ## Where the report goes {#report-location}
 
-By default a markdown file in the repository, `docs/investigations/<ref>-<title>.md`, merged with the card. In the **Architect** settings you can change the folder or choose the **knowledge vault** instead (nothing is committed; the card finishes without a merge). A card can name its own **Report path**, or `vault:<path>`. The runner refuses a report that contains a secret.
+By default a markdown file in the repository, `docs/investigations/<ref>-<title>.md`, merged with the card. In the **Architect** settings you can change the folder or choose the **knowledge vault** instead (nothing is committed; the card finishes without a merge). A card can name its own **Report path**, or `vault:<path>`. The Guildwise app refuses a report that contains a secret.
 
 ## Merge the latest main branch first {#merge-main}
 
-When a repository has a main branch and a different working branch, the runner merges main into the working branch before work starts (on by default; a project or card can switch it off). If the working branch is protected or changed meanwhile, the card branch takes the merge. A **conflict** is resolved by the architect; on a card without one the merge is skipped with a note on the card and your desk. At the start of a shift a conflicted file joins what the architect may change, so it can resolve it. A conflict in a path it cannot change, or a merge it starts later with `aom git merge-main` that conflicts outside its write scope, is undone: the worktree is left as it was, the paths are named on the card, and the merge is tried again at the next architect shift.
+When a repository has a main branch and a different working branch, the Guildwise app merges main into the working branch before work starts (on by default; a project or card can switch it off). If the working branch is protected or changed meanwhile, the card branch takes the merge. A **conflict** is resolved by the architect; on a card without one the merge is skipped with a note on the card and your desk. At the start of a shift a conflicted file joins what the architect may change, so it can resolve it. A conflict in a path it cannot change, or a merge it starts later with `aom git merge-main` that conflicts outside its write scope, is undone: the worktree is left as it was, the paths are named on the card, and the merge is tried again at the next architect shift.
 
 ## What the architect may touch {#access}
 
-- It **writes** only documentation and its report; the runner checks this after each shift.
-- It **reads** the card's repository and every repository of the organization's projects cloned on its workstation, read-only, secret files blocked. The workstation's owner can also set an **organisation source folder** (see below): every git repository under it is readable too.
-- It **never pushes** itself: the runner publishes the card branch for it.
+- It **writes** only documentation and its report; the Guildwise app checks this after each shift.
+- It **reads** the card's repository and every repository of the organization's projects cloned on its computer, read-only, secret files blocked. The computer's owner can also set an **organisation source folder** (see below): every git repository under it is readable too.
+- It **never pushes** itself: the Guildwise app publishes the card branch for it.
 - It may design a card before the cards it depends on have *landed* (merged into the working branch, even while they wait in Manual QA): it works in a read-only copy of the working branch, writes down its assumptions, and reviews them in a short follow-up shift once the dependencies have landed. Only then does the card go to build.
 
 ### Waits between cards {#dependency-kinds}
@@ -53,9 +53,9 @@ Every dependency has a kind, shown on the card's **Depends on** panel. **Needs t
 
 ## Organisation source folder {#source-folder}
 
-Open **Workstations**, expand your workstation and find the row **Organisation source folder** (only the workstation's owner sees it; it is set per organization, for the one you are working in). The architect may read every repository in the folder, read-only; secret files stay blocked.
+Open **Computers**, expand your computer and find the row **Organisation source folder** (only the computer's owner sees it; it is set per organization, for the one you are working in). The architect may read every repository in the folder, read-only; secret files stay blocked.
 
-- Pick one of the folders the workstation offers, or type a path, then press **Set folder**. **Clear** removes it.
+- Pick one of the folders the computer offers, or type a path, then press **Set folder**. **Clear** removes it.
 - The row shows the folder (or "not set"), how many repositories it holds and whether it is **ok** or **invalid**, with the reason.
-- The workstation checks the folder itself and can refuse it: it must sit inside one of its repository folders (not be that folder), and never be your home folder, the runner's own folder or a credentials folder such as `~/.ssh`.
+- The computer checks the folder itself and can refuse it: it must sit inside one of its repository folders (not be that folder), and never be your home folder, the Guildwise app's own folder or a credentials folder such as `~/.ssh`.
 - The same can be done on the machine with `guildwise-runner org-folder set|clear|list`.

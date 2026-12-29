@@ -5,6 +5,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, INTAKER, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { expectNotOnDesk, openDeskItem } from '../support/ui.ts';
 import { git } from '../support/vault.ts';
 
 // M7: BA intake, the escalation chain and BA finalize (docs/PLAN.md M7 AC). One user, one runner (mock runtime), projects
@@ -334,6 +335,7 @@ test('AC escalation: a builder question is answered by a senior builder or the B
   expect(answer[0]?.body).toContain('mock answer');
 
   await page.goto('/desk');
+  await expectNotOnDesk(page, `Mock question for ${c.ref}?`);
   await expect(page.getByRole('article', { name: `Mock question for ${c.ref}?` })).toHaveCount(0);
   await page.goto('/desk/history');
   const closed = page.getByTestId(`desk-history-${item.id}`);
@@ -359,7 +361,7 @@ test('AC escalation: when nobody up the chain can answer, the question reaches t
   expect(steps.at(-1)).toBe('desk');
 
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: `Mock question for ${c.ref}?` });
+  const el = await openDeskItem(page, `Mock question for ${c.ref}?`);
   await expect(el).toBeVisible();
   const trail = el.getByTestId('escalation-trail');
   await expect(trail).toContainText('Ben (ba)');

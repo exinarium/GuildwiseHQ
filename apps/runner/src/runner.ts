@@ -7104,7 +7104,7 @@ export class Runner {
     const remote = this.remoteOfRepo(p.repoId);
     const repo = remote ? await this.findRepo(remote) : undefined;
     if (!repo)
-      throw new Error(`repository ${p.repoId} has no clone on this workstation that the runner knows of`);
+      throw new Error(`repository ${p.repoId} has no clone on this computer that the Guildwise app knows of`);
     const r = await prepareRelease({
       payload: p,
       repoPath: repo.localPath,
@@ -7140,12 +7140,12 @@ export class Runner {
     const refuse = (why: string): DeployExecResult => ({
       outcome: 'refused',
       refused: 'runner_signature_invalid',
-      summary: `refused: the runner signature does not hold (${why})`.slice(0, 500),
+      summary: `refused: the signature of the release does not hold (${why})`.slice(0, 500),
       logTail: '',
       durationMs: 0,
     });
     const found = p.target.id ? this.artefacts.find(p.signing.releaseId, p.target.id) : null;
-    if (!found) return refuse('the runner was not prepared for this target on this workstation');
+    if (!found) return refuse('the release was not prepared for this target on this computer');
     if (!insideRoot(join(this.paths.root, RELEASE_PREP_DIR), found.path))
       return refuse('the artefact is outside the prepared releases');
     if (found.sha256 !== p.signing.artefactSha256)
@@ -7166,12 +7166,10 @@ export class Runner {
   private async releaseSign(payload: Record<string, unknown>): Promise<unknown> {
     const p = ReleaseSignPayloadSchema.parse(payload);
     const key = this.authority.policy().signingKeys.find((k) => k.keyId === p.keyId);
-    if (!key) throw new Error(`this workstation holds no signing key ${p.keyId}`);
+    if (!key) throw new Error(`this computer holds no signing key ${p.keyId}`);
     const artefact = this.artefacts.find(p.releaseId, p.targetId);
     if (!artefact)
-      throw new Error(
-        `the artefact of release ${p.releaseId} for ${p.targetName} is not on this workstation`,
-      );
+      throw new Error(`the artefact of release ${p.releaseId} for ${p.targetName} is not on this computer`);
     return signArtefact({
       payload: p,
       key,

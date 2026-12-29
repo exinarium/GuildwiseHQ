@@ -1860,7 +1860,7 @@ record_shared_docker() {
   local rc=0 manual
   # Never skipped: without the record step the runner refuses to start (no sealed acceptance), so the install stops here
   record_supported ||
-    die "This release of the Guildwise app cannot record the shared Docker daemon in its sealed policy (no \`guildwise-runner policy record-shared-docker\`): the Guildwise app would refuse to start." "Install the current release of the Guildwise app (run the setup command from your Guildwise server again), or choose another Docker mode (--docker rootless or none)."
+    die "This release of the Guildwise app cannot record the shared Docker daemon in its sealed policy (no \`$(runner_cmd) policy record-shared-docker\`): the Guildwise app would refuse to start." "Install the current release of the Guildwise app (run the setup command from your Guildwise server again), or choose another Docker mode (--docker rootless or none)."
   if [ "${RUNNER_MODE}" = dedicated ] || [ -n "${RUNNER_AS}" ]; then manual="sudo -u ${RUNNER_NAME} -H ${RUNNER_HOME}/.local/bin/guildwise-runner policy record-shared-docker"
   else manual="${RUNNER_HOME}/.local/bin/guildwise-runner policy record-shared-docker"; fi
   runner_fresh policy record-shared-docker || rc=$?

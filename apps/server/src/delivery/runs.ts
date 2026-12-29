@@ -168,7 +168,7 @@ const actorOnly = (r: DeployRequester): DeployActor => ({
 
 /** R9 (audit F4): a deploy runs only on a workstation whose user switched the organization on. */
 const NOT_SERVING =
-  'the workstation that deploys this place does not work for this organization: its owner switches it on under Works for on the Workstations page';
+  'the computer that deploys this place does not work for this organization: its owner switches it on under Works for on the Computers page';
 
 /** Where a target's deploy runs: the local vault's workstation, the remote target's, else a connected one that can read the vault. */
 export async function deployWorkstation(
@@ -183,12 +183,12 @@ export async function deployWorkstation(
   if (vault.storage === 'local') {
     if (target.workstation_id && target.workstation_id !== vault.workstationId)
       return {
-        error: `the recipe is in a local vault on another workstation than ${target.name}: give the project a git vault, or deploy from that workstation`,
+        error: `the recipe is in a local vault on another computer than ${target.name}: give the project a git vault, or deploy from that computer`,
       };
     const w = await one<{ id: string }>(db, `SELECT id FROM workstations WHERE id=$1 AND status='active'`, [
       vault.workstationId,
     ]);
-    if (!w) return { error: 'the workstation that holds the local vault is gone' };
+    if (!w) return { error: 'the computer that holds the local vault is gone' };
     return (await workstationServesOrg(db, w.id, project.org_id)) ? w : { error: NOT_SERVING };
   }
   if (target.workstation_id) {
@@ -199,7 +199,7 @@ export async function deployWorkstation(
     return (await workstationServesOrg(db, w.id, project.org_id)) ? w : { error: NOT_SERVING };
   }
   const id = await workstationForVault(db, project.id, vault, project.org_id);
-  return id ? { id } : { error: 'no workstation of the project can deploy' };
+  return id ? { id } : { error: 'no computer of the project can deploy' };
 }
 
 async function lacksCapability(db: Queryable, workstationId: string): Promise<boolean> {
@@ -341,7 +341,7 @@ export async function resolveDeployCommit(
     }
     return hit;
   };
-  const ws = a.workstationName ? `the workstation ${a.workstationName}` : 'the workstation';
+  const ws = a.workstationName ? `the computer ${a.workstationName}` : 'the computer';
   const fail = (
     ans: Exclude<ProbeAnswer, { kind: 'commit' }>,
     what: string,
@@ -353,7 +353,9 @@ export async function resolveDeployCommit(
           `${ws} that deploys ${a.envName} is offline, so ${what} could not be read; nothing was deployed`,
         );
       case 'outdated':
-        return unresolved(`the runner on ${ws} is too old to read the branch: update it, or name a commit`);
+        return unresolved(
+          `the Guildwise app on ${ws} is too old to read the branch: update it, or name a commit`,
+        );
       case 'timeout':
         return unresolved(`${ws} did not answer in time, so ${what} could not be read; nothing was deployed`);
       case 'failed':
@@ -860,7 +862,11 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       continue;
     }
     if (await lacksCapability(ctx.pool, ws.id)) {
-      refuse('runner_outdated', 'the workstation runner does not support recipe deploys yet: update it', []);
+      refuse(
+        'runner_outdated',
+        'the Guildwise app on that computer does not support recipe deploys yet: update it',
+        [],
+      );
       continue;
     }
     // An older runner counts delivery/ci/ into the recipe hash: it would refuse the deploy with a confusing mismatch.

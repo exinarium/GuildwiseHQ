@@ -9,16 +9,16 @@ When you sign in for the first time, Guildwise HQ shows you around and introduce
 
 ## The overview video {#overview-video}
 
-If you want the whole picture first, the **Overview** video is a tour of about twelve minutes: the team of agents, the board, your desk, Discovery and the Boardroom, workstations, control and releases. The section videos in Help then teach each area in depth.
+If you want the whole picture first, the **Overview** video is a tour of about twelve minutes: the team of agents, the board, your desk, Discovery and the Boardroom, computers, control and releases. The section videos in Help then teach each area in depth.
 
 ## The training video {#training-video}
 
 On the **Help** page, the **Getting started** video is a spoken tutorial of under three minutes. A friendly voice takes you from an empty organization to a team of agents at work while you watch it happen on screen:
 
 1. **The setup page:** a new organization opens on the setup page, with what is left to do. Each step ticks itself off.
-2. **Add a workstation:** on **Workstations**, **Add a workstation** asks where your agents run, gives you one command to copy and shows the progress live.
+2. **Add a computer:** on **Computers**, **Add a computer** asks where your agents run, gives you one command to copy and shows the progress live.
 3. **Create a project:** **New project** opens the page where you describe it in one sentence and Ada drafts the plan; **Fill in the form yourself** there opens the form with a name and a short key, and you add the repository in the project settings.
-4. **Hire a lean team:** on **Agents**, **Hire agent** for each role, with the project selected under **Where may this agent work**. A lean team has seven roles: a business analyst, a planner, an architect, a builder, a pre-reviewer, a reviewer and a tester.
+4. **Hire a lean team:** on **Team**, **Hire agent** for each role, with the project selected under **Where may this agent work**. A lean team has seven roles: a business analyst, a planner, an architect, a builder, a pre-reviewer, a reviewer and a tester.
 5. **Create a card and talk to the BA:** **New card** at the top of the sidebar, then **Specify**; or open the chat, pick the business analyst and ask in plain words. The analyst can turn the conversation into cards.
 6. **Answer on the Desk:** when an agent needs a decision it lands on the **Desk**, and the number in the sidebar tells you. Pick an option and choose **Answer**.
 7. **Watch the board:** the card moves from column to column by itself as the agents plan, design, build, review and test.
@@ -61,7 +61,7 @@ You can play the tour again any time: open **Help** (your account menu, Settings
 
 A new organization opens on the setup page (`/start`). It takes you through four steps, in order, and remembers where you stopped: leave at any time, and when you come back (or reload) it carries on at the first step that is not done.
 
-1. **Connect this computer**: install one app; it checks and fixes everything it needs (see [Workstations and the installer](/help/workstations-and-installer#add-a-workstation)). The terminal installer and the other ways to add a workstation still work.
+1. **Connect this computer**: install one app; it checks and fixes everything it needs (see [Computers and the Guildwise app](/help/workstations-and-installer#add-a-workstation)). The terminal setup and the other ways to add a computer still work.
 2. **Sign in to your AI**: use the Claude, ChatGPT or Gemini plan you already pay for. The sign-in stays on your computer.
 3. **Connect your code**: sign in to GitHub (or another code host) once on your computer. SSH keys and repositories you already added count too.
 4. **Start your first project**: Owners and Admins do this step; for Members it shows "An Owner or Admin does this step."
@@ -82,7 +82,7 @@ The left side of the app holds the main menu. From the top:
 - **Home**, **Desk** (questions waiting for you, with their number), **Projects** (every project, with its board, backlog and settings) and **Team** (your agents: hire one at a time, by role).
 - **Business**: **Journeys** and **Apps & forms**.
 - The **health line**: one line that says whether everything works. **Everything is running**; **1 thing to check** (or more) when a computer is offline or an approval waits on one of your computers, which opens Computers; or **Setup not finished**, which opens the setup page.
-- **Settings**: your own account, and under **More pages** every page that is not in the main menu: the current project's Board, Backlog, Environments and Research; Intake, Discovery, Boardroom and Automations; Computers (where your agents run, with the terminal installer; SSH keys are on **Code hosting**), Org chart, CEO, Roles & workflows, Releases, Integrations, Metrics, Costs and Organization; Interests, Ledger, Documents, Vaults and Capabilities; and Help. Pages for Owners and Admins only are listed only for them.
+- **Settings**: your own account, and under **More pages** every page that is not in the main menu: the current project's Board, Backlog, Environments and Research; Intake, Discovery, Boardroom and Automations; Computers (where your agents run, with the terminal setup; SSH keys are on **Code hosting**), Org chart, CEO, Roles & workflows, Releases, Integrations, Metrics, Costs and Organization; Interests, Ledger, Documents, Vaults and Capabilities; and Help. Pages for Owners and Admins only are listed only for them.
 - Your name opens the user menu with theme, **Your settings**, **Help**, **Contact us**, **My requests** and **Log out**.
 
 The bar at the top of every page has the search box (the command palette), the **?** button (what is on this page), **Ask** followed by your CEO's name (Owner only, see [Your CEO](/help/your-ceo)) and **Chat** (see [Chat with agents](/help/chat-with-agents)).
@@ -93,7 +93,7 @@ On a phone, the bar at the bottom has **Home**, **Projects**, **Ada** (the Owner
 
 Press **Ctrl K** (Windows, Linux) or **Cmd K** (macOS) anywhere in the app to open the command palette: a search box that finds pages, actions and help topics.
 
-Type what you are looking for: "board", "new card", "contact", or the name of a project, card or agent. It finds every page, also the ones under Settings > More pages, by its new and its old name: "Workstations" finds Computers, "Agents" finds Team and "Forms" finds Apps & forms. Results appear as you type and include actions, pages, projects, cards, agents and desk items. Press Enter to go to the first result, or use the arrow keys to pick one.
+Type what you are looking for: "board", "new card", "contact", or the name of a project, card or agent. It finds every page, also the ones under Settings > More pages, by its new and its old name: "Computers" finds Computers, "Agents" finds Team and "Forms" finds Apps & forms. Results appear as you type and include actions, pages, projects, cards, agents and desk items. Press Enter to go to the first result, or use the arrow keys to pick one.
 
 As the Owner, once you type something the first result is **Ask Ada: <your text>**. Press Enter (or click it) to open Ada's chat with your text in the message box, ready to send: it is not sent until you send it. To open a search result instead, pick it with the arrow keys or click it.
 
@@ -107,7 +107,7 @@ Press **?** anywhere (when you are not typing in a field) to see a list of all k
 - **g** then **d**: go to the desk.
 - **g** then **a**: go to agents.
 - **g** then **p**: go to projects.
-- **g** then **w**: go to workstations.
+- **g** then **w**: go to computers.
 - **g** then **i**: go to interests.
 - **/**: search cards (focuses the board search, or opens the command palette).
 

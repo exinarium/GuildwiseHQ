@@ -304,7 +304,7 @@ export async function finalizePayload(
   const held = await orderGateRefusal(tx, card);
   if (held) throw conflict(held.code, held.message);
   if (!card.home_workstation_id || !card.repo_id || !card.branch_name)
-    throw conflict('no_worktree', 'the card has no worktree on a workstation to finalize from');
+    throw conflict('no_worktree', 'the card has no worktree on a computer to finalize from');
   const repo = (await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [card.repo_id])) as Row;
   const project = (await one(tx, 'SELECT * FROM projects WHERE id=$1', [card.project_id])) as Row;
   // The branch a pull request goes out under: the one used before (rework updates the same pull request), else

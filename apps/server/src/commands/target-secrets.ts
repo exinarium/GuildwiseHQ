@@ -43,7 +43,7 @@ export async function setTargetSecret(
     if (!k || k.key_id !== body.keyId)
       throw conflict(
         'sudo_key_changed',
-        "the runner's key changed: reload the page and enter the value again",
+        "the Guildwise app's key changed: reload the page and enter the value again",
       );
     // One value per name is pending at a time.
     await exec(

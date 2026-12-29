@@ -20,6 +20,8 @@ export interface Frontmatter {
   title: string;
   summary: string;
   keywords: string[];
+  /** Earlier names of what the article explains: search data, never shown. */
+  formerly: string[];
   order: number;
 }
 
@@ -36,16 +38,18 @@ export function parseFrontmatter(src: string): { meta: Frontmatter; body: string
     const i = line.indexOf(':');
     if (i > 0) raw[line.slice(0, i).trim()] = line.slice(i + 1).trim();
   }
-  const list = (raw.keywords ?? '')
-    .replace(/^\[|\]$/g, '')
-    .split(',')
-    .map((k) => k.trim())
-    .filter(Boolean);
+  const list = (v?: string): string[] =>
+    (v ?? '')
+      .replace(/^\[|\]$/g, '')
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean);
   return {
     meta: {
       title: raw.title ?? 'Untitled',
       summary: raw.summary ?? '',
-      keywords: list,
+      keywords: list(raw.keywords),
+      formerly: list(raw.formerly),
       order: Number.parseInt(raw.order ?? '999', 10) || 999,
     },
     body: m ? src.slice(m[0].length) : src,

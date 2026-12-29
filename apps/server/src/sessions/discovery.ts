@@ -58,6 +58,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
 import type { AppendInput, StoredEvent } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { ledgerSearchRpc } from '../runner-gateway/ledger-rpc.ts';
 import {
   availableCeo,
@@ -253,7 +254,7 @@ export class DiscoveryService {
       if (!ceo)
         throw badRequest(
           'no_ceo',
-          'This organization has no CEO that can take part: choose "Owner only", or try again once your CEO is set up.',
+          `This organization has no CEO that can take part: choose "Owner only", or try again once ${await ceoName(ctx.pool, who.orgId)} is set up.`,
         );
     }
     if (req.model && !isKnownChoice(req.model))

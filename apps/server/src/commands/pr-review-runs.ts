@@ -379,7 +379,7 @@ export async function triggerPrReview(
       );
     if (r.reason === 'running') throw conflict('review_running', 'a review of this pull request is running');
     if (r.reason === 'not_ready')
-      throw conflict('reviewer_not_ready', 'no reviewer workstation is ready for this repository', {
+      throw conflict('reviewer_not_ready', 'no reviewer computer is ready for this repository', {
         reason: r.detail,
       });
     throw conflict('not_reviewable', 'this pull request cannot be reviewed now');

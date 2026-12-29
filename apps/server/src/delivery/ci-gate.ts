@@ -63,7 +63,7 @@ export async function ensureCiCommitSet(
     submodules: true,
   });
   if (answer.kind === 'outdated')
-    return { ok: false, reason: 'the runner must be updated to read the submodules of this version' };
+    return { ok: false, reason: 'the Guildwise app must be updated to read the submodules of this version' };
   if (answer.kind === 'offline')
     return {
       ok: false,

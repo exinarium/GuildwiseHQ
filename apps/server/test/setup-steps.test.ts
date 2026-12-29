@@ -46,7 +46,7 @@ describe('buildSetupSteps', () => {
           "hint": "The machine that runs your agents: your own computer, a VPS or a GitHub Codespace. A DevOps engineer for it is hired automatically.",
           "id": "workstation",
           "link": "/settings/computers?add=1",
-          "title": "Add a workstation",
+          "title": "Add a computer",
         },
         {
           "actionable": true,

@@ -41,6 +41,7 @@ import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { orgScope, userActor } from './common.ts';
@@ -364,7 +365,7 @@ export async function answerPlanQuestion(
   return inTx(ctx, async (db) => {
     const d = await openDraft(db, user, org, input.version);
     if (d.state !== 'question' || !d.question)
-      throw conflict('plan_not_question', 'Ada did not ask a question');
+      throw conflict('plan_not_question', `${await ceoName(db, org.id)} did not ask a question`);
     const exchanges = [
       ...(d.exchanges as PlanExchange[]),
       { question: d.question as string, answer: input.answer },

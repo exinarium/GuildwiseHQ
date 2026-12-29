@@ -130,7 +130,7 @@ function TileGrid<T extends string>({
         className={cx(
           'flex items-start gap-3 rounded-panel border p-3 text-left transition-colors',
           selected ? 'border-brand bg-brand-soft' : 'border-line bg-surface hover:border-control',
-          why && 'cursor-not-allowed opacity-60 hover:border-line',
+          why && 'cursor-not-allowed hover:border-line',
         )}
       >
         <span
@@ -138,12 +138,14 @@ function TileGrid<T extends string>({
           className={cx(
             'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-control',
             selected ? 'bg-brand text-brand-fg' : 'bg-sunken text-muted',
+            why && 'opacity-60',
           )}
         >
           <Icon className="size-4" />
         </span>
         <span className="min-w-0">
-          <span className="block text-base font-semibold text-fg">{t.label}</span>
+          <span className={cx('block text-base font-semibold text-fg', why && 'opacity-60')}>{t.label}</span>
+          {/* The reason an option cannot be chosen stays at full contrast: a person needs to read it. */}
           <span className="block text-sm text-muted">{why ?? t.description}</span>
         </span>
       </button>

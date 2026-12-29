@@ -851,7 +851,7 @@ export async function patchDevOpsAccess(
     if (patch.sudo === true)
       throw badRequest(
         'sudo_removed',
-        'sudo for the DevOps engineer was removed: the installer sets up the baseline once, DevOps installs stack tools in the runner home, and other system packages are installed by the machine owner',
+        'sudo for the DevOps engineer was removed: setup installs the baseline once, DevOps installs stack tools in the home folder of the Guildwise app, and other system packages are installed by the computer’s owner',
       );
     const access = DevOpsAccessSchema.parse({ ...(ws.devops_access ?? {}), ...patch, sudo: false });
     await ctx.store.append(

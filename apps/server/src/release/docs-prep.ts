@@ -395,11 +395,11 @@ async function startChecks(
       throw clone
         ? conflict(
             'runner_too_old',
-            `The workstation that has ${r.name} is offline or needs a newer runner. Start or update the runner and try again.`,
+            `The computer that has ${r.name} is offline or needs a newer Guildwise app. Start or update the Guildwise app on it and try again.`,
           )
         : conflict(
             'no_clone',
-            `No workstation has ${r.name} yet. Wait for the clone to finish, then try again.`,
+            `No computer has ${r.name} yet. Wait for the clone to finish, then try again.`,
           );
     }
     picked.push({ repoId: r.id, branch: r.branch, mainBranch: r.main_branch, workstationId: ws });

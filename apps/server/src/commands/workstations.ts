@@ -367,13 +367,13 @@ async function relinkTarget(
   if (!proven)
     throw conflict(
       'relink_refused',
-      'The workstation this computer was linked to is no longer linked to this account, so this link would add a NEW workstation (with its own DevOps engineer, every switch off).',
+      'The computer this one was linked as is no longer linked to this account, so this link would add a NEW computer (with its own DevOps engineer, every switch off).',
       { reason: 'gone' },
     );
   if (ws.user_id !== codeUserId)
     throw conflict(
       'relink_refused',
-      `This link belongs to a different account than the workstation "${ws.name}" this computer is linked to. Using it adds a NEW workstation for that account; "${ws.name}" stops working on this computer.`,
+      `This link belongs to a different account than "${ws.name}", the computer this one is linked as. Using it adds a NEW computer for that account; "${ws.name}" stops working on this computer.`,
       { reason: 'other_account', workstationName: ws.name },
     );
   return { id: ws.id as string, name: ws.name as string };
@@ -498,7 +498,7 @@ export async function unlinkWorkstation(ctx: Ctx, user: AuthSession['user'], id:
   await withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, 'SELECT user_id, status FROM workstations WHERE id=$1', [id]);
     if (!ws || !canUnlinkWorkstation(user, ws.user_id)) throw notFound('computer not found');
-    if (ws.status === 'unlinked') throw conflict('already_unlinked', 'workstation is already unlinked');
+    if (ws.status === 'unlinked') throw conflict('already_unlinked', 'computer is already unlinked');
     await unlinkWorkstationIn(ctx, tx, user.id, id, ws.user_id, ws.user_id === user.id ? 'owner' : 'admin');
   });
 }
@@ -728,14 +728,10 @@ export async function setModelOverride(
         throw new HttpError(
           400,
           'office_mode',
-          'this workstation does office work only and cannot run Claude Code',
+          'this computer does office work only and cannot run Claude Code',
         );
       if (!opts.allowUnreported && !reportedBackendIds(ws.runtimes).includes(override.backend))
-        throw new HttpError(
-          400,
-          'backend_not_set_up',
-          `${override.backend} is not set up on this workstation`,
-        );
+        throw new HttpError(400, 'backend_not_set_up', `${override.backend} is not set up on this computer`);
     }
     await ctx.store.append(
       [

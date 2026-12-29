@@ -268,7 +268,9 @@ test('AC2: convert to Code with an existing repository: keep one card, cancel on
 
   // the working-branch question for the new repository
   await page.goto('/desk');
-  await expect(page.getByText(/working branch of toy \(RLD\)/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('desk-list').getByText(/working branch of toy \(RLD\)/)).toBeVisible({
+    timeout: 60_000,
+  });
   expect(
     (
       await q<any>(`SELECT data FROM desk_items WHERE project_id=$1 AND subkind='working_branch'`, [

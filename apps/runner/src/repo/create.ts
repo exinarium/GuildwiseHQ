@@ -117,7 +117,7 @@ export class RepoCreator {
         : { env: { ...process.env, GH_PROMPT_DISABLED: '1', NO_COLOR: '1' } }),
     });
     if (r.failed && (r as { code?: string }).code === 'ENOENT')
-      throw new Error('gh is not installed on this workstation');
+      throw new Error('gh is not installed on this computer');
     return r;
   }
 
@@ -154,7 +154,7 @@ export class RepoCreator {
     if (!root)
       return {
         ok: false,
-        error: `this workstation has no repository root: run \`${cliHint('repos add <path>')}\` first`,
+        error: `this computer has no repository root: run \`${cliHint('repos add <path>')}\` first`,
       };
     if (!existsSync(root)) return { ok: false, error: `the repository root ${root} does not exist` };
     const realRoot = realpathSync(root);
@@ -169,7 +169,7 @@ export class RepoCreator {
     if (who.exitCode !== 0)
       return {
         ok: false,
-        error: `gh is not logged in on this workstation (run \`gh auth login\`): ${String(who.stderr || who.stdout).trim()}`,
+        error: `gh is not logged in on this computer (run \`gh auth login\`): ${String(who.stderr || who.stdout).trim()}`,
         code: 'not_signed_in',
       };
     const login = String(who.stdout).trim();
@@ -323,7 +323,7 @@ export class RepoCreator {
     if (!root)
       return {
         ok: false,
-        error: `this workstation has no repository root: run \`${cliHint('repos add <path>')}\` first`,
+        error: `this computer has no repository root: run \`${cliHint('repos add <path>')}\` first`,
       };
     if (!existsSync(root)) return { ok: false, error: `the repository root ${root} does not exist` };
     const realRoot = realpathSync(root);
@@ -340,7 +340,7 @@ export class RepoCreator {
   private async createViaForge(p: RepoCreatePayload): Promise<RepoCreateResult> {
     const kind = p.provider as NonNullable<RepoCreatePayload['provider']>;
     const env = this.deps.forge?.();
-    if (!env) return { ok: false, error: 'this runner has no git-host support configured' };
+    if (!env) return { ok: false, error: 'this Guildwise app has no git-host support set up' };
     const forge = forgeOfKind(env, kind, p.host);
     if (!forge.createRepo)
       return {
@@ -351,7 +351,7 @@ export class RepoCreator {
     if (status && status.state !== 'connected')
       return {
         ok: false,
-        error: `this workstation is not connected to ${kind} (${status.detail ?? `run \`${cliHint(`git-connect ${kind}`)}\``})`,
+        error: `this computer is not connected to ${kind} (${status.detail ?? `run \`${cliHint(`git-connect ${kind}`)}\``})`,
       };
     const repo = p.name.split('/').pop() as string;
     const t = this.targetFor(repo);

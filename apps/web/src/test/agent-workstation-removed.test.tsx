@@ -154,3 +154,32 @@ describe('agent whose workstation was removed', () => {
     expect(flagged[0]?.textContent).toContain('needs a new computer');
   });
 });
+
+describe('agent whose workstation overrides its model', () => {
+  it('strikes the own model through without dimming it with opacity', async () => {
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.split('?')[0] !== '/api/hr/board') return base(url);
+      const overridden = agent(1, 'Una', WS_OK, false);
+      return json({
+        windowDays: 30,
+        agents: [
+          {
+            ...overridden,
+            agent: {
+              ...overridden.agent,
+              workstationOverride: { backend: 'ollama', model: 'qwen', label: 'Ollama · qwen' },
+            },
+          },
+        ],
+        recommendations: [],
+        roleUpdates: [],
+      });
+    });
+    wrap(<Agents />);
+    expect(await screen.findByTestId('agent-workstation-override')).toBeInTheDocument();
+    const own = screen.getByTestId('agent-model');
+    expect(own).toHaveClass('line-through');
+    expect(own.className).not.toMatch(/opacity-/);
+  });
+});

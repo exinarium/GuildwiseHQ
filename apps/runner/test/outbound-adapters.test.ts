@@ -87,7 +87,7 @@ describe('Jira posting (REST with the token in the runner config)', () => {
   });
 
   it('refuses without credentials and reports what Jira refused', async () => {
-    await expect(jira(null).postApproved(draft())).rejects.toThrow(/no Jira credentials on this workstation/);
+    await expect(jira(null).postApproved(draft())).rejects.toThrow(/no Jira credentials on this computer/);
     pool()
       .intercept({ path: '/rest/api/2/issue/ABC-1/comment', method: 'POST' })
       .reply(401, { errorMessages: ['bad token'] });

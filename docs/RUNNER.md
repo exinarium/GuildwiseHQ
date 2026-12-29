@@ -1556,6 +1556,7 @@ aom card [--json]                                      print the card and brief
 aom ledger search "<query>" [--scope all|feature|decision|standing_order]
                                                        search answers, decisions and standing orders
 aom comment --note "<text>"                            post a note without ending
+aom continue --note "<what is done, what is next>"     builder at Build: the card is not finished and nothing blocks; end the shift, the card stays in Build on this branch (nothing is asked; refused when nothing was committed)
 aom question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing "<x>"] [--topic <topic>] [--wait [10m]] [--non-blocking] [--force]
 aom card facts [<REF>]                                 what the server knows: environment, dependencies merged, branch, stage, blockers, overlaps
 aom block --on dependency <REF> [--card <REF>]         architect, planner, BA: this card waits for another card

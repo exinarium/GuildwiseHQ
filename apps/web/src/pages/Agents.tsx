@@ -462,7 +462,7 @@ function AgentCard({
         <ModelOverrideBadge label={a.workstationOverride.label} testId="agent-workstation-override" />
       )}
       <p
-        className={`font-mono text-xs text-subtle${a.workstationOverride ? ' line-through opacity-60' : ''}`}
+        className={`font-mono text-xs text-subtle${a.workstationOverride ? ' line-through' : ''}`}
         data-testid="agent-model"
         title={a.workstationOverride ? 'own model (not used while the computer override is on)' : undefined}
       >

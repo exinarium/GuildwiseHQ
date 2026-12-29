@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FORMERLY_LINE } from './topics.ts';
 
 /**
  * The knowledge of the public landing-page assistant (docs/design/ai-assistant.md, section 2.1), split by topic (R3c): a small
@@ -28,6 +29,8 @@ export interface Article {
   slug: string;
   title: string;
   summary: string;
+  /** Earlier names of the article (front matter `formerly: [a, b]`), so a question in the old words still finds it. */
+  formerly: string[];
   order: number;
   sections: Array<{ heading: string; text: string }>;
 }
@@ -77,6 +80,11 @@ export function parseArticle(slug: string, raw: string): Article {
     slug,
     title: field('title') || slug,
     summary: field('summary'),
+    formerly: field('formerly')
+      .replace(/^\[|\]$/g, '')
+      .split(',')
+      .map((w) => w.trim())
+      .filter(Boolean),
     order: Number(field('order')) || 999,
     sections,
   };
@@ -147,12 +155,16 @@ export function buildIndexPack(root: string = REPO_ROOT, live: boolean = OPEN_SO
   return `<product_facts>\n${productFacts(root, live)}\n</product_facts>\n\n<help_topics>\nThe help topics. A line without a mark is an in-app help article; a line marked ${ASSISTANT_ONLY_MARK} is a topic only you have, with no in-app help article, so never send a visitor to it as a help page. The ones that match the visitor's question are attached to their message as <relevant_help>; do not quote them as a manual.\n\n${topics}\n</help_topics>\n`;
 }
 
-/** One chunk per article: what is attached to the visitor's message when the article matches the question. */
+/**
+ * One chunk per article: what is attached to the visitor's message when the article matches the question. The last line lists
+ * the article's earlier names; `parseChunk` uses it for matching only and leaves it out of the attached text.
+ */
 export function buildTopicChunk(a: Article): string {
   return [
     `### ${a.title}`,
     a.summary,
     ...a.sections.map((s) => `- ${s.heading}${s.text ? `: ${s.text}` : ''}`),
+    a.formerly.length ? `${FORMERLY_LINE}${a.formerly.join(', ')}` : '',
   ]
     .filter((l) => l !== '')
     .join('\n')

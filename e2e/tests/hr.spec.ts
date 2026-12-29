@@ -4,6 +4,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, HR, HRGUEST, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 
 // M9: HR board, track record, metrics, recommendations (docs/PLAN.md M9 AC). One owner with a mock runner, a builder on
 // Opus and a reviewer, project HRB on the toy repo. Cards stop at the Test queue (no tester is hired), so every number
@@ -341,13 +342,7 @@ test('applying the standing-order recommendation puts an approval on the desk; a
   await expect(page.getByTestId('rec-rework_reason')).toHaveCount(0);
 
   await page.goto('/desk');
-  // the Desk shows one focused item at a time: pick the standing order from the list when other items wait ahead of it
-  const row = page.getByRole('button', { name: /^Add a standing order/ });
-  const card = page.getByRole('article', { name: /Add a standing order/ });
-  // isVisible() does not wait: on a busy machine the Desk has not drawn its list yet, so wait for the row or the card first
-  await expect(row.or(card).first()).toBeVisible();
-  if (await row.isVisible()) await row.click();
-  await expect(card).toBeVisible();
+  const card = await openDeskItem(page, /^Add a standing order/);
   await card
     .getByLabel('Standing order (editable)')
     .fill('Always walk through every acceptance criterion before you hand off.');
