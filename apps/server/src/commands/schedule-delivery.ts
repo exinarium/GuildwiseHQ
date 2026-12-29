@@ -195,11 +195,11 @@ async function dispatchToRunner(
       `UPDATE runner_commands SET status='failed', payload='{}'::jsonb, last_error='no answer', done_at=$2 WHERE id=$1`,
       [open.id, now],
     );
-    return fail(`the workstation ${ws?.name ?? ''} did not answer (offline?)`.replace('  ', ' '), true);
+    return fail(`the computer ${ws?.name ?? ''} did not answer (offline?)`.replace('  ', ' '), true);
   }
   // 2. The workstation must still be active and belong to the schedule's owner.
   if (!ws || ws.status !== 'active' || (s.owner_user_id && ws.user_id !== s.owner_user_id))
-    return fail('the workstation of this destination is not available: choose another one', false);
+    return fail('the computer for this destination is not available: choose another one', false);
   const out = deliverOutputOf(s.action as ScheduleAction);
   const dest = out?.destinations[d.destination];
   if (!dest || (dest.kind !== 'whatsapp' && dest.kind !== 'google_sheet'))
@@ -317,7 +317,7 @@ export async function applyDeliverySendResult(
         durationMs: 0,
       }
     : !parsed.success
-      ? { ok: false, error: 'the workstation answered something unexpected', retryable: true, durationMs: 0 }
+      ? { ok: false, error: 'the computer answered something unexpected', retryable: true, durationMs: 0 }
       : {
           ok: parsed.data.ok,
           retryable: parsed.data.retryable,
