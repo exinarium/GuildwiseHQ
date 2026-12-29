@@ -1,4 +1,4 @@
-import { teamCapacity } from '@aom/shared';
+import { teamCapacity, withCeoName } from '@aom/shared';
 import { Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRoles } from '../api/queries/agents.ts';
@@ -8,6 +8,7 @@ import { useHrBoard } from '../api/queries/hr.ts';
 import { useProjects } from '../api/queries/projects.ts';
 import { useRunningShifts } from '../api/queries/shifts.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { AgentAvatar } from '../components/Face.tsx';
 import { AdaSuggestion, type HirePrefill } from '../components/team/AdaSuggestion.tsx';
 import { activityOf } from '../components/team/activity.ts';
@@ -44,6 +45,7 @@ function useNow(ms: number): Date {
 export function Team() {
   // The same queries and live refresh as the Agents page: a shift that starts or ends changes the tile with no reload.
   const board = useHrBoard();
+  const ceoName = useCeoName();
   const shifts = useRunningShifts();
   const stations = useWorkstations();
   const projects = useProjects();
@@ -114,8 +116,8 @@ export function Team() {
       {board.data && empty && (
         <EmptyState
           icon={Users}
-          title={EMPTY_TITLE}
-          description={EMPTY_TEXT}
+          title={withCeoName(EMPTY_TITLE, ceoName)}
+          description={withCeoName(EMPTY_TEXT, ceoName)}
           data-testid="team-empty"
           action={
             <ButtonLink to="/projects" variant="primary">
@@ -161,6 +163,7 @@ export function Team() {
                     blockedOn: h.blockedOn,
                     shift: shiftOf.get(h.agent.id),
                     now,
+                    ceoName,
                   })}
                 />
               </li>

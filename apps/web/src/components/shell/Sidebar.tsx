@@ -1,7 +1,8 @@
-import type { ProjectDto, UserAvatar as UserAvatarValue } from '@aom/shared';
+import { type ProjectDto, type UserAvatar as UserAvatarValue, withCeoName } from '@aom/shared';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { ChevronsLeft, ChevronsRight, LogOut, Plus, Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { NEW_PROJECT_PATH } from '../home/words.ts';
 import { Logo, LogoMark } from '../Logo.tsx';
 import { cx } from '../ui/cx.ts';
@@ -172,6 +173,7 @@ export function SidebarBody({
   /** The whole column scrolls as one (the phone's full-screen menu) instead of only the link list between a fixed top and bottom. */
   flowing?: boolean;
 }) {
+  const askLabel = withCeoName('Ask Ada or search', useCeoName());
   const create = canCreateProject
     ? { to: NEW_PROJECT_PATH, label: 'New project' }
     : { to: project ? `/cards/new?project=${project.key}` : '/cards/new', label: 'New card' };
@@ -194,7 +196,7 @@ export function SidebarBody({
       <div className="space-y-2 px-3 pb-2">
         {orgSlot && <div className="border-b border-side-line pb-2">{orgSlot}</div>}
         {onSearch && (
-          <RailTip label="Ask Ada or search" collapsed={collapsed}>
+          <RailTip label={askLabel} collapsed={collapsed}>
             <button
               type="button"
               onClick={() => {
@@ -202,7 +204,7 @@ export function SidebarBody({
                 onSearch();
               }}
               data-testid="sidebar-search"
-              aria-label="Ask Ada or search (Ctrl K)"
+              aria-label={`${askLabel} (Ctrl K)`}
               className={cx(
                 'flex items-center gap-2 rounded-control border border-side-line bg-side-field text-sm text-side-fg hover:bg-side-hover hover:text-side-strong',
                 collapsed ? 'size-10 justify-center' : 'h-10 w-full px-3 [@media(pointer:coarse)]:h-11',
@@ -211,7 +213,7 @@ export function SidebarBody({
               <Search aria-hidden="true" className="size-4 shrink-0" />
               {!collapsed && (
                 <>
-                  <span className="min-w-0 flex-1 truncate text-left">Ask Ada or search</span>
+                  <span className="min-w-0 flex-1 truncate text-left">{askLabel}</span>
                   <kbd className="rounded-[6px] border border-side-line px-1.5 font-mono text-xs text-side-label">
                     Ctrl K
                   </kbd>

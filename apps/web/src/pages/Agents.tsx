@@ -7,6 +7,7 @@ import type {
   ProjectDto,
   RoleDefinition,
 } from '@aom/shared';
+import { withCeoName } from '@aom/shared';
 import { Dices, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
@@ -75,6 +76,7 @@ export function Agents() {
   const [projectFilter, setProjectFilter] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
   const board = useHrBoard(projectFilter || undefined, departmentFilter || undefined);
+  const ceoName = useCeoName();
   const orgCatalogue = useDepartments();
   const agents = useAgents();
   const roles = useRoles();
@@ -231,8 +233,8 @@ export function Agents() {
       {board.data && noProjectNoAgents && (
         <EmptyState
           icon={Users}
-          title={EMPTY_TITLE}
-          description={EMPTY_TEXT}
+          title={withCeoName(EMPTY_TITLE, ceoName)}
+          description={withCeoName(EMPTY_TEXT, ceoName)}
           data-testid="agents-first-run"
           action={
             <ButtonLink to="/projects" variant="primary">

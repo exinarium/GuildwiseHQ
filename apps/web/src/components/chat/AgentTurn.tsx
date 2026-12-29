@@ -1,7 +1,8 @@
-import type { DeskTurnData } from '@aom/shared';
+import { type DeskTurnData, withCeoName } from '@aom/shared';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ChatSegment, groupSegments, liveStatus, segmentsText } from '../../lib/chatSegments.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { Button } from '../ui/Button.tsx';
 import { DeskTurnBlock } from './DeskTurnBlock.tsx';
@@ -148,6 +149,7 @@ export function UserBubble({
   /** The message id: the element is `#message-<id>`, the target of a decision's link to the owner's words. */
   anchorId?: string;
 }) {
+  const ceoName = useCeoName();
   return (
     <li
       {...(anchorId ? { id: `message-${anchorId}` } : {})}
@@ -161,7 +163,7 @@ export function UserBubble({
       </p>
       {failed && (
         <span data-testid="chat-message-failed" className="text-[11px] text-danger">
-          Not answered: Ada gave up
+          {withCeoName('Not answered: Ada gave up', ceoName)}
         </span>
       )}
       {notAnswered && (

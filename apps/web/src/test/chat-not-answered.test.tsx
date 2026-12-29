@@ -1,7 +1,12 @@
 import type { ThreadMessageDto } from '@aom/shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageList, notAnsweredReason } from '../components/chat/MessageList.tsx';
+import { withMe } from './ceo-fixtures.tsx';
+
+/** A message bubble shows the CEO's name, read from the signed-in person (nobody here: Ada). */
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: withMe() });
 
 const THREAD = '0192f3a0-0000-7000-8000-0000000000c2';
 let n = 0;

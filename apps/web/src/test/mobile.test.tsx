@@ -14,6 +14,7 @@ import { ToastProvider } from '../components/ui.tsx';
 import { DeskItem, DeskListRow } from '../pages/Desk.tsx';
 import { IntakeNew } from '../pages/Intake.tsx';
 import { initSocket } from '../ws/socket.ts';
+import { clientWithMe } from './ceo-fixtures.tsx';
 
 const realMatchMedia = window.matchMedia;
 function setMobile(mobile: boolean) {
@@ -35,7 +36,10 @@ afterEach(() => {
 });
 
 const wrap = (ui: ReactNode) => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>

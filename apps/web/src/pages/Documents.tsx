@@ -7,6 +7,7 @@ import {
   type DocumentStatus,
   formatBytes,
   MAX_ATTACHMENT_BYTES,
+  withCeoName,
 } from '@aom/shared';
 import { Download, FileText, Paperclip, Search, Upload } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useState } from 'react';
@@ -24,6 +25,7 @@ import {
 } from '../api/queries/documents.ts';
 import { useProjects } from '../api/queries/projects.ts';
 import { UndoButton } from '../components/ceo/UndoButton.tsx';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { DOC_STATUS_LABEL, DocumentBody } from '../components/discovery/DraftPanel.tsx';
 import { TagInput } from '../components/TagInput.tsx';
 import {
@@ -68,6 +70,7 @@ const ACCEPT = Object.keys(ATTACHMENT_KINDS)
 
 /** "Awaiting approval" or "Rejected" on a document filed by a shift; nothing for other documents. */
 export function ApprovalBadge({ doc }: { doc: DocumentDto }) {
+  const ceoName = useCeoName();
   if (doc.approval?.state === 'awaiting')
     return (
       <>
@@ -76,7 +79,7 @@ export function ApprovalBadge({ doc }: { doc: DocumentDto }) {
         </Badge>
         {doc.ceoRecommendation && (
           <Badge tone="neutral" data-testid="document-ceo-chip">
-            Ada: {doc.ceoRecommendation.verdict}
+            {withCeoName('Ada', ceoName)}: {doc.ceoRecommendation.verdict}
           </Badge>
         )}
       </>
@@ -94,6 +97,7 @@ const dateOf = (s: string | undefined) => (s ? new Date(s).toLocaleString() : ''
 
 /** Who filed the document, from which card, and who approved or rejected it. Shown only when there is any of it. */
 export function DocumentProvenance({ doc }: { doc: DocumentDto }) {
+  const ceoName = useCeoName();
   if (!doc.origin && !doc.filedBy && !doc.card && !doc.approval) return null;
   const cardLink = doc.card ? (
     <Link to={`/cards/${doc.card.ref}`} className="text-brand-text hover:underline">
@@ -122,14 +126,16 @@ export function DocumentProvenance({ doc }: { doc: DocumentDto }) {
       )}
       {a?.state === 'awaiting' && doc.ceoRecommendation && (
         <p data-testid="document-ceo-recommendation">
-          {doc.ceoRecommendation.agentName ?? 'Ada'} recommends{' '}
+          {doc.ceoRecommendation.agentName ?? withCeoName('Ada', ceoName)} recommends{' '}
           {doc.ceoRecommendation.verdict === 'approve' ? 'approving' : 'rejecting'}:{' '}
           {doc.ceoRecommendation.why} ({Math.round(doc.ceoRecommendation.confidence * 100)}% sure,{' '}
           {dateOf(doc.ceoRecommendation.at)})
         </p>
       )}
       {doc.ownerDecides && a?.state === 'awaiting' && (
-        <p data-testid="document-owner-decides">You took Ada's decision back; you decide this one.</p>
+        <p data-testid="document-owner-decides">
+          {withCeoName("You took Ada's decision back; you decide this one.", ceoName)}
+        </p>
       )}
       {doc.origin === 'adopted' && (
         <p>Provided by the owner (adopted from the vault){cardLink && <>, linked to {cardLink}</>}</p>

@@ -1,8 +1,9 @@
-import type { DeskItemDto } from '@aom/shared';
+import { type DeskItemDto, withCeoName } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQaPass, useQaSendBack, useQaSkip } from '../api/queries/qa.ts';
 import { GoWithAdaButton, goWithAdaChoice } from './ceo/GoWithAda.tsx';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { Button, ErrorBox, TextArea } from './ui.tsx';
 
 /**
@@ -10,6 +11,7 @@ import { Button, ErrorBox, TextArea } from './ui.tsx';
  * on the card (which also shows the test steps and can hand the test to someone else).
  */
 export function QaDeskItem({ item }: { item: DeskItemDto }) {
+  const ceoName = useCeoName();
   const cardId = item.card?.id ?? '';
   const pass = useQaPass(cardId);
   const skip = useQaSkip(cardId);
@@ -74,7 +76,7 @@ export function QaDeskItem({ item }: { item: DeskItemDto }) {
                       : sendBack.mutate({
                           comment:
                             note.trim() ||
-                            `Ada recommended sending it back: ${item.ceo?.recommendation?.reason ?? ''}`.trim(),
+                            `${withCeoName('Ada recommended sending it back:', ceoName)} ${item.ceo?.recommendation?.reason ?? ''}`.trim(),
                         })
                 }
               />

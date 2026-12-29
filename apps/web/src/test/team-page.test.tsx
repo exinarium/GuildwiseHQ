@@ -650,3 +650,46 @@ describe('leastBusyComputer', () => {
     expect(leastBusyComputer([s('a', 'A', true, 'retired')], [])).toBeUndefined();
   });
 });
+
+describe('Team page: the CEO by its configured name', () => {
+  beforeEach(() => {
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      const path = url.split('?')[0];
+      if (path === '/api/auth/me' || path === '/api/me') {
+        const m = me();
+        return json({ ...m, activeOrg: { ...m.activeOrg, ceoName: 'Morgana' } });
+      }
+      return base(url, init);
+    });
+  });
+
+  it('the empty state names the CEO', async () => {
+    hrAgents = [agent(0, 'Morgana', 'ceo'), agent(4, 'Atlas', 'devops', { isDevops: true })];
+    mount();
+    const empty = await screen.findByTestId('team-empty');
+    await waitFor(() => expect(empty).toHaveTextContent('So far it is you and Morgana'));
+    expect(empty).toHaveTextContent('Start a project and Morgana proposes the team it needs');
+    expect(empty.textContent).not.toMatch(/\bAda\b/);
+  });
+
+  it('an agent the CEO paused is paused by the CEO, by name', async () => {
+    hrAgents = [
+      agent(0, 'Morgana', 'ceo'),
+      agent(3, 'Margaret', 'ba', { pausedAt: iso(1000), pausedByCeo: true }),
+    ];
+    mount();
+    await waitFor(async () => expect(await activity('Margaret')).toHaveTextContent('Paused by Morgana'));
+  });
+
+  it('the hire sheet says the CEO picks the model and the computer', async () => {
+    hrAgents = fullTeam();
+    mount();
+    await userEvent.setup().click(await screen.findByTestId('team-hire'));
+    const sheet = await screen.findByTestId('hire-sheet');
+    await waitFor(() =>
+      expect(sheet).toHaveTextContent('Morgana picks these: balanced model, on the least busy computer.'),
+    );
+    expect(within(sheet).getByTestId('hire-more').textContent).not.toMatch(/\bAda\b/);
+  });
+});

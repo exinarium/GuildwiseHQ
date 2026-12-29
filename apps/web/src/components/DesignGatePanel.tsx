@@ -1,6 +1,13 @@
-import type { CardApproval, CardDetailResponse, DesignApprovalDto, ProjectDetailResponse } from '@aom/shared';
+import {
+  type CardApproval,
+  type CardDetailResponse,
+  type DesignApprovalDto,
+  type ProjectDetailResponse,
+  withCeoName,
+} from '@aom/shared';
 import { useSetCardDesignGate } from '../api/queries/cards.ts';
 import { useSetDesignGate } from '../api/queries/projects.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { Badge, ErrorBox, Panel } from './ui.tsx';
 
 /** A checkbox row with a tap target of at least 44 px (touch). */
@@ -108,13 +115,15 @@ const DECIDER_WORD: Record<'architect' | 'ada' | 'owner', string> = {
  * page and above the design report at the gate.
  */
 export function DesignApprovalHistory({ approval }: { approval: DesignApprovalDto }) {
+  const ceoName = useCeoName();
+  const decider = (role: keyof typeof DECIDER_WORD) => withCeoName(DECIDER_WORD[role], ceoName);
   const by = approval.decidedBy;
   const sb = approval.lastSendBack;
   return (
     <div className="flex flex-col gap-1 text-sm" data-testid="design-approval-history">
       {approval.state === 'approved' && by && (
         <p className="text-fg" data-testid="design-approved-by">
-          Design approved by {by.role === 'owner' ? 'you' : by.name} ({DECIDER_WORD[by.role]})
+          Design approved by {by.role === 'owner' ? 'you' : by.name} ({decider(by.role)})
           {by.note ? `: ${by.note}` : ''}
         </p>
       )}
@@ -123,7 +132,7 @@ export function DesignApprovalHistory({ approval }: { approval: DesignApprovalDt
           {approval.route === 'architect'
             ? 'Another architect reviews the design.'
             : approval.route === 'ada'
-              ? 'Ada decides the design.'
+              ? withCeoName('Ada decides the design.', ceoName)
               : 'You decide the design.'}{' '}
           Send-backs: {approval.sendBacks} of {approval.limit}.
         </p>
@@ -131,7 +140,7 @@ export function DesignApprovalHistory({ approval }: { approval: DesignApprovalDt
       {sb && (
         <div data-testid="design-sendback">
           <p className="text-muted">
-            Last sent back by {sb.name} ({DECIDER_WORD[sb.role]}):
+            Last sent back by {sb.name} ({decider(sb.role)}):
           </p>
           <ul className="list-inside list-disc text-muted" data-testid="design-sendback-reasons">
             {sb.reasons.map((r) => (

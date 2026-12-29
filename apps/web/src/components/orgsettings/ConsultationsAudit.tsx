@@ -1,9 +1,11 @@
+import { withCeoName } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useAgents } from '../../api/queries/agents.ts';
 import { type ConsultationFilters, useConsultationSearch } from '../../api/queries/consultations.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { formatDateTime } from '../../lib/time.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Badge, Button, ErrorBox, Panel, Select, Spinner, TextInput } from '../ui.tsx';
 
 export const OUTCOME_LABEL = { answer: 'Answer', decision: 'Decision', no_answer: 'No answer' } as const;
@@ -14,6 +16,7 @@ export const OUTCOME_LABEL = { answer: 'Answer', decision: 'Decision', no_answer
  */
 export function ConsultationsAudit() {
   const [f, setF] = useState<ConsultationFilters>({});
+  const ceoName = useCeoName();
   const projects = useProjects();
   const agents = useAgents();
   const search = useConsultationSearch(f);
@@ -24,7 +27,10 @@ export function ConsultationsAudit() {
     <Panel title="Consultations">
       <div className="flex flex-col gap-4" data-testid="audit-consultations">
         <p className="text-sm text-muted">
-          Every conversation agents had with each other or with Ada: the question, every turn and the outcome.
+          {withCeoName(
+            'Every conversation agents had with each other or with Ada: the question, every turn and the outcome.',
+            ceoName,
+          )}{' '}
           You see the consultations of the projects you may see; anything that looks like a secret is masked.
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
