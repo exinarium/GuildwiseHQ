@@ -10,6 +10,7 @@ import { GATE_INFO } from '../src/governance/index.ts';
 import { baseUrlEndpointProblem } from '../src/models/private-endpoints.ts';
 import { DIAGNOSTICS_CONSENT_TEXT } from '../src/orgs/diagnostics-consent.ts';
 import { PLANS } from '../src/orgs/plans.ts';
+import { oldWordsPattern } from '../src/plain-words/index.ts';
 import { SCHEDULE_EVENT_TRIGGERS } from '../src/schedules/index.ts';
 import { officeRefusal } from '../src/setup/office.ts';
 
@@ -21,7 +22,7 @@ function texts(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
-const OLD = /\b(workstations?|runners?|sandbox)\b|\bthe CEO\b|\byour CEO\b/i;
+const OLD = new RegExp(`${oldWordsPattern().source}|\\bthe CEO\\b|\\byour CEO\\b`, 'i');
 
 describe('people texts the web shows use plain words', () => {
   it('the move-all labels name the computer, the private space and the CEO by name', () => {

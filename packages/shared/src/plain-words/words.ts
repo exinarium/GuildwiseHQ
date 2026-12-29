@@ -166,7 +166,8 @@ export function blankCodeTokens(text: string): string {
   return out;
 }
 
-function blankExceptions(text: string): string {
+/** Blanks the TEXT_EXCEPTIONS (other products' and system names) with spaces, keeping offsets. */
+export function blankTextExceptions(text: string): string {
   let out = text;
   for (const ex of TEXT_EXCEPTIONS) {
     const re = new RegExp(ex.pattern.source, ex.pattern.flags);
@@ -186,7 +187,7 @@ function isLoneCodeValue(text: string, file: string | undefined): boolean {
 /** Old words in one text a person reads. Code tokens are blanked and TEXT_EXCEPTIONS are applied. */
 export function findOldWords(text: string, opts: FindOptions = {}): OldWordHit[] {
   if (opts.kind === 'literal' && isLoneCodeValue(text, opts.file)) return [];
-  const clean = blankCodeTokens(blankExceptions(text));
+  const clean = blankCodeTokens(blankTextExceptions(text));
   const lone = clean.trim() === 'Standard' && STANDARD_LABEL_FILES.some((re) => re.test(opts.file ?? ''));
   const hits: OldWordHit[] = [];
   const taken = new Set<number>();

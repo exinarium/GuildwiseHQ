@@ -4,6 +4,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { ALLOW, SCOPE } from '../src/plain-words/core-scope.ts';
 import {
+  blankTextExceptions,
   findOldWords,
   htmlTexts,
   humanTexts,
@@ -196,6 +197,14 @@ describe('findOldWords', () => {
 
   it.each(TEXT_EXCEPTIONS.map((e) => [e.example, e.reason]))('exception: %s', (example) => {
     expect(findOldWords(example)).toEqual([]);
+  });
+
+  it('blankTextExceptions blanks only the exceptions and keeps offsets', () => {
+    const text = 'Claude Code sandboxing is not the sandbox';
+    const out = blankTextExceptions(text);
+    expect(out).toHaveLength(text.length);
+    expect(out).not.toMatch(/sandboxing/);
+    expect(out.endsWith('the sandbox')).toBe(true);
   });
 
   it('a single agent and a count of agents are not the group', () => {

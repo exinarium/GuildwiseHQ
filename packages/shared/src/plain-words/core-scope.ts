@@ -39,6 +39,9 @@ export const SCOPE: Scope = {
       only: ['releasePrepTaskPass', 'applyReleasePrepReport', 'endReleasePrepShift'],
     },
     { path: 'apps/server/src/release/facts.ts', only: ['applyReleaseFactsResult'] },
+    'apps/server/src/release/manual.ts',
+    // server: the desk item that asks the owner to take over a standing order (the file also holds texts for agents)
+    { path: 'apps/server/src/ceo/orders.ts', only: ['escalateOrder'] },
     // the Guildwise app: setup, checks, window and the other messages people read
     'apps/runner/src/setup',
     'apps/runner/src/doctor',
@@ -48,6 +51,8 @@ export const SCOPE: Scope = {
     'apps/runner/src/policy/env-plan.ts',
     'apps/runner/src/health/readiness.ts',
     'apps/runner/src/apps',
+    // the Guildwise app: the Jira connection errors shown on a card
+    { path: 'apps/runner/src/external/jira.ts', only: ['JiraAdapter.readIssue', 'JiraAdapter.needCreds'] },
     'apps/runner/src/connection/leave.ts',
     'apps/runner/src/connection/rotate.ts',
     'apps/runner/src/update/floor.ts',
