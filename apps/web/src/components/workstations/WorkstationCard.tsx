@@ -15,7 +15,13 @@ import { formatDateTime } from '../../lib/time.ts';
 import { offlineNotice } from '../../lib/workstations.ts';
 import { MoveAllAgentsDialog } from '../agents/MoveAllAgentsDialog.tsx';
 import { DevOpsPanel } from '../DevOpsPanel.tsx';
-import { ChecksBlock, HealthRows, OfflinePanel, SafetyButton, SettingUpPanel } from '../health/ComputerHealth.tsx';
+import {
+  ChecksBlock,
+  HealthRows,
+  OfflinePanel,
+  SafetyButton,
+  SettingUpPanel,
+} from '../health/ComputerHealth.tsx';
 import type { CheckPhase } from '../health/checkRun.ts';
 import { isOffline, isSettingUp } from '../health/lines.ts';
 import { JiraStatusLine } from '../JiraStatusLine.tsx';

@@ -500,7 +500,9 @@ describe('Settings > Computers', () => {
     ]);
     renderAt('/settings/computers');
     const late = await screen.findByTestId(`setting-up-late-${U(1)}`);
-    expect(late).toHaveTextContent('Still not here after 30 minutes? Run the setup command on that computer again.');
+    expect(late).toHaveTextContent(
+      'Still not here after 30 minutes? Run the setup command on that computer again.',
+    );
     expect(screen.queryByRole('button', { name: 'Try to reconnect' })).toBeNull();
     expect(screen.queryByTestId(`offline-${U(1)}`)).toBeNull();
   });

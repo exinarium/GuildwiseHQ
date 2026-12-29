@@ -421,15 +421,29 @@ describe('Home words', () => {
       }),
     ).toEqual({ value: '1 of 2 online', sub: 'Laptop is being set up' });
     expect(
-      computersTile({ total: 3, online: 1, onlyName: null, offlineNames: [], settingUp: 2, settingUpNames: ['a', 'b'] })
-        .sub,
+      computersTile({
+        total: 3,
+        online: 1,
+        onlyName: null,
+        offlineNames: [],
+        settingUp: 2,
+        settingUpNames: ['a', 'b'],
+      }).sub,
     ).toBe('2 computers are being set up');
     expect(
-      computersTile({ total: 3, online: 1, onlyName: null, offlineNames: ['a'], settingUp: 1, settingUpNames: ['b'] })
-        .sub,
+      computersTile({
+        total: 3,
+        online: 1,
+        onlyName: null,
+        offlineNames: ['a'],
+        settingUp: 1,
+        settingUpNames: ['b'],
+      }).sub,
     ).toBe('a is offline');
     // connected before, now offline: as before
-    expect(computersTile({ total: 1, online: 0, onlyName: 'Desk', offlineNames: ['Desk'], settingUp: 0 })).toEqual({
+    expect(
+      computersTile({ total: 1, online: 0, onlyName: 'Desk', offlineNames: ['Desk'], settingUp: 0 }),
+    ).toEqual({
       value: '0 of 1 online',
       sub: 'Desk is offline',
     });

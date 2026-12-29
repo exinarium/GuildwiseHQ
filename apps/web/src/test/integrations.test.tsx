@@ -383,7 +383,10 @@ describe('Integrations page: tiles', () => {
 
   it('shows the real short command of that computer', async () => {
     server.workstations = [
-      knownWorkstation({ connected: false, localAuthority: { ...LOCAL, cli: null, shortCli: 'guildwise-runner-uat' } }),
+      knownWorkstation({
+        connected: false,
+        localAuthority: { ...LOCAL, cli: null, shortCli: 'guildwise-runner-uat' },
+      }),
     ];
     page();
     await waitFor(() =>

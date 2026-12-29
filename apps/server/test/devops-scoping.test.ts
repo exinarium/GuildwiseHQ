@@ -419,7 +419,8 @@ describe('R18-S: the states the runner decides locally', () => {
     r.send('hello', helloWith({ local: { cli, shortCli: 'guildwise-runner-uat' } }));
     await r.waitFor('welcome');
     expect(
-      (await q('SELECT runner_short_cli FROM workstations WHERE id=$1', [w.workstationId]))[0]?.runner_short_cli,
+      (await q('SELECT runner_short_cli FROM workstations WHERE id=$1', [w.workstationId]))[0]
+        ?.runner_short_cli,
     ).toBe('guildwise-runner-uat');
     r.close();
     await until(async () => !w.t.app.ctx.services.runners.isOnline(w.workstationId), 3000, 'offline');
@@ -429,7 +430,8 @@ describe('R18-S: the states the runner decides locally', () => {
     r.send('hello', helloWith({}));
     await r.waitFor('welcome');
     expect(
-      (await q('SELECT runner_short_cli FROM workstations WHERE id=$1', [w.workstationId]))[0]?.runner_short_cli,
+      (await q('SELECT runner_short_cli FROM workstations WHERE id=$1', [w.workstationId]))[0]
+        ?.runner_short_cli,
     ).toBeNull();
   });
 });

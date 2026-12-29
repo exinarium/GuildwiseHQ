@@ -76,7 +76,11 @@ describe('GET /api/home', () => {
     });
     // connected before, now offline: offline as today
     await q(`UPDATE workstations SET last_seen_at = now() - interval '1 day' WHERE id=$1`, [w.workstationId]);
-    expect((await home()).computers).toMatchObject({ offlineNames: ['Desk'], settingUp: 0, settingUpNames: [] });
+    expect((await home()).computers).toMatchObject({
+      offlineNames: ['Desk'],
+      settingUp: 0,
+      settingUpNames: [],
+    });
   });
 
   it('reports the AI plan from runs only: used today, the provider, a reported reset, never a share', async () => {
