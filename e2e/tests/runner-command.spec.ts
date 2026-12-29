@@ -395,7 +395,7 @@ test('AC1/AC2/AC4: the Docker line of a test copy names the setup command of the
       await expect(line).toHaveCount(1);
       const p = c.prefix ?? '<runner command>';
       await expect(line).toContainText(`\`${p} setup --ceiling-docker on\``);
-      await expect(line).toContainText(`finish \`${p} setup\` on the workstation`);
+      await expect(line).toContainText(`finish \`${p} setup\` on the computer`);
       const text = await line.innerText();
       // never the broken form, never the bare program name of an older runner, never another computer's command
       expect(text).not.toMatch(/sudo\s+-u\s+\S+\s+-H\s+guildwise-runner(\s|$)/);
