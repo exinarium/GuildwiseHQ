@@ -334,7 +334,9 @@ test('GitHub signed out on the computer: the line says why and its one Connect o
   await page.goto('/settings');
   const code = page.getByTestId('health-lines').locator('li', { hasText: 'Code hosting' });
   await expect(code).toHaveAttribute('data-tone', 'failing');
-  await expect(code).toContainText('GitHub sign-in expired on this computer; connect again.');
+  await expect(code).toContainText('A code host needs attention. Open Code hosting to see which one.');
+  await expect(code).not.toContainText('`');
+  await expect(code).not.toContainText('sign-in expired on this computer');
   await expect(code.getByRole('link', { name: /^Open / })).toHaveCount(0);
   await expect(code.getByRole('link')).toHaveCount(1);
   await code.getByRole('link', { name: 'Connect' }).click();
