@@ -342,10 +342,11 @@ export async function rebuildProjections(
       tx,
       'CREATE TEMP TABLE _save_users ON COMMIT DROP AS SELECT id, last_login_at, last_org_id, tour_status, tour_step, setup_start_seen_at FROM users',
     );
-    // Columns of workstations the runner reports (not events), among them the safety settings it last reported (migration 3053).
+    // Columns of workstations the runner reports (not events), among them the safety settings it last reported (migration 3053)
+    // and the install kind it gave at hello (migration 3083).
     await exec(
       tx,
-      'CREATE TEMP TABLE _save_ws ON COMMIT DROP AS SELECT id, connected, last_seen_at, runtimes, hostname, platform, runner_version, runner_build, runner_build_stamp, runner_update, runner_update_check, org_folders, org_folder_errors, org_folder_candidates, org_folders_checked_at, mcp_servers, mcp_servers_checked_at, toolchains, toolchains_checked_at, jira_status, jira_checked_at, claude_account_ensure, status_tokens, safety_state FROM workstations',
+      'CREATE TEMP TABLE _save_ws ON COMMIT DROP AS SELECT id, connected, last_seen_at, runtimes, hostname, platform, runner_version, runner_build, runner_build_stamp, runner_update, runner_update_check, runner_install, runner_instance, org_folders, org_folder_errors, org_folder_candidates, org_folders_checked_at, mcp_servers, mcp_servers_checked_at, toolchains, toolchains_checked_at, jira_status, jira_checked_at, claude_account_ensure, status_tokens, safety_state FROM workstations',
     );
     // Live claims keep the lease the heartbeats extended: replay alone would reset it to `claimed_at + 1h`, which
     // for a long shift is already in the past and would make the reaper release a claim that is still working.
@@ -404,6 +405,7 @@ export async function rebuildProjections(
       tx,
       `UPDATE workstations w SET connected = s.connected, last_seen_at = s.last_seen_at, runtimes = s.runtimes,
             hostname = s.hostname, platform = s.platform, runner_version = s.runner_version, runner_build = s.runner_build, runner_build_stamp = s.runner_build_stamp, runner_update = s.runner_update, runner_update_check = s.runner_update_check,
+            runner_install = s.runner_install, runner_instance = s.runner_instance,
             org_folders = s.org_folders, org_folder_errors = s.org_folder_errors,
             org_folder_candidates = s.org_folder_candidates, org_folders_checked_at = s.org_folders_checked_at,
             mcp_servers = s.mcp_servers, mcp_servers_checked_at = s.mcp_servers_checked_at,
