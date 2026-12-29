@@ -214,6 +214,7 @@ describe('ReleaseSheet: runner signature per place (R30)', () => {
     const button = await screen.findByTestId('release-signing-uat-repackage');
     expect(button).toHaveTextContent('Package again (needs a new signature)');
     expect(screen.getByTestId('release-signing-uat')).toHaveTextContent('kept for a rollback');
+    expect(screen.getByTestId('release-signing-uat')).toHaveTextContent('only if the computer that deploys');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
     await userEvent.click(button);
     expect(calls.some((c) => c.url.endsWith('/release-signing/prepare'))).toBe(false);

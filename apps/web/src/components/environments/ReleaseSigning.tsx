@@ -137,7 +137,7 @@ function TargetSigning({
         <div className="flex flex-col gap-1">
           <p className="text-xs text-muted">
             This signed Guildwise app is kept for a rollback of {t.targetName}. Package it again only if the
-            workstation that deploys {t.targetName} lost its files: it then needs a new signature before it
+            computer that deploys {t.targetName} lost its files: it then needs a new signature before it
             deploys.
           </p>
           <div>

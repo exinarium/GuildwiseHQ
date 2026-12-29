@@ -32,7 +32,7 @@ export function RepoReviewerTokenStatus({
       {missing && (
         <p className="text-subtle">
           DevOps sets a comment-only token on the computer:{' '}
-          <RunnerCommand w={w} sub="reviewer-token set <remote url>" />. The token stays on the workstation.
+          <RunnerCommand w={w} sub="reviewer-token set <remote url>" />. The token stays on that computer.
         </p>
       )}
     </div>

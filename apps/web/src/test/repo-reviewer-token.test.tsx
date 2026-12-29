@@ -25,7 +25,8 @@ describe('AC4: the owner sees "reviewer token missing" on a PR-only repository',
       '<runner command> reviewer-token set <remote url>',
     );
     expect(screen.getByTestId('runner-command-help')).toHaveTextContent('Settings › Computers');
-    expect(box.textContent).toMatch(/stays on the workstation/);
+    expect(box.textContent).toMatch(/The token stays on that computer\./);
+    expect(box.textContent).not.toMatch(/workstation/i);
     expect(container.querySelector('input, textarea, button')).toBeNull();
   });
 

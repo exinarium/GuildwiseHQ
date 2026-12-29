@@ -88,7 +88,9 @@ describe('the instance wait panel', () => {
     const first = wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
     expect(await screen.findByText('Documents pending, computer offline')).toBeTruthy();
     expect(screen.getByTestId('wait-offline').textContent).toMatch(/Computer offline since/);
-    expect(screen.getByTestId('wait-offline').textContent).toMatch(/emailed when the runner is back/);
+    expect(screen.getByTestId('wait-offline').textContent).toMatch(
+      /The link is emailed when the computer is back online\./,
+    );
     first.unmount();
 
     waits = {

@@ -64,7 +64,7 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
           Computer offline since {when(w.offline.since)}
           {w.offline.linkSentAt
             ? `. Secure link emailed ${when(w.offline.linkSentAt)}${w.offline.linkExpiresAt ? `, expires ${when(w.offline.linkExpiresAt)}` : ''}.`
-            : '. The link is emailed when the runner is back.'}
+            : '. The link is emailed when the computer is back online.'}
         </p>
       )}
       <p className="mt-1 text-sm text-muted" data-testid="wait-deadline">

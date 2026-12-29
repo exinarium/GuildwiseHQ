@@ -20,5 +20,5 @@ export function offlineNotice(
       : mins < 48 * 60
         ? `${Math.floor(mins / 60)} hours`
         : `${Math.floor(mins / 1440)} days`;
-  return `Not connected for ${span}. The runner on this computer is not reaching the server, so nothing runs here. On the computer, run \`${runnerCommandString(w, 'doctor')}\` to see why; restarting the computer also restarts the Guildwise app.${runnerCommandHelp(w)}`;
+  return `Not connected for ${span}. The Guildwise app on this computer is not reaching the server, so nothing runs here. On the computer, run \`${runnerCommandString(w, 'doctor')}\` to see why; restarting the computer also restarts the app.${runnerCommandHelp(w)}`;
 }

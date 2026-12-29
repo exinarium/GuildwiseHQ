@@ -68,9 +68,9 @@ export function AuthoredPackText({ review }: { review: AuthoredReviewState }) {
     return (
       <Callout tone="info" role="status" data-testid="authored-read-waiting">
         <p>
-          Waiting for {review.workstation}. The text of this pack lives only on that workstation (the server
-          keeps no copy), so it can be read once the workstation is online. You will get a note on your desk
-          when it is, and you can close this and come back.
+          Waiting for {review.workstation}. The text of this pack lives only on that computer (the server
+          keeps no copy), so it can be read once the computer is online. You will get a note on your desk when
+          it is, and you can close this and come back.
         </p>
       </Callout>
     );

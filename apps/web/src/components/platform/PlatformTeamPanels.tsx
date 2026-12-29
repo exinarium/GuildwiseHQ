@@ -32,7 +32,7 @@ export function PlatformTeamPanels({ data }: { data: PlatformTeamOverview }) {
                   p.projectKey && `project ${p.projectKey}`,
                   p.workflowKey && `workflow ${p.workflowKey}`,
                   p.stageId && `stage ${p.stageId}`,
-                  p.workstationName && `workstation ${p.workstationName}`,
+                  p.workstationName && `computer ${p.workstationName}`,
                 ]
                   .filter(Boolean)
                   .join(', ')}
