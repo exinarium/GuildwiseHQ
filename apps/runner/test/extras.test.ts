@@ -9,6 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -20,6 +21,8 @@ import {
   ytDlpDoctorLines,
   ytDlpPath,
   ytDlpPlan,
+  ytDlpTmpDir,
+  ytDlpVersion,
 } from '../src/toolchain/extras.ts';
 import { YTDLP } from '../src/toolchain/pins.ts';
 import { stageDir, toolchainsRoot, type UserInstallDeps } from '../src/toolchain/user-install.ts';
@@ -237,5 +240,31 @@ describe('[S5] ytDlpPath and the doctor', () => {
     expect(compareYtDlpVersions('2026.10.26.1', '2026.10.26')).toBe(1);
     expect(compareYtDlpVersions('2026.10.26', '2026.10.26')).toBe(0);
     expect(compareYtDlpVersions('nightly', '2026.10.26')).toBe(0);
+  });
+});
+
+describe('yt-dlp runs with a temporary folder of the app', () => {
+  it('names a folder next to the toolchains root, never inside it and never the system temp folder', () => {
+    expect(ytDlpTmpDir('/h')).toBe('/h/.local/share/guildwise/tmp/yt-dlp');
+    expect(ytDlpTmpDir('/h').startsWith(toolchainsRoot('/h'))).toBe(false);
+    expect(ytDlpTmpDir('/h').startsWith(tmpdir())).toBe(false);
+  });
+
+  it('the version check gets TMPDIR in a run folder under the root, removed afterwards', async () => {
+    const dir = realpathSync(tmp('aom-extras-tmp-'));
+    const root = join(dir, 'tmp', 'yt-dlp');
+    const bin = join(dir, 'yt-dlp');
+    writeFileSync(bin, '#!/bin/sh\necho "$TMPDIR"\n', { mode: 0o755 });
+    const got = await ytDlpVersion(bin, root);
+    expect(got?.startsWith(`${root}/`)).toBe(true);
+    expect(existsSync(got as string)).toBe(false);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it('a yt-dlp that fails gives null', async () => {
+    const dir = realpathSync(tmp('aom-extras-tmp-'));
+    const bin = join(dir, 'yt-dlp');
+    writeFileSync(bin, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(await ytDlpVersion(bin, join(dir, 'tmp'))).toBeNull();
   });
 });

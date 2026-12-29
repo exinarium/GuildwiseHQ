@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -89,7 +90,7 @@ describe('install_gh', () => {
     return script.slice(start, script.indexOf('\n}\n', start) + 3);
   }
 
-  function run(sum: (real: string) => string) {
+  function run(sum: (real: string) => string, tmpEnv?: (d: string) => string) {
     const d = mkdtempSync(join(tmpdir(), 'install-gh-'));
     dirs.push(d);
     const pkg = join(d, 'pkg', 'gh_2.107.0_linux_amd64', 'bin');
@@ -102,7 +103,10 @@ describe('install_gh', () => {
     const bin = join(d, 'bin');
     mkdirSync(bin);
     // curl -fsSL --proto =https -o <out> <url>: copy the local archive
-    writeFileSync(join(bin, 'curl'), `#!/bin/sh\ncp '${archive}' "$5"\n`);
+    writeFileSync(
+      join(bin, 'curl'),
+      `#!/bin/sh\necho "$5" >> '${join(d, 'curl-out')}'\ncp '${archive}' "$5"\n`,
+    );
     writeFileSync(join(bin, 'uname'), '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo x86_64\n');
     chmodSync(join(bin, 'curl'), 0o755);
     chmodSync(join(bin, 'uname'), 0o755);
@@ -128,9 +132,10 @@ describe('install_gh', () => {
     ].join('\n');
     const r = spawnSync('bash', ['-c', body], {
       encoding: 'utf8',
-      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: d },
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: d, ...(tmpEnv ? { TMPDIR: tmpEnv(d) } : {}) },
     });
-    return { out: r.stdout + r.stderr, data: join(d, 'data'), home: d };
+    const curlOut = existsSync(join(d, 'curl-out')) ? readFileSync(join(d, 'curl-out'), 'utf8').trim() : '';
+    return { out: r.stdout + r.stderr, data: join(d, 'data'), home: d, curlOut };
   }
 
   it('installs the checked archive into <data>/tools/gh/<version> with a private config folder', () => {
@@ -140,6 +145,23 @@ describe('install_gh', () => {
     expect(existsSync(join(r.data, 'tools', 'gh', '2.107.0', 'bin', 'gh'))).toBe(true);
     expect(statSync(join(r.data, 'secrets', 'gh')).mode & 0o777).toBe(0o700);
     expect(existsSync(join(r.home, '.config', 'gh'))).toBe(false);
+  });
+
+  it('unpacks in a work folder under the data folder, never the system temp folder, and leaves none behind', () => {
+    // a system temp folder that is not usable at all: the old code failed here
+    const r = run(
+      (s) => s,
+      (d) => join(d, 'no-such-tmp'),
+    );
+    expect(r.out).toContain('OK ');
+    expect(r.curlOut.startsWith(`${join(r.data, 'tools', 'gh')}/.install.`)).toBe(true);
+    expect(readdirSync(join(r.data, 'tools', 'gh'))).toEqual(['2.107.0']);
+  });
+
+  it('a wrong digest still installs nothing and leaves no work folder', () => {
+    const r = run(() => 'e'.repeat(64));
+    expect(r.curlOut.startsWith(`${join(r.data, 'tools', 'gh')}/.install.`)).toBe(true);
+    expect(readdirSync(join(r.data, 'tools', 'gh'))).toEqual([]);
   });
 
   it('is fail-soft and installs nothing when the digest does not match', () => {

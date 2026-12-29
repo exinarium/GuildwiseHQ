@@ -1,80 +1,18 @@
-import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:https';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { caLine, healthFetch, instanceCaPath, loadInstanceCa, tlsHint } from '../src/health/instance-ca.ts';
-import { binHome } from './bin-home.ts';
+import { hasOpenssl, pki } from './private-ca.ts';
 
 /**
  * runner-bare-bin (requirement 3, criterion 5): `guildwise-runner doctor` run by hand (no NODE_EXTRA_CA_CERTS) uses the
  * instance CA file the unit passes, for its health fetches only; a missing file stays a clear FAIL, never a crash.
  */
-const hasOpenssl = spawnSync('openssl', ['version']).status === 0;
 const servers: Server[] = [];
 afterAll(() => {
   for (const s of servers) s.close();
 });
-
-/** A CA and a server certificate for 127.0.0.1 signed by it, in a 0700 folder outside /tmp. */
-function pki(): { dir: string; ca: string; key: string; cert: string } {
-  const dir = binHome();
-  const run = (args: string[]) => {
-    const r = spawnSync('openssl', args, { cwd: dir, encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(r.stderr);
-  };
-  run([
-    'req',
-    '-x509',
-    '-newkey',
-    'ec',
-    '-pkeyopt',
-    'ec_paramgen_curve:P-256',
-    '-nodes',
-    '-keyout',
-    'ca.key',
-    '-out',
-    'ca.pem',
-    '-days',
-    '2',
-    '-subj',
-    '/CN=Test Instance CA',
-  ]);
-  run([
-    'req',
-    '-newkey',
-    'ec',
-    '-pkeyopt',
-    'ec_paramgen_curve:P-256',
-    '-nodes',
-    '-keyout',
-    'srv.key',
-    '-out',
-    'srv.csr',
-    '-subj',
-    '/CN=127.0.0.1',
-  ]);
-  writeFileSync(join(dir, 'ext.cnf'), 'subjectAltName=IP:127.0.0.1\n');
-  run([
-    'x509',
-    '-req',
-    '-in',
-    'srv.csr',
-    '-CA',
-    'ca.pem',
-    '-CAkey',
-    'ca.key',
-    '-CAcreateserial',
-    '-out',
-    'srv.pem',
-    '-days',
-    '2',
-    '-extfile',
-    'ext.cnf',
-  ]);
-  chmodSync(join(dir, 'ca.pem'), 0o644);
-  return { dir, ca: join(dir, 'ca.pem'), key: join(dir, 'srv.key'), cert: join(dir, 'srv.pem') };
-}
 
 async function healthServer(p: { key: string; cert: string }): Promise<string> {
   const s = createServer({ key: readFileSync(p.key), cert: readFileSync(p.cert) }, (_q, r) => {

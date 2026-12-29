@@ -1,3 +1,4 @@
+import { rootCertificates } from 'node:tls';
 import {
   makeEnvelope,
   RUNNER_SUBPROTOCOL,
@@ -30,6 +31,8 @@ export function leaveServer(opts: {
   token: string;
   hello: Record<string, unknown>;
   timeoutMs?: number;
+  /** The instance CA (PEM) the service trusts: added to the system roots for this socket only. */
+  ca?: string;
 }): Promise<LeaveResult> {
   const timeoutMs = opts.timeoutMs ?? LEAVE_TIMEOUT_MS;
   return new Promise((resolve) => {
@@ -51,6 +54,7 @@ export function leaveServer(opts: {
       ws = new WebSocket(opts.url, RUNNER_SUBPROTOCOL, {
         headers: { Authorization: `Bearer ${opts.token}` },
         handshakeTimeout: timeoutMs,
+        ...(opts.ca ? { ca: [...rootCertificates, opts.ca] } : {}),
       });
     } catch (err) {
       done('unreachable', err instanceof Error ? err.message : String(err));

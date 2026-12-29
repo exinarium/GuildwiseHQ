@@ -1,7 +1,7 @@
 // `aom transcript`: finds the transcript of a video or podcast episode. Runs in the runner process, outside the
 // agent sandbox, so the agent's network allowlist does not apply. Never invents text: no transcript is a result.
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { YTDLP_INSTALL_COMMAND } from '../toolchain/extras.ts';
@@ -39,7 +39,7 @@ export interface ExecResult {
 export type Exec = (
   cmd: string,
   args: string[],
-  opts: { timeoutMs: number; cwd?: string },
+  opts: { timeoutMs: number; cwd?: string; env?: NodeJS.ProcessEnv },
 ) => Promise<ExecResult>;
 
 export interface TranscriptDeps {
@@ -47,6 +47,8 @@ export interface TranscriptDeps {
   fetch: typeof fetch;
   /** The yt-dlp to run: the toolchains copy (`ytDlpPath()`), never one from PATH; `null` when it is not installed. */
   ytDlp: () => string | null;
+  /** Where yt-dlp's run folder goes (the app's folder; hardened servers mount the system temp folder noexec). */
+  tmpRoot?: () => string;
 }
 
 /** The `tool_missing` result: names the install command (run as the runner user). */
@@ -65,6 +67,7 @@ export const spawnExec: Exec = (cmd, args, opts) =>
     const child = spawn(cmd, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       ...(opts.cwd ? { cwd: opts.cwd } : {}),
+      ...(opts.env ? { env: opts.env } : {}),
     });
     const timer = setTimeout(() => {
       timedOut = true;
@@ -243,7 +246,9 @@ async function publishedTranscript(deps: TranscriptDeps, url: string): Promise<T
 async function viaYtDlp(deps: TranscriptDeps, url: string): Promise<TranscriptResult> {
   const bin = deps.ytDlp();
   if (!bin) return ytDlpMissing(url);
-  const dir = await mkdtemp(join(tmpdir(), 'aom-transcript-'));
+  const root = deps.tmpRoot?.() ?? tmpdir();
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(join(root, 'aom-transcript-'));
   try {
     const r = await deps.exec(
       bin,
@@ -268,7 +273,7 @@ async function viaYtDlp(deps: TranscriptDeps, url: string): Promise<TranscriptRe
         join(dir, '%(id)s.%(ext)s'),
         url,
       ],
-      { timeoutMs: YTDLP_TIMEOUT_MS },
+      { timeoutMs: YTDLP_TIMEOUT_MS, env: { ...process.env, TMPDIR: dir } },
     );
     if (r.missing) return ytDlpMissing(url);
     if (r.timedOut)
