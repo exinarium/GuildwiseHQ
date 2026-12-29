@@ -34,7 +34,9 @@ test.afterAll(async () => {
 });
 
 const ceoChats = async () =>
-  (await (await api.get('/api/chats')).json()).chats.filter((c: any) => c.agentRole === 'ceo') as any[];
+  (await (await api.get('/api/chats')).json()).chats.filter(
+    (c: any) => c.agentRole === 'ceo' && c.apiKey === undefined,
+  ) as any[];
 
 test('the CEO chat opens as a page on the standing chat', async () => {
   await page.goto('/ceo-chat');
