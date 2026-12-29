@@ -431,9 +431,7 @@ export function RoleBuilder({
         </div>
         {knownMcpServers.length > 0 && (
           <fieldset className="flex flex-col gap-2" data-testid="mcp-picker">
-            <legend className="text-sm font-medium">
-              External tools your computers offer (MCP servers)
-            </legend>
+            <legend className="text-sm font-medium">External tools your computers offer (MCP servers)</legend>
             {knownMcpServers.map((s) => {
               const on = mcpToolsOf(perms).includes(s.name);
               return (

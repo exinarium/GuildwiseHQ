@@ -54,8 +54,8 @@ export function OutboundApproval({ item }: { item: DeskItemDto }) {
         </div>
       )}
       <p className="text-xs text-subtle">
-        Nothing is posted until you approve. Your own computer posts it with your own access; agent names
-        and the team's inner workings are refused.
+        Nothing is posted until you approve. Your own computer posts it with your own access; agent names and
+        the team's inner workings are refused.
       </p>
       {rejecting && (
         <TextArea

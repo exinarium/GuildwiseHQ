@@ -53,10 +53,10 @@ export function MyCapabilitiesTab() {
     <div className="flex flex-col gap-4" data-testid="my-capabilities-tab">
       <PackAssignments />
       <Callout tone="info">
-        What you write here is stored on your computer as a pack, in the standard layout, so you can export
-        it as a git-ready folder and publish it unchanged. A <strong>private</strong> pack stays on your
-        computer: only you see it, and the server never gets its text. An <strong>organization</strong>{' '}
-        pack is reviewed by an Owner or Admin like any imported pack before anyone can use it.
+        What you write here is stored on your computer as a pack, in the standard layout, so you can export it
+        as a git-ready folder and publish it unchanged. A <strong>private</strong> pack stays on your
+        computer: only you see it, and the server never gets its text. An <strong>organization</strong> pack
+        is reviewed by an Owner or Admin like any imported pack before anyone can use it.
       </Callout>
       <div>
         <Button variant="primary" onClick={() => setCreating(true)} data-testid="new-pack">
@@ -320,9 +320,7 @@ function MyPackCard({
                 { id: pack.id, workstationId: pack.workstationId, tree: t, approve },
                 {
                   onSuccess: () =>
-                    toast.success(
-                      'Saved to your computer. It is checked there and the result appears here.',
-                    ),
+                    toast.success('Saved to your computer. It is checked there and the result appears here.'),
                 },
               )
             }

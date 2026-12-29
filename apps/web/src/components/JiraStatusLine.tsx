@@ -44,8 +44,8 @@ export function JiraStatusLine({ w }: { w: WorkstationDto }) {
       {(!s || s.state !== 'connected') && w.connected && (
         <p className="mt-2 text-subtle">
           {s?.state === 'refused' && s.detail ? `${s.detail}. ` : ''}
-          Agents read the files attached to a Jira ticket through the Guildwise app on this computer. On the computer, run{' '}
-          <RunnerCommand w={w} sub="jira-connect" />; the API token stays there.
+          Agents read the files attached to a Jira ticket through the Guildwise app on this computer. On the
+          computer, run <RunnerCommand w={w} sub="jira-connect" />; the API token stays there.
         </p>
       )}
     </div>

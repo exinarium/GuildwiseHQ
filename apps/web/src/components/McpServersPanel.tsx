@@ -49,10 +49,10 @@ export function McpServersPanel({
       <h2 className="mb-3 text-lg font-semibold text-fg">MCP servers</h2>
       <p className="text-sm text-muted">
         External tools this project's agents may use, such as Jira or Confluence, taken from the Claude Code
-        plugins installed on your computer. Two things are needed: you grant the server to this project
-        here, and a role must also have it in its tool permissions (Organization, Roles). Agents work with the
-        same access you have: they use your signed-in plugin, so what they can reach is what you can reach.
-        Only the organization Owner can grant a server.
+        plugins installed on your computer. Two things are needed: you grant the server to this project here,
+        and a role must also have it in its tool permissions (Organization, Roles). Agents work with the same
+        access you have: they use your signed-in plugin, so what they can reach is what you can reach. Only
+        the organization Owner can grant a server.
       </p>
       <Callout tone="warning" className="mt-3" data-testid="mcp-advice">
         Prefer read-only use. A server whose tools can write, send or delete lets an agent change data in the

@@ -9,7 +9,8 @@ import { RUNNER_COMMAND_HELP, RUNNER_COMMAND_PLACEHOLDER } from '../security/run
  * - `ceiling`: the limit on the workstation's own approvals page.
  */
 export const SWITCH_PLACES = {
-  paths: 'Computers page > the computer > DevOps access > "Writable paths outside the private space of the agents"',
+  paths:
+    'Computers page > the computer > DevOps access > "Writable paths outside the private space of the agents"',
   ceiling:
     'Approvals on this computer > "The most DevOps may get" > "Extra folders a Desk click may give DevOps"',
 } as const;

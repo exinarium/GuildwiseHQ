@@ -154,7 +154,7 @@ export const pathLimitedEditRefusal = (reason: string): string =>
 
 /** The reason when the session would run in a sandbox other than the runner's own. */
 export const NOT_RUNNER_SANDBOX_REASON =
-  "the sandbox this runtime uses has not been proven to keep writes inside the allowed paths, and the private space of the Guildwise app is not used for this runtime here";
+  'the sandbox this runtime uses has not been proven to keep writes inside the allowed paths, and the private space of the Guildwise app is not used for this runtime here';
 
 /**
  * A role that may edit only some paths of its worktree: the architect, the writer, a custom role with a non-empty

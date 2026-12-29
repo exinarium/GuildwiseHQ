@@ -167,8 +167,8 @@ function TargetSecretValues({
     >
       <p className="text-xs font-medium text-muted">Test account values</p>
       <Callout tone="info">
-        A value is encrypted in your browser for the Guildwise app on the computer you choose and kept only there.
-        Guildwise never sees it, and it is hidden from everything the tester attaches to a card.
+        A value is encrypted in your browser for the Guildwise app on the computer you choose and kept only
+        there. Guildwise never sees it, and it is hidden from everything the tester attaches to a card.
       </Callout>
       <SecureContextNotice />
       {mine.length > 1 && (

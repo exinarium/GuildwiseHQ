@@ -149,8 +149,8 @@ export function EnvironmentPanel({
   return (
     <Panel title="Development environment">
       <p className="mb-3 text-sm text-muted">
-        Before agents build here, the DevOps engineer of each computer makes sure the tools the
-        repositories need are installed. Build and test cards wait on a computer until it is ready.
+        Before agents build here, the DevOps engineer of each computer makes sure the tools the repositories
+        need are installed. Build and test cards wait on a computer until it is ready.
       </p>
       <ul className="flex flex-col divide-y divide-line" data-testid="environments">
         {environments.map((e) => {

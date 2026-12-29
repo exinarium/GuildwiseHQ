@@ -222,8 +222,8 @@ export function PlatformOrgDetail() {
 
       <Panel title="Simulation" data-testid="platform-org-simulation">
         <p className="mb-3 text-sm text-muted">
-          A simulation organization is for testing and demos: its agents run on a simulated computer hosted
-          by this server (nothing real is built), its repositories are simulated, it is never billed, and its
+          A simulation organization is for testing and demos: its agents run on a simulated computer hosted by
+          this server (nothing real is built), its repositories are simulated, it is never billed, and its
           emails are marked [Simulation].{' '}
           {o.createdAsSimulation
             ? 'It stays one until it is deleted. Use "Delete simulation organization" to remove it and all its data.'

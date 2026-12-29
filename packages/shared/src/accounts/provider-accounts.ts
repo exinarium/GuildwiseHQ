@@ -372,7 +372,9 @@ export function buildAiRuntimeTiles(input: {
       accounts,
       integrationKind: def.id,
       ...(!r
-        ? { note: 'The Guildwise app looks for the program when it starts: restart the Guildwise app after installing it.' }
+        ? {
+            note: 'The Guildwise app looks for the program when it starts: restart the Guildwise app after installing it.',
+          }
         : {}),
     };
   };

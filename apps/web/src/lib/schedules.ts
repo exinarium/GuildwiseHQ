@@ -210,7 +210,9 @@ export function describeTrigger(t: ScheduleTrigger, ceoName: string = DEFAULT_CE
         ...(t.filter?.fieldEquals ?? []).map((f) => `${f.field} = ${String(f.equals)}`),
       ].filter(Boolean);
       // Lower case reads as a clause, but the CEO's name keeps its capital.
-      const what = e ? withCeoName(e.label.toLowerCase().replace(/\bada\b/g, DEFAULT_CEO_NAME), ceoName) : t.event;
+      const what = e
+        ? withCeoName(e.label.toLowerCase().replace(/\bada\b/g, DEFAULT_CEO_NAME), ceoName)
+        : t.event;
       return `When ${what}${where.length ? ` (${where.join(', ')})` : ''}`;
     }
     case 'issue_labelled':

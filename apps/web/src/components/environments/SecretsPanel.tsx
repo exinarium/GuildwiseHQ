@@ -23,8 +23,8 @@ export function DeliverySecrets({ projectId, d }: { projectId: string; d: Delive
     <div className="mt-4 border-t border-line pt-3" data-testid="delivery-secrets">
       <p className="mb-1 text-xs font-medium text-muted">Secrets the recipe names</p>
       <Callout tone="info" className="mb-2">
-        A value is encrypted in your browser for the Guildwise app on the computer you choose and kept only there.
-        Guildwise never sees it, and it is hidden from every log.
+        A value is encrypted in your browser for the Guildwise app on the computer you choose and kept only
+        there. Guildwise never sees it, and it is hidden from every log.
       </Callout>
       <SecureContextNotice className="mb-2" />
       {mine.length > 1 && (

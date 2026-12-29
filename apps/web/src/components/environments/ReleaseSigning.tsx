@@ -64,7 +64,11 @@ export function ReleaseSigning({
   const targets = status.targets.filter((t) => !only || only.includes(t.targetName));
   if (targets.length === 0 || targets.every((t) => !t.signing?.required)) return null;
   return (
-    <section aria-label="Guildwise app signature" className="flex flex-col gap-3" data-testid="release-signing">
+    <section
+      aria-label="Guildwise app signature"
+      className="flex flex-col gap-3"
+      data-testid="release-signing"
+    >
       <h3 className="font-semibold text-fg">Guildwise app signature</h3>
       {targets.map((t) => (
         <TargetSigning

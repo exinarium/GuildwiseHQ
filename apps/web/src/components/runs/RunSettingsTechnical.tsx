@@ -141,8 +141,8 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
         <p className="text-sm text-muted">
           For developers. Tell the DevOps engineer how to run this project. It reads this and the repository's
           BUILD.md the first time someone starts a branch, works out the steps and saves them as a plan for
-          the computer. Later starts replay that plan with no DevOps run; changing these settings or
-          BUILD.md makes the plan stale and the DevOps engineer works it out again. Nothing is added to your
+          the computer. Later starts replay that plan with no DevOps run; changing these settings or BUILD.md
+          makes the plan stale and the DevOps engineer works it out again. Nothing is added to your
           repositories.
         </p>
         <TextArea

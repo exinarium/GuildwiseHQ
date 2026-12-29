@@ -423,7 +423,10 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-working')).toHaveTextContent('saved run plan (version 4)');
     expect(screen.getByTestId('run-working')).not.toHaveTextContent('working out how to run');
     const flags = screen.getAllByTestId('run-unsandboxed');
-    expect(flags.map((f) => f.textContent)).toEqual(['Docker: outside the private space', 'No private space']);
+    expect(flags.map((f) => f.textContent)).toEqual([
+      'Docker: outside the private space',
+      'No private space',
+    ]);
   });
 
   it('hides the buttons the viewer may not use and for a finished environment', () => {

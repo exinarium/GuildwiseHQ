@@ -48,8 +48,9 @@ export function PlatformTeam() {
               </p>
             )}
             <p className="text-sm text-muted">
-              The team's bugs, pauses and Guildwise app version pins are on that organization's own platform page. Its pauses
-              and pins stay inside that organization; to stop a client organization, suspend it.
+              The team's bugs, pauses and Guildwise app version pins are on that organization's own platform
+              page. Its pauses and pins stay inside that organization; to stop a client organization, suspend
+              it.
             </p>
           </div>
         </Panel>

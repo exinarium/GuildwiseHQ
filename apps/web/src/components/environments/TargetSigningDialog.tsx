@@ -101,8 +101,8 @@ export function TargetSigningDialog({
       <div className="flex flex-col gap-3" data-testid="signing-form">
         {removing ? (
           <Callout tone="warning">
-            {name} will accept any Guildwise app again, and the Desk items that ask for a signature close. Confirm
-            it&apos;s you to remove it.
+            {name} will accept any Guildwise app again, and the Desk items that ask for a signature close.
+            Confirm it&apos;s you to remove it.
           </Callout>
         ) : (
           <>

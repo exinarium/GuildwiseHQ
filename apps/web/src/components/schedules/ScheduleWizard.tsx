@@ -585,7 +585,10 @@ function TriggerFields({
           label="Event"
           value={s.event}
           onChange={(e) => isEventName(e.target.value) && set({ event: e.target.value })}
-          hint={withCeoName(SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.hint ?? '', ceoName) || undefined}
+          hint={
+            withCeoName(SCHEDULE_EVENT_TRIGGERS.find((x) => x.id === s.event)?.hint ?? '', ceoName) ||
+            undefined
+          }
         >
           {SCHEDULE_EVENT_TRIGGERS.map((e) => (
             <option key={e.id} value={e.id}>

@@ -40,7 +40,9 @@ describe('people texts the web shows use plain words', () => {
 
   it('the CEO policy labels say computer and name the CEO', () => {
     expect(CLASS_LABEL['agent.move_workstation']).toBe('Move an agent to another computer');
-    expect(withCeoName(CEO_LIMIT_FIELDS.maxCeoHiredActive.label, 'Max')).toBe('Active agents Max may have hired');
+    expect(withCeoName(CEO_LIMIT_FIELDS.maxCeoHiredActive.label, 'Max')).toBe(
+      'Active agents Max may have hired',
+    );
     expect(texts(CEO_LIMIT_FIELDS).filter((t) => OLD.test(t))).toEqual([]);
   });
 

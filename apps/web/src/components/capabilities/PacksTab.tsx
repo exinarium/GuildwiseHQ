@@ -124,8 +124,8 @@ function WorkstationPicker({
       ))}
       <p className="text-xs text-muted">
         A pack is cloned in a clean environment with none of the credentials of whoever owns the computer.
-        Include at least one of your own: only your computer can pin the commit you review. Another
-        member's computer gets a request on their desk and clones the pack only after they accept.
+        Include at least one of your own: only your computer can pin the commit you review. Another member's
+        computer gets a request on their desk and clones the pack only after they accept.
       </p>
     </fieldset>
   );

@@ -39,8 +39,8 @@ export function PlatformRunners() {
               </Callout>
             ) : (
               <p className="text-sm text-muted">
-                Pause updates if a release turns out to be bad. Guildwise apps that already updated are not changed;
-                those that have not yet are told to stay where they are.
+                Pause updates if a release turns out to be bad. Guildwise apps that already updated are not
+                changed; those that have not yet are told to stay where they are.
               </p>
             )}
             <div>
