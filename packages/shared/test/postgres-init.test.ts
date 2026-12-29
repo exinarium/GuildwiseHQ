@@ -27,7 +27,8 @@ function composePostgres(text: string): Service[] {
   const services = isObject(doc) && isObject(doc.services) ? doc.services : {};
   const found: Service[] = [];
   for (const [name, service] of Object.entries(services)) {
-    if (!isObject(service) || !isObject(service.healthcheck) || service.healthcheck.disable === true) continue;
+    if (!isObject(service) || !isObject(service.healthcheck) || service.healthcheck.disable === true)
+      continue;
     if (!isPostgres(service.image, JSON.stringify(service.healthcheck.test ?? ''))) continue;
     found.push({ name, init: service.init === true });
   }
@@ -86,13 +87,16 @@ describe('Postgres services run behind an init process', () => {
     );
   });
 
-  it.each(['docker-compose.prod.yml', 'docker-compose.dev.yml'])('fails when init: true is removed from %s', (file) => {
-    const text = read(file);
-    const mutated = text.replace(/^[ \t]+init: true\n/m, '');
-    expect(mutated).not.toBe(text);
-    expect(withoutInit(composePostgres(text))).toEqual([]);
-    expect(withoutInit(composePostgres(mutated))).toEqual(['postgres']);
-  });
+  it.each(['docker-compose.prod.yml', 'docker-compose.dev.yml'])(
+    'fails when init: true is removed from %s',
+    (file) => {
+      const text = read(file);
+      const mutated = text.replace(/^[ \t]+init: true\n/m, '');
+      expect(mutated).not.toBe(text);
+      expect(withoutInit(composePostgres(text))).toEqual([]);
+      expect(withoutInit(composePostgres(mutated))).toEqual(['postgres']);
+    },
+  );
 
   it('fails when --init is removed from the CI Postgres service options', () => {
     const text = read('.github/workflows/ci.yml');
