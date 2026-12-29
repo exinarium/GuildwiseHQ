@@ -1,0 +1,246 @@
+import {
+  type CeoPolicy,
+  clonePolicy,
+  DEFAULT_CEO_POLICY,
+  type DeskItemDto,
+  involvementPreset,
+  ORG_TERMS,
+  type SetupHubStep,
+} from '@aom/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
+import { Breadcrumbs, crumbsFor } from '../components/shell/Breadcrumbs.tsx';
+import { SidebarBody } from '../components/shell/Sidebar.tsx';
+import { ToastProvider } from '../components/ui.tsx';
+import { AdaRecommends, RecommendedLine } from '../pages/Desk.tsx';
+import { SetupInvolvement } from '../pages/SetupInvolvement.tsx';
+import { SettingsAda } from '../pages/settings/SettingsAda.tsx';
+import { SettingsLayout } from '../pages/settings/SettingsLayout.tsx';
+import { deskItem, jsonRes, meFor } from './ceo-fixtures.tsx';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+type Role = 'owner' | 'admin' | 'member';
+
+const meWith = (ceoName: string | null, role: Role = 'owner') => {
+  const me = meFor(role);
+  return { ...me, activeOrg: { ...me.activeOrg, ceoName } };
+};
+
+const policy = (): CeoPolicy => ({ ...clonePolicy(DEFAULT_CEO_POLICY), involvement: involvementPreset('check_ins') });
+
+const involvementStep = (over: Partial<SetupHubStep> = {}): SetupHubStep => ({
+  id: 'involvement',
+  optional: true,
+  state: 'todo',
+  reason: null,
+  actionable: true,
+  link: '/start/involvement',
+  values: {},
+  ...over,
+});
+
+/** Serves the CEO policy and the setup hub; `/api/auth/me` never answers, so only the seeded name is used. */
+function stubFetch(step: SetupHubStep = involvementStep()) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string) => {
+      const u = String(url);
+      if (u === '/api/auth/me') return new Promise(() => {});
+      if (u.startsWith('/api/ceo/policy'))
+        return Promise.resolve(jsonRes({ policy: policy(), defaults: DEFAULT_CEO_POLICY, canEdit: true }));
+      if (u.startsWith('/api/setup-checklist'))
+        return Promise.resolve(
+          jsonRes({
+            steps: [],
+            doneCount: 0,
+            complete: false,
+            dismissed: false,
+            hub: {
+              steps: [step],
+              doneCount: 0,
+              requiredCount: 0,
+              allRequiredDone: true,
+              resumeAt: null,
+              landOnStart: false,
+            },
+          }),
+        );
+      return Promise.resolve(jsonRes({}));
+    }),
+  );
+}
+
+/** Renders `ui` at `path`; `me` seeds the signed-in person (undefined: it is still loading). */
+function renderAt(path: string, ui: ReactNode, me?: unknown, route = path) {
+  stubFetch();
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  if (me !== undefined) qc.setQueryData(meKey, me);
+  return render(
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path={route} element={ui} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const ADA = /\bAda\b/;
+
+const renderSettings = (me?: unknown) =>
+  renderAt(
+    '/settings',
+    <Routes>
+      <Route element={<SettingsLayout />}>
+        <Route index element={<p>overview</p>} />
+      </Route>
+    </Routes>,
+    me,
+    '/settings/*',
+  );
+
+describe('Settings menu: the CEO entry', () => {
+  it("reads the CEO's configured name on the computer and on the phone, and links to /settings/ada", () => {
+    renderSettings(meWith('Morgana'));
+    for (const name of ['Settings sections', 'Settings sections on a phone']) {
+      const nav = screen.getByRole('navigation', { name });
+      const link = within(nav).getByRole('link', { name: 'Morgana' });
+      expect(link).toHaveAttribute('href', '/settings/ada');
+      expect(within(nav).queryByRole('link', { name: 'Ada' })).toBeNull();
+    }
+  });
+
+  it('reads Ada without a CEO name, with a blank name, and while the name loads', () => {
+    for (const me of [meWith(null), meWith('   '), undefined]) {
+      renderSettings(me);
+      const nav = screen.getByRole('navigation', { name: 'Settings sections on a phone' });
+      expect(within(nav).getByRole('link', { name: 'Ada' })).toHaveAttribute('href', '/settings/ada');
+      for (const link of within(nav).getAllByRole('link')) expect(link.textContent?.trim()).not.toBe('');
+      cleanup();
+    }
+  });
+});
+
+describe('Breadcrumb on /settings/ada', () => {
+  it('names the CEO when a name is given, and stays Ada without one', () => {
+    expect(crumbsFor('/settings/ada', '', [], undefined, ORG_TERMS.dev, 'Morgana').at(-1)?.label).toBe('Morgana');
+    expect(crumbsFor('/settings/ada', '', []).at(-1)?.label).toBe('Ada');
+  });
+
+  it('shows the configured name, or Ada', () => {
+    renderAt('/settings/ada', <Breadcrumbs projects={[]} />, meWith('Morgana'));
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('SettingsMorgana');
+    cleanup();
+    renderAt('/settings/ada', <Breadcrumbs projects={[]} />, meWith(null));
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('SettingsAda');
+  });
+});
+
+describe('The CEO settings page', () => {
+  it('names the CEO in the title and every text, never Ada', async () => {
+    renderAt('/settings/ada', <SettingsAda />, meWith('Morgana'));
+    await screen.findByTestId('involvement-tab');
+    expect(screen.getByRole('heading', { name: 'Morgana' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Morgana decides' }).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'See what Morgana did' })).toBeInTheDocument();
+    const page = screen.getByTestId('settings-ada');
+    expect(page).toHaveTextContent('What Morgana does on her own');
+    expect(page.textContent).not.toMatch(ADA);
+
+    // The level sheet names the CEO too.
+    fireEvent.click(screen.getByRole('radio', { name: /^Hands-off/ }));
+    const sheet = await screen.findByTestId('level-change-sheet');
+    expect(sheet.textContent).toMatch(/Morgana/);
+    expect(sheet.textContent).not.toMatch(ADA);
+  });
+
+  it('asks before handing a decision over, in the CEO name', async () => {
+    renderAt('/settings/ada', <SettingsAda />, meWith('Morgana'));
+    await screen.findByTestId('involvement-tab');
+    const row = screen.getByTestId('involvement-kind-design_approval');
+    fireEvent.click(within(row).getByRole('button', { name: 'Morgana decides' }));
+    expect(await screen.findByRole('heading', { name: 'Let Morgana decide this on her own?' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Let Morgana decide' })).toBeInTheDocument();
+  });
+
+  it('names the CEO for a member', () => {
+    renderAt('/settings/ada', <SettingsAda />, meWith('Morgana', 'member'));
+    expect(screen.getByText("Morgana's settings are for owners and admins")).toBeInTheDocument();
+    expect(screen.getByTestId('settings-ada').textContent).not.toMatch(ADA);
+  });
+
+  it('says Ada without a name', async () => {
+    renderAt('/settings/ada', <SettingsAda />, meWith(null));
+    await screen.findByTestId('involvement-tab');
+    expect(screen.getByRole('heading', { name: 'Ada' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See what Ada did' })).toBeInTheDocument();
+  });
+});
+
+describe('The involvement setup page', () => {
+  it('names the CEO in every text, never Ada', async () => {
+    renderAt('/start/involvement', <SetupInvolvement />, meWith('Morgana'));
+    const page = await screen.findByTestId('setup-involvement');
+    expect(page).toHaveTextContent('Settings > Morgana');
+    fireEvent.click(screen.getByRole('button', { name: /^Change/ }));
+    expect(screen.getAllByRole('button', { name: /: Morgana$/ }).length).toBeGreaterThan(0);
+    expect(page.textContent).not.toMatch(ADA);
+  });
+
+  it('says Ada without a name', async () => {
+    renderAt('/start/involvement', <SetupInvolvement />, meWith(null));
+    expect(await screen.findByTestId('setup-involvement')).toHaveTextContent('Settings > Ada');
+  });
+});
+
+describe('Other places that name the CEO', () => {
+  const sidebar = (
+    <SidebarBody
+      sections={[]}
+      footer={[]}
+      counts={{ open: 0, blocking: 0 }}
+      project={null}
+      user={{ name: 'Pieter', email: 'p@x.test', roleLabel: 'Owner' }}
+      onSignOut={() => {}}
+      onSearch={() => {}}
+    />
+  );
+
+  it('the sidebar search asks the CEO by name', () => {
+    renderAt('/', sidebar, meWith('Morgana'));
+    expect(screen.getByRole('button', { name: 'Ask Morgana or search (Ctrl K)' })).toBeInTheDocument();
+    cleanup();
+    renderAt('/', sidebar, meWith(null));
+    expect(screen.getByRole('button', { name: 'Ask Ada or search (Ctrl K)' })).toBeInTheDocument();
+  });
+
+  it('the Desk recommendation lines name the CEO', () => {
+    const recommended = deskItem({
+      decision: {
+        choices: [{ id: 'yes', label: 'Approve' }],
+        recommended: { choiceId: 'yes', by: 'ada', reason: 'Ada Lovelace wrote it.' },
+      },
+    } as unknown as Partial<DeskItemDto>);
+    renderAt('/', <RecommendedLine item={recommended} />, meWith('Morgana'));
+    const line = screen.getByTestId('desk-recommended');
+    expect(line).toHaveTextContent('Morgana recommends: Approve.');
+    // The reason is the asker's text and keeps its words.
+    expect(line).toHaveTextContent('Ada Lovelace wrote it.');
+  });
+
+  it('the Desk says the CEO has no recommendation, by name', () => {
+    renderAt('/', <AdaRecommends item={deskItem()} />, meWith('Morgana'));
+    expect(screen.getByTestId('desk-no-recommendation').textContent).toMatch(/^Morgana has no recommendation/);
+  });
+});
