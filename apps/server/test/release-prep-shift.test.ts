@@ -243,7 +243,7 @@ describe('a release_prep shift through the gateway', () => {
     const run = await latest();
     expect(run.status).toBe('failed');
     expect(run.failed.error).toContain(
-      'forms: could not write the video script: the workstation could not start',
+      'forms: could not write the video script: the computer could not start',
     );
     expect((await cmds()).map(tag)).not.toContain('videos:render');
   });
