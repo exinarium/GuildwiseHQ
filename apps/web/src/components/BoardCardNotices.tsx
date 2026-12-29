@@ -2,6 +2,7 @@ import {
   type BoardCard,
   FREE_SHIFT_WAIT_QUESTION_DETAIL,
   freeShiftWaitSince,
+  type HeldFor,
   HYGIENE_PROBLEM_LABEL,
   type HygieneProblemKind,
 } from '@aom/shared';
@@ -77,8 +78,15 @@ export function BlockedReasonNotice({
 }
 
 /** A queued build card held for its group's builder: who, and what that builder is doing. */
-export function GroupReservationNotice({ reservation }: { reservation: BoardCard['groupReservation'] }) {
-  if (!reservation) return null;
+export function GroupReservationNotice({
+  reservation,
+  heldFor,
+}: {
+  reservation: BoardCard['groupReservation'];
+  /** The card's workability names its holder (it cannot start the card now): that warning says it, so this one is not shown. */
+  heldFor?: HeldFor | undefined;
+}) {
+  if (!reservation || heldFor) return null;
   const { name, workingOn } = reservation;
   const summary = workingOn
     ? `Reserved for ${name}, who works on ${workingOn.ref} of the same group`

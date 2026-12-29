@@ -1,11 +1,18 @@
-import type { Workability } from '@aom/shared';
-import { getStage } from '@aom/shared';
+import type { HeldFor, Workability } from '@aom/shared';
+import { getStage, heldForText } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
-import { eligibility, ONLINE_WINDOW_MS } from '../dispatcher/candidates.ts';
+import {
+  affinityInForceSql,
+  eligibility,
+  holdHolderSql,
+  holdReleaseAtSql,
+  ONLINE_WINDOW_MS,
+} from '../dispatcher/candidates.ts';
 import { orderBuildsAhead } from '../dispatcher/dependencies.ts';
 import { EndpointLoad } from '../dispatcher/endpoint-load.ts';
+import { utcClock } from '../dispatcher/shift-wait.ts';
 import { passedReviewSql, stackTopSql } from '../dispatcher/stack.ts';
 import { shiftRouteOf } from '../workstations/model-route.ts';
 import { dependencyWaits } from './dependency-wait.ts';
@@ -60,7 +67,8 @@ SELECT c.id AS card_id, a.id AS agent_id, ws.id AS workstation_id, ws.name AS wo
          AND EXISTS (SELECT 1 FROM jsonb_array_elements(ws.runtimes) r
                       WHERE r->>'id' = (CASE WHEN ws.model_override IS NOT NULL THEN 'claude-code' ELSE a.runtime END)
                         AND COALESCE((r->>'available')::boolean, false))) AS online,
-       ((SELECT count(*) FROM cards x WHERE x.claimed_by_agent_id = a.id AND x.claim_id IS NOT NULL) >= a.capacity) AS busy
+       ((SELECT count(*) FROM cards x WHERE x.claimed_by_agent_id = a.id AND x.claim_id IS NOT NULL) >= a.capacity) AS busy,
+       (a.paused_at IS NOT NULL) AS paused
   FROM cards c
   JOIN projects p ON p.id = c.project_id
   JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
@@ -69,6 +77,68 @@ SELECT c.id AS card_id, a.id AS agent_id, ws.id AS workstation_id, ws.name AS wo
   JOIN users wu ON wu.id = ws.user_id
  WHERE c.id = ANY($1)
  ORDER BY a.hired_at, a.id`;
+
+/**
+ * The one agent a card affinity or group reservation keeps each card for (holdHolderSql: the dispatcher's own clauses),
+ * with what the board needs to say until when and on what it works. Cards without a hold have no row.
+ * $1 card ids, $2 now, $3 the online cutoff.
+ */
+const HOLDS_SQL = `
+SELECT c.id AS card_id, hold.agent_id, ha.name,
+       ${affinityInForceSql('$2::timestamptz')} AS by_affinity,
+       c.affinity_until, g.until AS group_until,
+       ${holdReleaseAtSql('hws')} AS release_at,
+       COALESCE(hws.connected AND hws.last_seen_at > $3, false) AS seen,
+       EXISTS (SELECT 1 FROM cards x WHERE x.claimed_by_agent_id = ha.id AND x.claim_id IS NOT NULL
+                AND x.id <> c.id) AS has_claim,
+       w.id AS working_id, w.ref AS working_ref
+  FROM cards c
+  JOIN workflow_stages st ON st.workflow_version_id = c.workflow_version_id AND st.stage_id = c.stage
+  CROSS JOIN LATERAL (SELECT ${holdHolderSql('$2::timestamptz')} AS agent_id) hold
+  JOIN agents ha ON ha.id = hold.agent_id
+  LEFT JOIN workstations hws ON hws.id = ha.workstation_id
+  LEFT JOIN card_groups g ON g.project_id = c.project_id AND g.group_id = c.group_id
+  LEFT JOIN LATERAL (
+    SELECT hc.id, hc.ref FROM cards hc
+     WHERE hc.claimed_by_agent_id = ha.id AND hc.claim_id IS NOT NULL AND hc.id <> c.id
+       AND hc.project_id = c.project_id
+     ORDER BY (hc.group_id IS NOT DISTINCT FROM c.group_id) DESC, hc.claimed_at DESC LIMIT 1) w ON true
+ WHERE c.id = ANY($1::uuid[])`;
+
+/** A card's hold: its holder, the kind of hold, the latest time it lasts, and the holder's current card (same project). */
+interface Hold {
+  agentId: string;
+  name: string;
+  hold: HeldFor['hold'];
+  until: Date;
+  workingOn: HeldFor['workingOn'];
+}
+
+/**
+ * The latest time a hold lasts: the affinity's end; for a group, the reservation's end, or sooner the end of the offline
+ * grace of a free holder whose workstation is not connected (the same rule as the board's group notice in cards.ts).
+ */
+function holdOf(h: Row): Hold {
+  const byAffinity = !!h.by_affinity;
+  let until = new Date(byAffinity ? h.affinity_until : h.group_until);
+  if (!byAffinity && !h.has_claim && !h.seen && h.release_at) {
+    const release = new Date(h.release_at);
+    if (release < until) until = release;
+  }
+  return {
+    agentId: h.agent_id,
+    name: h.name,
+    hold: byAffinity ? 'affinity' : 'group',
+    until,
+    workingOn: h.working_id ? { id: h.working_id, ref: String(h.working_ref) } : null,
+  };
+}
+
+/** "14:30 UTC", or "30 Dec 14:30 UTC" when `at` is not on the UTC date of `now`. */
+function utcUntil(at: Date, now: Date): string {
+  if (at.toISOString().slice(0, 10) === now.toISOString().slice(0, 10)) return utcClock(at);
+  return `${at.toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })} ${utcClock(at)}`;
+}
 
 /**
  * For each open, unclaimed card (`queued`, no claim): could ANY agent ever take its current stage? Evaluated at read
@@ -86,6 +156,14 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   ]);
   const byCard = new Map<string, Row[]>();
   for (const r of agentRows) byCard.set(r.card_id, [...(byCard.get(r.card_id) ?? []), r]);
+  // A card affinity or group reservation in force keeps the card for one agent: only it may take it (the dispatcher).
+  const holds = new Map<string, Hold>();
+  for (const h of await rows(ctx.pool, HOLDS_SQL, [
+    open.map((c) => c.id),
+    now,
+    new Date(now.getTime() - ONLINE_WINDOW_MS),
+  ]))
+    holds.set(h.card_id, holdOf(h));
 
   // The local model endpoint limits, read once per call (only when some card is judged that far).
   let endpointLoad: Promise<EndpointLoad> | undefined;
@@ -189,8 +267,9 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
       continue;
     }
     const verdict = await judge(c, stage, byCard.get(c.id) ?? [], now);
-    // Someone could take it, but the runner turned the last attempt away: say why (it is the more useful news).
-    if (verdict.level !== 'blocked' && c.last_rejection) out.set(c.id, rejected(c.last_rejection));
+    // Someone could take it, but the runner turned the last attempt away: say why (it is the more useful news). A card
+    // kept for one agent who cannot start it now says that instead: the rejection is not why it stands still.
+    if (verdict.level !== 'blocked' && !verdict.heldFor && c.last_rejection) out.set(c.id, rejected(c.last_rejection));
     else if (!verdict.ok) out.set(c.id, verdict);
     else out.set(c.id, OK);
   }
@@ -263,6 +342,9 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
       return blocked(why);
     }
     // From here on someone is hired who could take it: the rest is where they are and whether they are up.
+    // 4b. A card affinity or group reservation keeps the card for one agent: only that agent counts as a taker.
+    const hold = holds.get(c.id);
+    if (hold) return heldVerdict(c, hold, free, roleLower, nowDate);
     // 5. Placement: the card's repo, vault, worktree home and capabilities on some eligible agent's workstation.
     const placed = free.filter(
       (a) =>
@@ -276,18 +358,104 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
         a.office_ok,
     );
     if (placed.length === 0) return waiting(await placementReason(c, free, roleLower));
-    // 6. Online.
-    const online = placed.filter((a) => a.online);
-    if (online.length === 0) {
+    // 5b. Paused: the dispatcher never offers a card to a paused agent (dispatcher.ts). Said at once: nothing moves until
+    // one is resumed. Paused agents still count as hired above, so a paused team never reads "hire one".
+    const unpaused = placed.filter((a) => !a.paused);
+    if (unpaused.length === 0) {
       const names = placed.map((a) => `${role} ${a.name}`);
       return waiting(
         placed.length <= 3
-          ? `${nameList(names)} ${placed.length === 1 ? 'is' : 'are'} offline.`
-          : `all ${placed.length} eligible ${roleLower}s are offline.`,
+          ? `${nameList(names)} ${placed.length === 1 ? 'is' : 'are'} paused. The card starts when ${placed.length === 1 ? placed[0]!.name : 'one of them'} is resumed.`
+          : `all ${placed.length} eligible ${roleLower}s are paused. The card starts when one of them is resumed.`,
+      );
+    }
+    // 6. Online.
+    const online = unpaused.filter((a) => a.online);
+    if (online.length === 0) {
+      const names = unpaused.map((a) => `${role} ${a.name}`);
+      return waiting(
+        unpaused.length <= 3
+          ? `${nameList(names)} ${unpaused.length === 1 ? 'is' : 'are'} offline.`
+          : `all ${unpaused.length} eligible ${roleLower}s are offline.`,
       );
     }
     // 6b. A local model endpoint at its limit: every free agent would run on an endpoint that already runs as many shifts as its
     // owner allows. Said at once (a held card is not a short queue), and the card stays queued.
+    const full = await endpointLimitReason(c, online);
+    if (full) return waiting(full);
+    // 7. Busy (reported only after a while: a short queue is normal).
+    if (
+      online.every((a) => a.busy) &&
+      c.queued_at &&
+      nowDate.getTime() - new Date(c.queued_at).getTime() > BUSY_REPORT_AFTER_MS
+    )
+      return waiting(
+        `${nameList(online.map((a) => a.name))} ${online.length === 1 ? 'is' : 'are'} busy with other work.`,
+      );
+    return OK;
+  }
+
+  /**
+   * A card kept for one agent: judged on that agent's row only, since nobody else may take it. Not in the stage's eligible
+   * agents or not placed: it cannot start it now; then offline, then busy (said at once: no one else may take the card),
+   * then a local endpoint at its limit. A free holder that may start it gives the same answer as an unheld card.
+   */
+  async function heldVerdict(
+    c: Row,
+    hold: Hold,
+    free: Row[],
+    roleLower: string,
+    nowDate: Date,
+  ): Promise<Workability> {
+    const row = free.find((a) => a.agent_id === hold.agentId);
+    let state: HeldFor['state'] | null = null;
+    let detail: string | undefined;
+    if (!row) {
+      state = 'unavailable';
+      detail = 'they may not work this stage now.';
+    } else if (
+      !(
+        row.home_ok &&
+        row.worktree_ok &&
+        row.repo_ok &&
+        row.env_ok &&
+        row.vault_ok &&
+        row.caps_ok &&
+        row.env_ready &&
+        row.office_ok
+      )
+    ) {
+      state = 'unavailable';
+      detail = await placementReason(c, [row], roleLower);
+    } else if (!row.online) state = 'offline';
+    else if (row.busy) state = 'busy';
+    else {
+      const full = await endpointLimitReason(c, [row]);
+      if (full) {
+        state = 'unavailable';
+        detail = full;
+      }
+    }
+    if (!state) return OK;
+    const heldFor: HeldFor = {
+      agentId: hold.agentId,
+      name: hold.name,
+      hold: hold.hold,
+      state,
+      workingOn: state === 'busy' ? hold.workingOn : null,
+      until: hold.until.toISOString(),
+      ...(detail ? { detail } : {}),
+    };
+    return {
+      ok: false,
+      level: 'waiting',
+      reason: heldForText(heldFor, utcUntil(hold.until, nowDate)),
+      heldFor,
+    };
+  }
+
+  /** Every free agent of `online` would run on a local model endpoint at its limit: the text that says so, else null. */
+  async function endpointLimitReason(c: Row, online: Row[]): Promise<string | null> {
     const notBusy = online.filter((a) => !a.busy);
     if (notBusy.length > 0) {
       const load = await endpoints();
@@ -318,21 +486,10 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
         const using = holders.length
           ? `, and ${nameList(holders.map((h) => (h.ref ? `${h.ref} (${h.agent})` : h.agent)))} ${holders.length === 1 ? 'is' : 'are'} using it`
           : '';
-        return waiting(
-          `the local model endpoint ${first.e.endpoint} on ${first.a.workstation_name} runs ${first.e.limit} shift${first.e.limit === 1 ? '' : 's'} at a time (its limit)${using}. Raise the limit under Computers, Model providers, Local model endpoints.`,
-        );
+        return `the local model endpoint ${first.e.endpoint} on ${first.a.workstation_name} runs ${first.e.limit} shift${first.e.limit === 1 ? '' : 's'} at a time (its limit)${using}. Raise the limit under Computers, Model providers, Local model endpoints.`;
       }
     }
-    // 7. Busy (reported only after a while: a short queue is normal).
-    if (
-      online.every((a) => a.busy) &&
-      c.queued_at &&
-      nowDate.getTime() - new Date(c.queued_at).getTime() > BUSY_REPORT_AFTER_MS
-    )
-      return waiting(
-        `${nameList(online.map((a) => a.name))} ${online.length === 1 ? 'is' : 'are'} busy with other work.`,
-      );
-    return OK;
+    return null;
   }
 
   async function placementReason(c: Row, free: Row[], roleLower: string): Promise<string> {
