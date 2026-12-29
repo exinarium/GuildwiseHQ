@@ -1,10 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PLAN_MESSAGE_TAG, type Usage } from '@aom/shared';
+import { APP_DRAFT_MESSAGE_TAG, PLAN_MESSAGE_TAG, type Usage } from '@aom/shared';
 import type { z } from 'zod';
 import type { MockRuntimeConfigSchema } from '../config.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { mockAppDraftReply } from '../app-draft/mock-drafts.ts';
 import { mockPlanReply } from '../plan/mock-plans.ts';
 import { selfCommand } from '../shims.ts';
 import { MOCK_SCAN_PROMPT_ENV, MOCK_SCAN_PROMPT_FILE } from './mock-scan.ts';
@@ -81,7 +82,8 @@ export class MockAdapter implements RuntimeAdapter {
       return this.startIntakeChat(input, 'board');
     if (input.agent.roleKey === 'ba' && input.context?.intake && !input.context.intake.fromChat)
       return this.startIntakeChat(input);
-    const planning = input.message.includes(PLAN_MESSAGE_TAG);
+    const appDrafting = input.message.includes(APP_DRAFT_MESSAGE_TAG);
+    const planning = appDrafting || input.message.includes(PLAN_MESSAGE_TAG);
     if (input.agent.roleKey === 'ceo' && !planning) return this.startIntakeChat(input, 'ceo');
     if (input.agent.roleKey === 'ba' && /^\s*design\b/i.test(input.message))
       return this.startIntakeChat(input, 'design');
@@ -92,7 +94,9 @@ export class MockAdapter implements RuntimeAdapter {
     const sessionId = `mock-${input.agent.agentId}-${turn}`;
     // A planning run (`project.plan`): Ada's scripted plan or question; `[mock:slow]` waits three mock steps first.
     const reply = planning
-      ? mockPlanReply(input.message)
+      ? appDrafting
+        ? mockAppDraftReply(input.message)
+        : mockPlanReply(input.message)
       : (scriptedReply(input.message, input.agent.name) ??
         `[mock] ${input.agent.name} heard: ${input.message} (turn ${turn})`);
     const firstMs =

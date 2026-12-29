@@ -15,6 +15,7 @@ import { homedir, hostname, platform } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   AGENT_TEST_RUN_CAPABILITY,
+  APP_DRAFT_CAPABILITY,
   APP_INTEGRATIONS_CAPABILITY,
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
@@ -476,6 +477,7 @@ import { changeOrgFolder, orgFolderCandidates, orgFolderStates } from './org-fol
 import { JourneyWebhookCaller } from './outbound-delivery/journey-webhook.ts';
 import { OutboundDelivery } from './outbound-delivery/send.ts';
 import { type RunnerPaths, resolveDataDir, runnerPaths } from './paths.ts';
+import { AppDraftRuns } from './app-draft/draft.ts';
 import { PlanRuns } from './plan/plan.ts';
 import { Approvals, requestKeyOf } from './policy/approvals.ts';
 import { ApprovedRequests } from './policy/approved-requests.ts';
@@ -894,6 +896,7 @@ export class Runner {
   private readonly prReviews: PrReviewCommands;
   /** `project.plan`: Ada drafts a project plan on this computer. */
   private readonly plans: PlanRuns;
+  private readonly appDrafts: AppDraftRuns;
   private readonly packCredentials: PackCredentialStore;
   /** Test accounts for deploy targets (docs/design/run-and-integration-tests.md D11): ciphertext only on disk. */
   readonly targetSecrets: TargetSecrets;
@@ -1365,6 +1368,11 @@ export class Runner {
       );
     for (const line of browserMcpIgnored(opts.config.browserMcp, this.adapters)) this.log.warn(line);
     this.plans = new PlanRuns({ adapters: this.adapters, paths: this.paths, log: (l) => this.log.info(l) });
+    this.appDrafts = new AppDraftRuns({
+      adapters: this.adapters,
+      paths: this.paths,
+      log: (l) => this.log.info(l),
+    });
     this.prReviews = new PrReviewCommands({
       paths: this.paths,
       adapters: this.adapters,
@@ -3875,6 +3883,7 @@ export class Runner {
         COMMIT_STATUS_CAPABILITY,
         PR_REVIEW_CAPABILITY,
         PROJECT_PLAN_CAPABILITY,
+        APP_DRAFT_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
         PR_REVIEW_FOLLOWUP_CAPABILITY,
         PR_REVIEW_RANGE_CAPABILITY,
@@ -7599,6 +7608,11 @@ export class Runner {
         done(true, await this.plans.run(payload));
       } else if (command === 'project.plan.cancel') {
         done(true, this.plans.cancel(payload));
+      } else if (command === 'app.draft') {
+        // Ada drafts an app: always answers ok with a draft, a question or a failure.
+        done(true, await this.appDrafts.run(payload));
+      } else if (command === 'app.draft.cancel') {
+        done(true, this.appDrafts.cancel(payload));
       } else if (command === 'pr_review.run') {
         // The run never posts: it answers with its findings, a timeout or a failure. A resent command for a live run
         // awaits the same run (one model session) and answers under its own command id.
