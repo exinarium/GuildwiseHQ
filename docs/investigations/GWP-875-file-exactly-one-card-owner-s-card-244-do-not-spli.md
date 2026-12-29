@@ -62,9 +62,16 @@ A second, smaller race in that next test: `r.close()` is not awaited. If the ser
 closing socket), and the `pending` check at lines 126-132 fails. Locally the close frame almost always arrives first;
 under load it need not.
 
-Confirmation: the sandbox of this investigation has no Postgres (127.0.0.1:5433 refused), so the experiment could not
-be run here. It must be run once, not committed, before the change (see "Confirming the cause" below), and its
-result written in the PR description. The code path above is the expected result.
+Confirmation (observed, 2026-12-29, test Postgres): the experiment in "Confirming the cause" below was run once on
+the unchanged test file (base `769aa2c6d`), not committed. Right after the `push rejected` answer and a barrier the row
+was `{ status: 'pending', attempts: 1, last_error: 'push rejected' }`. One `gateway.deliverPending(workstationId)`
+later it was `{ status: 'sent', attempts: 2, last_error: 'push rejected' }`, and `r.received` held two `command`
+frames for the same command id. The unchanged `until(status === 'pending')` then never held: the retry test failed
+with "Test timed out in 30000ms", and the next test ('is queued while the workstation is offline') failed with
+`expected 'projects/toy/decisions/2026-10-03-ret…' to contain 'while-offline'`, because the left-over `retry-me`
+command was the first `vault.write` frame after the reconnect. That is the CI failure (timeout at the retry wait, the
+offline test failing next to it), so the cause above is confirmed: `pending` after a failed answer lasts only until the
+next `deliverPending` for the workstation, which claims it to `sent` for good.
 
 ### Options for the retry check
 
@@ -228,6 +235,20 @@ the real trigger, also run the unchanged file in a loop under load with `TEST_LO
   `'failed'` wait must time out. Undo both.
 - Run the offline test alone (`-t 'is queued while the workstation is offline'`) and the retry test alone; both pass.
 - The full `apps/server` unit suite once.
+
+Results with the changed test (2026-12-29, 16 CPUs, test Postgres):
+
+- 20 runs in a row with no load: 20 of 20 passed (9 of 9 tests each).
+- With one `yes > /dev/null` per CPU (16) running: 24 runs in a row passed, in two loops of 14 and 10 (the first loop
+  stopped at the 14-minute time limit of the shell, not on a failure; each loaded run takes about a minute). No failure,
+  no timeout.
+- Mutation (a), `completeCommand` with `ELSE 'failed'` instead of `ELSE 'pending'`: the retry test fails, its wait for
+  the failed answer to be recorded (`pending`, or `sent` with more attempts) never holds ("Test timed out in 30000ms").
+- Mutation (b), `MAX_COMMAND_ATTEMPTS = 11`: the retry test fails; a marker showed it reached the `'failed'` wait with
+  the row `{ status: 'sent', attempts: 10 }` and the wait never held ("Test timed out in 30000ms"). Both mutations
+  undone; `git status` clean afterwards.
+- `-t 'retried'` alone: 1 passed; `-t 'while the workstation is offline'` alone: 1 passed; both together (offline right
+  after retry): 2 passed.
 
 ## 2. journeys.spec.ts with `--repeat-each`
 
