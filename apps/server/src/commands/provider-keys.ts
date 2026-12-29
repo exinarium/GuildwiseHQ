@@ -74,7 +74,10 @@ export async function setProviderKey(
     if (body.account) await requireAccountsRunner(tx, workstationId);
     const k = await one(tx, 'SELECT key_id FROM workstation_keys WHERE workstation_id=$1', [workstationId]);
     if (!k || k.key_id !== body.keyId)
-      throw conflict('sudo_key_changed', "the runner's key changed: reload the page and enter the key again");
+      throw conflict(
+        'sudo_key_changed',
+        "the Guildwise app's key changed: reload the page and enter the key again",
+      );
     // Bedrock, Vertex and a gateway (Claude Code backends) need a runner that knows them; a direct provider needs the direct-model adapter.
     // Every key is sealed bound to its purpose (`h2`): a runner that cannot open that form is told to update.
     const backend = (BACKEND_IDS as readonly string[]).includes(provider);
@@ -91,8 +94,8 @@ export async function setProviderKey(
       throw unprocessable(
         'runner_too_old',
         backend
-          ? 'update the runner on this workstation to use Amazon Bedrock, Google Vertex AI or a gateway with Claude Code'
-          : 'update the runner on this workstation to use direct API models',
+          ? 'update the Guildwise app on this computer to use Amazon Bedrock, Google Vertex AI or a gateway with Claude Code'
+          : 'update the Guildwise app on this computer to use direct API models',
       );
     // One key per provider (and account) is pending at a time.
     await exec(
@@ -143,7 +146,10 @@ export async function setPrivateEndpoints(
       [workstationId, PRIVATE_ENDPOINTS_CAPABILITY],
     );
     if (!caps?.ok)
-      throw unprocessable('runner_too_old', 'update the runner on this workstation to use private endpoints');
+      throw unprocessable(
+        'runner_too_old',
+        'update the Guildwise app on this computer to use private endpoints',
+      );
     // the newest list replaces one that has not been delivered yet
     await exec(
       tx,
@@ -172,7 +178,7 @@ export async function setLocalEndpointSettings(
     await ownWorkstation(ctx, tx, user, workstationId);
     const ws = await one(tx, 'SELECT runtimes FROM workstations WHERE id=$1', [workstationId]);
     if (!reportedEndpoints(ws?.runtimes).some((e) => e.endpoint === body.endpoint))
-      throw unprocessable('unknown_endpoint', 'this workstation does not report that local model endpoint');
+      throw unprocessable('unknown_endpoint', 'this computer does not report that local model endpoint');
     await ctx.store.append(
       [
         {
@@ -304,7 +310,7 @@ async function requireAccountsRunner(db: Parameters<typeof one>[0], workstationI
   if (!c?.ok)
     throw unprocessable(
       'runner_too_old',
-      'update the runner on this workstation to use named accounts (0.1.58 or newer)',
+      'update the Guildwise app on this computer to use named accounts (0.1.58 or newer)',
     );
 }
 
@@ -333,7 +339,7 @@ export async function promoteAccount(
       if (!c?.ok)
         throw unprocessable(
           'runner_too_old',
-          'update the runner on this workstation (0.1.60 or newer) to swap the main Claude account',
+          'update the Guildwise app on this computer (0.1.60 or newer) to swap the main Claude account',
         );
     }
     // One at a time per workstation: a second click (or a second tab) while one is on its way would swap the accounts back.
@@ -353,7 +359,7 @@ export async function promoteAccount(
     if (waiting)
       throw conflict(
         'promote_pending',
-        'a swap is already on its way to this workstation: wait for its answer before asking again',
+        'a swap is already on its way to this computer: wait for its answer before asking again',
       );
     // the runner applies each nonce once (a command delivered twice does not swap twice)
     await enqueueRunnerCommand(tx, workstationId, 'provider.account.promote', {

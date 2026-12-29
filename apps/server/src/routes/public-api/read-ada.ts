@@ -6,6 +6,7 @@ import type { Ctx } from '../../context.ts';
 import { iso, one, rows } from '../../db/sql.ts';
 import { HttpError, notFound } from '../../errors.ts';
 import { keysetPage } from '../../public-api/keyset.ts';
+import { ceoName } from '../../push/ceo-name.ts';
 import { listActions, toActionDto } from '../../queries/ceo.ts';
 import { typed } from '../util.ts';
 import { cut, toDecision } from './project-dto.ts';
@@ -25,7 +26,7 @@ async function assertAllProjects(ctx: Ctx, key: OrgKeyAuth): Promise<void> {
     throw new HttpError(
       403,
       'insufficient_scope',
-      'Ada’s report needs a key that covers every active project',
+      `${await ceoName(ctx.pool, key.orgId)}’s report needs a key that covers every active project`,
       {
         required: 'ada:read',
         reason: 'ada_read_needs_all_projects',

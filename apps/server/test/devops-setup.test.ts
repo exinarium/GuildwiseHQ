@@ -128,7 +128,7 @@ describe('a repository added to a project is cloned', () => {
     answer(cmd.commandId, {
       ok: false,
       state: 'needs_manager',
-      error: 'gh is not installed on this workstation',
+      error: 'gh is not installed on this computer',
     });
     await settle();
     const repo = (await project()).repos.find((x: any) => x.name === 'brandnew');

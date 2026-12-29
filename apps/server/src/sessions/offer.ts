@@ -64,11 +64,11 @@ function harnessProblem(rt: RuntimeReport, runtime: string): string | null {
   if (rt.available !== false) return null;
   if (rt.auth === 'expired')
     return runtime === OPENCODE_RUNTIME
-      ? 'opencode has no provider key on this workstation: add one under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)'
+      ? 'opencode has no provider key on this computer: add one under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)'
       : runtime === GEMINI_RUNTIME
-        ? 'the Gemini CLI is not signed in on this workstation (sign in with Google as the runner user, or add a Google Gemini key under Settings > AI accounts > Model keys)'
-        : `${short} is not signed in on this workstation: run \`codex login\` as the runner user`;
-  return `${short} cannot run on this workstation: ${rt.sandboxReason ?? 'it is unavailable'}`;
+        ? 'the Gemini CLI is not signed in on this computer (sign in with Google inside the private space, or add a Google Gemini key under Settings > AI accounts > Model keys)'
+        : `${short} is not signed in on this computer: run \`codex login\` inside the private space`;
+  return `${short} cannot run on this computer: ${rt.sandboxReason ?? 'it is unavailable'}`;
 }
 
 /**
@@ -95,13 +95,13 @@ export function runtimeProblem(
     const keys = reports.find((r) => r.id === DIRECT_RUNTIME)?.keys;
     if (!keys) return null; // an older runner does not report its keys: the runner says it itself
     const label = PROVIDER_KEY_LABEL[provider] ?? provider;
-    return `${label} is not set up on this workstation${orgId ? ' for this organization' : ''}: add its key under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)`;
+    return `${label} is not set up on this computer${orgId ? ' for this organization' : ''}: add its key under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)`;
   };
   if (RUNTIME_GUARANTEES[choice.runtime]) {
     const rt = reports.find((r) => r.id === choice.runtime);
     const short = RUNTIME_GUARANTEES[choice.runtime]?.short ?? choice.runtime;
     if (!rt)
-      return `${short} is not installed on this workstation (or its runner has to be restarted to find it)`;
+      return `${short} is not installed on this computer (or the Guildwise app has to be restarted to find it)`;
     const bad = harnessProblem(rt, choice.runtime);
     if (bad) return bad;
     return choice.runtime === OPENCODE_RUNTIME ? keyProblem() : null;
@@ -111,7 +111,7 @@ export function runtimeProblem(
     if (!q) return null;
     const rt = reports.find((r) => r.id === 'claude-code');
     if (rt && !rt.backends?.some((b) => b.id === q.backend))
-      return `${PROVIDER_KEY_LABEL[q.backend] ?? q.backend} is not set up on this workstation: add its credentials under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)`;
+      return `${PROVIDER_KEY_LABEL[q.backend] ?? q.backend} is not set up on this computer: add its credentials under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization’s)`;
     return keyProblem();
   }
   // Only the direct-model runtime is judged below. Another runtime the workstation does not have is reported by its runner in its own
@@ -119,14 +119,15 @@ export function runtimeProblem(
   // Code (a mock-only one) must keep running the turns it ran before.
   if (choice.runtime !== DIRECT_RUNTIME) return null;
   const rt = reports.find((r) => r.id === choice.runtime);
-  if (!rt) return `the ${choice.runtime} runtime is not available on this workstation (update its runner)`;
+  if (!rt)
+    return `the ${choice.runtime} runtime is not available on this computer (update the Guildwise app)`;
   const d = splitDirectModel(choice.model);
   if (!d) return `"${choice.model}" is not a provider:model id`;
   const label = directProvider(d.provider)?.label ?? d.provider;
   const providers = rt.available === false ? [] : (rt.providers ?? []);
   if (!providers.some((p) => p.id === d.provider))
-    return `${label} is not set up on this workstation: add its API key under Settings > AI accounts > Model keys`;
+    return `${label} is not set up on this computer: add its API key under Settings > AI accounts > Model keys`;
   if (!isKnownChoice(choice, providers))
-    return `${label} does not offer the model "${d.model}" on this workstation`;
+    return `${label} does not offer the model "${d.model}" on this computer`;
   return keyProblem();
 }

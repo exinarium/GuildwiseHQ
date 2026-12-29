@@ -13,6 +13,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { undoCeoAction } from './commands.ts';
 import { acceptCompensation } from './compensation.ts';
 import { decisionById, decisionOfAction, parseTriageDecisionRef } from './decision-memory.ts';
@@ -70,14 +71,17 @@ export async function recordCorrection(
   req: CorrectCeoRequest & { threadId?: string | undefined; viaCeo?: boolean | undefined },
 ): Promise<CorrectionOutcome> {
   const role = await orgRoleOf(ctx.pool, user.id, orgId);
-  if (role !== 'owner' && role !== 'admin') throw forbidden('only the Owner and Admins can correct the CEO');
+  if (role !== 'owner' && role !== 'admin')
+    throw forbidden(`only the Owner and Admins can correct ${await ceoName(ctx.pool, orgId)}`);
   const ceo = await loadCeo(ctx.pool, orgId);
   if (!ceo?.agentId) throw conflict('no_ceo', 'there is no CEO');
   const text = req.text.trim();
   const rule = (req.rule ?? text).trim();
   if (role === 'admin') {
     if (req.remedy !== 'none')
-      throw forbidden('only the Owner can undo or redo what the CEO did: an Admin records the rule');
+      throw forbidden(
+        `only the Owner can undo or redo what ${await ceoName(ctx.pool, orgId)} did: an Admin records the rule`,
+      );
     if (req.orderTurnId) throw forbidden('only the Owner can correct a standing order turn');
   }
   // "Decided for you": the correction is recorded against the decision; its action is the corrected action.

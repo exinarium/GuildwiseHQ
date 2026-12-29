@@ -373,7 +373,7 @@ export async function loadMovableAgent(
     throw forbidden('only the organization Owner and Admins can move a DevOps engineer');
   if (!orgManager && !(hiringManager && !a.is_builtin))
     throw forbidden(
-      "only the organization Owner, its Admins and the agent's hiring manager can move an agent to another workstation",
+      "only the organization Owner, its Admins and the agent's hiring manager can move an agent to another computer",
     );
   return a;
 }
@@ -412,7 +412,8 @@ export async function checkAgentMove(
 ): Promise<AgentMovePlan> {
   if (a.status === 'retired')
     throw conflict('agent_retired', `${a.name} was fired; a fired agent cannot be moved`);
-  if (a.is_builtin && a.role_key === 'ceo') throw conflict('builtin_agent', 'the CEO moves on the CEO page');
+  if (a.is_builtin && a.role_key === 'ceo')
+    throw conflict('builtin_agent', `${a.name} moves on ${a.name}'s page`);
   // A needs_rehome agent has no workstation: removing its manager released its claims, and a shift left open by a
   // runner that never reported back is orphaned (nothing would ever end it), so it must not block the re-home.
   const shift =
@@ -449,7 +450,7 @@ export async function checkAgentMove(
       `SELECT 1 FROM org_members WHERE org_id=$1 AND user_id=$2 AND status='active'`,
       [a.org_id, w.user_id],
     );
-    if (member) throw conflict('workstation_unpaired', `${w.name} was unpaired: pick a paired workstation`);
+    if (member) throw conflict('workstation_unpaired', `${w.name} was unpaired: pick a paired computer`);
   }
   if (w && !w.in_org && w.status === 'active' && !w.simulation_org_id) {
     // R9 (audit F4): a member's workstation takes this organization's agents only after its user switched it on.
@@ -466,8 +467,8 @@ export async function checkAgentMove(
       throw conflict(
         'workstation_not_serving',
         w.user_id === by.userId
-          ? `${w.name} does not work for this organization yet: switch it on under Works for on the Workstations page, then move ${a.name}.`
-          : `${w.name} does not work for this organization: only ${member.display_name} can switch it on (Works for on their Workstations page).`,
+          ? `${w.name} does not work for this organization yet: switch it on under Works for on the Computers page, then move ${a.name}.`
+          : `${w.name} does not work for this organization: only ${member.display_name} can switch it on (Works for on their Computers page).`,
       );
   }
   if (!w || !w.in_org) throw notFound('computer not found in this organization', 'workstation_not_found');
@@ -479,7 +480,7 @@ export async function checkAgentMove(
     if (cur && cur.status === 'active')
       throw conflict(
         'devops_stays',
-        `${a.name} is the DevOps engineer of ${cur.name}, which is still paired, so it stays there. Only the DevOps engineer of an unpaired workstation can move.`,
+        `${a.name} is the DevOps engineer of ${cur.name}, which is still paired, so it stays there. Only the DevOps engineer of an unpaired computer can move.`,
       );
     const other = await one(
       tx,
@@ -489,7 +490,7 @@ export async function checkAgentMove(
     if (other)
       throw conflict(
         'one_devops_per_workstation',
-        `${w.name} already has a DevOps engineer, ${other.name}: the rule is one DevOps engineer per workstation (agents_one_devops), so ${a.name} cannot move there.`,
+        `${w.name} already has a DevOps engineer, ${other.name}: the rule is one DevOps engineer per computer (agents_one_devops), so ${a.name} cannot move there.`,
       );
   }
   const unsandboxedAck = await sandboxGate(
@@ -728,8 +729,7 @@ export async function moveAllAgents(
       `SELECT 1 FROM org_members WHERE org_id=$1 AND user_id=$2 AND status='active'`,
       [who.orgId, target.user_id],
     );
-    if (member)
-      throw conflict('workstation_unpaired', `${target.name} was unpaired: pick a paired workstation`);
+    if (member) throw conflict('workstation_unpaired', `${target.name} was unpaired: pick a paired computer`);
   }
   if (!target || !target.in_org) throw notFoundWs();
 
@@ -811,7 +811,7 @@ export async function moveAllAgents(
         const done = await withAppendTx(ctx.pool, async (tx) => {
           const a = await loadMovableAgent(tx, { id: who.userId }, planned.id);
           if (a.status === 'retired' || a.workstation_id !== sourceId)
-            throw conflict('moved_meanwhile', `${a.name} is no longer on this workstation`);
+            throw conflict('moved_meanwhile', `${a.name} is no longer on this computer`);
           const releasedClaims = await heldClaimRefs(tx, a.id);
           await rehomeAgentIn(ctx, tx, by, a, reqFor(a), { skipLimitCheck: sourceLeaves });
           return { ...ref(a), releasedClaims };

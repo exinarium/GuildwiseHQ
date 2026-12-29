@@ -364,7 +364,7 @@ describe('Release prep automatic start', () => {
           {
             autoStart: true,
             readiness: { ready: true, repos: [], reasons: [] },
-            autoStartBlocked: 'No workstation has app yet. Wait for the clone to finish, then try again.',
+            autoStartBlocked: 'No computer has app yet. Wait for the clone to finish, then try again.',
           },
           null,
         ),
@@ -374,7 +374,7 @@ describe('Release prep automatic start', () => {
       'Ready on the test site',
     );
     expect(screen.getByTestId('release-docs-prep-auto-blocked')).toHaveTextContent(
-      'Release prep did not start by itself: No workstation has app yet.',
+      'Release prep did not start by itself: No computer has app yet.',
     );
   });
 

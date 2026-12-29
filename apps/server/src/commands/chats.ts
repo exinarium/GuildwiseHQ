@@ -14,6 +14,7 @@ import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { orgScope, projectScope, userActor, userScope } from './common.ts';
 import { statusOf } from './org-keys.ts';
 
@@ -152,15 +153,20 @@ export async function createChat(
   return withAppendTx(ctx.pool, async (tx) => {
     const agent = await one(tx, `SELECT * FROM agents WHERE id=$1 AND status <> 'retired'`, [req.agentId]);
     if (!agent) throw notFound('agent not found');
+    const orgRole = await orgRoleOf(tx, user.id, agent.org_id);
     // The DevOps engineer works through the CEO now (docs/design/ceo-front-door.md section 8): no new DevOps chats.
-    if (agent.is_devops)
+    if (agent.is_devops) {
+      // The refusal names the organization's CEO, so only its members get it; anyone else learns nothing.
+      if (!orgRole) throw notFound('agent not found');
+      const ceo = await ceoName(tx, agent.org_id);
       throw conflict(
         'devops_via_ceo',
-        'DevOps works through your CEO now: ask the CEO, who delegates to DevOps',
+        `DevOps works through ${ceo} now: ask ${ceo}, who passes it on to DevOps`,
       );
+    }
     const allowed =
       canDirectAgentInOrg({
-        orgRole: await orgRoleOf(tx, user.id, agent.org_id),
+        orgRole,
         sharesAllowedProject: await sharesAllowedProject(tx, user.id, agent),
       }) || (await ownsDevopsMachine(tx, user.id, agent));
     if (!allowed) throw notFound('agent not found');

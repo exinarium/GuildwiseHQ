@@ -340,7 +340,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
       },
       {
         id: 'workstation',
-        title: 'Add a workstation',
+        title: 'Add a computer',
         hint: 'The machine that runs your agents: your own computer, a VPS or a GitHub Codespace. A DevOps engineer for it is hired automatically.',
         done: f.workstation,
         actionable: true,
@@ -369,7 +369,7 @@ export function buildSetupSteps(f: SetupFacts): SetupStep[] {
     },
     {
       id: 'workstation',
-      title: 'Add a workstation',
+      title: 'Add a computer',
       hint: 'The computer that runs your agents: your own machine or a server you rent.',
       done: f.workstation,
       actionable: true,

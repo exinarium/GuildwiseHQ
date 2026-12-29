@@ -108,7 +108,7 @@ async function assertMemberWorkstation(tx: Queryable, projectId: string, worksta
   if (!ok)
     throw unprocessable(
       'workstation_not_member',
-      "the workstation must be an active workstation of one of the project's members that works for this organization (Works for on the Workstations page; a Codespace cannot deploy Docker images: use a workstation or a VPS)",
+      "the computer must be an active computer of one of the project's members that works for this organization (Works for on the Computers page; a Codespace cannot deploy Docker images: use a computer or a VPS)",
     );
 }
 
@@ -121,13 +121,13 @@ function checkShape(input: {
     if (!input.workstationId)
       throw unprocessable(
         'workstation_required',
-        'a remote host needs the workstation whose DevOps engineer deploys',
+        'a remote host needs the computer whose DevOps engineer deploys',
       );
     if (!input.host) throw unprocessable('host_required', 'a remote host needs an SSH host alias');
   } else if (input.host) {
     throw unprocessable(
       'local_target_shape',
-      'a local Docker target has no host: it runs Docker on a workstation (or, with none named, on every workstation of every project member)',
+      'a local Docker target has no host: it runs Docker on a computer (or, with none named, on every computer of every project member)',
     );
   }
 }

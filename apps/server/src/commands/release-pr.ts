@@ -51,7 +51,7 @@ export async function requestReleasePr(
     if (!ws)
       throw conflict(
         'no_clone',
-        'No workstation has this repository yet. Wait for the clone to finish (see the repository status above), then try again.',
+        'No computer has this repository yet. Wait for the clone to finish (see the repository status above), then try again.',
       );
     const requestId = randomUUID();
     await exec(

@@ -14,6 +14,7 @@ import { one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { CLAUDE_RUNTIME, mainUsable } from '../dispatcher/accounts.ts';
 import { conflict, notFound } from '../errors.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { fullPowerOf } from '../queries/ceo.ts';
 import { providersOf, type RuntimeReport, runtimeProblem, runtimeReports } from '../sessions/offer.ts';
 import { ensureCeoThread } from './chat.ts';
@@ -28,14 +29,14 @@ export async function ceoChatState(ctx: Ctx, orgId: string): Promise<CeoChatStat
   const t = await ensureCeoThread(ctx.pool, orgId);
   // The thread may not exist yet (the page creates it with POST /api/ceo/chat first): an empty state still helps the page.
   const threadId = t.threadId ?? ceo.chatThreadId;
-  if (!threadId) throw notFound('the CEO chat does not exist yet');
+  if (!threadId) throw notFound(`the chat with ${await ceoName(ctx.pool, orgId)} does not exist yet`);
   const agent = await one(
     ctx.pool,
     `SELECT a.*, w.name AS ws_name, w.runtimes AS ws_runtimes, w.model_override AS ws_model_override, (w.connected AND w.last_seen_at > $2) AS ws_online
        FROM agents a LEFT JOIN workstations w ON w.id = a.workstation_id WHERE a.id=$1`,
     [ceo.agentId, new Date(ctx.clock.now().getTime() - 45_000)],
   );
-  if (!agent) throw notFound('the CEO agent is gone');
+  if (!agent) throw notFound(`${await ceoName(ctx.pool, orgId)} is no longer hired`);
   const thread = await one(ctx.pool, 'SELECT model_override, dirs FROM threads WHERE id=$1', [threadId]);
   const runtimes = (agent.ws_runtimes as Array<{ id: string; available?: boolean }> | null) ?? [];
   const running = await one(ctx.pool, `SELECT 1 FROM ceo_turns WHERE thread_id=$1 AND status='running'`, [
@@ -108,9 +109,10 @@ export async function setThreadModel(
   choice: ModelChoice | null,
 ): Promise<void> {
   const ceo = await loadCeo(ctx.pool, orgId);
-  if (!ceo?.chatThreadId || !ceo.agentId) throw notFound('the CEO chat does not exist yet');
+  if (!ceo?.chatThreadId || !ceo.agentId)
+    throw notFound(`the chat with ${await ceoName(ctx.pool, orgId)} does not exist yet`);
   const agent = await one(ctx.pool, 'SELECT * FROM agents WHERE id=$1', [ceo.agentId]);
-  if (!agent) throw notFound('the CEO agent is gone');
+  if (!agent) throw notFound(`${await ceoName(ctx.pool, orgId)} is no longer hired`);
   const reports = await runtimeReports(ctx.pool, agent.workstation_id);
   if (
     choice &&

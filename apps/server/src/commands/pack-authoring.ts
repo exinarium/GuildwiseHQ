@@ -181,7 +181,7 @@ export async function createMyPack(
     if (!ws) throw notFound('computer not found');
     const ok = (await packWorkstations(tx, orgId)).find((w) => w.id === ws.id);
     if (!ok?.authoring)
-      throw badRequest('runner_too_old', 'update the runner on that workstation to author capabilities');
+      throw badRequest('runner_too_old', 'update the Guildwise app on that computer to author capabilities');
     const n = await one(
       tx,
       `SELECT count(*)::int AS n FROM packs WHERE org_id=$1 AND owner_user_id=$2 AND source='authored' AND removed_at IS NULL`,
@@ -261,7 +261,7 @@ export async function saveMyPack(
     wsId = authorWorkstationOf(p) as string;
     const k = await one(tx, 'SELECT key_id FROM workstation_keys WHERE workstation_id=$1', [wsId]);
     if (!k || k.key_id !== req.keyId)
-      throw conflict('sudo_key_changed', "the runner's key changed: reload the page and save again");
+      throw conflict('sudo_key_changed', "the Guildwise app's key changed: reload the page and save again");
     let approve = false;
     if (req.approve) {
       // an Owner or Admin approving their own save of an organization pack; nobody else can approve
@@ -377,7 +377,7 @@ export async function startReviewRead(
   // a git pack, a private pack and another organization's pack read the same: not found
   if (!p) throw notFound('pack not found');
   const wsId = authorWorkstationOf(p);
-  if (!wsId) throw conflict('no_author_workstation', "The author's workstation is not known yet.");
+  if (!wsId) throw conflict('no_author_workstation', "The author's computer is not known yet.");
   const requestId = randomUUID();
   reads.set(requestId, { packId, userId: who.userId, status: 'pending', at: Date.now(), once: true });
   await enqueueRunnerCommand(
@@ -498,8 +498,7 @@ export async function grantPackAgent(
       `SELECT a.id, a.workstation_id FROM agents a WHERE a.id=$1 AND a.org_id=$2 AND a.status <> 'retired'`,
       [agentId, orgId],
     );
-    if (!a || a.workstation_id !== authorWorkstationOf(p))
-      throw notFound('agent not found on that workstation');
+    if (!a || a.workstation_id !== authorWorkstationOf(p)) throw notFound('agent not found on that computer');
     ws = a.workstation_id;
     // S-B1: a pack that needs a scope the agent lacks is granted only when the granter confirms it
     if (granted) {

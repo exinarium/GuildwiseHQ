@@ -143,7 +143,7 @@ export async function setDeploySecret(
     if (!k || k.key_id !== body.keyId)
       throw conflict(
         'sudo_key_changed',
-        "the runner's key changed: reload the page and enter the value again",
+        "the Guildwise app's key changed: reload the page and enter the value again",
       );
     await exec(
       tx,

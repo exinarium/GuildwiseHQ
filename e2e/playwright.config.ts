@@ -166,6 +166,8 @@ const config = defineConfig({
     // Bring in existing code (2.0 B6): its own user and paired mock runner with three sample clones under its own repo root.
     { name: 'bring-in-existing-code', testMatch: 'bring-in-existing-code.spec.ts', dependencies: ['auth'] },
     { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
+    // The CEO's configured name in server refusals, only for members; the setup checklist says "Add a computer".
+    { name: 'ceo-name-refusals', testMatch: 'ceo-name-refusals.spec.ts', dependencies: ['auth'] },
     // architect and phases stay on intake: global checks in research/test-loop/devops count cards, and phases heads the reporter->tour chain.
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'doc-filing', testMatch: 'doc-filing.spec.ts', dependencies: ['auth'] },

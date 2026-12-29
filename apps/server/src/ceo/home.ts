@@ -6,6 +6,7 @@ import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound } from '../errors.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { workstationServesOrg } from '../simulation/fit.ts';
 import { ensureCeoThread } from './chat.ts';
 import { isOrgOwner } from './commands.ts';
@@ -25,20 +26,22 @@ export async function moveCeo(
     const running = await one(tx, `SELECT 1 FROM shifts WHERE agent_id=$1 AND status <> 'ended' LIMIT 1`, [
       ceo.agentId,
     ]);
-    if (running) throw conflict('ceo_busy', 'the CEO is working right now: try again in a minute');
+    if (running)
+      throw conflict('ceo_busy', `${await ceoName(tx, orgId)} is working right now: try again in a minute`);
     const a = await one(tx, 'SELECT * FROM agents WHERE id=$1', [ceo.agentId]);
     const ws = await one(
       tx,
       `SELECT id FROM workstations WHERE id=$1 AND status='active' AND (user_id=$2 OR simulation_org_id=$3)`,
       [req.workstationId, user.id, orgId],
     );
-    if (!a || !ws) throw notFound('workstation not found: the CEO runs on your own workstation');
+    if (!a || !ws)
+      throw notFound(`computer not found: ${await ceoName(tx, orgId)} runs on your own computer`);
     if (a.workstation_id === ws.id) return;
     // R9: the CEO runs only on a workstation that works for the organization (a move is not consent, decision 2)
     if (!(await workstationServesOrg(tx, ws.id, orgId)))
       throw conflict(
         'workstation_not_serving',
-        'that workstation does not work for this organization yet: switch it on under Works for on the Workstations page, then move the CEO',
+        `that computer does not work for this organization yet: switch it on under Works for on the Computers page, then move ${await ceoName(tx, orgId)}`,
       );
     const ack = await sandboxGate(ctx, tx, user.id, ws.id, a.runtime, req.acknowledgeUnsandboxed, {
       roleKey: 'ceo',
@@ -70,7 +73,7 @@ export async function moveCeo(
 /** The owner's standing chat with the CEO: found or created. */
 export async function ceoChatThread(ctx: Ctx, user: AuthSession['user'], orgId: string): Promise<string> {
   if (!(await isOrgOwner(ctx.pool, user.id, orgId)))
-    throw forbidden('only the organization Owner can talk to the CEO');
+    throw forbidden(`only the organization Owner can talk to ${await ceoName(ctx.pool, orgId)}`);
   return withAppendTx(ctx.pool, async (tx) => {
     const t = await ensureCeoThread(tx, orgId);
     if (!t.threadId) throw conflict('no_ceo', 'there is no CEO');
@@ -87,7 +90,7 @@ export async function ceoChatThread(ctx: Ctx, user: AuthSession['user'], orgId: 
  */
 export async function newCeoChatThread(ctx: Ctx, user: AuthSession['user'], orgId: string): Promise<string> {
   if (!(await isOrgOwner(ctx.pool, user.id, orgId)))
-    throw forbidden('only the organization Owner can talk to the CEO');
+    throw forbidden(`only the organization Owner can talk to ${await ceoName(ctx.pool, orgId)}`);
   return withAppendTx(ctx.pool, async (tx) => {
     const ceo = await loadCeo(tx, orgId);
     const previous = ceo?.chatThreadId ?? null;
@@ -101,7 +104,10 @@ export async function newCeoChatThread(ctx: Ctx, user: AuthSession['user'], orgI
         previous,
       ]);
       if (turn || ctx.services.chat.isBusy(previous))
-        throw conflict('turn_in_flight', 'the CEO is answering: wait for the reply, then start a new chat');
+        throw conflict(
+          'turn_in_flight',
+          `${await ceoName(tx, orgId)} is answering: wait for the reply, then start a new chat`,
+        );
     }
     const t = await ensureCeoThread(tx, orgId, { fresh: true });
     if (!t.threadId) throw conflict('no_ceo', 'there is no CEO');

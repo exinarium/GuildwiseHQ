@@ -28,8 +28,7 @@ export function parseDotenv(text: string): Record<string, string> {
  * directory (a secret file never lives in a repository); returns its variables or throws with the reason.
  */
 export function readEnvFile(path: string, forbiddenRoots: string[]): Record<string, string> {
-  if (!isAbsolute(path))
-    throw new Error(`the env file must be an absolute path on this workstation: ${path}`);
+  if (!isAbsolute(path)) throw new Error(`the env file must be an absolute path on this computer: ${path}`);
   let real: string;
   try {
     real = realpathSync(path);
@@ -45,7 +44,7 @@ export function readEnvFile(path: string, forbiddenRoots: string[]): Record<stri
     }
     if (real === r || real.startsWith(r.endsWith(sep) ? r : r + sep))
       throw new Error(
-        `the env file must be outside the repositories' worktrees and the runner's data folder: ${path}`,
+        `the env file must be outside the repositories' worktrees and the Guildwise app's data folder: ${path}`,
       );
   }
   return parseDotenv(readFileSync(real, 'utf8'));

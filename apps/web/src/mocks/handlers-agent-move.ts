@@ -22,7 +22,7 @@ const preview = (dryRun: boolean) => ({
       reason: 'one_devops',
       code: 'one_devops_per_workstation',
       message:
-        'Desk already has a DevOps engineer, Dina: the rule is one DevOps engineer per workstation (agents_one_devops), so Devon cannot move there.',
+        'Desk already has a DevOps engineer, Dina: the rule is one DevOps engineer per computer (agents_one_devops), so Devon cannot move there.',
     },
     {
       ...ref(3, 'Busy'),

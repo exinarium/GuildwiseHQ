@@ -113,12 +113,12 @@ function assertSealableTo(t: Target, keyId: string): void {
   if (!t.supported)
     throw unprocessable(
       'runner_too_old',
-      `update the runner on ${t.name} to share organization keys with it`,
+      `update the Guildwise app on ${t.name} to share organization keys with it`,
     );
   if (!t.key_id || t.key_id !== keyId)
     throw conflict(
       'sudo_key_changed',
-      `the runner key of ${t.name} changed: reload the page and enter the key again`,
+      `the key of the Guildwise app on ${t.name} changed: reload the page and enter the key again`,
     );
 }
 
@@ -333,8 +333,7 @@ export async function setOrgProviderKey(
       const t = targets.find((x) => x.id === s.workstationId);
       if (!t) throw notFound('computer not found in this organization');
       assertSealableTo(t, s.keyId);
-      if (wanted.has(s.workstationId))
-        throw badRequest('duplicate_workstation', 'a workstation appears twice');
+      if (wanted.has(s.workstationId)) throw badRequest('duplicate_workstation', 'a computer appears twice');
       wanted.add(s.workstationId);
     }
     // Replacing means replacing everywhere: a workstation that held the old key and is not in the new set forgets it.
@@ -492,7 +491,7 @@ export async function reshareOrgProviderKey(
     if (!target.supported || !target.key_id || !target.public_key)
       throw unprocessable(
         'runner_too_old',
-        `update the runner on ${target.name} to share organization keys with it`,
+        `update the Guildwise app on ${target.name} to share organization keys with it`,
       );
     await enqueueRunnerCommand(
       tx,

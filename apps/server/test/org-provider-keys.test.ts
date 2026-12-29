@@ -1118,7 +1118,7 @@ describe('what a workstation can run', () => {
     // opencode needs a key of the model's provider for this organization
     const oc = [{ id: 'opencode', available: true }];
     expect(runtimeProblem(rep(oc), { runtime: 'opencode', model: 'openai/gpt-5' }, orgId)).toMatch(
-      /OpenAI is not set up on this workstation for this organization/,
+      /OpenAI is not set up on this computer for this organization/,
     );
     const withKey = [
       { id: 'direct-model', available: true, keys: [{ provider: 'openai', source: 'org', orgIds: [orgId] }] },
