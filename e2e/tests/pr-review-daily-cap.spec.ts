@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { apiAs } from '../support/api.ts';
+import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q } from '../support/db.ts';
-import { ADMIN, GUEST, paths } from '../support/env.ts';
+import { ADMIN, PRGUEST, paths } from '../support/env.ts';
 
 // Daily cap on automatic PR reviews: the owner sees today's used count (n/cap) and the queue in run order, sets the
 // cap (1..100), and can start a review by hand. Pull requests are seeded in the database (no forge in the suite).
@@ -35,6 +35,9 @@ async function seedPr(changeId: string, openedAt: string, changedLines: number |
 
 test.beforeAll(async () => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
+  if ((await q('SELECT 1 FROM users WHERE email=$1', [PRGUEST.email])).length === 0) {
+    await inviteAndAccept(admin, PRGUEST);
+  }
   const proj = await admin.post('/api/projects', { data: { key, name: 'PR cap project' } });
   expect(proj.status(), await proj.text()).toBe(201);
   projectId = (await proj.json()).project.id;
@@ -95,7 +98,7 @@ test('cap setting: default 20, the owner sets 1..100, 0 and 101 are refused, a m
   expect(ok.status(), await ok.text()).toBe(200);
   const body = await (await admin.get(`/api/projects/${projectId}/pull-requests/queue`)).json();
   expect(body.cap).toBe(2);
-  const guest = await apiAs(GUEST.email, GUEST.password);
+  const guest = await apiAs(PRGUEST.email, PRGUEST.password);
   const denied = await guest.put(`/api/projects/${projectId}/pr-review-cap`, { data: { cap: 50 } });
   expect([403, 404]).toContain(denied.status());
   expect((await admin.get(`/api/projects/${projectId}/pull-requests/queue`).then((r) => r.json())).cap).toBe(
@@ -121,7 +124,7 @@ test('cap panel in the project settings: saves a valid cap and shows it after a 
 
 test('AC3: a manual trigger skips the cap; a member cannot trigger; an unknown PR is 404', async () => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
-  const guest = await apiAs(GUEST.email, GUEST.password);
+  const guest = await apiAs(PRGUEST.email, PRGUEST.password);
   const denied = await guest.post(`/api/projects/${projectId}/pull-requests/${seeded['12']}/review`);
   expect([403, 404]).toContain(denied.status());
   const missing = await admin.post(`/api/projects/${projectId}/pull-requests/${randomUUID()}/review`);
@@ -165,7 +168,7 @@ test('repo settings API: unset by default, invalid values refused with a message
   expect(got.stored.postedKinds).toEqual(['defect', 'criteria', 'scope', 'test']);
   expect(got.stored.capPerKind.test).toBe(1);
 
-  const guest = await apiAs(GUEST.email, GUEST.password);
+  const guest = await apiAs(PRGUEST.email, PRGUEST.password);
   const denied = await guest.put(url, { data: { settings: null } });
   expect([403, 404]).toContain(denied.status());
 

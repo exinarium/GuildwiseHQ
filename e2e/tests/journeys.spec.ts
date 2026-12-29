@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
@@ -12,7 +13,6 @@ import { saveJourneyInDesigner } from '../support/ui.ts';
 // the journey sweep reads the card state, not an event.
 test.describe.configure({ mode: 'serial' });
 
-const JOURNEYER = { email: 'journeys@e2e.test', name: 'E2E Journeys', password: 'journeys-password-12345' };
 const RECORD_COLUMNS = [
   'created_at',
   'current_instance_id',
@@ -70,8 +70,15 @@ const endCard = (cardId: string, status: 'done' | 'cancelled') =>
 
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
-  await inviteAndAccept(admin, JOURNEYER);
-  api = await apiAs(JOURNEYER.email, JOURNEYER.password);
+  // a fresh owner (and so a fresh organization) per pass, so the setup can run again with --repeat-each
+  const run = randomUUID().slice(0, 8);
+  const journeyer = {
+    email: `journeys-${run}@e2e.test`,
+    name: `E2E Journeys ${run}`,
+    password: 'journeys-password-12345',
+  };
+  await inviteAndAccept(admin, journeyer);
+  api = await apiAs(journeyer.email, journeyer.password);
   page = await (await browser.newContext({ storageState: await api.storageState() })).newPage();
   const proj = await api.post('/api/projects', { data: { key: 'JRN', name: 'Lettings' } });
   expect(proj.status(), await proj.text()).toBe(201);
@@ -82,6 +89,10 @@ test.beforeAll(async ({ browser }) => {
   );
   workflowKey = wf[0]?.workflow_key ?? '';
   expect(workflowKey, 'the project has a primary workflow').not.toBe('');
+});
+
+test.afterAll(async () => {
+  await page.context().close();
 });
 
 test('the Journeys page is in the navigation and the rentals template opens in the designer with all its steps', async () => {

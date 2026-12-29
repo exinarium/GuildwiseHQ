@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q } from '../support/db.ts';
-import { ADMIN, GUEST, paths } from '../support/env.ts';
+import { ADMIN, PRGUEST, paths } from '../support/env.ts';
 
 // PR-only review per project repository: the owner switches it on and off in the project settings, the state is
 // saved and shown after a reload, only the owner may change it, and a repository that is not PR-only is untouched.
@@ -91,8 +91,10 @@ test('touch: the toggle is a labelled checkbox with a tall touch target on a pho
 
 test('AC5: a user who is not the owner is refused and the setting does not change', async () => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
-  await inviteAndAccept(admin, GUEST);
-  const guest = await apiAs(GUEST.email, GUEST.password);
+  if ((await q('SELECT 1 FROM users WHERE email=$1', [PRGUEST.email])).length === 0) {
+    await inviteAndAccept(admin, PRGUEST);
+  }
+  const guest = await apiAs(PRGUEST.email, PRGUEST.password);
   const res = await guest.patch(`/api/projects/${projectId}/repos/${repoId}`, { data: { prOnly: true } });
   expect([403, 404]).toContain(res.status());
   expect((await prOnlyRow())?.pr_only).toBe(false);

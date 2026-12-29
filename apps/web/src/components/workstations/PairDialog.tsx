@@ -6,13 +6,15 @@ import { copyText } from '../../lib/secure.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { Button, Dialog, ErrorBox, useToast } from '../ui.tsx';
 
+/** The short command of the default install. */
+const PROGRAM = 'guildwise-runner';
+
 /**
  * The pairing command as typed on a computer where the Guildwise app is installed: its short command
  * (`guildwise-runner`, or `guildwise-runner-<name>` for a named install), never a placeholder, so it runs as copied.
  */
 export function pairCommand(code: string, origin: string = location.origin, instance?: string): string {
-  const short = 'guildwise-runner';
-  const program = instance ? `${short}-${instance}` : short;
+  const program = instance ? `${PROGRAM}-${instance}` : PROGRAM;
   if (!SHORT_CLI_RE.test(program)) throw new Error(`not an install name: ${instance}`);
   return `${program} pair --server ${origin} --code ${code} --name "My computer"`;
 }
@@ -90,6 +92,7 @@ export function PairDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             {copied ? 'Copied' : 'Copy command'}
           </Button>
           <p className="text-xs text-subtle" data-testid="pair-command-help">
+            {/* runner-command-text: an example of a named install, explained by the text beside it */}
             {PAIR_HELP.run} {PAIR_HELP.named} <code className="font-mono">guildwise-runner-uat pair …</code>.{' '}
             {PAIR_HELP.notFound} {PAIR_HELP.updates}{' '}
             <Link to="/help/troubleshooting#workstation-disconnected" className="underline">

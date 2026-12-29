@@ -98,6 +98,12 @@ export const REVMGR = { email: 'revmgr@e2e.test', name: 'E2E RevMgr', password: 
 export const DEVOPS = { email: 'devops@e2e.test', name: 'E2E DevOps', password: 'devops-password-12345' };
 export const SHARER = { email: 'sharer@e2e.test', name: 'E2E Sharer', password: 'sharer-password-12345' };
 export const GUEST = { email: 'guest@e2e.test', name: 'E2E Guest', password: 'guest-password-12345' };
+/** A guest of the pull-request specs (pr-only, pr-review-daily-cap), apart from GUEST which sharing creates. */
+export const PRGUEST = {
+  email: 'prguest@e2e.test',
+  name: 'E2E PR Guest',
+  password: 'prguest-password-12345',
+};
 
 /** Interests migration spec: an owner whose database holds a feed project, as before org-level interests. */
 export const MIGRANT = { email: 'migrant@e2e.test', name: 'E2E Migrant', password: 'migrant-password-12345' };
