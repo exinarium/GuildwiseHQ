@@ -40,7 +40,7 @@ const SUDO = /\bsudo\s/;
 const POSTGRES_IMAGE = /^(?:docker\.io\/)?(?:library\/)?postgres(?::([^@\s]+))?(?:@sha256:[0-9a-f]+)?$/i;
 const DB_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
-const TOOLCHAIN = "the sandbox uses the workstation's toolchains: check the version matches";
+const TOOLCHAIN = "the private space uses the computer's toolchains: check the version matches";
 /** Actions that only prepare what Guildwise already provides. Every other action needs the Owner's decision. */
 export const SKIPPABLE_ACTIONS: ReadonlyArray<{ prefix: string; exact: boolean; reason: string }> = [
   { prefix: 'actions/checkout', exact: true, reason: 'Guildwise checks out the commit itself' },
@@ -48,7 +48,7 @@ export const SKIPPABLE_ACTIONS: ReadonlyArray<{ prefix: string; exact: boolean; 
   { prefix: 'pnpm/action-setup', exact: true, reason: TOOLCHAIN },
   { prefix: 'oven-sh/setup-bun', exact: true, reason: TOOLCHAIN },
   { prefix: 'astral-sh/setup-uv', exact: true, reason: TOOLCHAIN },
-  { prefix: 'actions/cache', exact: true, reason: 'the sandbox keeps its own caches' },
+  { prefix: 'actions/cache', exact: true, reason: 'the private space keeps its own caches' },
 ];
 
 function skippableAction(uses: string): string | null {
@@ -409,7 +409,7 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
       jobItem(
         'needs_decision',
         'reserved_env',
-        `variable ${k} is managed by the runner and cannot be set in CI checks: it is left out`,
+        `variable ${k} is managed by the Guildwise app and cannot be set in CI checks: it is left out`,
       );
     }
     const envKeys = Object.keys(env);
@@ -457,7 +457,7 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
       jobItem(
         'needs_decision',
         'runs_on',
-        `runs on ${runsOn.slice(0, 80)} in GitHub; Guildwise runs checks in a Linux sandbox`,
+        `runs on ${runsOn.slice(0, 80)} in GitHub; Guildwise runs checks in a Linux private space`,
       );
 
     // Steps.
@@ -530,7 +530,7 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
           blocks.push({
             decision: 'needs_decision',
             kind: 'reserved_env',
-            detail: `variable ${k} is managed by the runner and cannot be set in CI checks`,
+            detail: `variable ${k} is managed by the Guildwise app and cannot be set in CI checks`,
           });
         else if (!CI_ENV_NAME.test(k) || value.length > ENV_VALUE_MAX || pg?.urlEnv === k)
           blocks.push({
@@ -569,7 +569,7 @@ function parseFile(f: CiSourceFile, out: CiImportDraft): void {
         blocks.push({
           decision: 'needs_decision',
           kind: 'sudo',
-          detail: "uses sudo: the sandbox has no root: provide the tool through the workstation's toolchains",
+          detail: "uses sudo: the private space has no root: provide the tool through the computer's toolchains",
         });
       if (findSecret(run))
         blocks.push({

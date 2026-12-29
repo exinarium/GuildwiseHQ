@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { MOVE_BLOCK_LABEL } from '../src/api/agents.ts';
 import { PUSH_CATEGORY_INFO } from '../src/api/push.ts';
@@ -10,7 +13,8 @@ import { GATE_INFO } from '../src/governance/index.ts';
 import { baseUrlEndpointProblem } from '../src/models/private-endpoints.ts';
 import { DIAGNOSTICS_CONSENT_TEXT } from '../src/orgs/diagnostics-consent.ts';
 import { PLANS } from '../src/orgs/plans.ts';
-import { oldWordsPattern } from '../src/plain-words/index.ts';
+import { ALLOW, SCOPE } from '../src/plain-words/core-scope.ts';
+import { oldWordsPattern, scanFile, scopeEntryFor } from '../src/plain-words/index.ts';
 import { SCHEDULE_EVENT_TRIGGERS } from '../src/schedules/index.ts';
 import { officeRefusal } from '../src/setup/office.ts';
 
@@ -85,5 +89,44 @@ describe('people texts the web shows use plain words', () => {
     expect(baseUrlEndpointProblem('http://10.0.0.5:8080/v1', [])).toBe(
       "10.0.0.5:8080 is on a private network. Add it to this computer's private endpoints first.",
     );
+  });
+});
+
+/** Shared files whose error and status texts people read (checks, deploys, reviews, roles). */
+const MESSAGE_FILES = [
+  'delivery/ci-import-github.ts',
+  'delivery/ci.ts',
+  'delivery/recipe.ts',
+  'delivery/setup.ts',
+  'delivery/setup-compile.ts',
+  'journeys/steps-validate.ts',
+  'review/replay.ts',
+  'review/pr-review.ts',
+  'release/docs-prep-task.ts',
+  'release/docs-prep-videos.ts',
+  'roles/explain.ts',
+  'roles/validate.ts',
+  'capabilities/parse.ts',
+  'phases/index.ts',
+].map((f) => `packages/shared/src/${f}`);
+
+describe('shared message texts people read', () => {
+  const repo = join(import.meta.dirname, '../../..');
+
+  it('every file is in the scope of the plain-words check', () => {
+    expect(MESSAGE_FILES.filter((rel) => !scopeEntryFor(rel, SCOPE))).toEqual([]);
+  });
+
+  it.each(MESSAGE_FILES)('%s has no old word outside the allow-list', (rel) => {
+    const { findings } = scanFile(ts, rel, readFileSync(join(repo, rel), 'utf8'), SCOPE, ALLOW);
+    expect(findings.map((f) => `${f.line}: ${f.hit.old} in "${f.text.trim()}"`)).toEqual([]);
+  });
+
+  it('an old word put back into a message is found', () => {
+    const rel = 'packages/shared/src/review/replay.ts';
+    const code = readFileSync(join(repo, rel), 'utf8');
+    expect(code).toContain('The computer is not signed in to the git host.');
+    const back = code.replace('The computer is not signed in', 'The workstation is not signed in');
+    expect(scanFile(ts, rel, back, SCOPE, ALLOW).findings.map((f) => f.hit.old)).toEqual(['workstation']);
   });
 });

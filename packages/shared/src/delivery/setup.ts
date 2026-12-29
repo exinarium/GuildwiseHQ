@@ -726,19 +726,19 @@ function validateReleaseCopyShape(hosting: SetupEnv['hosting'], steps: DeploySte
   const at = kinds.indexOf('copy_runner_release');
   if (at < 0) return [];
   const out: string[] = [];
-  const before = 'The signed runner release must be copied before the app is built.';
+  const before = 'The signed release of the Guildwise app must be copied before the app is built.';
   if (hosting === 'this_computer') {
     if (kinds.some((k, i) => (k === 'compose_up_local' || k === 'compose_run') && i < at)) out.push(before);
     return out;
   }
   if (updateMethodOf({ steps }) === 'build_on_server') {
     out.push(
-      'The signed runner release is copied into the build on this computer. A server that builds the app itself never gets it: choose Build here and copy it.',
+      'The signed release of the Guildwise app is copied into the build on this computer. A server that builds the app itself never gets it: choose Build here and copy it.',
     );
     return out;
   }
   if (!kinds.includes('build_image_local')) {
-    out.push('Copying the signed runner release needs the step that builds the image on this computer.');
+    out.push('Copying the signed release of the Guildwise app needs the step that builds the image on this computer.');
     return out;
   }
   if (kinds.indexOf('build_image_local') < at) out.push(before);
@@ -961,7 +961,7 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
     case 'custom_command':
       return `${s.label} (your own command: ${s.argv.join(' ')}).`;
     case 'copy_runner_release':
-      return `Copy the signed runner release that was checked for this place into ${s.dest} of the approved version, before it is built. If no signed release was prepared for this deploy, the update stops before anything is built.`;
+      return `Copy the signed release of the Guildwise app that was checked for this place into ${s.dest} of the approved version, before it is built. If no signed release was prepared for this deploy, the update stops before anything is built.`;
   }
 }
 

@@ -126,7 +126,7 @@ export function validateJourneyWaitsAndGates(
           s.id,
         );
       if (!s.workstationId)
-        err('no_workstation', `Step "${s.label}" needs the workstation that sends it.`, s.id);
+        err('no_workstation', `Step "${s.label}" needs the computer that sends it.`, s.id);
       for (const t of unknownBodyTokens(s.body))
         err('unknown_token', `Step "${s.label}": {${t}} is not a known value.`, s.id);
       if (!leaving.some((h) => h.on === 'done' || h.on === 'any') && leaving.length > 0)

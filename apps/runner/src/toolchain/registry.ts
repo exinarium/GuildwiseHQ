@@ -110,7 +110,7 @@ export function checkEnvVar(key: string, value: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key))
     throw new ToolchainError(`"${key}" is not a valid variable name`);
   if (RESERVED.test(key) || isGlibcUnsafeEnv(key))
-    throw new ToolchainError(`${key} is managed by the runner and cannot be set by a toolchain`);
+    throw new ToolchainError(`${key} is managed by the Guildwise app and cannot be set by a toolchain`);
   if (value.length > 1000 || /[\r\n\0]/.test(value))
     throw new ToolchainError(`the value of ${key} must be one line of at most 1000 characters`);
   if (!ENV_ALLOW.has(key) && SECRETISH.test(key))

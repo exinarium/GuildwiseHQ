@@ -489,7 +489,7 @@ export function renderCapabilityIndex(
     const hit = resolveCapabilityRef(r, all);
     return hit
       ? `- \`${hit.kind}:${hit.key}\` ${hit.name}: ${hit.description}`
-      : `- \`${r}\`: not found in the registry on this workstation`;
+      : `- \`${r}\`: not found in the registry on this computer`;
   });
   return [
     '# Capabilities',

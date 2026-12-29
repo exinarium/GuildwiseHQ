@@ -302,11 +302,11 @@ export function replayFailureText(f: { reason: ReplayFailureReason; found: numbe
     case 'not_enough_prs':
       return `This repository has ${f.found ?? 0} merged pull requests that can be replayed; the replay needs ${REPLAY_PR_COUNT}.`;
     case 'no_workstation':
-      return 'No workstation with a clone of this repository is available.';
+      return 'No computer with a clone of this repository is available.';
     case 'unsupported':
       return 'The git host of this repository is not supported for the replay.';
     case 'not_connected':
-      return 'The workstation is not signed in to the git host.';
+      return 'The computer is not signed in to the git host.';
     default:
       return 'The merged pull requests could not be listed.';
   }

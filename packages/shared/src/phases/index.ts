@@ -494,7 +494,7 @@ export function renderFollowupBriefFallback(input: {
   const t = input.target;
   const targetLines = t
     ? [
-        `Target: ${t.name} (${t.kind === 'local_docker' ? 'local Docker stack on this workstation' : `remote host ${t.host ?? '(see notes)'} over SSH`})`,
+        `Target: ${t.name} (${t.kind === 'local_docker' ? 'local Docker stack on this computer' : `remote host ${t.host ?? '(see notes)'} over SSH`})`,
         ...(t.appUrl ? [`App URL: ${t.appUrl}`] : []),
         ...(t.notes.trim() ? [`How to deploy: ${t.notes.trim()}`] : []),
       ]

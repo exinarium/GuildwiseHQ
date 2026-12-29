@@ -80,7 +80,7 @@ describe('copy_runner_release: the model and the shape rules', () => {
     const e = uat();
     const after = withSteps(e, [...e.steps, copy()]);
     expect(issues(setupOf(after)).join(' ')).toContain(
-      'The signed runner release must be copied before the app is built.',
+      'The signed release of the Guildwise app must be copied before the app is built.',
     );
     const run = withSteps(e, [
       ...e.steps.filter((s) => s.kind === 'db_backup'),
@@ -89,7 +89,7 @@ describe('copy_runner_release: the model and the shape rules', () => {
       ...e.steps.filter((s) => s.kind !== 'db_backup'),
     ]);
     expect(issues(setupOf(run)).join(' ')).toContain(
-      'The signed runner release must be copied before the app is built.',
+      'The signed release of the Guildwise app must be copied before the app is built.',
     );
   });
 
@@ -99,7 +99,7 @@ describe('copy_runner_release: the model and the shape rules', () => {
     const steps = [...e.steps];
     steps.splice(at + 1, 0, copy());
     expect(issues(setupOf(withSteps(e, steps))).join(' ')).toContain(
-      'The signed runner release must be copied before the app is built.',
+      'The signed release of the Guildwise app must be copied before the app is built.',
     );
   });
 
@@ -129,7 +129,7 @@ describe('copy_runner_release: the model and the shape rules', () => {
       setupOf({ ...withSteps(e, steps), app: { ...e.app, registry: 'registry.example.com' } }),
     );
     expect(r.join(' ')).toContain(
-      'Copying the signed runner release needs the step that builds the image on this computer.',
+      'Copying the signed release of the Guildwise app needs the step that builds the image on this computer.',
     );
   });
 
@@ -170,7 +170,7 @@ describe('copy_runner_release: the scripts', () => {
       expect(text).toContain("RELEASE_TO='runner-release'");
       expect(text).toContain('RELEASE_FROM="${AOM_DEPLOY_RUNNER_RELEASE_DIR:-}"');
       expect(text.indexOf('RELEASE_FROM=')).toBeLessThan(text.indexOf(build));
-      expect(text).toContain('step 1: no signed runner release was prepared for this deploy');
+      expect(text).toContain('step 1: no signed release of the Guildwise app was prepared for this deploy');
       expect(spawnSync('bash', ['-n'], { input: text }).status).toBe(0);
     }
   });
