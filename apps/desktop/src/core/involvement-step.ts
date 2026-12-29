@@ -1,10 +1,12 @@
 import {
+  DEFAULT_CEO_NAME,
   devopsOfferApplies,
   INVOLVEMENT_WORDS,
   type InvolvementKind,
   InvolvementLevel,
   type InvolvementLevel as Level,
   type SwitchValue,
+  withCeoName,
 } from '@aom/shared';
 import { z } from 'zod';
 import { RowSchema, type SafetyRowView } from './safety-step.ts';
@@ -23,6 +25,11 @@ export const AppInvolvementSchema = z.object({
   /** GW2-07 8.1: the row-2 offer on this computer (older runners: absent). `rows` come with `offer` only. */
   devopsOffer: z.enum(['offer', 'strict']).optional(),
   rows: z.array(RowSchema).max(12).optional(),
+  /**
+   * The name the organization gave its CEO (older runners or servers: absent, shown as Ada). A bad value drops only
+   * itself, never the report.
+   */
+  ceoName: z.string().max(200).optional().catch(undefined),
 });
 export type AppInvolvement = z.infer<typeof AppInvolvementSchema>;
 
@@ -42,14 +49,24 @@ export interface DevopsOfferView {
   rows?: SafetyRowView[];
 }
 
+/** The name the organization gave its CEO (absent: none, shown as Ada). */
+export interface CeoNameView {
+  ceoName?: string;
+}
+
 /** What the line shows: nothing (an older runner or nothing to ask), a choice to make, saving, failed, set, or hidden. */
 export type InvolvementStepView =
   | { state: 'unknown' }
-  | ({ state: 'choose'; orgId: string; orgName: string; level: Level } & DevopsOfferView)
-  | { state: 'saving'; orgId: string; orgName: string; level: Level }
-  | ({ state: 'failed'; orgId: string; orgName: string; level: Level; detail: string } & DevopsOfferView)
-  | ({ state: 'set'; orgId: string; orgName: string; level: Level; detail?: string } & DevopsOfferView)
+  | ({ state: 'choose'; orgId: string; orgName: string; level: Level } & DevopsOfferView & CeoNameView)
+  | ({ state: 'saving'; orgId: string; orgName: string; level: Level } & CeoNameView)
+  | ({ state: 'failed'; orgId: string; orgName: string; level: Level; detail: string } & DevopsOfferView &
+      CeoNameView)
+  | ({ state: 'set'; orgId: string; orgName: string; level: Level; detail?: string } & DevopsOfferView &
+      CeoNameView)
   | { state: 'dismissed'; orgId: string };
+
+/** The CEO's name to show for a view: the organization's own, or Ada. */
+export const ceoNameOf = (v: CeoNameView): string => v.ceoName || DEFAULT_CEO_NAME;
 
 export const INVOLVEMENT_UNKNOWN: InvolvementStepView = { state: 'unknown' };
 
@@ -59,7 +76,12 @@ export function involvementViewOf(
   dismissedOrg: string | null = null,
 ): InvolvementStepView {
   if (!s || s.state === 'none' || !s.orgId || !s.level) return INVOLVEMENT_UNKNOWN;
-  const base = { orgId: s.orgId, orgName: s.orgName ?? '', level: s.level };
+  const base = {
+    orgId: s.orgId,
+    orgName: s.orgName ?? '',
+    level: s.level,
+    ...(s.ceoName ? { ceoName: s.ceoName } : {}),
+  };
   // a later computer (GWP-569): the row-2 offer under the set line, 'offer' only (never the Strict note there)
   if (s.state === 'set')
     return {
@@ -103,8 +125,8 @@ export function laterOfferShown(v: InvolvementStepView): boolean {
 export const computerNoun = (os: string): string => (os === 'win32' ? 'this PC' : 'this computer');
 
 /** The one line shown once a level is stored. */
-export const involvementSetLine = (v: { level: Level; orgName: string }): string =>
-  INVOLVEMENT_WORDS.setLine(v.level, v.orgName);
+export const involvementSetLine = (v: { level: Level; orgName: string } & CeoNameView): string =>
+  INVOLVEMENT_WORDS.setLine(v.level, v.orgName, ceoNameOf(v));
 
 /**
  * The involvement line does not gate the passkey line or the other steps; it only keeps the app from showing the
@@ -116,10 +138,15 @@ export function withInvolvement(view: SetupView, v: InvolvementStepView): SetupV
   return view;
 }
 
-/** Why a choice was not saved, in words (the runner's reason codes). */
-export function involvementFailure(reason: string | undefined, detail?: string): string {
+/** Why a choice was not saved, in words (the runner's reason codes); the runner's own detail is never renamed. */
+export function involvementFailure(
+  reason: string | undefined,
+  detail?: string,
+  ceoName: string = DEFAULT_CEO_NAME,
+): string {
   if (reason === 'devops_offer_not_for_level') return 'DevOps cannot start without asking at this level.';
-  if (reason === 'closed') return 'This question was already answered. Change it in Settings > Ada.';
+  if (reason === 'closed')
+    return withCeoName('This question was already answered. Change it in Settings > Ada.', ceoName);
   if (reason === 'release_production_owner_only') return 'Release to production stays with you.';
   return detail ?? '';
 }

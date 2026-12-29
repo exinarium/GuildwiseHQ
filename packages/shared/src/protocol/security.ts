@@ -171,6 +171,8 @@ export const SetupOffersWireSchema = z.object({
           .object({ level: InvolvementLevel, ask: z.boolean(), devopsOutside: SwitchValue.optional() })
           .optional()
           .catch(undefined),
+        /** The name the organization gave its CEO; absent: none (shown as Ada). Additive: a bad value is dropped, not the offer. */
+        ceoName: PlainNameSchema.optional().catch(undefined),
       }),
     )
     .max(500),

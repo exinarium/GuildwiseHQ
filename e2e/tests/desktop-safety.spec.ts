@@ -231,7 +231,7 @@ test('fr-06 once paired: Balanced and Strict with the drawn words, neither press
   await expect(balanced()).toContainText('Balanced');
   await expect(balanced()).toContainText('Most people choose this');
   await expect(balanced()).toContainText(
-    'Agents may install tools from a trusted list and run tests in containers. Anything that reaches outside the private space asks you first.',
+    'Your team may install tools from a trusted list and run tests in containers. Anything that reaches outside its private space asks you first.',
   );
   await expect(strict()).toContainText(
     'Every tool install and every network destination asks you first. Slower, with more approvals.',

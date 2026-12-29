@@ -6,7 +6,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AppApiClient, type Fetch } from '../src/core/app-api-client.ts';
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
-import { type AppSafety, AppSafetySchema, safetyViewOf, safetyWords } from '../src/core/safety-step.ts';
+import {
+  type AppSafety,
+  AppSafetySchema,
+  ceoNamesOf,
+  safetyViewOf,
+  safetyWords,
+} from '../src/core/safety-step.ts';
 import { MaintenanceNote } from '../src/renderer/MaintenanceNote.tsx';
 import { SafetyChoice } from '../src/renderer/SafetyChoice.tsx';
 
@@ -215,5 +221,62 @@ describe('maintenance permission in the setup window', () => {
 
   it('a 13th row is still refused: the permission is never a row', () => {
     expect(AppSafetySchema.safeParse({ ...OPEN, rows: [...ROWS, ROWS[0]] }).success).toBe(false);
+  });
+});
+
+describe("the maintenance line names each organization's CEO", () => {
+  const A = { orgId: '11111111-1111-4111-8111-111111111111', orgName: 'Acme', on: false };
+  const B = { orgId: '22222222-2222-4222-8222-222222222222', orgName: 'Beta', on: true };
+  const html = (maintenance: unknown[]) =>
+    renderToStaticMarkup(
+      createElement(MaintenanceNote, {
+        view: safetyViewOf(AppSafetySchema.parse({ ...OPEN, choiceOpen: false, maintenance })),
+      }),
+    );
+
+  it('says Max when the organization named its CEO Max', () => {
+    const h = html([{ ...A, ceoName: 'Max' }]);
+    expect(h).toContain('It also lets Max run a named repair');
+    expect(h).not.toMatch(/\bAda\b/);
+  });
+
+  it('says Ada exactly as before without a name (an older runner or server)', () => {
+    expect(html([A])).toContain(MAINTENANCE_WORDS.line);
+  });
+
+  it('two organizations: each name once, in list order, Ada for one without a name', () => {
+    expect(ceoNamesOf([{ ...A, ceoName: 'Max' }, B])).toBe('Max or Ada');
+    expect(
+      ceoNamesOf([
+        { ...A, ceoName: 'Max' },
+        { ...B, ceoName: 'Max' },
+      ]),
+    ).toBe('Max');
+    expect(ceoNamesOf([A, B])).toBe('Ada');
+    expect(ceoNamesOf([])).toBe('Ada');
+    expect(
+      html([
+        { ...A, ceoName: 'Max' },
+        { ...B, ceoName: 'Cora' },
+      ]),
+    ).toContain('lets Max or Cora run');
+  });
+
+  it('never renames an organization, and a bad name drops only itself', () => {
+    const h = html([{ ...A, orgName: 'Ada Labs', ceoName: 'Max' }]);
+    expect(h).toContain('Ada Labs: Off');
+    const s = AppSafetySchema.parse({
+      ...OPEN,
+      choiceOpen: false,
+      maintenance: [{ ...A, ceoName: 'x'.repeat(201) }],
+    });
+    expect(s.maintenance?.[0]).toMatchObject({ orgName: 'Acme' });
+    expect(s.maintenance?.[0]?.ceoName).toBeUndefined();
+  });
+
+  it('an older app (the entry without the name) still reads a new runner', () => {
+    const older = AppSafetySchema.shape.maintenance.unwrap().element.omit({ ceoName: true });
+    const r = older.safeParse({ ...A, ceoName: 'Max' });
+    expect(r.success && !('ceoName' in r.data)).toBe(true);
   });
 });

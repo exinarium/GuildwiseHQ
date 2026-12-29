@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setupOffersFor } from '../src/commands/setup-offers.ts';
+import { ceoName } from '../src/push/ceo-name.ts';
+import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -67,5 +70,75 @@ describe('setup offers', () => {
     } finally {
       r.close();
     }
+  });
+});
+
+describe("setup offers: the CEO's name", () => {
+  const orgId = async () =>
+    (
+      await q(`SELECT id FROM organizations WHERE owner_user_id=$1 ORDER BY created_at LIMIT 1`, [w.owner.id])
+    )[0]!.id as string;
+  const offered = async () => {
+    const org = await orgId();
+    return (await setupOffersFor(w.t.app.ctx.pool, w.workstationId)).orgs.find((o) => o.orgId === org);
+  };
+  const welcomeOffer = async () => {
+    const org = await orgId();
+    const r = await w.connectRunner();
+    try {
+      const welcome = (await r.waitFor('welcome')) as unknown as {
+        setupOffers: { orgs: Array<{ orgId: string; ceoName?: string }> };
+      };
+      return welcome.setupOffers.orgs.find((o) => o.orgId === org);
+    } finally {
+      r.close();
+    }
+  };
+
+  it('carries the name the organization gave its CEO, the same as ceoName()', async () => {
+    await appoint(w, 'Max');
+    expect((await offered())?.ceoName).toBe('Max');
+    expect((await offered())?.ceoName).toBe(await ceoName(w.t.app.ctx.pool, await orgId()));
+    expect((await welcomeOffer())?.ceoName).toBe('Max');
+  });
+
+  it('the pair response carries it too', async () => {
+    await appoint(w, 'Max');
+    const { code } = await ok<{ code: string }>(
+      w.t.req('POST', '/api/workstations/pairing-codes', { cookie: w.owner.cookie }),
+      201,
+    );
+    const r = await ok<{ setupOffers: { orgs: Array<{ ceoName?: string }> } }>(
+      w.t.req('POST', '/api/runner/pair', {
+        body: { code, name: 'Third', platform: 'linux', hostname: 'h3', runnerVersion: '1.10.0' },
+      }),
+    );
+    expect(r.setupOffers.orgs.map((o) => o.ceoName)).toEqual(['Max']);
+  });
+
+  it('a rename reaches the computer on the next welcome, without pairing again', async () => {
+    await appoint(w, 'Max');
+    await q(`UPDATE agents SET name='Rex' WHERE org_id=$1 AND role_key='ceo'`, [await orgId()]);
+    expect((await welcomeOffer())?.ceoName).toBe('Rex');
+  });
+
+  it('is left out when the CEO is called Ada, has no name or there is no CEO', async () => {
+    await appoint(w, 'Ada');
+    const a = await offered();
+    expect(a).toBeDefined();
+    expect(a).not.toHaveProperty('ceoName');
+    expect(await welcomeOffer()).not.toHaveProperty('ceoName');
+    await q(`UPDATE agents SET name='   ' WHERE org_id=$1 AND role_key='ceo'`, [await orgId()]);
+    expect(await offered()).not.toHaveProperty('ceoName');
+    await q(`UPDATE ceo_settings SET agent_id=NULL WHERE org_id=$1`, [await orgId()]);
+    expect(await offered()).not.toHaveProperty('ceoName');
+  });
+
+  it('a name that would not pass the wire schema is left out, the offer stays', async () => {
+    await appoint(w, 'Max');
+    await q(`UPDATE agents SET name=$2 WHERE org_id=$1 AND role_key='ceo'`, [await orgId(), 'Max\u001b[31m']);
+    const o = await offered();
+    expect(o?.orgName).toEqual(expect.any(String));
+    expect(o).not.toHaveProperty('ceoName');
   });
 });

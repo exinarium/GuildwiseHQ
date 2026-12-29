@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME, withCeoName } from './ceo-name.ts';
 import type { InvolvementKind, InvolvementLevel } from './involvement-schema.ts';
 
 /**
@@ -257,8 +258,8 @@ export const INVOLVEMENT_WORDS = {
     terminalChoice: '1) Start without asking  2) Ask me first',
   },
   /** The line shown once a level is stored (the question is never asked again). */
-  setLine: (level: InvolvementLevel, orgName: string): string =>
-    `Involvement: ${INVOLVEMENT_LEVEL_WORDS[level].title} (set for ${orgName}). Change in Settings > Ada.`,
+  setLine: (level: InvolvementLevel, orgName: string, ceoName: string = DEFAULT_CEO_NAME): string =>
+    `Involvement: ${INVOLVEMENT_LEVEL_WORDS[level].title} (set for ${orgName}). ${withCeoName('Change in Settings > Ada.', ceoName)}`,
   kindLabel: Object.fromEntries(
     Object.entries(INVOLVEMENT_KIND_WORDS).map(([k, v]) => [k, v.label]),
   ) as Record<InvolvementKind, string>,

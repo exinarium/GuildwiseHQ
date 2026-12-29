@@ -1,5 +1,5 @@
-import { MAINTENANCE_WORDS as W } from '@aom/shared';
-import type { SafetyStepView } from '../core/safety-step.ts';
+import { MAINTENANCE_WORDS as W, withCeoName } from '@aom/shared';
+import { ceoNamesOf, type SafetyStepView } from '../core/safety-step.ts';
 
 /**
  * The maintenance permission in the setup window, once the safety choice is made: what it is and its state per
@@ -11,7 +11,7 @@ export function MaintenanceNote({ view }: { view: SafetyStepView }) {
   return (
     <div className="maintenance-note" data-testid="maintenance-note">
       <strong>{W.title}</strong>
-      <p className="detail">{W.line}</p>
+      <p className="detail">{withCeoName(W.line, ceoNamesOf(view.maintenance))}</p>
       <p className="detail">{W.bounds}</p>
       <p className="detail">{W.switchOff}</p>
       <ul>

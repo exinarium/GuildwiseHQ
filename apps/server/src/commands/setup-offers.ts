@@ -2,12 +2,14 @@ import {
   effectiveSwitch,
   type InvolvementLevel,
   involvementOf,
+  PlainNameSchema,
   type SetupOffersWire,
   SetupOffersWireSchema,
   type SwitchValue,
 } from '@aom/shared';
 import { loadCeo } from '../ceo/state.ts';
 import { type Queryable, rows } from '../db/sql.ts';
+import { DEFAULT_CEO_NAME, ceoName as orgCeoName } from '../push/ceo-name.ts';
 
 /**
  * The names the installer's one screen shows (easy-runner-setup): for each organisation this workstation works for, its
@@ -71,12 +73,20 @@ export async function setupOffersFor(db: Queryable, workstationId: string): Prom
       devopsOutside: effectiveSwitch(ceo.policy, 'devops_outside'),
     });
   }
+  // The name the organization gave its CEO, from the one source the web and the push messages use. Left out when it is
+  // the default (Ada) or would not pass the wire schema: the computer then shows Ada.
+  const ceoNames = new Map<string, string>();
+  for (const o of orgs) {
+    const n = await orgCeoName(db, o.org_id);
+    if (n !== DEFAULT_CEO_NAME && PlainNameSchema.safeParse(n).success) ceoNames.set(o.org_id, n);
+  }
   const wire = {
     orgs: orgs.map((o) => ({
       orgId: o.org_id,
       orgName: o.org_name,
       role: roleName(o.role),
       ...(involvement.has(o.org_id) ? { involvement: involvement.get(o.org_id) } : {}),
+      ...(ceoNames.has(o.org_id) ? { ceoName: ceoNames.get(o.org_id) } : {}),
       ...(o.agent_id ? { devopsAgentId: o.agent_id } : {}),
       ...(o.agent_id && o.agent_name ? { devopsAgentName: o.agent_name } : {}),
     })),

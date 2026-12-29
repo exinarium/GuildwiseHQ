@@ -5,8 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppApiClient, type Fetch } from '../src/core/app-api-client.ts';
 import { Controller, type ControllerDeps } from '../src/core/controller.ts';
 import {
+  AppInvolvementSchema,
   computerNoun,
   devopsOfferShown,
+  involvementFailure,
+  involvementSetLine,
   involvementViewOf,
   involvementWords,
 } from '../src/core/involvement-step.ts';
@@ -272,5 +275,92 @@ describe('the DevOps offer on this computer (GW2-07 8.1)', () => {
     await t.c.chooseInvolvement({ level: 'hands_on' });
     expect(t.posts).toEqual([{ level: 'hands_on', orgId: ORG }]);
     expect(t.c.get().devopsTooLate).toBe(false);
+  });
+});
+
+describe("the CEO's name the organization chose", () => {
+  const ask = { state: 'ask' as const, orgId: ORG, orgName: 'Acme', level: 'check_ins' as const };
+  const html = (v: Parameters<typeof InvolvementChoice>[0]['view']) =>
+    renderToStaticMarkup(
+      createElement(InvolvementChoice, { view: v, onChoose: () => {}, onNotNow: () => {} }),
+    );
+  const choose = (extra: Record<string, unknown> = {}) =>
+    involvementViewOf(AppInvolvementSchema.parse({ ...ask, ...extra }));
+
+  it('the involvement step says Max where it said Ada', () => {
+    const h = html(choose({ ceoName: 'Max', devopsOffer: 'strict' }));
+    expect(h).toContain('Settings &gt; Max');
+    expect(h).toContain('Max asks you first about the kinds');
+    expect(h).toContain('hand them to Max');
+    expect(h).toContain(INVOLVEMENT_WORDS.devopsOffer.strictNote.replace('Ada', 'Max'));
+    expect(h).not.toMatch(/\bAda\b/);
+  });
+
+  it('says Ada exactly as before without a name (an older runner)', () => {
+    const h = html(choose({ devopsOffer: 'strict' }));
+    expect(h).toContain(INVOLVEMENT_WORDS.subline.replace('>', '&gt;'));
+    expect(h).toContain(INVOLVEMENT_WORDS.levels.check_ins.line);
+    expect(h).toContain(INVOLVEMENT_WORDS.devopsOffer.strictNote);
+  });
+
+  it('the set line names the CEO, never the organization', () => {
+    const set = involvementViewOf({ ...ask, state: 'set', orgName: 'Ada Labs', ceoName: 'Max' });
+    expect(involvementSetLine(set as never)).toBe(
+      'Involvement: Check-ins (set for Ada Labs). Change in Settings > Max.',
+    );
+    expect(involvementSetLine({ level: 'check_ins', orgName: 'Acme' })).toBe(
+      INVOLVEMENT_WORDS.setLine('check_ins', 'Acme'),
+    );
+  });
+
+  it('the failure text names the CEO, the runner detail is never renamed', () => {
+    expect(involvementFailure('closed', undefined, 'Max')).toBe(
+      'This question was already answered. Change it in Settings > Max.',
+    );
+    expect(involvementFailure('closed')).toBe(
+      'This question was already answered. Change it in Settings > Ada.',
+    );
+    expect(involvementFailure('other', 'Ada Labs refused', 'Max')).toBe('Ada Labs refused');
+  });
+
+  it('a bad name from the runner drops only the name; an older app ignores the field', () => {
+    const r = AppInvolvementSchema.parse({ ...ask, ceoName: 'x'.repeat(201) });
+    expect(r.orgName).toBe('Acme');
+    expect(r.ceoName).toBeUndefined();
+    const older = AppInvolvementSchema.omit({ ceoName: true }).safeParse({ ...ask, ceoName: 'Max' });
+    expect(older.success && !('ceoName' in older.data)).toBe(true);
+  });
+
+  it('the controller keeps the name while saving and after a refusal', async () => {
+    const t = setup({
+      involvement: { status: 200, body: { ...ask, ceoName: 'Max' } },
+      choose: { status: 409, body: { reason: 'closed' } },
+    });
+    await t.c.refresh();
+    expect(t.c.get().involvement).toMatchObject({ state: 'choose', ceoName: 'Max' });
+    await t.c.chooseInvolvement({ level: 'hands_off' });
+    expect(t.c.get().involvement).toMatchObject({
+      state: 'failed',
+      ceoName: 'Max',
+      detail: 'This question was already answered. Change it in Settings > Max.',
+    });
+  });
+
+  it('a rename, a cleared name and another organization show on the next report', async () => {
+    const t = setup({ involvement: { status: 200, body: { ...ask, ceoName: 'Max' } } });
+    await t.c.refresh();
+    expect(t.c.get().involvement).toMatchObject({ ceoName: 'Max' });
+    t.set({ status: 200, body: { ...ask, ceoName: 'Rex' } });
+    await t.c.refresh();
+    expect(t.c.get().involvement).toMatchObject({ ceoName: 'Rex' });
+    t.set({ status: 200, body: ask });
+    await t.c.refresh();
+    expect(t.c.get().involvement).not.toHaveProperty('ceoName');
+    expect(html(t.c.get().involvement)).toContain('Settings &gt; Ada');
+    const OTHER = '22222222-2222-4222-8222-222222222222';
+    t.set({ status: 200, body: { ...ask, orgId: OTHER, orgName: 'Beta', ceoName: 'Cora' } });
+    await t.c.refresh();
+    expect(t.c.get().involvement).toMatchObject({ orgId: OTHER, ceoName: 'Cora' });
+    expect(html(t.c.get().involvement)).not.toContain('Max');
   });
 });
