@@ -59,6 +59,7 @@ every hit. "Before" is text at that opacity over its own background; "after" is 
 | `components/shell/OrgSwitcher.tsx:128` | Org switcher item, org suspended or cancelled (`opacity-70`, an enabled button) | org name (`fg`), role · status (`subtle`) | subtle 3.00 / 3.37; on the active row's `bg-sunken` 2.79 / 3.19 | 5.62 / 5.53; on sunken 4.93 / 5.06 | the words " · suspended" / " · cancelled" |
 | `pages/Ledger.tsx:268` | Retired ledger entry (`opacity-60` on the whole entry) | meta line (`subtle`), body (`fg`), `muted` text, "Retired" badge | subtle 2.49 / 2.81, muted 2.90 / 3.80, fg 4.74 / 6.22, neutral badge 2.99 / 4.16 | subtle 5.62 / 5.53, badge 8.50 / 8.78; linked (`bg-brand-soft`) subtle 4.75 / 4.69 | "Retired" badge, the retire reason, no Retire button |
 | `pages/Agents.tsx:462` | Agent card: own model line while a workstation override is on (`line-through opacity-60`), i.e. the own model is switched off | runtime · model · effort · computer (`subtle`, mono 12 px) | 2.49 / 2.81 | 5.62 / 5.53 | `line-through`, the override badge (line 459), the `title` |
+| `components/schedules/ScheduleWizard.tsx:131` | Action tile the chosen trigger rules out (`opacity-60` on the whole disabled tile-radio) | the reason "Not available with this trigger." (`muted`) | 2.94 / 3.72 | 7.71 / 8.33 | `opacity-60` moves to the icon and the title only (title `fg` at 60 %: 4.84 / 6.14); `cursor-not-allowed`, `disabled` |
 
 **Exempt: labels or parts of disabled form controls (the card excludes them, and WCAG 1.4.3 exempts inactive
 components):**
@@ -67,8 +68,7 @@ components):**
 | --- | --- | --- |
 | `components/agents/ProjectAccess.tsx:100` | label of a disabled checkbox (`blocked` → `disabled`) | exempt, unchanged |
 | `components/orgsettings/InviteDialog.tsx:90` | label of the disabled "Admin" radio | exempt, unchanged |
-| `components/schedules/ScheduleWizard.tsx:131` | disabled tile-radio (`disabled={!!why}`) | exempt, unchanged. Its `why` text explains why the option is unavailable and sits at 2.90 / 3.80; see the follow-up below |
-| `components/schedules/ScheduleWizard.tsx:990` | project select locked to a preset project (`pointer-events-none opacity-70`) | a locked form control, not an offline, paused or off state; unchanged |
+| `components/schedules/ScheduleWizard.tsx:990` | project select locked while editing (`pointer-events-none opacity-70`) | a locked form control; its label and value are `fg` and read 6.84 / 7.99 at 70 % (no hint for this action), so above 4.5; unchanged |
 | `components/cards/MoveToSheet.tsx:127` | disabled button for the current stage | exempt, unchanged |
 | `components/interests/InterestCard.tsx:27` | label of the active switch, disabled when not manageable or archived (`opacity-80`) | exempt; the text is `fg` and reads 9.67 / 10.17 at 80 % anyway; unchanged |
 | `components/environments/Choice.tsx:34`, `crew/CrewPicker.tsx:66`, `orgsettings/OrgModePicker.tsx:33`, `ui/Menu.tsx:61` (`data-[disabled]`), every `disabled:opacity-*` | disabled controls | exempt, unchanged |
@@ -181,8 +181,8 @@ Web unit tests live in `apps/web/src/test/` (vitest + Testing Library + jsdom). 
 - **Collision.** GWP-834 (web wording) may touch `Ledger.tsx` or `Agents.tsx` text. These edits are class-only, so a
   conflict would be trivial.
 
-### Follow-up (not in this card)
+### ScheduleWizard reason line (fixed in this card)
 
-`ScheduleWizard.tsx:131` shows, on a disabled option, the reason why it cannot be chosen, at 2.90 / 3.80. It is
-exempt as a disabled control, but the reason is information a person needs. I filed a backlog suggestion to keep the
-opacity on the icon and title only, or to use the disabled style without dimming the reason.
+`ScheduleWizard.tsx:131` showed, on a disabled option, the reason why it cannot be chosen at 2.94 / 3.72. The reason
+is information a person needs, so it is fixed here: the opacity is kept on the icon and the title only, and the reason
+reads 7.71 / 8.33.
