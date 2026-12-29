@@ -15,7 +15,8 @@
     "./prompt": "./src/prompt/index.ts",
     "./authz": "./src/authz/index.ts",
     "./devops": "./src/devops/index.ts",
-    "./minisign": "./src/security/minisign.ts"
+    "./minisign": "./src/security/minisign.ts",
+    "./plain-words": "./src/plain-words/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

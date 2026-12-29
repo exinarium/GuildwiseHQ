@@ -1,3 +1,4 @@
+import { blankTextExceptions, oldWordsPattern } from '@aom/shared/plain-words';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -494,8 +495,7 @@ describe('Help while the version-1 videos are hidden', () => {
 });
 
 describe('plain words in the help', () => {
-  const OLD =
-    /\b(workstations?|runners?|installers?|sandbox(es|ed)?|dedicated users?|distros?|ceo agent|standard profile)\b/i;
+  const OLD = oldWordsPattern();
   /** The visible words of inline text: code spans and link targets are names, not words. */
   const words = (cs: Inline[]): string =>
     cs.map((c) => (c.t === 'text' ? c.v : c.t === 'code' ? '' : words(c.c))).join('');
@@ -539,7 +539,7 @@ describe('plain words in the help', () => {
   it('no article, page help or glossary text uses an old word outside code, links and search data', () => {
     const found: string[] = [];
     for (const [where, text] of visibleTexts()) {
-      const m = OLD.exec(text.replace(/\S*(guildwise|aom)-runner\S*/g, ''));
+      const m = OLD.exec(blankTextExceptions(text.replace(/\S*(guildwise|aom)-runner\S*/g, '')));
       if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 40), m.index + 40)}`);
       if (/\bAgents page\b/.test(text)) found.push(`${where}: ${text.slice(0, 120)}`);
     }

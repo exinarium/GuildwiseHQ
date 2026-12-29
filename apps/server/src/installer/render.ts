@@ -110,7 +110,7 @@ function templatesDir(): string {
       // try the next layout (source tree, or the bundled dist/)
     }
   }
-  throw new Error('installer templates not found');
+  throw new Error('setup script templates not found');
 }
 
 const cache = new Map<string, string>();

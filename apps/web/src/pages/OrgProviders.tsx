@@ -556,7 +556,7 @@ function SetKeyDialog({
               )
             }
           >
-            Send to {chosen.length} workstation{chosen.length === 1 ? '' : 's'}
+            Send to {chosen.length} computer{chosen.length === 1 ? '' : 's'}
           </Button>
         </div>
       </div>

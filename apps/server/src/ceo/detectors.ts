@@ -226,7 +226,9 @@ export async function detectUnclaimed(ctx: Ctx, now: Date): Promise<Detected[]> 
   for (const c of cards) {
     const v = verdicts.get(c.id);
     // A card an order holds is a state Ada knows (she set it, or the owner did): it is not news, so no wake.
-    if (!v || v.ok || v.waitsFor?.length || v.envWait) continue;
+    // A card kept for a builder who is working on another card (a group's cards in order, a rework for its builder) is the
+    // designed flow: it moves on its own, so no wake. An offline or unavailable holder is still news.
+    if (!v || v.ok || v.waitsFor?.length || v.envWait || v.heldFor?.state === 'busy') continue;
     out.push({
       orgId: c.org_id,
       projectId: c.project_id,

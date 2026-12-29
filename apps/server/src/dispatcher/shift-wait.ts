@@ -16,7 +16,7 @@ export function waitedText(ms: number): string {
 }
 
 /** "14:05 UTC": agents read these texts, and the server has no viewer time zone. */
-function utcClock(at: Date): string {
+export function utcClock(at: Date): string {
   return `${at.toISOString().slice(11, 16)} UTC`;
 }
 

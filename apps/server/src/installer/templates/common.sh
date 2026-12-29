@@ -2317,7 +2317,7 @@ open_approvals_page() {
   url="http://127.0.0.1:${port}/"
   APPROVALS_URL="${url}"
   if [ "${OPT_YES}" = 1 ] || ! interactive; then
-    note "Approvals on this computer: open ${url} in a browser on this computer, then type the code it shows into the command under \"No installer open?\"."
+    note "Approvals on this computer: open ${url} in a browser on this computer, then type the code it shows into the command that page gives."
     return
   fi
   # the page opened by the installer: compare a check text and type yes, nothing else

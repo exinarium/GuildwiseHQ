@@ -303,7 +303,7 @@ describe('the user guide path setting', () => {
     await answer(passedAnalyse);
     const run = await latest();
     expect(run.status).toBe('failed');
-    expect(run.failed.error).toContain('needs a newer runner');
+    expect(run.failed.error).toContain('needs a newer Guildwise app');
     expect(run.failed.error).toContain('docs/guide/MANUAL.md');
   });
 });
@@ -701,7 +701,7 @@ describe('the Update user guide step', () => {
     expect(run.status).toBe('failed');
     const row = run.repos[0].steps.find((s: any) => s.step === 'guide');
     expect(row.error).toBe(
-      'Update user guide needs a newer runner on the workstation that has toy. Update the runner and retry prep.',
+      'Update user guide needs a newer Guildwise app on the computer that has toy. Update the Guildwise app and retry prep.',
     );
     expect((await cmds()).map(stepTag)).toEqual(['analyse']);
   });

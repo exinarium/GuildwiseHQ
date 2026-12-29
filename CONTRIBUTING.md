@@ -45,7 +45,8 @@ Other scripts:
 | `pnpm runner:dev` | Run the runner from source, with data in `.dev/runner` |
 | `pnpm db:migrate` | Apply database migrations to the dev database |
 | `pnpm -r typecheck` | TypeScript check of every package (also `pnpm typecheck`) |
-| `pnpm lint` | Biome check over the repository |
+| `pnpm lint` | Plain-words check, then Biome check over the repository |
+| `pnpm check:plain-words` | Only the plain-words check (`pnpm test:plain-words` runs its tests) |
 | `pnpm format` | Biome format and fix (`npx biome check --write <paths>` for specific files) |
 | `pnpm package:runner` | Build the runner release tarball |
 
@@ -90,6 +91,15 @@ These rules keep the event log sound. The full design is in [docs/ARCHITECTURE.m
 - **Runner version** lives in `RUNNER_VERSION` in `apps/runner/src/version.ts`, not in `package.json`.
 - **Conventional Commits.** Write commit messages as `feat(web): ...`, `fix(server): ...`, `docs: ...`.
 - **The core never imports from a hosted extension.** `scripts/check-no-cloud-imports.sh` runs in CI.
+- **Plain words in texts people read.** Write computer (not workstation), the Guildwise app (not runner or
+  installer), private space (not sandbox, dedicated user or distro), Team (not Agents as the group), the CEO's
+  configured name (not CEO agent) and Balanced (not the Standard profile). `pnpm lint` runs
+  `scripts/check-plain-words.mjs`, which reads the texts in the web app, help, mails, notices, installer output, the
+  Guildwise app's messages and the desktop app, and fails with the file, line, old word and the word to use. Rewrite
+  the sentence so it reads naturally. A shown command or file name goes in backticks or a `<code>` box. The word list is
+  in `packages/shared/src/plain-words/words.ts`; the folders it reads (`SCOPE`) and the short, reviewed allow-list
+  (`ALLOW`, each entry with a reason) are in `packages/shared/src/plain-words/core-scope.ts`. Add a new folder with
+  texts for people to `SCOPE`. Code names, the API, the database, `docs/` and texts for agents are not checked.
 - **Domain state** changes only through events. Operational state (sessions, heartbeats, connection flags) may be written directly, and is documented as such.
 
 ## Developer Certificate of Origin (DCO)

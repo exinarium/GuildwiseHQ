@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { oldWordsPattern } from '@aom/shared/plain-words';
 import { describe, expect, it } from 'vitest';
 import { renderBash, renderPowerShell } from '../src/installer/render.ts';
 
@@ -23,8 +24,7 @@ const win = {
   linuxScriptUrl: 'https://hq.example.com/install/t/install-linux-wsl.sh',
 };
 
-const OLD_WORDS =
-  /\b(workstations?|runners?|installers?|sandbox(es|ed)?|dedicated user|distros?|ceo agent)\b/i;
+const OLD_WORDS = oldWordsPattern();
 
 /** Texts that keep an old word on purpose, each with its reason. */
 const ALLOWED: Array<[text: string, why: string]> = [

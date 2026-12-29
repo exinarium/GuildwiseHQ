@@ -241,6 +241,19 @@ export const groupHoldSql = (now: string): string => `card_groups g
             AND ${holdReleaseAtSql('gws')} >= ${now}))`;
 
 /**
+ * The one agent a reservation keeps card `c` (stage `st`) for at `now`, or NULL: the card affinity's agent while
+ * affinityInForceSql holds, else (a grouped card at a build stage) the group's holder while groupHoldSql holds.
+ * These are exactly the agents the candidate query's affinity and group clauses let through: with a holder only it may
+ * claim, without one those two clauses refuse nobody. The board's workability reads it (queries/workability.ts).
+ * Change it together with those two clauses.
+ */
+export const holdHolderSql = (now: string): string => `(CASE
+  WHEN ${affinityInForceSql(now)} THEN c.affinity_agent_id
+  WHEN c.group_id IS NOT NULL AND ${stageRoleSql('c', 'st')} = 'builder'
+    THEN (SELECT ga.id FROM ${groupHoldSql(now)} LIMIT 1)
+  END)`;
+
+/**
  * The builder who most recently worked card `c` at a build stage (its card shifts; a shift the runner turned away does
  * not count), else its original builder (a bug card inherits it). Ordering only: it never makes anyone eligible.
  */
@@ -280,6 +293,7 @@ WHERE c.status = 'queued'
   AND (c.retry_after IS NULL OR c.retry_after <= $9::timestamptz)
   -- Card affinity (a waiting question was converted, or review findings went back to the builder): while it is valid
   -- only that agent may claim the card. It ends at its expiry, when the card moves on, or when the agent is gone.
+  -- holdHolderSql mirrors this clause and the group clause below for the board: change both together.
   AND ${affinityAllowsSql('$1', '$9::timestamptz')}
   -- Group reservation (lean team): the group's builder (the last one to claim one of its cards at a build stage) keeps its
   -- queued build cards, a hard clause, while the reservation is valid, the builder is active, unpaused and may take the
@@ -287,6 +301,7 @@ WHERE c.status = 'queued'
   -- 10 minutes (groupHoldSql). A builder busy outside the group, or free and offline longer, holds nothing: any builder the other clauses allow may claim the card, and that claim moves the reservation (claim.ts).
   -- A card affinity in force decides alone. Review, test and the other roles are not held back.
   -- The affinity holder is exempt only for the card it holds the affinity on; everyone else is still held back.
+  -- holdHolderSql mirrors this clause and the affinity clause above for the board: change both together.
   AND (c.group_id IS NULL OR ${stageRoleSql('c', 'st')} IS DISTINCT FROM 'builder'
        OR ${affinityInForceSql('$9::timestamptz')}
        OR NOT EXISTS (SELECT 1 FROM ${groupHoldSql('$9::timestamptz')} AND g.builder_agent_id <> $1))

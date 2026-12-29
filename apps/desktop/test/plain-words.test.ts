@@ -1,4 +1,5 @@
 import { OFFICE_TEXT, SETUP_STEPS, WIN_SETUP_TEXT } from '@aom/shared';
+import { oldWordsPattern } from '@aom/shared/plain-words';
 import { describe, expect, it } from 'vitest';
 import type { OsKind } from '../src/core/elevate.ts';
 import { runPlan } from '../src/core/fix-plan.ts';
@@ -18,8 +19,7 @@ import {
 } from '../src/core/words.ts';
 
 /** The words people no longer read: the plain words are computer, the Guildwise app, private space and your team. */
-const OLD_WORDS =
-  /\b(workstations?|runners?|installers?|sandbox(e[sd])?|dedicated user|distros?|standard profile)\b/i;
+const OLD_WORDS = oldWordsPattern();
 /** The whole group of agents is "your team"; a single agent, or several named ones, stay agents. */
 const OLD_PHRASES = [
   /\bthe agents\b/i,

@@ -20,6 +20,7 @@
       "!benchmarks/review-defects/oracles",
       "!benchmarks/review-defects/manifest.json",
       "!benchmarks/review-defects/results",
+      "!scripts/plain-words/fixtures",
       "!.claude",
       "!.mcp.json",
       "!**/*.md",

@@ -838,7 +838,7 @@ async function dispatchAction(
             run,
             repoId,
             action.step,
-            `The workstation that has ${repo.name} needs a newer runner to use the user guide path ${configured}. Update the runner and retry.`,
+            `The computer that has ${repo.name} needs a newer Guildwise app to use the user guide path ${configured}. Update the Guildwise app and retry.`,
             action.phase,
           );
           failedHere = true;
@@ -926,7 +926,7 @@ async function writerStepGate(
     run,
     repoId,
     step,
-    `${def.label} needs a newer runner on the workstation that has ${repo.name}. Update the runner and retry prep.`,
+    `${def.label} needs a newer Guildwise app on the computer that has ${repo.name}. Update the Guildwise app and retry prep.`,
     phase,
   );
   return false;
@@ -1084,7 +1084,7 @@ export async function applyReleaseDocsPrepResult(
               ...(phase ? { phase } : {}),
               state,
               ...(state === 'failed'
-                ? { error: (message ?? 'the workstation could not run this step').slice(0, 4000) }
+                ? { error: (message ?? 'the computer could not run this step').slice(0, 4000) }
                 : message
                   ? { error: message.slice(0, 4000) }
                   : {}),
@@ -1382,7 +1382,7 @@ export async function releaseDocsPrepSweep(ctx: Ctx): Promise<void> {
       { runId: s.run_id, repoId: s.repo_id, step: s.step, ...(s.phase ? { phase: s.phase } : {}) },
       false,
       undefined,
-      'no answer from the workstation within 12 hours',
+      'no answer from the computer within 12 hours',
     );
   }
 }
