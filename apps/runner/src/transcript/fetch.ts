@@ -55,7 +55,7 @@ export interface TranscriptDeps {
 const ytDlpMissing = (url: string): TranscriptResult => ({
   status: 'tool_missing',
   url,
-  message: `transcript tool missing: yt-dlp (install it as the runner user: ${YTDLP_INSTALL_COMMAND})`,
+  message: `transcript tool missing: yt-dlp (install it as the Guildwise app user: ${YTDLP_INSTALL_COMMAND})`,
 });
 
 /** Spawns a process with a timeout; a missing binary is reported, not thrown. */

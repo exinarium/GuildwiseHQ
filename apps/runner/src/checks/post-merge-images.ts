@@ -446,7 +446,7 @@ async function buildOne(i: ImageRunInput, im: PostMergeImageJob, base: Base): Pr
         'docker',
       );
     const bx = await cli.run(['buildx', 'version'], { timeoutMs: 60_000, signal: i.signal });
-    if (bx.exitCode !== 0) return couldNot('docker buildx is not available on this workstation', 'buildx');
+    if (bx.exitCode !== 0) return couldNot('docker buildx is not available on this computer', 'buildx');
     const rootDir = stripAnsi(info.output).trim().split(/\s+/)[1];
     if (rootDir) {
       try {
@@ -465,7 +465,7 @@ async function buildOne(i: ImageRunInput, im: PostMergeImageJob, base: Base): Pr
             ...base,
             name,
             outcome: 'skipped',
-            reason: 'compose services are not built by this runner yet: describe the image as a Dockerfile',
+            reason: 'compose services are not built by this Guildwise app yet: describe the image as a Dockerfile',
             durationMs: 0,
           } as PostMergeImageResult)
         : {

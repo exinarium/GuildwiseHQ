@@ -206,7 +206,7 @@ export async function ytDlpDoctorLines(over: Partial<YtDlpDoctorDeps> = {}): Pro
     lines.push({
       ok: 'warn',
       name: 'yt-dlp',
-      detail: `not installed in ${own} (optional: \`aom transcript\` needs it for YouTube and other video sites; install it as the runner user: ${YTDLP_INSTALL_COMMAND})`,
+      detail: `not installed in ${own} (optional: \`aom transcript\` needs it for YouTube and other video sites; install it as the Guildwise app user: ${YTDLP_INSTALL_COMMAND})`,
     });
   else {
     const v = await d.version(found);
@@ -244,7 +244,7 @@ export async function ytDlpDoctorLines(over: Partial<YtDlpDoctorDeps> = {}): Pro
       lines.push({
         ok: 'warn',
         name: 'yt-dlp (not used)',
-        detail: `${p}: the runner uses only ${own}; remove this copy if nothing else needs it`,
+        detail: `${p}: the Guildwise app uses only ${own}; remove this copy if nothing else needs it`,
       });
   }
   return lines;

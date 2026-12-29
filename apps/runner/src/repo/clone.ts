@@ -208,7 +208,7 @@ export class RepoCloner {
       return {
         ok: false,
         state: 'needs_manager',
-        error: `this workstation has no repository folder: run \`${cliHint('repos add <path>')}\` and try again`,
+        error: `this computer has no repository folder: run \`${cliHint('repos add <path>')}\` and try again`,
       };
     mkdirSync(rootDir, { recursive: true });
     const root = realpathSync(rootDir);
@@ -240,7 +240,7 @@ export class RepoCloner {
       return {
         ok: false,
         state: 'failed',
-        error: `DevOps made ${target} in a folder it could write (${written}); the runner does not use it. Move it away (remove ${written}), then press Check again.`,
+        error: `DevOps made ${target} in a folder it could write (${written}); the Guildwise app does not use it. Move it away (remove ${written}), then press Check again.`,
       };
     if (existsSync(target)) {
       const entries = readdirSync(target);
@@ -351,12 +351,12 @@ export class RepoCloner {
       return {
         ok: false,
         state: 'needs_manager',
-        error: `this workstation cannot reach ${p.remoteUrl}: ${probe.error}. Log in on the workstation (gh auth login, or an SSH key for the host), then retry.`,
+        error: `this computer cannot reach ${p.remoteUrl}: ${probe.error}. Log in on the computer (gh auth login, or an SSH key for the host), then retry.`,
       };
     return {
       ok: false,
       state: 'failed',
-      error: `the repository ${p.remoteUrl} does not exist, or this workstation has no access to it (${probe.error || 'no answer'}). Check the URL, or remove it and add it again with "Create new".`,
+      error: `the repository ${p.remoteUrl} does not exist, or this computer has no access to it (${probe.error || 'no answer'}). Check the URL, or remove it and add it again with "Create new".`,
     };
   }
 }

@@ -98,7 +98,7 @@ describe('the provider store: two slots, three backends', () => {
     });
     expect(store.set({ provider: 'bedrock', keyId: 'other', ciphertext: bad, models: [] })).toMatchObject({
       stored: false,
-      error: expect.stringMatching(/another runner key/),
+      error: expect.stringMatching(/another key of the Guildwise app/),
     });
   });
 

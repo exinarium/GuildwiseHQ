@@ -103,7 +103,7 @@ export async function enterOfficeKey(
   if (provider === 'openai-compatible' && !input.baseUrl?.trim())
     return { state: 'failed', message: 'Enter the endpoint (base URL).' };
   if (!deps.publicKey.publicKey)
-    return { state: 'failed', message: 'This runner cannot seal keys: update it.' };
+    return { state: 'failed', message: 'This Guildwise app cannot seal keys: update it.' };
   // known before the first await, so no log line written while the check runs can carry it
   registerSecret(key);
   const checked = await checkProviderKey(provider, key, {

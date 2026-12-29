@@ -152,7 +152,7 @@ export class GitHubIntegration implements IntegrationAdapter {
       );
       if (login.exitCode === 127)
         return {
-          error: 'The GitHub CLI (gh) is not installed on this workstation: https://cli.github.com',
+          error: 'The GitHub CLI (gh) is not installed on this computer: https://cli.github.com',
           code: 'unavailable',
         };
       if (login.exitCode !== 0)
@@ -236,7 +236,7 @@ export class GitHubIntegration implements IntegrationAdapter {
     if (has.exitCode !== 0)
       return {
         error:
-          'The GitHub CLI (gh) is not installed on this workstation. Install it (https://cli.github.com), then try again.',
+          'The GitHub CLI (gh) is not installed on this computer. Install it (https://cli.github.com), then try again.',
         code: 'unavailable',
       };
     mkdirSync(this.env.sessionCwd, { recursive: true });
@@ -279,7 +279,7 @@ export class GitHubIntegration implements IntegrationAdapter {
     const s = await this.status(host);
     if (r.exitCode !== 0 && s.state === 'connected')
       return {
-        error: `The GitHub CLI could not sign out (${firstLine(r.stderr || r.stdout)}). Run \`gh auth logout --hostname ${host}\` on the workstation.`,
+        error: `The GitHub CLI could not sign out (${firstLine(r.stderr || r.stdout)}). Run \`gh auth logout --hostname ${host}\` on the computer.`,
         code: 'failed',
         status: s,
       };

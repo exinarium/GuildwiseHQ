@@ -148,7 +148,7 @@ export async function makeInitialCommit(o: {
       if (p.exitCode !== 0)
         return {
           ok: false,
-          error: `could not push the first commit to origin (${(p.stderr || p.stdout).trim().slice(0, 300)}). Check that this workstation may push to the repository`,
+          error: `could not push the first commit to origin (${(p.stderr || p.stdout).trim().slice(0, 300)}). Check that this computer may push to the repository`,
         };
       pushed = true;
       await git(o.repo, [...a.args, 'fetch', 'origin', o.branch], { env: a.env, timeoutMs: 120_000 });

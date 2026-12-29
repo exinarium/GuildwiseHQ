@@ -42,7 +42,7 @@ export class VaultConnector implements StorageConnector {
     } catch (err) {
       if (err instanceof StorageError) throw err;
       if (/not configured|not here/i.test(String((err as Error)?.message)))
-        throw new StorageError('not_found', 'The vault is not set up on this workstation.');
+        throw new StorageError('not_found', 'The vault is not set up on this computer.');
       throw fromNodeError(err);
     }
   }

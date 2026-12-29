@@ -100,7 +100,7 @@ export class PackCredentialStore {
     host?: string | undefined;
   }): Promise<PackCredentialResult> {
     if (p.keyId !== this.keyId())
-      return { stored: false, error: 'the credential was sealed for another runner key: enter it again' };
+      return { stored: false, error: 'the credential was sealed for another key of the Guildwise app: enter it again' };
     // The credential opens only with the pack, the kind, the host and this runner's key it was sealed for: a deploy key relabelled
     // for another pack or aimed at another host does not open. The older, unbound form is refused (enter it again).
     const host = (p.host ?? '').toLowerCase();

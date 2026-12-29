@@ -45,7 +45,7 @@ export function probeBwrap(
     return {
       ok: false,
       version,
-      reason: `bubblewrap ${version} is too old for the DevOps safety box: it needs ${BWRAP_MIN_VERSION} or newer (Ubuntu 24.04 and newer have it; on Ubuntu 22.04 install a newer bubblewrap, or move the runner to a newer system)`,
+      reason: `bubblewrap ${version} is too old for the DevOps safety box: it needs ${BWRAP_MIN_VERSION} or newer (Ubuntu 24.04 and newer have it; on Ubuntu 22.04 install a newer bubblewrap, or move the Guildwise app to a newer system)`,
     };
   const help = run(['--help']);
   if (

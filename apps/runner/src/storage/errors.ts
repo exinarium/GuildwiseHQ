@@ -46,11 +46,11 @@ export function fromNodeError(err: unknown): StorageError {
   const code = (err as { code?: string } | null)?.code ?? '';
   const name = (err as { name?: string } | null)?.name ?? '';
   if (['EACCES', 'EPERM', 'EROFS'].includes(code))
-    return new StorageError('permission', 'This workstation may not write to the folder.');
+    return new StorageError('permission', 'This computer may not write to the folder.');
   if (['ENOSPC', 'EDQUOT'].includes(code)) return new StorageError('quota', 'The disk is full.');
   if (code === 'EFBIG') return new StorageError('too_large', 'The file is too large for this storage.');
   if (code === 'ENOENT')
-    return new StorageError('not_found', 'The folder was not found on this workstation.');
+    return new StorageError('not_found', 'The folder was not found on this computer.');
   if (name === 'AbortError' || name === 'TimeoutError')
     return new StorageError('timeout', 'The storage did not answer in time.');
   return new StorageError('unavailable', 'The storage could not be reached.');

@@ -243,18 +243,18 @@ const REFUSAL: Record<ReviewerRefusal, { code: PrReviewFailureCode; retryable: b
   reviewer_token_missing: {
     code: 'no_token',
     retryable: false,
-    error: 'no reviewer token is saved for this repository on this workstation',
+    error: 'no reviewer token is saved for this repository on this computer',
   },
   unsupported_host: { code: 'unsupported', retryable: false, error: 'reviews are only supported on GitHub' },
   sandbox_unavailable: {
     code: 'runtime_unavailable',
     retryable: true,
-    error: 'the sandbox is not enforced on this workstation, so no review can run',
+    error: 'the private space is not enforced on this computer, so no review can run',
   },
   no_clone: {
     code: 'no_checkout',
     retryable: true,
-    error: 'this workstation has no clone of the repository',
+    error: 'this computer has no clone of the repository',
   },
 };
 
@@ -492,12 +492,12 @@ export async function runPrReview(
     if (cancelled) return fail(elapsed(), 'cancelled', 'the review was stopped', false);
     if (timedOut) return { outcome: 'timeout', durationMs: elapsed(), phase };
     if (read.exit.authFailed)
-      return fail(elapsed(), 'runtime_unavailable', 'the Claude login on this workstation has expired', true);
+      return fail(elapsed(), 'runtime_unavailable', 'the Claude login on this computer has expired', true);
     if (read.exit.usageLimit)
       return fail(
         elapsed(),
         'runtime_unavailable',
-        'the Claude usage limit on this workstation has been reached',
+        'the Claude usage limit on this computer has been reached',
         true,
       );
     if (read.exit.code !== 0)

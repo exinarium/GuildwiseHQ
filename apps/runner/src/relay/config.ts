@@ -27,7 +27,7 @@ export function addRelayIntegration(
 export function removeRelayIntegration(config: RunnerConfig, id: string): RelayChange {
   const key = id.toLowerCase();
   if (!config.relay.integrations.some((i) => i.id.toLowerCase() === key))
-    return { ok: false, error: `this workstation does not serve ${id}` };
+    return { ok: false, error: `this computer does not serve ${id}` };
   return {
     ok: true,
     config: {

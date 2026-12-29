@@ -145,7 +145,7 @@ export class DeployExecutor {
         outcome: 'failed',
         logTail: '',
         durationMs: 0,
-        summary: 'interrupted: the runner restarted while this deploy was running; it was not run again',
+        summary: 'interrupted: the Guildwise app restarted while this deploy was running; it was not run again',
       };
       try {
         writeFileSync(result, JSON.stringify(r), { mode: 0o600 });
@@ -160,7 +160,7 @@ export class DeployExecutor {
           outcome: 'failed',
           logTail: '',
           durationMs: 0,
-          summary: `the deploy runner failed: ${err instanceof Error ? err.message : String(err)}`.slice(
+          summary: `the deploy program failed: ${err instanceof Error ? err.message : String(err)}`.slice(
             0,
             500,
           ),

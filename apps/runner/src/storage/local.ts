@@ -17,14 +17,14 @@ import {
 /** Validates a local root: absolute, an existing directory, not a drive/filesystem root. */
 export function checkLocalRoot(root: string, forbidden: string[] = []): void {
   if (!root || (!isAbsolute(root) && !/^\\\\[^\\]+\\[^\\]+/.test(root)))
-    throw new StorageError('invalid', 'The folder must be an absolute path on the workstation.');
+    throw new StorageError('invalid', 'The folder must be an absolute path on the computer.');
   const r = resolve(root);
   if (r === resolve(sep) || /^[A-Za-z]:\\?$/.test(r))
     throw new StorageError('invalid', 'Choose a folder, not the top of a disk.');
   for (const f of forbidden) {
     const rel = relative(resolve(f), r);
     if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel)))
-      throw new StorageError('invalid', 'This folder is used by the runner itself: choose another.');
+      throw new StorageError('invalid', 'This folder is used by the Guildwise app itself: choose another.');
   }
   let st: ReturnType<typeof statSync>;
   try {
@@ -123,7 +123,7 @@ export class LocalConnector implements StorageConnector {
     try {
       if (!statSync(resolve(this.root)).isDirectory()) throw new Error('not a directory');
     } catch {
-      throw new StorageError('unavailable', 'The storage folder is not reachable on this workstation.');
+      throw new StorageError('unavailable', 'The storage folder is not reachable on this computer.');
     }
     const f = confineUnder(this.root, segs);
     let st: Awaited<ReturnType<typeof lstat>>;
