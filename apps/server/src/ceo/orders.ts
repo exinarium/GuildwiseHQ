@@ -202,9 +202,13 @@ export async function authorizeOrder(
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
     const e = await lockOrder(tx, entryId);
-    if ((await orgRoleOf(tx, user.id, e.org_id)) !== 'owner')
+    const role = await orgRoleOf(tx, user.id, e.org_id);
+    // The CEO is named only to members: someone outside the organization does not learn its CEO's name.
+    if (role !== 'owner')
       throw forbidden(
-        `only the organization Owner can give ${await ceoName(tx, e.org_id)} full power on an order`,
+        role
+          ? `only the organization Owner can give ${await ceoName(tx, e.org_id)} full power on an order`
+          : 'only the organization Owner can give full power on an order',
       );
     const owner = await orgOwnerId(tx, e.org_id);
     const el = await orderEligibility(tx, e, owner);

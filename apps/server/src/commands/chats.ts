@@ -153,8 +153,11 @@ export async function createChat(
   return withAppendTx(ctx.pool, async (tx) => {
     const agent = await one(tx, `SELECT * FROM agents WHERE id=$1 AND status <> 'retired'`, [req.agentId]);
     if (!agent) throw notFound('agent not found');
+    const orgRole = await orgRoleOf(tx, user.id, agent.org_id);
     // The DevOps engineer works through the CEO now (docs/design/ceo-front-door.md section 8): no new DevOps chats.
     if (agent.is_devops) {
+      // The refusal names the organization's CEO, so only its members get it; anyone else learns nothing.
+      if (!orgRole) throw notFound('agent not found');
       const ceo = await ceoName(tx, agent.org_id);
       throw conflict(
         'devops_via_ceo',
@@ -163,7 +166,7 @@ export async function createChat(
     }
     const allowed =
       canDirectAgentInOrg({
-        orgRole: await orgRoleOf(tx, user.id, agent.org_id),
+        orgRole,
         sharesAllowedProject: await sharesAllowedProject(tx, user.id, agent),
       }) || (await ownsDevopsMachine(tx, user.id, agent));
     if (!allowed) throw notFound('agent not found');
