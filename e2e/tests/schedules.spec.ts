@@ -1122,7 +1122,8 @@ test('agent output: with the workstation offline, a WhatsApp send fails after th
       (r) => r?.status === 'failed',
       30_000,
     );
-    expect(failed.error).toContain('did not answer (offline?)');
+    expect(failed.error).toMatch(/^the computer .+ did not answer \(offline\?\)$/);
+    expect(failed.error).not.toContain('workstation');
     expect(failed.attempts).toBe(1);
     const cmds = await q<any>(
       `SELECT status, payload FROM runner_commands WHERE type='delivery.send' AND workstation_id=$1`,
@@ -1137,7 +1138,7 @@ test('agent output: with the workstation offline, a WhatsApp send fails after th
     const row = page.getByTestId('schedule-Result to WhatsApp');
     await row.getByTestId('toggle-history').click();
     await expect(
-      row.getByTestId('run-row').filter({ hasText: 'did not answer (offline?)' }).first(),
+      row.getByTestId('run-row').filter({ hasText: /the computer .+ did not answer \(offline\?\)/ }).first(),
     ).toBeVisible();
   } finally {
     startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
