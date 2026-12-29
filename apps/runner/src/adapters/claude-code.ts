@@ -350,6 +350,14 @@ export const BASH_MAX_TIMEOUT_MS = 900_000;
 export const MAX_ARGV_PROMPT_BYTES = 64 * 1024;
 
 /**
+ * Claude Code's own auto memory is off in every session the runner starts: the runner keeps its own (agent profiles,
+ * handoffs, standing orders), the memory section costs about 800 tokens of every session and its writes are refused by
+ * the session's policy anyway. The documented switch (code.claude.com/docs/en/memory), set for Claude Code 2.1.332; an
+ * older Claude Code ignores a variable it does not know. Only the spawned process gets it: no settings file is written.
+ */
+export const AUTO_MEMORY_OFF_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } as const;
+
+/**
  * The complete environment of the agent process (it is spawned without inheriting the runner's own): an allow-list of
  * harmless variables, the session's variables, and the one provider credential this runtime is configured with.
  */
@@ -391,6 +399,7 @@ export function sessionEnv(
     // is in its binary next to ENABLE_PROMPT_CACHING_1H / FORCE_PROMPT_CACHING_5M).
     ...(input.promptCacheTtl ? { CLAUDE_CODE_PROMPT_CACHE_TTL: input.promptCacheTtl } : {}),
     ...(input.nativeSkills ? { CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: '1' } : {}),
+    ...AUTO_MEMORY_OFF_ENV,
   };
   // Opt-in: Claude Code strips credentials from what Bash and MCP children see and isolates their PID namespace.
   // The DevOps engineer is unsandboxed and works as the user: their HOME (docker, ssh, kube configs) and the agent

@@ -101,8 +101,10 @@
       "Read(/<T>/data/worktree-builds)",
       "Read(/<T>/data/worktree-builds/**)",
       "RemoteTrigger",
+      "ReportFindings",
       "ScheduleWakeup",
-      "SendMessage"
+      "SendMessage",
+      "Workflow"
     ],
     "defaultMode": "dontAsk",
     "additionalDirectories": ["<T>/data/agents/019e3f6a-7b1c-7a2d-8c3e-0123456789a1/scratch"]
