@@ -91,14 +91,16 @@ describe('an unfinished build', () => {
 
     expect(await questionShiftCount(w.t.app.ctx.pool, card.id, new Date(0))).toBe(0);
     expect(await questionLoops(card.id)).toHaveLength(0);
-    const notes = await q(`SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE 'Not finished%'`, [
-      card.id,
-    ]);
+    const notes = await q(
+      `SELECT body FROM thread_messages WHERE thread_id=$1 AND body LIKE 'Not finished%'`,
+      [card.id],
+    );
     expect(notes).toHaveLength(5);
     expect(notes.map((m) => m.body).join('\n')).toContain('batch 5 done; next: batch 6');
-    const released = await q(`SELECT payload FROM events WHERE type='ClaimReleased' AND payload->>'cardId'=$1`, [
-      card.id,
-    ]);
+    const released = await q(
+      `SELECT payload FROM events WHERE type='ClaimReleased' AND payload->>'cardId'=$1`,
+      [card.id],
+    );
     expect(released.map((e) => e.payload.reason)).toEqual(Array(5).fill('continue'));
   });
 
@@ -113,7 +115,11 @@ describe('an unfinished build', () => {
     expect(res).toMatchObject({ accepted: false });
     expect((res as any).error).toContain('build stage');
     const after = await cardRow(card.id);
-    expect(after).toMatchObject({ status: before.status, claim_id: before.claim_id, claim_shift_id: bea.shiftId });
+    expect(after).toMatchObject({
+      status: before.status,
+      claim_id: before.claim_id,
+      claim_shift_id: bea.shiftId,
+    });
     r.ended(bea.shiftId, 'stopped');
   });
 });
@@ -141,7 +147,11 @@ describe('the question-loop guard', () => {
       r.ended(bea.shiftId, 'reported');
       const item = (await itemsOf(card.id)).at(-1)!;
       const ari = await nextShift('Ari', 'question');
-      await p.report(r, ari.shiftId, { kind: 'answer', itemId: item.id, text: 'Continue on this branch next shift.' });
+      await p.report(r, ari.shiftId, {
+        kind: 'answer',
+        itemId: item.id,
+        text: 'Continue on this branch next shift.',
+      });
       r.ended(ari.shiftId, 'reported');
       await r.barrier();
       await q('UPDATE cards SET retry_after=NULL WHERE id=$1', [card.id]);

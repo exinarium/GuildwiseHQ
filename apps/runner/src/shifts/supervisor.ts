@@ -533,6 +533,7 @@ import {
   unreportedWorkNote,
 } from './autocommit.ts';
 import { CardBarrier, SIGN_OFF_WAIT_MS } from './card-barrier.ts';
+import { continueRefusal } from './continue.ts';
 import { checkTesterE2eChanges, routeRefusedE2eEdit } from './e2e-change-apply.ts';
 import {
   type BranchSnapshot,
@@ -9373,6 +9374,12 @@ export class ShiftSupervisor {
       return rejected(
         'the shift was stopped while the runner checked the resolution; nothing was moved or reported',
       );
+
+    // An unfinished build shift goes on next shift only when it made progress: something must be committed.
+    if (report.kind === 'continue') {
+      const refused = await continueRefusal(s.worktree?.path, s.startSha);
+      if (refused) return rejected(refused);
+    }
 
     let attach: Record<string, unknown> = {};
     let checkNote = '';

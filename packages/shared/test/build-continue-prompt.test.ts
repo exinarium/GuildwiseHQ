@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CONTINUE_COMMAND_LINE,
   ClaimReleaseReason,
+  CONTINUE_COMMAND_LINE,
   isTerminalReport,
   renderInstructions,
-  STILL_BLOCKED_WITH_CONTINUE,
   ShiftBriefSchema,
   ShiftReportSchema,
+  STILL_BLOCKED_WITH_CONTINUE,
 } from '../src/index.ts';
 import { buildBrief } from './fixtures.ts';
 

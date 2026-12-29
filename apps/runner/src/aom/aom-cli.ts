@@ -481,6 +481,7 @@ export const AOM_LOOSE_WORDS: Readonly<Record<string, LooseWords>> = {
   'ledger search': 'free', // the query
   'ledger retire': 1,
   comment: 0,
+  continue: 0,
   question: 0,
   block: 1,
   handoff: 0,
@@ -2977,6 +2978,8 @@ const VERBS: Record<string, Verb> = {
     return 0;
   },
   comment: async (ctx, p) => report(ctx, { kind: 'comment', note: textFlag(ctx, p, 'note', true) as string }),
+  continue: async (ctx, p) =>
+    report(ctx, { kind: 'continue', note: textFlag(ctx, p, 'note', true) as string }),
   question: async (ctx, p) => {
     const rec = one(p, 'recommend');
     const why = recommendWhy(p);
@@ -4548,6 +4551,7 @@ export const USAGE = `usage: aom <verb> [options]
   bug triage --invalid --reason "<why>" | --severity critical|degraded|minor [--size small|medium|large]   platform architect: close a platform bug card as invalid, or rate it (critical pauses the affected scope until it is fixed)
   ledger retire <id> --reason "<why>"         BA: withdraw a ledger entry (never briefed or found again)
   comment --note "<text>"                    post a note without ending the shift
+  continue --note "<what is done, what is next>"   builder at Build: the card is not finished; end the shift and go on next shift (nothing is asked)
   question --text "<q>" --option "<a>" --option "<b>"... --recommend <n, from 0> --why "<one line>" [--doing "<x>"] [--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code] [--wait [10m]] [--non-blocking] [--force]   --wait: keep working in this shift until it is answered (default 10 minutes); no answer in time parks the card on the question and you resume it when it is answered
   card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers, open cards that change the same files (overlaps) (look here before you ask)
   block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
