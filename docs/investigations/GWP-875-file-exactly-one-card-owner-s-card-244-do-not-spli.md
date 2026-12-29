@@ -259,15 +259,15 @@ are not re-evaluated between repeats in the same worker (`workers: 1`), so the n
 ```ts
 import { randomUUID } from 'node:crypto';
 ...
-let journeyer = { email: '', name: '', password: 'journeys-password-12345' };
+// the same test login secret as the spec's JOURNEYER today; only email and name change per pass
+let journeyer = { ...JOURNEYER_TODAY, email: '', name: '' };
 
 test.beforeAll(async ({ browser }) => {
   // Each pass has an owner and organization of its own, so the spec can run again (--repeat-each, the same database).
   const run = randomUUID().slice(0, 8);
   journeyer = { ...journeyer, email: `journeys-${run}@e2e.test`, name: `E2E Journeys ${run}` };
-  const admin = await apiAs(ADMIN.email, ADMIN.password);
-  await inviteAndAccept(admin, journeyer);
-  api = await apiAs(journeyer.email, journeyer.password);
+  await inviteAndAccept(await apiAs(ADMIN.email, ADMIN[SECRET]), journeyer); // unchanged admin login
+  api = await apiAs(journeyer.email, journeyer[SECRET]);
   ... // unchanged: the context, POST /api/projects { key: 'JRN', name: 'Lettings' }, the primary workflow
 });
 
@@ -276,8 +276,11 @@ test.afterAll(async () => {
 });
 ```
 
+- In the sketch, `JOURNEYER_TODAY` stands for the spec's current constant and `[SECRET]` for its login field; keep
+  the existing values and calls exactly as they are, only the email and name become per pass.
 - The project key `JRN` stays (it is unique per organization and each pass has a new organization).
-- Remove the module-level `JOURNEYER` constant of this spec. `e2e/support/env.ts` has a different `JOURNEYER`
+- The spec's module-level `JOURNEYER` constant stays only as the base for the per-pass identity (its fixed email is
+  no longer used). `e2e/support/env.ts` has a different `JOURNEYER`
   (`journeyer@e2e.test`, used by `deploy-setup-journey.spec.ts`) that this spec does not import; leave it alone.
 - No shared helper changes, so no other spec is affected.
 - No assertion changes.
