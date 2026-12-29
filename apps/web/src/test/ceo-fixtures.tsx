@@ -72,6 +72,12 @@ export function meFor(role: 'owner' | 'admin' | 'member') {
   };
 }
 
+/** The signed-in person of an organization whose CEO has this name (`null`: no name configured). */
+export function meNamed(ceoName: string | null, role: 'owner' | 'admin' | 'member' = 'owner') {
+  const me = meFor(role);
+  return { ...me, activeOrg: { ...me.activeOrg, ceoName } };
+}
+
 /** Stubs fetch: `routes` are matched on `METHOD /api/path` by prefix, first match wins. */
 export function stubApi(role: 'owner' | 'admin' | 'member', routes: Array<[string, Handler]>): Call[] {
   const calls: Call[] = [];

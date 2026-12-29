@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { AiPlanCard } from '../components/crew/AiPlanCard.tsx';
 import { CrewPicker, crewSummary } from '../components/crew/CrewPicker.tsx';
-import { withMe } from './ceo-fixtures.tsx';
+import { meNamed, withMe } from './ceo-fixtures.tsx';
 
 const claude3: AiSeats = { state: 'known', seats: 3, label: 'Claude' };
 
@@ -91,5 +91,18 @@ describe('crew picker and the seat warning', () => {
     );
     await userEvent.setup().click(screen.getByRole('radio', { name: /Full crew/ }));
     expect(onChange).toHaveBeenCalledWith('full');
+  });
+});
+
+describe("the CEO's pick", () => {
+  it("names the CEO's configured name", () => {
+    render(
+      <MemoryRouter>
+        <CrewPicker value="product" onChange={() => {}} seats={claude3} computerName="Desk" />
+      </MemoryRouter>,
+      { wrapper: withMe(meNamed('Morgana')) },
+    );
+    expect(screen.getByTestId('crew-option-product')).toHaveTextContent('Morgana’s pick');
+    expect(screen.getByTestId('crew-option-product')).not.toHaveTextContent('Ada’s pick');
   });
 });

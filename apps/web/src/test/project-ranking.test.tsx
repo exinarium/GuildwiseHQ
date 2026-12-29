@@ -330,3 +330,32 @@ describe('New project', () => {
     expect(within(form).queryByText('A custom workflow of your organization.')).toBeNull();
   });
 });
+
+describe('Projects page: the CEO by its configured name', () => {
+  it('the empty page says the CEO picks the stack', async () => {
+    const named = { ...me('owner'), activeOrg: { ...me('owner').activeOrg, ceoName: 'Morgana' } };
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/auth/me') return json(named);
+      if (url.startsWith('/api/projects')) return json({ projects: [] });
+      if (url.includes('invitations')) return json({ invitations: [] });
+      if (url.startsWith('/api/workflows')) return json({ workflows: [] });
+      return json({});
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(meKey, named);
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/projects']}>
+            <Projects />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText(
+        'Describe what you want in a sentence. Morgana picks what it is built with, hires the team and installs the tools.',
+      ),
+    ).toBeInTheDocument();
+  });
+});

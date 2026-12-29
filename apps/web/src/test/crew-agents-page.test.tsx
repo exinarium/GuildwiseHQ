@@ -101,3 +101,20 @@ describe('Agents page and crews', () => {
     expect(screen.getByTestId('crew-picker')).toBeTruthy();
   });
 });
+
+describe('Agents page: the CEO by its configured name', () => {
+  it('the first-run state names the CEO', async () => {
+    const base = fetchMock.getMockImplementation() as (url: string) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string) => {
+      const res = await base(url);
+      if (url.split('?')[0] !== '/api/auth/me') return res;
+      const me = await res.json();
+      return json({ ...me, activeOrg: { ...me.activeOrg, ceoName: 'Morgana' } });
+    });
+    mount();
+    const empty = await screen.findByTestId('agents-first-run');
+    await waitFor(() => expect(empty).toHaveTextContent('So far it is you and Morgana'));
+    expect(empty).toHaveTextContent('Start a project and Morgana proposes the team it needs');
+    expect(empty.textContent).not.toMatch(/\bAda\b/);
+  });
+});

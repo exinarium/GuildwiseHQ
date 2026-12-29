@@ -8,16 +8,21 @@ import {
   type SetupHubStep,
 } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { meKey } from '../api/queries/auth.ts';
+import { ApprovalDeskItem } from '../components/ApprovalDeskItem.tsx';
+import { AuthorityTab } from '../components/ceo/AuthorityTab.tsx';
 import { UserBubble } from '../components/chat/AgentTurn.tsx';
 import { waitBadge } from '../components/DependenciesPanel.tsx';
 import { DesignApprovalHistory } from '../components/DesignGatePanel.tsx';
 import { HomeEmpty } from '../components/home/sections.tsx';
+import { CommandPalette } from '../components/palette/CommandPalette.tsx';
+import { QaDeskItem } from '../components/QaDeskItem.tsx';
 import { Breadcrumbs, crumbsFor } from '../components/shell/Breadcrumbs.tsx';
+import { MobileTabBar } from '../components/shell/MobileTabBar.tsx';
 import { SidebarBody } from '../components/shell/Sidebar.tsx';
 import { AdaSuggestion } from '../components/team/AdaSuggestion.tsx';
 import { activityOf } from '../components/team/activity.ts';
@@ -25,13 +30,13 @@ import { ToastProvider } from '../components/ui.tsx';
 import { memoryKindLabel, memorySourceLabel } from '../lib/ceo.ts';
 import { triageBadge } from '../pages/Backlog.tsx';
 import { approvalLineWithName } from '../pages/ConsultationDetail.tsx';
-import { AdaRecommends, RecommendedLine } from '../pages/Desk.tsx';
+import { AdaRecommends, RecommendedLine, ToolDeskItem } from '../pages/Desk.tsx';
 import { ApprovalBadge, DocumentProvenance } from '../pages/Documents.tsx';
 import { failureWords } from '../pages/new-project/words.ts';
 import { SetupInvolvement } from '../pages/SetupInvolvement.tsx';
 import { SettingsAda } from '../pages/settings/SettingsAda.tsx';
 import { SettingsLayout } from '../pages/settings/SettingsLayout.tsx';
-import { deskItem, jsonRes, meFor } from './ceo-fixtures.tsx';
+import { ceoStatus, deskItem, jsonRes, meFor } from './ceo-fixtures.tsx';
 
 afterEach(() => {
   cleanup();
@@ -390,5 +395,193 @@ describe('Other places that name the CEO', () => {
     expect(screen.getByTestId('document-owner-decides')).toHaveTextContent(
       "You took Morgana's decision back",
     );
+  });
+});
+
+describe('More places that name the CEO', () => {
+  const CARD = '0192f3a0-0000-7000-8000-0000000000c1';
+  const CEO = '0192f3a0-0000-7000-8000-0000000000c2';
+
+  /** Serves `routes` by prefix (first match wins) and the signed-in person; records every request. */
+  function serve(routes: Array<[string, unknown]>, me: unknown = meWith('Morgana')) {
+    const calls: Array<{ method: string; url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url);
+        if (u === '/api/auth/me') return jsonRes(me);
+        calls.push({
+          method: init?.method ?? 'GET',
+          url: u,
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        const hit = routes.find(([prefix]) => u.startsWith(prefix));
+        return jsonRes(hit ? hit[1] : {});
+      }),
+    );
+    return calls;
+  }
+
+  function show(ui: ReactNode, me: unknown = meWith('Morgana'), path = '/') {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    qc.setQueryData(meKey, me);
+    return render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('the phone tab and its working dot name the CEO', async () => {
+    serve([
+      [
+        '/api/ceo/status',
+        {
+          hired: true,
+          state: 'active',
+          agent: { id: CEO, name: 'Morgana' },
+          running: { since: '2026-12-01T00:00:00Z', purpose: 'chat' },
+        },
+      ],
+      ['/api/chats', { chats: [] }],
+    ]);
+    show(
+      <MobileTabBar
+        counts={{ open: 0, blocking: 0 } as never}
+        intake={{ to: '/cards/new', label: 'New' }}
+        chatsOpen={false}
+        onChats={() => {}}
+      />,
+    );
+    const tab = await screen.findByTestId('tab-ada');
+    expect(tab).toHaveTextContent('Morgana');
+    expect(tab.textContent).not.toMatch(ADA);
+    expect(await screen.findByTestId('tab-ada-working')).toHaveAccessibleName('Morgana is working');
+  });
+
+  it('the phone tab says Ada without a name', async () => {
+    serve(
+      [
+        ['/api/ceo/status', { hired: true, state: 'active', agent: { id: CEO, name: 'Ada' } }],
+        ['/api/chats', { chats: [] }],
+      ],
+      meWith(null),
+    );
+    show(
+      <MobileTabBar
+        counts={{ open: 0, blocking: 0 } as never}
+        intake={{ to: '/cards/new', label: 'New' }}
+        chatsOpen={false}
+        onChats={() => {}}
+      />,
+      meWith(null),
+    );
+    expect(await screen.findByTestId('tab-ada')).toHaveTextContent('Ada');
+  });
+
+  it('the authority tab points to the CEO settings by name', async () => {
+    serve([['/api/ceo/policy', { policy: policy(), defaults: DEFAULT_CEO_POLICY, canEdit: true }]]);
+    show(<AuthorityTab status={ceoStatus()} />);
+    const note = await screen.findByTestId('ceo-authority-involvement');
+    expect(note).toHaveTextContent(
+      'How much comes to you, and what Morgana decides for you, is set in Settings > Morgana.',
+    );
+    expect(within(note).getByRole('link', { name: 'Open Settings > Morgana' })).toHaveAttribute(
+      'href',
+      '/settings/ada',
+    );
+    expect(note.textContent).not.toMatch(ADA);
+  });
+
+  it('the command palette lists the CEO by name', async () => {
+    serve([
+      ['/api/agents', { agents: [] }],
+      ['/api/desk', { items: [], counts: { open: 0, blocking: 0, urgent: 0 } }],
+      ['/api/search', { cards: [] }],
+    ]);
+    show(
+      <CommandPalette
+        open
+        onOpenChange={() => {}}
+        ctx={{
+          sections: [],
+          footer: [],
+          ada: { to: '/ceo-chat' },
+          projects: [],
+          projectKey: null,
+          onChat: () => {},
+          onHelp: () => {},
+        }}
+      />,
+    );
+    const palette = await screen.findByTestId('command-palette');
+    expect(within(palette).getByRole('option', { name: 'Morgana' })).toBeInTheDocument();
+    expect(within(palette).queryByRole('option', { name: 'Ada' })).toBeNull();
+  });
+
+  const sendBackItem = (subkind: string) =>
+    ({
+      id: 'd1',
+      kind: 'approval',
+      subkind,
+      status: 'open',
+      canAnswer: true,
+      title: 'Check TOY-1',
+      card: { id: CARD, ref: 'TOY-1' },
+      ceo: { recommendation: { option: 'send_back', reason: 'Ada Lovelace finds the export empty' } },
+    }) as unknown as DeskItemDto;
+
+  it('going with the CEO on a test sends it back in the CEO name; the reason keeps its words', async () => {
+    const calls = serve([]);
+    show(<QaDeskItem item={sendBackItem('manual_qa')} />);
+    fireEvent.click(screen.getByTestId('desk-go-with-ada'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.url).toBe(`/api/cards/${CARD}/qa/send-back`);
+    expect(post?.body).toEqual({
+      comment: 'Morgana recommended sending it back: Ada Lovelace finds the export empty',
+    });
+  });
+
+  it('going with the CEO on an approval sends it back in the CEO name; the reason keeps its words', async () => {
+    const calls = serve([]);
+    show(<ApprovalDeskItem item={sendBackItem('approval_step')} />);
+    fireEvent.click(screen.getByTestId('desk-go-with-ada'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.url).toBe(`/api/cards/${CARD}/approval/send-back`);
+    expect(post?.body).toEqual({
+      comment: 'Morgana recommended sending it back: Ada Lovelace finds the export empty',
+    });
+  });
+
+  it('the send-back says Ada without a name', async () => {
+    const calls = serve([], meWith(null));
+    show(<QaDeskItem item={sendBackItem('manual_qa')} />, meWith(null));
+    fireEvent.click(screen.getByTestId('desk-go-with-ada'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      comment: 'Ada recommended sending it back: Ada Lovelace finds the export empty',
+    });
+  });
+
+  it('a trusted-list tool is recommended by the CEO, by name', () => {
+    serve([]);
+    const tool = {
+      id: 'd2',
+      kind: 'tool',
+      subkind: 'on_list',
+      title: 'Install Node.js 22',
+      body: '',
+      status: 'open',
+      canAnswer: true,
+      data: { onList: true, needsPasskey: false },
+    } as never;
+    show(<ToolDeskItem item={tool} />);
+    expect(screen.getByTestId('desk-tool-recommendation')).toHaveTextContent('Morgana recommends: approve');
   });
 });
