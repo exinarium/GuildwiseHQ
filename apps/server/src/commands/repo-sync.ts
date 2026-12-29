@@ -143,7 +143,7 @@ export async function requestRepoSync(
       WHERE w.id=$1 AND w.user_id=$2 AND w.status='active'`,
     [input.workstationId, user.id, input.repoId],
   );
-  if (!w) throw notFound('this workstation holds no clone of the repository');
+  if (!w) throw notFound('this computer holds no clone of the repository');
   if (!(await queueSync(ctx, input.workstationId, input.repoId)))
     throw notFound('the repository has no confirmed working branch');
   void Promise.resolve(ctx.services.gateway.deliverPending(input.workstationId)).catch(() => undefined);

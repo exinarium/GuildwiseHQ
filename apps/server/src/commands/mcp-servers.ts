@@ -129,7 +129,7 @@ export async function setProjectMcpServers(
     if (bad.length > 0)
       throw badRequest(
         'invalid_mcp_server',
-        'an MCP server must be one of the plugin servers reported by one of your own workstations',
+        'an MCP server must be one of the plugin servers reported by one of your own computers',
         { servers: bad },
       );
     await ctx.store.append(

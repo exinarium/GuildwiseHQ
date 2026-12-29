@@ -69,6 +69,7 @@ import { briefAttachments } from '../commands/card-attachments.ts';
 import { workflowView } from '../commands/cards.ts';
 import { SYSTEM_ACTOR } from '../commands/common.ts';
 import { effectiveCompletionAction } from '../commands/completion.ts';
+import { continueAllowedAt } from '../commands/continue.ts';
 import { projectWaivesMergeApproval } from '../commands/devops-routing.ts';
 import { e2eChangesOf } from '../commands/e2e-changes.ts';
 import { scoutCandidates, seenUrls, tasteSeedFor } from '../commands/feeds.ts';
@@ -677,6 +678,8 @@ export async function buildBrief(
           verdict: verdictKindOf(wf.definition, stage.id, o.event),
         })),
       maxShiftMinutes: stage.maxShiftMinutes,
+      // A build stage takes `aom continue`: an unfinished shift ends without a question (applyShiftReport).
+      ...(continueAllowedAt(stage) ? { continueAllowed: true } : {}),
     },
     agent: briefAgent(agent),
     card: {

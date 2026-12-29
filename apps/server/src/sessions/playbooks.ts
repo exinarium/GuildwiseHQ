@@ -542,7 +542,7 @@ export async function resolvePlaybookRunIn(
   workstationId?: string,
 ): Promise<{ requestId: string; accepted: boolean }> {
   if (resolution === 'acknowledged')
-    throw badRequest('wrong_resolution', 'pick one of your workstations to start it, or decline');
+    throw badRequest('wrong_resolution', 'pick one of your computers to start it, or decline');
   const req = await one(tx, 'SELECT * FROM playbook_run_requests WHERE desk_item_id=$1 FOR UPDATE', [
     item.id,
   ]);
@@ -552,12 +552,12 @@ export async function resolvePlaybookRunIn(
   let chosen: string | undefined;
   if (resolution === 'approved') {
     if (!workstationId || !(req.workstation_ids as string[]).includes(workstationId))
-      throw badRequest('pick_a_workstation', 'pick one of the workstations offered');
+      throw badRequest('pick_a_workstation', 'pick one of the computers offered');
     const own = await one(tx, `SELECT 1 FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`, [
       workstationId,
       user.id,
     ]);
-    if (!own) throw badRequest('pick_a_workstation', 'that workstation is not one of yours any more');
+    if (!own) throw badRequest('pick_a_workstation', 'that computer is not one of yours any more');
     chosen = workstationId;
   }
   await ctx.store.append(

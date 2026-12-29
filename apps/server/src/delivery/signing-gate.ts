@@ -141,7 +141,7 @@ export async function signingGate(
   if (t.signing && !s)
     return {
       required: true,
-      refusal: `${t.name} has runner signing settings that cannot be read: set its signing key again`,
+      refusal: `${t.name} has signing settings for the Guildwise app that cannot be read: set its signing key again`,
     };
   if (!s?.required) return { required: false };
   // the gate matches the full commit only: a short prefix must not land on another, signed release
@@ -149,19 +149,19 @@ export async function signingGate(
   if (!release)
     return {
       required: true,
-      refusal: `${t.name} takes only a signed runner, and ${commit ? `commit ${commit.slice(0, 10)}` : 'this commit'} is not a shipped release: ship a release, then sign its runner for ${t.name}`,
+      refusal: `${t.name} takes only a signed release of the Guildwise app, and ${commit ? `commit ${commit.slice(0, 10)}` : 'this commit'} is not a shipped release: ship a release, then sign its Guildwise app for ${t.name}`,
     };
   const a = await currentArtefact(db, release.id, t.id);
   if (!a)
     return {
       required: true,
-      refusal: `${t.name} takes only a signed runner: package the runner of ${release.version} for ${t.name} and sign it (key ${s.keyId}) first`,
+      refusal: `${t.name} takes only a signed release of the Guildwise app: package the Guildwise app of ${release.version} for ${t.name} and sign it (key ${s.keyId}) first`,
     };
   const sig = await signatureFor(db, release.id, t.id, s.keyId, a.artefact_sha256);
   if (!sig)
     return {
       required: true,
-      refusal: `${t.name} takes only a signed runner: the runner of ${release.version} waits for a signature by key ${s.keyId}`,
+      refusal: `${t.name} takes only a signed release of the Guildwise app: the Guildwise app of ${release.version} waits for a signature by key ${s.keyId}`,
     };
   return {
     required: true,
@@ -184,9 +184,9 @@ export async function signingGate(
 export function moveSigningRefusal(from: Row, to: Row): string | null {
   const a = targetSigning(from);
   if (from.signing && !a)
-    return `${from.name} has runner signing settings that cannot be read: set them again first`;
+    return `${from.name} has signing settings for the Guildwise app that cannot be read: set them again first`;
   if (!a?.required) return null;
   const b = targetSigning(to);
   if (b?.required && b.keyId === a.keyId && b.publicKey === a.publicKey) return null;
-  return `${from.name} takes only runners signed by key ${a.keyId}: set the same runner signing key on ${to.name} first (Owner, with "Confirm it's you"), then move`;
+  return `${from.name} takes only releases of the Guildwise app signed by key ${a.keyId}: set the same signing key for the Guildwise app on ${to.name} first (Owner, with "Confirm it's you"), then move`;
 }

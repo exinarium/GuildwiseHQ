@@ -216,7 +216,7 @@ export async function runHygieneNow(
       [workstationId],
     );
     if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
-    if (!ws.has_devops) throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
+    if (!ws.has_devops) throw conflict('no_devops_agent', 'this computer has no DevOps engineer');
     const res = await requestHygiene(ctx, tx, {
       workstationId,
       trigger: 'manual',
@@ -225,7 +225,7 @@ export async function runHygieneNow(
     if (!res)
       throw conflict(
         'no_repositories',
-        'this workstation holds no clone of a project repository, so there is nothing to tidy',
+        'this computer holds no clone of a project repository, so there is nothing to tidy',
       );
     return res;
   });

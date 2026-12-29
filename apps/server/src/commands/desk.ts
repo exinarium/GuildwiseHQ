@@ -43,6 +43,7 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { resolveGateItemIn } from '../governance/gates.ts';
 import { resolvePlatformApprovalIn } from '../platform-team/approvals.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { canAnswerItem, DESK_VISIBLE, deskScopeSql, dismissOnlyCloses } from '../queries/desk.ts';
 import { DESK_WAITING_SQL } from '../queries/desk-attention.ts';
 import { resolveShipReleaseIn } from '../release/approve.ts';
@@ -144,10 +145,7 @@ export async function answerDeskItem(
   const answered = await withAppendTx(ctx.pool, async (tx) => {
     const { item, mayAct } = await lockItem(tx, user, id);
     if (item.subkind === DESK_SUBKIND.workstationHold)
-      throw conflict(
-        'decided_on_workstation',
-        'This request is decided on the workstation, not answered here.',
-      );
+      throw conflict('decided_on_workstation', 'This request is decided on the computer, not answered here.');
     if (item.status !== 'open') throw conflict('already_answered', `this item is already ${item.status}`);
     if (item.kind !== 'question' && item.kind !== 'escalation')
       throw badRequest('wrong_kind', 'approvals and alerts are resolved, not answered');
@@ -551,7 +549,7 @@ async function closeLockedItemIn(
   if (item.subkind === DESK_SUBKIND.workstationHold)
     throw conflict(
       'decided_on_workstation',
-      'This request is decided on the workstation: refuse it here, approve it with a passkey, or open the approvals page.',
+      'This request is decided on the computer: refuse it here, approve it with a passkey, or open the approvals page.',
     );
   // Acknowledging a "repository not created" alert is not giving up on the request: Retry still works on it while
   // the request is failed (retryRepoCreateIn enforces that), and the alert is not resolved a second time.
@@ -585,7 +583,9 @@ async function closeLockedItemIn(
   // The CEO's recommendations are the Owner's to accept (docs/design/ceo-agent-v2.md: Admins read only).
   if (item.subkind === 'ceo_recommendation') {
     if ((await orgRoleOf(tx, user.id, item.org_id)) !== 'owner')
-      throw forbidden('only the organization Owner can accept or decline the CEO recommendations');
+      throw forbidden(
+        `only the organization Owner can accept or decline the recommendations of ${await ceoName(tx, item.org_id)}`,
+      );
     after.ceoItem = item;
   }
   // The batch of research topics: only who may review them answers (in a customer organization, the Owner alone).
@@ -678,7 +678,7 @@ async function closeLockedItemIn(
   } else if (item.kind === 'approval' && item.subkind === PACK_ASSIGNMENT_SUBKIND) {
     // R3a: the member decides whether a pack may be placed on their workstation; approved lets the runner clone it.
     if (resolution === 'acknowledged')
-      throw badRequest('wrong_resolution', 'a pack is allowed on your workstation or declined');
+      throw badRequest('wrong_resolution', 'a pack is allowed on your computer or declined');
     after.packWorkstation = await resolvePackAssignmentIn(ctx, tx, user, item, resolution);
     after.packAccepted = resolution === 'approved';
     after.packId = (item.data as { packId?: string } | null)?.packId;

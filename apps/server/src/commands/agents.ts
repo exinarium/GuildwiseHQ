@@ -46,6 +46,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { providersOf, type RuntimeReport } from '../sessions/offer.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
@@ -360,7 +361,7 @@ export async function sandboxGate(
   if (!acknowledged)
     throw conflict(
       'unsandboxed_ack_required',
-      `${ws?.name} runs the ${runtimeId} runtime without an OS sandbox: an agent could read files your user can read, including the runner token. Run the runner in WSL2 to sandbox it, or set acknowledgeUnsandboxed to accept the risk.`,
+      `${ws?.name} runs the ${runtimeId} runtime without a private space: an agent could read files your user can read, including the Guildwise app's token. Run the Guildwise app in WSL2 to give it a private space, or set acknowledgeUnsandboxed to accept the risk.`,
     );
   return { by: userId, at: ctx.clock.now().toISOString() };
 }
@@ -467,11 +468,11 @@ export async function hireAgentIn(
   if (isOthersPrivateRole(roleDef.definition.source, user.id))
     throw badRequest('unknown_role', `role '${roleKey}' does not exist`);
   if (roleDef.definition.key === DEVOPS_ROLE_KEY)
-    throw badRequest('invalid_role', 'DevOps engineers are hired automatically per workstation');
+    throw badRequest('invalid_role', 'DevOps engineers are hired automatically, one per computer');
   if (roleDef.definition.key === 'ceo')
     throw badRequest(
       'invalid_role',
-      'the CEO is built in: every organization has one, and it cannot be hired',
+      `${await ceoName(tx, orgId)} is built in: every organization has one CEO, so another cannot be hired`,
     );
   if (!roleDef.definition.seniorityLevels.includes(req.seniority)) {
     throw badRequest(
@@ -763,7 +764,7 @@ async function assertMcpAdditions(
   if (bad.length > 0)
     throw badRequest(
       'invalid_mcp_server',
-      'an MCP server must be one of the plugin servers reported by one of your own workstations',
+      'an MCP server must be one of the plugin servers reported by one of your own computers',
       { servers: bad },
     );
 }
@@ -884,7 +885,10 @@ export async function fireAgent(
     if (a.is_devops)
       throw conflict('devops_cannot_be_fired', 'the DevOps engineer cannot be fired; reset it instead');
     if (a.role_key === 'ceo')
-      throw conflict('builtin_agent', 'the CEO is built in and cannot be fired: pause it on the CEO page');
+      throw conflict(
+        'builtin_agent',
+        `${a.name} is your built-in CEO and cannot be fired: pause ${a.name} on ${a.name}'s page`,
+      );
     const released = await releaseClaimsOfAgentEvents(
       tx,
       { id: agentId },
@@ -942,7 +946,7 @@ export async function setAgentPaused(
     const a = await manageableAgent(tx, user, agentId);
     if (a.status !== 'active') throw conflict('agent_inactive', 'agent is not active');
     if (a.is_devops) throw badRequest('devops_fixed', 'the DevOps engineer cannot be paused');
-    if (a.role_key === 'ceo') throw badRequest('ceo_fixed', 'pause the CEO on the CEO page');
+    if (a.role_key === 'ceo') throw badRequest('ceo_fixed', `pause ${a.name} on ${a.name}'s page`);
     if (paused === !!a.paused_at) return;
     await ctx.store.append(
       [

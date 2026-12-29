@@ -104,7 +104,7 @@ export async function assertAdaMessageRate(ctx: Ctx, key: OrgKeyAuth): Promise<v
     throw new HttpError(
       429,
       'rate_limited',
-      `at most ${ADA_MESSAGE_RATE.limit} Ada messages per hour per key`,
+      `at most ${ADA_MESSAGE_RATE.limit} messages to ${await ceoName(ctx.pool, key.orgId)} per hour per key`,
       { limit: 'ada_messages_per_hour', retryAfterSeconds: retry },
     );
   }
@@ -148,7 +148,7 @@ export async function postKeyMessage(
   return withAppendTx(ctx.pool, async (tx) => {
     const ceo = await loadCeo(tx, key.orgId);
     if (!ceo?.enabled || !ceo.agentId)
-      throw conflict('ada_off', 'Ada is not switched on in this organization');
+      throw conflict('ada_off', `${await ceoName(tx, key.orgId)} is not switched on in this organization`);
     const subject = await resolveSubject(tx, key, operator, body.subject);
     const t = await keyAdaThread(tx, key.orgId, ceo.agentId, key, { create: true });
     const threadId = t.threadId as string;

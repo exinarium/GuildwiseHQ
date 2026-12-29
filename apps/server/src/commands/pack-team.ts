@@ -359,7 +359,7 @@ export async function hirePackAgents(
     if (!runnerAtLeast(ws.runner_version, MIN_RUNNER_FOR_PACK_SEATS))
       throw conflict(
         'runner_too_old',
-        `the runner on that workstation (${ws.runner_version ?? 'unknown'}) is older than ${MIN_RUNNER_FOR_PACK_SEATS}: update it, or choose another workstation`,
+        `the Guildwise app on that computer (${ws.runner_version ?? 'unknown'}) is older than ${MIN_RUNNER_FOR_PACK_SEATS}: update it, or choose another computer`,
       );
     if (!p.pinned_sha || !isTrustedRow(p))
       throw conflict('pack_not_trusted', 'the pack has to be approved before agents can be hired from it');

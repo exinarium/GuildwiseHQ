@@ -572,7 +572,7 @@ export async function startRunIn(
     );
     wsId = mine[0]?.id;
   }
-  if (!wsId) throw conflict('no_workstation', 'you have no workstation to run it on');
+  if (!wsId) throw conflict('no_workstation', 'you have no computer to run it on');
   const ws = await one(
     tx,
     `SELECT id, user_id, name, connected FROM workstations WHERE id=$1 AND status='active'`,
@@ -591,7 +591,7 @@ export async function startRunIn(
   if (!caps.runs)
     throw conflict(
       'runs_not_supported',
-      `the runner on ${ws.name} is too old to run a branch: update the runner on that machine`,
+      `the Guildwise app on ${ws.name} is too old to run a branch: update it on that computer`,
     );
   if (!ws.connected) throw conflict('workstation_offline', `${ws.name} is offline`);
   // Environments of this project on that workstation that are past their purpose or idle timeout go first.
@@ -631,9 +631,9 @@ export async function startRunIn(
   // With explicit sources only those repositories run; otherwise every cloned repository does.
   const chosen = wanted.size ? sources.filter((s) => wanted.has(s.repo.id)) : sources;
   if (card && card.repo_id && !chosen.some((s) => s.repo.id === card.repo_id))
-    throw conflict('repo_not_cloned', 'the card repository is not cloned on this workstation');
+    throw conflict('repo_not_cloned', 'the card repository is not cloned on this computer');
   if (chosen.length === 0)
-    throw conflict('repo_not_cloned', 'no repository of this project is cloned on this workstation');
+    throw conflict('repo_not_cloned', 'no repository of this project is cloned on this computer');
   for (const s of chosen)
     if (!isSafeGitRef(s.branch))
       throw badRequest('invalid_branch', `"${s.branch}" is not a valid branch name`);
@@ -646,7 +646,7 @@ export async function startRunIn(
     [ws.id, project.id, key],
   );
   if (same)
-    throw conflict('already_running', 'this branch is already running on that workstation', {
+    throw conflict('already_running', 'this branch is already running on that computer', {
       envId: same.id,
     });
   const live = await rows(
@@ -675,7 +675,7 @@ export async function startRunIn(
   if (opts.testPlan && !caps.replay)
     throw conflict(
       'runs_not_supported',
-      `the runner on ${ws.name} is too old to test steps: update the runner on that machine`,
+      `the Guildwise app on ${ws.name} is too old to test steps: update it on that computer`,
     );
   const found = opts.testPlan
     ? {
@@ -955,7 +955,7 @@ export async function restartRun(
     if (!r.ws_replay)
       throw conflict(
         'runs_not_supported',
-        'the runner on that workstation is too old to restart: update the runner on that machine',
+        'the Guildwise app on that computer is too old to restart: update it on that computer',
       );
     const how = restartable(r, now);
     if (!how)
@@ -981,7 +981,7 @@ export async function restartRun(
         [r.workstation_id, r.project_id, r.branch_key, r.id],
       );
       if (other)
-        throw conflict('already_running', 'this branch is already running on that workstation', {
+        throw conflict('already_running', 'this branch is already running on that computer', {
           envId: other.id,
         });
       const caps = await capsOf(tx, r.workstation_id);
@@ -992,7 +992,7 @@ export async function restartRun(
         [r.workstation_id],
       );
       if (Number(live?.n ?? 0) >= caps.max)
-        throw conflict('run_cap', `that workstation already runs ${live?.n} environments: stop one first`);
+        throw conflict('run_cap', `that computer already runs ${live?.n} environments: stop one first`);
     }
     const project = await one(tx, 'SELECT run_settings FROM projects WHERE id=$1', [r.project_id]);
     const rs = RunSettingsSchema.parse(project?.run_settings ?? {});

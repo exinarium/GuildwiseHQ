@@ -147,7 +147,7 @@ function decideElsewhere(item: Row, where: DecideElsewhere['where']): Error {
     'decide_elsewhere',
     where === 'release_sheet'
       ? 'This release is signed on the release sheet with your passkey.'
-      : 'This request is decided on the workstation, with your passkey.',
+      : 'This request is decided on the computer, with your passkey.',
   ) as Error & { details?: unknown };
   err.details = { where, link } satisfies DecideElsewhere;
   return err;
