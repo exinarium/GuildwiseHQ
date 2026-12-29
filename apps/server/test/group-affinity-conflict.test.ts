@@ -199,6 +199,33 @@ describe('card affinity against the group reservation', () => {
     await onlyBob(s);
   });
 
+  it('Ann busy on another card: the board says the card waits for Ann, not Bob, and nobody else may take it', async () => {
+    const s = await setup();
+    const other = (await w.card({ title: 'Elsewhere' })).id;
+    await q(
+      `UPDATE cards SET stage='build', status='claimed', claim_id=gen_random_uuid(), claimed_by_agent_id=$2,
+              claimed_at=now() WHERE id=$1`,
+      [other, s.ann.id],
+    );
+    const ref = (await cardRow(other)).ref as string;
+    const v = await workability(s.g1);
+    expect(v).toMatchObject({
+      ok: false,
+      level: 'waiting',
+      heldFor: {
+        agentId: s.ann.id,
+        name: 'Ann',
+        hold: 'affinity',
+        state: 'busy',
+        workingOn: { id: other, ref },
+      },
+    });
+    expect(v?.reason).toMatch(new RegExp(`^Waits for Ann, who works on ${ref}, until .+ at the latest\\.$`));
+    // the dispatcher agrees: the free builders are refused, so nobody can start it now
+    expect(await agree(s.bob, s.g1)).toBe(false);
+    expect(await agree(s.cid, s.g1)).toBe(false);
+  });
+
   it('the affinity clause and the group exemption share one definition of an affinity in force', () => {
     expect(affinityAllowsSql('$1', 'NOW')).toContain(affinityInForceSql('NOW'));
     expect(affinityAllowsSql('$1', 'NOW')).toContain('c.affinity_agent_id = $1');

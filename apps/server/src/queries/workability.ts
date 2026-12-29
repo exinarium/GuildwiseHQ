@@ -269,7 +269,8 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     const verdict = await judge(c, stage, byCard.get(c.id) ?? [], now);
     // Someone could take it, but the runner turned the last attempt away: say why (it is the more useful news). A card
     // kept for one agent who cannot start it now says that instead: the rejection is not why it stands still.
-    if (verdict.level !== 'blocked' && !verdict.heldFor && c.last_rejection) out.set(c.id, rejected(c.last_rejection));
+    if (verdict.level !== 'blocked' && !verdict.heldFor && c.last_rejection)
+      out.set(c.id, rejected(c.last_rejection));
     else if (!verdict.ok) out.set(c.id, verdict);
     else out.set(c.id, OK);
   }

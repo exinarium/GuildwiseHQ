@@ -6,12 +6,15 @@ import { CardNotice } from './CardNotice.tsx';
 
 /** The latest time a held card waits, for the reader: the clock time today, else the date and time. */
 function localUntil(iso: string): string {
-  return new Date(iso).toDateString() === new Date().toDateString() ? formatClockTime(iso) : formatDateTime(iso);
+  return new Date(iso).toDateString() === new Date().toDateString()
+    ? formatClockTime(iso)
+    : formatDateTime(iso);
 }
 
 /** Why a held card goes to one agent, and what happens after the hold ends. */
 const HELD_DETAIL: Record<HeldFor['hold'], string> = {
-  group: "The group's cards go to one builder in order. After that time any builder who may take it can claim it.",
+  group:
+    "The group's cards go to one builder in order. After that time any builder who may take it can claim it.",
   affinity:
     'The card is kept for the agent who worked on it. After that time anyone who may take it can claim it.',
 };

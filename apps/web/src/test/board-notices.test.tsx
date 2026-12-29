@@ -115,6 +115,31 @@ describe('board card notices', () => {
     );
   });
 
+  it('a card held for a busy builder shows one notice: who it waits for and until when, not the reservation', () => {
+    const until = new Date(Date.now() + 5 * 60_000).toISOString();
+    const time =
+      new Date(until).toDateString() === new Date().toDateString()
+        ? formatClockTime(until)
+        : new Date(until).toLocaleString();
+    const agentId = '0192f3a0-0000-7000-8000-000000000201';
+    const workingOn = { id: '0192f3a0-0000-7000-8000-000000000102', ref: 'TOY-4' };
+    renderTile(
+      tile({
+        groupReservation: { agentId, name: 'Niklaus', workingOn, online: true, until },
+        workability: {
+          ok: false,
+          level: 'waiting',
+          reason: 'Waits for Niklaus, who works on TOY-4, until 14:30 UTC at the latest.',
+          heldFor: { agentId, name: 'Niklaus', hold: 'group', state: 'busy', workingOn, until },
+        },
+      }),
+    );
+    expect(screen.queryByTestId('group-reservation')).toBeNull();
+    expect(screen.getByTestId('workability-warning-text').textContent).toBe(
+      `Waits for Niklaus, who works on TOY-4, until ${time} at the latest.`,
+    );
+  });
+
   it('says until when a card waits for a free builder whose workstation is offline', () => {
     const waitsUntil = new Date(Date.now() + 5 * 60_000).toISOString();
     const time = new Date(waitsUntil).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
