@@ -215,7 +215,7 @@ test('the Help centre: entries in Settings, the user menu and Ctrl+K, search, an
   await page.getByRole('link', { name: 'All articles' }).click();
   await page.getByTestId('help-glossary-link').click();
   await expect(page.getByTestId('help-glossary')).toContainText('Allow-list');
-  await expect(page.getByTestId('help-glossary')).toContainText('Workstation');
+  await expect(page.getByTestId('help-glossary')).toContainText('Computer');
 
   // light and dark, no serious accessibility problems
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
