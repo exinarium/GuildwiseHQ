@@ -13,7 +13,18 @@ import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { meKey } from '../api/queries/auth.ts';
+import { UserBubble } from '../components/chat/AgentTurn.tsx';
+import { waitBadge } from '../components/DependenciesPanel.tsx';
+import { DesignApprovalHistory } from '../components/DesignGatePanel.tsx';
+import { HomeEmpty } from '../components/home/sections.tsx';
 import { Breadcrumbs, crumbsFor } from '../components/shell/Breadcrumbs.tsx';
+import { AdaSuggestion } from '../components/team/AdaSuggestion.tsx';
+import { activityOf } from '../components/team/activity.ts';
+import { memoryKindLabel, memorySourceLabel } from '../lib/ceo.ts';
+import { triageBadge } from '../pages/Backlog.tsx';
+import { approvalLineWithName } from '../pages/ConsultationDetail.tsx';
+import { ApprovalBadge, DocumentProvenance } from '../pages/Documents.tsx';
+import { failureWords } from '../pages/new-project/words.ts';
 import { SidebarBody } from '../components/shell/Sidebar.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { AdaRecommends, RecommendedLine } from '../pages/Desk.tsx';
@@ -250,6 +261,134 @@ describe('Other places that name the CEO', () => {
     renderAt('/', <AdaRecommends item={deskItem()} />, meWith('Morgana'));
     expect(screen.getByTestId('desk-no-recommendation').textContent).toMatch(
       /^Morgana has no recommendation/,
+    );
+  });
+
+  it('the Backlog triage badge names the CEO, and says Ada without a name', () => {
+    const t = { state: 'suggested', verdict: 'park' } as never;
+    expect(triageBadge(t, 'Morgana')).toBe('Morgana suggests: parked');
+    expect(triageBadge(t)).toBe('Ada suggests: parked');
+  });
+
+  it('a dependency decision waits for the CEO by name', () => {
+    const w = { awaited: 'decision', rebuildFailed: false } as never;
+    expect(waitBadge(w, 'Morgana')).toBe('Waits for Morgana');
+    expect(waitBadge(w)).toBe('Waits for Ada');
+  });
+
+  it('the memory source and the decisions group name the CEO', () => {
+    expect(memorySourceLabel('ceo_decision', 'Morgana')).toBe('decided by Morgana');
+    expect(memoryKindLabel('decision', 'Morgana')).toBe("Morgana's decisions");
+    expect(memorySourceLabel('ceo_decision')).toBe('decided by Ada');
+  });
+
+  it('the Team tile of an agent the CEO paused names the CEO', () => {
+    const agent = {
+      status: 'active',
+      workstationState: 'online',
+      pausedAt: '2026-12-01T00:00:00Z',
+      pausedByCeo: true,
+    };
+    const input = { agent: agent as never, blockedOn: [], shift: undefined, now: new Date() };
+    expect(activityOf({ ...input, ceoName: 'Morgana' }).text).toBe('Paused by Morgana');
+    expect(activityOf(input).text).toBe('Paused by Ada');
+  });
+
+  it('the new-project failures name the CEO; the computer name keeps its words', () => {
+    expect(failureWords('offline', 'Ada-laptop', null, 'Morgana').headline).toBe(
+      'Morgana could not reach Ada-laptop.',
+    );
+    expect(failureWords('error', 'pc', null, 'Morgana').headline).toBe('Morgana could not draft the plan.');
+    expect(failureWords('ada_paused', 'pc', null, 'Morgana').headline).toBe('Morgana is paused.');
+    expect(failureWords('ada_paused', 'pc', null).headline).toBe('Ada is paused.');
+  });
+
+  it('a group approval names the CEO; a refusal reason keeps its words', () => {
+    expect(
+      approvalLineWithName("Asked for a group; waiting for Ada's approval until 1 Dec.", 'Morgana'),
+    ).toBe("Asked for a group; waiting for Morgana's approval until 1 Dec.");
+    expect(approvalLineWithName('Ada refused the group: Ada Lovelace says no', 'Morgana')).toBe(
+      'Morgana refused the group: Ada Lovelace says no',
+    );
+    expect(
+      approvalLineWithName('A late approval by Ada at 2 Dec was ignored (already decided).', 'Morgana'),
+    ).toBe('A late approval by Ada at 2 Dec was ignored (already decided).');
+  });
+
+  it('the design approval says the CEO decides, by name', () => {
+    const approval = {
+      route: 'ada',
+      state: 'pending',
+      sendBacks: 0,
+      limit: 2,
+      decidedBy: null,
+      lastSendBack: { role: 'ada', name: 'Morgana', reasons: ['too big'], at: '2026-12-01T00:00:00Z' },
+    } as never;
+    renderAt('/', <DesignApprovalHistory approval={approval} />, meWith('Morgana'));
+    const history = screen.getByTestId('design-approval-history');
+    expect(history).toHaveTextContent('Morgana decides the design.');
+    expect(history).toHaveTextContent('(Morgana)');
+    expect(history.textContent).not.toMatch(ADA);
+  });
+
+  it('the Team suggestion and its avatar name the CEO', () => {
+    renderAt(
+      '/',
+      <AdaSuggestion
+        face={undefined}
+        loading={false}
+        error={false}
+        onRetry={() => {}}
+        items={[]}
+        projectNames={[]}
+        testerNames={() => []}
+        onHireTester={() => {}}
+      />,
+      meWith('Morgana'),
+    );
+    const panel = screen.getByTestId('ada-suggestion');
+    expect(panel).toHaveTextContent('Morgana suggests: nobody else yet');
+    expect(panel.textContent).not.toMatch(ADA);
+  });
+
+  it('the empty home and a chat message the CEO gave up on name the CEO', () => {
+    renderAt('/', <HomeEmpty />, meWith('Morgana'));
+    expect(screen.getByTestId('home-empty')).toHaveTextContent('Tell Morgana what you want to build.');
+    cleanup();
+    renderAt(
+      '/',
+      <ul>
+        <UserBubble body="Ada, can you help?" failed />
+      </ul>,
+      meWith('Morgana'),
+    );
+    expect(screen.getByTestId('chat-message-failed')).toHaveTextContent('Not answered: Morgana gave up');
+    // The person's own message keeps its words.
+    expect(screen.getByText('Ada, can you help?')).toBeInTheDocument();
+  });
+
+  it('a document waiting for approval shows the CEO by name', () => {
+    const doc = {
+      approval: { state: 'awaiting' },
+      ceoRecommendation: {
+        verdict: 'approve',
+        why: 'Ada Lovelace wrote it',
+        confidence: 0.9,
+        at: '2026-12-01T00:00:00Z',
+        agentName: null,
+      },
+      ownerDecides: true,
+      createdAt: '2026-12-01T00:00:00Z',
+    } as never;
+    renderAt('/', <ApprovalBadge doc={doc} />, meWith('Morgana'));
+    expect(screen.getByTestId('document-ceo-chip')).toHaveTextContent('Morgana: approve');
+    cleanup();
+    renderAt('/', <DocumentProvenance doc={doc} />, meWith('Morgana'));
+    expect(screen.getByTestId('document-ceo-recommendation')).toHaveTextContent(
+      'Morgana recommends approving: Ada Lovelace wrote it',
+    );
+    expect(screen.getByTestId('document-owner-decides')).toHaveTextContent(
+      "You took Morgana's decision back",
     );
   });
 });
