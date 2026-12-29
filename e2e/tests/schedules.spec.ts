@@ -1138,7 +1138,10 @@ test('agent output: with the workstation offline, a WhatsApp send fails after th
     const row = page.getByTestId('schedule-Result to WhatsApp');
     await row.getByTestId('toggle-history').click();
     await expect(
-      row.getByTestId('run-row').filter({ hasText: /the computer .+ did not answer \(offline\?\)/ }).first(),
+      row
+        .getByTestId('run-row')
+        .filter({ hasText: /the computer .+ did not answer \(offline\?\)/ })
+        .first(),
     ).toBeVisible();
   } finally {
     startRunner({ AOM_MOCK_STEP_MS: '200' }, HOME);
