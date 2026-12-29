@@ -231,6 +231,8 @@ const config = defineConfig({
     },
     // Settings "Is everything working?": overview lines, Computers, an offline computer and moving its work (paired mock computers).
     { name: 'settings-health', testMatch: 'settings-health.spec.ts', dependencies: ['auth'] },
+    // Settings > Organization and Capabilities: the page column never gets wider than the window (768, 1024, 1280 px).
+    { name: 'settings-page-width', testMatch: 'settings-page-width.spec.ts', dependencies: ['auth'] },
     // Settings > AI accounts: each own computer's Claude, ChatGPT, Gemini and model keys; offline and error states.
     { name: 'settings-ai-accounts', testMatch: 'settings-ai-accounts.spec.ts', dependencies: ['auth'] },
     // Deep links into AI accounts and Code hosting on a slow network: Connect or Manage only once the row's state is in.
