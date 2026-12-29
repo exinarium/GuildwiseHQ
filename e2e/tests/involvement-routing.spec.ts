@@ -4,6 +4,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DATABASE_URL, paths, ROOT } from '../support/env.ts';
 import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import { expectNotOnDesk, openDeskItem } from '../support/ui.ts';
 
 /**
  * Involvement levels on the Desk (GW2-07 sections 2, 3 and 6): with Ada active and reachable, an organization at Check-ins
@@ -252,6 +253,7 @@ test("at Check-ins a 'finish without' decision is held for Ada: off the owner's 
   expect((await gapItems(at.id))[0]?.triage).toBe('pending');
   expect(await ownerDeskIds()).not.toContain(heldItemId);
   await page.goto('/desk');
+  await expectNotOnDesk(page, /Held for Ada|would finish without/);
   await expect(page.getByRole('article', { name: /Held for Ada|would finish without/ })).toHaveCount(0);
 });
 
@@ -285,9 +287,7 @@ test('switching "finish without" back to the owner sends the next one to the own
   expect(item?.triage).not.toBe('pending');
   expect(await ownerDeskIds()).toContain(item?.id);
   await page.goto('/desk');
-  await expect(
-    page.getByRole('article', { name: new RegExp(`${at.ref} would finish without`) }),
-  ).toBeVisible();
+  await expect(await openDeskItem(page, new RegExp(`${at.ref} would finish without`))).toBeVisible();
   // the earlier item is still Ada's: the switch changes new decisions only
   expect((await q<DeskRow>('SELECT * FROM desk_items WHERE id=$1', [heldItemId]))[0]?.triage).toBe('pending');
   expect(await ownerDeskIds()).not.toContain(heldItemId);

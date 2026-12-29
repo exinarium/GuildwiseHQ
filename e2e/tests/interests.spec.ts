@@ -331,7 +331,7 @@ test('rate: a verdict becomes a rating line in the interest taste.md; the curato
   const t = taste();
   expect(t.indexOf('aom:section seed end')).toBeLessThan(t.indexOf('(rated useful)'));
 
-  const proposal = page.getByRole('article', { name: 'Add a taste rule for Firearm news?' });
+  const proposal = await openDeskItem(page, 'Add a taste rule for Firearm news?');
   await expect(proposal).toBeVisible();
   await expect(proposal.getByLabel('Rule (editable)')).toHaveValue(RULE);
   await proposal.getByLabel('Rule (editable)').fill('Prefer posts that include chronograph data');

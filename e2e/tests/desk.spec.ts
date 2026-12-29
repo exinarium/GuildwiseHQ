@@ -5,6 +5,7 @@ import { pool, q, waitFor } from '../support/db.ts';
 import { MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 
 // M2: decision desk, questions and ledger. Runs after core-loop, which leaves the runner killed and the server
 // clock one hour ahead; the builders Alan and Grace and the reviewer Linus are still hired.
@@ -68,12 +69,6 @@ async function createCard(
 const cardRow = async (ref: string) =>
   (await q<any>('SELECT id, status, stage, claim_id FROM cards WHERE ref=$1', [ref]))[0];
 const deskItem = (title: string) => page.getByRole('article', { name: title });
-// The Desk shows a list and one item at a time: a row opens its item in the pane (computer) or on its own page (phone).
-const openItem = async (title: string) => {
-  await page.getByTestId('desk-list').getByRole('button', { name: title, exact: true }).click();
-  await expect(deskItem(title)).toBeVisible();
-  return deskItem(title);
-};
 
 test('AC1: a blocking question parks the card in Blocked, frees the builder, and the desk shows everything', async () => {
   const first = await createCard('Needs a decision', { build: ['question', 'ok'] });
@@ -102,7 +97,7 @@ test('AC1: a blocking question parks the card in Blocked, frees the builder, and
 
   await page.goto('/desk');
   await expect(page.getByTestId('desk-counts')).toContainText('waiting');
-  const item = await openItem(`Mock question for ${first.ref}?`);
+  const item = await openDeskItem(page, `Mock question for ${first.ref}?`);
   await expect(item.getByTestId('asked-by')).toContainText('builder');
   await expect(item.getByTestId('asked-by')).toContainText(/Alan|Grace/);
   await expect(item.getByTestId('item-card')).toContainText(first.ref);
@@ -138,7 +133,7 @@ test('AC2: answering writes QuestionAnswered + LedgerEntryAdded, unblocks the ca
   const ref = (
     await q<any>(`SELECT ref FROM cards WHERE status='blocked' AND ref LIKE 'TOY-%' ORDER BY number LIMIT 1`)
   )[0].ref as string;
-  const item = await openItem(`Mock question for ${ref}?`);
+  const item = await openDeskItem(page, `Mock question for ${ref}?`);
   await item.getByRole('button', { name: 'Answer' }).click();
   await expect(item).toHaveCount(0); // gone from the open list once answered
 
@@ -240,7 +235,7 @@ test('AC4: asking something the ledger already answers shows the matches on the 
     90_000,
   );
   await page.goto('/desk');
-  const item = await openItem(`Mock question for ${c.ref}?`);
+  const item = await openDeskItem(page, `Mock question for ${c.ref}?`);
   await expect(item.getByTestId('dedup-entries')).toContainText('The ledger already has similar entries');
   await expect(item.getByTestId('dedup-entries')).toContainText('Mock question for');
   const raised = await q<any>(
@@ -282,7 +277,7 @@ test('AC5: the waiting group is sorted pinned, blocking, affected-card count, th
   const idx = (ref: string) => titles.indexOf(`Mock question for ${ref}?`);
   expect(idx(x.ref), titles.join(' | ')).toBeGreaterThanOrEqual(0);
   expect(idx(x.ref)).toBeLessThan(idx(p.ref)); // bigger blast radius first
-  const xItem = await openItem(`Mock question for ${x.ref}?`);
+  const xItem = await openDeskItem(page, `Mock question for ${x.ref}?`);
   await expect(xItem.getByTestId('affected-count')).toContainText('Affects 2 cards');
   await expect(xItem.getByTestId('urgent-badge')).toBeVisible();
   // Every urgent row of the waiting group is ahead of any row that is not.

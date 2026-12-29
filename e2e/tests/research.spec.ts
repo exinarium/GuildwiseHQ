@@ -3,6 +3,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, SCHOLAR } from '../support/env.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   git,
@@ -270,7 +271,7 @@ test('AC4: open questions go to the desk like on any card and the research conti
     60_000,
   );
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: `Mock question for ${ref}?` });
+  const item = await openDeskItem(page, `Mock question for ${ref}?`);
   await expect(item).toBeVisible();
   await expect(item.getByTestId('asked-by')).toContainText('Rhea');
   await expect(item.getByTestId('asked-by')).toContainText('researcher');

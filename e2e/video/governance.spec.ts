@@ -5,6 +5,7 @@ import { type APIRequestContext, expect, request, test } from '@playwright/test'
 import { pool, q, waitFor } from '../support/db.ts';
 import { BASE_URL, paths, ROOT } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
+import { openDeskItem } from '../support/ui.ts';
 import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/governance.ts';
@@ -161,10 +162,13 @@ test('record the governance video', async ({ browser }) => {
   expect(card.status(), await card.text()).toBe(201);
   const approval = await waitFor(
     'the DevOps approval on the desk',
-    () => q<{ id: string }>(`SELECT id FROM desk_items WHERE subkind='devops' AND status='open'`),
+    () =>
+      q<{ id: string; title: string }>(
+        `SELECT id, title FROM desk_items WHERE subkind='devops' AND status='open'`,
+      ),
     (r) => r.length > 0,
     240_000,
-  ).then((r) => r[0] as { id: string });
+  ).then((r) => r[0] as { id: string; title: string });
   await q(`UPDATE desk_items SET body=$2 WHERE id=$1`, [
     approval.id,
     'Installing the image tools the zoom feature needs is outside the access you granted the DevOps engineer.',
@@ -181,9 +185,8 @@ test('record the governance video', async ({ browser }) => {
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await page
-      .getByTestId(`desk-item-${approval.id}`)
-      .evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    const approvalItem = await openDeskItem(page, approval.title, { click: (row) => click(page, row) });
+    await approvalItem.evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
     await pause(3500);
   });
   await narrate('c1-b', async () => {
