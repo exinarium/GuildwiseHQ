@@ -1,11 +1,13 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  DEFAULT_CEO_NAME,
   INVOLVEMENT_LEVELS,
   INVOLVEMENT_WORDS,
   type InvolvementLevel,
   SAFETY_CHOICE_WORDS,
   type SafetyPreset,
+  withCeoName,
 } from '@aom/shared';
 import { ceilingRootRefusal, type NeverListContext } from '../box/folder-check.ts';
 import { isStandardAcceptance, STANDARD_ACCEPT_PHRASE } from '../policy/trust-profile.ts';
@@ -123,17 +125,21 @@ export async function askSafetyLevel(p: Prompter, say: (l: string) => void): Pro
   }
 }
 
-/** The lines of the involvement question in the terminal, in the shared words (the same as the app). */
-export function involvementQuestionLines(orgName: string): string[] {
+/**
+ * The lines of the involvement question in the terminal, in the shared words (the same as the app). The CEO is named
+ * `ceoName` (Ada when the organization gave none); only the shared words are renamed, never the organization's name.
+ */
+export function involvementQuestionLines(orgName: string, ceoName: string = DEFAULT_CEO_NAME): string[] {
   const w = INVOLVEMENT_WORDS;
+  const t = (s: string) => withCeoName(s, ceoName);
   return [
-    `${w.question} (${orgName})`,
-    w.subline,
+    `${t(w.question)} (${orgName})`,
+    t(w.subline),
     ...INVOLVEMENT_LEVELS.map(
       (l, i) =>
-        `  ${i + 1}) ${w.levels[l].title}${l === 'check_ins' ? `  (${w.mostStartHere})` : ''}. ${w.levels[l].line}`,
+        `  ${i + 1}) ${t(w.levels[l].title)}${l === 'check_ins' ? `  (${t(w.mostStartHere)})` : ''}. ${t(w.levels[l].line)}`,
     ),
-    `${w.alwaysYours} (${w.alwaysYoursNote}): ${w.alwaysYoursLines.join('; ')}.`,
+    `${t(w.alwaysYours)} (${t(w.alwaysYoursNote)}): ${w.alwaysYoursLines.map(t).join('; ')}.`,
   ];
 }
 
@@ -145,8 +151,9 @@ export async function askInvolvementLevel(
   p: Prompter,
   say: (l: string) => void,
   orgName: string,
+  ceoName?: string,
 ): Promise<InvolvementLevel> {
-  for (const l of involvementQuestionLines(orgName)) say(l);
+  for (const l of involvementQuestionLines(orgName, ceoName)) say(l);
   for (;;) {
     const a = (await p.text('Type 1, 2 or 3 (Enter: Check-ins):')).trim().toLowerCase();
     if (a === '') return 'check_ins';

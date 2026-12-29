@@ -36,6 +36,11 @@ export const SetupOfferSchema = z.object({
     .object({ level: InvolvementLevel, ask: z.boolean(), devopsOutside: SwitchValue.optional() })
     .optional()
     .catch(undefined),
+  /**
+   * The name the organization gave its CEO (absent: none, shown as Ada). Plain text like the other names; replaced, or
+   * dropped, by every write from the server, so a rename arrives with the next `welcome`. A bad value drops only itself.
+   */
+  ceoName: PlainNameSchema.optional().catch(undefined),
 });
 export type SetupOffer = z.infer<typeof SetupOfferSchema>;
 

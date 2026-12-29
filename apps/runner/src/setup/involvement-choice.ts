@@ -131,12 +131,15 @@ export function recordInvolvementResult(
   clearInvolvementChoice(pairingDir);
 }
 
-/** What the app shows: the question, the answer waiting for the server, or the level already stored. */
+/**
+ * What the app shows: the question, the answer waiting for the server, or the level already stored. `ceoName` is the
+ * name the organization gave its CEO (absent: none, shown as Ada).
+ */
 export type InvolvementState =
   | { state: 'none' }
-  | { state: 'ask'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel> }
-  | { state: 'saving'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel> }
-  | { state: 'set'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel> };
+  | { state: 'ask'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel>; ceoName?: string }
+  | { state: 'saving'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel>; ceoName?: string }
+  | { state: 'set'; orgId: string; orgName: string; level: z.infer<typeof InvolvementLevel>; ceoName?: string };
 
 /** The first organization that is asked, else the first with a stored level. A waiting record shows as `saving`. */
 export function involvementStateOf(
@@ -145,16 +148,40 @@ export function involvementStateOf(
   now: number = Date.now(),
 ): InvolvementState {
   const waiting = pairingDirs.map((d) => readInvolvementChoice(d, policyDir, now)).find((r) => r !== null);
-  const orgs = readAllOffers([...pairingDirs]).orgs.filter((o) => o.involvement);
+  const all = readAllOffers([...pairingDirs]).orgs;
+  const orgs = all.filter((o) => o.involvement);
+  // each organization's own CEO name, looked up in every offer (also one without an involvement block)
+  const named = (orgId: string) => {
+    const n = all.find((o) => o.orgId === orgId)?.ceoName;
+    return n ? { ceoName: n } : {};
+  };
   if (waiting) {
     const o = orgs.find((x) => x.orgId === waiting.orgId);
-    return { state: 'saving', orgId: waiting.orgId, orgName: o?.orgName ?? '', level: waiting.level };
+    return {
+      state: 'saving',
+      orgId: waiting.orgId,
+      orgName: o?.orgName ?? '',
+      level: waiting.level,
+      ...named(waiting.orgId),
+    };
   }
   const ask = orgs.find((o) => o.involvement?.ask);
   if (ask?.involvement)
-    return { state: 'ask', orgId: ask.orgId, orgName: ask.orgName, level: ask.involvement.level };
+    return {
+      state: 'ask',
+      orgId: ask.orgId,
+      orgName: ask.orgName,
+      level: ask.involvement.level,
+      ...named(ask.orgId),
+    };
   const set = orgs[0];
   if (set?.involvement)
-    return { state: 'set', orgId: set.orgId, orgName: set.orgName, level: set.involvement.level };
+    return {
+      state: 'set',
+      orgId: set.orgId,
+      orgName: set.orgName,
+      level: set.involvement.level,
+      ...named(set.orgId),
+    };
   return { state: 'none' };
 }
