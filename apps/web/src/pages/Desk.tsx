@@ -51,6 +51,7 @@ import {
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
 import { GoWithAdaButton, goWithAdaChoice } from '../components/ceo/GoWithAda.tsx';
+import { useConfiguredCeoName } from '../components/ceo/useCeoName.ts';
 import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
 import { DependencyCancelledSummary } from '../components/DependencyCancelledSummary.tsx';
 import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
@@ -184,9 +185,18 @@ export function deskTargetId(routeId: string | undefined, hash: string): string 
 const isAboutCard = (i: { card?: { id: string } | null; affectedCardIds: string[] }, cardId: string) =>
   i.card?.id === cardId || i.affectedCardIds.includes(cardId);
 
+/** A filter chip's words: the CEO chips carry the name the organization gave its CEO, or the word CEO without one. */
+export function filterLabel(f: { key: FilterKey; label: string }, ceoName: string | null): string {
+  if (!ceoName) return f.label;
+  if (f.key === 'ceo') return `Handled by ${ceoName}`;
+  if (f.key === 'ceoDecisions') return `${ceoName}’s decisions`;
+  return f.label;
+}
+
 export function Desk() {
   const t = useOrgTerms();
   const me = useMe();
+  const ceoName = useConfiguredCeoName();
   const open = useDesk({ status: 'open' });
   // The last good list stays on screen while a refresh fails (with the error above), so the open item, what the
   // owner typed and an open dialog survive it; it is dropped when the session ended (401).
@@ -406,7 +416,7 @@ export function Desk() {
                   )
                 }
               >
-                {f.label}
+                {filterLabel(f, ceoName)}
               </FilterChip>
             ))}
           </div>

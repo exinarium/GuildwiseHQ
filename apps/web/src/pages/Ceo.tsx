@@ -10,7 +10,7 @@ import { PersonaTab } from '../components/ceo/PersonaTab.tsx';
 import { ReportingTab } from '../components/ceo/ReportingTab.tsx';
 import { TasksTab } from '../components/ceo/TasksTab.tsx';
 import { TopicsTab } from '../components/ceo/TopicsTab.tsx';
-import { useCeoName } from '../components/ceo/useCeoName.ts';
+import { useCeoName, useConfiguredCeoName } from '../components/ceo/useCeoName.ts';
 import { WorkstationsTab } from '../components/ceo/WorkstationsTab.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import { EmptyState, ErrorBox, PageHeader, PageSkeleton, Tabs } from '../components/ui.tsx';
@@ -22,6 +22,8 @@ import { useActiveOrgRole } from '../lib/orgRole.ts';
  */
 export function Ceo() {
   const ceoName = useCeoName();
+  // the page title and the tab list's name: the name the organization gave its CEO, or the word CEO
+  const label = useConfiguredCeoName() ?? 'CEO';
   const role = useActiveOrgRole();
   const manager = role === 'owner' || role === 'admin';
   const owner = role === 'owner';
@@ -39,14 +41,14 @@ export function Ceo() {
   if (!role || status.isPending)
     return (
       <div className="mx-auto max-w-5xl">
-        <PageHeader title="CEO" />
+        <PageHeader title={label} />
         <PageSkeleton label={`Loading ${ceoName}`} />
       </div>
     );
   if (!status.data)
     return (
       <div className="mx-auto max-w-5xl">
-        <PageHeader title="CEO" />
+        <PageHeader title={label} />
         <ErrorBox error={status.error} onRetry={() => status.refetch()} />
       </div>
     );
@@ -81,7 +83,7 @@ export function Ceo() {
       />
       {tabs.length > 1 && (
         <Tabs
-          label="CEO"
+          label={label}
           prefix="ceo"
           tabs={tabs}
           value={tab}
