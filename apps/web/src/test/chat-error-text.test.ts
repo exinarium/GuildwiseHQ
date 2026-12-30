@@ -1,12 +1,15 @@
-import { DEFAULT_CEO_NAME } from '@aom/shared';
+import { DEFAULT_CEO_NAME, RUNNER_COMMAND_HELP } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { fullPowerText } from '../components/ceo/CeoChatExtras.tsx';
 import { notAnsweredReason } from '../components/chat/MessageList.tsx';
 import { type RunnerCliSource, runnerCommandString } from '../components/workstations/RunnerCommand.tsx';
 import { CHAT_ERROR_CODES, chatErrorText } from '../lib/chatErrorText.ts';
 
-const TODAY_LOCAL_TURN =
-  'Grace did not carry out this standing order: a full-power turn has to be opened on the computer that runs Grace first, and none was open. Open one there with `guildwise-runner ceo turn` before the order comes up again.';
+const localTurn = (cmd: string, help = '') =>
+  `Grace did not carry out this standing order: a full-power turn has to be opened on the computer that runs Grace first, and none was open. Open one there with \`${cmd}\` before the order comes up again.${help}`;
+
+/** A runner command written out by hand (not the placeholder, not a path or an instance name in the help line). */
+const HAND_WRITTEN_TURN = /(?<![\w/.$<-])guildwise-runner(?:-[a-z0-9-]+)? +ceo\b/;
 
 describe('chatErrorText', () => {
   it('turns every code it knows into words; no code falls through to the default', () => {
@@ -39,7 +42,7 @@ describe('chatErrorText', () => {
       'Grace did not carry out this standing order: full power is off on the computer that runs Grace. Turn it on there (see Help, Your CEO, Full power) before the order comes up again.',
     );
     expect(chatErrorText('local_turn_required', 'Grace')).toBe(
-      'Grace did not carry out this standing order: a full-power turn has to be opened on the computer that runs Grace first, and none was open. Open one there with `guildwise-runner ceo turn` before the order comes up again.',
+      localTurn('<runner command> ceo turn', ` ${RUNNER_COMMAND_HELP}`),
     );
   });
 
@@ -49,9 +52,8 @@ describe('chatErrorText', () => {
     expect(runnerCommandString(w, 'ceo turn')).toBe('guildwise-runner-uat ceo turn');
     expect(text).toContain(`\`${runnerCommandString(w, 'ceo turn')}\``);
     expect(text).not.toContain('`guildwise-runner ceo turn`');
-    expect(text).toBe(
-      TODAY_LOCAL_TURN.replace('`guildwise-runner ceo turn`', '`guildwise-runner-uat ceo turn`'),
-    );
+    expect(text).toBe(localTurn('guildwise-runner-uat ceo turn'));
+    expect(text).not.toContain(RUNNER_COMMAND_HELP);
     expect(fullPowerText({ state: 'off', workstationName: 'uat' }, 'Grace', w)).toContain(
       '`guildwise-runner-uat ceo full-power on`',
     );
@@ -61,18 +63,27 @@ describe('chatErrorText', () => {
   it('local_turn_required names the full form a computer reported when it has no short command', () => {
     const cli = 'sudo -u guildwise-runner-uat -H /var/guildwise-runner-uat/.local/bin/guildwise-runner';
     const w: RunnerCliSource = { localAuthority: { cli } };
-    expect(chatErrorText('local_turn_required', 'Grace', w)).toContain(`\`${cli} ceo turn\``);
+    const text = chatErrorText('local_turn_required', 'Grace', w);
+    expect(text).toBe(localTurn(`${cli} ceo turn`));
+    expect(text).not.toContain(RUNNER_COMMAND_HELP);
   });
 
-  it("local_turn_required keeps today's text when the command of the computer is not known", () => {
+  it('local_turn_required shows the placeholder and the help line when the command of the computer is not known', () => {
+    const unknown = localTurn('<runner command> ceo turn', ` ${RUNNER_COMMAND_HELP}`);
     for (const w of [
       null,
       undefined,
       { localAuthority: null },
       { localAuthority: { cli: 'guildwise-runner' } },
-    ])
-      expect(chatErrorText('local_turn_required', 'Grace', w as RunnerCliSource)).toBe(TODAY_LOCAL_TURN);
-    expect(notAnsweredReason('local_turn_required', 'Grace')).toBe(TODAY_LOCAL_TURN);
+    ]) {
+      const text = chatErrorText('local_turn_required', 'Grace', w as RunnerCliSource);
+      expect(text).toBe(unknown);
+      expect(text).toContain('`<runner command> ceo turn`');
+      expect(text).toContain(RUNNER_COMMAND_HELP);
+      expect(text).not.toMatch(HAND_WRITTEN_TURN);
+      expect(text).not.toContain('`guildwise-runner ceo turn`');
+    }
+    expect(notAnsweredReason('local_turn_required', 'Grace')).toBe(unknown);
   });
 
   it('passes a reason it does not know through as it is', () => {

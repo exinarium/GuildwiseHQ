@@ -51,6 +51,18 @@ const settled = (sid: string) =>
     5000,
     'form start',
   );
+/** The Desk notice of a held start is written right after the commit: wait until it counts `held` submissions. */
+const heldNotice = (formId: string, cause: string, held: number) =>
+  until(
+    async () =>
+      (
+        (await q(`SELECT * FROM desk_items WHERE subject_key=$1 AND status='open'`, [
+          `form-start:${formId}:${cause}`,
+        ])) as any[]
+      ).find((r) => r.data?.held === held) ?? false,
+    5000,
+    `${cause} notice`,
+  );
 const startsOf = async (formId: string) =>
   (await q('SELECT * FROM form_starts WHERE form_id=$1 ORDER BY created_at', [formId])) as any[];
 const instancesOf = async (journeyId: string) =>
@@ -254,10 +266,11 @@ describe('limit and rights', () => {
     const j = await createJourney([manual('a')], [], 'a');
     await ok(setTarget(formId, { kind: 'journey', journeyId: j }));
     const sids: string[] = [];
+    let held = 0;
     for (let i = 0; i < 4; i++) {
       const s = await pf.submit(publicId, { full_name: `P${i}` }, FILES);
       expect(s.complete?.status).toBe(200);
-      await settled(s.sid);
+      if ((await settled(s.sid)).status === 'held') await heldNotice(formId, 'limit', ++held);
       sids.push(s.sid);
     }
     const rows = await startsOf(formId);
@@ -292,6 +305,7 @@ describe('limit and rights', () => {
         const s = await pf.submit(publicId, { full_name: `L${i}` }, FILES);
         expect(s.complete?.status).toBe(200);
         expect((await settled(s.sid)).status).toBe('held');
+        await heldNotice(formId, 'setter_left', i + 1);
       }
     } finally {
       await q(`UPDATE org_members SET role='owner' WHERE org_id=$1 AND user_id=$2`, [
@@ -316,6 +330,7 @@ describe('limit and rights', () => {
     await q(`UPDATE journeys SET status='archived' WHERE id=$1`, [j]);
     const s = await pf.submit(publicId, { full_name: 'Off' }, FILES);
     expect((await settled(s.sid)).status).toBe('held');
+    await heldNotice(formId, 'target_off', 1);
     expect((await startsOf(formId))[0].hold_cause).toBe('target_off');
     expect(
       await q(`SELECT 1 FROM desk_items WHERE subject_key=$1`, [`form-start:${formId}:target_off`]),
