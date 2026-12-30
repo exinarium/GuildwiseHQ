@@ -92,7 +92,13 @@ const solvePow = (session: string, bits: number): string => {
 
 /** What a visitor's browser sends for a form with no files: load, start, complete. The wait is the page's minimum fill time. */
 async function visitorLoad(pub: APIRequestContext, publicId: string, link?: string) {
-  const r = await pub.get(`/api/public/forms/${publicId}`, link ? { headers: { 'x-form-link': link } } : {});
+  const get = () =>
+    pub.get(`/api/public/forms/${publicId}`, link ? { headers: { 'x-form-link': link } } : {});
+  let r = await get();
+  for (let i = 0; i < 10 && r.status() === 429; i++) {
+    await new Promise((x) => setTimeout(x, 2000));
+    r = await get();
+  }
   expect(r.status(), await r.text()).toBe(200);
   return (await r.json()) as { session: string; powBits?: number; minFillMs?: number };
 }
@@ -125,7 +131,11 @@ async function visitorSend(
       headers: { origin: BASE_URL, 'x-upload-token': token },
       data: { answers },
     });
-  const done = await complete();
+  let done = await complete();
+  for (let i = 0; i < 10 && done.status() === 429; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    done = await complete();
+  }
   expect(done.status(), await done.text()).toBe(200);
   return { sid, token, complete };
 }
