@@ -1,5 +1,9 @@
-import { DEFAULT_CEO_NAME, runnerCliPrefix } from '@aom/shared';
-import { type RunnerCliSource, runnerCommandString } from '../components/workstations/RunnerCommand.tsx';
+import { DEFAULT_CEO_NAME } from '@aom/shared';
+import {
+  type RunnerCliSource,
+  runnerCommandHelp,
+  runnerCommandString,
+} from '../components/workstations/RunnerCommand.tsx';
 
 const OFFLINE_TEXT =
   'This agent is offline: its computer is not connected. Nothing is queued, so send your message again once it is back.';
@@ -50,13 +54,9 @@ export function chatErrorText(
       return `${ceoName} did not carry out this standing order with full power: it is not marked as yours, or its wording changed after you marked it. Mark it again on the Ledger to give it full power.`;
     case 'full_power_off':
       return `${ceoName} did not carry out this standing order: full power is off on the computer that runs ${ceoName}. Turn it on there (see Help, Your CEO, Full power) before the order comes up again.`;
-    case 'local_turn_required': {
-      // the command of that computer when it reported one, else today's text (never the placeholder form)
-      const turn = runnerCliPrefix(w?.localAuthority)
-        ? runnerCommandString(w, 'ceo turn')
-        : 'guildwise-runner ceo turn';
-      return `${ceoName} did not carry out this standing order: a full-power turn has to be opened on the computer that runs ${ceoName} first, and none was open. Open one there with \`${turn}\` before the order comes up again.`;
-    }
+    case 'local_turn_required':
+      // the command of that computer, or the placeholder with the help line when it reported none (as the full-power line)
+      return `${ceoName} did not carry out this standing order: a full-power turn has to be opened on the computer that runs ${ceoName} first, and none was open. Open one there with \`${runnerCommandString(w, 'ceo turn')}\` before the order comes up again.${runnerCommandHelp(w)}`;
     default:
       return reason;
   }
