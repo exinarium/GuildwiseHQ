@@ -59,9 +59,39 @@ const nextCommand = (type: string, from = 0) =>
 const answer = (commandId: string, result: unknown) =>
   r.send('command.result', { commandId, ok: true, result });
 const settle = async () => {
-  await r.barrier();
-  await w.t.app.ctx.notifier.flush();
+  await r.barrier(); // the frames sent so far are handled and their events committed
+  await w.t.app.ctx.notifier.flush(); // reactions to those events have run
+  await r.barrier(); // what was sent meanwhile has had a turn to arrive before a count
 };
+/** env.ensure commands this runner has received so far. */
+const ensuresOn = (runner: FakeRunner) =>
+  runner.of('command').filter((c) => c.command === 'env.ensure').length;
+/**
+ * The server sends a queued command after it has answered the frame that queued it (the delivery is not awaited), so a
+ * barrier is no sync point for it: wait until the expected count is there (bounded, below the test timeout so this
+ * message is what a failure shows), then check it is exactly that.
+ */
+const ENSURE_WAIT_MS = 10_000;
+async function expectEnsures(runner: FakeRunner, expected: number) {
+  const deadline = Date.now() + ENSURE_WAIT_MS;
+  while (ensuresOn(runner) < expected && Date.now() < deadline) {
+    await new Promise((res) => setTimeout(res, 10));
+  }
+  expect(
+    ensuresOn(runner),
+    `env.ensure commands on the runner (expected ${expected}, waited up to ${ENSURE_WAIT_MS} ms)`,
+  ).toBe(expected);
+}
+/** env.ensure commands queued for a workstation: the row is committed before the frame that queued it is answered. */
+const queuedEnsures = async (workstationId: string) =>
+  Number(
+    (
+      await q(
+        `SELECT count(*)::int AS n FROM runner_commands WHERE workstation_id=$1 AND type='env.ensure'`,
+        [workstationId],
+      )
+    )[0]!.n,
+  );
 const items = (subkind: string, status = 'open') =>
   q(`SELECT * FROM desk_items WHERE subkind=$1 AND status=$2 ORDER BY created_at`, [subkind, status]);
 const emptyReport = (branch = 'main') => ({
@@ -300,7 +330,7 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
     r.send('repo.sync_status', { status: syncStatus(repoId, over) });
     await settle();
   };
-  const ensures = () => r.of('command').filter((c) => c.command === 'env.ensure').length;
+  const ensures = () => ensuresOn(r);
   /** The next env.ensure of `projectId`: the server may prepare another project on the same workstation at the same time. */
   const nextEnsureOf = (projectId: string, from = 0) =>
     r
@@ -328,30 +358,37 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
     await emptyCheck(w.projectId, w.repoId);
     expect(await items(DESK_SUBKIND.repoEmpty)).toHaveLength(1);
     const before = ensures();
+    const queued = await queuedEnsures(w.workstationId);
     await sendSync(w.repoId);
     expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
     expect(await items(DESK_SUBKIND.repoEmpty, 'answered')).toHaveLength(1);
-    expect(ensures()).toBe(before + 1);
+    await expectEnsures(r, before + 1);
+    expect(await queuedEnsures(w.workstationId)).toBe(queued + 1);
     await sendSync(w.repoId);
     expect(ensures()).toBe(before + 1);
+    expect(await queuedEnsures(w.workstationId)).toBe(queued + 1);
   });
 
   it('a repository that was not empty: an updated report asks for no check', async () => {
     await reset();
     const before = ensures();
+    const queued = await queuedEnsures(w.workstationId);
     await sendSync(w.repoId);
     await sendSync(w.repoId, { state: 'behind', behind: 2 });
     expect(ensures()).toBe(before);
+    expect(await queuedEnsures(w.workstationId)).toBe(queued);
   });
 
   it('a failed sync proves no branch: the item stays open and nothing is checked', async () => {
     await reset();
     await emptyCheck(w.projectId, w.repoId);
     const before = ensures();
+    const queued = await queuedEnsures(w.workstationId);
     await sendSync(w.repoId, { state: 'error', detail: 'origin has no branch main' });
     await sendSync(w.repoId, { state: 'no_remote' });
     expect(await items(DESK_SUBKIND.repoEmpty)).toHaveLength(1);
     expect(ensures()).toBe(before);
+    expect(await queuedEnsures(w.workstationId)).toBe(queued);
   });
 
   it('two projects on the same remote are each checked once', async () => {
@@ -375,6 +412,7 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
       [w.projectId, second].sort(),
     );
     const before = ensures();
+    const queued = await queuedEnsures(w.workstationId);
     const fromSync = r.received.length;
     await sendSync(w.repoId);
     // one re-check per project: wait until both have arrived, then check that each project got exactly one
@@ -388,9 +426,11 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
     expect(checkedSince(w.projectId)).toBe(1);
     expect(checkedSince(second)).toBe(1);
     expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
-    expect(ensures()).toBe(before + 2);
+    await expectEnsures(r, before + 2);
+    expect(await queuedEnsures(w.workstationId)).toBe(queued + 2);
     await sendSync(repo2);
     expect(ensures()).toBe(before + 2);
+    expect(await queuedEnsures(w.workstationId)).toBe(queued + 2);
   });
 
   it('a project the bootstrap job holds: the item is resolved, no check', async () => {
@@ -408,10 +448,12 @@ describe('the first branch of an empty repository arrives by a sync (GWP-458)', 
       [job],
     );
     const before = ensures();
+    const queued = await queuedEnsures(w.workstationId);
     try {
       await sendSync(w.repoId);
       expect(await items(DESK_SUBKIND.repoEmpty)).toEqual([]);
       expect(ensures()).toBe(before);
+      expect(await queuedEnsures(w.workstationId)).toBe(queued);
     } finally {
       await q('DELETE FROM bootstrap_jobs WHERE id=$1', [job]);
     }
@@ -431,15 +473,14 @@ describe('the first-branch check stays in the reporting workstation’s projects
     checkedAt: new Date().toISOString(),
   });
   const settleOn = async (runner: FakeRunner) => {
-    await runner.barrier();
-    await w.t.app.ctx.notifier.flush();
+    await runner.barrier(); // the frames this runner sent are handled and their events committed
+    await w.t.app.ctx.notifier.flush(); // reactions to those events have run
+    await runner.barrier(); // what was sent to this runner meanwhile has had a turn to arrive before a count
   };
   const sendSyncFrom = async (runner: FakeRunner, repoId: string) => {
     runner.send('repo.sync_status', { status: syncStatus(repoId) });
     await settleOn(runner);
   };
-  const ensuresOn = (runner: FakeRunner) =>
-    runner.of('command').filter((c) => c.command === 'env.ensure').length;
   /** The environment check of `projectId`, run by `session` and answered by `runner`: one open "no commits yet" item. */
   async function emptyCheckOn(session: Session, runner: FakeRunner, projectId: string, repoId: string) {
     const from = runner.received.length;
@@ -514,7 +555,7 @@ describe('the first-branch check stays in the reporting workstation’s projects
     // B's own check queues env.ensure on B's runner: the negative assertions below are not vacuous
     const bEnsures = ensuresOn(rB);
     await emptyCheckOn(otherOwner, rB, projB, repoB);
-    expect(ensuresOn(rB)).toBe(bEnsures + 1);
+    await expectEnsures(rB, bEnsures + 1);
     const itemA = await itemOf(w.projectId);
     const itemB = await itemOf(projB);
     expect(itemA?.status).toBe('open');
@@ -528,7 +569,7 @@ describe('the first-branch check stays in the reporting workstation’s projects
     await settleOn(rB);
 
     expect((await itemOf(w.projectId))?.status).toBe('answered');
-    expect(ensuresOn(r)).toBe(aEnsures + 1);
+    await expectEnsures(r, aEnsures + 1);
     expect(await itemOf(projB)).toEqual(itemB);
     expect(await lastSeq(projB)).toBe(seqB);
     expect(await commandsOn(wsB.workstationId)).toBe(cmdsB);
@@ -537,7 +578,7 @@ describe('the first-branch check stays in the reporting workstation’s projects
     // positive control: B's own sync resolves B's item
     await sendSyncFrom(rB, repoB);
     expect((await itemOf(projB))?.status).toBe('answered');
-    expect(ensuresOn(rB)).toBe(bEnsures + 2);
+    await expectEnsures(rB, bEnsures + 2);
   });
 
   it('hasOpenEmptyRepoItem: false for a workstation whose user has no project with an open item', async () => {
@@ -551,11 +592,13 @@ describe('the first-branch check stays in the reporting workstation’s projects
     // and the first-branch path is not entered by A's sync
     const itemB = await itemOf(projB);
     const seqB = await lastSeq(projB);
+    const cmdsB = await commandsOn(wsB.workstationId);
     const framesB = rB.of('command').length;
     await sendSyncFrom(r, w.repoId);
     await settleOn(rB);
     expect(await itemOf(projB)).toEqual(itemB);
     expect(await lastSeq(projB)).toBe(seqB);
+    expect(await commandsOn(wsB.workstationId)).toBe(cmdsB);
     expect(rB.of('command').length).toBe(framesB);
   });
 
@@ -574,10 +617,12 @@ describe('the first-branch check stays in the reporting workstation’s projects
         expect(await hasOpenEmptyRepoItem(w.t.app.ctx.pool, w.repoId, member.workstationId)).toBe(false);
         const item = await itemOf(w.projectId);
         const before = ensuresOn(r);
+        const queued = await queuedEnsures(w.workstationId);
         await sendSyncFrom(rm, w.repoId);
         await settleOn(r);
         expect(await itemOf(w.projectId)).toEqual(item);
         expect(ensuresOn(r)).toBe(before);
+        expect(await queuedEnsures(w.workstationId)).toBe(queued);
       }
       // an active member's sync does resolve it (the same check within one organization)
       await q(`UPDATE project_members SET status='active' WHERE project_id=$1 AND user_id=$2`, [
@@ -589,7 +634,7 @@ describe('the first-branch check stays in the reporting workstation’s projects
       await sendSyncFrom(rm, w.repoId);
       await settleOn(r);
       expect((await itemOf(w.projectId))?.status).toBe('answered');
-      expect(ensuresOn(r)).toBe(before + 1);
+      await expectEnsures(r, before + 1);
     } finally {
       await q(`UPDATE project_members SET status='removed' WHERE project_id=$1 AND user_id=$2`, [
         w.projectId,
