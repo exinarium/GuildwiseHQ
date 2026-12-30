@@ -36,21 +36,37 @@ export async function messageText(id: string): Promise<string> {
 /** The subject of the new-workstation notice (`newWorkstationMail`). */
 export const NEW_WORKSTATION_SUBJECT = 'A new computer was added to your account';
 
-/** The invitation token from the newest mail to `email` (not counting new-workstation notices). */
+/** Every mail except new-workstation notices: the mails an invitation link can be in. */
+const isInvitationMail = (m: MailpitMessage) => m.Subject !== NEW_WORKSTATION_SUBJECT;
+
+/** The mails to `email` that can hold an invitation (new-workstation notices left out). */
+export async function invitationMailsTo(email: string): Promise<MailpitMessage[]> {
+  return (await messagesTo(email)).filter(isInvitationMail);
+}
+
+/** How many invitation mails `email` has received, new-workstation notices not counted (`before` for `latestInviteToken`). */
+export async function invitationCount(email: string): Promise<number> {
+  return (await invitationMailsTo(email)).length;
+}
+
+/** The invitation token from the newest invitation mail to `email`, once at least `count` invitation mails arrived. */
 export async function latestInviteToken(email: string, origin: string, count = 1): Promise<string> {
   const link = new RegExp(`${origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/invite/([A-Za-z0-9_-]+)`);
   const start = Date.now();
+  let text = '';
   for (;;) {
-    const msgs = await waitForMessages(email, count);
     // every pairing mails the account too (release-readiness O3): that notice is never the invitation, and it may
-    // arrive before the invitation does
-    const newest = [...msgs]
-      .filter((m) => m.Subject !== NEW_WORKSTATION_SUBJECT)
-      .sort((a, b) => b.Created.localeCompare(a.Created))[0];
-    const text = newest ? await messageText(newest.ID) : '';
-    const m = link.exec(text);
-    if (m) return m[1] as string;
-    if (Date.now() - start > 30_000) throw new Error(`no invite link in mail: ${text}`);
+    // arrive before or after it, so it counts neither toward `count` nor as the newest mail
+    const msgs = await invitationMailsTo(email);
+    if (msgs.length >= count) {
+      // by time, not by string: Mailpit drops trailing zeros in the fraction ('.5Z' is older than '.51Z')
+      const newest = [...msgs].sort((a, b) => Date.parse(b.Created) - Date.parse(a.Created))[0];
+      text = newest ? await messageText(newest.ID) : '';
+      const m = link.exec(text);
+      if (m) return m[1] as string;
+    }
+    if (Date.now() - start > 30_000)
+      throw new Error(`no invite link in ${count} invitation mail(s) to ${email}: ${text}`);
     await new Promise((r) => setTimeout(r, 100));
   }
 }

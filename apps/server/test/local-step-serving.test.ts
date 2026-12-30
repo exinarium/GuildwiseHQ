@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ORIGIN, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { FakeRunner } from './helpers/fake-runner.ts';
-import { latestInviteToken, messagesTo } from './helpers/mailpit.ts';
+import { invitationCount, latestInviteToken } from './helpers/mailpit.ts';
 import { createWorld, ok, pairWorkstation, type Session, until, type World } from './helpers/world.ts';
 
 /**
@@ -87,7 +87,8 @@ async function freshComputer(label: string): Promise<Session & { ws: string; tok
 
 /** The world's owner invites `u` into organization A; `u` accepts, serving A with `serve`. */
 async function joinA(u: Session, serve: string[]) {
-  const before = (await messagesTo(u.email)).length;
+  // count invitations only: the new-computer notice of the paired computer is no invitation
+  const before = await invitationCount(u.email);
   await ok(
     t.req('POST', '/api/org/invitations', {
       cookie: w.owner.cookie,
