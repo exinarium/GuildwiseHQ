@@ -299,13 +299,9 @@ export const ALLOW: readonly AllowEntry[] = [
   },
   {
     file: 'apps/runner/src/chat/chat.ts',
-    text: 'the organization graph is not available on this workstation',
-    reason: "Answer to the CEO's `aom ceo route`: only the agent reads it",
-  },
-  {
-    file: 'apps/runner/src/chat/chat.ts',
-    text: 'the code graph is not available on this workstation',
-    reason: "Answer to an agent's `aom graph` command: only the agent reads it",
+    text: 'graph is not available on this workstation',
+    reason:
+      "Answers to the CEO's `aom ceo route` and to an agent's `aom graph` command: only the agent reads them",
   },
   {
     file: 'apps/runner/src/chat/chat.ts',
@@ -336,12 +332,8 @@ export const ALLOW: readonly AllowEntry[] = [
   },
   {
     file: 'apps/runner/src/delegate/delegate.ts',
-    text: 'run commands within the limits of your sandbox',
-    reason: "The delegate agent's own instructions: only that agent reads them",
-  },
-  {
-    file: 'apps/runner/src/delegate/delegate.ts',
-    text: 'edit files within the limits of your sandbox',
-    reason: "The delegate agent's own instructions: only that agent reads them",
+    text: 'within the limits of your sandbox',
+    reason:
+      "The delegate agent's own instructions (a writing and a read-only delegate): only that agent reads them",
   },
 ];
