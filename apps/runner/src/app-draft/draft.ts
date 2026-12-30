@@ -49,29 +49,55 @@ export interface AppDraftDeps {
   log?: (line: string) => void;
 }
 
+/** The prompt of the one repair round: the reason the last answer was refused and the answer itself. */
+export function renderAppDraftRepairPrompt(prompt: string, reason: string, lastText: string): string {
+  return [
+    prompt,
+    '',
+    '## Your last answer was refused',
+    `Reason: ${reason}`,
+    'Your last answer:',
+    '```',
+    lastText.slice(-20000),
+    '```',
+    'Repair it and give the whole answer again, ending with the marker line and one JSON object.',
+  ].join('\n');
+}
+
 export async function runAppDraft(
   deps: AppDraftDeps,
   p: AppDraftPayload,
   signal?: AbortSignal,
 ): Promise<AppDraftRunResult> {
-  const r = await runAdaReadOnly(
-    deps,
-    {
-      requestId: p.requestId,
-      agentIdPrefix: 'app-draft',
-      stopTag: 'app_draft',
-      ada: p.ada,
-      instructions: renderAppDraftInstructions(),
-      prompt: renderAppDraftPrompt(p),
-      what: 'an app',
-      defaultTimeoutMs: APP_DRAFT_TIMEOUT_MS,
-    },
-    signal,
-  );
-  if (!r.ok) return failed(p.requestId, r.code, r.message);
-  const result = appDraftResultFromText(p, r.text);
-  if (result.outcome === 'failed') deps.log?.(`app draft ${p.requestId}: ${result.message}`);
-  return result;
+  const total = deps.timeoutMs ?? APP_DRAFT_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const instructions = renderAppDraftInstructions();
+  const basePrompt = renderAppDraftPrompt(p);
+  let prompt = basePrompt;
+  // Two rounds at most: the first answer and one repair with the reason. Both stay inside the one time limit.
+  for (let round = 1; ; round++) {
+    const left = total - (Date.now() - startedAt);
+    const r = await runAdaReadOnly(
+      { ...deps, timeoutMs: round === 1 ? total : left },
+      {
+        requestId: p.requestId,
+        agentIdPrefix: 'app-draft',
+        stopTag: 'app_draft',
+        ada: p.ada,
+        instructions,
+        prompt,
+        what: 'an app',
+        defaultTimeoutMs: APP_DRAFT_TIMEOUT_MS,
+      },
+      signal,
+    );
+    if (!r.ok) return failed(p.requestId, r.code, r.message);
+    const result = appDraftResultFromText(p, r.text);
+    if (result.outcome !== 'failed') return result;
+    deps.log?.(`app draft ${p.requestId}: round ${round}: ${result.message}`);
+    if (result.code !== 'bad_output' || round >= 2 || total - (Date.now() - startedAt) <= 0) return result;
+    prompt = renderAppDraftRepairPrompt(basePrompt, result.message, r.text);
+  }
 }
 
 /** `app.draft`: one run per request id while it is live (a resent command awaits the same run). */

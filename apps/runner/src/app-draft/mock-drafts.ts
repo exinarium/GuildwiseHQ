@@ -9,7 +9,7 @@ import {
 /**
  * Scripted answers of the mock runtime for an app draft (no model). Every answer goes through the same parsing and
  * checking as a real one. Hooks in the description: `[mock:bad-json]`, `[mock:bad-shape]`, `[mock:bad-form]`,
- * `[mock:bad-journey]`, `[mock:empty]`, `[mock:unknown-person]`, `[mock:secret]`, `[mock:vague]`; `[mock:slow]` makes the
+ * `[mock:bad-journey]`, `[mock:empty]`, `[mock:unknown-person]`, `[mock:secret]`, `[mock:vague]`, `[mock:bad-once]` (bad until the repair round); `[mock:slow]` makes the
  * mock wait (see `MockAdapter`).
  */
 export const MOCK_APP_QUESTION = `${PLAN_QUESTION_PREFIX} what the app is for and who uses it.`;
@@ -23,6 +23,8 @@ export function mockAppDraftReply(message: string): string {
   const say = (body: string) => `Here is my draft.\n${APP_DRAFT_JSON_MARKER}\n${body}`;
   if (want.includes('[mock:empty]')) return '';
   if (want.includes('[mock:bad-json]')) return say('this is not json');
+  if (want.includes('[mock:bad-once]') && !message.includes('Your last answer was refused'))
+    return say('this is not json');
   if (want.includes('[mock:bad-shape]')) return say('{"hello":"world"}');
   if (!facts.success) return say('{"hello":"no facts"}');
   if (want.includes('[mock:vague]') && !/Q: /.test(message))

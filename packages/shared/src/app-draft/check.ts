@@ -17,6 +17,24 @@ import {
 
 export type AppDraftParsed = { kind: 'draft'; raw: unknown } | { kind: 'question'; question: string } | null;
 
+/** The first complete `{...}` object of a text (braces inside strings do not count); what follows is ignored. */
+function firstJsonObject(body: string): string | null {
+  const start = body.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < body.length; i++) {
+    const c = body[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return body.slice(start, i + 1);
+  }
+  return null;
+}
+
 /** Reads the last marker block of Ada's answer. A `{"question": "..."}` object is her question. */
 export function parseAppDraftAnswer(text: string): AppDraftParsed {
   const at = text.lastIndexOf(APP_DRAFT_JSON_MARKER);
@@ -24,9 +42,11 @@ export function parseAppDraftAnswer(text: string): AppDraftParsed {
   let body = text.slice(at + APP_DRAFT_JSON_MARKER.length).trim();
   const fence = /^```(?:json)?\s*([\s\S]*?)```/.exec(body);
   if (fence) body = (fence[1] ?? '').trim();
+  const first = firstJsonObject(body);
+  if (first === null) return null;
   let json: unknown;
   try {
-    json = JSON.parse(body);
+    json = JSON.parse(first);
   } catch {
     return null;
   }
@@ -39,6 +59,8 @@ export function parseAppDraftAnswer(text: string): AppDraftParsed {
 
 export type AppDraftCheck = { ok: true; draft: AppDraft } | { ok: false; reason: string };
 
+const DEFAULT_FORM_WAIT = { amount: 7, unit: 'days' } as const;
+const DEFAULT_FORM_REMINDER = { action: 'remind', maxReminders: 3, afterLast: 'escalate' } as const;
 const REFUSED_WAITS = new Set(['webhook']);
 const slug = (id: string): string => id.slice(0, 34);
 export const urlQuestionKey = (stepId: string): string => `text:${slug(stepId)}_url`;
@@ -99,7 +121,12 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
     if (s.kind === 'wait') {
       if (s.waitFor && REFUSED_WAITS.has(s.waitFor.kind))
         return { ok: false, reason: `Step "${s.label}" waits for a web hook, which the draft cannot use.` };
-      if (s.waitFor?.kind === 'form') s.waitFor.formId = facts.formId;
+      if (s.waitFor?.kind === 'form') {
+        s.waitFor.formId = facts.formId;
+        // A wait for a form always has a time limit and a reminder, so a request cannot hang for ever.
+        s.duration ??= DEFAULT_FORM_WAIT;
+        s.onTimeout ??= DEFAULT_FORM_REMINDER;
+      }
     } else if (s.kind === 'gate') {
       if (s.approver?.kind === 'member' && !memberIds.has(s.approver.userId)) delete s.approver;
       if (!s.approver)

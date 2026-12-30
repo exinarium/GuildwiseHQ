@@ -7,7 +7,7 @@ import {
   AppDraftSchema,
   LEAVE_REQUEST_EXAMPLE,
 } from '@aom/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MockAdapter } from '../src/adapters/mock.ts';
 import type { RuntimeAdapter } from '../src/adapters/types.ts';
 import { AppDraftRuns, appDraftResultFromText, runAppDraft } from '../src/app-draft/draft.ts';
@@ -92,6 +92,28 @@ describe('app.draft with the mock runtime', () => {
   ])('%s is a failed answer, never part of a draft', async (_n, hook) => {
     const r = await runAppDraft(setup(), payload(`${LEAVE_REQUEST_EXAMPLE} ${hook}`));
     expect(r).toMatchObject({ outcome: 'failed', code: 'bad_output' });
+  });
+
+  it('a bad first answer is repaired in one more round with the reason', async () => {
+    const r = await runAppDraft(setup(), payload(`${LEAVE_REQUEST_EXAMPLE} [mock:bad-once]`));
+    expect(r.outcome).toBe('draft');
+  });
+
+  it('a bad answer twice is bad_output and there is never a third round', async () => {
+    const deps = setup();
+    const mock = deps.adapters.get('mock') as MockAdapter;
+    const spy = vi.spyOn(mock, 'startChat');
+    const r = await runAppDraft(deps, payload(`${LEAVE_REQUEST_EXAMPLE} [mock:bad-json]`));
+    expect(r).toMatchObject({ outcome: 'failed', code: 'bad_output' });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(String(spy.mock.calls[1]?.[0].message)).toContain('Your last answer was refused');
+  });
+
+  it('a good first answer takes one round only', async () => {
+    const deps = setup();
+    const spy = vi.spyOn(deps.adapters.get('mock') as MockAdapter, 'startChat');
+    await runAppDraft(deps, payload(LEAVE_REQUEST_EXAMPLE));
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it('a runtime that is not set up fails as unavailable', async () => {

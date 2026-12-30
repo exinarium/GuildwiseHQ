@@ -104,6 +104,13 @@ export function sampleAppDraft(description: string, facts: AppDraftFacts): AppDr
   if (ex?.id === 'onboard')
     return {
       ...base,
+      cannotDo: [
+        {
+          limit: 'other',
+          wish: 'A separate check-in form',
+          nearest: 'One app has one form: the check-in step asks for the same form again.',
+        },
+      ],
       name: 'Client onboarding',
       summary: 'A client fills in an intake form, an admin approves, a check-in form follows.',
       form: form('Client intake', [

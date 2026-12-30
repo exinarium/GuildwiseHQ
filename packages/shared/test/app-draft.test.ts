@@ -255,6 +255,39 @@ describe('parseAppDraftAnswer', () => {
   });
 });
 
+describe('parseAppDraftAnswer tolerance', () => {
+  it('ignores a closing brace too many and text after the object', () => {
+    const m = APP_DRAFT_JSON_MARKER;
+    expect(parseAppDraftAnswer(`${m}\n{"a":{"b":"}"}}}`)).toEqual({ kind: 'draft', raw: { a: { b: '}' } } });
+    expect(parseAppDraftAnswer(`${m}\n{"a":1}\nHope this helps {x}`)).toEqual({
+      kind: 'draft',
+      raw: { a: 1 },
+    });
+    expect(parseAppDraftAnswer(`${m}\n{"a":1`)).toBeNull();
+  });
+});
+
+describe('form wait defaults', () => {
+  it('gives a form wait without a duration 7 days and the reminder', () => {
+    const text = APP_DRAFT_EXAMPLES[0]?.text ?? '';
+    const draft = sampleAppDraft(text, FACTS);
+    for (const s of draft.journey.steps)
+      if (s.kind === 'wait' && s.waitFor?.kind === 'form') {
+        delete s.duration;
+        delete s.onTimeout;
+      }
+    const r = checkAppDraft(draft, FACTS, [text]);
+    if (!r.ok) throw new Error(r.reason);
+    const waits = r.draft.journey.steps.filter((s) => s.kind === 'wait' && s.waitFor?.kind === 'form');
+    expect(waits.length).toBeGreaterThan(0);
+    for (const w of waits)
+      expect(w).toMatchObject({
+        duration: { amount: 7, unit: 'days' },
+        onTimeout: { action: 'remind', maxReminders: 3, afterLast: 'escalate' },
+      });
+  });
+});
+
 describe('answers and panels', () => {
   const r = checkAppDraft(sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS), FACTS, texts);
   if (!r.ok) throw new Error(r.reason);
