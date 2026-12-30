@@ -334,6 +334,8 @@ const config = defineConfig({
     // Describe an app: a draft form and journey from one description, drafted on the owner's mock runner; its own owner,
     // organization, project, runner and storage connection.
     { name: 'describe-app', testMatch: 'describe-app.spec.ts', dependencies: ['auth'] },
+    // GWP-893: a filled-in public form starts a journey run or a workflow card (once, within the limit, with the setter's rights).
+    { name: 'form-starts', testMatch: 'form-starts.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },
     // Journey waits, gates and webhooks: its own user, project and mock runner; moves the server's test clock by minutes and hours.
     { name: 'journey-waits', testMatch: 'journey-waits.spec.ts', dependencies: ['auth'] },
