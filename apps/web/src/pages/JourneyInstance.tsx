@@ -85,7 +85,13 @@ export function RecordRename({
         onChange={(e) => setValue(e.target.value)}
         data-testid="record-rename-input"
       />
-      <Button size="sm" type="submit" disabled={!trimmed} loading={rename.isPending} data-testid="record-rename-save">
+      <Button
+        size="sm"
+        type="submit"
+        disabled={!trimmed}
+        loading={rename.isPending}
+        data-testid="record-rename-save"
+      >
         Save
       </Button>
       <Button size="sm" variant="ghost" type="button" onClick={() => setEditing(false)}>

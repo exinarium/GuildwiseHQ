@@ -153,9 +153,9 @@ describe('start a journey', () => {
       pf.api('PATCH', `/api/journey-records/${run.record_id}`, { displayName: '  Ann leave  ' }),
     );
     expect(renamed.displayName).toBe('Ann leave');
-    expect((await pf.api('PATCH', `/api/journey-records/${run.record_id}`, { displayName: ' ' })).status).toBe(
-      400,
-    );
+    expect(
+      (await pf.api('PATCH', `/api/journey-records/${run.record_id}`, { displayName: ' ' })).status,
+    ).toBe(400);
 
     // the browser sends complete again: still one run
     const again = await pf.post(

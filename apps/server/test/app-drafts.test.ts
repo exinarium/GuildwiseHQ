@@ -270,10 +270,15 @@ describe('describe an app: open in designer and make it live', () => {
     const jv = await owner('GET', `/api/journeys/${d.journey_id}`);
     const def = jv.body.definition;
     const first = def.steps.find((s: any) => s.id === def.firstStepId);
-    const waitsForForm = first?.kind === 'wait' && first.waitFor?.kind === 'form' && first.waitFor.formId === d.form_id;
-    const link = await qa('SELECT kind, journey_id, set_by FROM form_start_targets WHERE form_id=$1', [d.form_id]);
+    const waitsForForm =
+      first?.kind === 'wait' && first.waitFor?.kind === 'form' && first.waitFor.formId === d.form_id;
+    const link = await qa('SELECT kind, journey_id, set_by FROM form_start_targets WHERE form_id=$1', [
+      d.form_id,
+    ]);
     expect(live.body.startsJourney ?? false).toBe(waitsForForm);
-    expect(link).toEqual(waitsForForm ? [{ kind: 'journey', journey_id: d.journey_id, set_by: w.owner.id }] : []);
+    expect(link).toEqual(
+      waitsForForm ? [{ kind: 'journey', journey_id: d.journey_id, set_by: w.owner.id }] : [],
+    );
     if (waitsForForm) expect(jv.body.startedByForms.map((f: any) => f.formId)).toEqual([d.form_id]);
     const [j] = await qa('SELECT created_by FROM journey_versions WHERE journey_id=$1 LIMIT 1', [
       d.journey_id,
