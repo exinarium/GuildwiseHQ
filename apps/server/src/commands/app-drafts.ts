@@ -393,9 +393,9 @@ export async function answerAppDraft(
     assertEditable(d, input.version);
     const exchanges = [...(d.exchanges as PlanExchange[])];
     if (d.state === 'question') {
-      // Ada's own question about a description too vague to draft: text only, and it redrafts.
+      // The drafting question about a description too vague to draft: text only, and it redrafts.
       if (input.answer.kind !== 'text' || !d.question)
-        throw conflict('draft_not_question', 'Ada did not ask a question');
+        throw conflict('draft_not_question', 'there is no question to answer');
       exchanges.push({ question: d.question as string, answer: input.answer.text });
       if (exchanges.length > MAX_EXCHANGES) throw unprocessable('too_many_questions', 'too many questions');
       await exec(db, 'UPDATE app_drafts SET exchanges=$2 WHERE id=$1', [id, JSON.stringify(exchanges)]);
