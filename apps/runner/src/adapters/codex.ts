@@ -114,6 +114,7 @@ import {
 import { withLoginLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';
 import { SECRET_FILE_GLOBS } from './read-only-dirs.ts';
+import { START_FAILURE, startFailure } from './start-failure.ts';
 import type {
   AccountGate,
   ChatStartInput,
@@ -1497,7 +1498,11 @@ export class CodexAdapter implements RuntimeAdapter {
   private boxCli(): HarnessBoxCli {
     const key = (input: ShiftStartInput | ChatStartInput) => {
       const k = this.devopsKey(input.orgId);
-      if (!k) throw new Error('the safety box for DevOps cannot start on this computer: no OpenAI key');
+      if (!k)
+        throw startFailure(
+          START_FAILURE.apiKey,
+          'the safety box for DevOps cannot start on this computer: no OpenAI key',
+        );
       return k;
     };
     return {
@@ -1700,9 +1705,11 @@ export class CodexAdapter implements RuntimeAdapter {
   private async assertCanRun(account?: string): Promise<void> {
     await this.dropCopiesIfSignedOut(account);
     const sb = await this.probeSandbox();
-    if (!sb.ok) throw new Error(`the Codex sandbox is unavailable: ${sb.reason}`);
+    if (!sb.ok)
+      throw startFailure(START_FAILURE.privateSpace, `the Codex sandbox is unavailable: ${sb.reason}`);
     if (this.loginState(account) === 'expired')
-      throw new Error(
+      throw startFailure(
+        this.cfg.authMode === 'api_key' ? START_FAILURE.apiKey : START_FAILURE.signIn,
         this.cfg.authMode === 'api_key'
           ? 'Codex has no API key: set runtimes.codex.apiKey in the Guildwise app config'
           : account && account !== 'main'
@@ -1738,7 +1745,10 @@ export class CodexAdapter implements RuntimeAdapter {
         if (!main && this.host.accounts?.registered(account as string) === false) {
           // removed while this start waited for the lock: no copy of it is made, and none stays
           removeHomeCopiesLocked('codex', codexHome);
-          throw new Error(`Codex account ${account} is not set up on this computer`);
+          throw startFailure(
+            START_FAILURE.accountMissing,
+            `Codex account ${account} is not set up on this computer`,
+          );
         }
         if (main && this.paths && mainSignedOut('codex', src)) {
           // signed out: no agent keeps a copy of the old login
@@ -2238,10 +2248,15 @@ export class CodexAdapter implements RuntimeAdapter {
   ): Promise<RuntimeSession> {
     const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
     const sb = seatbelt ? this.seatbeltProbe() : await this.probeSandbox();
-    if (!sb.ok) throw new Error(`the Codex sandbox is unavailable: ${sb.reason}`);
+    if (!sb.ok)
+      throw startFailure(START_FAILURE.privateSpace, `the Codex sandbox is unavailable: ${sb.reason}`);
     await this.dropCopiesIfSignedOut(input.account);
     const sel = this.authSelection(input.orgId, input.account);
-    if (sel.via === 'none') throw new Error(sel.reason);
+    if (sel.via === 'none')
+      throw startFailure(
+        this.cfg.authMode === 'api_key' ? START_FAILURE.apiKey : START_FAILURE.signIn,
+        sel.reason,
+      );
     // macOS has no second sandbox for the shell: the login file would be readable by the agent's commands
     if (seatbelt && sel.via === 'login')
       throw new Error(

@@ -82,7 +82,11 @@ export const SCOPE: Scope = {
     'apps/runner/src/shifts/supervisor.ts',
     'apps/runner/src/sandbox/path-limited.ts',
     'apps/runner/src/health/role-smoke.ts',
-    { path: 'apps/runner/src/ceo/turn-files.ts', only: ['composeOwnerMessage', 'composeTurnMessage'] },
+    // the turn files a chat start writes too; floorDenies/floorSpellings are permission patterns no person reads
+    {
+      path: 'apps/runner/src/ceo/turn-files.ts',
+      only: ['composeOwnerMessage', 'composeTurnMessage', 'turnDirOf', 'writeTurnFiles', 'removeTurnDir'],
+    },
     'apps/runner/src/adapters/codex.ts',
     'apps/runner/src/adapters/gemini.ts',
     'apps/runner/src/adapters/opencode.ts',
@@ -137,6 +141,20 @@ export const SCOPE: Scope = {
     // the Guildwise app: chat errors and delegate results shown in a conversation
     'apps/runner/src/chat/chat.ts',
     'apps/runner/src/delegate/delegate.ts',
+    // the Guildwise app: what a chat turn start can throw (adapter texts thrown then reach the conversation only through
+    // chat/start-error.ts; the adapters themselves are in scope above)
+    'apps/runner/src/chat/start-error.ts',
+    'apps/runner/src/adapters/start-failure.ts',
+    'apps/runner/src/sandbox/sandbox.ts',
+    'apps/runner/src/adapters/sandbox-placeholders.ts',
+    'apps/runner/src/ceo/conversation-dir.ts',
+    'apps/runner/src/ceo/profile.ts',
+    'apps/runner/src/toolchain/ensure-lock.ts',
+    {
+      path: 'apps/runner/src/read-repos.ts',
+      only: ['resolveReadRepos', 'resolveOrgFolderRepos', 'openable'],
+    },
+    'apps/runner/src/vaults/context.ts',
     // server: status, run history and Desk texts people read
     'apps/server/src/commands/agent-test-runs.ts',
     'apps/server/src/commands/integrations.ts',
@@ -335,5 +353,16 @@ export const ALLOW: readonly AllowEntry[] = [
     text: 'within the limits of your sandbox',
     reason:
       "The delegate agent's own instructions (a writing and a read-only delegate): only that agent reads them",
+  },
+  {
+    file: 'apps/runner/src/adapters/sandbox-placeholders.ts',
+    text: 'runner:',
+    reason:
+      "Hold tag of the Guildwise app's own git work in a working folder, compared in code and never shown",
+  },
+  {
+    file: 'apps/runner/src/sandbox/sandbox.ts',
+    text: 'not added to the sandbox write list',
+    reason: "A line in the Guildwise app's log on that computer: only the log reads it, never a conversation",
   },
 ];

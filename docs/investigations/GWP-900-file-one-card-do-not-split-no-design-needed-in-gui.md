@@ -420,6 +420,40 @@ from `owner-helpers.ts`, and `h.server.waitFor('chat.error', ...)`).
 - **Size**: a new module, adapter codes in four files, scope entries, three web cases and about eight test groups,
   across the runner, shared and web packages.
 
+## As built (inventory re-checked on `ea0d5b02d`)
+
+Every row of F3 that ends in U shows `START_ERROR_TEXT.unknown` and logs the original with `log.error`; the rows below
+got a code at the throw (message unchanged) and show the named text.
+
+| Thrower | File | Text today (unchanged) | Code | Conversation text |
+|---|---|---|---|---|
+| `account()` | adapters/claude-code.ts | `account_missing:{key}` | `account_missing` | `accountMissing` |
+| `assertClaudeSignIn` | adapters/claude-code.ts | `claude_not_signed_in: this computer has no Claude sign-in; ...` | `ai_not_signed_in` | `signIn(tool)` |
+| `assertCanRun` | adapters/claude-code.ts | the Claude Code sandbox is unavailable: {reason} | `private_space_unavailable` | `privateSpace(tool)` |
+| `assertBox`, boxed DevOps starts (bwrap, harness, devops box, macOS box) | adapters/claude-code.ts | the safety box for DevOps / the DevOps safety box cannot start on this computer: {reason} | `private_space_unavailable` | `privateSpace(tool)` |
+| `startOwnerTurn` box | adapters/claude-code.ts | the safety box for a full-power turn cannot start on this computer: {missing} | `private_space_unavailable` | `privateSpace(tool)` |
+| `NEEDS_API_KEY` (box credential, read box, owner turn) | adapters/claude-code.ts | needs an API key for DevOps on this computer (...) | `api_key_missing` | `apiKey` |
+| `backendSession` no credential | adapters/claude-code.ts | {backend} is not set up on this computer / has no account {a} on this computer | `api_key_missing` / `account_missing` | `apiKey` / `accountMissing` |
+| DevOps key | adapters/codex.ts, gemini.ts | the safety box for DevOps cannot start on this computer: no OpenAI / Google Gemini key | `api_key_missing` | `apiKey` |
+| `assertCanRun`, `runHarness` private space | adapters/codex.ts | the Codex sandbox is unavailable: {reason} | `private_space_unavailable` | `privateSpace(tool)` |
+| `assertCanRun` login expired, `authSelection` none | adapters/codex.ts | Codex is not signed in / account not signed in / has no API key | `ai_not_signed_in` (`api_key_missing` in API key mode) | `signIn(tool)` / `apiKey` |
+| account removed during start | adapters/codex.ts, gemini.ts | {Tool} account {a} is not set up on this computer | `account_missing` | `accountMissing` |
+| sandbox, `authSelection` none | adapters/gemini.ts | the Gemini CLI sandbox is unavailable / `sel.reason` | `private_space_unavailable` / `ai_not_signed_in` (`api_key_missing` in API key mode) | as named |
+| `startChat` sandbox, `providerOf` | adapters/opencode.ts | the opencode sandbox is unavailable / {provider} is not set up on this computer | `private_space_unavailable` / `api_key_missing` | as named |
+| `*_role_refused` (all adapters) | adapters/*.ts | `runtime_role_refused: ...`, `codex_role_refused: ...` | code in the message (compared by discovery) | `<code>: roleRefused(tool)` |
+| Node system errors (ENOSPC) | any file of F3 | system message with a path | `code` ENOSPC | `diskFull` |
+| Everything else (ENOENT, EACCES, `could not start ...`, `RealClaudeBlockedError`, backend start failures) | F3 | as in F3 | none | `unknown` |
+
+Codes checked (AC 2): the server's `applyError`/`applyCeoError` (`cancelled`), `isTransientTurnError` (`TURN_DROPPED`,
+`TURN_DROPPED_BEFORE`), `isFinalFailure` (`cancel`, `runner_too_old`, `codex_role_refused`, `runtime_role_refused`,
+`provider_cap_reached`; the test in `apps/runner/test/start-error.test.ts` reads this regex and compares it with
+`COMPARED_CODES`), the web's `chatErrorText` (now `CHAT_ERROR_CODES`) and `MessageList` (`cancelled`). None changed;
+`account_missing` is compared only in a shift's `runtime_unavailable` detail, which this card does not touch.
+
+Scope (D4): `turn-files.ts` keeps an `only:` entry, now with `turnDirOf`, `writeTurnFiles` and `removeTurnDir` added:
+`floorDenies`/`floorSpellings` hold permission patterns (`*aom-runner*`) that no person reads. Two ALLOW entries: the
+`runner:` hold tag (sandbox-placeholders.ts) and the pnpm lock log line (sandbox.ts, existing tests read it); cap 18.
+
 ## Follow-ups (outside this card)
 
 - `checkOrgSourceFolder` (apps/runner/src/read-repos.ts) sends "the runner's data directory" and "the runner's
