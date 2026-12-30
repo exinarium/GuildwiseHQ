@@ -188,7 +188,7 @@ export async function getFormStart(ctx: Ctx, who: Who, formId: string): Promise<
   await loadForm(ctx.pool, who.orgId, formId);
   const t = await one(
     ctx.pool,
-    `SELECT t.*, j.name AS journey_name, p.name AS project_name, u.name AS set_by_name
+    `SELECT t.*, j.name AS journey_name, p.name AS project_name, u.display_name AS set_by_name
        FROM form_start_targets t
        LEFT JOIN journeys j ON j.id = t.journey_id
        LEFT JOIN projects p ON p.id = t.project_id
