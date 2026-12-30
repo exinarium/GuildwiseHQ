@@ -4,7 +4,7 @@
  */
 import { validateFormDefinition } from '../forms/definition.ts';
 import { JourneyDefinitionSchema, type JourneyStep } from '../journeys/schema.ts';
-import type { TimeoutAction } from '../journeys/steps-wait.ts';
+import type { JourneyApprover, TimeoutAction } from '../journeys/steps-wait.ts';
 import { validateJourney } from '../journeys/validate.ts';
 import { planTextHasSecret } from '../projects/plan.ts';
 import { APP_DRAFT_JSON_MARKER, type AppDraftFacts } from './run.ts';
@@ -92,8 +92,8 @@ const EXCUSE: Record<string, (q: AppDraftQuestion, stepId: string) => boolean> =
 
 /**
  * Checks and normalises a raw draft. `userTexts` is everything the owner wrote (description, tweaks, answers): a web
- * hook address is kept only when it is one whole address in them. Web hook headers and credentials, and escalations to
- * a member the organisation does not have, are dropped.
+ * hook address is kept only when it is one whole address in them. Web hook headers and credentials, a form logo image,
+ * a workflow step's playbook, and escalations to a member the organisation does not have, are dropped.
  */
 export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: string[]): AppDraftCheck {
   const shape = AppDraftSchema.safeParse(raw);
@@ -150,6 +150,8 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
       if (!s.approver)
         ask({ kind: 'approver', key: `approver:${s.id}`, stepId: s.id, text: `Who decides "${s.label}"?` });
     } else if (s.kind === 'workflow') {
+      // A playbook is never the draft's to choose: the owner picks it in the journey designer.
+      delete s.playbook;
       if (s.workflowKey && !workflowKeys.has(s.workflowKey)) s.workflowKey = null;
       if (!s.workflowKey)
         ask({
@@ -177,6 +179,8 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
   // Storage is never guessed: no destination is ever set by the model.
   formDef.settings.answersDestination.connectionId = null;
   for (const f of formDef.fields) if (f.type === 'file') f.destination.connectionId = null;
+  // A logo image is never the draft's to choose: the owner adds it in the form designer.
+  formDef.settings.logo = null;
   ask({ kind: 'storage', key: 'storage', text: 'Where should the answers be kept?' });
 
   const all = [...questions.values()];
@@ -255,32 +259,47 @@ const hostOf = (url: string): string => {
   }
 };
 
+/** Who approves, in words: "Not chosen yet" when nobody is set. */
+export function approverName(a: JourneyApprover | undefined, members: AppDraftNames['members']): string {
+  if (!a) return 'Not chosen yet';
+  if (a.kind === 'org_owner') return 'Owner';
+  if (a.kind === 'org_role') return a.role === 'owner' ? 'Owner' : 'Admins';
+  if (a.kind === 'project_owner') return 'Project owner';
+  return members.find((m) => m.userId === a.userId)?.name ?? 'A member';
+}
+
+export type WhoDoesWhatKind = 'person' | 'role' | 'workflow' | 'computer' | 'unset';
+export interface WhoDoesWhatRow {
+  kind: WhoDoesWhatKind;
+  who: string;
+  what: string;
+}
+
 /** "Who does what", derived from the draft; never model text. */
-export function whoDoesWhat(draft: AppDraft, names: AppDraftNames): { who: string; what: string }[] {
-  const out: { who: string; what: string }[] = [];
+export function whoDoesWhat(draft: AppDraft, names: AppDraftNames): WhoDoesWhatRow[] {
+  const out: WhoDoesWhatRow[] = [];
   for (const s of draft.journey.steps) {
     if (s.kind === 'wait' && s.waitFor?.kind === 'form') {
-      out.push({ who: 'Project owner', what: 'sends the form link (Desk task)' });
-      out.push({ who: 'The person on the record', what: `fills in ${draft.form.settings.title}` });
+      out.push({ kind: 'role', who: 'Project owner', what: 'sends the form link (Desk task)' });
+      out.push({
+        kind: 'person',
+        who: 'The person on the record',
+        what: `fills in ${draft.form.settings.title}`,
+      });
     } else if (s.kind === 'gate') {
       const a = s.approver;
-      const who = !a
-        ? 'Not chosen yet'
-        : a.kind === 'org_owner'
-          ? 'Owner'
-          : a.kind === 'org_role'
-            ? a.role === 'owner'
-              ? 'Owner'
-              : 'Admins'
-            : a.kind === 'project_owner'
-              ? 'Project owner'
-              : (names.members.find((m) => m.userId === a.userId)?.name ?? 'A member');
-      out.push({ who, what: s.question?.trim() || s.label });
+      const kind: WhoDoesWhatKind = !a ? 'unset' : a.kind === 'member' ? 'person' : 'role';
+      out.push({ kind, who: approverName(a, names.members), what: s.question?.trim() || s.label });
     } else if (s.kind === 'workflow') {
       const w = s.workflowKey ? names.workflows.find((x) => x.key === s.workflowKey)?.name : undefined;
-      out.push({ who: w ?? 'Workflow not chosen yet', what: `works the card "${s.label}"` });
+      out.push({
+        kind: 'workflow',
+        who: w ?? 'Workflow not chosen yet',
+        what: `works the card "${s.label}"`,
+      });
     } else if (s.kind === 'webhook_call') {
       out.push({
+        kind: 'computer',
         who: names.computerName ?? 'Your computer',
         what: s.url ? `calls ${hostOf(s.url)}` : `calls an address (not given yet)`,
       });
@@ -289,14 +308,43 @@ export function whoDoesWhat(draft: AppDraft, names: AppDraftNames): { who: strin
   return out;
 }
 
-/** "Cards and screens", derived from the draft. No data table, no phone line: those do not exist. */
-export function cardsAndScreens(draft: AppDraft): string[] {
-  const out = [`Form page: ${draft.form.settings.title}`];
+export type CardsAndScreensKind = 'form' | 'desk_task' | 'desk_question' | 'card' | 'run';
+export interface CardsAndScreensRow {
+  kind: CardsAndScreensKind;
+  name: string;
+  what: string;
+}
+
+/** "Cards and screens", each with what it is for. No data table, no phone line: those do not exist. */
+export function cardsAndScreenRows(draft: AppDraft): CardsAndScreensRow[] {
+  const out: CardsAndScreensRow[] = [
+    { kind: 'form', name: `Form page: ${draft.form.settings.title}`, what: 'Where people send a request' },
+  ];
   for (const s of draft.journey.steps) {
-    if (s.kind === 'wait' && s.waitFor?.kind === 'form') out.push('Desk task: send the form link');
-    else if (s.kind === 'gate') out.push(`Desk question: ${s.question?.trim() || s.label}`);
-    else if (s.kind === 'workflow') out.push(`Card on the board: ${s.label}`);
+    if (s.kind === 'wait' && s.waitFor?.kind === 'form')
+      out.push({
+        kind: 'desk_task',
+        name: 'Desk task: send the form link',
+        what: 'Tells the project owner to send the link',
+      });
+    else if (s.kind === 'gate')
+      out.push({
+        kind: 'desk_question',
+        name: `Desk question: ${s.question?.trim() || s.label}`,
+        what: 'Asks the approver to decide',
+      });
+    else if (s.kind === 'workflow')
+      out.push({
+        kind: 'card',
+        name: `Card on the board: ${s.label}`,
+        what: 'A workflow works it on the board',
+      });
   }
-  out.push('Run page: follow each request');
+  out.push({ kind: 'run', name: 'Run page: follow each request', what: 'Shows where each request is' });
   return out;
+}
+
+/** "Cards and screens", derived from the draft: the names of `cardsAndScreenRows`. */
+export function cardsAndScreens(draft: AppDraft): string[] {
+  return cardsAndScreenRows(draft).map((r) => r.name);
 }

@@ -2,11 +2,30 @@ import {
   type AppDraftAnswer,
   type AppDraftDto,
   type AppDraftQuestion,
+  type CardsAndScreensKind,
   cannotDoNearest,
-  cardsAndScreens,
+  cardsAndScreenRows,
+  type JourneyStep,
+  type WhoDoesWhatKind,
   whoDoesWhat,
 } from '@aom/shared';
-import { useState } from 'react';
+import {
+  Bot,
+  CircleHelp,
+  ClipboardList,
+  Hourglass,
+  Inbox,
+  Laptop,
+  type LucideIcon,
+  Route,
+  SquareKanban,
+  User,
+  UserCheck,
+  Users,
+  Webhook,
+  Workflow,
+} from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { errorMessage } from '../../api/client.ts';
 import {
@@ -18,8 +37,9 @@ import {
   useRetryAppDraft,
   useTweakAppDraft,
 } from '../../api/queries/app-drafts.ts';
+import { useCeoName } from '../../components/ceo/useCeoName.ts';
+import { FormRenderer } from '../../components/forms/FormRenderer.tsx';
 import {
-  Badge,
   Button,
   Callout,
   Dialog,
@@ -31,7 +51,58 @@ import {
   TextArea,
   TextInput,
 } from '../../components/ui.tsx';
-import { failureText, fieldTypeWord, stepKindWord, W } from './words.ts';
+import { failureText, stepKindWord, stepLine, W } from './words.ts';
+
+const STEP_ICON: Record<string, LucideIcon> = {
+  gate: UserCheck,
+  wait: Hourglass,
+  workflow: Workflow,
+  webhook_call: Webhook,
+};
+const stepIcon = (s: JourneyStep): LucideIcon =>
+  s.kind === 'wait' && s.waitFor?.kind === 'form' ? ClipboardList : (STEP_ICON[s.kind] ?? CircleHelp);
+const WHO_ICON: Record<WhoDoesWhatKind, LucideIcon> = {
+  person: User,
+  role: Users,
+  workflow: Bot,
+  computer: Laptop,
+  unset: CircleHelp,
+};
+const SCREEN_ICON: Record<CardsAndScreensKind, LucideIcon> = {
+  form: ClipboardList,
+  desk_task: Inbox,
+  desk_question: Inbox,
+  card: SquareKanban,
+  run: Route,
+};
+const upperFirst = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** One line of a panel list: an icon, the name, and a small line under it. */
+function PanelRow({
+  icon: Icon,
+  first,
+  line,
+  children,
+  ...rest
+}: {
+  icon: LucideIcon;
+  first: ReactNode;
+  line: ReactNode;
+  children?: ReactNode;
+  'data-testid'?: string;
+  'data-kind'?: string;
+}) {
+  return (
+    <li className="flex min-w-0 items-start gap-3 border-line px-4 py-3 not-first:border-t" {...rest}>
+      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted" />
+      {children}
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <p className="text-sm font-medium text-fg">{first}</p>
+        <div className="text-xs text-muted">{line}</div>
+      </div>
+    </li>
+  );
+}
 
 /** What an answered question says in words: the choice that was made. */
 function answerWords(a: AppDraftAnswer, dto: AppDraftDto): string {
@@ -187,6 +258,7 @@ export function AppDraftPage() {
   const [reply, setReply] = useState('');
   const [changing, setChanging] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const ceoName = useCeoName();
   if (q.isLoading) return <Spinner />;
   if (q.error || !q.data) return <ErrorBox error={q.error} />;
   const d = q.data;
@@ -198,13 +270,14 @@ export function AppDraftPage() {
     if (d.state === 'drafting')
       return (
         <Callout tone="info" data-testid="state-drafting">
-          Ada is drafting on {computer}…{' '}
+          {W.drafting(ceoName, computer)}{' '}
           {d.phase === 'received' ? 'Your computer has the request.' : 'Sending the request.'}
         </Callout>
       );
     if (d.state === 'question')
       return (
-        <Callout tone="info" data-testid="state-question" title={d.question ?? ''}>
+        <Callout tone="info" data-testid="state-question" title={W.asks(ceoName)}>
+          <p data-testid="question-text">{d.question ?? ''}</p>
           <div className="flex items-end gap-2">
             <TextInput
               label="Your answer"
@@ -255,7 +328,7 @@ export function AppDraftPage() {
             </div>
           }
         >
-          {failureText(d.failure, computer)}
+          {failureText(d.failure, computer, ceoName)}
           {retry.error && (
             <p className="mt-2" role="alert" data-testid="retry-error">
               {errorMessage(retry.error)}
@@ -360,16 +433,18 @@ export function AppDraftPage() {
         <AnsweredQuestions dto={d} changing={changing} onChange={setChanging} />
       )}
       {draft && d.state === 'ready' && d.open.length > 0 && (
-        <section className="my-4" data-testid="needs-answer">
-          <h2 className="mb-2 font-semibold">{W.needsAnswer}</h2>
-          <ul className="space-y-3">
-            {d.open.map((qq) => (
-              <li key={qq.key} data-testid={`question-${qq.key}`}>
-                <QuestionControl q={qq} dto={d} />
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Callout tone="warning" className="my-4">
+          <section data-testid="needs-answer">
+            <h2 className="mb-2 font-semibold">{W.needsAnswer}</h2>
+            <ul className="space-y-3">
+              {d.open.map((qq) => (
+                <li key={qq.key} data-testid={`question-${qq.key}`}>
+                  <QuestionControl q={qq} dto={d} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        </Callout>
       )}
       {draft && (
         <>
@@ -384,38 +459,30 @@ export function AppDraftPage() {
           )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2" data-testid="panels">
             <Panel
-              title="The form"
+              title={`Form: ${draft.form.settings.title}`}
               actions={
                 d.opened.formId ? (
                   <Link className="underline" to={`/forms/${d.opened.formId}`}>
                     {W.inDesigner}
                   </Link>
+                ) : d.state === 'ready' ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    data-testid="open-form"
+                    loading={open.isPending}
+                    onClick={() => open.mutate('form', { onSuccess: (r) => navigate(`/forms/${r.id}`) })}
+                  >
+                    Open form designer
+                  </Button>
                 ) : undefined
               }
             >
-              <ul className="space-y-1">
-                {draft.form.fields.map((f) => (
-                  <li key={f.id}>
-                    {f.label} <Badge>{fieldTypeWord(f.type)}</Badge>
-                    {f.required ? ' *' : ''}
-                  </li>
-                ))}
-              </ul>
-              {d.state === 'ready' && !d.opened.formId && (
-                <Button
-                  className="mt-2"
-                  size="sm"
-                  variant="secondary"
-                  data-testid="open-form"
-                  loading={open.isPending}
-                  onClick={() => open.mutate('form', { onSuccess: (r) => navigate(`/forms/${r.id}`) })}
-                >
-                  Open form designer
-                </Button>
-              )}
+              <FormRenderer definition={draft.form} mode="readonly" />
             </Panel>
             <Panel
-              title="The journey steps"
+              title="Journey"
+              padding="none"
               actions={
                 d.opened.journeyId ? (
                   <Link className="underline" to={`/journeys/${d.opened.journeyId}`}>
@@ -424,32 +491,47 @@ export function AppDraftPage() {
                 ) : undefined
               }
             >
-              <ol className="list-decimal space-y-1 pl-5">
-                {draft.journey.steps.map((s) => (
-                  <li key={s.id}>
-                    {s.label} <Badge>{stepKindWord(s.kind)}</Badge>
-                    {s.kind === 'webhook_call' && s.url ? (
-                      <div className="break-all text-xs" data-testid={`step-url-${s.id}`}>
-                        {W.sendsTo} {s.url}
-                      </div>
-                    ) : null}
-                  </li>
+              <ol>
+                {draft.journey.steps.map((s, i) => (
+                  <PanelRow
+                    key={s.id}
+                    icon={stepIcon(s)}
+                    data-testid={`journey-step-${s.id}`}
+                    data-kind={s.kind}
+                    first={`${i + 1}. ${s.label}`}
+                    line={
+                      <span data-testid={`step-line-${s.id}`}>
+                        {s.kind === 'webhook_call' && s.url ? (
+                          <span className="break-all" data-testid={`step-url-${s.id}`}>
+                            {stepLine(s, d.choices)}
+                          </span>
+                        ) : (
+                          stepLine(s, d.choices)
+                        )}
+                      </span>
+                    }
+                  >
+                    <span className="sr-only">{stepKindWord(s.kind)}</span>
+                  </PanelRow>
                 ))}
               </ol>
             </Panel>
-            <Panel title="Who does what">
-              <ul className="space-y-1">
+            <Panel title="Who does what" padding="none">
+              <ul>
                 {whoDoesWhat(draft, names).map((r) => (
-                  <li key={`${r.who}-${r.what}`}>
-                    <strong>{r.who}</strong>: {r.what}
-                  </li>
+                  <PanelRow
+                    key={`${r.who}-${r.what}`}
+                    icon={WHO_ICON[r.kind]}
+                    first={r.who}
+                    line={upperFirst(r.what)}
+                  />
                 ))}
               </ul>
             </Panel>
-            <Panel title="Cards and screens">
-              <ul className="space-y-1">
-                {cardsAndScreens(draft).map((c) => (
-                  <li key={c}>{c}</li>
+            <Panel title="Cards and screens" padding="none">
+              <ul>
+                {cardsAndScreenRows(draft).map((c) => (
+                  <PanelRow key={c.name} icon={SCREEN_ICON[c.kind]} first={c.name} line={c.what} />
                 ))}
               </ul>
             </Panel>

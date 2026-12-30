@@ -1,4 +1,11 @@
-import { APP_DRAFT_LIMITS, CANNOT_DO_YET, type PlanFailure } from '@aom/shared';
+import {
+  APP_DRAFT_LIMITS,
+  type AppDraftNames,
+  approverName,
+  CANNOT_DO_YET,
+  type JourneyStep,
+  type PlanFailure,
+} from '@aom/shared';
 
 /** The words of Describe an app. */
 export const W = {
@@ -34,6 +41,11 @@ export const W = {
   discardAsk: 'Discard this draft? Nothing was made live, so nothing else is removed.',
   answerRefused: 'That answer was not accepted',
   addStorage: 'Add a storage connection first',
+  notChosen: 'Not chosen yet',
+  noAddress: 'Address not given yet',
+  /** The CEO drafts the app: the name is the one the organization gave its CEO. */
+  drafting: (name: string, computer: string) => `${name} is drafting on ${computer}…`,
+  asks: (name: string) => `${name} asks:`,
   limits: APP_DRAFT_LIMITS,
 } as const;
 
@@ -71,7 +83,33 @@ export const fieldTypeWord = (t: string): string => FIELD_TYPES[t] ?? words(t);
 export const stepKindWord = (k: string): string => STEP_KINDS[k] ?? words(k);
 export const draftStateWord = (s: string): string => DRAFT_STATES[s] ?? words(s);
 
-export const failureText = (f: PlanFailure | null, computer: string): string => {
+const UNIT_WORDS: Record<string, [string, string]> = {
+  minutes: ['minute', 'minutes'],
+  hours: ['hour', 'hours'],
+  days: ['day', 'days'],
+  weeks: ['week', 'weeks'],
+};
+/** "1 day", "2 days", "3 hours". */
+export const durationWords = (d: { amount: number; unit: string }): string => {
+  const [one, many] = UNIT_WORDS[d.unit] ?? [d.unit, d.unit];
+  return `${d.amount} ${d.amount === 1 ? one : many}`;
+};
+
+/** The small second line of a journey step: who approves, how long it waits, which workflow, or the address. */
+export const stepLine = (s: JourneyStep, names: Pick<AppDraftNames, 'members' | 'workflows'>): string => {
+  if (s.kind === 'gate') return approverName(s.approver, names.members);
+  if (s.kind === 'wait') {
+    if (s.waitFor?.kind === 'form')
+      return s.duration ? `Waits for the form, up to ${durationWords(s.duration)}` : 'Waits for the form';
+    return s.duration ? `Waits ${durationWords(s.duration)}` : 'Waits until the condition is met';
+  }
+  if (s.kind === 'workflow')
+    return (s.workflowKey && names.workflows.find((w) => w.key === s.workflowKey)?.name) || W.notChosen;
+  if (s.kind === 'webhook_call') return s.url ? `${W.sendsTo} ${s.url}` : W.noAddress;
+  return stepKindWord(s.kind);
+};
+
+export const failureText = (f: PlanFailure | null, computer: string, ceoName: string): string => {
   switch (f) {
     case 'offline':
       return `${computer} is offline. Your description is saved.`;
@@ -86,7 +124,7 @@ export const failureText = (f: PlanFailure | null, computer: string): string => 
     case 'usage_limit':
       return 'The AI plan has reached its limit. Try again later.';
     case 'ada_paused':
-      return 'Ada is paused. Resume her to draft.';
+      return `${ceoName} is paused. Start ${ceoName} again on the Team page, then try again.`;
     default:
       return 'Drafting did not work. Nothing was created.';
   }

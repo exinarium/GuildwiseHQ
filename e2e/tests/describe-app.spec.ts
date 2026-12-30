@@ -269,7 +269,7 @@ test('Draft the app goes to the owner computer: the drafting state shows, then t
   await expect(page.getByTestId('open-journey')).toHaveText('Open in designer');
   await expect(page.getByTestId('make-live')).toHaveText('Make it live');
   const panels = page.getByTestId('panels');
-  for (const t of ['The form', 'The journey steps', 'Who does what', 'Cards and screens'])
+  for (const t of ['Form: Leave request', 'Journey', 'Who does what', 'Cards and screens'])
     await expect(panels.getByText(t, { exact: true })).toBeVisible();
   // no panel for what does not exist
   await expect(panels.getByText(/data table/i)).toHaveCount(0);
@@ -548,7 +548,7 @@ for (const [hook, why] of [
     await expect(page.getByTestId('app-draft-page')).toHaveAttribute('data-state', 'failed', {
       timeout: 60_000,
     });
-    const d = await getDraft(id);
+    const d = await draftIn(id, 'failed');
     expect(d.failure).toBe('bad_output');
     expect(d.draft).toBeNull();
     expect(await formsOf()).toBe(formsBefore);
@@ -613,7 +613,7 @@ test.describe('on a phone', () => {
       timeout: 60_000,
     });
     const panels = phone.getByTestId('panels');
-    for (const t of ['The form', 'The journey steps', 'Who does what', 'Cards and screens'])
+    for (const t of ['Form: Leave request', 'Journey', 'Who does what', 'Cards and screens'])
       await expect(panels.getByText(t, { exact: true })).toBeVisible();
     // stacked: one column, no sideways scrolling
     const xs = await panels
@@ -641,6 +641,39 @@ test.describe('on a phone', () => {
     expect(left).toHaveLength(0);
     await phone.context().close();
   });
+
+  for (const width of [1280, 375]) {
+    test(`both pages fit ${width} px: no sideways scroll, the buttons are reachable, screenshots`, async ({
+      browser,
+    }, testInfo) => {
+      const view = await newPage(browser, { width, height: width === 375 ? 812 : 900 });
+      const noSideways = () =>
+        view.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+      await view.goto('/apps/describe');
+      await expect(view.getByRole('heading', { name: 'What should the app do?' })).toBeVisible();
+      await view.getByTestId('example-quote').click();
+      expect(await noSideways()).toBe(true);
+      for (const b of ['from-template', 'draft-the-app']) {
+        const box = await view.getByTestId(b).boundingBox();
+        expect(box, b).not.toBeNull();
+        expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width + 1);
+      }
+      await view.screenshot({ path: testInfo.outputPath(`first-page-${width}.png`), fullPage: true });
+      const id = await describeIt(view, LEAVE);
+      await expect(view.getByTestId('app-draft-page')).toHaveAttribute('data-state', 'ready', {
+        timeout: 60_000,
+      });
+      expect(await noSideways()).toBe(true);
+      for (const b of ['discard', 'tweak', 'open-journey', 'make-live']) {
+        const box = await view.getByTestId(b).boundingBox();
+        expect(box, b).not.toBeNull();
+        expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width + 1);
+      }
+      await view.screenshot({ path: testInfo.outputPath(`draft-page-${width}.png`), fullPage: true });
+      await discardViaApi(id);
+      await view.context().close();
+    });
+  }
 });
 
 test('the page help and the user guide describe the feature and its limits honestly', async () => {

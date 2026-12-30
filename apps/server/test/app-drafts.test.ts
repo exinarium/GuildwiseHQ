@@ -146,6 +146,25 @@ describe('describe an app: the draft', () => {
     expect(await rowsFor(await reserved(id))).toEqual({ forms: 0, pubs: 0, journeys: 0 });
   });
 
+  it('refuses an answer that is not text to the drafting question, in neutral words', async () => {
+    const { id, cmd } = await startDraft();
+    await answerRun(cmd, {
+      outcome: 'question',
+      requestId: cmd.payload.requestId,
+      question: 'I need to know how many days.',
+    });
+    const dto = (await owner('GET', `/api/app-drafts/${id}`)).body;
+    expect(dto.state).toBe('question');
+    const res = await owner('POST', `/api/app-drafts/${id}/answer`, {
+      version: dto.version,
+      key: 'question',
+      answer: { kind: 'storage', connectionId },
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('draft_not_question');
+    expect(res.body.error.message).toBe('there is no question to answer');
+  });
+
   it('keeps the draft with its open questions, and refuses Make it live while they are open', async () => {
     const { id, dto } = await readyDraft();
     expect(dto.open.map((q: any) => q.key)).toEqual(

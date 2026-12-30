@@ -6,7 +6,7 @@ import {
   sampleAppDraft,
 } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,7 @@ const FACTS = {
 let role: 'owner' | 'admin' | 'member' = 'owner';
 let myRole: 'owner' | 'manager' = 'owner';
 let current: AppDraftDto;
+let ceoName: string | undefined;
 const fetchMock = vi.fn();
 
 function dto(over: Partial<AppDraftDto> = {}): AppDraftDto {
@@ -63,6 +64,7 @@ function dto(over: Partial<AppDraftDto> = {}): AppDraftDto {
 beforeEach(() => {
   role = 'owner';
   myRole = 'owner';
+  ceoName = undefined;
   current = dto();
   fetchMock.mockReset().mockImplementation(async (url: string) => {
     const path = url.split('?')[0] as string;
@@ -71,7 +73,7 @@ beforeEach(() => {
         user: { id: 'u1', email: 'a@b.test', displayName: 'A', role: 'member' },
         isAdmin: false,
         orgs: [{ id: 'o1', name: 'Acme', status: 'active', role }],
-        activeOrg: { id: 'o1', name: 'Acme', status: 'active', role, mode: 'dev' },
+        activeOrg: { id: 'o1', name: 'Acme', status: 'active', role, mode: 'dev', ceoName },
         visibleProjectIds: [],
       });
     if (path === '/api/projects')
@@ -165,7 +167,8 @@ describe('the draft page', () => {
     expect(screen.getByText('Generated from your description. Nothing is live yet.')).toBeTruthy();
     expect(screen.getByText('Needs your answer')).toBeTruthy();
     expect(screen.getAllByText('Guildwise cannot do this part yet').length).toBeGreaterThan(0);
-    for (const t of ['The form', 'The journey steps', 'Who does what', 'Cards and screens'])
+    const formTitle = `Form: ${current.draft?.form.settings.title}`;
+    for (const t of [formTitle, 'Journey', 'Who does what', 'Cards and screens'])
       expect(screen.getByText(t)).toBeTruthy();
     expect(screen.queryByText(/data table/i)).toBeNull();
     expect((screen.getByTestId('make-live') as HTMLButtonElement).disabled).toBe(true);
@@ -309,5 +312,150 @@ describe('the draft page', () => {
         fetchMock.mock.calls.some((c) => c[0] === `/api/app-drafts/${ID(1)}` && c[1]?.method === 'DELETE'),
       ).toBe(true),
     );
+  });
+});
+
+describe('the form panel shows the form read only', () => {
+  it('shows each label and input, the choices, and (optional) only where not required', async () => {
+    const base = dto();
+    const draft = {
+      ...base.draft!,
+      form: {
+        ...base.draft!.form,
+        fields: [
+          { type: 'short_text', id: 'name', label: 'Your name', required: true },
+          { type: 'long_text', id: 'why', label: 'Why', required: false },
+          { type: 'dropdown', id: 'kind', label: 'Kind', required: true, options: ['Annual', 'Sick'] },
+          { type: 'radio', id: 'half', label: 'Half day', required: true, options: ['Morning', 'Afternoon'] },
+        ],
+      },
+    } as unknown as AppDraftDto['draft'];
+    current = { ...base, draft };
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const form = await screen.findByTestId('form-readonly');
+    const f = within(form);
+    expect(f.getByLabelText('Your name')).toBeTruthy();
+    expect(f.getByLabelText(/Why/)).toBeTruthy();
+    expect(f.getByLabelText('Kind')).toBeTruthy();
+    expect(f.getByText('Half day')).toBeTruthy();
+    expect(f.getAllByText('(optional)', { exact: false })).toHaveLength(1);
+    expect(f.getByText('Why').textContent).toContain('(optional)');
+    expect(f.getByText('Your name').textContent).not.toContain('(optional)');
+    expect(f.getByTestId('choices-kind').textContent).toBe('Choices: Annual, Sick');
+    expect(f.getByLabelText('Morning')).toBeTruthy();
+    expect(f.getByLabelText('Afternoon')).toBeTruthy();
+    for (const el of form.querySelectorAll('input, select, textarea'))
+      expect((el as HTMLInputElement).matches(':disabled')).toBe(true);
+    expect(f.queryByTestId('form-submit')).toBeNull();
+    expect(f.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('the journey panel', () => {
+  it('shows an icon, the number and label, and the second line of each kind of step', async () => {
+    const base = dto({
+      open: [],
+      choices: {
+        members: [],
+        workflows: [{ key: 'book', name: 'Booking flow' }],
+        storage: [],
+      },
+    });
+    const url = 'https://hooks.example.com/leave/notify?team=hr';
+    const steps = [
+      { kind: 'gate', id: 'g1', label: 'Owner approves', question: 'OK?', approver: { kind: 'org_owner' } },
+      { kind: 'gate', id: 'g2', label: 'Someone approves', question: 'OK?' },
+      {
+        kind: 'wait',
+        id: 'w1',
+        label: 'Cool down',
+        waitFor: { kind: 'duration' },
+        duration: { amount: 2, unit: 'days' },
+      },
+      {
+        kind: 'wait',
+        id: 'w2',
+        label: 'Get the form',
+        waitFor: { kind: 'form', formId: ID(11), purpose: 'answers', send: { via: 'desk' } },
+        duration: { amount: 7, unit: 'days' },
+      },
+      { kind: 'workflow', id: 'f1', label: 'Book it', workflowKey: 'book', fieldsIn: [] },
+      { kind: 'workflow', id: 'f2', label: 'Plan it', workflowKey: null, fieldsIn: [] },
+      { kind: 'webhook_call', id: 'h1', label: 'Tell HR', url },
+    ];
+    current = {
+      ...base,
+      draft: {
+        ...base.draft!,
+        journey: { ...base.draft!.journey, steps },
+      } as unknown as AppDraftDto['draft'],
+    };
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const expected: [string, string, string][] = [
+      ['g1', 'gate', 'Owner'],
+      ['g2', 'gate', 'Not chosen yet'],
+      ['w1', 'wait', 'Waits 2 days'],
+      ['w2', 'wait', 'Waits for the form, up to 7 days'],
+      ['f1', 'workflow', 'Booking flow'],
+      ['f2', 'workflow', 'Not chosen yet'],
+      ['h1', 'webhook_call', `Sends data to: ${url}`],
+    ];
+    await screen.findByTestId('journey-step-g1');
+    expected.forEach(([id, kind, line], i) => {
+      const row = screen.getByTestId(`journey-step-${id}`);
+      expect(row.getAttribute('data-kind')).toBe(kind);
+      expect(row.querySelector('svg')).not.toBeNull();
+      expect(row.textContent).toContain(`${i + 1}. ${steps[i]?.label}`);
+      expect(screen.getByTestId(`step-line-${id}`).textContent).toBe(line);
+    });
+    expect(screen.getByTestId('step-url-h1').textContent).toContain(url);
+  });
+
+  it('gives each line of Who does what and Cards and screens an icon, a name and a small line', async () => {
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const who = (await screen.findByText('Who does what')).closest('section') as HTMLElement;
+    const rows = who.querySelectorAll('li');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r.querySelector('svg')).not.toBeNull();
+      expect(r.querySelectorAll('p, div > div').length).toBeGreaterThan(0);
+    }
+    expect(within(who).getByText('Project owner')).toBeTruthy();
+    expect(within(who).getByText('Sends the form link (Desk task)')).toBeTruthy();
+    const cards = screen.getByText('Cards and screens').closest('section') as HTMLElement;
+    expect(within(cards).getByText('Form page: Leave request')).toBeTruthy();
+    expect(within(cards).getByText('Where people send a request')).toBeTruthy();
+    expect(within(cards).getByText('Shows where each request is')).toBeTruthy();
+    for (const r of cards.querySelectorAll('li')) expect(r.querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('the name of the CEO', () => {
+  const states: [string, Partial<AppDraftDto>, string][] = [
+    ['drafting', { state: 'drafting', phase: 'sent' }, 'state-drafting'],
+    ['paused', { state: 'failed', failure: 'ada_paused' }, 'state-failed-ada_paused'],
+    ['question', { state: 'question', question: 'I need to know how many days.' }, 'state-question'],
+  ];
+  it.each(states)('shows the configured name when %s', async (_n, over, testId) => {
+    ceoName = 'Nova';
+    current = dto(over);
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const el = await screen.findByTestId(testId);
+    await waitFor(() => expect(el.textContent).toContain('Nova'));
+    expect(el.textContent).not.toMatch(/\bAda\b/);
+  });
+
+  it('falls back to Ada when no name is set', async () => {
+    current = dto({ state: 'drafting', phase: 'sent' });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    expect((await screen.findByTestId('state-drafting')).textContent).toContain('Ada is drafting on Studio');
+  });
+
+  it('shows the question under the name', async () => {
+    ceoName = 'Nova';
+    current = dto({ state: 'question', question: 'I need to know how many days.' });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    expect((await screen.findByTestId('question-text')).textContent).toBe('I need to know how many days.');
+    await waitFor(() => expect(screen.getByText('Nova asks:')).toBeTruthy());
   });
 });

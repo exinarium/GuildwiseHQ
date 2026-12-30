@@ -5,6 +5,8 @@ import {
   APP_DRAFT_LIMITS,
   type AppDraftFacts,
   applyAppDraftAnswers,
+  approverName,
+  cardsAndScreenRows,
   cardsAndScreens,
   carryAnswers,
   checkAppDraft,
@@ -396,5 +398,89 @@ describe('answers and panels', () => {
       { members: FACTS.members, workflows: [] },
     );
     expect(named.map((x) => x.who)).toContain('Sam');
+  });
+});
+
+describe('checkAppDraft drops a logo image and a playbook', () => {
+  const withWorkflow = () => {
+    const d = sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS);
+    d.journey.steps.push({
+      kind: 'workflow',
+      id: 's9',
+      label: 'Book it',
+      workflowKey: 'support',
+      fieldsIn: [],
+    } as never);
+    return d;
+  };
+
+  it('clears settings.logo and a workflow step playbook the draft set', () => {
+    const d = withWorkflow();
+    d.form.settings.logo = { imageId: CONN, alt: 'Logo' };
+    const s9 = d.journey.steps.find((s) => s.id === 's9');
+    if (s9?.kind === 'workflow') s9.playbook = { key: 'pb', name: 'PB' };
+    const r = checkAppDraft(d, FACTS, texts);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.draft.form.settings.logo).toBeNull();
+    const out = r.draft.journey.steps.find((s) => s.id === 's9');
+    expect(out?.kind).toBe('workflow');
+    expect(out && 'playbook' in out).toBe(false);
+  });
+
+  it('changes nothing else', () => {
+    const plain = withWorkflow();
+    const set = withWorkflow();
+    set.form.settings.logo = { imageId: CONN, alt: 'Logo' };
+    const s9 = set.journey.steps.find((s) => s.id === 's9');
+    if (s9?.kind === 'workflow') s9.playbook = { key: 'pb', name: 'PB' };
+    expect(checkAppDraft(set, FACTS, texts)).toEqual(checkAppDraft(plain, FACTS, texts));
+  });
+
+  it('leaves a draft without them as it was', () => {
+    const r = checkAppDraft(withWorkflow(), FACTS, texts);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.draft.form.settings.logo).toBeNull();
+    expect(r.draft.journey.steps.some((s) => 'playbook' in s)).toBe(false);
+    const s9 = r.draft.journey.steps.find((s) => s.id === 's9');
+    expect(s9?.kind === 'workflow' && s9.workflowKey).toBe('support');
+  });
+});
+
+describe('panel rows', () => {
+  const r = checkAppDraft(sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS), FACTS, texts);
+  if (!r.ok) throw new Error(r.reason);
+  const draft = r.draft;
+
+  it('names approvers in words', () => {
+    expect(approverName(undefined, [])).toBe('Not chosen yet');
+    expect(approverName({ kind: 'org_owner' }, [])).toBe('Owner');
+    expect(approverName({ kind: 'org_role', role: 'owner' }, [])).toBe('Owner');
+    expect(approverName({ kind: 'org_role', role: 'admin' }, [])).toBe('Admins');
+    expect(approverName({ kind: 'project_owner' }, [])).toBe('Project owner');
+    expect(approverName({ kind: 'member', userId: U1 }, FACTS.members)).toBe('Sam');
+    expect(approverName({ kind: 'member', userId: CONN }, FACTS.members)).toBe('A member');
+  });
+
+  it('gives each who-does-what row a kind', () => {
+    const rows = whoDoesWhat(draft, { members: [], workflows: [] });
+    expect(rows.find((x) => x.who === 'Project owner')?.kind).toBe('role');
+    expect(rows.find((x) => x.who === 'The person on the record')?.kind).toBe('person');
+    expect(rows.find((x) => x.who === 'Not chosen yet')?.kind).toBe('unset');
+    const answered = applyAppDraftAnswers(draft, {
+      'approver:s2': { kind: 'approver', approver: { kind: 'member', userId: U1 } },
+    });
+    const named = whoDoesWhat(
+      { ...draft, journey: answered.journey },
+      { members: FACTS.members, workflows: [] },
+    );
+    expect(named.find((x) => x.who === 'Sam')?.kind).toBe('person');
+  });
+
+  it('cards and screens rows carry the same names with a line each', () => {
+    const rows = cardsAndScreenRows(draft);
+    expect(rows.map((x) => x.name)).toEqual(cardsAndScreens(draft));
+    expect(rows[0]?.kind).toBe('form');
+    expect(rows.at(-1)?.kind).toBe('run');
+    for (const x of rows) expect(x.what.length).toBeGreaterThan(0);
   });
 });
