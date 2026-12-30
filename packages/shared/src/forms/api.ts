@@ -91,6 +91,8 @@ export const FormStartDtoSchema = z.object({
       projectId: z.uuid(),
       projectName: z.string(),
       workflowKey: z.string(),
+      /** The workflow's own name, when it can still be found. */
+      workflowName: z.string().optional(),
       cardType: z.string(),
     }),
   ]),

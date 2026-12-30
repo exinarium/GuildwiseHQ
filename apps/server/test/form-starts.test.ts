@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import { FORM_MADE_CARD_NOTE, renderShiftPrompt } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { processFormStart, sweepFormStarts } from '../src/commands/form-starts.ts';
 import { journeyTick } from '../src/journeys/tick.ts';
+import { buildBrief } from '../src/runner-gateway/brief.ts';
 import { q } from './helpers/db.ts';
 import { PNG, usePublicFormsWorld } from './helpers/public-forms.ts';
 import { ok, until } from './helpers/world.ts';
@@ -138,6 +141,9 @@ describe('start a journey', () => {
     const page = await ok<any>(pf.api('GET', `/api/journeys/${j}`));
     expect(page.startedByForms).toEqual([{ formId, title: 'Leave request' }]);
     const view = await ok<any>(pf.api('GET', `/api/journey-instances/${run.id}`));
+    // the run page marks the first wait as filled at once by the submission
+    const waitsView = await ok<any>(pf.api('GET', `/api/journey-instances/${run.id}/waits`));
+    expect(waitsView.waits.find((x: any) => x.visit === 1)).toMatchObject({ filledAtStart: true });
     expect(view.record.references.find((r: any) => r.kind === 'form_submission')).toMatchObject({
       ref: s.sid,
       formId,
@@ -325,6 +331,9 @@ describe('start a workflow', () => {
       setTarget(formId, { kind: 'workflow', projectId: pf.w.projectId, workflowKey: project.workflow_key }),
     );
     expect(set.target.kind).toBe('workflow');
+    // the setting names the workflow, not only its key
+    expect(set.target.workflowName).toBeTruthy();
+    expect(set.target.workflowName).not.toBe(project.workflow_key);
     const s = await pf.submit(publicId, { full_name: MARKER }, FILES);
     expect((await settled(s.sid)).status).toBe('started');
     const row = (await startsOf(formId))[0];
@@ -340,5 +349,26 @@ describe('start a workflow', () => {
     expect(
       await q('SELECT 1 FROM cards WHERE id IN (SELECT card_id FROM form_starts WHERE form_id=$1)', [formId]),
     ).toHaveLength(1);
+
+    // the agent brief of this card carries the one fixed sentence and nothing the person typed
+    const agent = await pf.w.hire('Ben', 'builder', 'senior');
+    const cardRow = (await q('SELECT stage FROM cards WHERE id=$1', [row.card_id]))[0] as any;
+    const shift = {
+      id: randomUUID(),
+      kind: 'card',
+      card_id: row.card_id,
+      agent_id: agent.id,
+      stage: cardRow.stage,
+    };
+    const brief = (await buildBrief(ctx(), shift as any))!;
+    expect(brief.card.fromForm).toBe(true);
+    const prompt = renderShiftPrompt(brief);
+    expect(prompt).toContain(FORM_MADE_CARD_NOTE);
+    expect(JSON.stringify(brief)).not.toContain(MARKER);
+    // a card that no form made does not get it
+    await q(`UPDATE cards SET origin='manual' WHERE id=$1`, [row.card_id]);
+    const plain = (await buildBrief(ctx(), shift as any))!;
+    expect(plain.card.fromForm).toBeUndefined();
+    expect(renderShiftPrompt(plain)).not.toContain(FORM_MADE_CARD_NOTE);
   });
 });

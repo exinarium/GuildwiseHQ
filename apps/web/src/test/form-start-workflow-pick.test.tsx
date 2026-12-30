@@ -13,7 +13,10 @@ const PROJECT = ID(3);
 
 vi.mock('../api/queries/projects.ts', () => ({
   useProjects: () => ({
-    data: [{ id: ID(3), name: 'Toy', status: 'active', workflowKey: 'code' }],
+    data: [
+      { id: ID(3), name: 'Toy', status: 'active', workflowKey: 'code', myRole: 'owner' },
+      { id: ID(5), name: 'Not mine', status: 'active', workflowKey: 'code', myRole: 'manager' },
+    ],
   }),
 }));
 vi.mock('../api/queries/project-workflows.ts', () => ({
@@ -22,7 +25,7 @@ vi.mock('../api/queries/project-workflows.ts', () => ({
       ? {
           enabled: [
             { workflowKey: 'code', name: 'Code', cardTypes: ['feature'] },
-            { workflowKey: 'intake', name: 'Client intake', cardTypes: ['request', 'complaint'] },
+            { workflowKey: 'intake', name: 'Client intake', cardTypes: ['enquiry', 'complaint'] },
           ],
           available: [],
           canEdit: true,
@@ -76,11 +79,13 @@ describe('Start a workflow: project, workflow and card type pickers', () => {
       </QueryClientProvider>,
     );
     await userEvent.click(await screen.findByTestId('form-start-workflow'));
+    expect(screen.getByLabelText('Project').textContent).not.toContain('Not mine');
     await userEvent.selectOptions(screen.getByLabelText('Project'), PROJECT);
     // the project's main workflow comes first; it has one card type, so no card type picker
     expect((screen.getByLabelText('Workflow') as HTMLSelectElement).value).toBe('code');
     expect(screen.queryByTestId('form-start-card-type-pick')).toBeNull();
     await userEvent.selectOptions(screen.getByLabelText('Workflow'), 'intake');
+    expect(screen.getByLabelText('Card type').textContent).toContain('Enquiry');
     await userEvent.selectOptions(screen.getByLabelText('Card type'), 'complaint');
     await userEvent.click(screen.getByTestId('form-start-save'));
     await waitFor(() =>

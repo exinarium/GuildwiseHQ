@@ -1,11 +1,18 @@
-import type { FormStartDto, FormStartHoldCause, FormStartTargetInput } from '@aom/shared';
+import {
+  BUSINESS_CARD_TYPE_LABELS,
+  type BusinessCardType,
+  type FormStartDto,
+  type FormStartHoldCause,
+  type FormStartTargetInput,
+} from '@aom/shared';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useJourneys } from '../../api/queries/journeys.ts';
 import { useProjectWorkflows } from '../../api/queries/project-workflows.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { useFormStart, useHeldFormStarts, useSetFormStart } from '../../api/queries/public-forms.ts';
-import { Button, ErrorBox, Field, inputCls, Spinner } from '../ui.tsx';
+import { CARD_TYPE_LABEL } from '../../lib/builder.ts';
+import { Button, ErrorBox, Field, inputCls, Panel, Spinner } from '../ui.tsx';
 
 type Kind = FormStartTargetInput['kind'];
 
@@ -21,6 +28,12 @@ export const FORM_START_WORDS = {
   save: 'Save',
   readOnly: 'Only an Owner or Admin who owns the project it starts in can change this.',
   note: 'Each filled-in form starts one run or card, with the rights of the member who set it. A personal link never starts one. The person who fills it in sees only the thank-you text.',
+  workflowNote:
+    "The card gets only a name. Agents cannot read the form's answers, so write on the card what has to be done.",
+  cardNote: 'Agents cannot read these answers. Write on the card what has to be done.',
+  noJourney:
+    "You do not own a project with a journey. Only a project's owner can start its journeys from a form.",
+  noProject: "You do not own an active project. Only a project's owner can make cards in it from a form.",
   startNow: 'Start them now',
   discard: 'Discard',
 } as const;
@@ -33,11 +46,15 @@ const CAUSE: Record<FormStartHoldCause, string> = {
   failed: 'starting failed',
 };
 
+/** A card type as a person reads it: the business label, else the builder label, else the stored value. */
+export const cardTypeLabel = (t: string): string =>
+  BUSINESS_CARD_TYPE_LABELS[t as BusinessCardType] ?? CARD_TYPE_LABEL[t] ?? t;
+
 /** What the current setting starts, in words. */
 export function formStartSummary(d: FormStartDto): string {
   if (d.target.kind === 'journey') return `Starts the journey ${d.target.journeyName}`;
   if (d.target.kind === 'workflow')
-    return `Makes a card in ${d.target.projectName} (${d.target.workflowKey})`;
+    return `Makes a card in ${d.target.projectName} with the workflow ${d.target.workflowName ?? d.target.workflowKey} (${cardTypeLabel(d.target.cardType)})`;
   return FORM_START_WORDS.none;
 }
 
@@ -71,7 +88,11 @@ export function FormStartPanel({ formId }: { formId: string }) {
   if (start.error || !d) return <ErrorBox error={start.error} />;
   const W = FORM_START_WORDS;
   const can = d.canChange;
-  const project = (projects.data ?? []).find((p) => p.id === projectId);
+  // Only what the person owns: the server refuses the rest when the setting is saved.
+  const ownedProjects = (projects.data ?? []).filter((p) => p.myRole === 'owner' && p.status === 'active');
+  const ownedIds = new Set(ownedProjects.map((p) => p.id));
+  const ownedJourneys = (journeys.data ?? []).filter((j) => ownedIds.has(j.projectId));
+  const project = ownedProjects.find((p) => p.id === projectId);
   const enabled = workflows.data?.enabled ?? [];
   const workflow = enabled.find((w) => w.workflowKey === workflowKey);
   const cardTypes = workflow?.cardTypes ?? [];
@@ -94,14 +115,14 @@ export function FormStartPanel({ formId }: { formId: string }) {
   const pickProject = (id: string) => {
     setProjectId(id);
     // The project's main workflow is the first choice; the person can pick another enabled one.
-    setWorkflowKey((projects.data ?? []).find((p) => p.id === id)?.workflowKey ?? '');
+    setWorkflowKey(ownedProjects.find((p) => p.id === id)?.workflowKey ?? '');
     setCardType('');
   };
 
   return (
-    <section className="space-y-3 rounded border p-4" data-testid="form-start-panel">
-      <h3 className="font-semibold">{W.heading}</h3>
-      <p className="text-sm" data-testid="form-start-summary">
+    <Panel className="flex flex-col gap-3" data-testid="form-start-panel">
+      <h3 className="text-lg font-semibold text-fg">{W.heading}</h3>
+      <p className="text-sm text-fg" data-testid="form-start-summary">
         {formStartSummary(d)}
         {d.target.kind === 'journey' && (
           <>
@@ -133,44 +154,57 @@ export function FormStartPanel({ formId }: { formId: string }) {
               {W[k]}
             </label>
           ))}
-          {kind === 'journey' && (
-            <Field label={W.journeyPick} htmlFor="form-start-journey">
-              <select
-                id="form-start-journey"
-                className={inputCls}
-                value={journeyId}
-                onChange={(e) => setJourneyId(e.target.value)}
-                data-testid="form-start-journey-pick"
-              >
-                <option value="">Choose a journey</option>
-                {(journeys.data ?? []).map((j) => (
-                  <option key={j.id} value={j.id}>
-                    {j.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
+          {kind === 'journey' &&
+            (ownedJourneys.length === 0 && journeys.data && projects.data ? (
+              <p className="text-sm text-muted" data-testid="form-start-no-journey">
+                {W.noJourney}
+              </p>
+            ) : (
+              <Field label={W.journeyPick} htmlFor="form-start-journey">
+                <select
+                  id="form-start-journey"
+                  className={inputCls}
+                  value={journeyId}
+                  onChange={(e) => setJourneyId(e.target.value)}
+                  data-testid="form-start-journey-pick"
+                >
+                  <option value="">Choose a journey</option>
+                  {ownedJourneys.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ))}
           {kind === 'workflow' && (
-            <Field label={W.projectPick} htmlFor="form-start-project">
-              <select
-                id="form-start-project"
-                className={inputCls}
-                value={projectId}
-                onChange={(e) => pickProject(e.target.value)}
-                data-testid="form-start-project-pick"
-              >
-                <option value="">Choose a project</option>
-                {(projects.data ?? [])
-                  .filter((p) => p.status === 'active')
-                  .map((p) => (
+            <p className="text-sm text-muted" data-testid="form-start-workflow-note">
+              {W.workflowNote}
+            </p>
+          )}
+          {kind === 'workflow' &&
+            (ownedProjects.length === 0 && projects.data ? (
+              <p className="text-sm text-muted" data-testid="form-start-no-project">
+                {W.noProject}
+              </p>
+            ) : (
+              <Field label={W.projectPick} htmlFor="form-start-project">
+                <select
+                  id="form-start-project"
+                  className={inputCls}
+                  value={projectId}
+                  onChange={(e) => pickProject(e.target.value)}
+                  data-testid="form-start-project-pick"
+                >
+                  <option value="">Choose a project</option>
+                  {ownedProjects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
                   ))}
-              </select>
-            </Field>
-          )}
+                </select>
+              </Field>
+            ))}
           {kind === 'workflow' && projectId && (
             <Field label={W.workflowPick} htmlFor="form-start-workflow">
               <select
@@ -204,7 +238,7 @@ export function FormStartPanel({ formId }: { formId: string }) {
                 <option value="">The workflow's first type</option>
                 {cardTypes.map((t) => (
                   <option key={t} value={t}>
-                    {t}
+                    {cardTypeLabel(t)}
                   </option>
                 ))}
               </select>
@@ -224,6 +258,11 @@ export function FormStartPanel({ formId }: { formId: string }) {
       ) : (
         <p className="text-sm text-muted" data-testid="form-start-readonly">
           {W.readOnly}
+        </p>
+      )}
+      {!can && d.target.kind === 'workflow' && (
+        <p className="text-sm text-muted" data-testid="form-start-workflow-note">
+          {W.workflowNote}
         </p>
       )}
       <p className="text-xs text-muted">{W.note}</p>
@@ -258,6 +297,6 @@ export function FormStartPanel({ formId }: { formId: string }) {
           {held.error && <ErrorBox error={held.error} />}
         </div>
       )}
-    </section>
+    </Panel>
   );
 }

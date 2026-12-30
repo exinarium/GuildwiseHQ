@@ -39,6 +39,8 @@ export interface WaitDto {
   linkExpiresAt: string | null;
   fellBack: boolean;
   resolution: string | null;
+  /** A form wait the submission that started the run already filled: it has no link, deadline or reminders. */
+  filledAtStart: boolean;
   resolvedAt: string | null;
   events: Array<{ at: string; type: string; text: string }>;
   /** Runner offline: the client tried the form while the firm's runner was offline (a sub-state of this form wait). No email. */
@@ -108,6 +110,7 @@ export async function listInstanceWaits(
       linkExpiresAt: iso(w.link_expires_at),
       fellBack: w.fell_back,
       resolution: w.resolution,
+      filledAtStart: w.kind === 'form' && !w.link_id && w.resolution === 'form_submitted',
       resolvedAt: iso(w.resolved_at),
       events: w.events,
       offline: (() => {

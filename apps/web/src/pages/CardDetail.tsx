@@ -58,6 +58,7 @@ import { EvidencePanel, TestingLinks } from '../components/EvidencePanel.tsx';
 import { AgentAvatar } from '../components/Face.tsx';
 import { FinalizePanel } from '../components/FinalizePanel.tsx';
 import { FreeShiftWait } from '../components/FreeShiftWait.tsx';
+import { FORM_START_WORDS } from '../components/forms/FormStartPanel.tsx';
 import { InvestigationPanel, MainSyncNote } from '../components/InvestigationPanel.tsx';
 import { CardMailReply } from '../components/MailThreadPanel.tsx';
 import { McpUsagePanel } from '../components/McpUsagePanel.tsx';
@@ -106,6 +107,7 @@ import {
 import { WorkabilityWarning } from '../components/WorkabilityWarning.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import { fieldLabel } from '../lib/cardForm.ts';
+import { submissionLink } from '../lib/formStarts.ts';
 import { lastGood } from '../lib/lastGood.ts';
 import { moveStageOptions } from '../lib/moveStages.ts';
 import { landingText } from '../lib/outcomes.ts';
@@ -659,10 +661,14 @@ export function CardDetailView({
                   From a form submission: {data.formSubmission.formTitle}{' '}
                   <Link
                     className="underline"
-                    to={`/forms/${data.formSubmission.formId}?tab=share#submission-${data.formSubmission.submissionId}`}
+                    to={submissionLink(data.formSubmission.formId, data.formSubmission.submissionId)}
+                    data-testid="card-form-submission-link"
                   >
-                    Open the answers
+                    See where the answers are
                   </Link>
+                  <span className="block text-muted" data-testid="card-form-note">
+                    {FORM_START_WORDS.cardNote}
+                  </span>
                 </p>
               )}
               <InvestigationPanel card={card} />

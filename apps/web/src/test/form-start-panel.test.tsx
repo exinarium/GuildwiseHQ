@@ -15,6 +15,8 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 let current: FormStartDto;
+let projectsList: unknown[] = [];
+const ownedProject = { id: PROJECT, name: 'Toy', status: 'active', workflowKey: 'code', myRole: 'owner' };
 const calls: Array<{ method: string; path: string; body: unknown }> = [];
 const none = (over: Partial<FormStartDto> = {}): FormStartDto => ({
   target: { kind: 'none' },
@@ -28,6 +30,7 @@ const none = (over: Partial<FormStartDto> = {}): FormStartDto => ({
 
 beforeEach(() => {
   current = none();
+  projectsList = [ownedProject];
   calls.length = 0;
   vi.stubGlobal(
     'fetch',
@@ -64,7 +67,10 @@ beforeEach(() => {
             },
           ],
         });
-      if (path === '/api/projects') return json({ projects: [] });
+      if (path === '/api/projects')
+        return json({
+          projects: projectsList,
+        });
       return json({});
     }),
   );
@@ -121,19 +127,73 @@ describe('FormStartPanel', () => {
     await waitFor(() => expect(screen.queryByTestId('form-start-held')).toBeNull());
   });
 
-  it('summarises a workflow target', () => {
-    expect(
-      formStartSummary(
-        none({
-          target: {
-            kind: 'workflow',
-            projectId: PROJECT,
-            projectName: 'Toy',
-            workflowKey: 'code',
-            cardType: 'feature',
-          },
-        }),
-      ),
-    ).toBe('Makes a card in Toy (code)');
+  it('summarises a workflow target with the workflow name and the card type label', () => {
+    const target = {
+      kind: 'workflow' as const,
+      projectId: PROJECT,
+      projectName: 'Toy',
+      workflowKey: 'code',
+      workflowName: 'Build a feature',
+      cardType: 'feature',
+    };
+    const text = formStartSummary(none({ target }));
+    expect(text).toBe('Makes a card in Toy with the workflow Build a feature (Feature)');
+    expect(text).not.toContain('(code)');
+    const business = formStartSummary(none({ target: { ...target, cardType: 'enquiry' } }));
+    expect(business).toContain('(Enquiry)');
+  });
+
+  it('falls back to the key when the workflow name is not known', () => {
+    const text = formStartSummary(
+      none({
+        target: {
+          kind: 'workflow',
+          projectId: PROJECT,
+          projectName: 'Toy',
+          workflowKey: 'code',
+          cardType: 'weird',
+        },
+      }),
+    );
+    expect(text).toBe('Makes a card in Toy with the workflow code (weird)');
+  });
+
+  it('uses the shared Panel look, not a bare black border', async () => {
+    mount();
+    const panel = await screen.findByTestId('form-start-panel');
+    expect(panel.className).toContain('border-line');
+    expect(panel.className).toContain('bg-surface');
+    expect(panel.className.split(' ')).not.toContain('rounded');
+  });
+
+  it('says agents cannot read the answers under "Start a workflow"', async () => {
+    mount();
+    expect(screen.queryByTestId('form-start-workflow-note')).toBeNull();
+    await userEvent.click(await screen.findByTestId('form-start-workflow'));
+    expect(screen.getByTestId('form-start-workflow-note').textContent).toContain('write on the card');
+  });
+
+  it('offers only journeys of projects the person owns', async () => {
+    projectsList = [ownedProject, { ...ownedProject, id: ID(5), name: 'Other', myRole: 'manager' }];
+    mount();
+    await userEvent.click(await screen.findByTestId('form-start-journey'));
+    expect(await screen.findByLabelText('Journey')).toBeTruthy();
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a journey', 'Leave']);
+  });
+
+  it('says so in one line when no journey is left to choose', async () => {
+    projectsList = [{ ...ownedProject, myRole: 'manager' }];
+    mount();
+    await userEvent.click(await screen.findByTestId('form-start-journey'));
+    expect(await screen.findByTestId('form-start-no-journey')).toBeTruthy();
+    expect(screen.queryByTestId('form-start-journey-pick')).toBeNull();
+  });
+
+  it('says so in one line when no project is owned', async () => {
+    projectsList = [{ ...ownedProject, myRole: 'manager' }];
+    mount();
+    await userEvent.click(await screen.findByTestId('form-start-workflow'));
+    expect(await screen.findByTestId('form-start-no-project')).toBeTruthy();
+    expect(screen.queryByTestId('form-start-project-pick')).toBeNull();
   });
 });

@@ -21,6 +21,7 @@ import {
   Panel,
   useToast,
 } from '../components/ui.tsx';
+import { submissionLink } from '../lib/formStarts.ts';
 
 const STATUS_TONE = {
   running: 'info',
@@ -30,9 +31,7 @@ const STATUS_TONE = {
   cancelled: 'neutral',
 } as const;
 
-/** Where the answers of a form submission are listed: the form's Share tab, at that submission. */
-export const submissionLink = (formId: string, submissionId: string): string =>
-  `/forms/${formId}?tab=share#submission-${submissionId}`;
+export { submissionLink };
 
 /** A small Rename action for the record's name (a record started by a form gets a value-free name first). */
 export function RecordRename({
@@ -196,7 +195,7 @@ export function JourneyInstance() {
                     to={submissionLink(r.formId, r.ref)}
                     data-testid="reference-submission-link"
                   >
-                    Open the answers
+                    See where the answers are
                   </Link>
                 ) : (
                   <span className="text-muted">{r.ref}</span>
