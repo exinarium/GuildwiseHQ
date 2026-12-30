@@ -4,13 +4,14 @@ import {
   APP_DRAFT_MESSAGE_TAG,
   type AppDraftPayload,
   AppDraftRunResultSchema,
+  AppDraftSchema,
   LEAVE_REQUEST_EXAMPLE,
 } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { MockAdapter } from '../src/adapters/mock.ts';
 import type { RuntimeAdapter } from '../src/adapters/types.ts';
 import { AppDraftRuns, appDraftResultFromText, runAppDraft } from '../src/app-draft/draft.ts';
-import { renderAppDraftPrompt } from '../src/app-draft/instructions.ts';
+import { renderAppDraftInstructions, renderAppDraftPrompt } from '../src/app-draft/instructions.ts';
 import { MOCK_APP_QUESTION } from '../src/app-draft/mock-drafts.ts';
 import { MockRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -145,5 +146,17 @@ describe('prompt', () => {
     expect(text.startsWith(APP_DRAFT_MESSAGE_TAG)).toBe(true);
     expect(text).toContain('Add a phone field');
     expect(text).toContain(p.facts.formId);
+  });
+});
+
+describe('instructions', () => {
+  it('show the JSON Schema and one complete valid example, and the example passes the checker', () => {
+    const text = renderAppDraftInstructions();
+    expect(text).toContain('"$schema"');
+    expect(text).toContain('"firstStepId"');
+    expect(text).toContain('One complete valid answer');
+    expect(text).toContain('Client onboarding');
+    const json = text.slice(text.lastIndexOf('```json') + 7, text.lastIndexOf('```')).trim();
+    expect(AppDraftSchema.safeParse(JSON.parse(json)).success).toBe(true);
   });
 });

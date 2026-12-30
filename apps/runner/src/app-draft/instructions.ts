@@ -1,10 +1,33 @@
 import {
+  APP_DRAFT_EXAMPLES,
   APP_DRAFT_JSON_MARKER,
   APP_DRAFT_LIMITS,
   APP_DRAFT_MESSAGE_TAG,
   type AppDraftPayload,
+  AppDraftSchema,
   PLAN_QUESTION_PREFIX,
+  sampleAppDraft,
 } from '@aom/shared';
+import { z } from 'zod';
+
+/** The JSON Schema of the answer, generated from the one draft schema so the prompt can never drift from the checker. */
+export function appDraftJsonSchema(): string {
+  return JSON.stringify(z.toJSONSchema(AppDraftSchema, { io: 'input', unrepresentable: 'any' }));
+}
+
+/** One complete, valid draft shown to Ada as the shape to follow (the client onboarding example). */
+export function appDraftExample(): string {
+  const onboard = APP_DRAFT_EXAMPLES.find((e) => e.id === 'onboard');
+  const draft = sampleAppDraft(onboard?.text ?? '', {
+    workstationId: '00000000-0000-4000-8000-000000000001',
+    computerName: 'example',
+    formId: '00000000-0000-4000-8000-000000000002',
+    project: { id: '00000000-0000-4000-8000-000000000003', name: 'example' },
+    members: [],
+    workflows: [],
+  });
+  return JSON.stringify(draft);
+}
 
 /** Ada's standing instructions for an app draft: who she is, what journeys can do, and the answer format. */
 export function renderAppDraftInstructions(): string {
@@ -33,9 +56,23 @@ export function renderAppDraftInstructions(): string {
     '- Never write a password or key.',
     `- If the description is too vague to draft, answer {"question":"${PLAN_QUESTION_PREFIX} ..."} instead.`,
     '',
+    '- Every step id is short and lowercase (`s1`, `s2`). `firstStepId` is the first step. Every step has a handoff out of it',
+    '  for each outcome it can end with (`done` for wait, workflow and web hook steps; `approved` and `rejected` for gates).',
+    '  A handoff `to` is a step id or `end`. Do not leave a step without a way out and do not draw a loop.',
+    '- Every form field has a unique lowercase `id` with letters, digits and underscores, a `label` and `required`.',
+    '- Return plain JSON: double quotes, no comments, no trailing commas, no code fence around the object.',
+    '',
     '## Answer',
-    `End your answer with the line ${APP_DRAFT_JSON_MARKER} and then one JSON object, nothing after it:`,
-    '{"name":"...","summary":"...","form":{FormDefinition},"journey":{JourneyDefinition},"questions":[],"cannotDo":[]}',
+    `End your answer with the line ${APP_DRAFT_JSON_MARKER} and then one JSON object, nothing after it.`,
+    'The object must be valid against this JSON Schema (`form` is the form definition, `journey` the journey definition):',
+    '```json',
+    appDraftJsonSchema(),
+    '```',
+    '',
+    'One complete valid answer, to show the shape (the form id is the one from the facts):',
+    '```json',
+    appDraftExample(),
+    '```',
   ].join('\n');
 }
 

@@ -14,6 +14,7 @@ import {
   type AppDraftDto,
   type AppDraftListItem,
   type AppDraftPayload,
+  type AppDraftQuestion,
   AppDraftRunResultSchema,
   type AppDraftState,
   type AppLiveResponse,
@@ -228,7 +229,7 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<AppDraftDto> {
     project: { id: d.project_id as string, name: (ch.project?.name as string | undefined) ?? '' },
     draft,
     answers,
-    open: draft ? applyAppDraftAnswers(draft, answers).open : [],
+    open: draft ? blockingQuestions(d, applyAppDraftAnswers(draft, answers).open) : [],
     choices: { members: ch.members, workflows: ch.workflows, storage: ch.storage },
     opened: {
       formId: d.form_opened_at ? (d.form_id as string) : null,
@@ -240,6 +241,22 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<AppDraftDto> {
     offlineSince: d.failure === 'offline' && w ? iso(w.last_seen_at) : null,
     updatedAt: iso(d.updated_at as Date) ?? new Date(0).toISOString(),
   };
+}
+
+/**
+ * The open questions that still block Make it live. A part opened in its designer belongs to the designer from then on:
+ * its questions (storage for the form; approver and workflow for the journey) no longer block, the designer's own
+ * checks apply instead.
+ */
+export function blockingQuestions(
+  d: { form_opened_at?: unknown; journey_opened_at?: unknown },
+  open: AppDraftQuestion[],
+): AppDraftQuestion[] {
+  return open.filter((q) => {
+    if (q.kind === 'storage') return !d.form_opened_at;
+    if (q.kind === 'text' && !q.stepId) return true;
+    return !d.journey_opened_at;
+  });
 }
 
 async function inTx<T>(ctx: Ctx, fn: (db: Queryable) => Promise<T>): Promise<T> {
@@ -499,8 +516,9 @@ export async function makeAppLive(
     if (d.state !== 'ready') throw conflict('draft_not_ready', 'the draft is not ready');
     const draft = draftOf(d) as AppDraft;
     const { form, journey, open } = applyAppDraftAnswers(draft, answersOf(d));
-    if (open.length)
-      throw conflict('questions_open', 'Answer every question first.', { keys: open.map((q) => q.key) });
+    const blocking = blockingQuestions(d, open);
+    if (blocking.length)
+      throw conflict('questions_open', 'Answer every question first.', { keys: blocking.map((q) => q.key) });
     // the form (created here unless the designer already has it), then published with the existing publish rules
     if (!d.form_opened_at) await createFormIn(ctx, tx, who, form, { formId: d.form_id as string });
     await publishFormIn(ctx, tx, who, d.form_id as string);

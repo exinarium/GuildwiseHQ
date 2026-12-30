@@ -25,9 +25,47 @@ export const W = {
   cannotDo: CANNOT_DO_YET,
   inDesigner: 'In the designer: change it there',
   live: 'Live',
+  liveSubline: 'The form is published and the journey can be started.',
+  discard: 'Discard draft',
+  discardAsk: 'Discard this draft? Nothing was made live, so nothing else is removed.',
+  answerRefused: 'That answer was not accepted',
   addStorage: 'Add a storage connection first',
   limits: APP_DRAFT_LIMITS,
 } as const;
+
+const FIELD_TYPES: Record<string, string> = {
+  short_text: 'Short text',
+  long_text: 'Long text',
+  number: 'Number',
+  date: 'Date',
+  dropdown: 'Dropdown',
+  radio: 'Choose one',
+  checkbox: 'Tick boxes',
+  file: 'File',
+  email: 'Email',
+  phone: 'Phone',
+};
+const STEP_KINDS: Record<string, string> = {
+  workflow: 'Workflow',
+  wait: 'Wait',
+  gate: 'Approval',
+  webhook_call: 'Web hook',
+  pr_review: 'PR review',
+};
+const DRAFT_STATES: Record<string, string> = {
+  drafting: 'Drafting',
+  question: 'Needs your answer',
+  ready: 'Draft',
+  failed: 'Failed',
+  live: 'Live',
+};
+const words = (t: string) => {
+  const w = t.replace(/_/g, ' ');
+  return w.charAt(0).toUpperCase() + w.slice(1);
+};
+export const fieldTypeWord = (t: string): string => FIELD_TYPES[t] ?? words(t);
+export const stepKindWord = (k: string): string => STEP_KINDS[k] ?? words(k);
+export const draftStateWord = (s: string): string => DRAFT_STATES[s] ?? words(s);
 
 export const failureText = (f: PlanFailure | null, computer: string): string => {
   switch (f) {

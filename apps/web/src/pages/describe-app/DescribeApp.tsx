@@ -3,12 +3,12 @@ import { Info } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ApiError, errorMessage } from '../../api/client.ts';
-import { useAppDrafts, useStartAppDraft } from '../../api/queries/app-drafts.ts';
+import { useAppDrafts, useDiscardAppDraft, useStartAppDraft } from '../../api/queries/app-drafts.ts';
 import { useCreateJourney, useJourneyTemplates } from '../../api/queries/journeys.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { JourneyTemplateGallery } from '../../components/journeys/JourneyTemplateGallery.tsx';
 import { Badge, Button, Dialog, PageHeader, Select, TextArea } from '../../components/ui.tsx';
-import { W } from './words.ts';
+import { draftStateWord, W } from './words.ts';
 
 /** "What should the app do?": one text field, three examples, templates, and Draft the app. */
 export function DescribeApp() {
@@ -24,6 +24,7 @@ export function DescribeApp() {
   const drafts = useAppDrafts();
   const templates = useJourneyTemplates();
   const create = useCreateJourney();
+  const discard = useDiscardAppDraft();
 
   const error = (() => {
     const e = start.error;
@@ -115,8 +116,19 @@ export function DescribeApp() {
                     {d.name ?? 'Untitled draft'}
                   </Link>
                   <Badge tone={d.state === 'live' ? 'success' : d.state === 'failed' ? 'danger' : 'neutral'}>
-                    {d.state}
+                    {draftStateWord(d.state)}
                   </Badge>
+                  {d.state !== 'live' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={discard.isPending && discard.variables === d.id}
+                      data-testid={`discard-${d.id}`}
+                      onClick={() => discard.mutate(d.id)}
+                    >
+                      {W.discard}
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>

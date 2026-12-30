@@ -11,6 +11,7 @@ import { errorMessage } from '../../api/client.ts';
 import {
   useAnswerAppDraft,
   useAppDraft,
+  useDiscardAppDraft,
   useMakeAppLive,
   useOpenAppDraftPart,
   useRetryAppDraft,
@@ -29,17 +30,18 @@ import {
   TextArea,
   TextInput,
 } from '../../components/ui.tsx';
-import { failureText, W } from './words.ts';
+import { failureText, fieldTypeWord, stepKindWord, W } from './words.ts';
 
 function QuestionControl({ q, dto }: { q: AppDraftQuestion; dto: AppDraftDto }) {
   const answer = useAnswerAppDraft(dto.id);
   const [text, setText] = useState('');
   const send = (a: Parameters<typeof answer.mutate>[0]['answer']) =>
     answer.mutate({ version: dto.version, key: q.key, answer: a });
+  const refused = answer.error ? `${W.answerRefused}: ${errorMessage(answer.error)}` : undefined;
   if (q.kind === 'text')
     return (
       <div className="flex items-end gap-2">
-        <TextInput label={q.text} value={text} onChange={(e) => setText(e.target.value)} />
+        <TextInput label={q.text} value={text} error={refused} onChange={(e) => setText(e.target.value)} />
         <Button size="sm" disabled={!text.trim()} onClick={() => send({ kind: 'text', text: text.trim() })}>
           Answer
         </Button>
@@ -50,8 +52,8 @@ function QuestionControl({ q, dto }: { q: AppDraftQuestion; dto: AppDraftDto }) 
       return (
         <p>
           {q.text} {W.addStorage}:{' '}
-          <Link className="underline" to="/settings/integrations">
-            Integrations
+          <Link className="underline" to="/settings/org?tab=storage">
+            Storage
           </Link>
         </p>
       );
@@ -59,6 +61,7 @@ function QuestionControl({ q, dto }: { q: AppDraftQuestion; dto: AppDraftDto }) 
       <Select
         label={q.text}
         value=""
+        error={refused}
         onChange={(e) => e.target.value && send({ kind: 'storage', connectionId: e.target.value })}
       >
         <option value="">Choose…</option>
@@ -75,6 +78,7 @@ function QuestionControl({ q, dto }: { q: AppDraftQuestion; dto: AppDraftDto }) 
       <Select
         label={q.text}
         value=""
+        error={refused}
         onChange={(e) => e.target.value && send({ kind: 'workflow', workflowKey: e.target.value })}
       >
         <option value="">Choose…</option>
@@ -93,7 +97,7 @@ function QuestionControl({ q, dto }: { q: AppDraftQuestion; dto: AppDraftDto }) 
     send({ kind: 'approver', approver: { kind: 'member', userId: v } });
   };
   return (
-    <Select label={q.text} value="" onChange={(e) => pick(e.target.value)}>
+    <Select label={q.text} value="" onChange={(e) => pick(e.target.value)} error={refused}>
       <option value="">Choose…</option>
       <option value="owner">Owner</option>
       <option value="admin">Admins</option>
@@ -116,8 +120,10 @@ export function AppDraftPage() {
   const tweak = useTweakAppDraft(id ?? '');
   const open = useOpenAppDraftPart(id ?? '');
   const live = useMakeAppLive(id ?? '');
+  const discard = useDiscardAppDraft();
   const answerQ = useAnswerAppDraft(id ?? '');
   const [tweakOpen, setTweakOpen] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const [tweakText, setTweakText] = useState('');
   const [reply, setReply] = useState('');
   if (q.isLoading) return <Spinner />;
@@ -192,14 +198,24 @@ export function AppDraftPage() {
   return (
     <div data-testid="app-draft-page" data-state={d.state}>
       <PageHeader
-        title={`Draft: ${draft?.name ?? 'your app'}`}
-        sub={W.subline}
+        title={d.state === 'live' ? (draft?.name ?? 'Your app') : `Draft: ${draft?.name ?? 'your app'}`}
+        sub={d.state === 'live' ? W.liveSubline : W.subline}
         actions={
-          draft && d.state !== 'live' ? (
+          d.state !== 'live' ? (
             <div className="flex flex-wrap items-center gap-2">
-              <p className="basis-full text-xs" data-testid="make-live-note">
-                {W.makeLiveNote}
-              </p>
+              {draft && (
+                <p className="basis-full text-xs" data-testid="make-live-note">
+                  {W.makeLiveNote}
+                </p>
+              )}
+              <Button
+                variant="ghost"
+                loading={discard.isPending}
+                data-testid="discard"
+                onClick={() => setDiscardOpen(true)}
+              >
+                {W.discard}
+              </Button>
               <Button
                 variant="secondary"
                 onClick={() => setTweakOpen(true)}
@@ -288,7 +304,7 @@ export function AppDraftPage() {
               <ul className="space-y-1">
                 {draft.form.fields.map((f) => (
                   <li key={f.id}>
-                    {f.label} <Badge>{f.type}</Badge>
+                    {f.label} <Badge>{fieldTypeWord(f.type)}</Badge>
                     {f.required ? ' *' : ''}
                   </li>
                 ))}
@@ -319,7 +335,7 @@ export function AppDraftPage() {
               <ol className="list-decimal space-y-1 pl-5">
                 {draft.journey.steps.map((s) => (
                   <li key={s.id}>
-                    {s.label} <Badge>{s.kind}</Badge>
+                    {s.label} <Badge>{stepKindWord(s.kind)}</Badge>
                     {s.kind === 'webhook_call' && s.url ? (
                       <div className="break-all text-xs" data-testid={`step-url-${s.id}`}>
                         {W.sendsTo} {s.url}
@@ -348,6 +364,16 @@ export function AppDraftPage() {
           </div>
         </>
       )}
+      <Dialog open={discardOpen} onOpenChange={setDiscardOpen} title={W.discard} description={W.discardAsk}>
+        <Button
+          variant="danger"
+          loading={discard.isPending}
+          data-testid="discard-confirm"
+          onClick={() => discard.mutate(d.id, { onSuccess: () => navigate('/apps/describe') })}
+        >
+          {W.discard}
+        </Button>
+      </Dialog>
       <Dialog open={tweakOpen} onOpenChange={setTweakOpen} title={W.tweak} description={W.tweakHint}>
         <TextArea
           label="One more sentence"

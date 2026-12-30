@@ -3,10 +3,12 @@ import { join } from 'node:path';
 import {
   APP_DRAFT_CAPABILITY,
   type AppDraftPayload,
+  type AppDraftQuestion,
   LEAVE_REQUEST_EXAMPLE,
   sampleAppDraft,
 } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { blockingQuestions } from '../src/commands/app-drafts.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -295,4 +297,29 @@ describe('describe an app: the server makes no model call', () => {
         expect(text, `${file} matches ${re}`).not.toMatch(re);
     },
   );
+});
+
+describe('describe an app: what still blocks Make it live', () => {
+  const qs = [
+    { kind: 'storage', key: 'storage', text: 's' },
+    { kind: 'approver', key: 'a', stepId: 's2', text: 'a' },
+    { kind: 'workflow', key: 'w', stepId: 's3', text: 'w' },
+    { kind: 'text', key: 'text:x', text: 't' },
+  ] as AppDraftQuestion[];
+  it('blocks on every question while nothing is opened in a designer', () => {
+    expect(blockingQuestions({}, qs).map((x) => x.key)).toEqual(['storage', 'a', 'w', 'text:x']);
+  });
+  it('drops the storage question once the form is in its designer', () => {
+    expect(blockingQuestions({ form_opened_at: new Date() }, qs).map((x) => x.key)).toEqual([
+      'a',
+      'w',
+      'text:x',
+    ]);
+  });
+  it('drops the approver and workflow questions once the journey is in its designer', () => {
+    expect(blockingQuestions({ journey_opened_at: new Date() }, qs).map((x) => x.key)).toEqual([
+      'storage',
+      'text:x',
+    ]);
+  });
 });

@@ -222,5 +222,51 @@ describe('the draft page', () => {
     mount(<div />, `/apps/describe/${ID(1)}`);
     expect(await screen.findByTestId('state-live')).toBeTruthy();
     expect(screen.getByTestId('start-run')).toBeTruthy();
+    expect(screen.getByText('Leave requests')).toBeTruthy();
+    expect(screen.queryByText(/Nothing is live yet/)).toBeNull();
+    expect(screen.queryByText(/^Draft:/)).toBeNull();
+    expect(screen.queryByTestId('make-live')).toBeNull();
+  });
+
+  it('shows readable names for field types and step kinds, not code words', async () => {
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    await screen.findByText('Draft: Leave requests');
+    expect(screen.getAllByText('Approval').length).toBeGreaterThan(0);
+    expect(screen.queryByText('short_text')).toBeNull();
+    expect(screen.queryByText('long_text')).toBeNull();
+    expect(screen.queryByText('gate')).toBeNull();
+  });
+
+  it('links the storage question to the storage tab of the organisation settings', async () => {
+    current = dto({ choices: { members: [], workflows: [], storage: [] } });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const link = await screen.findByRole('link', { name: 'Storage' });
+    expect(link.getAttribute('href')).toBe('/settings/org?tab=storage');
+  });
+
+  it('shows why an answer was refused', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const path = url.split('?')[0] as string;
+      if (path === `/api/app-drafts/${ID(1)}`) return json(current);
+      if (path === `/api/app-drafts/${ID(1)}/answer`)
+        return json({ error: { code: 'bad', message: 'No such person' } }, 422);
+      return json({});
+    });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const sel = (await screen.findAllByRole('combobox'))[0] as HTMLSelectElement;
+    await userEvent.selectOptions(sel, 'admin');
+    expect(await screen.findByText(/That answer was not accepted/)).toBeTruthy();
+  });
+
+  it('discards a draft after a confirmation, also one that failed', async () => {
+    current = dto({ state: 'failed', failure: 'bad_output', draft: null, open: [] });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    await userEvent.click(await screen.findByTestId('discard'));
+    await userEvent.click(await screen.findByTestId('discard-confirm'));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some((c) => c[0] === `/api/app-drafts/${ID(1)}` && c[1]?.method === 'DELETE'),
+      ).toBe(true),
+    );
   });
 });
