@@ -80,7 +80,10 @@ export function FormBuilderPage() {
   const [baseVersion, setBaseVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'build' | 'preview' | 'share'>('build');
+  // `?tab=share` opens the Share tab (the link from a run or a card to the submission's answers).
+  const [tab, setTab] = useState<'build' | 'preview' | 'share'>(
+    params.get('tab') === 'share' && !isNew ? 'share' : 'build',
+  );
   const [announce, setAnnounce] = useState('');
   const [phoneWidth, setPhoneWidth] = useState(false);
 

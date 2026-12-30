@@ -32,6 +32,8 @@ export const JourneyReferenceSchema = z
     kind: JourneyReferenceKindSchema,
     ref: z.string().min(1).max(500),
     label: z.string().max(200).nullable().optional(),
+    /** The form of a `form_submission` reference, so the page can link to the answers. */
+    formId: z.uuid().nullable().optional(),
     addedAt: Iso,
   })
   .strict();

@@ -654,6 +654,17 @@ export function CardDetailView({
             </Sec>
             <Sec t="brief">
               {data.publication && <PublicationPanel publication={data.publication} />}
+              {data.formSubmission && (
+                <p className="text-sm text-fg" data-testid="card-form-submission">
+                  From a form submission: {data.formSubmission.formTitle}{' '}
+                  <Link
+                    className="underline"
+                    to={`/forms/${data.formSubmission.formId}?tab=share#submission-${data.formSubmission.submissionId}`}
+                  >
+                    Open the answers
+                  </Link>
+                </p>
+              )}
               <InvestigationPanel card={card} />
               {card.designApproval && !data.approval?.design && (
                 <Panel title="Design approval" data-testid="card-design-approval">

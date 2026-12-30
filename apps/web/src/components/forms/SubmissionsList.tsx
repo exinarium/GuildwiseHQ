@@ -1,3 +1,5 @@
+import type { FormSubmissionDto } from '@aom/shared';
+import { Link } from 'react-router';
 import { useFormSubmissions } from '../../api/queries/public-forms.ts';
 import { ErrorBox, Spinner } from '../ui.tsx';
 
@@ -24,6 +26,47 @@ export function cleanupSummary(c: { pending: number; removed: number; failed: nu
   return `Uploaded files: ${parts.join(' · ')}`;
 }
 
+const START_CAUSE: Record<string, string> = {
+  limit: 'the hourly limit was reached',
+  setter_left: 'the member who set this may no longer start it',
+  target_off: 'the journey, workflow or project is off',
+  target_invalid: 'the journey or workflow needs fixing',
+  failed: 'starting failed',
+};
+
+/** What a submission started ("When someone fills in this form"), as a link or a reason. */
+export function SubmissionStart({ start }: { start: NonNullable<FormSubmissionDto['start']> }) {
+  if (start.status === 'started' && start.instanceId)
+    return (
+      <p className="text-sm text-fg" data-testid="submission-start">
+        Started:{' '}
+        <Link className="underline" to={`/journeys/instances/${start.instanceId}`}>
+          {start.recordName ?? 'the journey run'}
+        </Link>
+      </p>
+    );
+  if (start.status === 'started' && start.cardId)
+    return (
+      <p className="text-sm text-fg" data-testid="submission-start">
+        Card{' '}
+        <Link className="underline" to={`/cards/${start.cardRef ?? start.cardId}`}>
+          {start.cardRef ?? start.cardId}
+        </Link>
+      </p>
+    );
+  const text =
+    start.status === 'pending'
+      ? 'Starting…'
+      : start.status === 'discarded'
+        ? 'Not started (discarded)'
+        : `Waiting: ${START_CAUSE[start.cause ?? ''] ?? 'held'}`;
+  return (
+    <p className="text-sm text-fg" data-testid="submission-start">
+      {text}
+    </p>
+  );
+}
+
 /** What came in: status, time, the client reference and where it was stored. No answers: those are in the firm's storage. */
 export function SubmissionsList({ formId }: { formId: string }) {
   const q = useFormSubmissions(formId);
@@ -39,6 +82,7 @@ export function SubmissionsList({ formId }: { formId: string }) {
         {q.data?.map((s) => (
           <li
             key={s.id}
+            id={`submission-${s.id}`}
             className="rounded-control border border-line p-3"
             data-testid={`submission-${s.status}`}
           >
@@ -49,6 +93,7 @@ export function SubmissionsList({ formId }: { formId: string }) {
               Version {s.formVersion}
               {s.reference ? ` · ${s.reference}` : ''}
             </p>
+            {s.start && <SubmissionStart start={s.start} />}
             {s.cleanup && (s.cleanup.pending > 0 || s.cleanup.removed > 0 || s.cleanup.failed > 0) && (
               <p className="text-sm text-fg" data-testid="submission-cleanup">
                 {cleanupSummary(s.cleanup)}

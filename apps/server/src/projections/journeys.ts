@@ -58,6 +58,15 @@ export const journeyProjectors: Record<string, Projector> = {
     await addRef(tx, p.recordId, p.kind, p.ref, p.label ?? null, e.createdAt);
   },
 
+  JourneyRecordRenamed: async (tx, e) => {
+    const p = ev<'JourneyRecordRenamed'>(e).payload;
+    await exec(tx, 'UPDATE journey_records SET display_name=$2, updated_at=$3 WHERE id=$1', [
+      p.recordId,
+      p.displayName,
+      e.createdAt,
+    ]);
+  },
+
   JourneyRecordClosed: async (tx, e) => {
     const p = ev<'JourneyRecordClosed'>(e).payload;
     await exec(tx, `UPDATE journey_records SET status='closed', updated_at=$2 WHERE id=$1`, [

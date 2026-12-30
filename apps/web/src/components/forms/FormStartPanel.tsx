@@ -2,6 +2,7 @@ import type { FormStartDto, FormStartHoldCause, FormStartTargetInput } from '@ao
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useJourneys } from '../../api/queries/journeys.ts';
+import { useProjectWorkflows } from '../../api/queries/project-workflows.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { useFormStart, useHeldFormStarts, useSetFormStart } from '../../api/queries/public-forms.ts';
 import { Button, ErrorBox, Field, inputCls, Spinner } from '../ui.tsx';
@@ -15,6 +16,8 @@ export const FORM_START_WORDS = {
   workflow: 'Start a workflow',
   journeyPick: 'Journey',
   projectPick: 'Project',
+  workflowPick: 'Workflow',
+  cardTypePick: 'Card type',
   save: 'Save',
   readOnly: 'Only an Owner or Admin who owns the project it starts in can change this.',
   note: 'Each filled-in form starts one run or card, with the rights of the member who set it. A personal link never starts one. The person who fills it in sees only the thank-you text.',
@@ -48,13 +51,20 @@ export function FormStartPanel({ formId }: { formId: string }) {
   const [kind, setKind] = useState<Kind>('none');
   const [journeyId, setJourneyId] = useState('');
   const [projectId, setProjectId] = useState('');
+  const [workflowKey, setWorkflowKey] = useState('');
+  const [cardType, setCardType] = useState('');
+  const workflows = useProjectWorkflows(kind === 'workflow' && projectId ? projectId : undefined);
 
   const d = start.data;
   useEffect(() => {
     if (!d) return;
     setKind(d.target.kind);
     if (d.target.kind === 'journey') setJourneyId(d.target.journeyId);
-    if (d.target.kind === 'workflow') setProjectId(d.target.projectId);
+    if (d.target.kind === 'workflow') {
+      setProjectId(d.target.projectId);
+      setWorkflowKey(d.target.workflowKey);
+      setCardType(d.target.cardType);
+    }
   }, [d]);
 
   if (start.isLoading) return <Spinner />;
@@ -62,6 +72,9 @@ export function FormStartPanel({ formId }: { formId: string }) {
   const W = FORM_START_WORDS;
   const can = d.canChange;
   const project = (projects.data ?? []).find((p) => p.id === projectId);
+  const enabled = workflows.data?.enabled ?? [];
+  const workflow = enabled.find((w) => w.workflowKey === workflowKey);
+  const cardTypes = workflow?.cardTypes ?? [];
   const input = (): FormStartTargetInput | null =>
     kind === 'none'
       ? { kind: 'none' }
@@ -69,10 +82,21 @@ export function FormStartPanel({ formId }: { formId: string }) {
         ? journeyId
           ? { kind: 'journey', journeyId }
           : null
-        : project
-          ? { kind: 'workflow', projectId: project.id, workflowKey: project.workflowKey }
+        : project && workflow
+          ? {
+              kind: 'workflow',
+              projectId: project.id,
+              workflowKey: workflow.workflowKey,
+              ...(cardType && cardTypes.includes(cardType) ? { cardType } : {}),
+            }
           : null;
   const body = input();
+  const pickProject = (id: string) => {
+    setProjectId(id);
+    // The project's main workflow is the first choice; the person can pick another enabled one.
+    setWorkflowKey((projects.data ?? []).find((p) => p.id === id)?.workflowKey ?? '');
+    setCardType('');
+  };
 
   return (
     <section className="space-y-3 rounded border p-4" data-testid="form-start-panel">
@@ -133,7 +157,7 @@ export function FormStartPanel({ formId }: { formId: string }) {
                 id="form-start-project"
                 className={inputCls}
                 value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
+                onChange={(e) => pickProject(e.target.value)}
                 data-testid="form-start-project-pick"
               >
                 <option value="">Choose a project</option>
@@ -144,6 +168,45 @@ export function FormStartPanel({ formId }: { formId: string }) {
                       {p.name}
                     </option>
                   ))}
+              </select>
+            </Field>
+          )}
+          {kind === 'workflow' && projectId && (
+            <Field label={W.workflowPick} htmlFor="form-start-workflow">
+              <select
+                id="form-start-workflow"
+                className={inputCls}
+                value={workflowKey}
+                onChange={(e) => {
+                  setWorkflowKey(e.target.value);
+                  setCardType('');
+                }}
+                data-testid="form-start-workflow-pick"
+              >
+                <option value="">Choose a workflow</option>
+                {enabled.map((w) => (
+                  <option key={w.workflowKey} value={w.workflowKey}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {kind === 'workflow' && workflow && cardTypes.length > 1 && (
+            <Field label={W.cardTypePick} htmlFor="form-start-card-type">
+              <select
+                id="form-start-card-type"
+                className={inputCls}
+                value={cardType}
+                onChange={(e) => setCardType(e.target.value)}
+                data-testid="form-start-card-type-pick"
+              >
+                <option value="">The workflow's first type</option>
+                {cardTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
               </select>
             </Field>
           )}

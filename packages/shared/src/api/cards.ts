@@ -394,6 +394,10 @@ export const CardDetailResponseSchema = z.object({
   subworkflows: SubworkflowsPanelSchema.optional(),
   /** M6: the published research note of a research card. */
   publication: PublicationDtoSchema.nullable().optional(),
+  /** The public form submission that made this card ("When someone fills in this form"): ids and the title only. */
+  formSubmission: z
+    .object({ formId: z.uuid(), submissionId: z.uuid(), formTitle: z.string() })
+    .optional(),
   /** Cost tracking: what the card's shifts cost so far (organization members only). */
   spend: SpendBriefSchema.optional(),
   /** R3b: what the card's agents delegated, as sub-steps (target, model, tool profile, time, cost, result). */

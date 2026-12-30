@@ -45,6 +45,10 @@ export const PlaybookBodySchema = z
   .object({ visit: z.number().int().min(1), workstationId: z.uuid().optional() })
   .strict();
 export const AddReferenceBodySchema = JourneyReferenceInputSchema;
+export const RenameRecordBodySchema = z
+  .object({ displayName: z.string().trim().min(1).max(200) })
+  .strict();
+export type RenameRecordBody = z.infer<typeof RenameRecordBodySchema>;
 
 export const InstanceFiltersSchema = z.object({
   projectId: z.uuid().optional(),

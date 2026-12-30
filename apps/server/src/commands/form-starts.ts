@@ -309,7 +309,7 @@ const CAUSE_TEXT: Record<FormStartHoldCause, string> = {
   failed: 'starting failed several times',
 };
 
-async function formTitle(db: Queryable, formId: string, version: number): Promise<string> {
+export async function formTitle(db: Queryable, formId: string, version: number): Promise<string> {
   const v = await one(db, 'SELECT definition FROM form_versions WHERE form_id=$1 AND version=$2', [
     formId,
     version,
