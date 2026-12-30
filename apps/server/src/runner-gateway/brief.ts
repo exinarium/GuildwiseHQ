@@ -721,6 +721,7 @@ export async function buildBrief(
       attachments: await briefAttachments(ctx.pool, card.id),
       parent: parent ? { ref: parent.ref, title: parent.title } : undefined,
       ...(outsideMark ? { untrusted: outsideMark } : {}),
+      ...(card.origin === 'form' ? { fromForm: true as const } : {}),
     },
     project: {
       id: project.id,

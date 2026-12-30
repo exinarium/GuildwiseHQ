@@ -198,6 +198,8 @@ export interface InstanceWait {
   linkUrl: string | null;
   linkExpiresAt: string | null;
   fellBack: boolean;
+  /** A form wait the submission that started the run already filled: no link, deadline or reminders. */
+  filledAtStart?: boolean;
   resolution: string | null;
   resolvedAt: string | null;
   events: Array<{ at: string; type: string; text: string }>;

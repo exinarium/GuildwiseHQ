@@ -45,6 +45,17 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
   const step = def.steps.find((s) => s.id === w.stepId);
   const open = w.status === 'open' || w.status === 'escalated';
   const fail = (e: unknown) => toast.error(errorMessage(e));
+  const deadlineText = w.deadlineAt
+    ? open
+      ? `Deadline ${when(w.deadlineAt)} (${relativeTime(w.deadlineAt)})`
+      : `Deadline was ${when(w.deadlineAt)}`
+    : open
+      ? 'No deadline: ended by a person.'
+      : '';
+  // A wait the starting submission filled at once has no reminders to report.
+  const remindersText =
+    w.remindersMax && !w.filledAtStart ? `Reminders ${w.remindersSent} of ${w.remindersMax}` : '';
+  const deadlineParts = [deadlineText, remindersText].filter(Boolean);
   const run = (
     action: 'continue' | 'cancel' | 'resend-link' | 'extend' | 'goto',
     body?: Record<string, unknown>,
@@ -67,16 +78,11 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
             : '. The link is emailed when the computer is back online.'}
         </p>
       )}
-      <p className="mt-1 text-sm text-muted" data-testid="wait-deadline">
-        {w.deadlineAt
-          ? open
-            ? `Deadline ${when(w.deadlineAt)} (${relativeTime(w.deadlineAt)})`
-            : `Deadline was ${when(w.deadlineAt)}`
-          : open
-            ? 'No deadline: ended by a person.'
-            : ''}
-        {w.remindersMax ? ` · Reminders ${w.remindersSent} of ${w.remindersMax}` : ''}
-      </p>
+      {deadlineParts.length > 0 && (
+        <p className="mt-1 text-sm text-muted" data-testid="wait-deadline">
+          {deadlineParts.join(' · ')}
+        </p>
+      )}
       {w.linkUrl && open && (
         <p className="mt-1 text-sm [overflow-wrap:anywhere]" data-testid="wait-link">
           Client link:{' '}

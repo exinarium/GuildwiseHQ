@@ -384,28 +384,43 @@ export async function revokeClientLink(ctx: Ctx, who: Who, formId: string, linkI
 
 // ------------------------------------------------------------------------------------------- submissions
 
-/** The desk's list: status, times, the client reference and where things were stored. No content. */
+/**
+ * The desk's list: status, times, the client reference and where things were stored. No content. When `submissionId`
+ * names a submission of this form and organization that is not in the newest 50, it is added after them (first page
+ * only). The cursor is not changed by it.
+ */
 export async function listSubmissions(
   ctx: Ctx,
   orgId: string,
   formId: string,
   before?: string,
+  submissionId?: string,
 ): Promise<{ submissions: FormSubmissionDto[]; nextCursor: string | null }> {
   await latestDefinition(ctx.pool, orgId, formId);
-  const r = await rows(
-    ctx.pool,
-    `SELECT s.*, l.reference,
+  const selectSubmissions = `SELECT s.*, l.reference,
             fs.status AS start_status, fs.hold_cause AS start_cause, fs.instance_id AS start_instance_id,
             fs.card_id AS start_card_id, jr.display_name AS start_record_name, c.ref AS start_card_ref
        FROM form_submissions s LEFT JOIN form_client_links l ON l.id = s.link_id
        LEFT JOIN form_starts fs ON fs.submission_id = s.id
        LEFT JOIN journey_records jr ON jr.id = fs.record_id
-       LEFT JOIN cards c ON c.id = fs.card_id
+       LEFT JOIN cards c ON c.id = fs.card_id`;
+  const r = await rows(
+    ctx.pool,
+    `${selectSubmissions}
       WHERE s.form_id=$1 AND s.org_id=$2 AND ($3::timestamptz IS NULL OR s.created_at < $3::timestamptz)
       ORDER BY s.created_at DESC LIMIT 51`,
     [formId, orgId, before ?? null],
   );
-  const page = r.slice(0, 50);
+  const newest = r.slice(0, 50);
+  let page = newest;
+  if (submissionId && !before && !newest.some((x) => x.id === submissionId)) {
+    const extra = await rows(
+      ctx.pool,
+      `${selectSubmissions} WHERE s.form_id=$1 AND s.org_id=$2 AND s.id=$3`,
+      [formId, orgId, submissionId],
+    );
+    page = [...newest, ...extra];
+  }
   const cleanup = new Map<
     string,
     Map<string, { state: SubmissionCleanupState; attempts: number; error: string | null }>
@@ -477,7 +492,7 @@ export async function listSubmissions(
           : {}),
       };
     }),
-    nextCursor: r.length > 50 ? (iso(page[49]?.created_at) as string) : null,
+    nextCursor: r.length > 50 ? (iso(newest[49]?.created_at) as string) : null,
   };
 }
 

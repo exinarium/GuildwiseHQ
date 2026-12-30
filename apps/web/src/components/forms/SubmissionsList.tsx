@@ -1,4 +1,5 @@
 import type { FormSubmissionDto } from '@aom/shared';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { useFormSubmissions } from '../../api/queries/public-forms.ts';
 import { ErrorBox, Spinner } from '../ui.tsx';
@@ -67,9 +68,53 @@ export function SubmissionStart({ start }: { start: NonNullable<FormSubmissionDt
   );
 }
 
+/** One submission. The one a link points at scrolls into view once and is marked (like a rule linked from a brief). */
+function SubmissionRow({ s, linked }: { s: FormSubmissionDto; linked: boolean }) {
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (linked) ref.current?.scrollIntoView?.({ block: 'center' });
+  }, [linked]);
+  return (
+    <li
+      ref={ref}
+      id={`submission-${s.id}`}
+      data-linked={linked ? 'true' : undefined}
+      aria-current={linked ? 'true' : undefined}
+      className={`rounded-control border border-line p-3 ${linked ? 'bg-brand-soft ring-2 ring-brand' : ''}`}
+      data-testid={`submission-${s.status}`}
+    >
+      <p className="text-base font-medium text-fg">
+        {LABEL[s.status] ?? s.status} · {new Date(s.createdAt).toLocaleString()}
+      </p>
+      <p className="text-sm text-muted">
+        Version {s.formVersion}
+        {s.reference ? ` · ${s.reference}` : ''}
+      </p>
+      {s.start && <SubmissionStart start={s.start} />}
+      {s.cleanup && (s.cleanup.pending > 0 || s.cleanup.removed > 0 || s.cleanup.failed > 0) && (
+        <p className="text-sm text-fg" data-testid="submission-cleanup">
+          {cleanupSummary(s.cleanup)}
+        </p>
+      )}
+      {s.stored.length > 0 && (
+        <ul className="mt-1 text-sm text-muted">
+          {s.stored.map((p) => (
+            <li key={`${p.label}-${p.path}`} className="break-all">
+              {p.label}: {p.path}
+              {p.cleanup && (
+                <span data-testid={`stored-cleanup-${p.cleanup.state}`}>{cleanupSuffix(p.cleanup)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 /** What came in: status, time, the client reference and where it was stored. No answers: those are in the firm's storage. */
-export function SubmissionsList({ formId }: { formId: string }) {
-  const q = useFormSubmissions(formId);
+export function SubmissionsList({ formId, highlight }: { formId: string; highlight?: string }) {
+  const q = useFormSubmissions(formId, highlight);
   return (
     <section aria-label="Submissions" data-testid="submissions" className="flex flex-col gap-3">
       <h3 className="text-lg font-semibold text-fg">Submissions</h3>
@@ -80,40 +125,7 @@ export function SubmissionsList({ formId }: { formId: string }) {
       {q.error && <ErrorBox error={q.error} />}
       <ul className="flex flex-col gap-2">
         {q.data?.map((s) => (
-          <li
-            key={s.id}
-            id={`submission-${s.id}`}
-            className="rounded-control border border-line p-3"
-            data-testid={`submission-${s.status}`}
-          >
-            <p className="text-base font-medium text-fg">
-              {LABEL[s.status] ?? s.status} · {new Date(s.createdAt).toLocaleString()}
-            </p>
-            <p className="text-sm text-muted">
-              Version {s.formVersion}
-              {s.reference ? ` · ${s.reference}` : ''}
-            </p>
-            {s.start && <SubmissionStart start={s.start} />}
-            {s.cleanup && (s.cleanup.pending > 0 || s.cleanup.removed > 0 || s.cleanup.failed > 0) && (
-              <p className="text-sm text-fg" data-testid="submission-cleanup">
-                {cleanupSummary(s.cleanup)}
-              </p>
-            )}
-            {s.stored.length > 0 && (
-              <ul className="mt-1 text-sm text-muted">
-                {s.stored.map((p) => (
-                  <li key={`${p.label}-${p.path}`} className="break-all">
-                    {p.label}: {p.path}
-                    {p.cleanup && (
-                      <span data-testid={`stored-cleanup-${p.cleanup.state}`}>
-                        {cleanupSuffix(p.cleanup)}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </li>
+          <SubmissionRow key={s.id} s={s} linked={s.id === highlight} />
         ))}
         {q.data?.length === 0 && <li className="text-sm text-muted">Nothing has been submitted yet.</li>}
       </ul>

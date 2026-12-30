@@ -210,6 +210,10 @@ export async function getFormStart(ctx: Ctx, who: Who, formId: string): Promise<
     `SELECT hold_cause, count(*)::int AS n FROM form_starts WHERE form_id=$1 AND status='held' GROUP BY hold_cause`,
     [formId],
   );
+  const workflowName =
+    t?.kind === 'workflow'
+      ? (await resolveWorkflow(ctx.pool, who.orgId, String(t.workflow_key), t.project_id))?.definition.name
+      : undefined;
   return {
     target: !t
       ? { kind: 'none' }
@@ -225,6 +229,7 @@ export async function getFormStart(ctx: Ctx, who: Who, formId: string): Promise<
             projectId: t.project_id,
             projectName: String(t.project_name ?? ''),
             workflowKey: t.workflow_key,
+            ...(workflowName ? { workflowName } : {}),
             cardType: t.card_type,
           },
     setBy: t ? { userId: t.set_by, name: String(t.set_by_name ?? '') } : null,

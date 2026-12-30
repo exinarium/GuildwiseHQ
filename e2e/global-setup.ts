@@ -210,6 +210,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       // public forms: every submission of the suite comes from 127.0.0.1, more than the default 5 at once
       AOM_FORMS_IP_SUBMIT_BURST: '50',
       AOM_FORMS_IP_SUBMITS_PER_HOUR: '500',
+      // public forms: a low hourly start limit so "the hourly limit" spec needs a few submissions, not 32
+      AOM_FORMS_STARTS_PER_FORM_PER_HOUR: '5',
       // the "Add a workstation" wizard serves a runner release: a stand-in file is enough, no spec downloads it
       AOM_RUNNER_RELEASE_DIR: releaseDir,
       LOG_LEVEL: 'info',

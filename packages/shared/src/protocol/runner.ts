@@ -504,6 +504,8 @@ export const ShiftBriefSchema = z.object({
     /** Files attached to the card: the runner copies them into a read-only folder next to the shift. */
     attachments: z.array(BriefAttachmentSchema).optional(),
     parent: z.object({ ref: z.string(), title: z.string() }).optional(),
+    /** The card was made by a filled-in public form; its answers are never in the brief. */
+    fromForm: z.literal(true).optional(),
     /**
      * The card was made from an inbound e-mail (docs/design/workflow-builder.md D9): these fields (and the title) hold
      * text from an outside sender and are rendered inside an untrusted block, never as instructions.

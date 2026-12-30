@@ -93,10 +93,15 @@ export function publicFormAdminRoutes(ctx: Ctx) {
 
     app.get(
       '/api/forms/:id/submissions',
-      { schema: { params: IdParams, querystring: z.object({ cursor: z.iso.datetime().optional() }) } },
+      {
+        schema: {
+          params: IdParams,
+          querystring: z.object({ cursor: z.iso.datetime().optional(), submission: z.uuid().optional() }),
+        },
+      },
       async (req) => {
         const a = await requireOrg(ctx, req);
-        return listSubmissions(ctx, a.orgId, req.params.id, req.query.cursor);
+        return listSubmissions(ctx, a.orgId, req.params.id, req.query.cursor, req.query.submission);
       },
     );
   };

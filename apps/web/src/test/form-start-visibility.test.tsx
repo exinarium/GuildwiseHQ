@@ -2,8 +2,8 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SubmissionStart } from '../components/forms/SubmissionsList.tsx';
+import { submissionLink } from '../lib/formStarts.ts';
 import { StartedByForms } from '../pages/JourneyDesigner.tsx';
-import { submissionLink } from '../pages/JourneyInstance.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 afterEach(cleanup);
@@ -28,7 +28,7 @@ describe('the journey page names the form that starts it', () => {
 
 describe('the link from a run or a card to the answers', () => {
   it('opens the Share tab at the submission', () => {
-    expect(submissionLink(ID(1), ID(2))).toBe(`/forms/${ID(1)}?tab=share#submission-${ID(2)}`);
+    expect(submissionLink(ID(1), ID(2))).toBe(`/forms/${ID(1)}?tab=share&submission=${ID(2)}`);
   });
 });
 

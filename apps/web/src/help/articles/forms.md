@@ -52,6 +52,8 @@ On the **Share** tab choose what a filled-in public form does: **Only keep the a
 
 There is a limit of starts per form per hour. Past it, or when the member who set it may no longer start it, or the journey or workflow is off, the answers are kept, nothing starts, and the Desk shows one notice per form and reason. **Start them now** or **Discard** on the Share tab. The person who fills in the form sees only the thank-you text, never the state of the journey.
 
+A card made by a form gets only a name. The agents who work on it cannot read the answers, so open the card and write on it what has to be done. On a run or a card, **See where the answers are** opens the form's Share tab at that submission.
+
 ## Personal links {#personal-links}
 
 Under **Personal links** create a link for one client or record: type a reference (use a client number, not a name) and choose 7 to 90 days. The link works once, can be revoked, and carries no personal data. **Submissions** shows each submission's status and times, never the answers: those are in your own storage.

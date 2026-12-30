@@ -57,12 +57,17 @@ export function useRevokeClientLink(formId: string) {
   });
 }
 
-export function useFormSubmissions(formId: string | undefined) {
+/** The newest submissions; `submissionId` adds that one too when it is older than the newest page. */
+export function useFormSubmissions(formId: string | undefined, submissionId?: string) {
   return useQuery({
-    queryKey: ['forms', 'one', formId, 'submissions'],
+    queryKey: ['forms', 'one', formId, 'submissions', ...(submissionId ? [submissionId] : [])],
     enabled: !!formId,
     queryFn: async () =>
-      (await get<{ submissions: FormSubmissionDto[] }>(`/forms/${formId}/submissions`)).submissions,
+      (
+        await get<{ submissions: FormSubmissionDto[] }>(
+          `/forms/${formId}/submissions${submissionId ? `?submission=${encodeURIComponent(submissionId)}` : ''}`,
+        )
+      ).submissions,
   });
 }
 

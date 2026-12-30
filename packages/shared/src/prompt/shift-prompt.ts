@@ -60,6 +60,10 @@ const section = (title: string, body: string): string | null =>
 type Handoff = ShiftBrief['handoffs'][number];
 
 /** Handoffs kept in full in the prompt; older ones collapse to one line each. */
+/** The one fixed sentence in the brief of a card made by a filled-in form. Constant text: no form content. */
+export const FORM_MADE_CARD_NOTE =
+  'This card was made by a filled-in form. The answers of the form are not available to agents: ask the owner for what is needed.';
+
 export const HANDOFFS_FULL = 4;
 /** Character budget for the whole "Previous handoffs" section. */
 export const HANDOFFS_BUDGET = 12_000;
@@ -408,6 +412,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       `- Risk tier: ${card.riskTier ?? 'not yet assessed'}`,
       `- Rework round: ${card.reworkRound}`,
       ...(card.parent ? [`- Parent card: ${card.parent.ref} ${oneLineText(card.parent.title)}`] : []),
+      ...(card.fromForm ? [`- Made by a form: ${FORM_MADE_CARD_NOTE}`] : []),
     ].join('\n'),
   );
   parts.push(workRefSection(card));

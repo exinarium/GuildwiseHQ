@@ -54,6 +54,7 @@ import {
 } from '../lib/formBuilder.ts';
 
 const NEW = 'new';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Design a form (Build tab) and check it as a client sees it (Preview tab). Every save is a new version. */
 export function FormBuilderPage() {
@@ -80,10 +81,16 @@ export function FormBuilderPage() {
   const [baseVersion, setBaseVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // `?tab=share` opens the Share tab (the link from a run or a card to the submission's answers).
+  // `?tab=share&submission=<id>` opens the Share tab at that submission (the link from a run or a card).
   const [tab, setTab] = useState<'build' | 'preview' | 'share'>(
     params.get('tab') === 'share' && !isNew ? 'share' : 'build',
   );
+  const wantsShare = params.get('tab') === 'share';
+  // A link followed while the page is open does not remount it: follow the address.
+  useEffect(() => {
+    if (wantsShare && !isNew) setTab('share');
+  }, [wantsShare, isNew]);
+  const linkedSubmission = params.get('submission');
   const [announce, setAnnounce] = useState('');
   const [phoneWidth, setPhoneWidth] = useState(false);
 
@@ -357,7 +364,10 @@ export function FormBuilderPage() {
               canEdit={canEdit}
               published={publication.data?.status === 'published'}
             />
-            <SubmissionsList formId={id} />
+            <SubmissionsList
+              formId={id}
+              highlight={linkedSubmission && UUID.test(linkedSubmission) ? linkedSubmission : undefined}
+            />
           </div>
         ) : (
           <div>
