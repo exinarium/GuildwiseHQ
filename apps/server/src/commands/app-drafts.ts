@@ -24,6 +24,8 @@ import {
   canDescribeApp,
   carryAnswers,
   checkAppDraft,
+  getJourneyStep,
+  type JourneyDefinition,
   PLAN_QUESTION_PREFIX,
   type PlanExchange,
   type PlanFailure,
@@ -36,6 +38,7 @@ import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { setFormStartTargetIn } from './form-starts.ts';
 import { createFormIn } from './forms.ts';
 import { assertAuthor, createJourneyIn, validationFor } from './journeys.ts';
 import { assertNoSecret, userComputers } from './project-plan.ts';
@@ -543,6 +546,13 @@ export async function makeAppLive(
       if (v.errors.length)
         throw unprocessable('journey_invalid', 'the journey cannot run yet', { issues: v.errors });
     }
+    // When the journey's first step waits for this form, filling in the public link starts the journey: the link is
+    // set here, in the same transaction, so a failure below leaves no link behind.
+    if (await firstStepWaitsForForm(tx, d.journey_id as string, d.form_id as string))
+      await setFormStartTargetIn(ctx, tx, who, d.form_id as string, {
+        kind: 'journey',
+        journeyId: d.journey_id as string,
+      });
     await exec(
       tx,
       `UPDATE app_drafts SET state='live', live_at=now(), form_opened_at=COALESCE(form_opened_at, now()),
@@ -552,10 +562,33 @@ export async function makeAppLive(
     return { created: true, formId: d.form_id as string, journeyId: d.journey_id as string };
   });
   const pub = await getPublication(ctx, who.orgId, out.formId).catch(() => null);
+  const starts = await one(
+    ctx.pool,
+    `SELECT 1 AS x FROM form_start_targets WHERE form_id=$1 AND kind='journey' AND journey_id=$2`,
+    [out.formId, out.journeyId],
+  );
   return {
     created: out.created,
-    set: { formId: out.formId, journeyId: out.journeyId, publicUrl: pub?.url ?? null },
+    set: {
+      formId: out.formId,
+      journeyId: out.journeyId,
+      publicUrl: pub?.url ?? null,
+      startsJourney: !!starts,
+    },
   };
+}
+
+/** The current version of the journey starts with a wait for this form. */
+async function firstStepWaitsForForm(db: Queryable, journeyId: string, formId: string): Promise<boolean> {
+  const j = await one(
+    db,
+    'SELECT v.definition FROM journeys j JOIN journey_versions v ON v.journey_id=j.id AND v.version=j.current_version WHERE j.id=$1',
+    [journeyId],
+  );
+  const def = j?.definition as JourneyDefinition | undefined;
+  if (!def) return false;
+  const first = getJourneyStep(def, def.firstStepId);
+  return first?.kind === 'wait' && first.waitFor?.kind === 'form' && first.waitFor.formId === formId;
 }
 
 /** Applies an `app.draft` result. A late result is ignored; anything not valid is `bad_output`; the draft is checked again. */

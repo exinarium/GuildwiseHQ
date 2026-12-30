@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { isOrgOperational, mapHookPayload, streamId } from '@aom/shared';
+import { DESK_SUBKIND, isOrgOperational, mapHookPayload, streamId } from '@aom/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { projectScope, SYSTEM_ACTOR } from '../../commands/common.ts';
 import { loadDefinition, lockInstance } from '../../commands/journey-runtime.ts';
+import { starterMayStart } from '../../commands/form-starts.ts';
 import { startInstanceIn } from '../../commands/journeys.ts';
 import type { Ctx } from '../../context.ts';
 import { one, type Row, rows } from '../../db/sql.ts';
 import { withAppendTx } from '../../db/tx.ts';
+import { upsertDeskNotice } from '../../delivery/notices.ts';
 import { HttpError } from '../../errors.ts';
 import { clientKey, KeyedBuckets } from '../../public-forms/limits.ts';
 import { resolveAndAdvance } from '../waits.ts';
@@ -194,11 +196,20 @@ export function journeyHookRoutes(ctx: Ctx) {
         return reply.code(422).send({ error: mapped.error });
       }
       // 5. One transaction.
+      let refusedNotice: { projectId: string; cause: string } | null = null;
       try {
         const out = await withAppendTx(ctx.pool, async (tx) => {
           const journey = await one(tx, 'SELECT * FROM journeys WHERE id=$1', [t.journey_id]);
           if (!journey || journey.status !== 'active')
             return { code: 404, outcome: 'disabled' as Outcome, body: undefined };
+          // The member who made the trigger must still be allowed to start this journey, at the moment of the call.
+          const may = await starterMayStart(tx, t.created_by, t.org_id, journey.project_id, {
+            needFormWriter: false,
+          });
+          if (may.cause) {
+            refusedNotice = { projectId: journey.project_id, cause: may.cause };
+            return { code: 404, outcome: 'disabled' as Outcome, body: undefined };
+          }
           const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [journey.project_id]);
           if (!project) return { code: 404, outcome: 'disabled' as Outcome, body: undefined };
           const def = await loadDefinition(tx, journey.id, journey.current_version);
@@ -276,6 +287,20 @@ export function journeyHookRoutes(ctx: Ctx) {
             instanceId: started.id,
           };
         });
+        const refused = refusedNotice as { projectId: string; cause: string } | null;
+        if (refused)
+          await upsertDeskNotice(ctx, {
+            orgId: t.org_id,
+            projectId: refused.projectId,
+            subkind: DESK_SUBKIND.formStartRefused,
+            subjectKey: `hook-start:${t.id}:${refused.cause}`,
+            title: `An inbound web hook started nothing: ${String(t.name ?? 'trigger').slice(0, 120)}`,
+            body:
+              refused.cause === 'setter_left'
+                ? 'The member who made this trigger may no longer start the journey. Make a new trigger as a project owner.'
+                : 'The project of this journey is archived.',
+            data: { triggerId: t.id, cause: refused.cause },
+          }).catch((err) => ctx.log.warn({ err, hook: { triggerId: t.id } }, 'hook notice failed'));
         await record(req, out.code, out.outcome, raw.length, {
           ...(idem && out.code < 300 ? { idem } : {}),
           ...('instanceId' in out && out.instanceId ? { instanceId: out.instanceId } : {}),

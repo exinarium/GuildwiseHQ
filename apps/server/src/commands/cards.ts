@@ -196,7 +196,7 @@ const changeableCard = async (tx: Tx, user: AuthSession['user'], idOrRef: string
 
 /** Which card text an outside writer set. A mark is only ever widened, never removed. */
 export interface OutsideMark {
-  source: 'api_key';
+  source: 'api_key' | 'public_form';
   /** Absent when the key cannot be found any more (the label then says only "API key"). */
   keyId?: string;
   fields: string[];

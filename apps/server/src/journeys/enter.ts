@@ -2,9 +2,9 @@ import type { JourneyDefinition } from '@aom/shared';
 import { alert, ev, loadDefinition, lockInstance, REASON, Refused } from '../commands/journey-runtime.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { type Tx, withAppendTx } from '../db/tx.ts';
 import { EXECUTORS } from './executors.ts';
-import { manualWait } from './waits.ts';
+import { manualWait, resolveAndAdvance } from './waits.ts';
 
 const configured = (def: JourneyDefinition, stepId: string): boolean => {
   const s = def.steps.find((x) => x.id === stepId);
@@ -20,7 +20,15 @@ const configured = (def: JourneyDefinition, stepId: string): boolean => {
  * (an instance started before waits existed) becomes a `manual` wait that only Continue ends.
  */
 export async function enterServerStep(ctx: Ctx, instanceId: string, visit: number): Promise<boolean> {
-  return withAppendTx(ctx.pool, async (tx) => {
+  return withAppendTx(ctx.pool, (tx) => enterServerStepIn(ctx, tx, instanceId, visit));
+}
+
+/**
+ * The body of `enterServerStep` inside the caller's transaction (the tick, or a run a public form submission just
+ * started). A form wait that the start submission already fills is resolved at once through `resolveAndAdvance`.
+ */
+export async function enterServerStepIn(ctx: Ctx, tx: Tx, instanceId: string, visit: number): Promise<boolean> {
+  {
     const inst = await lockInstance(tx, instanceId, visit, 'waiting');
     if (!inst) return false;
     const run = await one(tx, 'SELECT * FROM journey_step_runs WHERE instance_id=$1 AND visit=$2', [
@@ -50,12 +58,23 @@ export async function enterServerStep(ctx: Ctx, instanceId: string, visit: numbe
         ? await EXECUTORS[step.kind](ctx, tx, inst, def, run)
         : manualWait(inst, run, ctx.clock.now());
       await ctx.store.append(events, { tx });
+      const filled = events.find(
+        (e) =>
+          e.event.type === 'JourneyWaitStarted' &&
+          (e.event.payload as { submissionId?: string }).submissionId,
+      );
+      if (filled) {
+        const p = filled.event.payload as { waitId: string; submissionId: string };
+        const w = await one(tx, 'SELECT * FROM journey_waits WHERE id=$1 FOR UPDATE', [p.waitId]);
+        if (w)
+          await resolveAndAdvance(ctx, tx, inst, w, 'form_submitted', { submissionId: p.submissionId });
+      }
     } catch (err) {
       if (!(err instanceof Refused)) throw err;
       await refuse(ctx, tx, inst, run, err);
     }
     return true;
-  });
+  }
 }
 
 async function refuse(

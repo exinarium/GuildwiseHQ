@@ -7,6 +7,7 @@ import { sweepDesignReviewers } from '../commands/design-approval.ts';
 import { sweepStagedDocumentFiles } from '../commands/document-filing.ts';
 import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
+import { sweepFormStarts } from '../commands/form-starts.ts';
 import { sweepFormsOffline } from '../commands/forms-offline.ts';
 import { fireDueHousekeeping } from '../commands/housekeeping.ts';
 import { fireDueHygiene } from '../commands/hygiene.ts';
@@ -320,6 +321,7 @@ export class Scheduler {
   /** Sub-workflow starts and resolutions, event triggers and the deliveries (webhooks, e-mail) that are due; a failure of one never stops the other. */
   private async triggers(): Promise<void> {
     await sweepSubworkflows(this.ctx).catch((err) => this.ctx.log.error({ err }, 'sub-workflows failed'));
+    await sweepFormStarts(this.ctx).catch((err) => this.ctx.log.error({ err }, 'form starts failed'));
     await sweepJourneys(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journeys failed'));
     await journeyTick(this.ctx).catch((err) => this.ctx.log.error({ err }, 'journey waits failed'));
     await sweepEventTriggers(this.ctx).catch((err) => this.ctx.log.error({ err }, 'event triggers failed'));

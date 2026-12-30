@@ -67,6 +67,8 @@ export const AppLiveResponseSchema = z.object({
   formId: z.uuid(),
   journeyId: z.uuid(),
   publicUrl: z.string().nullable(),
+  /** Filling in the public form starts the journey (its first step waits for this form). */
+  startsJourney: z.boolean().default(false),
 });
 export type AppLiveResponse = z.infer<typeof AppLiveResponseSchema>;
 export const OpenAppDraftResponseSchema = z.object({ id: z.uuid() });

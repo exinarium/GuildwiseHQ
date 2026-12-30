@@ -126,6 +126,8 @@ export const CardOrigin = z.enum([
   'email',
   /** Started by a step of a journey instance. */
   'journey',
+  /** Started by a public form submission. */
+  'form',
 ]);
 export type CardOrigin = z.infer<typeof CardOrigin>;
 

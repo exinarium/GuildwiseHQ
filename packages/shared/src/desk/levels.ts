@@ -193,6 +193,8 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   [DESK_SUBKIND.formOfflineLink]: 'notice',
   [DESK_SUBKIND.formOfflineHoldExpired]: 'notice',
   [DESK_SUBKIND.formPdfMissing]: 'notice',
+  [DESK_SUBKIND.formStartHeld]: 'notice',
+  [DESK_SUBKIND.formStartRefused]: 'notice',
   webhook_disabled: 'notice', // an outgoing webhook switched off after failed deliveries (server, public API)
 
   // ---- merges (into main or any other branch)

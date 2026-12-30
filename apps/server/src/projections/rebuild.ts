@@ -102,6 +102,7 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   // Submissions of public forms (migration 2830): references only, operational, not an event.
   // Runner-offline cases of public forms (migration 2850): the encrypted email must stay deletable, so not an event.
   { table: 'form_offline_requests', restoreWhere: 'org_id IN (SELECT id FROM organizations)' },
+  { table: 'form_starts', restoreWhere: 'org_id IN (SELECT id FROM organizations)' },
   { table: 'user_totp', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   { table: 'user_recovery_codes', restoreWhere: 'user_id IN (SELECT id FROM users)' },
   { table: 'login_challenges', restoreWhere: 'user_id IN (SELECT id FROM users)' },
