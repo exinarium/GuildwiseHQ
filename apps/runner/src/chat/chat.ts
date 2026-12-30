@@ -21,6 +21,7 @@ import {
   isSessionRpc,
   JIRA_SKILL_PATH,
   type ReadableFolder,
+  RUNTIME_LABEL,
   type RunnerDiagnosticsResult,
   renderChatInstructions,
   renderDirectSystemPrompt,
@@ -271,6 +272,30 @@ function insideDir(root: string, dir: string): boolean {
 }
 
 const zeroUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+
+/** The name a person knows a runtime by (`claude-code` is Claude Code); an unknown id stays as it is. */
+const runtimeName = (runtime: string): string => RUNTIME_LABEL[runtime] ?? runtime;
+
+/** The texts a person reads when a chat turn fails: `chat.error` is shown as it is in the conversation. */
+export const CHAT_ERROR_TEXT = {
+  signInExpired:
+    'The Claude sign-in on this computer has expired. To fix it, open Settings > AI accounts in Guildwise and sign in again on that computer (or, on that computer, run `claude` in a Terminal, then `/login`). This conversation works again once you have.',
+  usageLimit: (at: string): string =>
+    `The Claude usage limit on this computer has been reached. Conversations and agents work again at ${at}; nothing is lost, please try again then.`,
+  notAvailable: (runtime: string, use: 'chat' | 'ceo' | 'session'): string =>
+    `${runtimeName(runtime)} is not available ${
+      use === 'chat'
+        ? 'for chat'
+        : use === 'ceo'
+          ? "for the CEO's full-power turns"
+          : 'for Discovery and Boardroom sessions'
+    } on this computer`,
+  personaNotFound: (name: string): string => `persona "${name}" was not found on this computer`,
+  cardFolderNotHere:
+    "the card's working folder is not on this computer, so the agent cannot work on it from a comment",
+  exited: (runtime: string, code: number | null): string =>
+    `${runtimeName(runtime)} exited with code ${code}`,
+} as const;
 
 /**
  * Runs chat conversations on the agent's workstation (docs/ARCHITECTURE.md section 14): one headless call per user
@@ -916,10 +941,7 @@ export class ChatManager {
     const adapter = this.deps.adapters.get(msg.agent.runtime);
     const caps = adapter ? await adapter.capabilities() : undefined;
     if (!adapter?.startOwnerTurn || !caps?.available || !mainOk(adapter))
-      return this.error(
-        msg,
-        `runtime ${msg.agent.runtime} is not available for the CEO's full-power turns on this workstation`,
-      );
+      return this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'ceo'));
     // T8: a server-chosen folder inside the card worktrees is refused (relative paths there would escape the floor)
     const inCards = [msg.cwd, ...(msg.addDirs ?? [])].find(
       (d): d is string => typeof d === 'string' && insideDir(paths.worktrees, d),
@@ -1041,7 +1063,7 @@ export class ChatManager {
         })),
       });
       const all = findings.every((f) => f.reverted);
-      return `This ${chat.fullPower ? 'turn' : 'chat'} changed a card's folder, which it never may; the runner ${all ? 'put it back' : 'put back what it could (check it)'}: ${findings.map((f) => f.path).join(', ')}.`;
+      return `This ${chat.fullPower ? 'turn' : 'chat'} changed a card's folder, which it never may; the Guildwise app ${all ? 'put it back' : 'put back what it could (check it)'}: ${findings.map((f) => f.path).join(', ')}.`;
     } catch (err) {
       this.log.warn(`chat ${chat.msg.chatId}: the card worktree check failed: ${String(err)}`);
       return '';
@@ -1080,7 +1102,7 @@ export class ChatManager {
       this.log.warn(`chat ${chat.msg.chatId.slice(0, 8)}: the session check failed: ${String(err)}`);
     }
     if (present) return { sessionId: sid, withHistory: false };
-    this.noResume(chat, 'the session is not on this workstation');
+    this.noResume(chat, 'the session is not on this computer');
     return { withHistory: true, notResumed: true };
   }
 
@@ -1270,25 +1292,13 @@ export class ChatManager {
       return fenceNote;
     }
     if (exit.code !== 0) {
-      if (exit.authFailed)
-        this.error(
-          msg,
-          withFence(
-            'The Claude login on this workstation has expired. On that machine run `claude`, then `/login`; this conversation works again once you have.',
-          ),
-        );
+      if (exit.authFailed) this.error(msg, withFence(CHAT_ERROR_TEXT.signInExpired));
       else if (exit.usageLimit)
         this.error(
           msg,
-          withFence(
-            `The Claude usage limit on this workstation has been reached. Conversations and agents work again at ${formatLimitTime(new Date(exit.usageLimit.until))}; nothing is lost, please try again then.`,
-          ),
+          withFence(CHAT_ERROR_TEXT.usageLimit(formatLimitTime(new Date(exit.usageLimit.until)))),
         );
-      else
-        this.error(
-          msg,
-          withFence(exit.error ?? `the ${msg.agent.runtime} process exited with code ${exit.code}`),
-        );
+      else this.error(msg, withFence(exit.error ?? CHAT_ERROR_TEXT.exited(msg.agent.runtime, exit.code)));
       return fenceNote;
     }
     for (const seg of segments) if (seg.type === 'tool' && seg.status === 'running') seg.status = 'ok';
@@ -1339,10 +1349,7 @@ export class ChatManager {
     const adapter = this.deps.adapters.get(msg.agent.runtime);
     const caps = adapter ? await adapter.capabilities() : undefined;
     if (!adapter?.startChat || !caps?.available || !mainOk(adapter, msg.agent.model))
-      return this.error(
-        msg,
-        `runtime ${msg.agent.runtime} is not available for session turns on this workstation`,
-      );
+      return this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'session'));
     // A persona that lives in the organization vault travels without its text: read it from the registry here.
     const stored = session.speaker.personaKey
       ? this.deps.capabilities?.persona(
@@ -1356,7 +1363,7 @@ export class ChatManager {
     if (session.speaker.kind === 'persona' && !persona)
       return this.error(
         msg,
-        `persona "${session.speaker.personaKey ?? session.speaker.name}" was not found on this workstation`,
+        CHAT_ERROR_TEXT.personaNotFound(session.speaker.personaKey ?? session.speaker.name),
       );
     const spec = {
       ...session,
@@ -1449,7 +1456,7 @@ export class ChatManager {
     const { paths } = this.deps;
     const caps = await adapter.capabilities();
     if (!adapter.startChat || !caps.available)
-      return this.error(msg, `runtime ${msg.agent.runtime} is not available for chat on this workstation`);
+      return this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'chat'));
     const sandbox = await this.chatSandbox(msg);
     chat.sandbox = sandbox;
     chat.releaseTmp = holdAgentTmp(sandbox);
@@ -1526,7 +1533,7 @@ export class ChatManager {
       !caps?.available ||
       !mainOk(adapter, msg.agent.model, msg.account?.key ?? 'main')
     ) {
-      this.error(msg, `runtime ${msg.agent.runtime} is not available for chat on this workstation`);
+      this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'chat'));
       return;
     }
     const sandbox = await this.chatSandbox(msg);
@@ -1543,10 +1550,7 @@ export class ChatManager {
     const asksWork = msg.mentionWork === true && !devops && msg.agent.runtime === 'claude-code';
     const workTools = msg.agent.permissions.allowedTools.some((t) => t === 'edit' || t === 'shell');
     if (asksWork && workTools && !hasWt) {
-      this.error(
-        msg,
-        "the card's working folder is not on this workstation, so the agent cannot work on it from a comment",
-      );
+      this.error(msg, CHAT_ERROR_TEXT.cardFolderNotHere);
       return;
     }
     const work = asksWork && workTools && hasWt;

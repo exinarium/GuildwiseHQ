@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ALLOW, SCOPE } from '../../../packages/shared/src/plain-words/core-scope.ts';
 import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
 import { appsList } from '../src/apps/cli.ts';
+import { CHAT_ERROR_TEXT } from '../src/chat/chat.ts';
 import { loadConfig } from '../src/config.ts';
 import { UNPAIRED_MESSAGE } from '../src/connection/client.ts';
 import { RunnerHost } from '../src/host.ts';
@@ -332,6 +333,8 @@ const MESSAGE_FILES = [
   'integrations/index.ts',
   'integrations/github.ts',
   'checks/post-merge-images.ts',
+  'chat/chat.ts',
+  'delegate/delegate.ts',
 ].map((f) => `apps/runner/src/${f}`);
 
 const REPO = join(import.meta.dirname, '../../..');
@@ -353,6 +356,68 @@ describe('plain words: the message texts of the Guildwise app', () => {
     const back = code.replace('is not configured on this computer', 'is not configured on this workstation');
     const { findings } = scanFile(ts, rel, back, SCOPE, ALLOW);
     expect(findings.map((f) => f.hit.old)).toContain('workstation');
+  });
+
+  it.each([
+    [
+      'chat/chat.ts',
+      'working folder is not on this computer',
+      'working folder is not on this workstation',
+      'workstation',
+    ],
+    [
+      'chat/chat.ts',
+      'The Claude sign-in on this computer',
+      'The Claude login on this workstation',
+      'workstation',
+    ],
+    ['chat/chat.ts', 'which it never may; the Guildwise app', 'which it never may; the runner', 'runner'],
+    [
+      'delegate/delegate.ts',
+      'the Claude usage limit on this computer',
+      'the Claude usage limit on this workstation',
+      'workstation',
+    ],
+  ])('an old word put back into a text a person reads in %s is found ("%s")', (file, now, old, word) => {
+    const rel = `apps/runner/src/${file}`;
+    const code = readFileSync(join(REPO, rel), 'utf8');
+    expect(code).toContain(now);
+    const { findings } = scanFile(ts, rel, code.replace(now, old), SCOPE, ALLOW);
+    expect(findings.map((f) => f.hit.old)).toContain(word);
+  });
+
+  it('the chat errors a person reads hold no old word, no runtime and no machine', () => {
+    const texts = [
+      CHAT_ERROR_TEXT.signInExpired,
+      CHAT_ERROR_TEXT.usageLimit('18:00 (UTC)'),
+      ...(['chat', 'ceo', 'session'] as const).flatMap((use) =>
+        ['claude-code', 'codex', 'some-new-engine'].map((r) => CHAT_ERROR_TEXT.notAvailable(r, use)),
+      ),
+      CHAT_ERROR_TEXT.personaNotFound('Ghost'),
+      CHAT_ERROR_TEXT.cardFolderNotHere,
+      CHAT_ERROR_TEXT.exited('codex', 1),
+    ];
+    expect(texts.flatMap(oldWordsIn)).toEqual([]);
+    expect(texts.filter((t) => /\b(?:runtimes?|machines?|workstations?)\b/i.test(t))).toEqual([]);
+    expect(CHAT_ERROR_TEXT.notAvailable('claude-code', 'chat')).toBe(
+      'Claude Code is not available for chat on this computer',
+    );
+    expect(CHAT_ERROR_TEXT.notAvailable('codex', 'ceo')).toBe(
+      "Codex is not available for the CEO's full-power turns on this computer",
+    );
+    expect(CHAT_ERROR_TEXT.notAvailable('codex', 'session')).toBe(
+      'Codex is not available for Discovery and Boardroom sessions on this computer',
+    );
+    expect(CHAT_ERROR_TEXT.personaNotFound('Ghost')).toBe('persona "Ghost" was not found on this computer');
+    expect(CHAT_ERROR_TEXT.usageLimit('18:00 (UTC)')).toMatch(
+      /^The Claude usage limit on this computer has been reached\. .*18:00 \(UTC\)/,
+    );
+    expect(CHAT_ERROR_TEXT.exited('codex', 1)).toBe('Codex exited with code 1');
+    const signIn = CHAT_ERROR_TEXT.signInExpired;
+    expect(signIn).toMatch(/^The Claude sign-in on this computer has expired\./);
+    expect(signIn).toContain('Settings > AI accounts');
+    expect(signIn).toContain('on that computer');
+    expect(signIn.indexOf('Settings')).toBeLessThan(signIn.indexOf('/login'));
   });
 
   it('each allow-list entry of these files has a reason and is still needed', () => {

@@ -5480,7 +5480,7 @@ A Claude subscription has a session limit (5 hours) and a weekly limit. When one
   3 minutes) runs one minimal `claude -p` call (one turn, the smallest model; `claude auth status` shows no limits). Clean: the
   runtime is available again and the server resumes. Still limited: the freshly read time extends the pause. Network trouble: the
   state stays and the probe is tried again. A real session that succeeds (a chat, for example) also ends the pause at once.
-- **Chats** that hit the limit answer *The Claude usage limit on this workstation has been reached ... work again at ...* instead
+- **Chats** that hit the limit answer *The Claude usage limit on this computer has been reached ... work again at ...* instead
   of an error. The limit is kept in `claude-accounts-state.json` across a restart. Additional accounts have their own limit:
   `guildwise-runner accounts list` shows each one (see "Claude accounts").
 
