@@ -171,6 +171,29 @@ describe('the draft page', () => {
     expect((screen.getByTestId('make-live') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('says before the press that Make it live publishes the form', async () => {
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const note = await screen.findByTestId('make-live-note');
+    expect(note.textContent).toContain('publishes the form');
+    expect(note.textContent).toContain('link people can open');
+  });
+
+  it('shows the full web address of a web hook step', async () => {
+    const base = dto({ open: [] });
+    const url = 'https://hooks.example.com/leave?team=hr';
+    const draft = {
+      ...base.draft!,
+      journey: {
+        ...base.draft!.journey,
+        steps: [...base.draft!.journey.steps, { id: 'hook1', kind: 'webhook_call', label: 'Tell HR', url }],
+      },
+    } as unknown as AppDraftDto['draft'];
+    current = { ...base, draft };
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const el = await screen.findByTestId('step-url-hook1');
+    expect(el.textContent).toContain(url);
+  });
+
   it('enables Make it live when nothing is open', async () => {
     current = dto({ open: [] });
     mount(<div />, `/apps/describe/${ID(1)}`);

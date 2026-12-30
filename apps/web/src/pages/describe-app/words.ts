@@ -19,6 +19,9 @@ export const W = {
   tweakHint: 'Change the draft with one more sentence.',
   openInDesigner: 'Open in designer',
   makeLive: 'Make it live',
+  makeLiveNote:
+    'Make it live also publishes the form, which gets a link people can open, and the journey can then be started.',
+  sendsTo: 'Sends data to:',
   cannotDo: CANNOT_DO_YET,
   inDesigner: 'In the designer: change it there',
   live: 'Live',

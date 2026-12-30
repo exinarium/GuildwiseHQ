@@ -305,7 +305,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Make it live',
-        text: 'Creates and publishes the form and creates the journey, all or nothing. Pressing it again changes nothing.',
+        text: 'Creates and publishes the form, which gets a link people can open, and creates the journey, all or nothing. Pressing it again changes nothing.',
       },
       {
         name: 'What it cannot do yet',

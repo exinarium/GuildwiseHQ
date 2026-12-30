@@ -196,7 +196,10 @@ export function AppDraftPage() {
         sub={W.subline}
         actions={
           draft && d.state !== 'live' ? (
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="basis-full text-xs" data-testid="make-live-note">
+                {W.makeLiveNote}
+              </p>
               <Button
                 variant="secondary"
                 onClick={() => setTweakOpen(true)}
@@ -317,6 +320,11 @@ export function AppDraftPage() {
                 {draft.journey.steps.map((s) => (
                   <li key={s.id}>
                     {s.label} <Badge>{s.kind}</Badge>
+                    {s.kind === 'webhook_call' && s.url ? (
+                      <div className="break-all text-xs" data-testid={`step-url-${s.id}`}>
+                        {W.sendsTo} {s.url}
+                      </div>
+                    ) : null}
                   </li>
                 ))}
               </ol>
