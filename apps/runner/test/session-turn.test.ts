@@ -183,7 +183,7 @@ describe('a session turn on the runner (mock adapter)', () => {
     );
     h.server.send('chat.start', msg);
     const err = await h.server.waitFor('chat.error', (d) => d.chatId === msg.chatId);
-    expect(err.error).toContain('"ghost-persona" was not found on this workstation');
+    expect(err.error).toContain('"ghost-persona" was not found on this computer');
   });
 
   it('gives an agent speaker the index of the capabilities its role lists', async () => {

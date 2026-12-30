@@ -41,6 +41,8 @@ interface ScriptOpts {
   reply?: string;
   usage?: Usage;
   exitCode?: number;
+  /** The exit event to end on instead of the one `exitCode` builds (a lapsed sign-in, the usage limit). */
+  exit?: RuntimeEvent;
   hang?: boolean;
   /** Tool calls streamed before the reply (a looping CLI agent), then it hangs until stopped. */
   toolCalls?: number;
@@ -89,7 +91,8 @@ function scripted(o: ScriptOpts = {}): RuntimeAdapter & {
         yield { kind: 'usage', usage: o.usage ?? USAGE };
         yield { kind: 'final', text: o.reply ?? 'delegate says hi' };
         trace.push(`end:${name}`);
-        yield o.exitCode ? { kind: 'exit', code: o.exitCode, error: 'boom' } : { kind: 'exit', code: 0 };
+        yield o.exit ??
+          (o.exitCode ? { kind: 'exit', code: o.exitCode, error: 'boom' } : { kind: 'exit', code: 0 });
       },
       async stop() {
         release();
@@ -528,6 +531,28 @@ describe('aom delegate on the runner', () => {
     expect(r.error).toBe('boom');
     const cost = s.calls.find((c) => c.method === 'delegate.cost');
     expect(cost?.params).toMatchObject({ outcome: 'failed', summary: 'boom' });
+  });
+
+  it.each([
+    [
+      'an expired sign-in',
+      { kind: 'exit', code: 1, authFailed: true } as RuntimeEvent,
+      'the Claude sign-in on this computer has expired (sign in again under Settings > AI accounts, on that computer)',
+    ],
+    [
+      'the usage limit',
+      { kind: 'exit', code: 1, usageLimit: { until: '2026-12-30T18:00:00Z' } } as RuntimeEvent,
+      'the Claude usage limit on this computer has been reached',
+    ],
+    ['an exit without a text', { kind: 'exit', code: 2 } as RuntimeEvent, 'Mock exited with code 2'],
+  ])('books a delegate that failed on %s with a summary in plain words', async (_what, exit, text) => {
+    const s = setup([scripted({ exit })]);
+    const r = await run(s, { target: 'security', task: 'x' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe(text);
+    const cost = s.calls.find((c) => c.method === 'delegate.cost');
+    expect(cost?.params).toMatchObject({ outcome: 'failed', summary: text });
+    expect(String(cost?.params.summary)).not.toMatch(/workstation|machine|runtime/);
   });
 
   it("passes the server's refusal on and starts nothing", async () => {

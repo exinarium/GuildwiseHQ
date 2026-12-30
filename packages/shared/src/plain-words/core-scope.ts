@@ -134,6 +134,9 @@ export const SCOPE: Scope = {
     'apps/runner/src/integrations/index.ts',
     'apps/runner/src/integrations/github.ts',
     'apps/runner/src/checks/post-merge-images.ts',
+    // the Guildwise app: chat errors and delegate results shown in a conversation
+    'apps/runner/src/chat/chat.ts',
+    'apps/runner/src/delegate/delegate.ts',
     // server: status, run history and Desk texts people read
     'apps/server/src/commands/agent-test-runs.ts',
     'apps/server/src/commands/integrations.ts',
@@ -288,5 +291,49 @@ export const ALLOW: readonly AllowEntry[] = [
     file: 'apps/runner/src/shifts/supervisor.ts',
     text: 'runner:',
     reason: 'Rule code of a refused command in the audit row (`runner:<rule>`), a value code compares',
+  },
+  {
+    file: 'apps/runner/src/chat/chat.ts',
+    text: 'Commands that leave this workstation stay blocked in a chat',
+    reason: "Answer to the DevOps engineer's `aom devops-approval` in a chat: only the agent reads it",
+  },
+  {
+    file: 'apps/runner/src/chat/chat.ts',
+    text: 'graph is not available on this workstation',
+    reason:
+      "Answers to the CEO's `aom ceo route` and to an agent's `aom graph` command: only the agent reads them",
+  },
+  {
+    file: 'apps/runner/src/chat/chat.ts',
+    text: "cannot read the runner's logs",
+    reason: "Refusal of an agent's `aom runner status` or `aom runner logs`: only the agent reads it",
+  },
+  {
+    file: 'apps/runner/src/chat/chat.ts',
+    text: 'this runner cannot reach the server for files',
+    reason: "Answer to an agent's `aom card attach` or attachments request: only the agent reads it",
+  },
+  {
+    file: 'apps/runner/src/chat/chat.ts',
+    text: 'this runner has no ticket adapters',
+    reason: "Answer to an agent's `aom source read`: only the agent reads it",
+  },
+  {
+    file: 'apps/runner/src/delegate/delegate.ts',
+    text: 'is not offered on this workstation',
+    reason:
+      'Refusal of `aom delegate` before the delegate starts (nothing is booked or shown): only the calling agent reads it',
+  },
+  {
+    file: 'apps/runner/src/delegate/delegate.ts',
+    text: 'no runtime is available on this workstation to run a delegate',
+    reason:
+      'Refusal of `aom delegate` before the delegate starts (nothing is booked or shown): only the calling agent reads it',
+  },
+  {
+    file: 'apps/runner/src/delegate/delegate.ts',
+    text: 'within the limits of your sandbox',
+    reason:
+      "The delegate agent's own instructions (a writing and a read-only delegate): only that agent reads them",
   },
 ];

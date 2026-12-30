@@ -34,6 +34,7 @@ import {
   profileOfPersonaTools,
   profileRank,
   type ReportedProvider,
+  RUNTIME_LABEL,
   renderDelegateReply,
   renderToolMapping,
   runtimeRoleProblem,
@@ -526,10 +527,11 @@ export class DelegateRunner {
         } else if (r.exit.code !== 0) {
           outcome = 'failed';
           error = r.exit.authFailed
-            ? 'the Claude login on this workstation has expired'
+            ? 'the Claude sign-in on this computer has expired (sign in again under Settings > AI accounts, on that computer)'
             : r.exit.usageLimit
-              ? 'the Claude usage limit on this workstation has been reached'
-              : (r.exit.error ?? `the ${resolved.choice.runtime} process exited with code ${r.exit.code}`);
+              ? 'the Claude usage limit on this computer has been reached'
+              : (r.exit.error ??
+                `${RUNTIME_LABEL[resolved.choice.runtime] ?? resolved.choice.runtime} exited with code ${r.exit.code}`);
         } else outcome = 'ok';
       } finally {
         clearTimeout(timer);

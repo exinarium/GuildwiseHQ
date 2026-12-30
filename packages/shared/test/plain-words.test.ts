@@ -300,7 +300,8 @@ describe('findOldWords', () => {
 
 describe('the scope and allow-list of this repository', () => {
   it('a short allow-list, each entry with a reason', () => {
-    expect(ALLOW.length).toBeLessThanOrEqual(10);
+    // 8 for the rest of the repository, 8 for the texts only agents read in the chat and delegate code of the Guildwise app
+    expect(ALLOW.length).toBeLessThanOrEqual(16);
     for (const a of ALLOW) {
       expect(a.reason.trim(), a.file).not.toBe('');
       expect(existsSync(join(ROOT, a.file)), a.file).toBe(true);
