@@ -57,7 +57,7 @@ export function renderAppDraftInstructions(): string {
     '- One app has one form. A second, different form is not possible: put it in `cannotDo` with limit `other` and use the one form again.',
     '- A wait for a date (`waitFor` kind `date`) reads a date field of the record, never a date in the form answers. A wish like "a day before the date in the form" goes in `cannotDo` with limit `other`; do not draw it as a wait.',
     '- Choose the record type (`client`, `matter` or `deal`) yourself from the description. Never ask the owner about it.',
-    '- Never write a password or key.',
+    '- Never write a password or key. A `webhook_call` has no `headers`, `credentialHeaders` or `signWith`: the owner adds them in the journey designer.',
     `- If the description is too vague to draft, answer {"question":"${PLAN_QUESTION_PREFIX} ..."} instead.`,
     '',
     '- Every step id is short and lowercase (`s1`, `s2`). `firstStepId` is the first step. Every step has a handoff out of it',

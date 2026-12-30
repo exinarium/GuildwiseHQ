@@ -147,6 +147,88 @@ describe('checkAppDraft', () => {
     if (r.ok) expect(r.draft.questions.map((q) => q.key)).not.toContain('text:s5_url');
   });
 
+  it('drops the headers, credentials and signing key the model wrote on a web hook', () => {
+    const d = sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS);
+    d.journey.steps.push({
+      kind: 'webhook_call',
+      id: 's5',
+      label: 'Calendar',
+      workstationId: null,
+      url: 'https://cal.example/x',
+      method: 'POST',
+      headers: [{ name: 'X-Team', value: 'hr' }],
+      credentialHeaders: [{ name: 'Authorization', credential: 'payroll_token' }],
+      signWith: 'payroll_signing',
+      contentType: 'application/json',
+      body: '',
+    });
+    const r = checkAppDraft(d, FACTS, ['call https://cal.example/x']);
+    if (!r.ok) throw new Error(r.reason);
+    const hook = r.draft.journey.steps.find((s) => s.kind === 'webhook_call');
+    if (hook?.kind !== 'webhook_call') throw new Error('no web hook step');
+    expect(hook.headers).toEqual([]);
+    expect(hook.credentialHeaders).toEqual([]);
+    expect(hook.signWith).toBeUndefined();
+    expect(hook.url).toBe('https://cal.example/x');
+    expect(hook.workstationId).toBe(FACTS.workstationId);
+  });
+
+  it('keeps only a whole address the owner wrote, not a shorter part of it', () => {
+    const hook = (url: string) => {
+      const d = sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS);
+      d.journey.steps.push({
+        kind: 'webhook_call',
+        id: 's5',
+        label: 'Calendar',
+        workstationId: null,
+        url,
+        method: 'POST',
+        headers: [],
+        credentialHeaders: [],
+        contentType: 'application/json',
+        body: '',
+      });
+      const r = checkAppDraft(d, FACTS, ['Tell HR at https://hr.example/api/leave/notify.']);
+      if (!r.ok) throw new Error(r.reason);
+      const s = r.draft.journey.steps.find((x) => x.kind === 'webhook_call');
+      return s?.kind === 'webhook_call' ? s.url : undefined;
+    };
+    expect(hook('https://hr.example/api/leave/notify')).toBe('https://hr.example/api/leave/notify');
+    expect(hook('https://hr.example/api')).toBe('');
+    expect(hook('https://hr.example')).toBe('');
+  });
+
+  it('drops an escalation to an unknown member on a wait and on a gate deadline, and keeps a known one', () => {
+    const d = sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS);
+    const wait = d.journey.steps.find((s) => s.kind === 'wait' && s.waitFor?.kind === 'form');
+    if (wait?.kind !== 'wait') throw new Error('no form wait');
+    wait.duration = { amount: 3, unit: 'days' };
+    wait.onTimeout = { action: 'escalate', to: { kind: 'member', userId: CONN } };
+    const gates = d.journey.steps.filter((s) => s.kind === 'gate');
+    const [g1, g2] = gates;
+    if (g1?.kind !== 'gate' || g2?.kind !== 'gate') throw new Error('the leave draft has two gates');
+    g1.deadline = {
+      duration: { amount: 2, unit: 'days' },
+      onTimeout: { action: 'escalate', to: { kind: 'member', userId: CONN } },
+    };
+    g2.deadline = {
+      duration: { amount: 2, unit: 'days' },
+      onTimeout: { action: 'escalate', to: { kind: 'member', userId: U1 } },
+    };
+    const r = checkAppDraft(d, FACTS, texts);
+    if (!r.ok) throw new Error(r.reason);
+    const out = r.draft.journey.steps;
+    const w = out.find((s) => s.id === wait.id);
+    expect(w?.kind === 'wait' && w.onTimeout).toEqual({ action: 'escalate' });
+    const o1 = out.find((s) => s.id === g1.id);
+    expect(o1?.kind === 'gate' && o1.deadline?.onTimeout).toEqual({ action: 'escalate' });
+    const o2 = out.find((s) => s.id === g2.id);
+    expect(o2?.kind === 'gate' && o2.deadline?.onTimeout).toEqual({
+      action: 'escalate',
+      to: { kind: 'member', userId: U1 },
+    });
+  });
+
   const bad = (name: string, mutate: (d: ReturnType<typeof sampleAppDraft>) => unknown, re: RegExp) =>
     it(`refuses ${name}`, () => {
       const r = checkAppDraft(mutate(sampleAppDraft(LEAVE_REQUEST_EXAMPLE, FACTS)), FACTS, texts);

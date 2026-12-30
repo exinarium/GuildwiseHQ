@@ -4,6 +4,7 @@
  */
 import { validateFormDefinition } from '../forms/definition.ts';
 import { JourneyDefinitionSchema, type JourneyStep } from '../journeys/schema.ts';
+import type { TimeoutAction } from '../journeys/steps-wait.ts';
 import { validateJourney } from '../journeys/validate.ts';
 import { planTextHasSecret } from '../projects/plan.ts';
 import { APP_DRAFT_JSON_MARKER, type AppDraftFacts } from './run.ts';
@@ -65,6 +66,16 @@ const REFUSED_WAITS = new Set(['webhook']);
 const slug = (id: string): string => id.slice(0, 34);
 export const urlQuestionKey = (stepId: string): string => `text:${slug(stepId)}_url`;
 
+/** Every whole web address in a text, with and without trailing punctuation ("see https://a.example/x." gives both). */
+export function urlTokens(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
+    out.add(m[0]);
+    out.add(m[0].replace(/[.,;:!?)\]}]+$/, ''));
+  }
+  return out;
+}
+
 function strings(v: unknown, out: string[] = []): string[] {
   if (typeof v === 'string') out.push(v);
   else if (Array.isArray(v)) for (const x of v) strings(x, out);
@@ -81,7 +92,8 @@ const EXCUSE: Record<string, (q: AppDraftQuestion, stepId: string) => boolean> =
 
 /**
  * Checks and normalises a raw draft. `userTexts` is everything the owner wrote (description, tweaks, answers): a web
- * hook address is kept only when it appears literally in them.
+ * hook address is kept only when it is one whole address in them. Web hook headers and credentials, and escalations to
+ * a member the organisation does not have, are dropped.
  */
 export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: string[]): AppDraftCheck {
   const shape = AppDraftSchema.safeParse(raw);
@@ -112,7 +124,11 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
 
   const memberIds = new Set(facts.members.map((m) => m.userId));
   const workflowKeys = new Set(facts.workflows.map((w) => w.key));
-  const userText = userTexts.join('\n');
+  const userUrls = urlTokens(userTexts.join('\n'));
+  /** An escalation to a member the organisation does not have falls back to the journey's default target. */
+  const dropUnknownEscalation = (t: TimeoutAction | undefined): void => {
+    if (t?.action === 'escalate' && t.to?.kind === 'member' && !memberIds.has(t.to.userId)) delete t.to;
+  };
 
   const steps: JourneyStep[] = journey.steps;
   for (const s of steps) {
@@ -127,8 +143,10 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
         s.duration ??= DEFAULT_FORM_WAIT;
         s.onTimeout ??= DEFAULT_FORM_REMINDER;
       }
+      dropUnknownEscalation(s.onTimeout);
     } else if (s.kind === 'gate') {
       if (s.approver?.kind === 'member' && !memberIds.has(s.approver.userId)) delete s.approver;
+      dropUnknownEscalation(s.deadline?.onTimeout);
       if (!s.approver)
         ask({ kind: 'approver', key: `approver:${s.id}`, stepId: s.id, text: `Who decides "${s.label}"?` });
     } else if (s.kind === 'workflow') {
@@ -142,7 +160,11 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
         });
     } else if (s.kind === 'webhook_call') {
       s.workstationId = facts.workstationId;
-      if (s.url && !userText.includes(s.url)) s.url = '';
+      // Credentials and headers are never the draft's to choose: the owner adds them in the journey designer.
+      s.headers = [];
+      s.credentialHeaders = [];
+      delete s.signWith;
+      if (s.url && !userUrls.has(s.url)) s.url = '';
       if (!s.url.trim())
         ask({
           kind: 'text',
