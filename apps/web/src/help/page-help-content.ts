@@ -281,6 +281,39 @@ export const PAGE_HELP: Record<string, PageHelp> = {
     ],
     article: 'phases#phase-done',
   },
+  '/apps/describe': {
+    title: 'Describe an app',
+    intro:
+      'Say what the app should do in a few sentences. Guildwise drafts a form and a journey on your own computer. Nothing is live until you press Make it live.',
+    controls: [
+      { name: 'Your idea', text: 'One sentence or a paragraph. Never write a password or a key in it.' },
+      {
+        name: 'Draft the app',
+        text: 'Sends your idea to your computer, where Ada writes the draft. You need a computer that is online.',
+      },
+      {
+        name: 'Needs your answer',
+        text: 'What Guildwise did not guess: who approves, which workflow, where the answers are kept. Make it live waits until every one is answered.',
+      },
+      {
+        name: 'Tweak',
+        text: 'Change the draft with one more sentence. The answers you gave stay when they still apply.',
+      },
+      {
+        name: 'Open in designer',
+        text: 'Creates the form or the journey as a normal unpublished draft. After that you change it in its designer.',
+      },
+      {
+        name: 'Make it live',
+        text: 'Creates and publishes the form, which gets a link people can open, and creates the journey, all or nothing. Pressing it again changes nothing.',
+      },
+      {
+        name: 'What it cannot do yet',
+        text: 'Journeys have workflow, wait, approval, web hook and pull request review steps. A step cannot choose its path from a form answer. An approver is the Owner, the Admins, the project owner or one named member, never "the manager of this person". There is no calendar step, no chat message step and no data table. Where a wish does not fit, the draft says "Guildwise cannot do this part yet" and names the nearest thing that works.',
+      },
+    ],
+    article: 'journeys#design',
+  },
   '/journeys': {
     title: 'Journeys',
     intro:

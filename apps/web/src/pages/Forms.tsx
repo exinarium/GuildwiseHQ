@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import { useMe } from '../api/queries/auth.ts';
 import { useArchiveForm, useForms } from '../api/queries/forms.ts';
+import { DescribeAppButton } from '../components/journeys/DescribeAppButton.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import {
   Button,
@@ -36,10 +37,13 @@ export function Forms() {
         sub="Design the forms your clients fill in."
         actions={
           canEdit && (
-            <Button variant="primary" onClick={() => navigate('/forms/new')} data-testid="new-form">
-              <Plus aria-hidden="true" className="size-4" />
-              New form
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <DescribeAppButton />
+              <Button variant="primary" onClick={() => navigate('/forms/new')} data-testid="new-form">
+                <Plus aria-hidden="true" className="size-4" />
+                New form
+              </Button>
+            </div>
           )
         }
       />

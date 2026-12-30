@@ -37,6 +37,7 @@ export const NO_PAGE_HELP = [
 export const PAGE_HELP_ALIAS: Record<string, string> = {
   '/desk/:id': '/desk',
   '/desk/history': '/desk',
+  '/apps/describe/:id': '/apps/describe',
   '/journeys/:id': '/journeys',
   '/journeys/instances/:id': '/journeys',
   '/settings/computers/:id/integrations': '/integrations',

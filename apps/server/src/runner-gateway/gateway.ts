@@ -14,6 +14,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import { securitySetting } from '../auth/security-settings.ts';
+import { failAppDraftsOffline } from '../commands/app-drafts.ts';
 import { confirmBranchOnEvent } from '../commands/branch-confirm.ts';
 import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { writeResearchIndex } from '../commands/convert.ts';
@@ -174,7 +175,10 @@ export class RunnerGateway {
       if (gone) ctx.services.storage.onDisconnect(gone.workstationId);
       if (gone) ctx.services.direct.onDisconnect(gone.workstationId);
       // Plan drafts waiting for Ada on this computer fail as "offline" (the user sees Try again).
-      if (gone) void failPlanDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+      if (gone) {
+        void failPlanDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+        void failAppDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+      }
       chain = chain.then(async () => {
         const c = conn as RunnerConn | null;
         if (!c || this.closing) return;

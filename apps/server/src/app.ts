@@ -89,6 +89,7 @@ import { adminRoutes } from './routes/admin.ts';
 import { agentUxRoutes } from './routes/agent-ux.ts';
 import { agentRoutes } from './routes/agents.ts';
 import { aiCapacityRoutes } from './routes/ai-capacity.ts';
+import { appDraftRoutes } from './routes/app-drafts.ts';
 import { approvalRoutes } from './routes/approval.ts';
 import { assistantRoutes } from './routes/assistant.ts';
 import { authRoutes } from './routes/auth.ts';
@@ -711,6 +712,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(cloudRoutes(ctx));
   await app.register(projectRoutes(ctx));
   await app.register(projectPlanRoutes(ctx));
+  await app.register(appDraftRoutes(ctx));
   await app.register(bootstrapRoutes(ctx));
   await app.register(repoInspectionRoutes(ctx));
   await app.register(prReplayRoutes(ctx));

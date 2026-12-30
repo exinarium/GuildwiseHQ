@@ -331,6 +331,9 @@ const config = defineConfig({
     { name: 'desktop-release', testMatch: 'desktop-release.spec.ts' },
     // Journeys (designer, instances, handoffs, the shared record): its own user, organization and project.
     { name: 'journeys', testMatch: 'journeys.spec.ts', dependencies: ['auth'] },
+    // Describe an app: a draft form and journey from one description, drafted on the owner's mock runner; its own owner,
+    // organization, project, runner and storage connection.
+    { name: 'describe-app', testMatch: 'describe-app.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },
     // Journey waits, gates and webhooks: its own user, project and mock runner; moves the server's test clock by minutes and hours.
     { name: 'journey-waits', testMatch: 'journey-waits.spec.ts', dependencies: ['auth'] },

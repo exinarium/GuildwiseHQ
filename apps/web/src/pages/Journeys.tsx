@@ -11,6 +11,7 @@ import {
   useJourneyTemplates,
 } from '../api/queries/journeys.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { DescribeAppButton } from '../components/journeys/DescribeAppButton.tsx';
 import { JourneyTemplateGallery } from '../components/journeys/JourneyTemplateGallery.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import {
@@ -69,9 +70,12 @@ export function Journeys() {
         title="Journeys"
         sub="One process from first contact to outcome: workflows linked by handoffs, all working on one record."
         actions={
-          <Button onClick={() => setGallery(true)} disabled={!target}>
-            <Plus aria-hidden="true" className="size-4" /> New journey
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <DescribeAppButton projectId={projectId} />
+            <Button onClick={() => setGallery(true)} disabled={!target}>
+              <Plus aria-hidden="true" className="size-4" /> New journey
+            </Button>
+          </div>
         }
       />
       <div className="mb-4 max-w-sm">
