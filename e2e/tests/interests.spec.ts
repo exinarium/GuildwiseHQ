@@ -379,13 +379,21 @@ test('run again: the curator reads taste.md, duplicates are skipped, the old lis
 test('nothing qualified logs nothing and says so on the card; the scout cannot fabricate an item', async () => {
   const itemsBefore = (await list()).length;
   const desksBefore = (
-    await q<{ n: number }>(`SELECT count(*)::int AS n FROM desk_items WHERE kind='rating'`)
+    await q<{ n: number }>(
+      `SELECT count(*)::int AS n FROM desk_items WHERE kind='rating' AND project_id=$1`,
+      [projectId],
+    )
   )[0]?.n;
   const quiet = await mockRun(interestId, { items: [] });
   await done(quiet.ref);
   expect((await list()).length).toBe(itemsBefore);
   expect(
-    (await q<{ n: number }>(`SELECT count(*)::int AS n FROM desk_items WHERE kind='rating'`))[0]?.n,
+    (
+      await q<{ n: number }>(
+        `SELECT count(*)::int AS n FROM desk_items WHERE kind='rating' AND project_id=$1`,
+        [projectId],
+      )
+    )[0]?.n,
   ).toBe(desksBefore);
   expect((await digestEvents()).map((e) => e.payload).at(-1)).toMatchObject({
     nothingQualified: true,

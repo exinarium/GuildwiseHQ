@@ -38,6 +38,10 @@ const ceoChats = async () =>
     (c: any) => c.agentRole === 'ceo' && c.apiKey === undefined,
   ) as any[];
 
+// every CEO chat the page lists: the owner's and the ones an API key opened with the CEO
+const allCeoChats = async () =>
+  (await (await api.get('/api/chats')).json()).chats.filter((c: any) => c.agentRole === 'ceo') as any[];
+
 test('the CEO chat opens as a page on the standing chat', async () => {
   await page.goto('/ceo-chat');
   await expect(page).toHaveURL(/\/ceo-chat\/[0-9a-f-]{36}$/);
@@ -58,12 +62,18 @@ test('New chat on an empty chat keeps the one standing chat and show it in the l
       .or(page.getByText('is offline, so full power cannot be checked')),
   ).toBeVisible();
 
+  // chats an API key opened with the CEO are listed too (an earlier spec leaves one); read before the click
+  const keyChats = (await allCeoChats()).filter((c) => c.apiKey !== undefined).length;
+
   const urlBefore = page.url();
   await page.getByTestId('ceo-chat-new').click();
   // New chat on an empty chat is idempotent (fc4ba509): it stays on the standing chat
   await expect(page).toHaveURL(urlBefore);
-  await expect(page.getByTestId('ceo-chat-row')).toHaveCount(1);
+  // besides the key chats there is exactly one owner chat
+  await expect(page.getByTestId('ceo-chat-row')).toHaveCount(keyChats + 1);
+  await expect(page.getByTestId('ceo-chat-row').filter({ hasText: 'Current chat' })).toHaveCount(1);
   await expect(page.getByTestId('ceo-chat-list')).toContainText('Current chat');
+  expect(await ceoChats()).toHaveLength(1); // the owner's CEO chats, archived included
 
   await expect(page.getByRole('button', { name: 'More chat actions' })).toHaveCount(0);
   expect((await ceoChats()).filter((c) => !c.archived)).toHaveLength(1);
@@ -88,6 +98,11 @@ test('Archive all closes the other chats and leaves the live CEO chat open', asy
     partners.length,
     `two active agents to chat with: ${agents.map((a) => `${a.name}:${a.status}`).join(', ')}`,
   ).toBe(2);
+
+  // chats an API key opened with the CEO are not the owner's: Archive all leaves them as they are
+  const keyChatIds = new Set(
+    (await allCeoChats()).filter((c) => c.apiKey !== undefined).map((c) => c.threadId as string),
+  );
 
   const created: { threadId: string; agentName: string }[] = [];
   for (const a of partners) {
@@ -119,7 +134,7 @@ test('Archive all closes the other chats and leaves the live CEO chat open', asy
       const chats = (await (await api.get('/api/chats')).json()).chats as any[];
       return {
         created: created.map((c) => chats.find((x) => x.threadId === c.threadId)?.archived ?? 'missing'),
-        open: chats.filter((x) => !x.archived).map((x) => x.threadId),
+        open: chats.filter((x) => !x.archived && !keyChatIds.has(x.threadId)).map((x) => x.threadId),
       };
     })
     .toEqual({ created: created.map(() => true), open: [ceoThreadId] });
@@ -127,7 +142,8 @@ test('Archive all closes the other chats and leaves the live CEO chat open', asy
   // the drawer shows it without a reload
   await expect(drawer.getByTestId('archive-all-chats')).toHaveCount(0);
   for (const c of created) await expect(drawer.getByTestId(`chat-row-${c.agentName}`)).toHaveCount(0);
-  await expect(drawer.getByTestId(`chat-row-${ceoName}`)).toBeVisible();
+  // an API-key chat with the CEO shares the name and stays open too
+  await expect(drawer.getByTestId(`chat-row-${ceoName}`).first()).toBeVisible();
   await drawer
     .getByRole('radiogroup', { name: 'Show chats' })
     .getByRole('button', { name: /^Archived/ })

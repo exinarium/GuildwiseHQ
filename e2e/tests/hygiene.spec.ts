@@ -53,7 +53,8 @@ const repoRow = async () =>
   )[0];
 const requests = () =>
   q<{ id: string; status: string; hygiene: { trigger: string } }>(
-    `SELECT id, status, hygiene FROM devops_requests WHERE hygiene IS NOT NULL ORDER BY created_at`,
+    `SELECT id, status, hygiene FROM devops_requests WHERE hygiene IS NOT NULL AND workstation_id=$1 ORDER BY created_at`,
+    [workstationId],
   );
 const questions = (status = 'open') =>
   q<{
@@ -214,7 +215,8 @@ test('AC2: answering sets the branch on the repository with a ledger entry; hygi
   expect(ledger).toHaveLength(1);
   expect(ledger[0]?.body).toContain('trunk');
   const ev = await q<{ payload: any }>(
-    `SELECT payload FROM events WHERE type='ProjectRepoWorkingBranchSet' ORDER BY seq DESC LIMIT 1`,
+    `SELECT payload FROM events WHERE type='ProjectRepoWorkingBranchSet' AND payload->>'repoId'=$1 ORDER BY seq DESC LIMIT 1`,
+    [repoId],
   );
   expect(ev[0]?.payload).toMatchObject({
     workingBranch: 'trunk',
@@ -306,7 +308,8 @@ test('AC4: the runner sweep removes the worktree of a dead card and keeps a dirt
     'the dirty worktree is a finding',
     () =>
       q<{ subject: string }>(
-        `SELECT subject FROM hygiene_findings WHERE kind='dirty_worktree' AND status='open'`,
+        `SELECT subject FROM hygiene_findings WHERE kind='dirty_worktree' AND status='open' AND workstation_id=$1`,
+        [workstationId],
       ),
     (r) => r.length === 1,
     30_000,
@@ -364,7 +367,10 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
   await art.getByRole('button', { name: 'Set working branch' }).click();
   // A branch named while re-confirming for a phase is saved on that phase; the repository keeps its default.
   const phaseBranch = () =>
-    q<{ working_branch: string | null }>(`SELECT working_branch FROM phases WHERE name='Autosave'`);
+    q<{ working_branch: string | null }>(
+      `SELECT working_branch FROM phases WHERE name='Autosave' AND project_id=$1`,
+      [projectId],
+    );
   await waitFor(
     'the phase branch is stored',
     phaseBranch,
@@ -375,7 +381,8 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
   expect(
     (
       await q(
-        `SELECT 1 FROM events WHERE type='ProjectRepoWorkingBranchSet' AND payload->>'workingBranch'='release/2026'`,
+        `SELECT 1 FROM events WHERE type='ProjectRepoWorkingBranchSet' AND payload->>'workingBranch'='release/2026' AND payload->>'repoId'=$1`,
+        [repoId],
       )
     ).length,
   ).toBe(0);
@@ -383,12 +390,15 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
   await runHygiene();
   const f = await waitFor(
     'a branch_missing finding',
-    () => q<{ kind: string }>(`SELECT kind FROM hygiene_findings WHERE status='open'`),
+    () =>
+      q<{ kind: string }>(`SELECT kind FROM hygiene_findings WHERE status='open' AND workstation_id=$1`, [
+        workstationId,
+      ]),
     (r) => r.length === 1,
   );
   expect(f[0]?.kind).toBe('branch_missing');
   await q(`UPDATE project_repos SET working_branch='trunk' WHERE id=$1`, [repoId]);
-  await q(`UPDATE phases SET working_branch=NULL WHERE name='Autosave'`);
+  await q(`UPDATE phases SET working_branch=NULL WHERE name='Autosave' AND project_id=$1`, [projectId]);
 });
 
 test('AC7: the cadence is set per workstation', async () => {
