@@ -99,6 +99,11 @@ test('Archive all closes the other chats and leaves the live CEO chat open', asy
     `two active agents to chat with: ${agents.map((a) => `${a.name}:${a.status}`).join(', ')}`,
   ).toBe(2);
 
+  // chats an API key opened with the CEO are not the owner's: Archive all leaves them as they are
+  const keyChatIds = new Set(
+    (await allCeoChats()).filter((c) => c.apiKey !== undefined).map((c) => c.threadId as string),
+  );
+
   const created: { threadId: string; agentName: string }[] = [];
   for (const a of partners) {
     const made = await api.post('/api/chats', { data: { agentId: a.id } });
@@ -129,7 +134,7 @@ test('Archive all closes the other chats and leaves the live CEO chat open', asy
       const chats = (await (await api.get('/api/chats')).json()).chats as any[];
       return {
         created: created.map((c) => chats.find((x) => x.threadId === c.threadId)?.archived ?? 'missing'),
-        open: chats.filter((x) => !x.archived).map((x) => x.threadId),
+        open: chats.filter((x) => !x.archived && !keyChatIds.has(x.threadId)).map((x) => x.threadId),
       };
     })
     .toEqual({ created: created.map(() => true), open: [ceoThreadId] });
@@ -137,7 +142,8 @@ test('Archive all closes the other chats and leaves the live CEO chat open', asy
   // the drawer shows it without a reload
   await expect(drawer.getByTestId('archive-all-chats')).toHaveCount(0);
   for (const c of created) await expect(drawer.getByTestId(`chat-row-${c.agentName}`)).toHaveCount(0);
-  await expect(drawer.getByTestId(`chat-row-${ceoName}`)).toBeVisible();
+  // an API-key chat with the CEO shares the name and stays open too
+  await expect(drawer.getByTestId(`chat-row-${ceoName}`).first()).toBeVisible();
   await drawer
     .getByRole('radiogroup', { name: 'Show chats' })
     .getByRole('button', { name: /^Archived/ })
