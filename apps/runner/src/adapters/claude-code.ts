@@ -993,7 +993,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (bk || !account.main || account.mainHoldsCredential()) return;
     throw startFailure(
       START_FAILURE.signIn,
-      'claude_not_signed_in:this computer has no Claude sign-in; sign in, or turn on "Run every agent on this computer on one backend and model" under Computers',
+      'claude_not_signed_in: this computer has no Claude sign-in; sign in, or turn on "Run every agent on this computer on one backend and model" under Computers',
     );
   }
 

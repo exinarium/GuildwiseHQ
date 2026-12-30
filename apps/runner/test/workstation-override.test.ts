@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devopsWorkProblem } from '@aom/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClaudeAccountRegistry } from '../src/adapters/claude-accounts.ts';
 import { backendRoleProblem } from '../src/adapters/claude-backend.ts';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
+import { START_FAILURE } from '../src/adapters/start-failure.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import type { BackendConfig } from '../src/direct/store.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -129,6 +130,32 @@ describe('Claude sign-in guard', () => {
     const { adapter, main } = adapterWith();
     expect(main.auth.state).toBe('ok');
     expect(() => adapter.assertClaudeSignIn(undefined, main)).toThrow(/^claude_not_signed_in:/);
+  });
+
+  it('marks a missing sign-in, an unknown account and an unavailable sandbox with their start failure codes, messages unchanged', () => {
+    const { adapter, main } = adapterWith();
+    let signIn: unknown;
+    try {
+      adapter.assertClaudeSignIn(undefined, main);
+    } catch (err) {
+      signIn = err;
+    }
+    expect(signIn).toMatchObject({
+      code: START_FAILURE.signIn,
+      message:
+        'claude_not_signed_in: this computer has no Claude sign-in; sign in, or turn on "Run every agent on this computer on one backend and model" under Computers',
+    });
+    const a = adapter as unknown as { account(k: string): unknown; assertCanRun(): void };
+    expect(() => a.account('work')).toThrow(
+      expect.objectContaining({ code: START_FAILURE.accountMissing, message: 'account_missing:work' }),
+    );
+    vi.spyOn(adapter, 'sandboxStatus').mockReturnValue({ state: 'unavailable', reason: 'no bwrap' } as never);
+    expect(() => a.assertCanRun()).toThrow(
+      expect.objectContaining({
+        code: START_FAILURE.privateSpace,
+        message: 'the Claude Code sandbox is unavailable: no bwrap',
+      }),
+    );
   });
 
   it('lets a backend session through', () => {

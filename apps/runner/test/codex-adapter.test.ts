@@ -38,6 +38,7 @@ import {
 import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import { CODEX_DEF, LoginAccountRegistry } from '../src/adapters/login-accounts.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
+import { START_FAILURE } from '../src/adapters/start-failure.ts';
 import type { ChatStartInput, RuntimeEvent, RuntimeSession, ShiftStartInput } from '../src/adapters/types.ts';
 import type { codexResponseGate } from '../src/box/codex-exec-gate.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
@@ -1667,6 +1668,9 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     expect(caps).toMatchObject({ available: false, sandbox: 'unavailable', capabilities: [] });
     expect(caps.sandboxReason).toContain('bwrap not installed');
     await expect(down.adapter.start(shiftInput(down))).rejects.toThrow(/Codex sandbox is unavailable/);
+    await expect(down.adapter.start(shiftInput(down))).rejects.toMatchObject({
+      code: START_FAILURE.privateSpace,
+    });
     expect(down.fake.calls()).toHaveLength(0);
     const up = harnessRig();
     expect(await up.adapter.capabilities()).toMatchObject({
@@ -1679,8 +1683,10 @@ describe('codex in the runner harness sandbox: the adapter', () => {
   it('refuses with the reason when nobody is signed in and there is no key', async () => {
     const r = harnessRig({ noLogin: true });
     await expect(r.adapter.start(shiftInput(r))).rejects.toThrow(/not signed in/);
+    await expect(r.adapter.start(shiftInput(r))).rejects.toMatchObject({ code: START_FAILURE.signIn });
     const k = harnessRig({ authMode: 'api_key' });
     await expect(k.adapter.start(shiftInput(k))).rejects.toThrow(/no API key/);
+    await expect(k.adapter.start(shiftInput(k))).rejects.toMatchObject({ code: START_FAILURE.apiKey });
   });
 
   it('keeps the role refusals (DevOps, CEO), runs the tester; a role without a shell now runs, in an aom-only shell (Q68)', async () => {
