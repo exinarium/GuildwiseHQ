@@ -340,6 +340,63 @@ describe('webhook waits resume', () => {
     const again = await post(resume, { id: 'RES-1' });
     expect(again.json()).toEqual({ resumed: 0 });
   });
+
+  it('a resume trigger still resumes a started run when its creator no longer owns the project', async () => {
+    const resume = await newHook({ purpose: 'resume', name: 'Docs back' });
+    const waiting = await asOwner(
+      'POST',
+      '/api/journeys',
+      {
+        projectId: w.projectId,
+        definition: {
+          name: 'Waiter demoted',
+          recordType: 'client',
+          firstStepId: 'a',
+          steps: [
+            {
+              kind: 'wait',
+              id: 'a',
+              label: 'A',
+              waitFor: { kind: 'webhook', triggerId: resume.id },
+              duration: { amount: 1, unit: 'days' },
+              onTimeout: { action: 'cancel' },
+            },
+            { kind: 'wait', id: 'after', label: 'After' },
+          ],
+          handoffs: [{ id: 'h1', from: 'a', on: 'done', to: 'after' }],
+        },
+      },
+      201,
+    );
+    const inst = await ok<any>(
+      w.t.req('POST', '/api/journey-instances', {
+        cookie: w.owner.cookie,
+        body: { journeyId: waiting.id, record: { type: 'client', displayName: 'Dem', externalId: 'DEM-1' } },
+      }),
+      201,
+    );
+    await journeyTick(w.t.app.ctx, { projectId: w.projectId });
+    await q(`UPDATE project_members SET role='manager' WHERE project_id=$1 AND user_id=$2`, [
+      w.projectId,
+      w.owner.id,
+    ]);
+    try {
+      const r = await post(resume, { id: 'DEM-1' });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toEqual({ resumed: 1 });
+    } finally {
+      await q(`UPDATE project_members SET role='owner' WHERE project_id=$1 AND user_id=$2`, [
+        w.projectId,
+        w.owner.id,
+      ]);
+    }
+    expect(
+      ((await q('SELECT * FROM journey_instances WHERE id=$1', [inst.id]))[0] as any).current_step_id,
+    ).toBe('after');
+    expect(
+      await q(`SELECT 1 FROM desk_items WHERE subject_key LIKE $1`, [`hook-start:${resume.id}:%`]),
+    ).toHaveLength(0);
+  });
 });
 
 describe('no content in the database or the logs', () => {

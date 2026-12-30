@@ -239,11 +239,16 @@ export async function getRecord(ctx: Ctx, who: Who, id: string) {
   if (!r) throw notFound('record not found');
   await loadVisibleProject(ctx.pool, who.userId, r.project_id);
   // The form of a submission reference (for the link to the answers): only the id, never an answer.
+  // The ref is cast to uuid (only when it looks like one) so the lookup uses the form_submissions key.
   const refs = await rows(
     ctx.pool,
     `SELECT x.*, s.form_id
        FROM journey_record_refs x
-       LEFT JOIN form_submissions s ON x.kind = 'form_submission' AND s.id::text = x.ref AND s.org_id = $2
+       LEFT JOIN form_submissions s
+         ON s.id = CASE WHEN x.kind = 'form_submission'
+                         AND x.ref ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                        THEN x.ref::uuid END
+        AND s.org_id = $2
       WHERE x.record_id=$1 ORDER BY x.added_at, x.ref`,
     [id, r.org_id],
   );

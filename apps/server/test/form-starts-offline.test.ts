@@ -95,20 +95,20 @@ describe('offline: a late submission', () => {
 
     // the page that asked for the link also gets its answers through online (same page session): no second start
     const start = await pf.start(publicId, dto, { full_name: 'Late' }, FILES);
-    if (start.status === 201) {
-      const sid = start.json.submissionId as string;
-      const put = await pf.put(`/api/public/forms/${publicId}/submissions/${sid}/parts/0`, PNG, {
-        'x-upload-token': start.json.uploadToken,
-        'x-file-name': 'id.png',
-      });
-      expect(put.status).toBe(200);
-      const done = await pf.post(
-        `/api/public/forms/${publicId}/submissions/${sid}/complete`,
-        { answers: { full_name: 'Late' } },
-        { 'x-upload-token': start.json.uploadToken },
-      );
-      expect(done.status).toBe(200);
-    }
+    expect(start.status).toBe(201);
+    const sid = start.json.submissionId as string;
+    expect(sid).not.toBe(late.sid);
+    const put = await pf.put(`/api/public/forms/${publicId}/submissions/${sid}/parts/0`, PNG, {
+      'x-upload-token': start.json.uploadToken,
+      'x-file-name': 'id.png',
+    });
+    expect(put.status).toBe(200);
+    const done = await pf.post(
+      `/api/public/forms/${publicId}/submissions/${sid}/complete`,
+      { answers: { full_name: 'Late' } },
+      { 'x-upload-token': start.json.uploadToken },
+    );
+    expect(done.status).toBe(200);
     await sweepFormStarts(ctx());
     expect(await startsOf(formId)).toHaveLength(1);
     expect(await runsOf(j)).toHaveLength(1);

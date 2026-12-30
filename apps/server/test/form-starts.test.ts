@@ -156,6 +156,18 @@ describe('start a journey', () => {
     expect(
       (await pf.api('PATCH', `/api/journey-records/${run.record_id}`, { displayName: ' ' })).status,
     ).toBe(400);
+    // a submission reference added by hand that is not a submission id still loads, without a form link
+    await ok(
+      pf.api('POST', `/api/journey-records/${run.record_id}/references`, {
+        kind: 'form_submission',
+        ref: 'FS-by-hand',
+      }),
+    );
+    const withHand = await ok<any>(pf.api('GET', `/api/journey-records/${run.record_id}`));
+    const hand = withHand.references.find((r: any) => r.ref === 'FS-by-hand');
+    expect(hand).toBeDefined();
+    expect(hand.formId ?? null).toBeNull();
+    expect(withHand.references.find((r: any) => r.ref === s.sid)).toMatchObject({ formId });
 
     // the browser sends complete again: still one run
     const again = await pf.post(

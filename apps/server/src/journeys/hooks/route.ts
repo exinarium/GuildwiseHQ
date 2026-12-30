@@ -202,13 +202,16 @@ export function journeyHookRoutes(ctx: Ctx) {
           const journey = await one(tx, 'SELECT * FROM journeys WHERE id=$1', [t.journey_id]);
           if (!journey || journey.status !== 'active')
             return { code: 404, outcome: 'disabled' as Outcome, body: undefined };
-          // The member who made the trigger must still be allowed to start this journey, at the moment of the call.
-          const may = await starterMayStart(tx, t.created_by, t.org_id, journey.project_id, {
-            needFormWriter: false,
-          });
-          if (may.cause) {
-            refusedNotice = { projectId: journey.project_id, cause: may.cause };
-            return { code: 404, outcome: 'disabled' as Outcome, body: undefined };
+          // The member who made a start trigger must still be allowed to start this journey, at the moment of the call.
+          // A resume trigger only ends a wait of a run that already started, so it is not checked here.
+          if (t.purpose === 'start') {
+            const may = await starterMayStart(tx, t.created_by, t.org_id, journey.project_id, {
+              needFormWriter: false,
+            });
+            if (may.cause) {
+              refusedNotice = { projectId: journey.project_id, cause: may.cause };
+              return { code: 404, outcome: 'disabled' as Outcome, body: undefined };
+            }
           }
           const project = await one(tx, 'SELECT * FROM projects WHERE id=$1', [journey.project_id]);
           if (!project) return { code: 404, outcome: 'disabled' as Outcome, body: undefined };
