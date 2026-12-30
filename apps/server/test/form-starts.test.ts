@@ -134,6 +134,29 @@ describe('start a journey', () => {
     const rec = (await q('SELECT display_name FROM journey_records WHERE id=$1', [run.record_id]))[0] as any;
     expect(rec.display_name).toMatch(/^Leave request #1 · \d{4}-\d{2}-\d{2}$/);
 
+    // the journey page names the form; the run links the submission to its form; the list shows the run
+    const page = await ok<any>(pf.api('GET', `/api/journeys/${j}`));
+    expect(page.startedByForms).toEqual([{ formId, title: 'Leave request' }]);
+    const view = await ok<any>(pf.api('GET', `/api/journey-instances/${run.id}`));
+    expect(view.record.references.find((r: any) => r.kind === 'form_submission')).toMatchObject({
+      ref: s.sid,
+      formId,
+    });
+    const list = await ok<any>(pf.api('GET', `/api/forms/${formId}/submissions`));
+    expect(list.submissions.find((x: any) => x.id === s.sid).start).toMatchObject({
+      status: 'started',
+      instanceId: run.id,
+      recordName: rec.display_name,
+    });
+    // a person renames the record
+    const renamed = await ok<any>(
+      pf.api('PATCH', `/api/journey-records/${run.record_id}`, { displayName: '  Ann leave  ' }),
+    );
+    expect(renamed.displayName).toBe('Ann leave');
+    expect((await pf.api('PATCH', `/api/journey-records/${run.record_id}`, { displayName: ' ' })).status).toBe(
+      400,
+    );
+
     // the browser sends complete again: still one run
     const again = await pf.post(
       `/api/public/forms/${publicId}/submissions/${s.sid}/complete`,
@@ -300,6 +323,8 @@ describe('start a workflow', () => {
     expect(JSON.stringify(card)).not.toContain(MARKER);
     const mark = (await q('SELECT * FROM card_untrusted WHERE card_id=$1', [row.card_id]))[0] as any;
     expect(mark).toMatchObject({ source: 'public_form', title: true });
+    const detail = await ok<any>(pf.api('GET', `/api/cards/${row.card_id}`));
+    expect(detail.formSubmission).toEqual({ formId, submissionId: s.sid, formTitle: 'Requests' });
     expect(
       await q('SELECT 1 FROM cards WHERE id IN (SELECT card_id FROM form_starts WHERE form_id=$1)', [formId]),
     ).toHaveLength(1);
