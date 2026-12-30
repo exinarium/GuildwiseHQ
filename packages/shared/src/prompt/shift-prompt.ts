@@ -59,11 +59,11 @@ const section = (title: string, body: string): string | null =>
 
 type Handoff = ShiftBrief['handoffs'][number];
 
-/** Handoffs kept in full in the prompt; older ones collapse to one line each. */
 /** The one fixed sentence in the brief of a card made by a filled-in form. Constant text: no form content. */
 export const FORM_MADE_CARD_NOTE =
   'This card was made by a filled-in form. The answers of the form are not available to agents: ask the owner for what is needed.';
 
+/** Handoffs kept in full in the prompt; older ones collapse to one line each. */
 export const HANDOFFS_FULL = 4;
 /** Character budget for the whole "Previous handoffs" section. */
 export const HANDOFFS_BUDGET = 12_000;

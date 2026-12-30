@@ -1,11 +1,13 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES, uuidv7 } from '@aom/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { holdWorktree } from '../src/adapters/sandbox-placeholders.ts';
 import type { RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { floorDenies, PRIVATE_ENTRIES } from '../src/ceo/turn-files.ts';
+import { CHAT_ERROR_TEXT } from '../src/chat/chat.ts';
 import { removeWorktree } from '../src/git/worktrees.ts';
+import type { Logger } from '../src/log.ts';
 import { type Harness, startHarness, worktreeOf } from './harness.ts';
 import { cleanupTmp, sh } from './helpers.ts';
 import { ceoChatStart, FakeChatAdapter, THREAD } from './owner-helpers.ts';
@@ -82,6 +84,23 @@ describe('AC10: a CEO full-power turn cannot change a card worktree', () => {
       expect(String(err?.error)).toMatch(/never works in a card's folder/);
     }
     expect(adapter.ownerTurns).toHaveLength(0);
+  }, 90_000);
+
+  it('the refusal sent to the conversation names no folder; the folder goes to the local log only', async () => {
+    const { wt } = await withCardWorktree();
+    if (!h) throw new Error('no harness');
+    const log = (h.runner.chat as unknown as { log: Logger }).log;
+    const warn = vi.spyOn(log, 'warn');
+    try {
+      const m = ceoChatStart('fix it', { ceoMode: 'owner', cwd: wt });
+      h?.server.send('chat.start', m);
+      const err = await h?.server.waitFor('chat.error', (e) => e.chatId === m.chatId);
+      expect(err?.error).toBe(CHAT_ERROR_TEXT.cardFolderRefused);
+      expect(String(err?.error)).not.toContain(wt);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes(wt))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
   }, 90_000);
 
   it('a full-power write and commit in a card worktree are reverted, and the reply says so', async () => {

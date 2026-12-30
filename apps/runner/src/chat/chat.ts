@@ -294,6 +294,8 @@ export const CHAT_ERROR_TEXT = {
   personaNotFound: (name: string): string => `persona "${name}" was not found on this computer`,
   cardFolderNotHere:
     "the card's working folder is not on this computer, so the agent cannot work on it from a comment",
+  cardFolderRefused:
+    "a full-power turn never works in a card's folder; ask the card's own agents, or read it from elsewhere",
   exited: (runtime: string, code: number | null): string =>
     `${runtimeName(runtime)} exited with code ${code}`,
 } as const;
@@ -955,11 +957,10 @@ export class ChatManager {
     const inCards = [msg.cwd, ...(msg.addDirs ?? [])].find(
       (d): d is string => typeof d === 'string' && insideDir(paths.worktrees, d),
     );
-    if (inCards)
-      return this.error(
-        msg,
-        `a full-power turn never works in a card's folder (${inCards}); ask the card's own agents, or read it from elsewhere`,
-      );
+    if (inCards) {
+      this.log.warn(`chat ${msg.chatId.slice(0, 8)}: full-power turn refused in a card folder: ${inCards}`);
+      return this.error(msg, CHAT_ERROR_TEXT.cardFolderRefused);
+    }
     chat.fullPower = mode;
     const permissionMode = this.deps.ceoOwnerPermissions?.() ?? 'auto';
     const effective = mode === 'owner' && permissionMode === 'bypass' ? 'bypass' : 'auto';

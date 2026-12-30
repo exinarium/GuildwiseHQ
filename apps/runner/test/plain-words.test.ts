@@ -413,6 +413,7 @@ describe('plain words: the message texts of the Guildwise app', () => {
       ),
       CHAT_ERROR_TEXT.personaNotFound('Ghost'),
       CHAT_ERROR_TEXT.cardFolderNotHere,
+      CHAT_ERROR_TEXT.cardFolderRefused,
       CHAT_ERROR_TEXT.exited('codex', 1),
     ];
     expect(texts.flatMap(oldWordsIn)).toEqual([]);
@@ -436,6 +437,15 @@ describe('plain words: the message texts of the Guildwise app', () => {
     expect(signIn).toContain('Settings > AI accounts');
     expect(signIn).toContain('on that computer');
     expect(signIn.indexOf('Settings')).toBeLessThan(signIn.indexOf('/login'));
+  });
+
+  it('the refusal of a full-power turn in a card folder names no path', () => {
+    const text = CHAT_ERROR_TEXT.cardFolderRefused;
+    expect(text).toBe(
+      "a full-power turn never works in a card's folder; ask the card's own agents, or read it from elsewhere",
+    );
+    expect(text).not.toMatch(/[/\\~]/);
+    expect(text).toContain("never works in a card's folder");
   });
 
   it('the texts a person reads when a chat turn start throws hold no old word, path, error code or stack', () => {
