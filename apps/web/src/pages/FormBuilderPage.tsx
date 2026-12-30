@@ -27,6 +27,7 @@ import { FieldProperties } from '../components/forms/FieldProperties.tsx';
 import { FormCanvas } from '../components/forms/FormCanvas.tsx';
 import { FormRenderer } from '../components/forms/FormRenderer.tsx';
 import { FormSettingsPanel } from '../components/forms/FormSettingsPanel.tsx';
+import { FormStartPanel } from '../components/forms/FormStartPanel.tsx';
 import { PublishPanel } from '../components/forms/PublishPanel.tsx';
 import { SubmissionsList } from '../components/forms/SubmissionsList.tsx';
 import { LargerScreenNote } from '../components/ui/LargerScreenNote.tsx';
@@ -79,7 +80,10 @@ export function FormBuilderPage() {
   const [baseVersion, setBaseVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'build' | 'preview' | 'share'>('build');
+  // `?tab=share` opens the Share tab (the link from a run or a card to the submission's answers).
+  const [tab, setTab] = useState<'build' | 'preview' | 'share'>(
+    params.get('tab') === 'share' && !isNew ? 'share' : 'build',
+  );
   const [announce, setAnnounce] = useState('');
   const [phoneWidth, setPhoneWidth] = useState(false);
 
@@ -347,6 +351,7 @@ export function FormBuilderPage() {
             {publication.data && (
               <PublishPanel formId={id} publication={publication.data} canEdit={canEdit} />
             )}
+            <FormStartPanel formId={id} />
             <ClientLinksPanel
               formId={id}
               canEdit={canEdit}

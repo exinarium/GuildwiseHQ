@@ -5,6 +5,7 @@ import {
   InstanceFiltersSchema,
   JOURNEY_TEMPLATES,
   PlaybookBodySchema,
+  RenameRecordBodySchema,
   SaveJourneyBodySchema,
   StartInstanceBodySchema,
 } from '@aom/shared';
@@ -23,6 +24,7 @@ import {
   getRecord,
   listInstances,
   listJourneys,
+  renameRecord,
   runStepPlaybook,
   saveJourney,
   startInstance,
@@ -103,6 +105,11 @@ export function journeyRoutes(ctx: Ctx) {
 
     app.get('/api/journey-records/:id', { schema: { params: Id } }, async (req) =>
       getRecord(ctx, await member(req), req.params.id),
+    );
+    app.patch(
+      '/api/journey-records/:id',
+      { schema: { params: Id, body: RenameRecordBodySchema } },
+      async (req) => renameRecord(ctx, await member(req), req.params.id, req.body.displayName),
     );
     app.post(
       '/api/journey-records/:id/references',

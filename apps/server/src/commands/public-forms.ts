@@ -394,7 +394,13 @@ export async function listSubmissions(
   await latestDefinition(ctx.pool, orgId, formId);
   const r = await rows(
     ctx.pool,
-    `SELECT s.*, l.reference FROM form_submissions s LEFT JOIN form_client_links l ON l.id = s.link_id
+    `SELECT s.*, l.reference,
+            fs.status AS start_status, fs.hold_cause AS start_cause, fs.instance_id AS start_instance_id,
+            fs.card_id AS start_card_id, jr.display_name AS start_record_name, c.ref AS start_card_ref
+       FROM form_submissions s LEFT JOIN form_client_links l ON l.id = s.link_id
+       LEFT JOIN form_starts fs ON fs.submission_id = s.id
+       LEFT JOIN journey_records jr ON jr.id = fs.record_id
+       LEFT JOIN cards c ON c.id = fs.card_id
       WHERE s.form_id=$1 AND s.org_id=$2 AND ($3::timestamptz IS NULL OR s.created_at < $3::timestamptz)
       ORDER BY s.created_at DESC LIMIT 51`,
     [formId, orgId, before ?? null],
@@ -457,6 +463,18 @@ export async function listSubmissions(
         completedAt: iso(x.completed_at),
         stored,
         cleanup: counts,
+        ...(x.start_status
+          ? {
+              start: {
+                status: x.start_status,
+                cause: x.start_cause ?? null,
+                instanceId: x.start_instance_id ?? null,
+                recordName: x.start_record_name ?? null,
+                cardId: x.start_card_id ?? null,
+                cardRef: x.start_card_ref ?? null,
+              },
+            }
+          : {}),
       };
     }),
     nextCursor: r.length > 50 ? (iso(page[49]?.created_at) as string) : null,

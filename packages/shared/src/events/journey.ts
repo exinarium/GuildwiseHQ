@@ -43,6 +43,11 @@ export const journeyEvents = [
     }),
   ),
   defineEvent('JourneyRecordClosed', z.object({ recordId: Id })),
+  /** A person gave the record a new name (a record started by a form gets a value-free name first). */
+  defineEvent(
+    'JourneyRecordRenamed',
+    z.object({ recordId: Id, displayName: z.string().min(1).max(200), by: Id }),
+  ),
   defineEvent(
     'JourneyInstanceStarted',
     z.object({

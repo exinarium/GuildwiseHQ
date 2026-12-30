@@ -7,7 +7,7 @@ import type {
   JourneyValidation,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { get, post, put, qs } from '../client.ts';
+import { get, patch, post, put, qs } from '../client.ts';
 
 export interface JourneyListItem {
   id: string;
@@ -28,6 +28,8 @@ export interface JourneyView {
   canEdit: boolean;
   definition: JourneyDefinition;
   validation: JourneyValidation;
+  /** Forms whose public link starts this journey; absent from an older server. */
+  startedByForms?: Array<{ formId: string; title: string }>;
 }
 export interface InstanceListItem {
   id: string;
@@ -166,6 +168,11 @@ export function useStartJourneyInstance() {
   });
 }
 
+/** Renames the record of an instance (`id` is the instance, so its page refreshes). */
+export const useRenameJourneyRecord = (id: string, recordId: string) =>
+  useInstanceMutation(id, (v: { displayName: string }) =>
+    patch<JourneyRecordDto>(`/journey-records/${recordId}`, v),
+  );
 export const useContinueJourneyStep = (id: string) =>
   useInstanceMutation(id, (v: { visit: number }) => post(`/journey-instances/${id}/continue`, v));
 export const useCancelJourneyInstance = (id: string) =>

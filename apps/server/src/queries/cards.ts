@@ -357,7 +357,23 @@ export async function getCardDetail(ctx: Ctx, userId: string, idOrRef: string): 
     `SELECT id, title, status FROM backlog_items WHERE source_card_id=$1 AND source_kind='owner' ORDER BY created_at`,
     [card.id],
   );
+  const fromForm = await one(
+    ctx.pool,
+    `SELECT fs.form_id, fs.submission_id, v.definition->'settings'->>'title' AS form_title
+       FROM form_starts fs LEFT JOIN form_versions v ON v.form_id = fs.form_id AND v.version = fs.form_version
+      WHERE fs.card_id=$1 AND fs.org_id=$2 LIMIT 1`,
+    [card.id, card.org_id],
+  );
   return {
+    ...(fromForm
+      ? {
+          formSubmission: {
+            formId: fromForm.form_id as string,
+            submissionId: fromForm.submission_id as string,
+            formTitle: (fromForm.form_title as string | null)?.trim() || 'Form',
+          },
+        }
+      : {}),
     followUps: followUps.map((f) => ({
       backlogItemId: f.id as string,
       title: f.title as string,

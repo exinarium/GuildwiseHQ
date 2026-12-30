@@ -149,6 +149,10 @@ export const DESK_SUBKIND = {
   formOfflineHoldExpired: 'form_offline_hold_expired',
   /** A public form submission was saved but its PDF copy could not be made (one per submission, an alert). */
   formPdfMissing: 'form_pdf_missing',
+  /** Public form submissions are held: the hourly start limit of the form was reached (one per form, a notice). */
+  formStartHeld: 'form_start_held',
+  /** Public form submissions started nothing: the member who set the link left, or the journey or workflow is off. */
+  formStartRefused: 'form_start_refused',
   /** Manual QA (docs/design/manual-qa.md): a finished card waits for the person who started it to test it. */
   manualQa: 'manual_qa',
   /** A card waits at an approval step (workflow `human` step with purpose approval). */

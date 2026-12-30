@@ -270,6 +270,7 @@ const EnvSchema = z.object({
   AOM_FORMS_OFFLINE_IP_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(3),
   AOM_FORMS_OFFLINE_IP_BURST: z.coerce.number().int().min(1).max(1000).default(2),
   AOM_FORMS_OFFLINE_FORM_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(30),
+  AOM_FORMS_STARTS_PER_FORM_PER_HOUR: z.coerce.number().int().min(1).max(100000).default(30),
   AOM_FORMS_OFFLINE_MAX_OPEN: z.coerce.number().int().min(1).max(1000000).default(500),
   AOM_FORMS_OFFLINE_HOLD_DAYS: z.coerce.number().int().min(1).max(30).default(7),
   AOM_FORMS_OFFLINE_LINK_DAYS: z.coerce.number().int().min(1).max(30).default(7),
@@ -501,6 +502,8 @@ export interface Config {
     offlineIpPerHour: number;
     offlineIpBurst: number;
     offlineFormPerHour: number;
+    /** Journey runs or workflow cards a public form may start per hour; past it the submissions are held. */
+    startsPerFormPerHour: number;
     directUploads: boolean;
     offlineMaxOpen: number;
     /** Days a case waits for the runner, days the secure link lasts (a form setting overrides it), seconds a runner must stay connected before links go out. */
@@ -789,6 +792,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       offlineIpPerHour: e.AOM_FORMS_OFFLINE_IP_PER_HOUR,
       offlineIpBurst: e.AOM_FORMS_OFFLINE_IP_BURST,
       offlineFormPerHour: e.AOM_FORMS_OFFLINE_FORM_PER_HOUR,
+      startsPerFormPerHour: e.AOM_FORMS_STARTS_PER_FORM_PER_HOUR,
       directUploads: e.AOM_FORMS_DIRECT_UPLOADS,
       offlineMaxOpen: e.AOM_FORMS_OFFLINE_MAX_OPEN,
       offlineHoldDays: e.AOM_FORMS_OFFLINE_HOLD_DAYS,

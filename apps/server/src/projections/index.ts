@@ -369,6 +369,7 @@ export const PROJECTION_TABLES = [
   'form_versions',
   'form_publications',
   'form_client_links',
+  'form_start_targets',
   'agent_card_stats',
   'agent_review_log',
   'agent_stats_daily',

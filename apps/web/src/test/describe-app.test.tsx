@@ -231,6 +231,28 @@ describe('the draft page', () => {
     expect(screen.queryByTestId('make-live')).toBeNull();
   });
 
+  it('says that filling in the form starts the journey when Make it live linked them', async () => {
+    current = dto({
+      state: 'live',
+      open: [],
+      live: { formId: ID(2), journeyId: ID(3), publicUrl: null, startsJourney: true },
+    });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    expect(await screen.findByTestId('live-starts-journey')).toBeTruthy();
+    expect(
+      screen.getByText('The form is published. Everyone who fills it in starts the journey.'),
+    ).toBeTruthy();
+    expect(screen.getByTestId('live-starts-journey').textContent).toContain('only the thank-you text');
+  });
+
+  it('keeps the old live text when the form does not start the journey', async () => {
+    current = dto({ state: 'live', open: [], live: { formId: ID(2), journeyId: ID(3), publicUrl: null } });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    expect(await screen.findByTestId('state-live')).toBeTruthy();
+    expect(screen.queryByTestId('live-starts-journey')).toBeNull();
+    expect(screen.getByText('The form is published and the journey can be started.')).toBeTruthy();
+  });
+
   it('shows the public link of the form after Make it live, with a copy button', async () => {
     const url = 'https://hq.example.com/f/AbCdEfGhIjKlMnOpQrStUv';
     current = dto({ state: 'live', open: [], live: { formId: ID(2), journeyId: ID(3), publicUrl: url } });

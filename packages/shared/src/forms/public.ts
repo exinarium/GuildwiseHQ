@@ -401,6 +401,18 @@ export interface FormSubmissionDto {
   }>;
   /** Counts over `stored[].cleanup`; null when no removal was queued. */
   cleanup?: { pending: number; removed: number; failed: number } | null;
+  /** What this submission started ("When someone fills in this form"); absent when it starts nothing. */
+  start?: FormSubmissionStart;
+}
+
+/** The start state of one public submission: ids and names only, never an answer. */
+export interface FormSubmissionStart {
+  status: 'pending' | 'started' | 'held' | 'discarded';
+  cause: 'limit' | 'setter_left' | 'target_off' | 'target_invalid' | 'failed' | null;
+  instanceId: string | null;
+  recordName: string | null;
+  cardId: string | null;
+  cardRef: string | null;
 }
 
 /** Removal of the files an expired submission left in the firm's storage. */

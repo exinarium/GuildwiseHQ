@@ -29,7 +29,15 @@ export const AppDraftDtoSchema = z.object({
     storage: z.array(Named),
   }),
   opened: z.object({ formId: z.uuid().nullable(), journeyId: z.uuid().nullable() }),
-  live: z.object({ formId: z.uuid(), journeyId: z.uuid(), publicUrl: z.string().nullable() }).nullable(),
+  live: z
+    .object({
+      formId: z.uuid(),
+      journeyId: z.uuid(),
+      publicUrl: z.string().nullable(),
+      /** Filling in the public form starts the journey. */
+      startsJourney: z.boolean().optional(),
+    })
+    .nullable(),
   computer: Named.nullable(),
   computers: z.array(Named),
   offlineSince: z.string().nullable(),
@@ -67,6 +75,8 @@ export const AppLiveResponseSchema = z.object({
   formId: z.uuid(),
   journeyId: z.uuid(),
   publicUrl: z.string().nullable(),
+  /** Filling in the public form starts the journey (its first step waits for this form). */
+  startsJourney: z.boolean().optional(),
 });
 export type AppLiveResponse = z.infer<typeof AppLiveResponseSchema>;
 export const OpenAppDraftResponseSchema = z.object({ id: z.uuid() });

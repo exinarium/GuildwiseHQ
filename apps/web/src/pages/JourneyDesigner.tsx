@@ -1,7 +1,7 @@
 import { type JourneyDefinition, RECORD_TYPES, validateJourney } from '@aom/shared';
 import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage } from '../api/client.ts';
 import { useJourney, useSaveJourney, useStartJourneyInstance } from '../api/queries/journeys.ts';
 import { useSlashCommands } from '../api/queries/playbooks.ts';
@@ -30,6 +30,24 @@ import {
   updateHandoff,
   updateStep,
 } from '../lib/journeys.ts';
+
+/** "Started when someone fills in <form>": the forms whose public link starts this journey. */
+export function StartedByForms({ forms }: { forms: Array<{ formId: string; title: string }> }) {
+  if (forms.length === 0) return null;
+  return (
+    <span className="block" data-testid="journey-started-by-forms">
+      Started when someone fills in{' '}
+      {forms.map((f, i) => (
+        <span key={f.formId}>
+          {i > 0 ? ', ' : ''}
+          <Link className="underline" to={`/forms/${f.formId}?tab=share`}>
+            {f.title}
+          </Link>
+        </span>
+      ))}
+    </span>
+  );
+}
 
 /** The journey designer: steps in order (Move up and Move down work on touch), handoffs per step, save and reopen. */
 export function JourneyDesigner() {
@@ -95,7 +113,12 @@ export function JourneyDesigner() {
       <PageHeader
         title={def.name || 'Journey'}
         back={{ to: '/journeys', label: 'Journeys' }}
-        sub={`Version ${q.data?.currentVersion}${dirty ? ' · unsaved changes' : ''}`}
+        sub={
+          <>
+            {`Version ${q.data?.currentVersion}${dirty ? ' · unsaved changes' : ''}`}
+            <StartedByForms forms={q.data?.startedByForms ?? []} />
+          </>
+        }
         actions={
           <>
             {canEdit && (
