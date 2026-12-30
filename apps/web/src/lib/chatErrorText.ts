@@ -1,4 +1,5 @@
-import { DEFAULT_CEO_NAME } from '@aom/shared';
+import { DEFAULT_CEO_NAME, runnerCliPrefix } from '@aom/shared';
+import { type RunnerCliSource, runnerCommandString } from '../components/workstations/RunnerCommand.tsx';
 
 const OFFLINE_TEXT =
   'This agent is offline: its computer is not connected. Nothing is queued, so send your message again once it is back.';
@@ -20,7 +21,12 @@ export const CHAT_ERROR_CODES = [
 ] as const;
 
 /** Human text for the `chat.error` reasons the server sends (docs/ARCHITECTURE.md section 14). */
-export function chatErrorText(reason: string, ceoName: string = DEFAULT_CEO_NAME): string {
+export function chatErrorText(
+  reason: string,
+  ceoName: string = DEFAULT_CEO_NAME,
+  /** The CEO's workstation (what it reported), for its own runner command. */
+  w: RunnerCliSource = null,
+): string {
   switch (reason) {
     case 'workstation_offline':
       return OFFLINE_TEXT;
@@ -44,8 +50,13 @@ export function chatErrorText(reason: string, ceoName: string = DEFAULT_CEO_NAME
       return `${ceoName} did not carry out this standing order with full power: it is not marked as yours, or its wording changed after you marked it. Mark it again on the Ledger to give it full power.`;
     case 'full_power_off':
       return `${ceoName} did not carry out this standing order: full power is off on the computer that runs ${ceoName}. Turn it on there (see Help, Your CEO, Full power) before the order comes up again.`;
-    case 'local_turn_required':
-      return `${ceoName} did not carry out this standing order: a full-power turn has to be opened on the computer that runs ${ceoName} first, and none was open. Open one there with \`guildwise-runner ceo turn\` before the order comes up again.`;
+    case 'local_turn_required': {
+      // the command of that computer when it reported one, else today's text (never the placeholder form)
+      const turn = runnerCliPrefix(w?.localAuthority)
+        ? runnerCommandString(w, 'ceo turn')
+        : 'guildwise-runner ceo turn';
+      return `${ceoName} did not carry out this standing order: a full-power turn has to be opened on the computer that runs ${ceoName} first, and none was open. Open one there with \`${turn}\` before the order comes up again.`;
+    }
     default:
       return reason;
   }

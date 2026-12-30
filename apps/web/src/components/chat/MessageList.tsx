@@ -4,6 +4,7 @@ import { ArrowDown, Loader2 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react';
 import { chatErrorText } from '../../lib/chatErrorText.ts';
 import { type ChatSegment, parseSegments } from '../../lib/chatSegments.ts';
+import type { RunnerCliSource } from '../workstations/RunnerCommand.tsx';
 import { AgentTurn, UserBubble } from './AgentTurn.tsx';
 import { type DelegationData, delegationOf, RouteLine } from './RouteLine.tsx';
 import { useStickToBottom } from './useStickToBottom.ts';
@@ -52,9 +53,13 @@ export function notAnsweredOf(messages: ThreadMessageDto[]): {
 }
 
 /** Why a message was not answered, as the owner reads it ("Stopped." is not a failure reason worth repeating). */
-export function notAnsweredReason(reason: string | undefined, ceoName?: string): string | undefined {
+export function notAnsweredReason(
+  reason: string | undefined,
+  ceoName?: string,
+  w: RunnerCliSource = null,
+): string | undefined {
   if (!reason || reason === 'cancelled') return undefined;
-  return chatErrorText(reason, ceoName);
+  return chatErrorText(reason, ceoName, w);
 }
 
 /** The turn being streamed right now. */
@@ -79,11 +84,14 @@ export function MessageList({
   olderError,
   onLoadOlder,
   ceoName,
+  ceoCli,
 }: {
   messages: ThreadMessageDto[];
   agentName: string;
   /** The CEO's name, for reasons that name it (Ada when absent). */
   ceoName?: string | undefined;
+  /** The CEO's workstation (what it reported), for the runner command in a reason. */
+  ceoCli?: RunnerCliSource;
   agentId?: string | undefined;
   /** CEO chat: show the model chip on agent turns. */
   showModel: boolean;
@@ -191,7 +199,7 @@ export function MessageList({
                     ? {
                         notAnswered: {
                           resent: resent.has(m.id),
-                          reason: notAnsweredReason(notAnswered.get(m.id), ceoName),
+                          reason: notAnsweredReason(notAnswered.get(m.id), ceoName, ceoCli),
                           onResend: onResend ? () => onResend(m) : undefined,
                           disabled: busy,
                         },

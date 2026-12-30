@@ -24,6 +24,7 @@ import { MessageList, type StreamTurn } from './chat/MessageList.tsx';
 import { type PasteMarks, useDraft } from './chat/useDraft.ts';
 import { useOlderMessages } from './chat/useOlderMessages.ts';
 import { Callout, ErrorBox, Spinner } from './ui.tsx';
+import { useWorkstationCli } from './workstations/RunnerCommand.tsx';
 
 export { chatErrorText };
 
@@ -184,6 +185,7 @@ export function ChatPanel({
   const offline = online !== undefined ? !online : chat ? !chat.workstationOnline : false;
   const busy = stream !== null && !stream.finished;
   const ceoState = useCeoChatState(threadId, isCeo, busy).data;
+  const ceoCli = useWorkstationCli(isCeo ? (ceoState?.workstation?.id ?? null) : null);
   // New agent messages in the open, visible chat are marked read on the server (synced to the user's other devices).
   useMarkChatRead(threadId, chat?.unreadCount ?? 0, list[list.length - 1]?.createdAt);
   const doneStored = !!stream?.doneId && list.some((m) => m.id === stream.doneId);
@@ -272,6 +274,7 @@ export function ChatPanel({
         messages={list}
         agentName={name ?? 'agent'}
         ceoName={ceoName}
+        ceoCli={ceoCli}
         agentId={chat?.agentId}
         showModel={isCeo}
         {...(failedIds ? { failedIds } : {})}
@@ -306,7 +309,7 @@ export function ChatPanel({
       )}
       {error && (
         <Callout tone="danger" role="alert" data-testid="chat-error">
-          {chatErrorText(error, ceoName)}
+          {chatErrorText(error, ceoName, ceoCli)}
         </Callout>
       )}
       <ErrorBox error={messages.error} />
