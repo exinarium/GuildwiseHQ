@@ -1,4 +1,5 @@
 import {
+  type AppDraftAnswer,
   type AppDraftDto,
   type AppDraftQuestion,
   cannotDoNearest,
@@ -32,11 +33,25 @@ import {
 } from '../../components/ui.tsx';
 import { failureText, fieldTypeWord, stepKindWord, W } from './words.ts';
 
-function QuestionControl({ q, dto }: { q: AppDraftQuestion; dto: AppDraftDto }) {
+/** What an answered question says in words: the choice that was made. */
+function answerWords(a: AppDraftAnswer, dto: AppDraftDto): string {
+  if (a.kind === 'text') return a.text;
+  if (a.kind === 'workflow')
+    return dto.choices.workflows.find((w) => w.key === a.workflowKey)?.name ?? a.workflowKey;
+  if (a.kind === 'storage')
+    return dto.choices.storage.find((x) => x.id === a.connectionId)?.name ?? 'Storage';
+  const p = a.approver;
+  if (p.kind === 'org_owner' || (p.kind === 'org_role' && p.role === 'owner')) return 'Owner';
+  if (p.kind === 'org_role') return 'Admins';
+  if (p.kind === 'project_owner') return 'Project owner';
+  return dto.choices.members.find((m) => m.userId === p.userId)?.name ?? 'A member';
+}
+
+function QuestionControl({ q, dto, onDone }: { q: AppDraftQuestion; dto: AppDraftDto; onDone?: () => void }) {
   const answer = useAnswerAppDraft(dto.id);
   const [text, setText] = useState('');
   const send = (a: Parameters<typeof answer.mutate>[0]['answer']) =>
-    answer.mutate({ version: dto.version, key: q.key, answer: a });
+    answer.mutate({ version: dto.version, key: q.key, answer: a }, { onSuccess: onDone });
   const refused = answer.error ? `${W.answerRefused}: ${errorMessage(answer.error)}` : undefined;
   if (q.kind === 'text')
     return (
@@ -111,6 +126,50 @@ function QuestionControl({ q, dto }: { q: AppDraftQuestion; dto: AppDraftDto }) 
   );
 }
 
+/** Answered questions: the choice that was made, and Change to answer again. */
+function AnsweredQuestions({
+  dto,
+  changing,
+  onChange,
+}: {
+  dto: AppDraftDto;
+  changing: string | null;
+  onChange: (key: string | null) => void;
+}) {
+  const open = new Set(dto.open.map((o) => o.key));
+  const answered = (dto.draft?.questions ?? []).filter((x) => !open.has(x.key) && dto.answers[x.key]);
+  if (!answered.length) return null;
+  return (
+    <section className="my-4" data-testid="answered">
+      <h2 className="mb-2 font-semibold">{W.answered}</h2>
+      <ul className="space-y-2">
+        {answered.map((x) => (
+          <li key={x.key} data-testid={`answered-${x.key}`}>
+            {changing === x.key ? (
+              <QuestionControl q={x} dto={dto} onDone={() => onChange(null)} />
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <span>{x.text}</span>
+                <strong>
+                  {dto.answers[x.key] ? answerWords(dto.answers[x.key] as AppDraftAnswer, dto) : ''}
+                </strong>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid={`change-${x.key}`}
+                  onClick={() => onChange(x.key)}
+                >
+                  {W.change}
+                </Button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The draft page: panels, questions, Tweak, Open in designer, Make it live, and every state of drafting. */
 export function AppDraftPage() {
   const { id } = useParams();
@@ -126,6 +185,8 @@ export function AppDraftPage() {
   const [discardOpen, setDiscardOpen] = useState(false);
   const [tweakText, setTweakText] = useState('');
   const [reply, setReply] = useState('');
+  const [changing, setChanging] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   if (q.isLoading) return <Spinner />;
   if (q.error || !q.data) return <ErrorBox error={q.error} />;
   const d = q.data;
@@ -145,7 +206,12 @@ export function AppDraftPage() {
       return (
         <Callout tone="info" data-testid="state-question" title={d.question ?? ''}>
           <div className="flex items-end gap-2">
-            <TextInput label="Your answer" value={reply} onChange={(e) => setReply(e.target.value)} />
+            <TextInput
+              label="Your answer"
+              value={reply}
+              error={answerQ.error ? `${W.answerRefused}: ${errorMessage(answerQ.error)}` : undefined}
+              onChange={(e) => setReply(e.target.value)}
+            />
             <Button
               disabled={!reply.trim()}
               onClick={() =>
@@ -190,6 +256,11 @@ export function AppDraftPage() {
           }
         >
           {failureText(d.failure, computer)}
+          {retry.error && (
+            <p className="mt-2" role="alert" data-testid="retry-error">
+              {errorMessage(retry.error)}
+            </p>
+          )}
         </Callout>
       );
     return null;
@@ -254,6 +325,24 @@ export function AppDraftPage() {
             <Link className="underline" to={`/forms/${d.live.formId}`}>
               The form
             </Link>
+            {d.live.publicUrl && (
+              <span className="flex items-center gap-2" data-testid="public-link">
+                <a className="underline" href={d.live.publicUrl} target="_blank" rel="noreferrer">
+                  {d.live.publicUrl}
+                </a>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="copy-public-link"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(d.live?.publicUrl ?? '');
+                    setCopied(true);
+                  }}
+                >
+                  {copied ? W.copied : W.copyLink}
+                </Button>
+              </span>
+            )}
             <Link className="underline" to={`/journeys/${d.live.journeyId}`}>
               The journey
             </Link>
@@ -266,6 +355,9 @@ export function AppDraftPage() {
             </Button>
           </div>
         </Callout>
+      )}
+      {draft && d.state === 'ready' && (
+        <AnsweredQuestions dto={d} changing={changing} onChange={setChanging} />
       )}
       {draft && d.state === 'ready' && d.open.length > 0 && (
         <section className="my-4" data-testid="needs-answer">

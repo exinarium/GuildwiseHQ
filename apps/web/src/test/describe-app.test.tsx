@@ -228,6 +228,47 @@ describe('the draft page', () => {
     expect(screen.queryByTestId('make-live')).toBeNull();
   });
 
+  it('shows the public link of the form after Make it live, with a copy button', async () => {
+    const url = 'https://hq.example.com/f/AbCdEfGhIjKlMnOpQrStUv';
+    current = dto({ state: 'live', open: [], live: { formId: ID(2), journeyId: ID(3), publicUrl: url } });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const link = await screen.findByTestId('public-link');
+    expect(link.textContent).toContain(url);
+    await userEvent.click(screen.getByTestId('copy-public-link'));
+    expect(writeText).toHaveBeenCalledWith(url);
+    expect(screen.getByText('Copied')).toBeTruthy();
+  });
+
+  it('shows an answered question with its choice and Change, which asks again', async () => {
+    const base = dto();
+    const storage = base.draft?.questions.find((x) => x.kind === 'storage');
+    if (!storage) throw new Error('no storage question');
+    current = dto({
+      answers: { [storage.key]: { kind: 'storage', connectionId: ID(20) } },
+      open: base.open.filter((x) => x.key !== storage.key),
+    });
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    const row = await screen.findByTestId(`answered-${storage.key}`);
+    expect(row.textContent).toContain('Firm folder');
+    await userEvent.click(screen.getByTestId(`change-${storage.key}`));
+    expect(await screen.findByLabelText(storage.text)).toBeTruthy();
+  });
+
+  it('shows the server message at Try again when the retry is refused', async () => {
+    current = dto({ state: 'failed', failure: 'bad_output' });
+    const base = fetchMock.getMockImplementation() as (u: string, i?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (u: string, i?: RequestInit) =>
+      u.includes('/retry')
+        ? json({ error: { code: 'x', message: 'No computer of yours is online' } }, 409)
+        : base(u, i),
+    );
+    mount(<div />, `/apps/describe/${ID(1)}`);
+    await userEvent.click(await screen.findByTestId('try-again'));
+    expect((await screen.findByTestId('retry-error')).textContent).toContain('No computer');
+  });
+
   it('shows readable names for field types and step kinds, not code words', async () => {
     mount(<div />, `/apps/describe/${ID(1)}`);
     await screen.findByText('Draft: Leave requests');
