@@ -90,13 +90,19 @@ const solvePow = (session: string, bits: number): string => {
   }
 };
 
+/** Waits as long as the server's retry-after header says (2 s when it has none) before a call is tried again after a 429. */
+async function waitRetryAfter(res: { headers(): Record<string, string> }) {
+  const secs = Number(res.headers()['retry-after']);
+  await new Promise((x) => setTimeout(x, (Number.isFinite(secs) && secs > 0 ? secs : 2) * 1000));
+}
+
 /** What a visitor's browser sends for a form with no files: load, start, complete. The wait is the page's minimum fill time. */
 async function visitorLoad(pub: APIRequestContext, publicId: string, link?: string) {
   const get = () =>
     pub.get(`/api/public/forms/${publicId}`, link ? { headers: { 'x-form-link': link } } : {});
   let r = await get();
   for (let i = 0; i < 10 && r.status() === 429; i++) {
-    await new Promise((x) => setTimeout(x, 2000));
+    await waitRetryAfter(r);
     r = await get();
   }
   expect(r.status(), await r.text()).toBe(200);
@@ -115,7 +121,7 @@ async function visitorSend(
     data: { session: dto.session, nonce, website: '', answers, files: [], ...(link ? { link } : {}) },
   });
   for (let i = 0; i < 5 && start.status() === 429; i++) {
-    await new Promise((r) => setTimeout(r, 1500));
+    await waitRetryAfter(start);
     start = await pub.post(`/api/public/forms/${publicId}/submissions`, {
       headers: { origin: BASE_URL },
       data: { session: dto.session, nonce, website: '', answers, files: [], ...(link ? { link } : {}) },
@@ -133,7 +139,7 @@ async function visitorSend(
     });
   let done = await complete();
   for (let i = 0; i < 10 && done.status() === 429; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
+    await waitRetryAfter(done);
     done = await complete();
   }
   expect(done.status(), await done.text()).toBe(200);
@@ -553,8 +559,9 @@ test('the hourly limit: past it the answers are kept, nothing more starts, one D
   const j = await manualJourney('Busy journey');
   const { formId, publicId } = await newForm('Busy form');
   expect((await setTarget(formId, { kind: 'journey', journeyId: j })).status()).toBe(200);
-  // the limit (30 an hour by default) is read from the server's own setting
-  const limit = Number(process.env.AOM_FORMS_STARTS_PER_FORM_PER_HOUR ?? 30);
+  // the limit is read from the server's own answer
+  const limit = Number((await (await api.get(`/api/forms/${formId}/start-target`)).json()).limitPerHour);
+  expect(limit).toBeGreaterThan(0);
   const pub = await visitor();
   const total = limit + 2;
   const sessions = await Promise.all(Array.from({ length: total }, () => visitorLoad(pub, publicId)));
