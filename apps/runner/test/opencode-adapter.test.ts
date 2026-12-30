@@ -38,6 +38,7 @@ import {
   opencodeUsageLimit,
 } from '../src/adapters/opencode-stream-parser.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
+import { START_FAILURE } from '../src/adapters/start-failure.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { OpencodeRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
@@ -638,6 +639,7 @@ describe('the opencode adapter (fake binary)', () => {
     const none = await world([]);
     expect(await none.adapter.capabilities()).toMatchObject({ available: false, auth: 'expired' });
     await expect(none.start()).rejects.toThrow(/not set up on this computer/);
+    await expect(none.start()).rejects.toMatchObject({ code: START_FAILURE.apiKey });
   });
 
   it('reports the sandbox problem and an old binary', async () => {
@@ -1273,6 +1275,7 @@ describe('GWP-625: the CEO read box on opencode', () => {
     (w.adapter as any).host.sandboxProbe = () => ({ ok: false, reason: 'no bwrap' });
     expect(w.adapter.ceoReadBoxMissing()).toMatch(/no bwrap/);
     await expect(run(w)).rejects.toThrow(/sandbox is unavailable/);
+    await expect(run(w)).rejects.toMatchObject({ code: START_FAILURE.privateSpace });
   });
 
   it("refuses the read box on macOS and starts today's restricted shift", async () => {

@@ -114,6 +114,7 @@ import {
 } from './harness-session.ts';
 import { OpencodeStreamParser, opencodeUsageLimit } from './opencode-stream-parser.ts';
 import { spawnSession } from './process-session.ts';
+import { START_FAILURE, startFailure } from './start-failure.ts';
 import type {
   ChatStartInput,
   RuntimeAdapter,
@@ -881,7 +882,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
     // the project's account (S-A) applies to the provider the model names; the other providers use their main keys
     const p = this.providers(orgId, { provider: id, account }).find((x) => x.id === id);
     if (!p)
-      throw new Error(
+      throw startFailure(
+        START_FAILURE.apiKey,
         `${id || 'the provider'} is not set up on this computer: add its key under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
       );
     return p;
@@ -917,7 +919,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
     },
   ): Promise<RuntimeSession> {
     const sb = this.sandboxProblem();
-    if (!sb.ok) throw new Error(`the opencode sandbox is unavailable: ${sb.reason}`);
+    if (!sb.ok)
+      throw startFailure(START_FAILURE.privateSpace, `the opencode sandbox is unavailable: ${sb.reason}`);
     const used = this.providerOf(input.agent.model, input.orgId, input.account);
     const all = this.providers(input.orgId, {
       provider: input.agent.model.split('/')[0] ?? '',

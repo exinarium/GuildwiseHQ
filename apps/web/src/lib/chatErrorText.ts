@@ -3,6 +3,22 @@ import { DEFAULT_CEO_NAME } from '@aom/shared';
 const OFFLINE_TEXT =
   'This agent is offline: its computer is not connected. Nothing is queued, so send your message again once it is back.';
 
+/** The `chat.error` codes `chatErrorText` turns into words; any other reason is shown as it is. */
+export const CHAT_ERROR_CODES = [
+  'workstation_offline',
+  'simulation_workstation',
+  'busy',
+  'project_paused',
+  'provider_cap_reached',
+  'account_unavailable',
+  'unknown_thread',
+  'cancelled',
+  'ba_reports_retired',
+  'order_not_authorized',
+  'full_power_off',
+  'local_turn_required',
+] as const;
+
 /** Human text for the `chat.error` reasons the server sends (docs/ARCHITECTURE.md section 14). */
 export function chatErrorText(reason: string, ceoName: string = DEFAULT_CEO_NAME): string {
   switch (reason) {
@@ -24,6 +40,12 @@ export function chatErrorText(reason: string, ceoName: string = DEFAULT_CEO_NAME
       return 'Stopped.';
     case 'ba_reports_retired':
       return `${ceoName} writes your daily report now. This conversation is read-only: ask ${ceoName} instead.`;
+    case 'order_not_authorized':
+      return `${ceoName} did not carry out this standing order with full power: it is not marked as yours, or its wording changed after you marked it. Mark it again on the Ledger to give it full power.`;
+    case 'full_power_off':
+      return `${ceoName} did not carry out this standing order: full power is off on the computer that runs ${ceoName}. Turn it on there (see Help, Your CEO, Full power) before the order comes up again.`;
+    case 'local_turn_required':
+      return `${ceoName} did not carry out this standing order: a full-power turn has to be opened on the computer that runs ${ceoName} first, and none was open. Open one there with \`guildwise-runner ceo turn\` before the order comes up again.`;
     default:
       return reason;
   }

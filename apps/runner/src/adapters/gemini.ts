@@ -97,6 +97,7 @@ import {
 } from './login-copies.ts';
 import { withLoginLock } from './login-lock.ts';
 import { spawnSession } from './process-session.ts';
+import { START_FAILURE, startFailure } from './start-failure.ts';
 import type {
   AccountGate,
   ChatStartInput,
@@ -1582,7 +1583,10 @@ export class GeminiAdapter implements RuntimeAdapter {
     const route = (input: ShiftStartInput | ChatStartInput) => {
       const key = this.devopsKey(input.orgId, input.account);
       if (!key)
-        throw new Error('the safety box for DevOps cannot start on this computer: no Google Gemini key');
+        throw startFailure(
+          START_FAILURE.apiKey,
+          'the safety box for DevOps cannot start on this computer: no Google Gemini key',
+        );
       return key;
     };
     return {
@@ -1705,9 +1709,14 @@ export class GeminiAdapter implements RuntimeAdapter {
     account?: string,
   ): ReturnType<GeminiAdapter['authSelection']> & { via: 'login' | 'key' } {
     const sb = this.sandboxProblem();
-    if (!sb.ok) throw new Error(`the Gemini CLI sandbox is unavailable: ${sb.reason}`);
+    if (!sb.ok)
+      throw startFailure(START_FAILURE.privateSpace, `the Gemini CLI sandbox is unavailable: ${sb.reason}`);
     const sel = this.authSelection(orgId, account);
-    if (sel.via === 'none') throw new Error(sel.reason);
+    if (sel.via === 'none')
+      throw startFailure(
+        this.effectiveAuthMode() === 'api_key' ? START_FAILURE.apiKey : START_FAILURE.signIn,
+        sel.reason,
+      );
     return sel;
   }
 
@@ -1824,7 +1833,10 @@ export class GeminiAdapter implements RuntimeAdapter {
           if (this.host.accounts?.registered(account as string) === false) {
             // removed while this start waited for the lock: no copy of it is made, and none stays
             removeHomeCopiesLocked('gemini', ghome);
-            throw new Error(`Gemini account ${account} is not set up on this computer`);
+            throw startFailure(
+              START_FAILURE.accountMissing,
+              `Gemini account ${account} is not set up on this computer`,
+            );
           }
           this.loginFolders.set(resolve(ghome), folder);
         }

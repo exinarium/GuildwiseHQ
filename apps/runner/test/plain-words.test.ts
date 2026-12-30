@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SHIFT_LIMIT_SOURCE_LABEL } from '@aom/shared';
+import { RUNTIME_LABEL, SHIFT_LIMIT_SOURCE_LABEL } from '@aom/shared';
 import { oldWordsPattern, scanFile, scopeEntryFor } from '@aom/shared/plain-words';
 import type { Command } from 'commander';
 import ts from 'typescript';
@@ -10,6 +10,7 @@ import { ALLOW, SCOPE } from '../../../packages/shared/src/plain-words/core-scop
 import { sandboxDoctorLines } from '../src/adapters/claude-policy.ts';
 import { appsList } from '../src/apps/cli.ts';
 import { CHAT_ERROR_TEXT } from '../src/chat/chat.ts';
+import { START_ERROR_TEXT } from '../src/chat/start-error.ts';
 import { loadConfig } from '../src/config.ts';
 import { UNPAIRED_MESSAGE } from '../src/connection/client.ts';
 import { RunnerHost } from '../src/host.ts';
@@ -335,6 +336,16 @@ const MESSAGE_FILES = [
   'checks/post-merge-images.ts',
   'chat/chat.ts',
   'delegate/delegate.ts',
+  // what a chat turn start can throw
+  'chat/start-error.ts',
+  'adapters/start-failure.ts',
+  'sandbox/sandbox.ts',
+  'adapters/sandbox-placeholders.ts',
+  'ceo/conversation-dir.ts',
+  'ceo/profile.ts',
+  'toolchain/ensure-lock.ts',
+  'read-repos.ts',
+  'vaults/context.ts',
 ].map((f) => `apps/runner/src/${f}`);
 
 const REPO = join(import.meta.dirname, '../../..');
@@ -372,6 +383,13 @@ describe('plain words: the message texts of the Guildwise app', () => {
       'workstation',
     ],
     ['chat/chat.ts', 'which it never may; the Guildwise app', 'which it never may; the runner', 'runner'],
+    [
+      'chat/start-error.ts',
+      'on the computer that runs this conversation, so the agent could not answer',
+      'on the workstation, so the agent could not answer',
+      'workstation',
+    ],
+    ['chat/start-error.ts', 'The private space that keeps', 'The sandbox that keeps', 'sandbox'],
     [
       'delegate/delegate.ts',
       'the Claude usage limit on this computer',
@@ -418,6 +436,19 @@ describe('plain words: the message texts of the Guildwise app', () => {
     expect(signIn).toContain('Settings > AI accounts');
     expect(signIn).toContain('on that computer');
     expect(signIn.indexOf('Settings')).toBeLessThan(signIn.indexOf('/login'));
+  });
+
+  it('the texts a person reads when a chat turn start throws hold no old word, path, error code or stack', () => {
+    const tools = [...Object.keys(RUNTIME_LABEL), 'some-new-engine'];
+    const texts = Object.values(START_ERROR_TEXT).flatMap((t) =>
+      typeof t === 'function' ? tools.map((r) => t(RUNTIME_LABEL[r] ?? r)) : [t],
+    );
+    expect(texts.length).toBeGreaterThan(5);
+    expect(texts.flatMap(oldWordsIn)).toEqual([]);
+    expect(texts.filter((t) => /\b(?:runtimes?|machines?|workstations?|worktrees?)\b/i.test(t))).toEqual([]);
+    expect(texts.filter((t) => /\\|\bE[A-Z]{3,}\b|\n\s+at /.test(t))).toEqual([]);
+    // no file path (the Settings place is written with ">")
+    expect(texts.filter((t) => /\//.test(t))).toEqual([]);
   });
 
   it('each allow-list entry of these files has a reason and is still needed', () => {

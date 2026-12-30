@@ -107,6 +107,7 @@ import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { agentPath, type ToolchainRegistry, toolchainRpc } from '../toolchain/registry.ts';
 import { chatVaultsOf, mergeVaultContexts, readVaultContexts } from '../vaults/context.ts';
 import { withResumeFallback } from './resume-fallback.ts';
+import { startErrorOf } from './start-error.ts';
 
 type ChatStartMsg = ServerToRunnerOf<'chat.start'>;
 
@@ -466,8 +467,16 @@ export class ChatManager {
     try {
       await this.run(chat);
     } catch (err) {
-      this.log.error(`chat ${msg.chatId} failed unexpectedly`, err);
-      this.error(msg, err instanceof Error ? err.message : String(err));
+      // the conversation gets plain words (start-error.ts); the original message and its stack go to the app's log only
+      const original = err instanceof Error ? err.message : String(err);
+      const verdict = startErrorOf(err, {
+        runtime: msg.agent.runtime,
+        ...(chat.stopReason ? { stopReason: chat.stopReason } : {}),
+      });
+      if (verdict.kind === 'unknown')
+        this.log.error(`chat ${msg.chatId} failed unexpectedly: ${original}`, err);
+      else this.log.warn(`chat ${msg.chatId} ended while starting (${verdict.kind}): ${original}`, err);
+      this.error(msg, verdict.text);
     } finally {
       if (outside) noteOutside(-1);
       if (chat.credential) chat.credential.revoke();

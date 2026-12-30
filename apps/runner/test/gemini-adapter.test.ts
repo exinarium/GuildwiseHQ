@@ -50,6 +50,7 @@ import {
 import { type HarnessLaunch, harnessCliEnv } from '../src/adapters/harness-session.ts';
 import { GEMINI_DEF, LoginAccountRegistry } from '../src/adapters/login-accounts.ts';
 import { buildAdapters } from '../src/adapters/registry.ts';
+import { START_FAILURE } from '../src/adapters/start-failure.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
 import type { MacScopedLaunch } from '../src/box/macos-launch.ts';
 import { GeminiRuntimeConfigSchema, RunnerConfigSchema } from '../src/config.ts';
@@ -1013,6 +1014,19 @@ describe('the Gemini adapter (fake binary)', () => {
         agent: w.agent(),
       } as never),
     ).rejects.toThrow(/sandbox is unavailable/);
+    await expect(
+      bad.start({
+        shiftId: 'y',
+        prompt: 'p',
+        instructionsMarkdown: '',
+        cwd: w.cwd,
+        sandbox: w.sb,
+        addDirs: [],
+        env: {},
+        maxShiftMinutes: 1,
+        agent: w.agent(),
+      } as never),
+    ).rejects.toMatchObject({ code: START_FAILURE.privateSpace });
     writeFileSync(
       w.fake.bin,
       readFileSync(w.fake.bin, 'utf8').replace("console.log('0.65.0')", "console.log('0.64.9')"),

@@ -311,6 +311,7 @@ import {
 } from './login-copies.ts';
 import { spawnSession } from './process-session.ts';
 import { createSandboxPlaceholders } from './sandbox-placeholders.ts';
+import { START_FAILURE, startFailure } from './start-failure.ts';
 import type {
   AccountGate,
   ChatStartInput,
@@ -979,7 +980,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   /** The account a session runs on (`main` when none is named); throws for a key this workstation does not know. */
   private account(key: string | undefined): ClaudeAccount {
     const a = this.registry.get(key ?? MAIN_ACCOUNT);
-    if (!a) throw new Error(`account_missing:${key}`);
+    if (!a) throw startFailure(START_FAILURE.accountMissing, `account_missing:${key}`);
     return a;
   }
 
@@ -990,7 +991,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   assertClaudeSignIn(bk: unknown, account: ClaudeAccount): void {
     // positive evidence only: a configured token or key, one in the environment, an apiKeyHelper or the machine login
     if (bk || !account.main || account.mainHoldsCredential()) return;
-    throw new Error(
+    throw startFailure(
+      START_FAILURE.signIn,
       'claude_not_signed_in: this computer has no Claude sign-in; sign in, or turn on "Run every agent on this computer on one backend and model" under Computers',
     );
   }
@@ -1055,7 +1057,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   private assertCanRun(): void {
     const sb = this.sandboxStatus();
-    if (sb.state === 'unavailable') throw new Error(`the Claude Code sandbox is unavailable: ${sb.reason}`);
+    if (sb.state === 'unavailable')
+      throw startFailure(START_FAILURE.privateSpace, `the Claude Code sandbox is unavailable: ${sb.reason}`);
   }
 
   /** A "Scan with DevOps" needs the OS sandbox enforced; `off` and "unsandboxed by choice" do not count. */
@@ -1110,7 +1113,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   private assertBox(agent?: BoxAgent): void {
     const missing = this.boxMissing(agent);
-    if (missing) throw new Error(`the safety box for DevOps cannot start on this computer: ${missing}`);
+    if (missing)
+      throw startFailure(
+        START_FAILURE.privateSpace,
+        `the safety box for DevOps cannot start on this computer: ${missing}`,
+      );
   }
 
   /** Effective OS-sandbox state of this runtime (see `sandboxState`). */
@@ -1661,7 +1668,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (role) throw new Error(`runtime_role_refused: ${role}`);
     const cred = this.host.providers?.getBackend(b.backend, orgId, account);
     if (!cred)
-      throw new Error(
+      throw startFailure(
+        account && account !== 'main' ? START_FAILURE.accountMissing : START_FAILURE.apiKey,
         account && account !== 'main'
           ? `${b.backend} has no account ${account} on this computer: add it under Settings, AI accounts, Model keys`
           : `${b.backend} is not set up on this computer: add its credentials under Settings > AI accounts > Model keys (or ask an Owner or Admin to share the organization's)`,
@@ -1714,7 +1722,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       return gw;
     }
     const cred = this.modelCredential(input.account);
-    if (!cred) throw new Error(NEEDS_API_KEY);
+    if (!cred) throw startFailure(START_FAILURE.apiKey, NEEDS_API_KEY);
     return cred;
   }
 
@@ -1960,11 +1968,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       return this.startMacBoxedSession(input, account, level, bin, bk, prep);
     }
     const bw = probeBwrap();
-    if (!bw.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${bw.reason}`);
+    const noBox = (reason: string) =>
+      startFailure(
+        START_FAILURE.privateSpace,
+        `the DevOps safety box cannot start on this computer: ${reason}`,
+      );
+    if (!bw.ok) throw noBox(bw.reason);
     const hs = probeHarnessSandbox(this.host.platform);
-    if (!hs.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${hs.reason}`);
+    if (!hs.ok) throw noBox(hs.reason);
     const db = probeDevopsBox(this.host.platform);
-    if (!db.ok) throw new Error(`the DevOps safety box cannot start on this computer: ${db.reason}`);
+    if (!db.ok) throw noBox(db.reason);
     const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
@@ -2335,7 +2348,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     prep?: { worktree: string; clone: string },
   ): Promise<RuntimeSession> {
     const missing = (this.host.macBoxMissing ?? macBoxMissing)();
-    if (missing) throw new Error(`the DevOps safety box cannot start on this computer: ${missing}`);
+    if (missing)
+      throw startFailure(
+        START_FAILURE.privateSpace,
+        `the DevOps safety box cannot start on this computer: ${missing}`,
+      );
     const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
     const agentDir = dirname(input.sandbox.home);
@@ -3260,7 +3277,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const missing = this.boxMissing();
     if (missing) throw new Error(missing);
     const cred = this.modelCredential(input.account);
-    if (!cred) throw new Error(NEEDS_API_KEY);
+    if (!cred) throw startFailure(START_FAILURE.apiKey, NEEDS_API_KEY);
     const agentDir = dirname(input.sandbox.home);
     const root = this.paths?.root ?? dirname(dirname(agentDir));
     const configDir = boxConfigDir(agentDir, 'outer', `ceo-${input.shiftId}`);
@@ -3391,9 +3408,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // config dir: the owner's own Claude setup (plugins, MCP servers, skills) is not mounted, only what Guildwise gives it
     const missing = this.boxMissing();
     if (missing)
-      throw new Error(`the safety box for a full-power turn cannot start on this computer: ${missing}`);
+      throw startFailure(
+        START_FAILURE.privateSpace,
+        `the safety box for a full-power turn cannot start on this computer: ${missing}`,
+      );
     const cred = this.modelCredential();
-    if (!cred) throw new Error(NEEDS_API_KEY);
+    if (!cred) throw startFailure(START_FAILURE.apiKey, NEEDS_API_KEY);
     // An owner conversation keeps its config dir (the transcript) and the PATH of its working folder between turns; the
     // secrets (token, floor, guard, brief) stay in the per-turn dir.
     const keep = input.conversationDir ?? input.turnDir;
