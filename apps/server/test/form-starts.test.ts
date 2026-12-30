@@ -40,10 +40,14 @@ const manual = (id: string) => ({ kind: 'wait', id, label: id });
 const setTarget = (formId: string, body: unknown) => pf.api('PUT', `/api/forms/${formId}/start-target`, body);
 /** The start runs right after the commit; wait until it left `pending` (or there is no row). */
 const settled = (sid: string) =>
-  until(async () => {
-    const r = (await q('SELECT status FROM form_starts WHERE submission_id=$1', [sid]))[0] as any;
-    return !r || r.status !== 'pending' ? (r ?? { status: 'none' }) : false;
-  }, 5000, 'form start');
+  until(
+    async () => {
+      const r = (await q('SELECT status FROM form_starts WHERE submission_id=$1', [sid]))[0] as any;
+      return !r || r.status !== 'pending' ? (r ?? { status: 'none' }) : false;
+    },
+    5000,
+    'form start',
+  );
 const startsOf = async (formId: string) =>
   (await q('SELECT * FROM form_starts WHERE form_id=$1 ORDER BY created_at', [formId])) as any[];
 const instancesOf = async (journeyId: string) =>
@@ -68,7 +72,10 @@ describe('the setting', () => {
       const r = await setTarget(formId, { kind: 'journey', journeyId: j });
       expect(r.status).toBe(403);
     } finally {
-      await q(`UPDATE org_members SET role='owner' WHERE org_id=$1 AND user_id=$2`, [pf.orgId, pf.w.owner.id]);
+      await q(`UPDATE org_members SET role='owner' WHERE org_id=$1 AND user_id=$2`, [
+        pf.orgId,
+        pf.w.owner.id,
+      ]);
     }
     expect((await q('SELECT 1 FROM form_start_targets WHERE form_id=$1', [formId])).length).toBe(0);
   });
@@ -76,8 +83,13 @@ describe('the setting', () => {
   it('refuses a disabled workflow and an unknown journey', async () => {
     const { formId } = await pf.published(pf.definition('Bad target'));
     expect(
-      (await setTarget(formId, { kind: 'workflow', projectId: pf.w.projectId, workflowKey: 'no-such-workflow' }))
-        .status,
+      (
+        await setTarget(formId, {
+          kind: 'workflow',
+          projectId: pf.w.projectId,
+          workflowKey: 'no-such-workflow',
+        })
+      ).status,
     ).toBe(409);
     expect((await setTarget(formId, { kind: 'journey', journeyId: crypto.randomUUID() })).status).toBe(404);
   });
@@ -109,12 +121,15 @@ describe('start a journey', () => {
     expect(w.link_id).toBeNull();
     expect(w.desk_item_id ?? null).toBeNull();
     expect(
-      await q(`SELECT 1 FROM desk_items WHERE subkind='journey_wait_link' AND data->>'instanceId'=$1`, [run.id]),
+      await q(`SELECT 1 FROM desk_items WHERE subkind='journey_wait_link' AND data->>'instanceId'=$1`, [
+        run.id,
+      ]),
     ).toHaveLength(0);
     expect(await q(`SELECT 1 FROM form_client_links WHERE form_id=$1`, [formId])).toHaveLength(0);
-    const refs = await q(`SELECT ref FROM journey_record_refs WHERE record_id=$1 AND kind='form_submission'`, [
-      run.record_id,
-    ]);
+    const refs = await q(
+      `SELECT ref FROM journey_record_refs WHERE record_id=$1 AND kind='form_submission'`,
+      [run.record_id],
+    );
     expect(refs.map((r: any) => r.ref)).toEqual([s.sid]);
     const rec = (await q('SELECT display_name FROM journey_records WHERE id=$1', [run.record_id]))[0] as any;
     expect(rec.display_name).toMatch(/^Leave request #1 · \d{4}-\d{2}-\d{2}$/);
@@ -146,9 +161,10 @@ describe('start a journey', () => {
     const runs = await instancesOf(j);
     expect(runs).toHaveLength(1);
     expect(runs[0].current_step_id).toBe('first');
-    const refs = await q(`SELECT ref FROM journey_record_refs WHERE record_id=$1 AND kind='form_submission'`, [
-      runs[0].record_id,
-    ]);
+    const refs = await q(
+      `SELECT ref FROM journey_record_refs WHERE record_id=$1 AND kind='form_submission'`,
+      [runs[0].record_id],
+    );
     expect(refs.map((r: any) => r.ref)).toEqual([s.sid]);
   });
 
@@ -167,7 +183,10 @@ describe('start a journey', () => {
     );
     const id = (
       await ok<any>(
-        pf.api('POST', '/api/journey-instances', { journeyId: b, record: { type: 'client', displayName: 'Cy' } }),
+        pf.api('POST', '/api/journey-instances', {
+          journeyId: b,
+          record: { type: 'client', displayName: 'Cy' },
+        }),
         201,
       )
     ).id as string;
@@ -216,7 +235,9 @@ describe('limit and rights', () => {
     expect(after.held).toEqual([]);
     expect(await instancesOf(j)).toHaveLength(4);
     expect(
-      await q(`SELECT 1 FROM desk_items WHERE subject_key=$1 AND status='open'`, [`form-start:${formId}:limit`]),
+      await q(`SELECT 1 FROM desk_items WHERE subject_key=$1 AND status='open'`, [
+        `form-start:${formId}:limit`,
+      ]),
     ).toHaveLength(0);
   });
 
@@ -232,7 +253,10 @@ describe('limit and rights', () => {
         expect((await settled(s.sid)).status).toBe('held');
       }
     } finally {
-      await q(`UPDATE org_members SET role='owner' WHERE org_id=$1 AND user_id=$2`, [pf.orgId, pf.w.owner.id]);
+      await q(`UPDATE org_members SET role='owner' WHERE org_id=$1 AND user_id=$2`, [
+        pf.orgId,
+        pf.w.owner.id,
+      ]);
     }
     expect((await startsOf(formId)).map((r) => r.hold_cause)).toEqual(['setter_left', 'setter_left']);
     expect(await instancesOf(j)).toHaveLength(0);
@@ -252,7 +276,9 @@ describe('limit and rights', () => {
     const s = await pf.submit(publicId, { full_name: 'Off' }, FILES);
     expect((await settled(s.sid)).status).toBe('held');
     expect((await startsOf(formId))[0].hold_cause).toBe('target_off');
-    expect(await q(`SELECT 1 FROM desk_items WHERE subject_key=$1`, [`form-start:${formId}:target_off`])).toHaveLength(1);
+    expect(
+      await q(`SELECT 1 FROM desk_items WHERE subject_key=$1`, [`form-start:${formId}:target_off`]),
+    ).toHaveLength(1);
   });
 });
 
@@ -274,6 +300,8 @@ describe('start a workflow', () => {
     expect(JSON.stringify(card)).not.toContain(MARKER);
     const mark = (await q('SELECT * FROM card_untrusted WHERE card_id=$1', [row.card_id]))[0] as any;
     expect(mark).toMatchObject({ source: 'public_form', title: true });
-    expect(await q('SELECT 1 FROM cards WHERE id IN (SELECT card_id FROM form_starts WHERE form_id=$1)', [formId])).toHaveLength(1);
+    expect(
+      await q('SELECT 1 FROM cards WHERE id IN (SELECT card_id FROM form_starts WHERE form_id=$1)', [formId]),
+    ).toHaveLength(1);
   });
 });

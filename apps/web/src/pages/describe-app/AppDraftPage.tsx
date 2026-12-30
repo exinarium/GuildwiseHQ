@@ -343,7 +343,7 @@ export function AppDraftPage() {
     <div data-testid="app-draft-page" data-state={d.state}>
       <PageHeader
         title={d.state === 'live' ? (draft?.name ?? 'Your app') : `Draft: ${draft?.name ?? 'your app'}`}
-        sub={d.state === 'live' ? W.liveSubline : W.subline}
+        sub={d.state === 'live' ? (d.live?.startsJourney ? W.liveSublineStarts : W.liveSubline) : W.subline}
         actions={
           d.state !== 'live' ? (
             <div className="flex flex-wrap items-center gap-2">
@@ -394,6 +394,11 @@ export function AppDraftPage() {
       {(live.error || open.error) && <ErrorBox error={live.error ?? open.error} />}
       {d.state === 'live' && d.live && (
         <Callout tone="success" title={W.live} data-testid="state-live">
+          {d.live.startsJourney && (
+            <p className="mb-2 text-sm" data-testid="live-starts-journey">
+              {W.liveStartsNote}
+            </p>
+          )}
           <div className="flex flex-wrap gap-3">
             <Link className="underline" to={`/forms/${d.live.formId}`}>
               The form

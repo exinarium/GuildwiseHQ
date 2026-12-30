@@ -526,11 +526,7 @@ export async function cardUntrustedOf(
     fields: (r.fields ?? []) as string[],
     title: Boolean(r.title),
     label:
-      source === 'api_key'
-        ? apiKeyLabel(r.key_name)
-        : source === 'public_form'
-          ? 'Public form'
-          : 'Webhook',
+      source === 'api_key' ? apiKeyLabel(r.key_name) : source === 'public_form' ? 'Public form' : 'Webhook',
   };
 }
 
@@ -546,7 +542,9 @@ export function mergeOutsideMarks(
 ): OutsideCardMark | undefined {
   const otherMark = (o: NonNullable<typeof other>): OutsideCardMark => ({
     source: 'email',
-    ...(o.source === 'api_key' || o.source === 'public_form' ? { label: o.label } : { kind: 'webhook' as const }),
+    ...(o.source === 'api_key' || o.source === 'public_form'
+      ? { label: o.label }
+      : { kind: 'webhook' as const }),
     fields: o.fields,
     title: o.title,
   });

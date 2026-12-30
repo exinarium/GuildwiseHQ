@@ -305,7 +305,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       },
       {
         name: 'Make it live',
-        text: 'Creates and publishes the form, which gets a link people can open, and creates the journey, all or nothing. Pressing it again changes nothing.',
+        text: 'Creates and publishes the form, which gets a link people can open, and creates the journey, all or nothing. When the journey starts with this form, everyone who fills in the link starts one run of the journey. The person who fills it in sees only the thank-you text, never the state of the journey. Pressing it again changes nothing.',
       },
       {
         name: 'What it cannot do yet',
@@ -365,6 +365,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
       {
         name: 'Save and Versions',
         text: 'Save creates a new version. The Versions menu opens an earlier one read-only.',
+      },
+      {
+        name: 'When someone fills in this form',
+        text: 'On the Share tab: only keep the answers, start a journey, or start a workflow (one card). Each filled-in public form starts exactly one run or card, with the rights of the member who set it. A personal link never starts one. Past the hourly limit, or when that member may no longer start it, the answers are kept, nothing starts, and the Desk shows one notice; start or discard them from the Share tab. The person who fills it in sees only the thank-you text.',
       },
     ],
     article: 'forms#field-types',

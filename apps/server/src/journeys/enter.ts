@@ -27,7 +27,12 @@ export async function enterServerStep(ctx: Ctx, instanceId: string, visit: numbe
  * The body of `enterServerStep` inside the caller's transaction (the tick, or a run a public form submission just
  * started). A form wait that the start submission already fills is resolved at once through `resolveAndAdvance`.
  */
-export async function enterServerStepIn(ctx: Ctx, tx: Tx, instanceId: string, visit: number): Promise<boolean> {
+export async function enterServerStepIn(
+  ctx: Ctx,
+  tx: Tx,
+  instanceId: string,
+  visit: number,
+): Promise<boolean> {
   {
     const inst = await lockInstance(tx, instanceId, visit, 'waiting');
     if (!inst) return false;
@@ -66,8 +71,7 @@ export async function enterServerStepIn(ctx: Ctx, tx: Tx, instanceId: string, vi
       if (filled) {
         const p = filled.event.payload as { waitId: string; submissionId: string };
         const w = await one(tx, 'SELECT * FROM journey_waits WHERE id=$1 FOR UPDATE', [p.waitId]);
-        if (w)
-          await resolveAndAdvance(ctx, tx, inst, w, 'form_submitted', { submissionId: p.submissionId });
+        if (w) await resolveAndAdvance(ctx, tx, inst, w, 'form_submitted', { submissionId: p.submissionId });
       }
     } catch (err) {
       if (!(err instanceof Refused)) throw err;

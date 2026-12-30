@@ -218,7 +218,17 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<AppDraftDto> {
   let live: AppDraftDto['live'] = null;
   if (d.state === 'live') {
     const pub = await getPublication(ctx, d.org_id as string, d.form_id as string).catch(() => null);
-    live = { formId: d.form_id as string, journeyId: d.journey_id as string, publicUrl: pub?.url ?? null };
+    const starts = await one(
+      db,
+      `SELECT 1 AS x FROM form_start_targets WHERE form_id=$1 AND kind='journey' AND journey_id=$2`,
+      [d.form_id, d.journey_id],
+    );
+    live = {
+      formId: d.form_id as string,
+      journeyId: d.journey_id as string,
+      publicUrl: pub?.url ?? null,
+      startsJourney: !!starts,
+    };
   }
   return {
     id: d.id as string,

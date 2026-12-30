@@ -31,12 +31,15 @@ export const W = {
   openInDesigner: 'Open in designer',
   makeLive: 'Make it live',
   makeLiveNote:
-    'Make it live also publishes the form, which gets a link people can open, and the journey can then be started.',
+    'Make it live publishes the form and gives you a link people can open. When the journey starts with this form, everyone who fills it in starts the journey.',
   sendsTo: 'Sends data to:',
   cannotDo: CANNOT_DO_YET,
   inDesigner: 'In the designer: change it there',
   live: 'Live',
   liveSubline: 'The form is published and the journey can be started.',
+  liveSublineStarts: 'The form is published. Everyone who fills it in starts the journey.',
+  liveStartsNote:
+    'Each filled-in form starts one run of the journey. The person who fills it in sees only the thank-you text, never the state of the journey.',
   discard: 'Discard draft',
   discardAsk: 'Discard this draft? Nothing was made live, so nothing else is removed.',
   answerRefused: 'That answer was not accepted',

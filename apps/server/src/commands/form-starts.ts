@@ -8,7 +8,7 @@ import {
   getJourneyStep,
   streamId,
 } from '@aom/shared';
-import { type Who, orgRoleOf } from '../auth/org-context.ts';
+import { orgRoleOf, type Who } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import { resolveWorkflow } from '../catalogue/loader.ts';
@@ -76,7 +76,8 @@ async function checkTarget(
   const project = who.project;
   if (t.kind === 'journey') {
     const journey = await one(db, 'SELECT * FROM journeys WHERE id=$1', [t.journey_id]);
-    if (!journey || journey.project_id !== project.id || journey.status !== 'active') return { cause: 'target_off' };
+    if (!journey || journey.project_id !== project.id || journey.status !== 'active')
+      return { cause: 'target_off' };
     const def = await loadDefinition(db as Tx, journey.id, journey.current_version);
     const v = await validationFor(db, project, def);
     if (v.errors.length) return { cause: 'target_invalid' };
@@ -92,7 +93,10 @@ async function checkTarget(
 // ------------------------------------------------------------------------------------------------ the setting
 
 async function loadForm(db: Queryable, orgId: string, formId: string): Promise<Row> {
-  const f = await one(db, 'SELECT id, status, latest_version FROM forms WHERE id=$1 AND org_id=$2', [formId, orgId]);
+  const f = await one(db, 'SELECT id, status, latest_version FROM forms WHERE id=$1 AND org_id=$2', [
+    formId,
+    orgId,
+  ]);
   if (!f) throw notFound('form not found');
   return f;
 }
@@ -140,17 +144,21 @@ export async function setFormStartTargetIn(
       const project = await loadVisibleProject(tx, who.userId, journey.project_id);
       if (project.org_id !== who.orgId) throw notFound('journey not found');
       if (project.my_role !== 'owner')
-        throw forbidden('only the project owner and the organization Owner and Admins can start journeys from a form');
+        throw forbidden(
+          'only the project owner and the organization Owner and Admins can start journeys from a form',
+        );
       if (journey.status !== 'active') throw conflict('journey_archived', 'the journey is archived');
       target = { kind: 'journey', journeyId: journey.id, projectId: project.id };
     } else {
       const project = await loadVisibleProject(tx, who.userId, input.projectId);
       if (project.org_id !== who.orgId) throw notFound('project not found');
-      if (project.my_role !== 'owner')
-        throw forbidden('only the project owner can make cards from a form');
+      if (project.my_role !== 'owner') throw forbidden('only the project owner can make cards from a form');
       if (project.status !== 'active') throw conflict('project_archived', 'project is archived');
       if (!(await enabledWorkflows(tx, project)).some((e) => e.workflowKey === input.workflowKey))
-        throw conflict('workflow_not_enabled', `workflow '${input.workflowKey}' is not enabled in this project`);
+        throw conflict(
+          'workflow_not_enabled',
+          `workflow '${input.workflowKey}' is not enabled in this project`,
+        );
       const wf = await resolveWorkflow(tx, project.org_id, input.workflowKey, project.id);
       if (!wf) throw conflict('workflow_not_enabled', `workflow '${input.workflowKey}' is not available`);
       const types = wf.definition.cardTypes as readonly string[];
@@ -254,7 +262,9 @@ export async function queueFormStartIn(
 ): Promise<boolean> {
   let nonce: string | null = s.sessionNonce;
   if (s.linkId) {
-    const l = await one(tx, 'SELECT purpose, offline_request_id FROM form_client_links WHERE id=$1', [s.linkId]);
+    const l = await one(tx, 'SELECT purpose, offline_request_id FROM form_client_links WHERE id=$1', [
+      s.linkId,
+    ]);
     if (l?.purpose !== 'offline' || !l.offline_request_id) return false;
     const r = await one(
       tx,
@@ -300,7 +310,10 @@ const CAUSE_TEXT: Record<FormStartHoldCause, string> = {
 };
 
 async function formTitle(db: Queryable, formId: string, version: number): Promise<string> {
-  const v = await one(db, 'SELECT definition FROM form_versions WHERE form_id=$1 AND version=$2', [formId, version]);
+  const v = await one(db, 'SELECT definition FROM form_versions WHERE form_id=$1 AND version=$2', [
+    formId,
+    version,
+  ]);
   const title = (v?.definition as { settings?: { title?: unknown } } | undefined)?.settings?.title;
   return typeof title === 'string' && title.trim() ? title.trim() : 'Form';
 }
@@ -330,7 +343,9 @@ async function noticeHeld(ctx: Ctx, s: Row, cause: FormStartHoldCause): Promise<
       'Open the form, Share tab, to start them now or discard them.',
     ].join('\n'),
     data: { formId: s.form_id, cause, held: n },
-  }).catch((err) => ctx.log.warn({ err, formStart: { formId: s.form_id, cause } }, 'form start notice failed'));
+  }).catch((err) =>
+    ctx.log.warn({ err, formStart: { formId: s.form_id, cause } }, 'form start notice failed'),
+  );
 }
 
 type Outcome = { started: 'journey' | 'workflow' } | { held: FormStartHoldCause } | null;
@@ -372,11 +387,17 @@ export async function processFormStart(ctx: Ctx, submissionId: string): Promise<
         );
         if (((c?.n as number) ?? 0) >= ctx.config.publicForms.startsPerFormPerHour) return hold('limit');
       }
-      const m = await one(tx, 'SELECT COALESCE(MAX(seq),0)::int + 1 AS seq FROM form_starts WHERE form_id=$1', [
-        s.form_id,
-      ]);
+      const m = await one(
+        tx,
+        'SELECT COALESCE(MAX(seq),0)::int + 1 AS seq FROM form_starts WHERE form_id=$1',
+        [s.form_id],
+      );
       const seq = m?.seq as number;
-      const name = formStartName(await formTitle(tx, s.form_id, s.form_version), seq, new Date(s.submitted_at));
+      const name = formStartName(
+        await formTitle(tx, s.form_id, s.form_version),
+        seq,
+        new Date(s.submitted_at),
+      );
       if (s.kind === 'journey') {
         const { project, journey, def } = checked as Required<typeof checked> & { cause: null };
         const scope = projectScope(project.org_id, project.id);
@@ -463,7 +484,7 @@ export async function processFormStart(ctx: Ctx, submissionId: string): Promise<
     }
     return null;
   }
-  if (box.held && out && "held" in out) await noticeHeld(ctx, box.held, out.held);
+  if (box.held && out && 'held' in out) await noticeHeld(ctx, box.held, out.held);
   return out;
 }
 
@@ -505,7 +526,17 @@ export async function startHeldFormStarts(ctx: Ctx, who: Who, formId: string): P
       WHERE submission_id IN (SELECT submission_id FROM form_starts WHERE form_id=$1 AND status='held'
                                ORDER BY submitted_at LIMIT 200)
       RETURNING submission_id, hold_cause`,
-    [formId, who.userId, t.kind, t.journey_id, t.project_id, t.workflow_key, t.card_type, t.set_by, ctx.clock.now()],
+    [
+      formId,
+      who.userId,
+      t.kind,
+      t.journey_id,
+      t.project_id,
+      t.workflow_key,
+      t.card_type,
+      t.set_by,
+      ctx.clock.now(),
+    ],
   );
   for (const r of released) await processFormStart(ctx, r.submission_id);
   await closeEmptyNotices(ctx, formId, who.userId);

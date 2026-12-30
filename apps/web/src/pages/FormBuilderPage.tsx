@@ -27,6 +27,7 @@ import { FieldProperties } from '../components/forms/FieldProperties.tsx';
 import { FormCanvas } from '../components/forms/FormCanvas.tsx';
 import { FormRenderer } from '../components/forms/FormRenderer.tsx';
 import { FormSettingsPanel } from '../components/forms/FormSettingsPanel.tsx';
+import { FormStartPanel } from '../components/forms/FormStartPanel.tsx';
 import { PublishPanel } from '../components/forms/PublishPanel.tsx';
 import { SubmissionsList } from '../components/forms/SubmissionsList.tsx';
 import { LargerScreenNote } from '../components/ui/LargerScreenNote.tsx';
@@ -347,6 +348,7 @@ export function FormBuilderPage() {
             {publication.data && (
               <PublishPanel formId={id} publication={publication.data} canEdit={canEdit} />
             )}
+            <FormStartPanel formId={id} />
             <ClientLinksPanel
               formId={id}
               canEdit={canEdit}

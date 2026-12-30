@@ -1567,7 +1567,10 @@ export function publicFormRoutes(
             if (queued)
               afterCommit(tx, () => {
                 void processFormStart(ctx, sid).catch((err) =>
-                  ctx.log.warn({ err, publicForm: { op: 'form_start', submissionId: sid } }, 'form start failed'),
+                  ctx.log.warn(
+                    { err, publicForm: { op: 'form_start', submissionId: sid } },
+                    'form start failed',
+                  ),
                 );
               });
             if (!refs.pdf) {
