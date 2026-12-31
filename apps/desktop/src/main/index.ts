@@ -12,6 +12,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   safeStorage,
   shell,
   Tray,
@@ -71,6 +72,7 @@ import {
   WINDOWS_ADMIN_FIXES,
   windowsDir,
 } from '../core/windows-admin.ts';
+import { windowBackground } from '../core/window-colours.ts';
 import { WindowsFlow, type WinReport } from '../core/windows-flow.ts';
 import type { WinAction } from '../core/windows-setup.ts';
 import { WORDS } from '../core/words.ts';
@@ -463,6 +465,8 @@ function createWindow(): void {
     minHeight: 640,
     title: WORDS.windowTitle,
     icon: appFile(WINDOW_ICON),
+    // the page colour of the active scheme, so the window never flashes white before the first paint
+    backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
@@ -617,6 +621,11 @@ function startApp(): void {
     registerLinkScheme();
     tray = new Tray(nativeImage.createFromPath(appFile(TRAY_ICON)));
     tray.on('click', showWindow);
+    // the computer switched light or dark: the window's own background follows the page
+    nativeTheme.on('updated', () => {
+      const colour = windowBackground(nativeTheme.shouldUseDarkColors);
+      if (colour) win?.setBackgroundColor(colour);
+    });
     updateTray(controller.get());
     const updates = startUpdates({
       os,
