@@ -1,5 +1,5 @@
-import WebSocket from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
 import { closeAdminPool } from './helpers/db.ts';
 import { createWorld, type World } from './helpers/world.ts';
 
