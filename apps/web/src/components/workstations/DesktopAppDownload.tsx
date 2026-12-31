@@ -1,4 +1,9 @@
-import type { DesktopLinkSession, DesktopReleaseResponse, InstallerOs } from '@aom/shared';
+import {
+  DESKTOP_FILE_NAME_PATTERN,
+  type DesktopLinkSession,
+  type DesktopReleaseResponse,
+  type InstallerOs,
+} from '@aom/shared';
 import { CircleCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { isStepUpRefused } from '../../api/client.ts';
@@ -55,6 +60,11 @@ export function DesktopAppDownload({
     );
 
   const sizeMb = Math.max(1, Math.round((release.data.size ?? 0) / 1_000_000));
+  const verified = release.data.verified === true;
+  // from the server only, never from the file name; no signing record counts as unsigned (Linux packages carry none)
+  const osUnsigned = os !== 'linux' && release.data.signed !== true;
+  const sha256 = verified ? (release.data.sha256 ?? null) : null;
+  const windowsHelp = os === 'windows' && osUnsigned;
 
   if (session && s?.workstationConnected)
     return (
@@ -132,15 +142,16 @@ export function DesktopAppDownload({
     >
       <h3 className="text-base font-semibold text-fg">{W.title(os)}</h3>
       <p className="text-sm text-muted">
-        {release.data.verified ? W.sub(os, sizeMb) : W.subTest(os, sizeMb)}
+        {!verified ? W.subTest(os, sizeMb) : osUnsigned ? W.subUnsigned(os, sizeMb) : W.sub(os, sizeMb)}
       </p>
       {os === 'linux' && <LinuxChoice data={release.data} pick={pick} onPick={setPick} />}
+      {windowsHelp && <WindowsUnsignedHelp fileName={release.data.fileName ?? null} sha256={sha256} />}
       <Button variant="primary" size="sm" className="w-fit" onClick={start} disabled={create.isPending}>
         {W.download}
       </Button>
       {create.isPending && <Spinner inline label={W.download} />}
       <ErrorBox error={isStepUpRefused(create.error) ? null : create.error} onRetry={start} />
-      {release.data.verified && release.data.sha256 && <Checksum sha256={release.data.sha256} />}
+      {!windowsHelp && sha256 && <Checksum sha256={sha256} />}
       <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
         {W.otherSystem}
         {SYSTEMS.filter((o) => o !== os).map((o) => (
@@ -216,6 +227,54 @@ function LinuxChoice({
     </div>
   );
 }
+
+/**
+ * What Windows shows for a file that is not signed by a publisher, and how to check the file, before the download. The
+ * PowerShell line is built only from a file name and checksum of the expected shape, so nothing else ends up in it.
+ */
+function WindowsUnsignedHelp({ fileName, sha256 }: { fileName: string | null; sha256: string | null }) {
+  const U = W.windowsUnsigned;
+  const command =
+    sha256 && SHA256_PATTERN.test(sha256) && fileName && DESKTOP_FILE_NAME_PATTERN.test(fileName)
+      ? U.command(fileName, sha256)
+      : null;
+  return (
+    <div
+      role="note"
+      className="flex flex-col gap-2 rounded-card border border-line p-3 text-sm text-fg"
+      data-testid="desktop-windows-unsigned"
+    >
+      <span className="font-semibold">{U.title}</span>
+      <p>{U.warn}</p>
+      <ol className="flex flex-col gap-1">
+        {U.steps.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ol>
+      {command && sha256 && (
+        <>
+          <p>{U.check}</p>
+          <p className="flex flex-wrap items-center gap-2">
+            <code className="break-all font-mono text-xs" data-testid="desktop-windows-check">
+              {command}
+            </code>
+            <button
+              type="button"
+              className="text-xs underline"
+              onClick={() => void navigator.clipboard?.writeText(command)}
+            >
+              {W.copy}
+            </button>
+          </p>
+          <p className="text-muted">{U.elsewhere}</p>
+          <Checksum sha256={sha256} />
+        </>
+      )}
+    </div>
+  );
+}
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
 function Checksum({ sha256 }: { sha256: string }) {
   return (

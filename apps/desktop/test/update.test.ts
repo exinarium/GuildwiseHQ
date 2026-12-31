@@ -308,17 +308,20 @@ describe('the updater', () => {
     minisig?: 'good' | 'bad' | 'none';
     gate?: 'ok' | 'refuse' | UpdaterGate;
     current?: string;
+    /** The version the signed manifest offers. */
+    version?: string;
     /** The state on disk at start (a restarted app). */
     initial?: UpdateState;
   }) {
-    const f = file({}, 'new-exe');
-    const m = manifest('2.1.0', [f]);
+    const version = o.version ?? '2.1.0';
+    const f = file({ name: `Guildwise-Setup-${version}-x64.exe` }, 'new-exe');
+    const m = manifest(version, [f]);
     const s = signed(m);
     const minisig =
       o.minisig === 'none'
         ? null
         : o.minisig === 'bad'
-          ? minisign(s.text, 'other', desktopTrustedComment('2.1.0'))
+          ? minisign(s.text, 'other', desktopTrustedComment(version))
           : s.minisig;
     let state: UpdateState = o.initial ?? emptyUpdateState();
     const dir = mkdtempSync(join(tmpdir(), 'updater-'));
@@ -355,6 +358,70 @@ describe('the updater', () => {
     });
     return { u, gate, remove, state: () => state };
   }
+
+  describe('an unsigned final Windows app (no publisher certificate)', () => {
+    /** The real install gate, with Windows answering NotSigned for both the running app and the new file. */
+    const realGate =
+      (atRest?: string): UpdaterGate =>
+      (path, expected) =>
+        gateInstall({
+          os: 'win32',
+          path,
+          running: 'running.exe',
+          expected,
+          sha256: async (p) => atRest ?? sha256OfFile(p),
+          run: async () => ({ code: 0, stdout: JSON.stringify({ Status: 'NotSigned' }), stderr: '' }),
+        });
+
+    it('plans the next final version as an update', () => {
+      const f = file({ name: 'Guildwise-Setup-2.0.1-x64.exe' });
+      expect(
+        planUpdate(manifest('2.0.1', [f]), { os: 'windows', arch: 'x64', current: '2.0.0', paused: false }),
+      ).toMatchObject({ kind: 'update', version: '2.0.1' });
+    });
+    it('takes the next unsigned final version when the signed manifest and the checksum are right', async () => {
+      const { u, gate, state } = updater({
+        body: 'new-exe',
+        current: '2.0.0',
+        version: '2.0.1',
+        gate: realGate(),
+      });
+      expect(await u.check()).toEqual({ state: 'ready', version: '2.0.1' });
+      expect(gate).toHaveBeenCalledTimes(1);
+      expect(state().ready?.version).toBe('2.0.1');
+    });
+    it('refuses it when the downloaded file does not match the checksum, before the gate', async () => {
+      const { u, gate, state } = updater({
+        body: 'bad-exe',
+        current: '2.0.0',
+        version: '2.0.1',
+        gate: realGate(),
+      });
+      expect(await u.check()).toEqual({ state: 'refused', version: '2.0.1', reason: 'sha256' });
+      expect(gate).not.toHaveBeenCalled();
+      expect(state().ready).toBeNull();
+    });
+    it('refuses it when the file changed at rest', async () => {
+      const { u } = updater({
+        body: 'new-exe',
+        current: '2.0.0',
+        version: '2.0.1',
+        gate: realGate(sha('other')),
+      });
+      expect(await u.check()).toEqual({ state: 'refused', version: '2.0.1', reason: 'changed' });
+    });
+    it('refuses it without a valid signed manifest', async () => {
+      const { u, gate } = updater({
+        body: 'new-exe',
+        current: '2.0.0',
+        version: '2.0.1',
+        minisig: 'bad',
+        gate: realGate(),
+      });
+      expect((await u.check()).state).toBe('refused');
+      expect(gate).not.toHaveBeenCalled();
+    });
+  });
 
   it('finds a newer version, downloads it and is ready', async () => {
     const { u, state } = updater({ body: 'new-exe' });

@@ -83,22 +83,33 @@ const FILES: Array<Omit<DesktopFile, 'size' | 'sha256'> & { body: string }> = [
   },
 ];
 
-function manifestFor(version = VERSION) {
+function manifestFor(version = VERSION, windowsSigned = true) {
   return {
     product: 'guildwise-desktop',
     version,
     releasedAt: '2026-12-17T00:00:00.000Z',
-    files: FILES.map(({ body, ...f }) => ({ ...f, size: body.length, sha256: sha(body) })),
+    files: FILES.map(({ body, ...f }) => ({
+      ...f,
+      signed: f.os === 'windows' ? windowsSigned : f.signed,
+      size: body.length,
+      sha256: sha(body),
+    })),
   };
 }
 
 function releaseDir(
-  opts: { trusted?: string; key?: 'test' | 'other'; legacy?: boolean; sig?: boolean } = {},
+  opts: {
+    trusted?: string;
+    key?: 'test' | 'other';
+    legacy?: boolean;
+    sig?: boolean;
+    windowsSigned?: boolean;
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-signed-'));
   dirs.push(dir);
   for (const f of FILES) writeFileSync(join(dir, f.name), f.body);
-  const text = `${JSON.stringify(manifestFor(), null, 2)}\n`;
+  const text = `${JSON.stringify(manifestFor(VERSION, opts.windowsSigned ?? true), null, 2)}\n`;
   writeFileSync(join(dir, 'desktop-manifest.json'), text);
   if (opts.sig !== false)
     writeFileSync(
@@ -129,6 +140,7 @@ describe('the signed desktop release', () => {
       verified: true,
       fileName: 'Guildwise-Setup-2.0.0-x64.exe',
       sha256: sha('exe'),
+      signed: true,
       autoUpdatePaused: false,
     });
     const mac = await t.req('GET', '/api/desktop/release/macos');
@@ -146,6 +158,20 @@ describe('the signed desktop release', () => {
     expect(rpm.body.fileName).toBe('guildwise-2.0.0.x86_64.rpm');
     const none = await t.req('GET', '/api/desktop/release/linux?pkg=rpm&arch=arm64');
     expect(none.body.available).toBe(false);
+  });
+
+  it('says whether the offered Windows file is signed, from the signed manifest', async () => {
+    t = await app(releaseDir({ windowsSigned: false }));
+    const win = await t.req('GET', '/api/desktop/release/windows');
+    expect(win.body).toMatchObject({
+      available: true,
+      verified: true,
+      fileName: 'Guildwise-Setup-2.0.0-x64.exe',
+      sha256: sha('exe'),
+      signed: false,
+    });
+    expect((await t.req('GET', '/api/desktop/release/macos')).body.signed).toBe(true);
+    expect((await t.req('GET', '/api/desktop/release/linux')).body.signed).toBe(false);
   });
 
   it('redirects the download to the signed bytes and serves the manifest, signature and SHA256SUMS', async () => {
@@ -235,7 +261,14 @@ describe('the signed desktop release', () => {
     );
     t = await app(dir);
     const r = await t.req('GET', '/api/desktop/release/linux');
-    expect(r.body).toMatchObject({ available: true, version: '0.2.0', verified: false, sha256: null });
+    // a hand-made test build has no signing record: it counts as unsigned
+    expect(r.body).toMatchObject({
+      available: true,
+      version: '0.2.0',
+      verified: false,
+      sha256: null,
+      signed: false,
+    });
     expect((await t.app.inject({ method: 'GET', url: '/api/desktop/releases/g.deb' })).body).toBe('deb');
     for (const f of ['desktop-manifest.json', 'desktop-manifest.json.minisig', 'SHA256SUMS'])
       expect((await t.app.inject({ method: 'GET', url: `/api/desktop/releases/${f}` })).statusCode).toBe(404);

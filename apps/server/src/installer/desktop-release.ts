@@ -56,6 +56,8 @@ export interface DesktopRelease {
   file: string;
   /** From the signed manifest. */
   verified: boolean;
+  /** The system's code signature recorded in the signed manifest; false without a record (a hand-made test build). */
+  signed: boolean;
   arch: DesktopArch;
   kind: DesktopFileKind | 'legacy';
 }
@@ -212,6 +214,7 @@ const fromSigned = (dir: string, version: string, f: DesktopFile): DesktopReleas
   sha256: f.sha256,
   file: join(dir, f.name),
   verified: true,
+  signed: f.signed === true,
   arch: f.arch,
   kind: f.kind,
 });
@@ -235,6 +238,7 @@ function fromLegacy(
     sha256: f.sha256,
     file,
     verified: false,
+    signed: false,
     arch: os === 'macos' ? 'universal' : 'x64',
     kind: 'legacy',
   };

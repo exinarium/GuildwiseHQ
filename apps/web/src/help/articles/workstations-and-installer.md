@@ -89,21 +89,21 @@ The page offers the download for the system it thinks your computer runs; **Not 
 - **macOS**: a disk image, `Guildwise-<version>-universal.dmg`, for Intel and Apple silicon. Open it and drag **Guildwise** to **Applications**.
 - **Linux**: a `.deb` (Ubuntu, Debian) or a `.rpm` (Fedora), for x64 or Arm; choose under the button. Double-click it to open your software centre, or install it with your package manager. Arch and other systems use the terminal setup.
 
-Under the button the page shows the file's **SHA-256** (copy it to compare with `sha256sum <file>`); every file's checksum is also in `SHA256SUMS` on the server. A download marked "a test build that is not signed" comes from a server that offers an unsigned test build: use it only when you know you are testing.
+With the download the page shows the file's **SHA-256** (copy it to compare with `sha256sum <file>`); every file's checksum is also in `SHA256SUMS` on the server. A download marked "a test build that is not signed" comes from a server that offers an unsigned test build: use it only when you know you are testing. When the Windows file is not signed by a publisher, the page says so before the download and shows how to check the file with its SHA-256.
 
 ### The system prompt {#desktop-system-prompt}
 
 Setting the computer up needs administrator rights once; the app asks with the system's own prompt and never with a window of its own.
 
-- **Windows**: the user account control prompt, with **Guildwise** as the verified publisher. A brand-new version may first show "Windows protected your PC" until Windows knows it; **More info** shows the publisher **Guildwise**, then **Run anyway**.
-- **macOS**: on first open, macOS confirms that you want to open an app downloaded from the internet. Then "Guildwise wants to make changes." asks for your password once.
+- **Windows**: the setup file is not signed by a publisher yet (Guildwise is free, and that certificate costs money every year). When you open it, Windows says "Windows protected your PC": click **More info**, check that the app is `Guildwise-Setup-<version>-x64.exe` and the publisher is **Unknown publisher**, then click **Run anyway**. Check the file first: the download page shows a PowerShell line that answers **True** when your file matches its SHA-256 (or compare it with `SHA256SUMS`). When the app later asks for administrator rights, the user account control prompt also shows an unknown publisher; that is expected for this file. A file signed by a publisher shows none of this: the prompt names **Guildwise** as the verified publisher.
+- **macOS**: the Mac app is signed with Guildwise's Apple Developer ID and notarized by Apple, so on first open macOS only confirms that you want to open an app downloaded from the internet. Then "Guildwise wants to make changes." asks for your password once. A test build that is not signed does not open with a double-click: open **System Settings**, **Privacy & Security**, click **Open Anyway** next to Guildwise, then confirm. A signed and notarized app needs none of this.
 - **Linux**: installing the package asks for your password; then the system's prompt asks once more when the app sets the computer up.
 
 Approve it once and the app sets everything up and connects.
 
 ### How the app updates {#desktop-updates}
 
-The app keeps itself up to date. A few minutes after it starts and then about every 6 hours it asks the server which app version is current. A newer one is downloaded and **checked before anything is installed**: the release must carry the Guildwise signature, the file must match its checksum, and on Windows and macOS it must be signed by the same publisher as the app you run. An update that fails any of these is refused ("An update was refused."): it is deleted and the app keeps running the version you have.
+The app keeps itself up to date. A few minutes after it starts and then about every 6 hours it asks the server which app version is current. A newer one is downloaded and **checked before anything is installed**: the release must carry the Guildwise signature, the file must match its checksum, and an app signed by a publisher takes only an update signed by the same publisher; an app that is not signed by a publisher (the Windows app today) relies on the Guildwise signature and the checksum. An update that fails any of these is refused ("An update was refused."): it is deleted and the app keeps running the version you have.
 
 When an update is ready the window says "An update is ready." and the tray has **Restart to update**. Press **Restart now** (on Linux **Install now**, which asks for your password once), or leave it: after a day the app installs it by itself while its window is closed and nothing is running. Afterwards the window says "Updated to {version} on {date}." for a week. When the platform administrator pauses updates, the pause covers the app too. On Linux the app updates itself only when it was installed from the `.deb` or `.rpm`.
 

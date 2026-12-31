@@ -13,6 +13,23 @@ export const DESKTOP_WORDS = {
     `We think this computer runs ${OS_NAME[os]}. ${sizeMb} MB, signed by Guildwise.`,
   subTest: (os: InstallerOs, sizeMb: number) =>
     `We think this computer runs ${OS_NAME[os]}. ${sizeMb} MB, a test build that is not signed.`, // undrawn
+  subUnsigned: (os: InstallerOs, sizeMb: number) =>
+    `We think this computer runs ${OS_NAME[os]}. ${sizeMb} MB, checked by Guildwise but not signed by a publisher.`, // undrawn
+  /** Shown before the download when the Windows file is not signed by a publisher (undrawn). */
+  windowsUnsigned: {
+    title: 'Before you open it',
+    warn: 'This file is not signed by a publisher, so Windows warns you with “Windows protected your PC” and an unknown publisher.',
+    steps: [
+      '1. Click More info.',
+      '2. Check that the app name starts with Guildwise-Setup, then click Run anyway.',
+    ],
+    check:
+      'To check the file first, open PowerShell and paste this line. It answers True when your file matches the SHA-256 shown on this page:',
+    command: (fileName: string, sha256: string) =>
+      `(Get-FileHash "$HOME\\Downloads\\${fileName}").Hash -eq '${sha256}'`,
+    elsewhere:
+      'Saved it in another folder? Change Downloads to that folder. If it answers False, delete the file and download it again.',
+  },
   linuxPackage: { deb: '.deb (Ubuntu, Debian)', rpm: '.rpm (Fedora)' }, // undrawn
   linuxArch: { x64: 'x64', arm64: 'Arm' }, // undrawn
   checksum: (sha256: string) => `SHA-256: ${sha256.slice(0, 16)}…`, // undrawn

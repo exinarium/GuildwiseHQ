@@ -95,6 +95,11 @@ export const DesktopReleaseResponseSchema = z.object({
   verified: z.boolean().optional(),
   fileName: z.string().nullable().optional(),
   sha256: z.string().nullable().optional(),
+  /**
+   * The offered file carries the system's code signature (Windows Authenticode, macOS Developer ID), from the signed
+   * manifest. False, or missing, for a file without a signing record (a test build, an older server): treat as unsigned.
+   */
+  signed: z.boolean().optional(),
   /** The platform administrator paused runner and app updates. */
   autoUpdatePaused: z.boolean().optional(),
   /** What else can be downloaded for this system (Linux: deb or rpm, x64 or Arm). */

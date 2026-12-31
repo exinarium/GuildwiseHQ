@@ -710,7 +710,10 @@ own-key mode) and every file's size and sha256; when any check fails it offers n
 `desktop app release does not verify; none is offered` with the reason, and `GET /api/platform/runner-updates` returns
 it under `desktop.reason` (`no_trusted_key`, `bad_signature`, `bad_manifest`, `missing_file` or `bad_file`). Mount the directory read-only into the app container. A hand-made `latest.json` in the same
 directory (no `desktop-manifest.json`) is offered as an unsigned **test build** for download only; installed apps never
-update from it. Pausing runner updates pauses the app's updates too.
+update from it. Pausing runner updates pauses the app's updates too. The manifest records per file whether it carries the system's
+code signature: a Windows file that is not signed by a publisher (allowed for a final release; a final macOS file is
+always signed and notarized) makes the page explain, before the download, what Windows shows and how to check the file
+with its SHA-256.
 
 ## 11. Operations
 
