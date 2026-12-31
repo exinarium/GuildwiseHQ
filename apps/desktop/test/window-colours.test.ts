@@ -23,9 +23,9 @@ describe('the window background colours', () => {
 
   it('fails the build when the dark block or --canvas is missing', () => {
     expect(() => canvasColours(':root { --canvas: #fff; }')).toThrow(/--canvas/);
-    expect(() => canvasColours(':root { --surface: #fff; } :root[data-theme="dark"] { --canvas: #000; }')).toThrow(
-      /--canvas/,
-    );
+    expect(() =>
+      canvasColours(':root { --surface: #fff; } :root[data-theme="dark"] { --canvas: #000; }'),
+    ).toThrow(/--canvas/);
     expect(() => canvasColours('')).toThrow();
   });
 

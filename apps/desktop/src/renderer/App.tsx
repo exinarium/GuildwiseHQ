@@ -1,5 +1,8 @@
 import { OFFICE_TEXT, WIN_SETUP_TEXT } from '@aom/shared';
 import { type ReactNode, useEffect, useState } from 'react';
+// the web app's logo (mark and name), packed as files by Vite: the window's CSP allows no data: images
+import logoDark from '../../../web/public/brand/logo-dark.svg';
+import logoLight from '../../../web/public/brand/logo-light.svg';
 import type { ControllerState } from '../core/controller.ts';
 import type { OsKind } from '../core/elevate.ts';
 import type { InvolvementStepView } from '../core/involvement-step.ts';
@@ -10,9 +13,6 @@ import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import type { WinSetupView } from '../core/windows-flow.ts';
 import { connectedWords, linkWords, passkeyWords, stepTitle, updateWords, WORDS } from '../core/words.ts';
-// the web app's logo (mark and name), packed as files by Vite: the window's CSP allows no data: images
-import logoDark from '../../../web/public/brand/logo-dark.svg';
-import logoLight from '../../../web/public/brand/logo-light.svg';
 import { type InvolvementAnswer, InvolvementChoice } from './InvolvementChoice.tsx';
 import { MaintenanceNote } from './MaintenanceNote.tsx';
 import { SafetyChoice } from './SafetyChoice.tsx';
@@ -283,7 +283,9 @@ export function GuideModal({ view, onDone }: { view: WinSetupView; onDone: () =>
   return (
     <div className="scrim">
       <div className="modal" role="dialog" aria-modal="true" data-testid="win-guide">
-        <h2>{g.displayName ? WIN_SETUP_TEXT.guide.title(g.displayName) : WIN_SETUP_TEXT.guide.titleGeneric}</h2>
+        <h2>
+          {g.displayName ? WIN_SETUP_TEXT.guide.title(g.displayName) : WIN_SETUP_TEXT.guide.titleGeneric}
+        </h2>
         <ol>
           {g.steps.map((step) => (
             <li key={step}>{step}</li>

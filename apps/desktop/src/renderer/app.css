@@ -5,7 +5,8 @@
  * computer through data-theme (public/theme-init.js). The radii and the type scale are the web app's (index.css @theme).
  */
 :root {
-  --font-sans: "Geist Variable", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans:
+    "Geist Variable", ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --radius-control: 0.5rem;
   --radius-card: 0.75rem;
   --radius-dialog: 1rem;
@@ -697,6 +698,11 @@ main > h1 + p {
 .safety-choice > button.primary,
 .safety-choice > button.link {
   align-self: flex-start;
+}
+.safety-choice > button.primary:disabled {
+  background: var(--sunken);
+  color: var(--disabled-fg);
+  cursor: not-allowed;
 }
 
 /* dialogs over the window (the 12 settings, the safety table, fr-09's guide), never inline in a step */

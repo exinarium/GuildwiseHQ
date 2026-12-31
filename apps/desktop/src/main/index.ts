@@ -65,6 +65,7 @@ import {
   preflightFacts,
   type WinScriptPhase,
 } from '../core/win-script.ts';
+import { windowBackground } from '../core/window-colours.ts';
 import {
   elevateWindowsAdmin,
   isAdminStart,
@@ -72,7 +73,6 @@ import {
   WINDOWS_ADMIN_FIXES,
   windowsDir,
 } from '../core/windows-admin.ts';
-import { windowBackground } from '../core/window-colours.ts';
 import { WindowsFlow, type WinReport } from '../core/windows-flow.ts';
 import type { WinAction } from '../core/windows-setup.ts';
 import { WORDS } from '../core/words.ts';

@@ -28,7 +28,9 @@ describe('the setup window styles', () => {
   it('set Geist as the font and draw the 24 px state marks', () => {
     expect(RULES).toMatch(/--font-sans:\s*"Geist Variable"/);
     expect(RULES).toContain('--mark: 24px;');
-    expect(RULES).toMatch(/\.icon\s*\{[^}]*width: var\(--mark\);[^}]*height: var\(--mark\);[^}]*border-radius: 50%/);
+    expect(RULES).toMatch(
+      /\.icon\s*\{[^}]*width: var\(--mark\);[^}]*height: var\(--mark\);[^}]*border-radius: 50%/,
+    );
   });
 
   it('stop the running ring under reduced motion', () => {

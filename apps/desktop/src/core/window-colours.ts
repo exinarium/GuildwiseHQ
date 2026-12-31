@@ -33,7 +33,10 @@ const compiled: WindowColours | undefined =
   typeof __GUILDWISE_WINDOW_BACKGROUND__ === 'object' ? __GUILDWISE_WINDOW_BACKGROUND__ : undefined;
 
 /** The window's background for the active scheme, so nothing flashes white; undefined in an unbuilt run. */
-export function windowBackground(dark: boolean, built: WindowColours | undefined = compiled): string | undefined {
+export function windowBackground(
+  dark: boolean,
+  built: WindowColours | undefined = compiled,
+): string | undefined {
   if (!built) return undefined;
   return dark ? built.dark : built.light;
 }
