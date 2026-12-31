@@ -8,7 +8,9 @@
 #            vars.WIN_PUBLISHER_NAME, vars.AZURE_CLIENT_ID/AZURE_TENANT_ID, and either this job's OIDC token
 #            (workload identity, preferred) or secrets.AZURE_CLIENT_SECRET). Incomplete settings fail the job by name.
 #   macOS:   secrets.MAC_CSC_LINK set (with MAC_CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER).
-# A release tag without a pre-release part (desktop-v2.0.0) fails when any Windows or macOS file is unsigned.
+# Owner decision 2026-12-31: a release tag without a pre-release part (desktop-v2.0.0) fails when any macOS file is
+# unsigned (scripts/desktop-manifest.mjs names it); its Windows file may be unsigned until the Windows signing settings
+# exist. A pre-release tag may ship any mix. The manifest job sets the release title and notes.
 # All secrets live in the `desktop-release` environment (owner as required reviewer); none are in the repository.
 name: Desktop app release
 
@@ -300,10 +302,7 @@ jobs:
         run: |
           mkdir -p out
           gh release download "desktop-v$V" -R "$GITHUB_REPOSITORY" -D out --clobber
-          rm -f out/desktop-manifest.json out/desktop-manifest.json.minisig out/SHA256SUMS
-          release=true; case "$V" in *-*) release=false ;; esac
-          node scripts/desktop-manifest.mjs out "$V" --require-signed="$release"
+          rm -f out/desktop-manifest.json out/desktop-manifest.json.minisig out/SHA256SUMS out/release-title.txt out/release-notes.md
+          node scripts/desktop-manifest.mjs out "$V"
           gh release upload "desktop-v$V" out/desktop-manifest.json out/SHA256SUMS -R "$GITHUB_REPOSITORY" --clobber
-          if grep -q '"signed": false' out/desktop-manifest.json && [ "$release" = false ]; then
-            gh release edit "desktop-v$V" -R "$GITHUB_REPOSITORY" --title "Guildwise app $V (unsigned test build)"
-          fi
+          gh release edit "desktop-v$V" -R "$GITHUB_REPOSITORY" --title "$(cat out/release-title.txt)" --notes-file out/release-notes.md

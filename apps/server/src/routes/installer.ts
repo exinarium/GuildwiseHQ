@@ -136,6 +136,7 @@ export function installerRoutes(ctx: Ctx) {
           verified: r?.verified ?? false,
           fileName: r?.fileName ?? null,
           sha256: r?.verified ? r.sha256 : null,
+          signed: r?.signed ?? false,
           autoUpdatePaused: await runnerUpdatesPaused(ctx.pool),
           choices: r ? await desktopChoices(ctx.config, req.params.os) : [],
         });

@@ -474,6 +474,7 @@ test('the server offers the signed release per system: version, verified, SHA-25
     available: true,
     verified: true,
     fileName: `Guildwise-Setup-${VERSION}-x64.exe`,
+    signed: false,
   });
   // macOS downloads the dmg; the zip is the update payload only
   expect(await get('/api/desktop/release/macos')).toMatchObject({
@@ -485,7 +486,7 @@ test('the server offers the signed release per system: version, verified, SHA-25
     string,
     unknown
   >;
-  expect(legacy).toMatchObject({ available: true, verified: false, sha256: null });
+  expect(legacy).toMatchObject({ available: true, verified: false, sha256: null, signed: false });
   // ... and never an update feed: no signed manifest there
   expect((await fetch(`${BASE_URL}/api/desktop/releases/desktop-manifest.json`)).status).toBe(404);
 });
