@@ -229,6 +229,26 @@ jobs:
             [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
           done
 
+      # Electron links libasound.so.2; without the ALSA entry a trimmed system installs the package and the app does not
+      # start. Prints what the packages declare and what the executable links, for the record.
+      - name: Linux packages depend on the ALSA library
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in *.deb; do
+            d="$(dpkg-deb -f "$f" Depends)"
+            echo "$f Depends: $d"
+            grep -Fq 'libasound2t64 | libasound2' <<<"$d" || { echo "::error::$f does not depend on ALSA"; exit 1; }
+          done
+          for f in *.rpm; do
+            r="$(rpm -qpR "$f")"
+            echo "$f Requires:"; echo "$r"
+            grep -Fqx 'libasound.so.2()(64bit)' <<<"$r" || { echo "::error::$f does not require ALSA"; exit 1; }
+          done
+          ldd linux-unpacked/guildwise
+
       - name: Install the deb and a virtual display (smoke start)
         if: runner.os == 'Linux'
         run: |
