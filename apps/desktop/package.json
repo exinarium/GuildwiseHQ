@@ -5,6 +5,7 @@
   "type": "module",
   "description": "The Guildwise app: sets up this computer for your team and keeps it connected",
   "homepage": "https://guildwisehq.com",
+  "desktopName": "guildwise.desktop",
   "author": {
     "name": "Guildwise",
     "email": "support@guildwisehq.com"

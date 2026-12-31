@@ -111,6 +111,17 @@ describe('the runtime icons', () => {
   });
 });
 
+describe('the Linux window and its desktop entry', () => {
+  it('share one class, so the dock shows the entry icon for the window', () => {
+    // Electron takes the window's WM_CLASS / Wayland app_id from package.json desktopName (without .desktop);
+    // electron-builder writes the same value as StartupWMClass and names the entry after linux.executableName.
+    const pkg = JSON.parse(readText(join(DESKTOP, 'package.json'))) as { desktopName?: string };
+    const executable = YML.match(/^linux:\n(?: {2}.*\n)*? {2}executableName: (\S+)/m)?.[1];
+    expect(executable).toBe('guildwise');
+    expect(pkg.desktopName).toBe(`${executable}.desktop`);
+  });
+});
+
 describe('the CI desktop packaging step', () => {
   it('checks the icon files and fails on the missing-icon warning', () => {
     const ci = readText(join(ROOT, '.github/workflows/ci.yml'));
