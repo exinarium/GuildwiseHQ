@@ -30,6 +30,7 @@ describe('chatErrorText', () => {
       'order_not_authorized',
       'full_power_off',
       'local_turn_required',
+      'ceo_computer_removed',
     ]);
     expect(chatErrorText('cancelled')).toBe('Stopped.');
   });

@@ -11,7 +11,6 @@ const OFFLINE_TEXT =
 /** The `chat.error` codes `chatErrorText` turns into words; any other reason is shown as it is. */
 export const CHAT_ERROR_CODES = [
   'workstation_offline',
-  'ceo_computer_removed',
   'simulation_workstation',
   'busy',
   'project_paused',
@@ -23,6 +22,7 @@ export const CHAT_ERROR_CODES = [
   'order_not_authorized',
   'full_power_off',
   'local_turn_required',
+  'ceo_computer_removed',
 ] as const;
 
 /** Human text for the `chat.error` reasons the server sends (docs/ARCHITECTURE.md section 14). */
