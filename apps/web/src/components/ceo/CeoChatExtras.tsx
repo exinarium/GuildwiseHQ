@@ -1,6 +1,7 @@
 import {
   type CeoChatStateDto,
   type CeoCorrectionDto,
+  type CeoHomeDto,
   type CeoPermissionDto,
   DEFAULT_CEO_NAME,
   type DeskItemDto,
@@ -67,6 +68,48 @@ export function FullPowerLine({
   );
 }
 
+/** The CEO's computer was removed: say so (never "offline") and offer the next step, choose a computer or add one. */
+export function CeoHomeNotice({
+  home,
+  ceoName,
+  waiting = false,
+}: {
+  home: CeoHomeDto | undefined;
+  ceoName: string;
+  /** Messages wait for a computer. */
+  waiting?: boolean;
+}) {
+  const canManage = useCanManageOrg();
+  if (home?.state !== 'removed') return null;
+  const removed = home.removedName ?? 'The computer';
+  return (
+    <Callout
+      tone="warning"
+      role="status"
+      data-testid="ceo-home-removed"
+      actions={
+        home.choices > 0 ? (
+          <Link to="/org/ceo?tab=workstations" className="text-sm font-medium underline">
+            Choose a computer
+          </Link>
+        ) : (
+          <Link to="/settings/computers" className="text-sm font-medium underline">
+            Add a computer
+          </Link>
+        )
+      }
+    >
+      {removed} was removed, so {ceoName} has no computer to work on.{' '}
+      {home.choices > 0
+        ? canManage
+          ? `Choose one of your computers for ${ceoName}.`
+          : `The Owner chooses a computer for ${ceoName}.`
+        : `Add a computer for ${ceoName}.`}
+      {waiting ? ` Your waiting messages are sent once ${ceoName} has a computer.` : ''}
+    </Callout>
+  );
+}
+
 /** Messages that wait for the workstation; a stale one asks "Send / Drop". */
 export function QueuedBanner({
   state,
@@ -74,18 +117,26 @@ export function QueuedBanner({
 }: {
   state: CeoChatStateDto | undefined;
   /** The workstation name from a live `chat.queued` message, before the state has refetched. */
-  notice: { workstationName?: string } | null;
+  notice: { workstationName?: string; removed?: boolean } | null;
 }) {
   const decide = useDecideQueuedTurn();
   const queued = state?.queued ?? [];
   if (queued.length === 0 && !notice) return null;
   const ws = notice?.workstationName ?? state?.workstation?.name ?? 'its computer';
   const name = state?.agentName ?? DEFAULT_CEO_NAME;
+  // a removed computer never comes back: the removed notice (above the banner) says what to do instead
+  const removed = state?.home?.state === 'removed' || (!state?.home && !!notice?.removed);
   return (
     <div className="flex flex-col gap-2" data-testid="ceo-queued">
-      <Callout tone="info" role="status">
-        Queued: {name} answers when {ws} is back.
-      </Callout>
+      {removed ? (
+        <Callout tone="info" role="status">
+          Queued: {name} answers once {name} has a computer again.
+        </Callout>
+      ) : (
+        <Callout tone="info" role="status">
+          Queued: {name} answers when {ws} is back.
+        </Callout>
+      )}
       {queued
         .filter((q) => q.stale)
         .map((q) => (

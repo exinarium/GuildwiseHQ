@@ -11,7 +11,7 @@ import {
 import { compensationsFor } from '../ceo/compensation.ts';
 import { ceoGate } from '../ceo/gate.ts';
 import { ceoFailures } from '../ceo/shift.ts';
-import { CEO_CAPABILITY, ceoReachable, loadCeo } from '../ceo/state.ts';
+import { CEO_CAPABILITY, ceoHome, ceoReachable, loadCeo } from '../ceo/state.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 
@@ -138,7 +138,7 @@ export async function fullPowerOf(
     ctx.pool,
     `SELECT w.name, w.user_id, (w.connected AND w.last_seen_at > $2) AS online,
             COALESCE((SELECT $3 = ANY(c.capabilities) FROM workstation_capabilities c WHERE c.workstation_id = w.id), false) AS fp
-       FROM workstations w WHERE w.id=$1`,
+       FROM workstations w WHERE w.id=$1 AND w.status='active'`,
     [agent.workstation_id, new Date(ctx.clock.now().getTime() - 45_000), CEO_FULL_POWER_CAPABILITY],
   );
   if (!w) return { state: 'unbound', workstationName: null };
@@ -271,10 +271,12 @@ export async function ceoStatus(
   }
   const state = !ceo.enabled ? 'disabled' : ceo.paused ? 'paused' : reach.ok ? 'active' : 'offline';
   const fullPower = await fullPowerOf(ctx, agent);
+  const home = agent ? await ceoHome(ctx.pool, agent.id as string, now) : null;
   return {
     hired: true,
     state,
     fullPower,
+    ...(home ? { home: { state: home.state, removedName: home.removedName, choices: home.choices } } : {}),
     offlineReason: ceo.enabled && !reach.ok ? ((reach as { reason?: string }).reason ?? null) : null,
     agent: agent
       ? {

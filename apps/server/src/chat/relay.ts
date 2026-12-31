@@ -28,7 +28,7 @@ import { orgOwnerId, orgRoleOf } from '../auth/org-context.ts';
 import { projectRole } from '../authz/scope.ts';
 import { DESK_TURN_FAILED_BODY, deskTurnData } from '../ceo/desk-chat.ts';
 import { closePendingForTurn } from '../ceo/permissions.ts';
-import { loadCeo } from '../ceo/state.ts';
+import { ceoHome, loadCeo } from '../ceo/state.ts';
 import { ownsDevopsMachine, sharesAllowedProject } from '../commands/chats.ts';
 import {
   agentActor,
@@ -178,6 +178,8 @@ export class ChatRelay {
   private readonly workingCards = new Set<string>();
   /** Direct chats cut off by a lost workstation, waiting for it to come back (by the cut-off chat id). */
   private readonly pendingDirect = new Map<string, PendingDirectRetry>();
+  /** CEO conversations whose queue is being looked at: one start at a time, whatever triggered it. */
+  private readonly draining = new Set<string>();
 
   constructor(private readonly ctx: Ctx) {}
 
@@ -617,16 +619,20 @@ export class ChatRelay {
     const ceo = await loadCeo(ctx.pool, row.org_id);
     if (!ceo?.enabled || ceo.agentId !== row.id)
       return this.fail(userId, msg.threadId, CHAT_ERROR.unknownThread);
-    if (row.status !== 'active' || !row.workstation_id)
-      return this.fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
-    if (!(await workstationServesOrg(ctx.pool, row.workstation_id, row.org_id)))
+    if (row.status !== 'active') return this.fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
+    // The CEO's computer was removed: the message waits (it is not refused) and goes out once the CEO has a computer
+    // again. A CEO that never had a computer still refuses, as before.
+    const removed = (await ceoHome(ctx.pool, row.id as string, ctx.clock.now()))?.state === 'removed';
+    const homeId = removed ? null : ((row.workstation_id as string | null) ?? null);
+    if (!removed && !homeId) return this.fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
+    if (homeId && !(await workstationServesOrg(ctx.pool, homeId, row.org_id)))
       return this.fail(userId, msg.threadId, CHAT_ERROR.simulationWorkstation);
     // The model: this message's choice, else the conversation's, else the default. `thread` scope makes the choice stick.
     const threadChoice = msg.modelScope === 'thread' && msg.model ? msg.model : undefined;
-    const reports = await runtimeReports(ctx.pool, row.workstation_id);
+    const reports = homeId ? await runtimeReports(ctx.pool, homeId) : [];
     // A model picked in this request must be one the workstation can run (installed, its provider's key or backend there).
     const picked = threadChoice ?? msg.model;
-    if (picked && runtimeProblem(reports, picked))
+    if (homeId && picked && runtimeProblem(reports, picked))
       return this.fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
     const resolved = resolveTurnModel(
       row,
@@ -636,7 +642,7 @@ export class ChatRelay {
       reports,
     );
     if (!resolved) return this.fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
-    const online = ctx.services.runners.isOnline(row.workstation_id);
+    const online = !!homeId && ctx.services.runners.isOnline(homeId);
     const waiting = await one(
       ctx.pool,
       `SELECT 1 FROM ceo_turns WHERE thread_id=$1 AND status='queued' LIMIT 1`,
@@ -694,7 +700,7 @@ export class ChatRelay {
             messageId,
             mode: 'owner',
             model: resolved.choice,
-            workstationId: row.workstation_id,
+            ...(homeId ? { workstationId: homeId } : {}),
             queued,
             // Only this path (the signed-in owner's browser session) marks a turn as typed by the owner.
             source: 'web_session',
@@ -711,19 +717,24 @@ export class ChatRelay {
       return this.fail(userId, msg.threadId, CHAT_ERROR.runnerError);
     }
     if (queued) {
-      const ws = await one(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [row.workstation_id]);
+      const ws = homeId
+        ? await one(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [homeId])
+        : undefined;
       this.tell(userId, {
         type: 'chat.queued',
         threadId: msg.threadId,
         clientMsgId: msg.clientMsgId,
         ...(ws?.name ? { workstationName: ws.name as string } : {}),
+        ...(removed ? { removed: true } : {}),
       });
       void notifyUsers(ctx, [userId], {
         category: 'chat_replies',
         subject: `ceo-queue:${msg.threadId}`,
         state: turnId,
         title: 'Queued',
-        body: `Queued: ${row.name} answers when ${ws?.name ?? 'the computer'} is back`,
+        body: removed
+          ? `Queued: ${row.name} answers once ${row.name} has a computer again`
+          : `Queued: ${row.name} answers when ${ws?.name ?? 'the computer'} is back`,
         url: '/ceo',
         priority: 'normal',
         orgId: row.org_id,
@@ -1201,8 +1212,21 @@ export class ChatRelay {
     else this.fail(c.userId, c.threadId, reason);
   }
 
-  /** The oldest queued message of a CEO conversation starts when nothing runs and its workstation is online. */
+  /**
+   * The oldest queued message of a CEO conversation starts when nothing runs and the CEO's current home is active and
+   * online (the turn runs there, whichever computer it was queued for). One drain per conversation at a time.
+   */
   async drainThread(threadId: string): Promise<void> {
+    if (this.byThread.has(threadId) || this.draining.has(threadId)) return;
+    this.draining.add(threadId);
+    try {
+      await this.drainThreadOnce(threadId);
+    } finally {
+      this.draining.delete(threadId);
+    }
+  }
+
+  private async drainThreadOnce(threadId: string): Promise<void> {
     const { ctx } = this;
     if (this.byThread.has(threadId)) return;
     const running = await one(ctx.pool, `SELECT 1 FROM ceo_turns WHERE thread_id=$1 AND status='running'`, [
@@ -1216,8 +1240,16 @@ export class ChatRelay {
       [threadId, new Date(ctx.clock.now().getTime() - STALE_QUEUE_MS)],
     );
     if (!next) return;
-    // a retry waits for its workstation (it is the same message, not a new one to refuse)
-    if (next.retry_of && next.workstation_id && !ctx.services.runners.isOnline(next.workstation_id)) return;
+    // every waiting message (a retry too) waits for the CEO's current home: it runs there, not on the computer it was
+    // queued for, which may be gone
+    const home = await one(
+      ctx.pool,
+      `SELECT ws.id FROM ceo_settings c JOIN agents a ON a.id = c.agent_id
+         JOIN workstations ws ON ws.id = a.workstation_id AND ws.status = 'active'
+        WHERE c.org_id = $1`,
+      [next.org_id],
+    );
+    if (!home || !ctx.services.runners.isOnline(home.id as string)) return;
     const msg = next.message_id
       ? await one(ctx.pool, 'SELECT body, author_user_id FROM thread_messages WHERE id=$1', [next.message_id])
       : undefined;
@@ -1240,8 +1272,22 @@ export class ChatRelay {
     }
     const threads = await rows(
       this.ctx.pool,
-      `SELECT DISTINCT t.thread_id FROM ceo_turns t WHERE t.workstation_id=$1 AND t.status='queued' AND t.mode='owner'`,
+      `SELECT DISTINCT t.thread_id FROM ceo_turns t
+        WHERE t.status='queued' AND t.mode='owner'
+          AND (t.workstation_id=$1 OR EXISTS (SELECT 1 FROM ceo_settings c JOIN agents a ON a.id = c.agent_id
+                                               WHERE c.org_id = t.org_id AND a.workstation_id = $1))`,
       [workstationId],
+    );
+    for (const t of threads) await this.drainThread(t.thread_id);
+  }
+
+  /** The CEO got a new home: its waiting messages go out there, in order, once it is online (nothing is sent again). */
+  async releaseCeoQueue(agentId: string): Promise<void> {
+    const threads = await rows(
+      this.ctx.pool,
+      `SELECT DISTINCT t.thread_id FROM ceo_turns t JOIN ceo_settings c ON c.org_id = t.org_id
+        WHERE c.agent_id = $1 AND t.status='queued' AND t.mode='owner'`,
+      [agentId],
     );
     for (const t of threads) await this.drainThread(t.thread_id);
   }
@@ -1265,7 +1311,12 @@ export class ChatRelay {
   }
 
   /** Running CEO turns of a workstation that the runner no longer holds are over (it restarted without them). */
-  async reconcileCeoTurns(workstationId: string, held: string[], helloAt: Date): Promise<void> {
+  async reconcileCeoTurns(
+    workstationId: string,
+    held: string[],
+    helloAt: Date,
+    opts: { removed?: boolean } = {},
+  ): Promise<void> {
     const lost = await rows(
       this.ctx.pool,
       `SELECT * FROM ceo_turns WHERE workstation_id=$1 AND status='running' AND started_at <= $2`,
@@ -1275,7 +1326,10 @@ export class ChatRelay {
       if (held.includes(t.id)) continue;
       const c = this.inflight.get(t.id);
       if (c) this.release(c);
-      const reason = 'the Guildwise app restarted before the reply was ready';
+      const reason = opts.removed
+        ? 'the computer was removed before the reply was ready'
+        : 'the Guildwise app restarted before the reply was ready';
+      const code = opts.removed ? CHAT_ERROR.ceoComputerRemoved : CHAT_ERROR.workstationOffline;
       // a reconcile always follows a gap: what happened in it was not watched
       const decision =
         t.mode === 'owner' && t.message_id
@@ -1298,8 +1352,8 @@ export class ChatRelay {
       // the retry is started by the queue drain that follows the reconcile (`onReconnect`)
       if (ended && decision === 'retry') this.tell(owner, { type: 'chat.retrying', threadId: t.thread_id });
       else if (ended && decision === 'not_answered')
-        this.tellNotAnswered(owner, t.thread_id, CHAT_ERROR.workstationOffline, t.message_id);
-      else this.fail(owner, t.thread_id, CHAT_ERROR.workstationOffline);
+        this.tellNotAnswered(owner, t.thread_id, code, t.message_id);
+      else this.fail(owner, t.thread_id, code);
     }
   }
 

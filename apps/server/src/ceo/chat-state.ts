@@ -20,7 +20,7 @@ import { providersOf, type RuntimeReport, runtimeProblem, runtimeReports } from 
 import { ensureCeoThread } from './chat.ts';
 import { listCorrections } from './corrections.ts';
 import { pendingForThread } from './permissions.ts';
-import { loadCeo } from './state.ts';
+import { ceoHome, loadCeo } from './state.ts';
 
 /** What the CEO chat page needs beyond its messages: the model, full power, the queue and the open cards (docs section 5). */
 export async function ceoChatState(ctx: Ctx, orgId: string): Promise<CeoChatStateDto> {
@@ -57,13 +57,16 @@ export async function ceoChatState(ctx: Ctx, orgId: string): Promise<CeoChatStat
       ORDER BY d.created_at`,
     [orgId, threadId],
   );
+  const home = await ceoHome(ctx.pool, agent.id as string, ctx.clock.now());
   return {
     threadId,
     agentName: agent.name,
-    workstation: agent.workstation_id
-      ? { id: agent.workstation_id, name: agent.ws_name ?? 'workstation', online: !!agent.ws_online }
-      : null,
+    workstation:
+      agent.workstation_id && home?.state !== 'removed'
+        ? { id: agent.workstation_id, name: agent.ws_name ?? 'workstation', online: !!agent.ws_online }
+        : null,
     fullPower: await fullPowerOf(ctx, agent),
+    ...(home ? { home: { state: home.state, removedName: home.removedName, choices: home.choices } } : {}),
     model: {
       default: defaultChoiceOf(agent, ceo.settings.models.chat) as ModelChoice,
       thread: (thread?.model_override as ModelChoice | null) ?? null,

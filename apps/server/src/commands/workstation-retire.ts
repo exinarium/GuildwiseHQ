@@ -8,6 +8,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { Who } from '../auth/org-context.ts';
+import { ceoHomeLostEvents } from '../ceo/provision.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -202,6 +203,13 @@ export async function retireWorkstation(
       scope: orgScope(a.org_id),
     });
 
+    // The CEO without a target follows the rule of a removed computer: the Owner's only other serving computer, else no
+    // home (said as removed). Simulation organizations keep the plain no-home event.
+    const ceoLost = async (a: Row): Promise<AppendInput[]> => {
+      const lost = await ceoHomeLostEvents(tx, ctx, workstationId, by.actor, { agentIds: [a.id] });
+      return lost.length > 0 ? lost : [noHomeEvent(a)];
+    };
+
     if (handover === 'move') {
       const target = await one(
         tx,
@@ -247,7 +255,7 @@ export async function retireWorkstation(
           a.org_id === who.orgId &&
           (target.user_id === who.userId || target.simulation_org_id === a.org_id);
         if (!ownerTarget) {
-          events.push(noHomeEvent(a));
+          events.push(...(await ceoLost(a)));
           continue;
         }
         try {
@@ -298,7 +306,7 @@ export async function retireWorkstation(
         events.push(needsRehomeEvent(a));
         needsRehome.push(a);
       }
-      for (const a of ceos) events.push(noHomeEvent(a));
+      for (const a of ceos) events.push(...(await ceoLost(a)));
     }
 
     // Open cards whose worktree was here restart from the base branch on any workstation.

@@ -81,11 +81,21 @@ export const PatchCeoTaskRequestSchema = z.object({
 
 export type CeoState = 'none' | 'active' | 'paused' | 'offline' | 'disabled';
 
+/** Where the CEO lives: `removed` when its computer was unlinked or retired (never shown as offline), `none` when it never
+ * had one. `choices` counts the Owner's active computers that serve the organization (choose one, else add one). */
+export interface CeoHomeDto {
+  state: 'online' | 'offline' | 'removed' | 'none';
+  removedName: string | null;
+  choices: number;
+}
+
 export interface CeoStatusDto {
   /** The organization has (had) a CEO. */
   hired: boolean;
   state: CeoState;
   offlineReason: string | null;
+  /** Absent from an older server. */
+  home?: CeoHomeDto;
   isOwner: boolean;
   canPause: boolean;
   agent: {

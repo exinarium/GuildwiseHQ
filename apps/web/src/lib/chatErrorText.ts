@@ -11,6 +11,7 @@ const OFFLINE_TEXT =
 /** The `chat.error` codes `chatErrorText` turns into words; any other reason is shown as it is. */
 export const CHAT_ERROR_CODES = [
   'workstation_offline',
+  'ceo_computer_removed',
   'simulation_workstation',
   'busy',
   'project_paused',
@@ -34,6 +35,8 @@ export function chatErrorText(
   switch (reason) {
     case 'workstation_offline':
       return OFFLINE_TEXT;
+    case 'ceo_computer_removed':
+      return `The computer ${ceoName} ran on was removed, so this message was not answered. Choose a computer for ${ceoName} on ${ceoName}'s page, or add one, then send it again.`;
     case 'simulation_workstation':
       return 'This is a simulation organization: this agent is not on its simulated computer, and real computers do not answer here. Hire the agent again on the simulated computer.';
     case 'busy':

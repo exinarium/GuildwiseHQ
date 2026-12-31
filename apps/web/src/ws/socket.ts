@@ -26,7 +26,7 @@ export type ChatEvent =
   | { type: 'delta'; text: string; turnId?: string }
   | { type: 'done'; messageId: string; message?: ThreadMessageDto; turnId?: string; participantId?: string }
   | { type: 'activity'; activity: ChatActivityMessage; turnId?: string }
-  | { type: 'queued'; clientMsgId?: string; workstationName?: string }
+  | { type: 'queued'; clientMsgId?: string; workstationName?: string; removed?: boolean }
   | { type: 'error'; reason: string; notAnswered?: boolean; messageId?: string }
   /** The reply was cut off before anything was done: the same message is being answered again (once). */
   | { type: 'retrying' }
@@ -228,6 +228,7 @@ export class LiveSocket {
           type: 'queued',
           ...(msg.clientMsgId ? { clientMsgId: msg.clientMsgId } : {}),
           ...(msg.workstationName ? { workstationName: msg.workstationName } : {}),
+          ...(msg.removed ? { removed: true } : {}),
         });
         break;
       case 'chat.error':

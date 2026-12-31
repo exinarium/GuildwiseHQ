@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { useMoveCeo } from '../../api/queries/ceo.ts';
 import { Badge, Button, Callout, ErrorBox, Panel } from '../ui.tsx';
+import { CeoHomeNotice } from './CeoChatExtras.tsx';
 import { useCeoName } from './useCeoName.ts';
 
 /** Where the CEO runs. It has one home workstation; moving it is deliberate, and there is no automatic failover. */
@@ -16,13 +17,22 @@ export function WorkstationsTab({ status, owner }: { status: CeoStatusDto; owner
     <div className="flex flex-col gap-4" data-testid="ceo-workstations">
       <Panel title="Home computer">
         <p className="text-base text-fg" data-testid="ceo-home">
-          {home ? home.name : (status.agent?.workstationName ?? 'None')}
+          {home
+            ? home.name
+            : status.home?.state === 'removed'
+              ? `${status.home.removedName ?? status.agent?.workstationName ?? 'The computer'} (removed)`
+              : (status.agent?.workstationName ?? 'None')}
           {home && (
             <Badge className="ml-2" tone={home.online ? 'green' : 'red'}>
               {home.online ? 'Online' : 'Offline'}
             </Badge>
           )}
         </p>
+        {status.home?.state === 'removed' && (
+          <div className="mt-2">
+            <CeoHomeNotice home={status.home} ceoName={ceoName} />
+          </div>
+        )}
         <p className="mt-1 text-sm text-muted">
           {ceoName} works on this computer only. If it goes offline, {ceoName} waits and does not move to
           another computer. Move {ceoName} here when you want another computer.

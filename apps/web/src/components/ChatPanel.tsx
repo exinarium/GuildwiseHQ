@@ -9,6 +9,7 @@ import { applyActivity, applyDelta } from '../lib/chatSegments.ts';
 import { newId } from '../lib/secure.ts';
 import { getSocket } from '../ws/socket.ts';
 import {
+  CeoHomeNotice,
   ConfirmationCard,
   CorrectionCard,
   FullPowerLine,
@@ -85,7 +86,9 @@ export function ChatPanel({
   /** The CEO chat: a model chosen for the next message only. */
   const [messageModel, setMessageModel] = useState<ModelChoice | null>(null);
   /** The CEO's workstation is offline and the last message was queued. */
-  const [queuedNotice, setQueuedNotice] = useState<{ workstationName?: string } | null>(null);
+  const [queuedNotice, setQueuedNotice] = useState<{ workstationName?: string; removed?: boolean } | null>(
+    null,
+  );
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
 
@@ -115,7 +118,10 @@ export function ChatPanel({
       } else if (ev.type === 'queued') {
         // Saved, not running: the reply comes when the workstation is back.
         setStream(null);
-        setQueuedNotice({ ...(ev.workstationName ? { workstationName: ev.workstationName } : {}) });
+        setQueuedNotice({
+          ...(ev.workstationName ? { workstationName: ev.workstationName } : {}),
+          ...(ev.removed ? { removed: true } : {}),
+        });
         void qc.invalidateQueries({ queryKey: ['thread', threadId] });
       } else if (ev.type === 'retrying') {
         // Asked again on the server: wait for the new reply (the message is stored, it stays in the thread).
@@ -252,12 +258,21 @@ export function ChatPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="chat-panel">
       {keyChat && <KeyChatBanner apiKey={keyChat} />}
-      {isCeo && ceoState && (
-        <FullPowerLine
-          fullPower={ceoState.fullPower}
+      {isCeo && ceoState && ceoState.home?.state === 'removed' ? (
+        <CeoHomeNotice
+          home={ceoState.home}
           ceoName={ceoState.agentName}
-          workstationId={ceoState.workstation?.id ?? null}
+          waiting={ceoState.queued.length > 0}
         />
+      ) : (
+        isCeo &&
+        ceoState && (
+          <FullPowerLine
+            fullPower={ceoState.fullPower}
+            ceoName={ceoState.agentName}
+            workstationId={ceoState.workstation?.id ?? null}
+          />
+        )
       )}
       {isCeo && <QueuedBanner state={ceoState} notice={queuedNotice} />}
       {offline && !isCeo && !keyChat && (

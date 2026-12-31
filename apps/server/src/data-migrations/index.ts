@@ -5,6 +5,7 @@ import { migrateBusinessBuiltin } from './business-builtin.ts';
 import { migrateCardCompletionInherit } from './card-completion-inherit.ts';
 import { migrateCeoAuthority, migrateCeoDecisionDedupe } from './ceo-authority.ts';
 import { migrateCeoBuiltin } from './ceo-builtin.ts';
+import { migrateCeoHomeRepair } from './ceo-home-repair.ts';
 import { migrateCeoModels } from './ceo-models.ts';
 import { migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 import { migrateCodeBugfixRetired } from './code-bugfix-retired.ts';
@@ -56,6 +57,7 @@ export {
   migrateCeoDecisionDedupe,
 } from './ceo-authority.ts';
 export { CEO_BUILTIN_MIGRATION, type CeoBuiltinReport, migrateCeoBuiltin } from './ceo-builtin.ts';
+export { CEO_HOME_REPAIR_MIGRATION, migrateCeoHomeRepair } from './ceo-home-repair.ts';
 export { CEO_MODELS_MIGRATION, type CeoModelsReport, migrateCeoModels } from './ceo-models.ts';
 export { CEO_WORKING_BRANCH_MIGRATION, migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 export {
@@ -198,6 +200,8 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
   { name: 'desk-attention-rearm-2026-12', run: (env) => migrateDeskAttentionRearm(env) },
   { name: 'code-bugfix-retired-2026-12', run: (env) => migrateCodeBugfixRetired(env) },
   { name: 'gw2-docs-adopt-2026-12', run: (env) => migrateGw2DocsAdopt(env) },
+  // every boot: a CEO left on a removed computer gets a home again (owner card 278)
+  { name: 'ceo-home-repair-2026-12', run: (env) => migrateCeoHomeRepair(env) },
 ];
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {
