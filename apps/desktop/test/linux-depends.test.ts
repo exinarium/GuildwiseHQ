@@ -32,6 +32,11 @@ const RPM_DEFAULTS = [
 // Electron links libasound.so.2: without it a trimmed system installs the package and the app does not start.
 const DEB_ALSA = 'libasound2t64 | libasound2';
 const RPM_ALSA = 'libasound.so.2()(64bit)';
+// Electron links libgbm.so.1 too, and no default pulls it in (ldd: not found on clean Ubuntu 22.04 and Debian 12).
+const DEB_GBM = 'libgbm1';
+const RPM_GBM = 'libgbm.so.1()(64bit)';
+const DEB_WANTED = [...DEB_DEFAULTS, DEB_ALSA, DEB_GBM];
+const RPM_WANTED = [...RPM_DEFAULTS, RPM_ALSA, RPM_GBM];
 
 /** A list item line as [indent, value without quotes and trailing comment], or null. */
 function listItem(line: string): [number, string] | null {
@@ -54,12 +59,12 @@ function depends(yml: string, name: string): string[] | null {
   return out;
 }
 
-/** What the deb and rpm depends lists lack: a default entry or the ALSA library. */
+/** What the deb and rpm depends lists lack: a default entry, the ALSA library or libgbm. */
 function problems(yml: string): string[] {
   const out: string[] = [];
   for (const [name, wanted] of [
-    ['deb', [...DEB_DEFAULTS, DEB_ALSA]],
-    ['rpm', [...RPM_DEFAULTS, RPM_ALSA]],
+    ['deb', DEB_WANTED],
+    ['rpm', RPM_WANTED],
   ] as const) {
     const list = depends(yml, name);
     if (!list) out.push(`${name} sets no depends`);
@@ -82,10 +87,10 @@ function without(yml: string, name: string, entry: string): string {
 }
 
 describe('the Linux package depends', () => {
-  it('keeps every electron-builder default and declares ALSA, for the deb and the rpm', () => {
+  it('keeps every electron-builder default and declares ALSA and gbm, for the deb and the rpm', () => {
     expect(problems(YML)).toEqual([]);
-    expect(depends(YML, 'deb')).toEqual([...DEB_DEFAULTS, DEB_ALSA]);
-    expect(depends(YML, 'rpm')).toEqual([...RPM_DEFAULTS, RPM_ALSA]);
+    expect(depends(YML, 'deb')).toEqual(DEB_WANTED);
+    expect(depends(YML, 'rpm')).toEqual(RPM_WANTED);
   });
 
   it('reads the list the same with Windows line endings', () => {
@@ -98,6 +103,14 @@ describe('the Linux package depends', () => {
 
   it('fails when the rpm ALSA entry is removed', () => {
     expect(problems(without(YML, 'rpm', RPM_ALSA))).toEqual([`rpm depends lacks ${RPM_ALSA}`]);
+  });
+
+  it('fails when the deb gbm entry is removed', () => {
+    expect(problems(without(YML, 'deb', DEB_GBM))).toEqual([`deb depends lacks ${DEB_GBM}`]);
+  });
+
+  it('fails when the rpm gbm entry is removed', () => {
+    expect(problems(without(YML, 'rpm', RPM_GBM))).toEqual([`rpm depends lacks ${RPM_GBM}`]);
   });
 
   it.each(DEB_DEFAULTS)('fails when the deb default %s is dropped', (entry) => {
