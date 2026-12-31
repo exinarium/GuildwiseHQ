@@ -33,6 +33,18 @@ export interface Call {
 
 type Result = { code: number; stdout: string; stderr: string };
 
+/** A process of the pretend machine, as `pgrep`, `pkill` and `ps` see it. */
+export interface FakeProc {
+  pid: number;
+  uid: number;
+  /** the program path (what `ps -o comm=` shows) */
+  comm: string;
+  /** the arguments (only a `command=`/`args=` listing shows them) */
+  args?: string;
+  /** 'stops' (default): gone after a kill; 'returns': back with a new pid after each kill; 'stays': ignores kills */
+  mode?: 'stops' | 'returns' | 'stays';
+}
+
 /**
  * A pretend machine for the root tool: system paths live under a temp `root`, users and groups are a table, commands are
  * recorded (and answered by `handle`), chown is a no-op. Nothing needs real root, real users or real system files.
@@ -51,8 +63,11 @@ export function fakeSystem(
     ancestors?: { pid: number; uid: number }[];
     /** whether stdin is a terminal (uninstall asks to type its confirmation there) */
     tty?: boolean;
+    /** the process table (empty by default: `pgrep` finds nothing) */
+    procs?: FakeProc[];
   } = {},
 ) {
+  const procs: FakeProc[] = opts.procs ?? [];
   const root = mkdtempSync(join(tmpdir(), 'gw-admin-'));
   const users = new Map((opts.users ?? []).map((u) => [u.name, { groups: [], ...u }]));
   const groups = new Map(Object.entries(opts.groups ?? {}));
@@ -143,7 +158,42 @@ export function fakeSystem(
         users.delete(args[args.length - 1] as string);
         return ok();
       }
-      if (cmd === 'pgrep') return { code: 1, stdout: '', stderr: '' };
+      // `pgrep -u <name|uid>` and `pkill -KILL -u <name|uid>` on the process table
+      const uidOf = (who: string) => (/^\d+$/.test(who) ? Number(who) : (users.get(who)?.uid ?? Number.NaN));
+      if (cmd === 'pgrep') {
+        const i = args.indexOf('-u');
+        const uid = i >= 0 ? uidOf(args[i + 1] as string) : Number.NaN;
+        const pids = procs.filter((p) => p.uid === uid).map((p) => p.pid);
+        return pids.length ? ok(pids.map((p) => `${p}\n`).join('')) : { code: 1, stdout: '', stderr: '' };
+      }
+      if (cmd === 'pkill') {
+        const i = args.indexOf('-u');
+        const uid = i >= 0 ? uidOf(args[i + 1] as string) : Number.NaN;
+        const hit = procs.filter((p) => p.uid === uid);
+        for (const p of hit) {
+          const mode = p.mode ?? 'stops';
+          if (mode === 'stops') procs.splice(procs.indexOf(p), 1);
+          else if (mode === 'returns') p.pid += 1000;
+        }
+        return hit.length ? ok() : { code: 1, stdout: '', stderr: '' };
+      }
+      // `ps ... -o <cols>`: one line per process, `command=`/`args=` with the arguments
+      if (cmd === 'ps') {
+        const cols = String(args[args.indexOf('-o') + 1] ?? '')
+          .split(',')
+          .map((c) => c.replace(/=$/, ''));
+        const cell = (p: FakeProc, c: string) =>
+          c === 'pid'
+            ? String(p.pid)
+            : c === 'uid'
+              ? String(p.uid)
+              : c === 'comm'
+                ? p.comm
+                : c === 'command' || c === 'args'
+                  ? `${p.comm}${p.args ? ` ${p.args}` : ''}`
+                  : '?';
+        return ok(procs.map((p) => `${cols.map((c) => cell(p, c)).join(' ')}\n`).join(''));
+      }
       if (cmd === 'loginctl' && (args[0] === 'enable-linger' || args[0] === 'disable-linger')) {
         const f = join(root, 'var/lib/systemd/linger', args[1] as string);
         if (args[0] === 'enable-linger') {
@@ -222,7 +272,7 @@ export function fakeSystem(
       return ok();
     },
   };
-  return { sys, root, calls, out, err, users, groups };
+  return { sys, root, calls, out, err, users, groups, procs };
 }
 
 export interface FakeSys {

@@ -551,11 +551,177 @@ describe.each([
     });
   });
 
+  describe('processes of the runner user', () => {
+    const home = mac ? L.macHome : `/home/${L.user}`;
+    const uidOf = (m: Machine) => m.users.get(L.user)?.uid as number;
+    const idx = (m: Machine, pred: (c: Call) => boolean) => m.calls.findIndex(pred);
+    const isBootout = (uid: number) => (c: Call) =>
+      c.cmd === 'launchctl' && c.args[0] === 'bootout' && c.args[1] === `user/${uid}`;
+    const SYSTEM_LINE = /macOS's own background programs/;
+    const RESTART = 'Restart the computer, then run uninstall again.';
+
+    if (mac) {
+      it('ends the launchd domain of the runner uid before the first kill', async () => {
+        const { m, before } = await installed({ answers: ['UNINSTALL'] });
+        const uid = uidOf(m);
+        expect(uid).toBeGreaterThan(0);
+        m.procs.push({ pid: 500, uid, comm: '/usr/local/bin/node' });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+        const boot = idx(m, isBootout(uid));
+        expect(boot).toBeGreaterThanOrEqual(0);
+        expect(boot).toBeLessThan(idx(m, (c) => c.cmd === 'pkill'));
+        expect(m.calls[boot]).toEqual({ cmd: 'launchctl', args: ['bootout', `user/${uid}`] });
+        expect(state(m)).toEqual(before);
+        expect(out(m)).not.toMatch(SYSTEM_LINE);
+      });
+
+      it('a bootout that fails (no such domain) never stops the uninstall', async () => {
+        const { m, before } = await installed({
+          answers: ['UNINSTALL'],
+          handle: (c) =>
+            c.cmd === 'launchctl' && String(c.args[1]).startsWith('user/')
+              ? { code: 3, stdout: '', stderr: 'Boot-out failed: 3: No such process' }
+              : undefined,
+        });
+        const uid = uidOf(m);
+        m.procs.push({ pid: 500, uid, comm: '/usr/local/bin/node' });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+        expect(m.calls.some(isBootout(uid))).toBe(true);
+        expect(state(m)).toEqual(before);
+        expect(m.users.has(L.user)).toBe(false);
+        expect(existsSync(join(m.root, home))).toBe(false);
+        expect(out(m)).toContain(`The Guildwise app ${L.user} is removed.`);
+      });
+
+      it('a macOS agent that comes back after every kill: killed again, one plain line, user and home gone', async () => {
+        const { m, before } = await installed({ answers: ['UNINSTALL'] });
+        const uid = uidOf(m);
+        m.procs.push({ pid: 57554, uid, comm: '/usr/sbin/distnoted', args: 'agent', mode: 'returns' });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+        const byName = m.calls.filter((c) => c.cmd === 'pkill' && c.args.includes(L.user));
+        expect(byName.length).toBeGreaterThan(2); // once before the wait, again on its passes
+        expect(m.out.filter((l) => SYSTEM_LINE.test(l))).toEqual([
+          `Only macOS's own background programs of ${L.user} were still running; the uninstall goes on (they end with the user).`,
+        ]);
+        expect(state(m)).toEqual(before);
+        expect(m.users.has(L.user)).toBe(false);
+        expect(existsSync(join(m.root, home))).toBe(false);
+      });
+
+      it('an agent that makes the home again after the user is deleted: the home is removed again', async () => {
+        let uid = -1;
+        const { m, before } = await installed({
+          answers: ['UNINSTALL'],
+          handle: (c, sys) => {
+            if (c.cmd === 'dscl' && c.args[1] === '-delete' && c.args[2] === `/Users/${L.user}`) {
+              mkdirSync(join(sys.root, home, 'Library/Preferences'), { recursive: true });
+              writeFileSync(join(sys.root, home, 'Library/Preferences/x.plist'), 'prefs');
+            }
+            return undefined;
+          },
+        });
+        uid = uidOf(m);
+        m.procs.push({ pid: 700, uid, comm: '/usr/sbin/cfprefsd', mode: 'returns' });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+        const del = idx(m, (c) => c.cmd === 'dscl' && c.args[1] === '-delete');
+        const sweep = m.calls.findIndex(
+          (c, i) => i > del && c.cmd === 'pkill' && c.args.join(' ') === `-KILL -u ${uid}`,
+        );
+        expect(del).toBeGreaterThanOrEqual(0);
+        expect(sweep).toBeGreaterThan(del);
+        expect(existsSync(join(m.root, home))).toBe(false);
+        expect(state(m)).toEqual(before);
+      });
+
+      it.each([
+        ['/usr/local/bin/node', 'node'],
+        [`${home}/.local/bin/guildwise-runner`, 'guildwise-runner'],
+        ['/usr/sbin/../../usr/local/bin/x', 'x'],
+        ['/opt/homebrew/bin/git', 'git'],
+      ])('strict rule: %s left next to a macOS agent stops the uninstall', async (comm, name) => {
+        const { m } = await installed({ answers: ['UNINSTALL'] });
+        const uid = uidOf(m);
+        m.procs.push({ pid: 800, uid, comm: '/usr/sbin/distnoted', mode: 'returns' });
+        m.procs.push({ pid: 801, uid, comm, mode: 'stays' });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(1);
+        const err = m.err.join('\n');
+        expect(err).toContain(`801 ${name}`);
+        expect(err).toContain(RESTART);
+        expect(out(m)).not.toMatch(SYSTEM_LINE);
+        expect(m.users.has(L.user)).toBe(true);
+        expect(existsSync(join(m.root, home))).toBe(true);
+      });
+
+      it('ps that cannot list the processes is no proof: the uninstall stops', async () => {
+        const { m } = await installed({
+          answers: ['UNINSTALL'],
+          handle: (c) => (c.cmd === 'ps' ? { code: 1, stdout: '', stderr: 'ps: no' } : undefined),
+        });
+        m.procs.push({ pid: 900, uid: uidOf(m), comm: '/usr/sbin/distnoted', mode: 'stays' });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(1);
+        expect(m.err.join('\n')).toContain(
+          `Programs of ${L.user} are still running and would not stop. ${RESTART}`,
+        );
+        expect(out(m)).not.toMatch(SYSTEM_LINE);
+        expect(m.users.has(L.user)).toBe(true);
+      });
+    } else {
+      it('linux: the same commands in the same order, no launchctl', async () => {
+        const { m, before } = await installed({ answers: ['UNINSTALL'] });
+        m.procs.push({ pid: 500, uid: uidOf(m), comm: 'node' });
+        expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+        const step = m.calls
+          .filter((c) => ['loginctl', 'pkill', 'launchctl'].includes(c.cmd))
+          .map((c) => [c.cmd, ...c.args].join(' '));
+        expect(step).toEqual([
+          `loginctl disable-linger ${L.user}`,
+          `loginctl terminate-user ${L.user}`,
+          `pkill -KILL -u ${L.user}`,
+        ]);
+        expect(state(m)).toEqual(before);
+      });
+    }
+
+    it('programs that will not stop: pid and name of five, never the arguments, restart advice; a second run finishes', async () => {
+      const { m, before } = await installed({ answers: ['UNINSTALL', 'UNINSTALL'] });
+      const uid = uidOf(m);
+      for (let i = 0; i < 7; i++)
+        m.procs.push({
+          pid: 601 + i,
+          uid,
+          comm: mac ? `${home}/bin/worker${i}` : `worker${i}`,
+          ...(i === 0 ? { args: '--token=SECRET123' } : {}),
+          mode: 'stays',
+        });
+      // a process of another user never shows
+      m.procs.push({ pid: 42, uid: 1000, comm: '/usr/local/bin/other' });
+      expect(await adm(['uninstall'], m.sys, instance)).toBe(1);
+      const err = m.err.join('\n');
+      expect(err).toContain(
+        `Programs of ${L.user} are still running and would not stop (601 worker0, 602 worker1, 603 worker2, 604 worker3, 605 worker4, and 2 more). ${RESTART}`,
+      );
+      expect(err).not.toContain('SECRET123');
+      expect(err).not.toContain('--token');
+      expect(err).not.toContain('606');
+      expect(err).not.toContain('other');
+      expect(m.calls.filter((c) => c.cmd === 'ps').map((c) => c.args)).toEqual([
+        ['-A', '-ww', '-o', 'pid=,uid=,comm='],
+      ]);
+      expect(m.users.has(L.user)).toBe(true);
+      // once those programs are gone (for example after a restart), uninstall again finishes
+      m.procs.splice(0, m.procs.length);
+      m.err.length = 0;
+      expect(await adm(['uninstall'], m.sys, instance)).toBe(0);
+      expect(state(m)).toEqual(before);
+    });
+  });
+
   const failAt: { step: string; fail: (c: Call) => boolean }[] = mac
     ? [
         { step: 'app-link', fail: (c) => c.cmd === 'sudo' && c.args.includes('/bin/rm') },
         { step: 'readers', fail: (c) => c.cmd === 'dseditgroup' && c.args[1] === 'delete' },
         { step: 'user', fail: (c) => c.cmd === 'dscl' && c.args[1] === '-delete' },
+        { step: 'processes', fail: (c) => c.cmd === 'pkill' },
       ]
     : [
         { step: 'service', fail: (c) => c.cmd === 'systemctl' && c.args[0] === 'daemon-reload' },
@@ -570,13 +736,22 @@ describe.each([
         answers: ['UNINSTALL', 'UNINSTALL'],
         handle: (c) => (fail(c) ? { code: 1, stdout: '', stderr: 'interrupted' } : undefined),
       });
-      if (!mac && fail({ cmd: 'pkill', args: [] })) {
+      const stuck = fail({ cmd: 'pkill', args: [] });
+      if (stuck) {
         // processes that will not stop: the step stops with an error
-        m.setHandle((c) => (c.cmd === 'pgrep' ? { code: 0, stdout: '4242\n', stderr: '' } : undefined));
+        const uid = m.users.get(L.user)?.uid;
+        m.setHandle((c) =>
+          c.cmd === 'pgrep'
+            ? { code: 0, stdout: '4242\n', stderr: '' }
+            : c.cmd === 'ps'
+              ? { code: 0, stdout: `4242 ${uid} /usr/local/bin/node\n`, stderr: '' }
+              : undefined,
+        );
         m.sys.ask = async () => 'UNINSTALL';
       }
       const first = await adm(['uninstall'], m.sys, instance);
       expect(first).not.toBe(0);
+      if (stuck) expect(m.err.join('\n')).toContain('(4242 node). Restart the computer');
       m.setHandle(undefined);
       m.out.length = 0;
       expect(await adm(['uninstall'], m.sys, instance)).toBe(0);

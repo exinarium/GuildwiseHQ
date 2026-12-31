@@ -2908,7 +2908,12 @@ function removeRunnerHome(sys, L, u) {
     throw new AdminError(
       `${mounts[0]} is still mounted inside ${u.home} (rootless Docker or a private space): run \`loginctl terminate-user ${u.name}\` or restart, then run uninstall again`,
     );
-  fs.rmSync(P(sys, u.home), { recursive: true, force: true });
+  // macOS: an agent of the user can still write into the folder while it is removed
+  fs.rmSync(P(sys, u.home), {
+    recursive: true,
+    force: true,
+    ...(sys.platform === 'darwin' ? { maxRetries: 5, retryDelay: 200 } : {}),
+  });
 }
 
 function sleepMs(ms) {
@@ -2917,6 +2922,56 @@ function sleepMs(ms) {
 
 function processesOf(sys, name) {
   return mustRun(sys, 'pgrep', ['-u', name], { readOnly: true, allowFail: true }).code === 0;
+}
+
+/** Program paths of macOS's own background programs: a process of the runner user counts as one only with these. */
+const MAC_SYSTEM_PREFIXES = ['/usr/sbin/', '/usr/libexec/', '/System/'];
+
+/**
+ * The processes of `uid` (pid and program, never the arguments: `comm` is the command without them), or null when
+ * `ps` could not run. `comm` is last, so a program path with spaces stays whole.
+ */
+function userProcesses(sys, uid) {
+  const r = mustRun(sys, 'ps', ['-A', '-ww', '-o', 'pid=,uid=,comm='], { readOnly: true, allowFail: true });
+  if (r.code !== 0) return null;
+  const out = [];
+  for (const line of String(r.stdout).split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (m && Number(m[2]) === uid) out.push({ pid: Number(m[1]), program: m[3] });
+  }
+  return out;
+}
+
+/** Strict: an absolute, normalised program path below /usr/sbin, /usr/libexec or /System (no list of names). */
+function isMacSystemProcess(p) {
+  const prog = String(p.program);
+  return (
+    prog === path.posix.normalize(prog) &&
+    !/\p{Cc}/u.test(prog) &&
+    MAC_SYSTEM_PREFIXES.some((pre) => prog.startsWith(pre))
+  );
+}
+
+/** The program's name for a message: the file name of its first word only, so nothing after a space can show. */
+function programName(p) {
+  return printable(path.posix.basename(String(p.program).trim().split(/\s/)[0] || '') || '?').slice(0, 40);
+}
+
+/** The stop of the `processes` step: at most five processes by pid and name (those that block first), then advice. */
+function stillRunningMessage(user, left) {
+  const list = (left || [])
+    .slice()
+    .sort((a, b) => Number(isMacSystemProcess(a)) - Number(isMacSystemProcess(b)) || a.pid - b.pid);
+  const shown = list.slice(0, 5).map((p) => `${p.pid} ${programName(p)}`);
+  const more = list.length > 5 ? `, and ${list.length - 5} more` : '';
+  return `Programs of ${user} are still running and would not stop${shown.length ? ` (${shown.join(', ')}${more})` : ''}. Restart the computer, then run uninstall again.`;
+}
+
+/** macOS: ends the user's launchd domain (launchd would start its agents again), then kills what is left. */
+function endMacUser(sys, uid) {
+  // no domain for a user that never logged in is normal: never a stop
+  mustRun(sys, 'launchctl', ['bootout', `user/${uid}`], { allowFail: true });
+  mustRun(sys, 'pkill', ['-KILL', '-u', String(uid)], { allowFail: true });
 }
 
 /** The pairings recorded in `pairings.json` (`{id, label, serverUrl}`), read as data. */
@@ -3067,14 +3122,27 @@ function uninstallPlan(sys, L, ctx) {
           mustRun(sys, 'loginctl', ['terminate-user', L.user], { allowFail: true });
           removeRootPath(sys, linger);
         }
-        if (lookupUser(sys, L.user)) {
-          mustRun(sys, 'pkill', ['-KILL', '-u', L.user], { allowFail: true });
+        const cur = lookupUser(sys, L.user);
+        if (cur) {
+          const kill = () => mustRun(sys, 'pkill', ['-KILL', '-u', L.user], { allowFail: true });
           const sleep = typeof sys.sleep === 'function' ? sys.sleep : sleepMs;
-          for (let i = 0; i < 20 && processesOf(sys, L.user); i++) sleep(500);
-          if (processesOf(sys, L.user))
-            throw new AdminError(
-              `processes of ${L.user} are still running: stop them, then run uninstall again`,
-            );
+          // macOS: launchd starts the user's agents again while its domain lives; a failed bootout (no such
+          // domain) is normal and never a stop
+          if (mac) mustRun(sys, 'launchctl', ['bootout', `user/${cur.uid}`], { allowFail: true });
+          kill();
+          for (let i = 0; i < 20 && processesOf(sys, L.user); i++) {
+            sleep(500);
+            if (mac) kill(); // launchd may have started an agent again
+          }
+          if (processesOf(sys, L.user)) {
+            const left = userProcesses(sys, cur.uid);
+            if (mac && left && left.length > 0 && left.every(isMacSystemProcess))
+              note(
+                sys,
+                `Only macOS's own background programs of ${L.user} were still running; the uninstall goes on (they end with the user).`,
+              );
+            else throw new AdminError(stillRunningMessage(L.user, left));
+          }
         }
       },
     );
@@ -3227,7 +3295,14 @@ function uninstallPlan(sys, L, ctx) {
       'home',
       `Home folder of ${L.user} (${u ? u.home : mac ? L.macHome : `/home/${L.user}`}: the Guildwise app, data, clones, worktrees, logs, its logins and Docker data)`,
       () => Boolean(u && exists(u.home)),
-      () => removeRunnerHome(sys, L, u),
+      () => {
+        if (mac) {
+          // a macOS agent started again since the processes step: quiet it before the folder goes
+          const cur = lookupUser(sys, L.user);
+          if (cur) endMacUser(sys, cur.uid);
+        }
+        removeRunnerHome(sys, L, u);
+      },
     );
     add(
       'user',
@@ -3235,8 +3310,13 @@ function uninstallPlan(sys, L, ctx) {
       () => Boolean(lookupUser(sys, L.user)),
       () => {
         const cur = lookupUser(sys, L.user);
-        if (mac) mustRun(sys, 'dscl', ['.', '-delete', `/Users/${L.user}`]);
-        else {
+        if (mac) {
+          mustRun(sys, 'dscl', ['.', '-delete', `/Users/${L.user}`]);
+          if (cur) {
+            endMacUser(sys, cur.uid); // an agent of the removed uid must not run on
+            if (lstatOf(sys, cur.home)) removeRunnerHome(sys, L, cur); // an agent made the home again
+          }
+        } else {
           mustRun(sys, 'userdel', [L.user]);
           if (cur && groupGid(sys, L.user) === cur.gid)
             mustRun(sys, 'groupdel', [L.user], { allowFail: true });
