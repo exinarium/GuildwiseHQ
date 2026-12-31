@@ -13,6 +13,7 @@
     "dev": "pnpm build && electron dist/main/index.cjs",
     "build": "vite build --configLoader runner && tsup",
     "package": "electron-builder --publish never",
+    "icons": "node scripts/make-icons.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --passWithNoTests"
   },
