@@ -7,14 +7,19 @@ directories:
   output: release
 files:
   - dist/**
+  # the window and tray icons main/index.ts loads (build/ is not packed unless listed)
+  - build/icons/256x256.png
   - build/tray.png
+  - build/tray@2x.png
   - package.json
 # The web page's "Open the Guildwise app" opens guildwise://connect links: Info.plist on macOS, the .desktop MimeType
 # in the deb and rpm. Windows registers the scheme for the person when the app starts.
 protocols:
   - name: Guildwise
     schemes: [guildwise]
+# Icons: build/, made by scripts/make-icons.mjs from apps/web/public/brand (README).
 linux:
+  icon: build/icons # the PNG set: deb/rpm hicolor icons and the desktop entry
   target: [deb, rpm]
   executableName: guildwise
   category: Utility
@@ -28,6 +33,7 @@ rpm:
   packageName: guildwise
   artifactName: 'guildwise-${version}.${arch}.${ext}'
 mac:
+  icon: build/icon.icns # the .app, the Dock and the dmg
   target: [dmg, zip]
   hardenedRuntime: true
   category: public.app-category.developer-tools
@@ -36,6 +42,7 @@ mac:
 dmg:
   artifactName: 'Guildwise-${version}-universal.${ext}'
 win:
+  icon: build/icon.ico # the exe, the nsis installer and uninstaller, the shortcuts
   target: [nsis]
 # Per-user, one click: no administrator prompt for the app itself (the runner setup asks once).
 nsis:
