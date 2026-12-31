@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { ceoBindEvents, ceoHomeLostEvents } from '../src/ceo/provision.ts';
+import { SYSTEM_ACTOR } from '../src/commands/common.ts';
 import { migrateCeoHomeRepair } from '../src/data-migrations/ceo-home-repair.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { Browser } from './helpers/browser.ts';
@@ -265,11 +267,123 @@ describe('the CEO leaves a removed computer', () => {
     expect(await x.homeOf()).toBe(B.workstationId);
   });
 
+  it('retiring the home (needs a new home) with one other serving computer moves the CEO there and its waiting message starts', async () => {
+    const x = await ceoWorld();
+    const r0 = await x.w.connectRunner({ capabilities: FULL_POWER });
+    await keepOnline(x.w);
+    r0.close();
+    await until(async () => !x.w.t.app.ctx.services.runners.isOnline(x.w.workstationId), 3000, 'offline');
+    await x.send('while the old computer was away', 'm-1');
+    expect((await x.turns()).map((t) => [t.status, t.workstation_id])).toEqual([
+      ['queued', x.w.workstationId],
+    ]);
+    const B = await x.pair('second');
+    // a linked, offline home does not move on pairing
+    expect(await x.homeOf()).toBe(x.w.workstationId);
+    const r = await x.connect(B.runnerToken, B.workstationId);
+    await markOnline(x.w.t, B.workstationId);
+
+    await ok(x.owner('POST', `/api/workstations/${x.w.workstationId}/retire`, { handover: 'needs_rehome' }));
+    expect(await x.homeOf()).toBe(B.workstationId);
+    const moved = (await x.rehomes()).at(-1)!.payload;
+    expect(moved).toMatchObject({ workstationId: B.workstationId, fromWorkstationId: x.w.workstationId });
+    expect(moved.reason).toBeUndefined();
+    expect((await x.turns())[0]!.workstation_id).toBe(B.workstationId);
+    await until(async () => starts(r).length === 1, 5000, 'the waiting message starts on B');
+    expect((await x.turns())[0]!.status).toBe('running');
+    const msgs = await q(`SELECT 1 FROM thread_messages WHERE thread_id=$1 AND author_kind='user'`, [
+      x.threadId,
+    ]);
+    expect(msgs).toHaveLength(1);
+  });
+
+  it('retiring the home with two other serving computers leaves the CEO with no home, said as removed', async () => {
+    const x = await ceoWorld();
+    await x.pair('second');
+    await x.pair('third');
+    await ok(x.owner('POST', `/api/workstations/${x.w.workstationId}/retire`, { handover: 'needs_rehome' }));
+    expect(await x.homeOf()).toBeNull();
+    expect((await x.rehomes()).at(-1)!.payload).toMatchObject({
+      workstationId: null,
+      fromWorkstationId: x.w.workstationId,
+      reason: 'computer_removed',
+    });
+    const st = await x.chatState();
+    expect(st.home).toMatchObject({ state: 'removed', choices: 2 });
+    expect(st.workstation).toBeNull();
+  });
+
   it('another user’s pairing never takes the CEO', async () => {
     const x = await ceoWorld();
     await x.unlink(x.w.workstationId);
     const other = await x.w.t.userSession(uniqueEmail('other'));
     await pairWorkstation(x.w.t, other as any, 'not-the-owner');
     expect(await x.homeOf()).toBeNull();
+  });
+});
+
+describe('simulation organizations keep their CEO home rule', () => {
+  /** The CEO's organization becomes a simulation organization and its home the simulated computer. */
+  async function simWorld() {
+    const x = await ceoWorld();
+    await q(`UPDATE organizations SET simulation=true WHERE id=$1`, [x.ceo.org_id]);
+    await q(`UPDATE workstations SET simulation_org_id=$2 WHERE id=$1`, [x.w.workstationId, x.ceo.org_id]);
+    const env = {
+      pool: x.w.t.app.ctx.pool,
+      store: x.w.t.app.ctx.store,
+      clock: x.w.t.app.ctx.clock,
+      log: () => {},
+    } as any;
+    return { ...x, env };
+  }
+
+  it('unlinking the simulated computer appends no removed-computer rehome; the CEO keeps pointing at it', async () => {
+    const x = await simWorld();
+    const before = (await x.rehomes()).length;
+    await x.unlink(x.w.workstationId);
+    expect(await x.homeOf()).toBe(x.w.workstationId);
+    const after = await x.rehomes();
+    expect(after).toHaveLength(before);
+    expect(after.some((e) => e.payload.reason === 'computer_removed')).toBe(false);
+  });
+
+  it('pairing binds only a simulation CEO with no home, never one on an unlinked computer', async () => {
+    const x = await simWorld();
+    await x.unlink(x.w.workstationId);
+    // a plain pairing by the Owner never takes a simulation organization's CEO
+    const B = await x.pair('owner-mac');
+    expect(await x.homeOf()).toBe(x.w.workstationId);
+    // the simulated pairing keeps the rule `workstation_id IS NULL`
+    const pool = x.w.t.app.ctx.pool;
+    expect(await ceoBindEvents(pool, x.w.owner.id, B.workstationId, x.ceo.org_id)).toEqual([]);
+    await q(`UPDATE agents SET workstation_id=NULL WHERE id=$1`, [x.ceo.id]);
+    const bound = await ceoBindEvents(pool, x.w.owner.id, B.workstationId, x.ceo.org_id);
+    expect(bound).toHaveLength(1);
+    expect((bound[0]!.event as any).payload).toMatchObject({
+      agentId: x.ceo.id,
+      workstationId: B.workstationId,
+    });
+    expect((bound[0]!.event as any).payload.reason).toBeUndefined();
+  });
+
+  it('the start-up repair leaves a simulation CEO on an unlinked computer alone and appends nothing', async () => {
+    const x = await simWorld();
+    await x.pair('owner-mac');
+    await q(`UPDATE workstations SET status='unlinked', unlinked_at=now() WHERE id=$1`, [x.w.workstationId]);
+    const count = async () => Number((await q('SELECT count(*)::int AS n FROM events'))[0]!.n);
+    const before = await count();
+    expect((await migrateCeoHomeRepair(x.env)).repaired).toBe(0);
+    expect(await count()).toBe(before);
+    expect(await x.homeOf()).toBe(x.w.workstationId);
+  });
+
+  it('ceoHomeLostEvents gives nothing for a simulation CEO, so retire keeps the plain no-home event', async () => {
+    const x = await simWorld();
+    const pool = x.w.t.app.ctx.pool;
+    const clock = x.w.t.app.ctx.clock;
+    expect(await ceoHomeLostEvents(pool, { clock }, x.w.workstationId, SYSTEM_ACTOR)).toEqual([]);
+    expect(
+      await ceoHomeLostEvents(pool, { clock }, x.w.workstationId, SYSTEM_ACTOR, { agentIds: [x.ceo.id] }),
+    ).toEqual([]);
   });
 });

@@ -180,6 +180,8 @@ export class ChatRelay {
   private readonly pendingDirect = new Map<string, PendingDirectRetry>();
   /** CEO conversations whose queue is being looked at: one start at a time, whatever triggered it. */
   private readonly draining = new Set<string>();
+  /** Drains asked for while one was in flight (the home may have changed under it): it looks once more when done. */
+  private readonly drainAgain = new Set<string>();
 
   constructor(private readonly ctx: Ctx) {}
 
@@ -1217,12 +1219,20 @@ export class ChatRelay {
    * online (the turn runs there, whichever computer it was queued for). One drain per conversation at a time.
    */
   async drainThread(threadId: string): Promise<void> {
-    if (this.byThread.has(threadId) || this.draining.has(threadId)) return;
+    if (this.byThread.has(threadId)) return;
+    if (this.draining.has(threadId)) {
+      this.drainAgain.add(threadId);
+      return;
+    }
     this.draining.add(threadId);
     try {
-      await this.drainThreadOnce(threadId);
+      do {
+        this.drainAgain.delete(threadId);
+        await this.drainThreadOnce(threadId);
+      } while (this.drainAgain.has(threadId) && !this.byThread.has(threadId));
     } finally {
       this.draining.delete(threadId);
+      this.drainAgain.delete(threadId);
     }
   }
 
