@@ -33,17 +33,23 @@ const RPM_DEFAULTS = [
 const DEB_ALSA = 'libasound2t64 | libasound2';
 const RPM_ALSA = 'libasound.so.2()(64bit)';
 
+/** A list item line as [indent, value without quotes and trailing comment], or null. */
+function listItem(line: string): [number, string] | null {
+  const m = /^(\s+)-\s+(.+?)(\s+#.*)?$/.exec(line);
+  return m?.[1] && m[2] ? [m[1].length, m[2].replace(/^(['"])(.*)\1$/, '$2')] : null;
+}
+
 /** The block-style depends: list of a top-level section, or null when the section sets none. */
 function depends(yml: string, name: string): string[] | null {
   const body = section(yml, name) as string[];
   const at = body.findIndex((l) => /^\s+depends:\s*$/.test(l));
   if (at < 0) return null;
-  const indent = /^(\s+)/.exec(body[at])![1].length;
+  const indent = (body[at] ?? '').search(/\S/);
   const out: string[] = [];
   for (const l of body.slice(at + 1)) {
-    const item = /^(\s+)-\s+(.+?)(\s+#.*)?$/.exec(l);
-    if (!item || item[1].length <= indent) break;
-    out.push(item[2].replace(/^(['"])(.*)\1$/, '$2'));
+    const item = listItem(l);
+    if (!item || item[0] <= indent) break;
+    out.push(item[1]);
   }
   return out;
 }
@@ -67,10 +73,9 @@ function without(yml: string, name: string, entry: string): string {
   const lines = yml.split(/\r?\n/);
   let top = '';
   const kept = lines.filter((l) => {
-    const head = /^([A-Za-z]\w*):/.exec(l);
-    if (head) top = head[1];
-    const item = /^\s+-\s+(.+?)(\s+#.*)?$/.exec(l);
-    return !(top === name && item && item[1].replace(/^(['"])(.*)\1$/, '$2') === entry);
+    const head = /^([A-Za-z]\w*):/.exec(l)?.[1];
+    if (head) top = head;
+    return !(top === name && listItem(l)?.[1] === entry);
   });
   expect(kept.length).toBe(lines.length - 1);
   return kept.join('\n');
