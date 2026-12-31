@@ -28,6 +28,7 @@ import {
   WSL_DISTRO,
   wslRootCommand,
 } from '../core/elevate.ts';
+import { TRAY_ICON, WINDOW_ICON } from '../core/icons.ts';
 import {
   autostartEntry,
   installCommand,
@@ -451,6 +452,9 @@ function showWindow(): void {
   if (os === 'darwin') void app.dock?.show();
 }
 
+/** A file packed at the same place under apps/desktop and in the app (dist/main/../../<path>). */
+const appFile = (p: string): string => join(__dirname, '../..', p);
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 460,
@@ -458,6 +462,7 @@ function createWindow(): void {
     minWidth: 460,
     minHeight: 640,
     title: WORDS.windowTitle,
+    icon: appFile(WINDOW_ICON),
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
@@ -610,7 +615,7 @@ function startApp(): void {
   void app.whenReady().then(() => {
     wireIpc();
     registerLinkScheme();
-    tray = new Tray(nativeImage.createFromPath(join(__dirname, '../../build/tray.png')));
+    tray = new Tray(nativeImage.createFromPath(appFile(TRAY_ICON)));
     tray.on('click', showWindow);
     updateTray(controller.get());
     const updates = startUpdates({

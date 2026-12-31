@@ -5,7 +5,15 @@
 // download from GitHub on the first run; ELECTRON_BUILDER_ICONS_TOOLSET_DIR may point at an extracted bundle instead).
 // app-builder-lib/out/toolsets/icons.js is an internal module of the locked electron-builder: if a later version moves
 // it, only this dev script breaks, not packaging or CI. The generated files are committed; CI never runs this.
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
@@ -22,7 +30,8 @@ const MAC_TILE = 824 / 1024;
 /** The SVG with only its viewBox widened so the 64x64 tile sits on the macOS icon grid. */
 export function padForMac(svg) {
   const m = svg.match(/viewBox="0 0 64 64"/);
-  if (!m) throw new Error('logo-mark.svg: expected viewBox="0 0 64 64"; check the padding before regenerating');
+  if (!m)
+    throw new Error('logo-mark.svg: expected viewBox="0 0 64 64"; check the padding before regenerating');
   const size = Number((64 / MAC_TILE).toFixed(3));
   const offset = Number(((size - 64) / 2).toFixed(3));
   return svg.replace(m[0], `viewBox="${-offset} ${-offset} ${size} ${size}"`);

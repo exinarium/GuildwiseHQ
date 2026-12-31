@@ -20,6 +20,7 @@ Electron with a React window. Local builds are unsigned; the release workflow si
   - `service.ts`: the runner service state from `systemctl show` / `launchctl print`.
   - `tray-model.ts`: the tray item (state, Open, Start or Stop, Quit).
   - `words.ts`: every string on screen (words not drawn on the boards are marked `// undrawn`).
+  - `icons.ts`: the window and tray icon files the main process loads.
 - `src/main/`: the Electron main process: window, tray, single instance, login item and IPC.
 - `src/preload/`: the small API the window may call.
 - `src/renderer/`: the React window, "Guildwise setup".
@@ -36,6 +37,26 @@ The CI job `desktop` typechecks, runs the tests, packages the app on Linux, macO
 app (`scripts/smoke-start.mjs`: the setup window opens, the renderer loads, the bridge and the update check answer, and
 the main process logs no deprecation or removed-API errors).
 The renderer sets zod to jitless mode (`src/renderer/zod-config.ts`) so zod never evaluates code, which the CSP forbids.
+
+## Icons
+
+The icon files in `build/` are made from the brand files of the web app; nothing is drawn for the app.
+
+| File | Made from | Used for |
+|---|---|---|
+| `build/icon.icns` | `apps/web/public/brand/logo-mark.svg`, padded to the macOS icon grid (only its viewBox widened) | `mac.icon`: the .app, the Dock and the dmg |
+| `build/icon.ico` | `apps/web/public/brand/logo-mark.svg` | `win.icon`: the exe, the installer and uninstaller, the shortcuts and the taskbar |
+| `build/icons/16x16.png` … `512x512.png` | `apps/web/public/brand/logo-mark.svg` | `linux.icon`: the deb and rpm icons and the desktop entry; `256x256.png` is the window icon |
+| `build/tray.png`, `build/tray@2x.png` | `apps/web/public/brand/favicon.svg` (the mark drawn for 16 px) | the tray and menu-bar item |
+
+```sh
+pnpm --filter @aom/desktop icons     # regenerates them (scripts/make-icons.mjs)
+```
+
+The script runs electron-builder's own icon tool (an internal module of the locked electron-builder version), which
+downloads its checksum-pinned bundle from GitHub once. The generated files are committed; CI never regenerates them.
+The CI job `desktop` runs `scripts/check-icons.mjs` (every configured icon file exists; mac, win and linux each set an
+icon) and fails when electron-builder reports `application icon is not set`.
 
 ## Supported systems
 
