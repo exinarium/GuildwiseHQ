@@ -5,14 +5,10 @@ import { join, resolve } from 'node:path';
 import { DesktopReleaseManifestSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs script without types
-import {
-  blockedUnsigned,
-  buildManifest,
-  describeFile,
-  isPreRelease,
-  releaseText,
-} from '../../../scripts/desktop-manifest.mjs';
+import * as manifestScript from '../../../scripts/desktop-manifest.mjs';
 import { LINUX_INSTALL_SCRIPT, linuxPackageQuery } from '../src/core/update/apply.ts';
+
+const { blockedUnsigned, buildManifest, describeFile, isPreRelease, releaseText } = manifestScript;
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 
