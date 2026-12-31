@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { buildState, installedLockfile, sourceKey } from '../../scripts/build-stamp.mjs';
 import { E2E_DIR, HOSTED_URL, MAILPIT_API, PG_ADMIN_URL, PORT, RESULTS_DIR, ROOT, TLS_PORT } from './env.ts';
@@ -350,7 +351,7 @@ export function formatReport(lines: Line[]): string {
 
 export const exitCodeOf = (lines: Line[]): number => (lines.some((l) => l.status === 'NOT READY') ? 1 : 0);
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const lines = await runChecks(
     buildChecks({
       noDocker: process.argv.includes('--no-docker'),

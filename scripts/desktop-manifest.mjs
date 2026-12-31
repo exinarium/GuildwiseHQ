@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const PATTERNS = [
   [
@@ -115,7 +116,7 @@ export function buildManifest(dir, version, { now = new Date() } = {}) {
   return { product: 'guildwise-desktop', version, releasedAt: now.toISOString(), files };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const [dir, version, ...rest] = args;
   if (!dir || !version || rest.length || args.some((a) => a.startsWith('--'))) {

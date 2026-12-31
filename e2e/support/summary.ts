@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { RESULTS_DIR } from './env.ts';
 import { LOCAL_APPROVAL_PROJECTS, projectCounts } from './outside-session.ts';
 
@@ -97,7 +98,7 @@ export function formatSummary(s: Summary): string {
   return lines.join('\n');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const file =
     process.argv.find((a) => a.endsWith('.json') && !a.endsWith('summary.json')) ??
     join(RESULTS_DIR, 'results.json');
