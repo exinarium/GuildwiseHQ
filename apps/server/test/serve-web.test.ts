@@ -26,6 +26,7 @@ describe('AOM_SERVE_WEB', () => {
   it('serves the SPA, falls back to index.html for client routes, and keeps /api as JSON', async () => {
     const root = await t.app.inject({ method: 'GET', url: '/' });
     expect(root.statusCode).toBe(200);
+    expect(String(root.headers['content-type'])).toContain('text/html');
     expect(root.body).toContain('<div id=root>');
     expect((await t.app.inject({ method: 'GET', url: '/app.js' })).body).toBe('console.log(1)');
     const route = await t.app.inject({ method: 'GET', url: '/cards/TOY-1' });

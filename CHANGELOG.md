@@ -31,6 +31,7 @@ All notable changes to Guildwise HQ are recorded here. The format follows [Keep 
 ### Security
 
 - pnpm is pinned to 12.30.1 (was 12.8.1) in `packageManager`, the lockfile and the server image, which fixes GHSA-jg5c-8mvg-5wph (pnpm 12.0.0 to 12.9.x could write files outside the store when it installed a crafted package version).
+- ws is raised to 8.23.4 (was 8.23.1) for the server, the runner and @fastify/websocket, which fixes GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525 (a peer could stall or exhaust the process with many message fragments; ws allows at most 16384 fragments per message and closes the connection past that). glob is raised to 15.0.x (was 14.0.7) through overrides, which fixes GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3.
 
 ## [1.12.2] - 2026-12-10
 
