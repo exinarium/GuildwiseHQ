@@ -255,6 +255,8 @@ export function phoneRoutes(ctx: Ctx) {
           setInterval(() => void recheck().catch(close), PHONE_STREAM_RECHECK_MS),
         );
         for (const t of timers) t.unref();
+        // A first comment sends the headers at once, so the app knows the stream is open before any change.
+        out.write(': open\n\n');
         await pump();
         reply
           .header('content-type', 'text/event-stream; charset=utf-8')

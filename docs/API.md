@@ -175,8 +175,8 @@ The Guildwise app on a person's phone reads that person's Desk and chats with Ad
     `ada.message_sent`. Each has `id = "<seq>:<item or message id>"` and `seq`. `nextCursor` is the last seq read; it
     only moves forward. 410 `replay_window_passed` when the cursor is too old: reload and continue from `/me`'s
     `changesCursor`.
-  - `GET /changes/stream?after=` (or `Last-Event-ID`): the same changes as server-sent events, `id:` = the seq. A
-    `: hb` heartbeat every 25 s (`PHONE_STREAM_HEARTBEAT_MS`, never more than 60 s). The stream ends when the key is
+  - `GET /changes/stream?after=` (or `Last-Event-ID`): the same changes as server-sent events, `id:` = the seq. It opens with an
+    `: open` comment, then a `: hb` heartbeat every 25 s (`PHONE_STREAM_HEARTBEAT_MS`, never more than 60 s). The stream ends when the key is
     removed (at once on this server, otherwise within 5 s), expires, the person is removed, or after an hour. At most
     2 streams per key (429 `too_many_streams`).
 - **Start-up.** `GET /me` (keep `changesCursor`), `GET /desk`, `GET /ada/messages`, then stream from `changesCursor`. A
