@@ -7,6 +7,7 @@ import {
   getJourneyStep,
   type JourneyDefinition,
   JourneyDefinitionSchema,
+  type JourneyStep,
   MAX_INSTANCE_VISITS,
   MAX_STEP_VISITS,
   nextMove,
@@ -50,6 +51,8 @@ export const REASON: Record<Refusal, string> = {
   invalid_mapping: 'the card could not be filled in',
   visit_limit: 'the step ran too many times',
   not_published: 'the form of the step is not published',
+  mail_not_configured: 'this server cannot send mail to people outside yet',
+  no_reply_address: "the organization's reply address is not set and confirmed",
 };
 
 export async function loadDefinition(
@@ -68,7 +71,7 @@ export async function loadDefinition(
 export const kindOf = (
   def: JourneyDefinition,
   stepId: string,
-): 'workflow' | 'wait' | 'gate' | 'webhook_call' | 'pr_review' =>
+): JourneyStep['kind'] =>
   getJourneyStep(def, stepId)?.kind ?? 'workflow';
 
 export function alert(inst: Row, title: string, body: string): { deskItemId: string; event: AppendInput } {

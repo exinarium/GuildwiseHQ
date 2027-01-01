@@ -218,6 +218,27 @@ export const orgProjectors: Record<string, Projector> = {
     const p = ev<EventOf<'OrgModeSet'>>(e).payload;
     await exec(tx, 'UPDATE organizations SET mode=$2 WHERE id=$1', [p.orgId, p.mode]);
   },
+  OrgReplyAddressRequested: async (tx, e) => {
+    const p = ev<EventOf<'OrgReplyAddressRequested'>>(e).payload;
+    await exec(tx, 'UPDATE organizations SET reply_address_pending=$2 WHERE id=$1', [p.orgId, p.address]);
+  },
+  OrgReplyAddressVerified: async (tx, e) => {
+    const p = ev<EventOf<'OrgReplyAddressVerified'>>(e).payload;
+    await exec(
+      tx,
+      `UPDATE organizations SET reply_address=$2, reply_address_verified_at=$3,
+         reply_address_pending=CASE WHEN reply_address_pending=$2 THEN NULL ELSE reply_address_pending END WHERE id=$1`,
+      [p.orgId, p.address, e.createdAt],
+    );
+  },
+  OrgReplyAddressCleared: async (tx, e) => {
+    const p = ev<EventOf<'OrgReplyAddressCleared'>>(e).payload;
+    await exec(
+      tx,
+      'UPDATE organizations SET reply_address=NULL, reply_address_verified_at=NULL, reply_address_pending=NULL WHERE id=$1',
+      [p.orgId],
+    );
+  },
   OrgMemberViewSet: async (tx, e) => {
     const p = ev<EventOf<'OrgMemberViewSet'>>(e).payload;
     await exec(tx, 'UPDATE org_members SET view=$3 WHERE org_id=$1 AND user_id=$2', [

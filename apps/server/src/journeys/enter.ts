@@ -1,5 +1,5 @@
 import type { JourneyDefinition } from '@aom/shared';
-import { alert, ev, loadDefinition, lockInstance, REASON, Refused } from '../commands/journey-runtime.ts';
+import { advanceIn, alert, ev, loadDefinition, lockInstance, REASON, Refused } from '../commands/journey-runtime.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -11,7 +11,7 @@ const configured = (def: JourneyDefinition, stepId: string): boolean => {
   if (!s) return false;
   if (s.kind === 'wait') return !!s.waitFor;
   if (s.kind === 'gate') return !!s.approver;
-  return s.kind === 'webhook_call' || s.kind === 'pr_review';
+  return s.kind === 'webhook_call' || s.kind === 'pr_review' || s.kind === 'send_message';
 };
 
 /**
@@ -53,6 +53,10 @@ export async function enterServerStepIn(
       (await one(tx, 'SELECT 1 AS x FROM pr_review_step_waits WHERE instance_id=$1 AND visit=$2', [
         instanceId,
         visit,
+      ])) ||
+      (await one(tx, 'SELECT 1 AS x FROM journey_messages WHERE instance_id=$1 AND visit=$2', [
+        instanceId,
+        visit,
       ]));
     if (has) return false;
     const def = await loadDefinition(tx, inst.journey_id, inst.journey_version);
@@ -72,6 +76,28 @@ export async function enterServerStepIn(
         const p = filled.event.payload as { waitId: string; submissionId: string };
         const w = await one(tx, 'SELECT * FROM journey_waits WHERE id=$1 FOR UPDATE', [p.waitId]);
         if (w) await resolveAndAdvance(ctx, tx, inst, w, 'form_submitted', { submissionId: p.submissionId });
+      }
+      // A message that cannot be sent (no address on the run, a missing answer): no retry fixes it, move on `failed`.
+      const failedMessage = events.find(
+        (e) =>
+          e.event.type === 'JourneyMessageCreated' &&
+          (e.event.payload as { status?: string }).status === 'failed',
+      );
+      if (failedMessage) {
+        const reason = (failedMessage.event.payload as { failReason?: string }).failReason;
+        await advanceIn(
+          ctx,
+          tx,
+          inst,
+          def,
+          run,
+          'cancelled',
+          null,
+          'failed',
+          reason === 'missing_answer'
+            ? 'An answer the message uses is missing from the form that started the run.'
+            : 'The run has no e-mail address from the form of this step.',
+        );
       }
     } catch (err) {
       if (!(err instanceof Refused)) throw err;

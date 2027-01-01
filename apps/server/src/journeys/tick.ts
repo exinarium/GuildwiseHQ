@@ -28,6 +28,7 @@ export async function journeyTick(ctx: Ctx, only?: { projectId: string }): Promi
         AND NOT EXISTS (SELECT 1 FROM journey_waits w WHERE w.instance_id = r.instance_id AND w.visit = r.visit)
         AND NOT EXISTS (SELECT 1 FROM journey_webhook_calls c WHERE c.instance_id = r.instance_id AND c.visit = r.visit)
         AND NOT EXISTS (SELECT 1 FROM pr_review_step_waits q WHERE q.instance_id = r.instance_id AND q.visit = r.visit)
+        AND NOT EXISTS (SELECT 1 FROM journey_messages m WHERE m.instance_id = r.instance_id AND m.visit = r.visit)
       ORDER BY r.entered_at LIMIT 100`,
     [pid],
   );

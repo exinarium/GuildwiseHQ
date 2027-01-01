@@ -3,7 +3,11 @@ import { projectScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import type { Row } from '../db/sql.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 
-export type JourneySubkind = 'journeyGate' | 'journeyWaitEscalated' | 'journeyWaitLink';
+export type JourneySubkind =
+  | 'journeyGate'
+  | 'journeyWaitEscalated'
+  | 'journeyWaitLink'
+  | 'journeyMessageReview';
 
 /** A question on the desk addressed to one user (gate, escalation) or a task (link). `data` holds ids only. */
 export function deskQuestion(

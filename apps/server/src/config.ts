@@ -95,6 +95,14 @@ const EnvSchema = z.object({
   AOM_COPY_MAX_PIPES: z.coerce.number().int().min(1).max(10_000).default(256),
   AOM_SMTP_URL: z.string().default('smtp://127.0.0.1:1025'),
   AOM_MAIL_FROM: z.string().default('Guildwise HQ <noreply@aom.local>'),
+  /** Journey steps that send one message to a person outside (Send a message). false: off on this server. */
+  AOM_JOURNEY_MAIL: bool(true),
+  AOM_JOURNEY_MAIL_PER_RUN: z.coerce.number().int().min(1).max(1000).default(5),
+  AOM_JOURNEY_MAIL_PER_JOURNEY_HOUR: z.coerce.number().int().min(1).max(100000).default(20),
+  AOM_JOURNEY_MAIL_PER_ORG_DAY: z.coerce.number().int().min(1).max(1000000).default(100),
+  /** A server-wide hourly cap (a hosted server sets it); 0 = none. */
+  AOM_JOURNEY_MAIL_SERVER_PER_HOUR: z.coerce.number().int().min(0).max(10000000).default(0),
+  AOM_JOURNEY_CONTACT_STUCK_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   AOM_MIGRATE_ON_BOOT: bool(true),
   AOM_DATA_MIGRATIONS: bool(true),
   NODE_ENV: z.string().optional(),
@@ -379,6 +387,10 @@ export function configWarnings(config: Config): string[] {
     out.push('AOM_MAIL_FROM has no e-mail address: no mail will be sent until it does.');
   if (config.supportFrom && !senderOf(config.supportFrom))
     out.push('AOM_SUPPORT_FROM has no e-mail address: support mail is sent From AOM_MAIL_FROM.');
+  if (config.journeyMail.on && !config.journeyMail.ready)
+    out.push(
+      'Send a message steps cannot go live: set AOM_SMTP_URL and AOM_MAIL_FROM (with an e-mail address).',
+    );
   return out;
 }
 
@@ -401,6 +413,20 @@ export interface Config {
   copy: { domain: string | null; port: number; scheme: 'https' | 'http'; maxPipes: number };
   smtpUrl: string;
   mailFrom: string;
+  /**
+   * Send a message journey steps. `ready`: the switch is on, AOM_SMTP_URL was set explicitly (not the local default) and
+   * AOM_MAIL_FROM has an address. Limits per run, per journey and clock hour, per organization and UTC day, and an
+   * optional server-wide hourly cap (0 = none).
+   */
+  journeyMail: {
+    on: boolean;
+    ready: boolean;
+    perRun: number;
+    perJourneyHour: number;
+    perOrgDay: number;
+    serverPerHour: number;
+    contactStuckDays: number;
+  };
   migrateOnBoot: boolean;
   /** Run the boot data migrations (`orgs-2026-10`, ...) after the SQL migrations. */
   dataMigrations: boolean;
@@ -690,7 +716,8 @@ export function copyDomainOf(raw: string | undefined, publicOrigin: string, sche
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const e = EnvSchema.parse(resolveKeyFiles(env));
+  const raw = resolveKeyFiles(env);
+  const e = EnvSchema.parse(raw);
   // Production must not run on the fallback key kept in the database: a dump of the database alone would then hold the
   // key next to the data it protects (two-factor seeds, connected-account tokens, signed links).
   if (e.NODE_ENV === 'production' && !e.AOM_SECRET_KEY)
@@ -727,6 +754,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     },
     smtpUrl: e.AOM_SMTP_URL,
     mailFrom: e.AOM_MAIL_FROM,
+    journeyMail: {
+      on: e.AOM_JOURNEY_MAIL,
+      ready: e.AOM_JOURNEY_MAIL && !!raw.AOM_SMTP_URL?.trim() && !!senderOf(e.AOM_MAIL_FROM),
+      perRun: e.AOM_JOURNEY_MAIL_PER_RUN,
+      perJourneyHour: e.AOM_JOURNEY_MAIL_PER_JOURNEY_HOUR,
+      perOrgDay: e.AOM_JOURNEY_MAIL_PER_ORG_DAY,
+      serverPerHour: e.AOM_JOURNEY_MAIL_SERVER_PER_HOUR,
+      contactStuckDays: e.AOM_JOURNEY_CONTACT_STUCK_DAYS,
+    },
     migrateOnBoot: e.AOM_MIGRATE_ON_BOOT,
     dataMigrations: e.AOM_DATA_MIGRATIONS,
     secretKey: e.AOM_SECRET_KEY,
