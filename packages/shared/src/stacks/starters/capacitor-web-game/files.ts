@@ -29,6 +29,6 @@ export function webGameWriteSteps(): CreateStep[] {
 /** The Capacitor CLI runs with its telemetry off, every time. */
 export const CAP_ENV = { CAP_TELEMETRY_DISABLED: '1', CI: '1' } as const;
 
-export { WEB_GAME_CSP } from './scripts.ts';
 export * from './pins.ts';
+export { WEB_GAME_CSP } from './scripts.ts';
 export { SHELL_SCRIPT_ORDER } from './shell.ts';

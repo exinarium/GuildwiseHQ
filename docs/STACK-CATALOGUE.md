@@ -4,8 +4,8 @@ The list of starters a new project can begin from. It lives in one place, `packa
 the web app and the runner all import it. Nothing is copied. The catalogue holds facts and words only: no sign-in, no
 secret. The runner creates and starts a starter on the user's computer; the server never does.
 
-The twelve starters, in order: Next.js (`nextjs`), Astro (`astro`), Vite + React (`vite-react`), SvelteKit (`sveltekit`),
-Expo (`expo`), Django (`django`), FastAPI (`fastapi`), Rails (`rails`), Laravel (`laravel`), .NET web API
+The thirteen starters, in order: Next.js (`nextjs`), Astro (`astro`), Vite + React (`vite-react`), SvelteKit
+(`sveltekit`), Expo (`expo`), web game as a phone app (`capacitor-web-game`), Django (`django`), FastAPI (`fastapi`), Rails (`rails`), Laravel (`laravel`), .NET web API
 (`dotnet-webapi`), Go (`go`) and the empty repository (`empty`).
 
 ## How it relates to the toolchain
@@ -36,7 +36,7 @@ does not replace it. A starter is a framework on a runtime.
 | `parts` | What the project consists of, one short line each. |
 | `tools` | `{ tool, name, version }`: the runner tool id, the shown name and an exact version (`22.23.5`; no range, no `latest`). Empty only for `empty`. |
 | `create.steps` | Argument lists, never a shell string. `run` steps (`argv`, `cwd`: `parent` or `project`, optional `env`) and `write` steps (a file in the project). Placeholders: `{name}` the project folder, `{port}`. Every prompt is answered by flags. |
-| `create.pins` | The package versions the steps pin; each must appear in the command (`pkg@1.2.3`, `pkg==1.2.3`, `pkg=1.2.3` or `-v 1.2.3`). |
+| `create.pins` | The package versions the steps pin; each must appear in the command (`pkg@1.2.3`, `pkg==1.2.3`, `pkg=1.2.3` or `-v 1.2.3`) or as the exact version in a `package.json` that a `write` step writes (`dependencies` or `devDependencies`). |
 | `identify` | `runtime` (a `STACKS` id) and `allOf` rules: `file` (glob; a pattern without `/` matches the file name up to three folders down), `contains` (a file with a text), `dependency` (a name in `package.json`, `pyproject.toml`, `Gemfile`, `composer.json` or `go.mod`; a `pyproject.toml` rule also holds when the name is in `requirements.txt`), `empty`. All rules must hold. |
 | `start` | `http` (command, `{port}`, path, status 200, seconds to wait), `process` (still alive after N seconds) or `none` (the empty repository). |
 
@@ -50,6 +50,39 @@ does not replace it. A starter is a framework on a runtime.
 4. Add a fixture to `packages/shared/test/stack-catalogue.test.ts` and `apps/runner/test/stack-catalogue-runner.test.ts`.
 5. If the starter needs a tool or runtime the runner does not know, add it to `stacks.ts` first.
 6. Run the real test (below) for the new id.
+
+## `capacitor-web-game`
+
+A child's game made as a web page becomes an app for iPhone, iPad and Android that works without a network. The files
+of the starter are text in `packages/shared/src/stacks/starters/capacitor-web-game/` and become `write` steps; the
+native folders come from the pinned Capacitor CLI. How builders work on such a project is in the
+[web-game app playbook](WEB-GAME-APP-PLAYBOOK.md), which each project carries as `docs/PLAYBOOK.md`.
+
+| Field | Value |
+| --- | --- |
+| `tools` | Node.js `24.23.0` (the Capacitor 9 CLI needs Node.js 24; the other starters keep `22.23.5`) and pnpm `12.30.1`. The project also names Node.js in `.nvmrc` and `engines.node`, which the runner reads. |
+| `create.steps` | Write every text file (`.gitignore` first, so `node_modules/` and `www/` are never committed), then `pnpm install`, `node scripts/build-web.mjs`, `pnpm exec cap add android`, `pnpm exec cap add ios` and `node scripts/native-defaults.mjs`, all in the project. Every `cap` call runs with `CAP_TELEMETRY_DISABLED=1`. This starter installs inside its create steps, because `cap add` needs the native packages installed. |
+| `create.pins` | `@capacitor/core`, `cli`, `android`, `ios` `9.2.1`; `@capacitor/app`, `preferences` `9.0.3`; `@playwright/test` `1.65.0`; `@biomejs/biome` `2.6.6`; all exact in the written `package.json`, each older than the project's `minimumReleaseAge: 1440` (one day). |
+| `identify` | runtime `node`; `capacitor.config.json`, the dependency `@capacitor/core` and `game/index.html`. |
+| `start` | `node scripts/serve.mjs --build --port {port}` (HTTP 200 on `/`). |
+
+The project a person gets:
+
+- `game/`: the person's own files, kept as made. The build never changes them.
+- `shell/`: the app shell that runs in the page: saves mirrored to the device, sound that starts at the first touch and
+  stops in the background, safe areas, rotation, the Android back button (a pause screen, never a sudden exit), no
+  network and no links out, and the grown-up question, off by default.
+- `scripts/`, `tests/e2e/` (browser tests at 390×844, 844×390 and 820×1180), `android/`, `ios/`, `docs/PLAYBOOK.md`.
+- `www/` (ignored): the app's pages, assembled from `game/` and `shell/` with the content security policy, and with
+  any library the game loaded from the internet replaced by a local copy listed in `vendor.json`.
+
+Children's defaults: no advertising, analytics, sign-in, links out, purchases or data collection. No such package is a
+dependency, `scripts/check-defaults.mjs` refuses them and any address left in the shipped files, the Android manifest
+has no `INTERNET` permission and no backup, and the grown-up question stays off until a card turns it on.
+
+`pnpm run check` in the project runs the lint, the shell's unit tests, the web build, the defaults checks, the browser
+tests, the Android debug build, the iOS sync (the `ios/` folder must be committed in step) and the iPhone/iPad step,
+which reports "waiting for a Mac" on Linux: not a failure and not a pass.
 
 ## Re-verifying
 
@@ -65,6 +98,16 @@ PyPI, RubyGems, Packagist, NuGet and Go registries, `nodejs.org`, `go.dev`, `git
 AOM_STARTERS_REAL=1 pnpm --filter @aom/runner exec vitest run test/starters-real.test.ts
 AOM_STARTERS_ONLY=go,django   # only these ids
 AOM_STARTERS_ROOTS=/a:/b      # tool folders (default: the user-space toolchains folder)
+```
+
+The web-game starter has its own proof: the invented example game in `apps/runner/test/fixtures/web-game-example/`
+(pictures, a sound, saved progress and a library it loads from a CDN) goes through the starter and its whole check. It
+needs Node.js 24, the Android SDK with `platforms;android-37` at `ANDROID_HOME`, JDK 17 at `JAVA_HOME` and the npm,
+Google Maven and Gradle hosts.
+
+```
+AOM_WEB_GAME_REAL=1 AOM_WEB_GAME_NODE_BIN=/path/to/node-24/bin pnpm --filter @aom/runner exec vitest run test/web-game-real.test.ts
+AOM_WEB_GAME_OUT=/some/dir    # keeps the check output, the APK and the screenshots
 ```
 
 A failure names the starter id, the phase (tools, create step, identify, deps, start), the command and the last 8 KiB of

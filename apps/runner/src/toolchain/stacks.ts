@@ -224,7 +224,8 @@ const android: StackSpec = {
     // Capacitor keeps the numbers in variables.gradle (`compileSdkVersion = 37`), read through rootProject.ext
     const vars = readAll(repo, findFiles(repo, /(^|\/)variables\.gradle$/i));
     const all = `${text}\n${vars}`;
-    const minor = /compileSdk\s*\{\s*version\s*=\s*release\(\s*(\d+)\s*\)\s*\{\s*minorApiLevel\s*=\s*(\d+)/.exec(all);
+    const minor =
+      /compileSdk\s*\{\s*version\s*=\s*release\(\s*(\d+)\s*\)\s*\{\s*minorApiLevel\s*=\s*(\d+)/.exec(all);
     const api = minor ? `${minor[1]}.${minor[2]}` : /compileSdk(?:Version)?\s*(?:=\s*)?(\d+)/.exec(all)?.[1];
     const bt = /buildToolsVersion\s*(?:=\s*)?["']([\d.]+)["']/.exec(all)?.[1];
     return {

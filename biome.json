@@ -21,6 +21,7 @@
       "!benchmarks/review-defects/manifest.json",
       "!benchmarks/review-defects/results",
       "!scripts/plain-words/fixtures",
+      "!apps/runner/test/fixtures/web-game-example/game",
       "!.claude",
       "!.mcp.json",
       "!**/*.md",

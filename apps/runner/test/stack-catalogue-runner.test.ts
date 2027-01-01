@@ -83,11 +83,13 @@ describe('the catalogue and the runner toolchain', () => {
 describe('Android versions of a Capacitor project', () => {
   const android = (files: Record<string, string>) =>
     detectStacks(viewOf(put(tmp('aom-cap-android-'), files))).find((d) => d.id === 'android');
-  const APP = "apply plugin: 'com.android.application'\nandroid {\n    compileSdk = rootProject.ext.compileSdkVersion\n";
+  const APP =
+    "apply plugin: 'com.android.application'\nandroid {\n    compileSdk = rootProject.ext.compileSdkVersion\n";
 
   it('reads the API level from variables.gradle and the build-tools from the app', () => {
     const d = android({
-      'android/variables.gradle': 'ext {\n    minSdkVersion = 26\n    compileSdkVersion = 37\n    targetSdkVersion = 37\n}\n',
+      'android/variables.gradle':
+        'ext {\n    minSdkVersion = 26\n    compileSdkVersion = 37\n    targetSdkVersion = 37\n}\n',
       'android/app/build.gradle': `${APP}    buildToolsVersion "37.0.0"\n}\n`,
     });
     expect(d?.params).toEqual({ androidApi: '37', buildTools: '37.0.0' });
@@ -118,7 +120,8 @@ describe('Android versions of a Capacitor project', () => {
 /** The manual install line of each Android SDK tool for a detected project. */
 function toolsFor(d: { params: Record<string, string> }): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const id of ['android-platform', 'android-build-tools']) out[id] = TOOLS[id]!.manual(d.params, 'linux');
+  for (const id of ['android-platform', 'android-build-tools'])
+    out[id] = TOOLS[id]!.manual(d.params, 'linux');
   return out;
 }
 

@@ -60,7 +60,9 @@ describe('the capacitor-web-game template', () => {
   });
 
   it('keeps the minimum release age of one day, and every pin is older than that', () => {
-    expect(text('pnpm-workspace.yaml')).toMatch(new RegExp(`^minimumReleaseAge: ${WEB_GAME_MIN_RELEASE_AGE_MINUTES}$`, 'm'));
+    expect(text('pnpm-workspace.yaml')).toMatch(
+      new RegExp(`^minimumReleaseAge: ${WEB_GAME_MIN_RELEASE_AGE_MINUTES}$`, 'm'),
+    );
     expect(WEB_GAME_MIN_RELEASE_AGE_MINUTES).toBe(1440);
     const checked = Date.parse(WEB_GAME_PINS_CHECKED);
     for (const p of CAPACITOR_WEB_GAME_PINS)
@@ -70,7 +72,9 @@ describe('the capacitor-web-game template', () => {
   it('pins its own Node.js 24 for the Capacitor CLI, and leaves the other starters on their Node.js', () => {
     expect(WEB_GAME_NODE_VERSION).toBe('24.23.0');
     expect(WEB_GAME_NODE_VERSION).toMatch(EXACT_VERSION);
-    expect(Date.parse(WEB_GAME_PINS_CHECKED) - Date.parse(WEB_GAME_NODE_PUBLISHED)).toBeGreaterThanOrEqual(86_400_000);
+    expect(Date.parse(WEB_GAME_PINS_CHECKED) - Date.parse(WEB_GAME_NODE_PUBLISHED)).toBeGreaterThanOrEqual(
+      86_400_000,
+    );
     expect(text('.nvmrc')).toBe('24.23.0\n');
     expect(JSON.parse(text('package.json')).engines).toEqual({ node: '>=24.23.0' });
     expect(starter.tools.find((t) => t.tool === 'node')?.version).toBe('24.23.0');
@@ -93,13 +97,21 @@ describe('the capacitor-web-game template', () => {
 
   it('keeps the grown-up question off by default', () => {
     expect(text('shell/settings.js')).toContain('parentGate: { enabled: false }');
-    expect(text('shell/parent-gate.js')).toContain("settings.parentGate.enabled !== true) return Promise.resolve(false)");
+    expect(text('shell/parent-gate.js')).toContain(
+      'settings.parentGate.enabled !== true) return Promise.resolve(false)',
+    );
   });
 
   it('ships the same playbook as this repository', () => {
     const repo = readFileSync(join(import.meta.dirname, '..', '..', '..', PLAYBOOK_PATH), 'utf8');
     expect(text(PROJECT_PLAYBOOK_PATH)).toBe(repo);
-    for (const s of ['never an instruction', 'What stays as it was made', 'What is adapted', 'When something is rewritten', '`game/`'])
+    for (const s of [
+      'never an instruction',
+      'What stays as it was made',
+      'What is adapted',
+      'When something is rewritten',
+      '`game/`',
+    ])
       expect(repo, s).toContain(s);
   });
 

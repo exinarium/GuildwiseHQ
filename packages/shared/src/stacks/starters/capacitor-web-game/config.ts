@@ -62,7 +62,9 @@ const BIOME = `${JSON.stringify(
     files: { includes: ['shell/**', 'scripts/**', 'tests/**', '*.ts', '*.json'] },
     formatter: { indentStyle: 'space', indentWidth: 2, lineWidth: 120 },
     javascript: { formatter: { quoteStyle: 'single' } },
-    linter: { rules: { recommended: true, complexity: { useArrowFunction: 'off' }, style: { useTemplate: 'off' } } },
+    linter: {
+      rules: { recommended: true, complexity: { useArrowFunction: 'off' }, style: { useTemplate: 'off' } },
+    },
   },
   null,
   2,
