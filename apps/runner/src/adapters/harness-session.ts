@@ -60,6 +60,11 @@ export interface HarnessLaunch {
   /** quiet-approvals Rework 2: exact `host:port` entries reached by name, public addresses only. */
   publicEndpoints?: string[];
   /**
+   * The web fetches of a role without the `shell` tool (its shell runs only `aom`): any host at a public address on 80/443
+   * (`EgressProxyOptions.publicWeb`). Only with `aomOnlyShell`.
+   */
+  publicWeb?: boolean;
+  /**
    * The shift's local test services: exact loopback `host:port` entries (`testServiceDomain` form), kept apart from
    * `privateEndpoints`. Empty or absent: nothing is opened.
    */
@@ -173,6 +178,8 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
       ...(l.onDeny ? { onDeny: l.onDeny } : {}),
       ...(l.privateEndpoints?.length ? { privateEndpoints: l.privateEndpoints } : {}),
       ...(l.publicEndpoints?.length ? { publicEndpoints: l.publicEndpoints } : {}),
+      // never for a session whose shell runs more than `aom`: its commands would reach any public host
+      ...(l.publicWeb && l.aomOnlyShell ? { publicWeb: true } : {}),
       ...(l.testServices?.length ? { testServices: l.testServices } : {}),
       ...(l.proxyTest ?? {}),
     });

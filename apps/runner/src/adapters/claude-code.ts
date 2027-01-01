@@ -189,6 +189,14 @@ export function agentBoxAomOnly(i: { tools: string[]; chat: boolean; work: boole
   return i.ceo || !i.tools.includes('shell') || (i.chat && !i.work);
 }
 
+/**
+ * Whether a boxed session's own web fetches may reach any public host (the egress proxy's `publicWeb` mode): only a role with
+ * the `web` tool and without the `shell` tool, whose shell runs only `aom`. Every other session keeps the allow-list.
+ */
+export function agentBoxPublicWeb(i: { tools: string[]; aomOnlyShell: boolean }): boolean {
+  return i.aomOnlyShell && i.tools.includes('web') && !i.tools.includes('shell');
+}
+
 /** GWP-443: the backend part of a boxed session's environment (model pins only); the backend's credential never enters. */
 function boxedBackendSessionEnv(
   env: Record<string, string>,
@@ -3100,6 +3108,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         })
       : await (this.host.launch ?? launchInHarnessSandbox)({
           ...common,
+          ...(agentBoxPublicWeb({
+            tools: input.agent.permissions.allowedTools,
+            aomOnlyShell: !!s.aomOnlyShell,
+          })
+            ? { publicWeb: true }
+            : {}),
           // the install is bound by its real folder: start it by its checked real path
           cmd: { bin: bin.real, args: cmd.args, env: scopedClaudeEnv(cmd.env, access) },
         });
