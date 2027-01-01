@@ -313,6 +313,7 @@ import {
 } from './claude-backend.ts';
 import { LoginKeeper, realTimer } from './claude-login-keeper.ts';
 import {
+  agentBoxPermissions,
   agentEnv,
   buildCeoReadBoxSettings,
   buildCeoSettings,
@@ -2849,8 +2850,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             input.agent.roleKey,
             input.agent.isDevops,
           );
-    // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
-    if (box) delete settings.sandbox;
+    // the agent box is the boundary; Claude Code's own sandbox is off inside it (never nested), and only its file tools are fenced
+    if (box) {
+      delete settings.sandbox;
+      settings.permissions = agentBoxPermissions(settings.permissions);
+    }
     if (settings.sandbox)
       for (const d of shadowedWrites(settings.sandbox.filesystem, input.cwd))
         process.stderr.write(
@@ -3367,8 +3371,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
                   this.policy(chatInput, input.cwd, true),
                   input.sandbox,
                 );
-    // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
-    if (box) delete chatSettings.sandbox;
+    // the agent box is the boundary; Claude Code's own sandbox is off inside it (never nested), and only its file tools are fenced
+    if (box) {
+      delete chatSettings.sandbox;
+      chatSettings.permissions = agentBoxPermissions(chatSettings.permissions);
+    }
     if (input.work && chatSettings.sandbox)
       for (const d of shadowedWrites(chatSettings.sandbox.filesystem, input.cwd))
         process.stderr.write(

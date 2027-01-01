@@ -545,6 +545,8 @@ export interface ClaudeSettings {
     defaultMode: 'dontAsk';
     /** Absent for the workstation's DevOps engineer, which reads anywhere. */
     blockReadsOutsideWorkingDirectories?: true;
+    /** A session in the runner's agent box instead (`agentBoxPermissions`): only the file tools are fenced. */
+    blockFileToolReadsOutsideWorkingDirectories?: true;
     additionalDirectories: string[];
   };
   sandbox?: {
@@ -1265,6 +1267,17 @@ export function forRunnerBox(
     settings: { ...rest, permissions },
     launch: { permissions: { blockFileToolReadsOutsideWorkingDirectories: true } },
   };
+}
+
+/**
+ * The permissions of a Claude Code session in the runner's agent box, where Claude Code's own sandbox is off. As for an inner
+ * runner box (`forRunnerBox`): `blockReadsOutsideWorkingDirectories` would also bind the shell there and turn a compound
+ * `cd <dir> && git ...` into an ask, which `dontAsk` denies; the box fences the shell, so only the file tools are fenced. The
+ * settings of such a session are passed with `--settings`, where that key is read. Pure: returns a new object.
+ */
+export function agentBoxPermissions(p: ClaudeSettings['permissions']): ClaudeSettings['permissions'] {
+  const { blockReadsOutsideWorkingDirectories: _block, ...rest } = p;
+  return { ...rest, blockFileToolReadsOutsideWorkingDirectories: true };
 }
 
 /**

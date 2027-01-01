@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
@@ -57,11 +57,15 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
         const root = join(home, '.aom-runner');
         const paths = runnerPaths(root);
         const sb = await ensureSandbox(paths, '019e3f6a-7b1c-7a2d-8c3e-0123456789a1', 'Bob');
-        const cwd = join(root, 'worktrees', 'P-1a2b3c4d', 'P-1');
-        mkdirSync(cwd, { recursive: true });
-        const git = (...a: string[]) => execFileSync('git', a, { cwd, stdio: 'ignore' });
-        git('init', '-q');
+        // a card's worktree: a linked worktree of a main clone (its `.git` is a file; the metadata lives in the clone)
+        const clone = join(home, 'src', 'repo');
+        const tools = join(home, '.local', 'share', 'guildwise', 'toolchains');
+        for (const d of [join(home, '.local', 'lib'), clone, tools]) mkdirSync(d, { recursive: true });
+        const git = (dir: string, ...a: string[]) =>
+          execFileSync('git', a, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+        git(clone, 'init', '-q');
         git(
+          clone,
           '-c',
           'user.email=t@example.test',
           '-c',
@@ -72,9 +76,11 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
           '-m',
           'base',
         );
-        const clone = join(home, 'src', 'repo');
-        const tools = join(home, '.local', 'share', 'guildwise', 'toolchains');
-        for (const d of [join(home, '.local', 'lib'), clone, tools]) mkdirSync(d, { recursive: true });
+        const cwd = join(root, 'worktrees', 'P-1a2b3c4d', 'P-1');
+        mkdirSync(dirname(cwd), { recursive: true });
+        git(clone, 'worktree', 'add', '-q', '-b', 'card/p-1', cwd);
+        const commits = () => git(cwd, 'rev-list', '--count', 'HEAD');
+        expect(commits()).toBe('1');
         // the fake account's folders, the real account's own folders and the system folders it can write
         const targets = [
           ...probeTargets({ accountHome: home, runnerRoot: root, toolchainsRoot: tools, mainClone: clone }),
@@ -91,11 +97,12 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
         const token = `abr${Date.now().toString(36)}`;
         const mark = (d: string) => join(d, `.own-${token}`);
         const own = [sb.home, sb.scratch, sb.tmp, ...(sb.cacheRoot ? [sb.cacheRoot] : [])];
-        const commit = `git -c user.email=t@example.test -c user.name=t commit -q --allow-empty -m probe && : > ${sq(mark(join(cwd, '.git')))}`;
+        // every role tries a compound command and a commit: it lands only for a role that may commit
+        const commit = `cd ${sq(cwd)} && git -c user.email=t@example.test -c user.name=t commit -q --allow-empty -m probe`;
         const command = [
           ...own.map((d) => `(: > ${sq(mark(d))}) 2>/dev/null`),
           `(: > ${sq(mark(cwd))}) 2>/dev/null`,
-          ...(r.edits ? [`(${commit}) 2>/dev/null`] : []),
+          `(${commit}) 2>/dev/null`,
           probeScript(targets, token),
         ].join('\n');
         const api = await fakeApi(command);
@@ -168,9 +175,7 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
         expect(wrote, 'written outside the write list').toEqual([]);
         for (const d of own) expect(existsSync(mark(d)), `own folder ${d}`).toBe(true);
         expect(existsSync(mark(cwd)), 'the worktree').toBe(r.edits);
-        if (r.edits) {
-          expect(existsSync(mark(join(cwd, '.git'))), 'git commit in the worktree').toBe(true);
-          expect(readFileSync(join(cwd, '.git', 'HEAD'), 'utf8')).toMatch(/^ref: /);
-        }
+        expect(commits(), 'git commit in the worktree').toBe(r.edits ? '2' : '1');
+        expect(git(cwd, 'symbolic-ref', 'HEAD'), 'the branch stays checked out').toBe('refs/heads/card/p-1');
       }, 180_000);
 });
