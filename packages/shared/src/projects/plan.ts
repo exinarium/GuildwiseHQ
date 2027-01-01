@@ -5,6 +5,7 @@
  * there is no half-filled plan.
  */
 import { z } from 'zod';
+import { PLAN_AGE_BANDS } from '../bootstrap/upload.ts';
 import { CrewIdSchema } from '../crews/index.ts';
 import { scanReportForSecrets } from '../investigation/index.ts';
 import { remoteUrlError } from '../safe.ts';
@@ -142,10 +143,6 @@ export const PlanFirstCardSchema = z.strictObject({
 export type PlanFirstCard = z.infer<typeof PlanFirstCardSchema>;
 
 export const PLAN_MAX_FIRST_CARDS = 8;
-
-/** The ages a game from an upload is made for. */
-export const PLAN_AGE_BANDS = ['5_under', '6_8', '9_11'] as const;
-export type PlanAgeBand = (typeof PLAN_AGE_BANDS)[number];
 
 /** The plan of a project started from a web-game upload. */
 export const PlanUploadSchema = z.strictObject({

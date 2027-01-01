@@ -8,3 +8,4 @@ export * from './spec.ts';
 export * from './steps.ts';
 export * from './words.ts';
 export * from './upload-words.ts';
+export * from './upload.ts';
