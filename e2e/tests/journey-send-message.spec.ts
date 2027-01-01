@@ -254,21 +254,14 @@ test('review mode: the reviewer approves on the Desk and the message reaches the
   await row.click();
   await expect(row).toHaveAttribute('aria-current', 'true');
   const item = page.getByTestId('desk-item-pane').getByTestId('journey-message-desk-item');
-  const onDesk = await item.isVisible({ timeout: 15_000 }).catch(() => false);
-  expect.soft(onDesk, 'the Desk item shows the message to read').toBe(true);
+  await expect(item, 'the Desk item shows the message to read').toBeVisible({ timeout: 15_000 });
   const view = await (await api.get(`/api/journey-messages/${msg.id}`)).json();
   const hash = view.preview.contentHash as string;
-  if (onDesk) {
-    await expect(item.getByTestId('journey-message-to')).toHaveText(/\*\*\*@/);
-    await expect(item.getByTestId('journey-message-to')).not.toContainText(to);
-    await expect(item.getByTestId('journey-message-reply-to')).toHaveText(REPLY);
-    await expect(item.getByTestId('journey-message-link')).toContainText(LINK);
-    await item.getByTestId('journey-message-send').click();
-  } else {
-    // the rest of the flow is still checked: approve through the API the Desk would call
-    const sent = await api.post(`/api/journey-messages/${msg.id}/send`, { data: { contentHash: hash } });
-    expect(sent.status(), await sent.text()).toBe(200);
-  }
+  await expect(item.getByTestId('journey-message-to')).toHaveText(/\*\*\*@/);
+  await expect(item.getByTestId('journey-message-to')).not.toContainText(to);
+  await expect(item.getByTestId('journey-message-reply-to')).toHaveText(REPLY);
+  await expect(item.getByTestId('journey-message-link')).toContainText(LINK);
+  await item.getByTestId('journey-message-send').click();
   const mail = await waitForMail(to, 60_000);
   expect(mail.subject).toContain('Thanks Jane');
   const again = await api.post(`/api/journey-messages/${msg.id}/send`, { data: { contentHash: hash } });
