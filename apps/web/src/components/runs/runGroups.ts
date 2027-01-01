@@ -1,10 +1,16 @@
 import { isLiveRunState, type RunEnvironmentDto } from '@aom/shared';
 
+/** What grouping needs of a run. */
+export type GroupableRun = Pick<
+  RunEnvironmentDto,
+  'id' | 'workstationId' | 'purpose' | 'cardId' | 'sources' | 'state' | 'createdAt'
+>;
+
 /**
  * Tries of the same thing: the same computer, purpose, card and branches. The origin is left out on purpose: a Try again
  * of a try of the run steps starts as a branch run, and both belong to one group.
  */
-export const runGroupKey = (e: RunEnvironmentDto): string =>
+export const runGroupKey = (e: GroupableRun): string =>
   [
     e.workstationId,
     e.purpose,
@@ -16,9 +22,9 @@ export const runGroupKey = (e: RunEnvironmentDto): string =>
   ].join('#');
 
 /** One entry of a run list: the environment shown, and the earlier ended tries under it (newest first). */
-export type RunEntry = { env: RunEnvironmentDto; older: RunEnvironmentDto[] };
+export type RunEntry<T extends GroupableRun = RunEnvironmentDto> = { env: T; older: T[] };
 
-const newestFirst = (a: RunEnvironmentDto, b: RunEnvironmentDto) =>
+const newestFirst = (a: GroupableRun, b: GroupableRun) =>
   Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
@@ -26,15 +32,15 @@ const newestFirst = (a: RunEnvironmentDto, b: RunEnvironmentDto) =>
  * newest live run of that group. With no live run, the newest ended try is the entry and the rest are its earlier tries.
  * Entries are newest first.
  */
-export function groupRuns(envs: readonly RunEnvironmentDto[]): RunEntry[] {
-  const byKey = new Map<string, RunEnvironmentDto[]>();
+export function groupRuns<T extends GroupableRun>(envs: readonly T[]): RunEntry<T>[] {
+  const byKey = new Map<string, T[]>();
   for (const e of envs) {
     const k = runGroupKey(e);
     const list = byKey.get(k);
     if (list) list.push(e);
     else byKey.set(k, [e]);
   }
-  const entries: RunEntry[] = [];
+  const entries: RunEntry<T>[] = [];
   for (const list of byKey.values()) {
     const sorted = [...list].sort(newestFirst);
     const live = sorted.filter((e) => isLiveRunState(e.state));
@@ -44,7 +50,7 @@ export function groupRuns(envs: readonly RunEnvironmentDto[]): RunEntry[] {
         entries.push({ env: e, older: i === 0 ? ended : [] });
       });
     } else if (ended.length > 0) {
-      entries.push({ env: ended[0] as RunEnvironmentDto, older: ended.slice(1) });
+      entries.push({ env: ended[0] as T, older: ended.slice(1) });
     }
   }
   return entries.sort((a, b) => newestFirst(a.env, b.env));

@@ -117,15 +117,7 @@ function WhereBody({ project }: { project: FrameProject }) {
     : [];
   const vm = whereItRuns({
     projectKey: project.key,
-    runs: (runs.data ?? []).map((r) => ({
-      purpose: r.purpose,
-      cardRef: r.cardRef,
-      state: r.state,
-      expiresAt: r.expiresAt,
-      lastError: r.lastError,
-      createdAt: r.createdAt,
-      id: r.id,
-    })),
+    runs: runs.data ?? [],
     hasStartSteps: !!plan.data?.projectPlan,
     sites,
     copies: Array.isArray(copies.data) ? copies.data : [],

@@ -1,4 +1,5 @@
 import type { CopyAddressDto } from '@aom/shared';
+import { type GroupableRun, groupRuns } from '../../components/runs/runGroups.ts';
 import { addressOf } from './copies.ts';
 import { W } from './words.ts';
 
@@ -8,14 +9,11 @@ export interface Chip {
   tone: ChipTone;
 }
 
-export interface WhereRun {
-  purpose: string;
+/** A run of the project; repeated tries of the same thing (see groupRuns) make one row. */
+export interface WhereRun extends GroupableRun {
   cardRef: string | null;
-  state: string;
   expiresAt: string | null;
   lastError: string | null;
-  createdAt?: string;
-  id?: string;
 }
 
 /** A site of the project (an environment with the role test or live), flattened by the page from the setup and status. */
@@ -61,7 +59,7 @@ const firstLine = (s: string | null) => (s ? (s.split('\n')[0] ?? '').slice(0, 3
 
 function copyRows(runs: WhereRun[], copies: CopyAddressDto[]): CopyRowVm[] {
   const rows: CopyRowVm[] = [];
-  for (const r of runs) {
+  for (const { env: r } of groupRuns(runs)) {
     const state = STARTING.has(r.state)
       ? 'starting'
       : RUNNING.has(r.state)
@@ -80,7 +78,7 @@ function copyRows(runs: WhereRun[], copies: CopyAddressDto[]): CopyRowVm[] {
           ? W.copyStarting
           : null;
     rows.push({
-      key: r.id ?? `${r.cardRef ?? 'starter'}-${r.createdAt ?? rows.length}`,
+      key: r.id,
       ref: r.cardRef,
       state,
       reason,
@@ -112,7 +110,7 @@ export function whereItRuns(i: {
 }): { cards: PlaceCardVm[]; everLive: boolean } {
   const on = i.computers.length > 0 ? i.computers.join(' and ') : 'your computer';
   const rows = copyRows(i.runs, i.copies);
-  const newest = [...i.runs].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))[0];
+  const newest = [...i.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const hasStarter = i.copies.some((c) => c.kind === 'starter' && c.state !== 'empty');
   const ready = i.hasStartSteps || hasStarter;
   const copiesChip: Chip =
