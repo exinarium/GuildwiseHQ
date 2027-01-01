@@ -202,9 +202,10 @@ export function renderHandoffs(
 const normalizeNote = (s: string): string => s.trim().replace(/\s+/g, ' ');
 
 /**
- * The thread with each handoff told once: a thread message of kind `handoff` whose text is a handoff printed in full
- * under "Previous handoffs" becomes a one-line pointer to it. A cut thread copy matches when the note starts with it.
- * Thread handoffs whose handoff is only shortened to one line there stay in full.
+ * The thread with each handoff told once: a trusted thread message of any kind (`handoff`, `review`, `test`, ...)
+ * whose text is a handoff printed in full under "Previous handoffs" becomes a one-line pointer to it. A cut thread copy
+ * matches when the note starts with it. Thread copies of a handoff only shortened to one line there stay in full, and
+ * an outside (untrusted) message is never replaced.
  */
 export function threadWithoutShownHandoffs<
   T extends {
@@ -219,7 +220,7 @@ export function threadWithoutShownHandoffs<
   const notes = shownInFull.map(normalizeNote).filter(Boolean);
   if (notes.length === 0) return [...thread];
   return thread.map((m) => {
-    if (m.kind !== 'handoff' || m.untrusted) return m;
+    if (m.untrusted) return m;
     const body = normalizeNote(m.cut ? m.body.replace(/\.\.\.$/, '') : m.body);
     if (!body) return m;
     const shown = notes.some((n) => (m.cut ? n.startsWith(body) : n === body));
@@ -228,8 +229,8 @@ export function threadWithoutShownHandoffs<
 }
 
 /** The one line that stands for a thread handoff printed in full under "Previous handoffs". */
-export function shownHandoffLine(m: { authorName: string; at: string }): string {
-  return `- ${oneLineText(m.authorName, 80)} (handoff, ${m.at}): shown in full under Previous handoffs.`;
+export function shownHandoffLine(m: { authorName: string; kind: string; at: string }): string {
+  return `- ${oneLineText(m.authorName, 80)} (${oneLineText(m.kind, 40)}, ${m.at}): shown in full under Previous handoffs.`;
 }
 
 /** Feed cards (M5): topic, description, window, preferred sites, maximum number of items, seen-list, candidates and taste rules. */

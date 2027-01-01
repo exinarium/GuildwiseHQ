@@ -165,12 +165,32 @@ describe('handoffs once: the thread copy of a handoff shown in full is a pointer
     expect(threadWithoutShownHandoffs([cut], [NOTE])[0]).toMatchObject({ shownAbove: true });
   });
 
-  it('keeps a thread handoff that does not match, an outside message and other kinds in full', () => {
+  it('keeps a thread message that does not match and an outside message in full', () => {
     const other = { authorName: 'Brian', kind: 'handoff', body: 'Something else.', at: 'x' };
-    const comment = { authorName: 'Brian', kind: 'comment', body: NOTE, at: 'x' };
+    const otherReview = { authorName: 'Alan', kind: 'review', body: 'Something else.', at: 'x' };
     const outside = { authorName: 'Eve', kind: 'handoff', body: NOTE, at: 'x', untrusted: true };
-    const out = threadWithoutShownHandoffs([other, comment, outside], [NOTE]);
+    const out = threadWithoutShownHandoffs([other, otherReview, outside], [NOTE]);
     expect(out.some((m) => 'shownAbove' in m)).toBe(false);
+  });
+
+  it('replaces the thread copy of a review or test handoff shown in full (any trusted kind)', () => {
+    const review = { authorName: 'Alan', kind: 'review', body: NOTE, at: 'x' };
+    const test = { authorName: 'Tess', kind: 'test', body: NOTE, at: 'y' };
+    const out = threadWithoutShownHandoffs([review, test], [NOTE]);
+    expect(out.every((m) => m.shownAbove === true)).toBe(true);
+  });
+
+  it('tells a review handoff once in the prompt, with a pointer naming its kind', () => {
+    const b = brief();
+    const reviewBrief = {
+      ...b,
+      handoffs: [{ ...b.handoffs[0], stage: 'pre_review', agentName: 'Alan', outcome: 'approve' }],
+      thread: [{ authorName: 'Alan', kind: 'review', body: NOTE, at: '2027-01-01T10:00:00.000Z' }],
+    } as never;
+    const prompt = renderShiftPrompt(reviewBrief);
+    expect(count(prompt, 'Planned the work.')).toBe(1);
+    expect(prompt).toContain(NOTE);
+    expect(prompt).toContain('- Alan (review, 2027-01-01T10:00:00.000Z): shown in full under Previous handoffs.');
   });
 
   it('keeps the thread copy when the handoff is only a one-liner under Previous handoffs', () => {
