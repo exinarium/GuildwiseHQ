@@ -446,7 +446,9 @@ describe('a tester working in a test environment', () => {
     expect(seen.envId).toBe(envId);
     expect(seen.forwards).toContain(`${port}=`);
     expect(seen.http).toContain('app:/hello');
-    const note = adapter.inputs[0]?.instructionsMarkdown ?? '';
+    // the environment (ports, URLs, suites) is a per-shift note: it opens the first message
+    const note = adapter.inputs[0]?.prompt ?? '';
+    expect(adapter.inputs[0]?.instructionsMarkdown ?? '').not.toContain(`http://localhost:${port}/`);
     expect(note).toContain('## Environment');
     expect(note).toContain('aom-env --timeout');
     expect(note).toContain(`http://localhost:${port}/`);
