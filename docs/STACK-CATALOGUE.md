@@ -80,6 +80,12 @@ Children's defaults: no advertising, analytics, sign-in, links out, purchases or
 dependency, `scripts/check-defaults.mjs` refuses them and any address left in the shipped files, the Android manifest
 has no `INTERNET` permission and no backup, and the grown-up question stays off until a card turns it on.
 
+Store check: `pnpm run check:store` (and the step "Store check" of `pnpm run check`, after Android) runs
+`scripts/store-check.mjs` over the built app on Linux without a network. It writes `build/store-check/` (`report.txt`,
+`findings.json`, and draft answers for Apple's App Privacy and Google Play's Data safety forms). Its rules, each with
+its store rule, source address and read date, are data in `store-check/rules.json` (made from
+`store-rules.ts`). The stores decide; passing the check is no promise of acceptance.
+
 `pnpm run check` in the project runs the lint, the shell's unit tests, the web build, the defaults checks, the browser
 tests, the Android debug build, the iOS sync (the `ios/` folder must be committed in step) and the iPhone/iPad step,
 which reports "waiting for a Mac" on Linux: not a failure and not a pass.

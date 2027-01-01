@@ -8,6 +8,7 @@ import { WEB_GAME_PLAYBOOK } from './docs.ts';
 import { PROJECT_PLAYBOOK_PATH } from './pins.ts';
 import { SCRIPT_FILES } from './scripts.ts';
 import { SHELL_FILES } from './shell.ts';
+import { STORE_CHECK_FILES } from './store-check.ts';
 import { TEST_FILES } from './tests.ts';
 
 export const CAPACITOR_WEB_GAME_FILES: Readonly<Record<string, string>> = {
@@ -15,6 +16,7 @@ export const CAPACITOR_WEB_GAME_FILES: Readonly<Record<string, string>> = {
   ...SHELL_FILES,
   ...SCRIPT_FILES,
   ...TEST_FILES,
+  ...STORE_CHECK_FILES,
   [PROJECT_PLAYBOOK_PATH]: WEB_GAME_PLAYBOOK,
 };
 
@@ -32,3 +34,4 @@ export const CAP_ENV = { CAP_TELEMETRY_DISABLED: '1', CI: '1' } as const;
 export * from './pins.ts';
 export { WEB_GAME_CSP } from './scripts.ts';
 export { SHELL_SCRIPT_ORDER } from './shell.ts';
+export * from './store-rules.ts';
