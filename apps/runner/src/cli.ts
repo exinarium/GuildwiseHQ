@@ -30,6 +30,7 @@ import { withLock } from './adapters/claude-auth.ts';
 import { removeAccountCopiesLocked } from './adapters/login-copies.ts';
 import { fixPlatformOf, readOsRelease, startAppApiFromLink } from './app-api/link.ts';
 import { pairForApp } from './app-api/pair.ts';
+import { registerAppleCommands } from './apple/cli.ts';
 import {
   type AppsConnectOptions,
   appProviderOf,
@@ -2583,6 +2584,7 @@ export function buildProgram(): Command {
     .option(...dataDirOpt)
     .action(backendSet);
   registerSetupCommand(program);
+  registerAppleCommands(program);
   return program;
 }
 
