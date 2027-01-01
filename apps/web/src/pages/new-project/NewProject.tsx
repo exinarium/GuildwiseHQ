@@ -3,9 +3,9 @@
  * the plan is kept as a draft and nothing is created until "Start the project".
  */
 import { PLAN_STARTING_POINTS, type PlanDraftDto, type PlanSource, withCeoName } from '@aom/shared';
-import { Check, Circle, FolderLock } from 'lucide-react';
+import { Check, Circle, FolderLock, Upload } from 'lucide-react';
 import { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client.ts';
 import {
   useAnswerPlanQuestion,
@@ -28,6 +28,9 @@ import {
 import { useCanManageOrg } from '../../lib/orgRole.ts';
 import { BringIn } from './BringIn.tsx';
 import { B_TILE } from './bring-in-words.ts';
+import { GameDrop } from './GameDrop.tsx';
+import { GameSummary } from './GameSummary.tsx';
+import { G_TILE, G_TILE_LINE } from './game-words.ts';
 import { PlanView } from './PlanView.tsx';
 import { StarterPick } from './StarterPick.tsx';
 import {
@@ -73,6 +76,30 @@ function PlanFlow() {
   const [redrafting, setRedrafting] = useState(false);
   const [bringing, setBringing] = useState(false);
   const [picking, setPicking] = useState(false);
+  // "I already have it as a web page": S2 (choose files) and S3 (the summary, `?upload=<id>` so a reload comes back).
+  const [gameDrop, setGameDrop] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const uploadId = params.get('upload');
+  const showUpload = (id: string | null) => {
+    setGameDrop(false);
+    setParams(id ? { upload: id } : {});
+  };
+  if (gameDrop)
+    return (
+      <Shell>
+        <GameDrop uploadId={uploadId} onUploaded={showUpload} onBack={() => setGameDrop(false)} />
+      </Shell>
+    );
+  if (uploadId)
+    return (
+      <Shell>
+        <GameSummary
+          uploadId={uploadId}
+          onAddMore={() => setGameDrop(true)}
+          onStartOver={() => showUpload(null)}
+        />
+      </Shell>
+    );
   if (draft.isPending) return <PageSkeleton />;
   if (draft.isError) return <ErrorBox error={draft.error} onRetry={() => draft.refetch()} />;
   const d = draft.data;
@@ -105,6 +132,7 @@ function PlanFlow() {
         onDone={() => setRedrafting(false)}
         onBringIn={() => setBringing(true)}
         onPickStarter={() => setPicking(true)}
+        onWebGame={() => setGameDrop(true)}
       />
     );
   else if (d.state === 'started') return <Navigate to="/projects" replace />;
@@ -112,6 +140,11 @@ function PlanFlow() {
   else if (d.state === 'question') body = <Question draft={d} />;
   else if (d.state === 'failed') body = <Failed draft={d} />;
   else body = <PlanView draft={d} onRedraft={() => setRedrafting(true)} />;
+  return <Shell>{body}</Shell>;
+}
+
+/** The frame of every `/new` screen: Save and close, the screen, the link to the plain form. */
+function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-4 sm:p-6" data-testid="new-project">
       <div className="flex justify-end">
@@ -119,7 +152,7 @@ function PlanFlow() {
           {W_SAVE_CLOSE}
         </ButtonLink>
       </div>
-      {body}
+      {children}
       <p className="text-sm text-muted">
         <Link
           to="/projects?new=1"
@@ -162,11 +195,13 @@ function Describe({
   onDone,
   onBringIn,
   onPickStarter,
+  onWebGame,
 }: {
   draft: PlanDraftDto | null | undefined;
   onDone: () => void;
   onBringIn: () => void;
   onPickStarter: () => void;
+  onWebGame: () => void;
 }) {
   const { send, busy, error } = useSendPlanSource(draft, onDone);
   const ceoName = useCeoName();
@@ -209,6 +244,17 @@ function Describe({
       )}
       <p className="text-xs font-semibold tracking-wide text-subtle uppercase">{W_START_FROM}</p>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="plan-tiles">
+        <Button
+          variant="secondary"
+          disabled={busy}
+          onClick={onWebGame}
+          className="col-span-2 sm:col-span-1"
+          title={G_TILE_LINE}
+          data-testid="plan-tile-web-game"
+        >
+          <Upload aria-hidden className="size-4" />
+          {G_TILE}
+        </Button>
         {PLAN_STARTING_POINTS.map((p) => (
           <Button
             key={p}

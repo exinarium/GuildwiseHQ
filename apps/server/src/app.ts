@@ -124,6 +124,7 @@ import { discoveryRoutes } from './routes/discovery.ts';
 import { documentRoutes } from './routes/documents.ts';
 import { formRoutes } from './routes/forms.ts';
 import { formsOfflineRoutes } from './routes/forms-offline.ts';
+import { gameUploadRoutes } from './routes/game-uploads.ts';
 import { governanceRoutes } from './routes/governance.ts';
 import { graphRoutes } from './routes/graph.ts';
 import { healthRoutes } from './routes/health.ts';
@@ -782,6 +783,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(deviceRoutes(ctx));
   await app.register(watchRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
+  await app.register(gameUploadRoutes(ctx));
   await app.register(formRoutes(ctx));
   await app.register(publicFormAdminRoutes(ctx));
   await app.register(publicFormRoutes(ctx, { webRoot: () => (config.serveWeb ? webDistDir(config) : null) }));

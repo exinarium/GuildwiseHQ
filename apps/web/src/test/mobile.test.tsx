@@ -256,6 +256,6 @@ describe('mobile intake', () => {
     expect(submit.className).toContain('max-md:w-full');
     expect(submit.className).toContain('h-11');
     wrap(<NewCardFiles files={[]} onChange={() => undefined} />);
-    expect(screen.getByTestId('new-card-file-input').getAttribute('accept')).toContain('image/*');
+    expect(screen.getByTestId('new-card-file-input').getAttribute('accept')).toContain('image/jpeg');
   });
 });

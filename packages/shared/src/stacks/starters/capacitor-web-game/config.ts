@@ -23,10 +23,11 @@ const PACKAGE_JSON = `${JSON.stringify(
     engines: { node: `>=${WEB_GAME_NODE_VERSION}` },
     gameApp: { orientation: 'any' },
     scripts: {
-      lint: 'biome check shell scripts tests',
-      'test:unit': 'node --test "shell/test/*.test.mjs"',
+      lint: 'biome check shell scripts tests store-check/test',
+      'test:unit': 'node --test "shell/test/*.test.mjs" "store-check/test/*.test.mjs"',
       'build:web': 'node scripts/build-web.mjs',
       'check:defaults': 'node scripts/check-defaults.mjs',
+      'check:store': 'node scripts/build-web.mjs && node scripts/store-check.mjs',
       'test:browser': 'playwright test',
       'android:debug': 'node scripts/android.mjs debug',
       'ios:sync': 'node scripts/ios.mjs sync',
@@ -59,7 +60,7 @@ const CAPACITOR_CONFIG = `${JSON.stringify(
 
 const BIOME = `${JSON.stringify(
   {
-    files: { includes: ['shell/**', 'scripts/**', 'tests/**', '*.ts', '*.json'] },
+    files: { includes: ['shell/**', 'scripts/**', 'tests/**', 'store-check/test/**', '*.ts', '*.json'] },
     formatter: { indentStyle: 'space', indentWidth: 2, lineWidth: 120 },
     javascript: { formatter: { quoteStyle: 'single' } },
     linter: {
@@ -195,13 +196,19 @@ for children: no ads, no analytics, no sign-in, no links out, no purchases and n
 ## Checks
 
 \`pnpm run check\` runs the lint, the unit tests, the web build, the defaults checks, the browser tests, the Android
-debug build, the iOS sync and the iPhone/iPad step. Without a Mac the last one says "waiting for a Mac"; that is not a
+debug build, the store check, the iOS sync and the iPhone/iPad step. Without a Mac the last one says "waiting for a Mac"; that is not a
 failure.
 
 The Android build needs what Capacitor 9 needs: JDK 21 (\`JAVA_HOME\`) and the Android SDK (\`ANDROID_HOME\`) with the
 platform that \`android/variables.gradle\` names, \`platforms;android-37.0\`. The Android step checks for both first and
 names the one that is missing. Gradle does not read the \`*_proxy\` variables: behind a proxy, pass it with
 \`JAVA_TOOL_OPTIONS\`.
+
+\`pnpm run check:store\` builds the web part and runs the store check on its own: it reads the app's files and says
+in plain words what would stop or endanger the app in a children's category of the App Store or Google Play, with
+draft answers for the stores' privacy forms, in \`build/store-check/\`. See \`store-check/README.md\`.
+
+The App Store and Google Play decide whether an app is accepted. Passing this check is no promise that they will accept this app.
 
 The app id \`com.example.webgame\` in \`capacitor.config.json\` is a placeholder; the real id is set when the app is
 prepared for the stores.

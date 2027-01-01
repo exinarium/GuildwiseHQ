@@ -1,4 +1,4 @@
-import type { CardAttachmentDto, WorkstationDto } from '@aom/shared';
+import { ATTACHMENT_ACCEPT, type CardAttachmentDto, type WorkstationDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -171,6 +171,18 @@ describe('the attachments section of a card', () => {
       </QueryClientProvider>,
     );
     expect(container.querySelector('[data-testid="attachments"]')).toBeNull();
+  });
+});
+
+describe('what the card attachment pickers offer', () => {
+  it('offers exactly the types the server accepts, and no audio or video', () => {
+    wrap(<AttachmentsPanel cardId={CARD} attachments={[]} canAttach />);
+    wrap(<NewCardFiles files={[]} onChange={() => undefined} />);
+    for (const id of ['attachment-input', 'new-card-file-input']) {
+      const accept = screen.getByTestId(id).getAttribute('accept') ?? '';
+      expect(accept).toBe(ATTACHMENT_ACCEPT);
+      expect(accept).not.toMatch(/audio\/|video\//);
+    }
   });
 });
 

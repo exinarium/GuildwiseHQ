@@ -603,7 +603,8 @@ describe('new project: start from a catalogue stack', () => {
   it('offers the stack button outside the nine tiles and lists every catalogue starter by name', async () => {
     mount();
     const tiles = await screen.findByTestId('plan-tiles');
-    expect(within(tiles).getAllByRole('button')).toHaveLength(9);
+    // nine starting points and existing code, plus "I already have it as a web page"
+    expect(within(tiles).getAllByRole('button')).toHaveLength(10);
     const pick = screen.getByTestId('plan-pick-stack');
     expect(tiles.contains(pick)).toBe(false);
     await userEvent.click(pick);

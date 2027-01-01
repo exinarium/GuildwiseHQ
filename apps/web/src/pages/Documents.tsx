@@ -1,5 +1,5 @@
 import {
-  ATTACHMENT_KINDS,
+  ATTACHMENT_ACCEPT,
   DOCUMENT_KINDS,
   DOCUMENT_STATUSES,
   type DocumentDto,
@@ -63,10 +63,6 @@ const STATUS_TONE = {
   handed_off: 'brand',
   archived: 'neutral',
 } as const;
-
-const ACCEPT = Object.keys(ATTACHMENT_KINDS)
-  .map((e) => `.${e}`)
-  .join(',');
 
 /** "Awaiting approval" or "Rejected" on a document filed by a shift; nothing for other documents. */
 export function ApprovalBadge({ doc }: { doc: DocumentDto }) {
@@ -314,7 +310,7 @@ function UploadDialog({
           <input
             id={fileId}
             type="file"
-            accept={ACCEPT}
+            accept={ATTACHMENT_ACCEPT}
             onChange={(e) => pick(e.target.files?.[0] ?? null)}
             className={`${inputCls} file:mr-3 file:rounded-control file:border-0 file:bg-sunken file:px-3 file:py-1.5`}
           />

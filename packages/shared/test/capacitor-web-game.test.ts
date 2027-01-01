@@ -44,9 +44,9 @@ describe('the capacitor-web-game template', () => {
     expect(pkg && pkg.kind === 'write' && JSON.parse(pkg.text).name).toBe('star-pond');
   });
 
-  it('holds no web address except in the reviewed allow list', () => {
+  it('holds no web address except in the reviewed allow list and the store rules with their sources', () => {
     for (const [p, t] of Object.entries(files))
-      if (p !== 'url-allow.json') expect(t, p).not.toMatch(/https?:\/\//);
+      if (p !== 'url-allow.json' && p !== 'store-check/rules.json') expect(t, p).not.toMatch(/https?:\/\//);
   });
 
   it('pins exactly the listed packages, all exact, with the pinned pnpm', () => {
