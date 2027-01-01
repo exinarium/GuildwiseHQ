@@ -9,6 +9,7 @@ import { useProjectWorkflows } from '../api/queries/project-workflows.ts';
 import { HookTriggerPanel } from '../components/journeys/HookTriggerPanel.tsx';
 import { StartInstanceDialog } from '../components/journeys/StartInstanceDialog.tsx';
 import { StepEditor } from '../components/journeys/StepEditor.tsx';
+import { UploadScanSetting, UploadScanWarning } from '../components/journeys/UploadScan.tsx';
 import {
   Button,
   Callout,
@@ -183,7 +184,18 @@ export function JourneyDesigner() {
             onChange={(e) => edit({ ...def, description: e.target.value })}
           />
         </div>
+        <div className="sm:col-span-2">
+          <UploadScanSetting
+            checked={def.requires?.uploadScan === true}
+            disabled={!canEdit}
+            onChange={(on) => {
+              const { requires: _drop, ...rest } = def;
+              edit(on ? { ...rest, requires: { uploadScan: true } } : rest);
+            }}
+          />
+        </div>
       </div>
+      <UploadScanWarning warnings={q.data?.warnings ?? []} />
       <ol className="flex flex-col gap-4" data-testid="journey-steps">
         {def.steps.map((s, i) => (
           <StepEditor

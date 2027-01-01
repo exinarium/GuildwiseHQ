@@ -45,6 +45,21 @@ export interface StorageConnector {
     ref: { path: string; providerId?: string },
     signal: AbortSignal,
   ): Promise<'deleted' | 'not_found'>;
+  /**
+   * Opens one file that `put` returned, for reading, confined to the destination's base before any I/O (the same rule
+   * as deleteFile). 'not_found' when it is not there. Never a folder or a link, never a path outside the base. Never
+   * writes to the storage. Throws a typed StorageError otherwise.
+   */
+  openRead(
+    ref: { path: string; providerId?: string },
+    signal: AbortSignal,
+  ): Promise<ReadHandle | 'not_found'>;
+}
+
+/** An opened stored file: the size the storage reports (-1 when unknown) and its bytes. */
+export interface ReadHandle {
+  size: number;
+  stream: ReadableStream<Uint8Array>;
 }
 
 /** A short-lived upload grant for the public browser (GWP-147). `url` and `cancelUrl` are secrets. */

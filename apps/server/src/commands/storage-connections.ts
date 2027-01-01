@@ -428,13 +428,14 @@ export async function applyStorageReport(
   for (const h of list) {
     await exec(
       ctx.pool,
-      `INSERT INTO storage_connection_health (connection_id, state, error_code, message, checked_at, last_ok_at)
+      `INSERT INTO storage_connection_health (connection_id, state, error_code, message, checked_at, last_ok_at, scan_state)
        SELECT c.id, $2::text, $3::text, $4::text, $5::timestamptz,
-              CASE WHEN $2::text='connected' THEN $5::timestamptz ELSE NULL END
+              CASE WHEN $2::text='connected' THEN $5::timestamptz ELSE NULL END, $7::text
          FROM storage_connections c WHERE c.id=$1 AND c.workstation_id=$6 AND c.status='active'
        ON CONFLICT (connection_id) DO UPDATE SET state=EXCLUDED.state, error_code=EXCLUDED.error_code,
          message=EXCLUDED.message, checked_at=EXCLUDED.checked_at,
-         last_ok_at=COALESCE(EXCLUDED.last_ok_at, storage_connection_health.last_ok_at)`,
+         last_ok_at=COALESCE(EXCLUDED.last_ok_at, storage_connection_health.last_ok_at),
+         scan_state=EXCLUDED.scan_state`,
       [
         h.connectionId,
         h.state,
@@ -442,6 +443,8 @@ export async function applyStorageReport(
         clip(h.message, 300),
         new Date(h.checkedAt),
         workstationId,
+        // An older runner reports no scan state: unknown, which the scan-required warning treats as not on.
+        h.scan ?? null,
       ],
     );
   }

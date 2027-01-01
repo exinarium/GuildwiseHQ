@@ -62,6 +62,7 @@ export * from './schedules.ts';
 export * from './sessions.ts';
 export * from './setup.ts';
 export * from './shifts.ts';
+export * from './submission-view.ts';
 export * from './testing.ts';
 export * from './threads.ts';
 export * from './tools.ts';

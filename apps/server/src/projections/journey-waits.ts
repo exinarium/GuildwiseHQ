@@ -310,6 +310,32 @@ export const journeyWaitProjectors: Record<string, Projector> = {
     );
   },
 
+  /** The "Opened" list of a run (docs/investigations/APP-5, 4.4): ids, action and outcome only. */
+  FormSubmissionOpened: async (tx, e) => {
+    const p = ev<'FormSubmissionOpened'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO form_submission_openings (event_seq, org_id, instance_id, submission_id, actor_kind, actor_id,
+         shift_id, wait_id, action, outcome, file_id, field_id, at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`,
+      [
+        e.seq.toString(),
+        e.scope.orgId,
+        p.instanceId,
+        p.submissionId,
+        e.actor.kind,
+        String(e.actor.id ?? ''),
+        p.shiftId ?? null,
+        p.waitId ?? null,
+        p.action,
+        p.outcome,
+        p.fileId ?? null,
+        p.fieldId ?? null,
+        e.createdAt,
+      ],
+    );
+  },
+
   JourneyHookTriggerDisabled: async (tx, e) => {
     const p = ev<'JourneyHookTriggerDisabled'>(e).payload;
     await exec(tx, `UPDATE journey_hook_triggers SET enabled=false WHERE id=$1`, [p.triggerId]);

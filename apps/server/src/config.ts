@@ -247,6 +247,20 @@ const EnvSchema = z.object({
     .max(STORAGE_HARD_MAX_FILE_BYTES)
     .default(STORAGE_MAX_FILE_BYTES),
   AOM_STORAGE_MAX_IN_FLIGHT: z.coerce.number().int().min(1).max(1000).default(20),
+  /** Reading a form submission at a journey gate (docs/investigations/APP-5, 4.4): the read and inline limits. */
+  AOM_SUBMISSION_VIEW_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(STORAGE_HARD_MAX_FILE_BYTES)
+    .default(STORAGE_HARD_MAX_FILE_BYTES),
+  AOM_SUBMISSION_VIEW_INLINE_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(STORAGE_HARD_MAX_FILE_BYTES)
+    .default(15 * 1024 * 1024),
+  AOM_SUBMISSION_VIEW_PER_USER_PER_MIN: z.coerce.number().int().min(1).max(100000).default(60),
   /** Public forms (docs/security/public-forms.md). */
   AOM_FORMS_POW_BITS: z.coerce.number().int().min(0).max(22).default(16),
   AOM_FORMS_MIN_FILL_MS: z.coerce.number().int().min(0).max(600000).default(3000),
@@ -484,6 +498,8 @@ export interface Config {
   logLevel: string;
   /** Storage connections: the write relay limits. */
   storage: { writeTimeoutMs: number; maxFileBytes: number; maxInFlight: number };
+  /** Reading a form submission at a journey gate: the largest file read, the largest shown in the page, a rate per user. */
+  submissionView: { maxBytes: number; inlineMaxBytes: number; perUserPerMinute: number };
   /** Public forms: bot protection, submission limits and the rate buckets. */
   publicForms: {
     powBits: number;
@@ -775,6 +791,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       writeTimeoutMs: e.AOM_STORAGE_WRITE_TIMEOUT_MS,
       maxFileBytes: e.AOM_STORAGE_MAX_FILE_BYTES,
       maxInFlight: e.AOM_STORAGE_MAX_IN_FLIGHT,
+    },
+    submissionView: {
+      maxBytes: e.AOM_SUBMISSION_VIEW_MAX_BYTES,
+      inlineMaxBytes: e.AOM_SUBMISSION_VIEW_INLINE_MAX_BYTES,
+      perUserPerMinute: e.AOM_SUBMISSION_VIEW_PER_USER_PER_MIN,
     },
     publicForms: {
       powBits: e.AOM_FORMS_POW_BITS,

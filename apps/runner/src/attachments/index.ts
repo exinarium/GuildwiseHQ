@@ -27,6 +27,7 @@ import {
 import { SourceReadError } from '../external/github.ts';
 import type { JiraAdapter, JiraAttachmentInfo } from '../external/jira.ts';
 import { confineAny } from '../fs-safe.ts';
+import type { SubmissionAnswersReply } from './form-submission.ts';
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -74,6 +75,30 @@ export class ServerHttp {
     );
     if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'filing the document'));
     return res.json();
+  }
+
+  /** The answers and file list of the form submission a shift's step may read (ids, labels, types, sizes). */
+  async submissionAnswers(shiftId: string): Promise<SubmissionAnswersReply> {
+    const url = new URL('/api/runner/submission/answers', this.opts.base());
+    url.searchParams.set('shift', shiftId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the form answers'));
+    return (await res.json()) as SubmissionAnswersReply;
+  }
+
+  /** The bytes of one file of that submission, with the checksum the server verified. */
+  async submissionFile(fileId: string, shiftId: string): Promise<{ bytes: Buffer; sha256: string | null }> {
+    const url = new URL(`/api/runner/submission/files/${fileId}`, this.opts.base());
+    url.searchParams.set('shift', shiftId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the file'));
+    return { bytes: Buffer.from(await res.arrayBuffer()), sha256: res.headers.get('x-content-sha256') };
   }
 
   /** The bytes of an uploaded document that a queued `vault.write_file` command names. */

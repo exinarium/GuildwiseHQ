@@ -5,6 +5,22 @@ import { defineEvent, Id } from './define.ts';
 const Visit = z.number().int().min(1);
 const WaitKind = z.enum(['duration', 'date', 'form', 'webhook', 'gate', 'manual']);
 
+export const FORM_SUBMISSION_OPEN_ACTIONS = ['list', 'view', 'download', 'agent_copy'] as const;
+export type FormSubmissionOpenAction = (typeof FORM_SUBMISSION_OPEN_ACTIONS)[number];
+export const FORM_SUBMISSION_OPEN_OUTCOMES = [
+  'ok',
+  'refused',
+  'offline',
+  'failed',
+  'timeout',
+  'changed',
+  'too_large',
+  'infected',
+  'scan_failed',
+  'expired',
+] as const;
+export type FormSubmissionOpenOutcome = (typeof FORM_SUBMISSION_OPEN_OUTCOMES)[number];
+
 /**
  * Journey waits, gates, outbound webhook calls and inbound hook triggers (project scope). Wait, gate and call events go on
  * `journey-instance-<id>`, trigger events on `journey-<journeyId>`. None carries payload content, an address, a link
@@ -183,5 +199,26 @@ export const journeyWaitEvents = [
   defineEvent(
     'JourneyStartedByForm',
     z.object({ formId: Id, submissionId: Id, instanceId: Id, recordId: Id }),
+  ),
+  /**
+   * Someone (a member at a gate, or the agent of a shift) listed, viewed, downloaded or was given a copy of the form
+   * submission that started the run, or was refused. Ids and outcome only: never an answer, a file name or a path.
+   */
+  defineEvent(
+    'FormSubmissionOpened',
+    z.object({
+      submissionId: Id,
+      instanceId: Id,
+      waitId: Id.optional(),
+      stepId: z.string().max(60).optional(),
+      shiftId: Id.optional(),
+      fileId: z
+        .string()
+        .regex(/^[0-9a-f]{32}$/)
+        .optional(),
+      fieldId: z.string().max(60).optional(),
+      action: z.enum(FORM_SUBMISSION_OPEN_ACTIONS),
+      outcome: z.enum(FORM_SUBMISSION_OPEN_OUTCOMES),
+    }),
   ),
 ] as const;

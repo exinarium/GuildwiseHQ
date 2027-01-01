@@ -154,7 +154,41 @@ export function StepSettings({
   if (step.kind === 'gate') return <GateSettings def={def} step={step} disabled={disabled} onStep={onStep} />;
   if (step.kind === 'webhook_call') return <CallSettings step={step} disabled={disabled} onStep={onStep} />;
   if (step.kind === 'pr_review') return <ReviewSettings step={step} disabled={disabled} onStep={onStep} />;
+  if (step.kind === 'workflow')
+    return (
+      <ReadsSubmissionSetting checked={step.readsSubmission === true} disabled={disabled} onStep={onStep} />
+    );
   return null;
+}
+
+/** A workflow step may read the form that started the run: off unless the owner turns it on. Unchecking removes it. */
+export function ReadsSubmissionSetting({
+  checked,
+  disabled,
+  onStep,
+}: {
+  checked: boolean;
+  disabled?: boolean | undefined;
+  onStep: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          data-testid="step-reads-submission"
+          onChange={(e) => onStep({ readsSubmission: e.target.checked ? true : undefined })}
+        />
+        May read the form that started this run
+      </label>
+      <p className="text-xs text-muted">
+        The step's agent gets a read-only copy of the answers and files for one shift. It is deleted when the
+        shift ends. The copy is made on the computer that runs the step.
+      </p>
+    </div>
+  );
 }
 
 function ReviewSettings({

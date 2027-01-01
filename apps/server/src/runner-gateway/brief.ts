@@ -88,6 +88,7 @@ import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { ClaimResult } from '../dispatcher/claim.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
+import { briefFormSubmission } from '../form-submissions/access.ts';
 import { isGated } from '../governance/gates.ts';
 import { isPlatformProject } from '../platform-team/settings.ts';
 import { cardConsultations } from '../queries/consultations.ts';
@@ -655,6 +656,8 @@ export async function buildBrief(
   const parent = card.parent_card_id
     ? await one(ctx.pool, 'SELECT ref, title FROM cards WHERE id=$1', [card.parent_card_id])
     : undefined;
+  // A journey step that may read the form submission of its run: the runner fetches a copy for this shift only.
+  const formSubmission = card.origin === 'journey' ? await briefFormSubmission(ctx.pool, card.id) : undefined;
   // Text from outside, merged: an inbound e-mail, an incoming webhook or a public API key (a mail link hides none of them).
   const outsideMark = await cardOutsideOf(ctx.pool, card.id, card.org_id);
   const extension = ext?.extensions as
@@ -722,6 +725,7 @@ export async function buildBrief(
       parent: parent ? { ref: parent.ref, title: parent.title } : undefined,
       ...(outsideMark ? { untrusted: outsideMark } : {}),
       ...(card.origin === 'form' ? { fromForm: true as const } : {}),
+      ...(formSubmission ? { formSubmission } : {}),
     },
     project: {
       id: project.id,

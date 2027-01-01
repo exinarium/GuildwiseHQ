@@ -10,6 +10,8 @@ import {
 } from '../api/queries/journeys.ts';
 import { InstanceHistory } from '../components/journeys/InstanceHistory.tsx';
 import { InstanceWaitPanel } from '../components/journeys/InstanceWaitPanel.tsx';
+import { SubmissionOpenings } from '../components/journeys/SubmissionOpenings.tsx';
+import { UploadScanWarning } from '../components/journeys/UploadScan.tsx';
 import {
   Badge,
   Button,
@@ -172,6 +174,7 @@ export function JourneyInstance() {
           )}
         </div>
       </Panel>
+      <UploadScanWarning warnings={v.warnings ?? []} />
       <Panel title="Waits, approvals and calls" className="mb-4">
         <InstanceWaitPanel instanceId={v.id} def={v.definition} active={active} />
         <p className="text-sm text-muted empty:hidden">
@@ -180,6 +183,13 @@ export function JourneyInstance() {
       </Panel>
       <Panel title="History" className="mb-4">
         <InstanceHistory history={v.history} />
+      </Panel>
+      <Panel title="Who opened the form" className="mb-4">
+        <SubmissionOpenings instanceId={v.id} />
+        <p className="text-sm text-muted">
+          Every look at the form that started this run, and every file opened, is listed here for the project
+          owners.
+        </p>
       </Panel>
       <Panel title="References">
         {v.record.references.length === 0 ? (
