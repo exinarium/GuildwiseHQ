@@ -8,6 +8,7 @@ import {
 } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapPass } from '../src/bootstrap/pass.ts';
+import { buildDevopsShiftStart } from '../src/runner-gateway/brief.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -348,5 +349,115 @@ describe('bootstrap job', () => {
       cookie: w.owner.cookie,
     });
     expect(res.status).toBe(404);
+  });
+
+  it('asks the DevOps engineer to look at a failed step: one open request, a clear refusal without one', async () => {
+    const from = r.received.length;
+    const { jobId, projectId } = await startJob('ASKDO');
+    await answer(await stepCommand(from, 'repository'), true, { ok: false, code: 'clone_failed', facts: {} });
+    const [jobRow] = await qa('SELECT workstation_id FROM bootstrap_jobs WHERE id=$1', [jobId]);
+    const ws = jobRow.workstation_id as string;
+    const [agent] = await qa(
+      `SELECT id, name FROM agents WHERE is_devops AND status='active' AND workstation_id=$1`,
+      [ws],
+    );
+    let j = await job(jobId);
+    expect(j.devopsName).toBe(agent.name);
+    let step = j.steps.find((s) => s.key === 'repository')!;
+    expect(step.canAskDevops).toBe(true);
+    expect(step.error?.body).toContain(`ask ${agent.name} to look`);
+    expect(step.devopsHelp).toBeUndefined();
+
+    // the press files one request of kind 'bootstrap' naming the job and the step
+    const first = await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/ask-devops`);
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+    expect(first.body).toMatchObject({ ok: true, existing: false });
+    const requestId = first.body.requestId as string;
+    const [stored] = await qa('SELECT context, status, devops_agent_id FROM devops_requests WHERE id=$1', [
+      requestId,
+    ]);
+    expect(stored.context).toMatchObject({
+      requestKind: 'bootstrap',
+      jobId,
+      step: 'repository',
+      projectId,
+      workstationId: ws,
+    });
+    expect(stored.devops_agent_id).toBe(agent.id);
+    expect((await owner('GET', `/api/devops/requests/${requestId}`)).status).toBe(200);
+
+    // a second press (the old path) and two at once return the open request; nothing new is filed
+    const again = await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/ask-atlas`);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ ok: true, existing: true, requestId });
+    const both = await Promise.all([
+      owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/ask-devops`),
+      owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/ask-atlas`),
+    ]);
+    for (const b of both) expect(b.body.requestId).toBe(requestId);
+    const count = async () =>
+      (
+        await qa(
+          `SELECT count(*)::int AS n FROM devops_requests WHERE context->>'jobId' = $1 AND context->>'step' = 'repository'`,
+          [jobId],
+        )
+      )[0].n;
+    expect(await count()).toBe(1);
+
+    // the page shows the open request and no second ask button
+    j = await job(jobId);
+    step = j.steps.find((s) => s.key === 'repository')!;
+    expect(step.devopsHelp).toMatchObject({ requestId, state: 'open' });
+    expect(step.devopsHelp?.text).toBe(`${agent.name} is looking. You will get a Desk note.`);
+    expect(step.canAskDevops).toBe(false);
+
+    // the DevOps shift is told the project, the job, the step and the error code
+    const start = await buildDevopsShiftStart(w.t.app.ctx, requestId, crypto.randomUUID());
+    expect(start?.devops?.bootstrap).toMatchObject({
+      projectKey: 'ASKDO',
+      jobId,
+      step: 'repository',
+      errorCode: 'clone_failed',
+    });
+    expect(start?.devops?.summary).toContain(`Start the project: job ${jobId}, step repository (error clone_failed)`);
+
+    // the public DevOps request route does not file this kind
+    const direct = await owner('POST', '/api/devops/requests', {
+      workstationId: ws,
+      summary: 'look',
+      context: { requestKind: 'bootstrap', jobId, step: 'repository' },
+    });
+    expect(direct.status).toBe(400);
+    expect(await count()).toBe(1);
+
+    // the request is done: the page says so, and the step can be asked about and tried again
+    await qa(`UPDATE devops_requests SET status='done' WHERE id=$1`, [requestId]);
+    j = await job(jobId);
+    step = j.steps.find((s) => s.key === 'repository')!;
+    expect(step.devopsHelp).toMatchObject({ requestId, state: 'finished' });
+    expect(step.devopsHelp?.text).toBe(`${agent.name} has finished looking. Try again.`);
+    expect(step.canAskDevops).toBe(true);
+    expect(step.canRetry).toBe(true);
+
+    // no DevOps engineer on the computer: no button, a 409 and nothing filed
+    await qa(`UPDATE agents SET status='retired' WHERE id=$1`, [agent.id]);
+    try {
+      j = await job(jobId);
+      step = j.steps.find((s) => s.key === 'repository')!;
+      expect(j.devopsName).toBeNull();
+      expect(step.canAskDevops).toBe(false);
+      expect(step.error?.body).toContain('ask the DevOps engineer to look');
+      const none = await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/ask-devops`);
+      expect(none.status).toBe(409);
+      expect(none.body.error?.code).toBe('no_devops_agent');
+      expect(await count()).toBe(1);
+    } finally {
+      await qa(`UPDATE agents SET status='active' WHERE id=$1`, [agent.id]);
+    }
+
+    // a step that has not failed is refused
+    expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/tools/ask-devops`)).status).toBe(409);
+    // Try again works after the request finished
+    expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/retry`)).status).toBe(200);
   });
 });
