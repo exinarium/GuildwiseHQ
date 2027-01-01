@@ -6,8 +6,8 @@
 
 import { closeSync, constants, mkdirSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkPng } from './png.ts';
 import { RESULT_FILES, SHOT_NAME_RE } from './names.ts';
+import { checkPng } from './png.ts';
 import { readTar } from './tar-read.ts';
 
 export const RESULT_CAPS = {
@@ -21,7 +21,14 @@ export const RESULT_CAPS = {
   shortLogBytes: 200 * 1024,
   lineBytes: 2048,
 };
-export const STEP_NAMES = ['source', 'simulators', 'build-for-testing', 'helper', 'test-without-building', 'results'];
+export const STEP_NAMES = [
+  'source',
+  'simulators',
+  'build-for-testing',
+  'helper',
+  'test-without-building',
+  'results',
+];
 export const RESULT_NOTE =
   'The counts and pictures were written by the build itself: a pass shows no mistake was found, not that the code is safe.';
 
@@ -63,10 +70,26 @@ function isCount(n: unknown): n is number {
 
 /** Reads the broker's result stream and keeps only what passes every check. */
 export function parseResultStream(stream: Buffer): Parsed {
-  const out: Parsed = { counts: null, failures: [], steps: [], fullLog: Buffer.alloc(0), shots: [], refused: [], streamError: null };
+  const out: Parsed = {
+    counts: null,
+    failures: [],
+    steps: [],
+    fullLog: Buffer.alloc(0),
+    shots: [],
+    refused: [],
+    streamError: null,
+  };
   const maxFor = (name: string) =>
-    name === 'full.log' ? RESULT_CAPS.streamBytes : name.startsWith('shots/') ? RESULT_CAPS.shotBytes : RESULT_CAPS.jsonBytes;
-  const r = readTar(stream, { maxEntryBytes: maxFor, maxTotalBytes: RESULT_CAPS.streamBytes, maxEntries: RESULT_CAPS.entries });
+    name === 'full.log'
+      ? RESULT_CAPS.streamBytes
+      : name.startsWith('shots/')
+        ? RESULT_CAPS.shotBytes
+        : RESULT_CAPS.jsonBytes;
+  const r = readTar(stream, {
+    maxEntryBytes: maxFor,
+    maxTotalBytes: RESULT_CAPS.streamBytes,
+    maxEntries: RESULT_CAPS.entries,
+  });
   out.streamError = r.error;
   const seen = new Set<string>();
   let shotBytes = 0;
@@ -78,7 +101,9 @@ export function parseResultStream(stream: Buffer): Parsed {
     }
     const n = e.name;
     const shot = /^shots\/([^/]+)$/.exec(n);
-    const known = (RESULT_FILES as readonly string[]).includes(n) || (shot && SHOT_NAME_RE.test(shot[1] as string) && n.endsWith('.png'));
+    const known =
+      (RESULT_FILES as readonly string[]).includes(n) ||
+      (shot && SHOT_NAME_RE.test(shot[1] as string) && n.endsWith('.png'));
     if (!known || n.includes('..') || n.startsWith('/') || n.includes('\\') || CONTROL_RE.test(n)) {
       CONTROL_RE.lastIndex = 0;
       refuse('not a result file');
@@ -95,13 +120,21 @@ export function parseResultStream(stream: Buffer): Parsed {
     }
     if (n === 'counts.json') {
       const c = safeJson(e.data) as Record<string, unknown> | undefined;
-      if (c && Object.keys(c).sort().join(',') === 'failed,passed,skipped' && isCount(c.passed) && isCount(c.failed) && isCount(c.skipped))
+      if (
+        c &&
+        Object.keys(c).sort().join(',') === 'failed,passed,skipped' &&
+        isCount(c.passed) &&
+        isCount(c.failed) &&
+        isCount(c.skipped)
+      )
         out.counts = { passed: c.passed, failed: c.failed, skipped: c.skipped };
       else refuse('not valid counts');
     } else if (n === 'failures.json') {
       const f = safeJson(e.data);
       if (Array.isArray(f))
-        out.failures = f.slice(0, 20).map((x) => ({ test: clean(x?.test, 500), message: clean(x?.message, 500) }));
+        out.failures = f
+          .slice(0, 20)
+          .map((x) => ({ test: clean(x?.test, 500), message: clean(x?.message, 500) }));
       else refuse('not a valid list of failures');
     } else if (n === 'steps.json') {
       const s = safeJson(e.data);
@@ -122,10 +155,16 @@ export function parseResultStream(stream: Buffer): Parsed {
       const png = checkPng(e.data);
       if (!png.ok) refuse('not a real picture');
       else if (out.shots.length >= RESULT_CAPS.shots) refuse('too many pictures');
-      else if (shotBytes + e.data.length > RESULT_CAPS.shotsTotalBytes) refuse('the pictures are larger than allowed together');
+      else if (shotBytes + e.data.length > RESULT_CAPS.shotsTotalBytes)
+        refuse('the pictures are larger than allowed together');
       else {
         shotBytes += e.data.length;
-        out.shots.push({ name: (shot as RegExpExecArray)[1] as string, data: e.data, width: png.width, height: png.height });
+        out.shots.push({
+          name: (shot as RegExpExecArray)[1] as string,
+          data: e.data,
+          width: png.width,
+          height: png.height,
+        });
       }
     }
   }
@@ -140,7 +179,9 @@ export function shortLog(full: Buffer, max = RESULT_CAPS.shortLogBytes): string 
   const lines = full
     .toString('utf8')
     .split('\n')
-    .map((l) => (Buffer.byteLength(l) > RESULT_CAPS.lineBytes ? `${l.slice(0, RESULT_CAPS.lineBytes)} [cut]` : l));
+    .map((l) =>
+      Buffer.byteLength(l) > RESULT_CAPS.lineBytes ? `${l.slice(0, RESULT_CAPS.lineBytes)} [cut]` : l,
+    );
   const errors = lines.filter((l) => ERROR_RE.test(l));
   const warnings = lines.filter((l) => !ERROR_RE.test(l) && WARNING_RE.test(l));
   let out = '';
@@ -163,7 +204,11 @@ export function shortLog(full: Buffer, max = RESULT_CAPS.shortLogBytes): string 
 
 /** Writes a file that must not exist yet, never through a link, mode 0600. */
 export function writeNew(abs: string, data: Buffer | string): void {
-  const fd = openSync(abs, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+  const fd = openSync(
+    abs,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+    0o600,
+  );
   try {
     writeSync(fd, typeof data === 'string' ? Buffer.from(data) : data);
   } finally {
@@ -193,7 +238,11 @@ export interface ResultJson {
 }
 
 /** Makes the result folder (it must not exist) with result.json, log.txt and the checked pictures. */
-export function writeResultFolder(dir: string, parsed: Parsed, base: Omit<ResultJson, 'v' | 'counts' | 'failures' | 'steps' | 'shots' | 'refused' | 'note'>): ResultJson {
+export function writeResultFolder(
+  dir: string,
+  parsed: Parsed,
+  base: Omit<ResultJson, 'v' | 'counts' | 'failures' | 'steps' | 'shots' | 'refused' | 'note'>,
+): ResultJson {
   mkdirSync(dir, { mode: 0o700 });
   const shots: ResultJson['shots'] = [];
   if (parsed.shots.length) mkdirSync(join(dir, 'shots'), { mode: 0o700 });

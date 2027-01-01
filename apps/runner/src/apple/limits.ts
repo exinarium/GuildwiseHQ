@@ -3,7 +3,17 @@
  * the runs per day and the source size. The wall time, free disk and written bytes are held by the broker too.
  */
 
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 export const LIMITS_DEFAULT = {
@@ -70,10 +80,15 @@ export function runsToday(historyFile: string, now: Date): number {
 
 export function checkDaily(historyFile: string, now: Date, limits: Limits): void {
   if (runsToday(historyFile, now) >= limits.runsPerDay)
-    throw new LimitError(`This Mac already ran ${limits.runsPerDay} Apple builds today, the most allowed. Try again tomorrow.`);
+    throw new LimitError(
+      `This Mac already ran ${limits.runsPerDay} Apple builds today, the most allowed. Try again tomorrow.`,
+    );
 }
 
-export function recordStart(historyFile: string, entry: { id: string; at: string; kind: string; commit: string }): void {
+export function recordStart(
+  historyFile: string,
+  entry: { id: string; at: string; kind: string; commit: string },
+): void {
   appendFileSync(historyFile, `${JSON.stringify({ ...entry, state: 'started' })}\n`, { mode: 0o600 });
 }
 
@@ -102,7 +117,13 @@ export function releaseLock(lockFile: string, pid: number): void {
 }
 
 /** A ticket in the waiting line; refused past `waiting` tickets of live processes. */
-export function joinQueue(queueDir: string, id: string, pid: number, limits: Limits, alive: (pid: number) => boolean): string {
+export function joinQueue(
+  queueDir: string,
+  id: string,
+  pid: number,
+  limits: Limits,
+  alive: (pid: number) => boolean,
+): string {
   mkdirSync(queueDir, { recursive: true, mode: 0o700 });
   let waiting = 0;
   for (const f of readdirSync(queueDir)) {
@@ -111,7 +132,9 @@ export function joinQueue(queueDir: string, id: string, pid: number, limits: Lim
     else rmSync(join(queueDir, f), { force: true });
   }
   if (waiting >= limits.waiting)
-    throw new LimitError(`${waiting} Apple builds are already waiting on this Mac, the most allowed. Nothing was started.`);
+    throw new LimitError(
+      `${waiting} Apple builds are already waiting on this Mac, the most allowed. Nothing was started.`,
+    );
   const ticket = join(queueDir, `${Date.now()}-${id}`);
   const fd = openSync(ticket, 'wx', 0o600);
   writeSync(fd, String(pid));

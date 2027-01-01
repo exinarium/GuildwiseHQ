@@ -79,8 +79,10 @@ export function markCheck(
   const mark = m as unknown as Mark;
   const u = sys.user(p.buildUser);
   if (!u) return fail(`the user ${p.buildUser} does not exist`);
-  if (u.uid !== mark.uid) return fail(`the user ${p.buildUser} has user id ${u.uid}, the mark says ${mark.uid}`);
-  if (u.gid !== mark.gid) return fail(`the user ${p.buildUser} has group id ${u.gid}, the mark says ${mark.gid}`);
+  if (u.uid !== mark.uid)
+    return fail(`the user ${p.buildUser} has user id ${u.uid}, the mark says ${mark.uid}`);
+  if (u.gid !== mark.gid)
+    return fail(`the user ${p.buildUser} has group id ${u.gid}, the mark says ${mark.gid}`);
   if (u.generatedUid !== mark.userGeneratedUid)
     return fail(`the user ${p.buildUser} is not the one setup made (another GeneratedUID)`);
   if (u.home !== mark.home) return fail(`the user ${p.buildUser} has another home folder than the mark`);

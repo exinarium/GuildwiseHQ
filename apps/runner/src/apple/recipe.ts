@@ -23,8 +23,12 @@ const RecipeSchema = z
     version: z.literal(1),
     projectPath: relPath,
     container: z.union([
-      z.object({ project: relPath.refine((p) => p.endsWith('.xcodeproj'), 'must end in .xcodeproj') }).strict(),
-      z.object({ workspace: relPath.refine((p) => p.endsWith('.xcworkspace'), 'must end in .xcworkspace') }).strict(),
+      z
+        .object({ project: relPath.refine((p) => p.endsWith('.xcodeproj'), 'must end in .xcodeproj') })
+        .strict(),
+      z
+        .object({ workspace: relPath.refine((p) => p.endsWith('.xcworkspace'), 'must end in .xcworkspace') })
+        .strict(),
     ]),
     kinds: z
       .object({
@@ -50,7 +54,10 @@ const RecipeSchema = z
           .array(z.string())
           .min(1)
           .max(8)
-          .refine((c) => c[0] === 'python3' && c.slice(1).every(isSafeRelPath), 'the helper runs python3 with files in the commit'),
+          .refine(
+            (c) => c[0] === 'python3' && c.slice(1).every(isSafeRelPath),
+            'the helper runs python3 with files in the commit',
+          ),
         port: z.number().int().min(1024).max(65535),
       })
       .strict()
@@ -79,14 +86,16 @@ export function checkRecipe(text: string, kind: string): RecipeResult {
       problems.push('The tablet kind comes in a later version of the Guildwise app.');
   }
   if (kind === 'tablet') problems.push('The tablet kind comes in a later version of the Guildwise app.');
-  else if (!['build', 'phone', 'watch'].includes(kind)) problems.push(`Not a kind of run: ${JSON.stringify(kind)} (use build, phone or watch).`);
+  else if (!['build', 'phone', 'watch'].includes(kind))
+    problems.push(`Not a kind of run: ${JSON.stringify(kind)} (use build, phone or watch).`);
   if (problems.length) return { ok: false, problems };
   const p = RecipeSchema.safeParse(raw);
   if (!p.success) {
     for (const i of p.error.issues) {
       const where = i.path.join('.') || 'recipe';
       if (i.code === 'unrecognized_keys')
-        for (const k of i.keys) problems.push(`${where === 'recipe' ? k : `${where}.${k}`}: not a recipe setting`);
+        for (const k of i.keys)
+          problems.push(`${where === 'recipe' ? k : `${where}.${k}`}: not a recipe setting`);
       else problems.push(`${where}: ${i.message}`);
     }
     return { ok: false, problems };
@@ -95,6 +104,9 @@ export function checkRecipe(text: string, kind: string): RecipeResult {
   const k = kind as Kind;
   if (!recipe.kinds[k]) return { ok: false, problems: [`kinds.${k}: the recipe has no ${k} kind`] };
   if (k === 'watch' && !recipe.kinds.phone)
-    return { ok: false, problems: ['kinds.watch.pairWith: a watch run needs kinds.phone.device to pair with'] };
+    return {
+      ok: false,
+      problems: ['kinds.watch.pairWith: a watch run needs kinds.phone.device to pair with'],
+    };
   return { ok: true, recipe };
 }

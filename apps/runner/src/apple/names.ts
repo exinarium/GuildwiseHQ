@@ -23,7 +23,10 @@ export const SCHEME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 export const DEVICE_RE = /^[A-Za-z0-9][A-Za-z0-9 ().,-]{0,63}$/;
 export const ONLY_TESTING_RE = /^[A-Za-z0-9_]+(?:\/[A-Za-z0-9_]+){0,2}$/;
 export const SHOT_NAME_RE = /^[A-Za-z0-9._-]{1,80}$/;
-export const SIMULATOR_NAMES: Record<Exclude<Kind, 'build'>, string> = { phone: 'gw-phone', watch: 'gw-watch' };
+export const SIMULATOR_NAMES: Record<Exclude<Kind, 'build'>, string> = {
+  phone: 'gw-phone',
+  watch: 'gw-watch',
+};
 export const RESULT_FILES = ['counts.json', 'failures.json', 'steps.json', 'full.log'] as const;
 
 export interface SlotPaths {

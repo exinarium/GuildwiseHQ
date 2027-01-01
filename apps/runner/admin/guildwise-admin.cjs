@@ -5000,6 +5000,7 @@ module.exports = {
   appleSetup,
   appleRemove,
   appleOpenHomes,
+  appleAskHomes,
   appleChildPrefix,
   appleChildEnv,
   appleXcodebuildPlan,

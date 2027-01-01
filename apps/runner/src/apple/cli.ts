@@ -32,7 +32,11 @@ export function appleCtx(dataDir?: string, sys: AppleSystem = realAppleSystem())
     dataDir: resolveDataDir(dataDir),
     out: (l) => process.stdout.write(`${l}\n`),
     err: (l) => process.stderr.write(`${l}\n`),
-    adminArgv: (args) => [`${adminDirOf(instance)}/guildwise-admin`, ...(instance ? ['--instance', instance] : []), ...args],
+    adminArgv: (args) => [
+      `${adminDirOf(instance)}/guildwise-admin`,
+      ...(instance ? ['--instance', instance] : []),
+      ...args,
+    ],
     sysPath: (abs) => abs,
     alive: pidAlive,
     pid: process.pid,
@@ -53,16 +57,23 @@ function runnerHomes(sys: AppleSystem): string[] {
 
 const dataDirOpt = ['--data-dir <path>', 'data folder of the Guildwise app'] as const;
 
-export function registerAppleCommands(program: Command, makeCtx: (dataDir?: string) => AppleCtx = appleCtx): void {
+export function registerAppleCommands(
+  program: Command,
+  makeCtx: (dataDir?: string) => AppleCtx = appleCtx,
+): void {
   const apple = program
     .command('apple')
-    .description('Apple builds on a Mac: build and test iPhone and Watch apps on simulators, as a hidden build user');
+    .description(
+      'Apple builds on a Mac: build and test iPhone and Watch apps on simulators, as a hidden build user',
+    );
   const done = (code: number) => {
     process.exitCode = code;
   };
   apple
     .command('setup')
-    .description('make the hidden build user, its broker and its one sudo line (asks for the administrator password once)')
+    .description(
+      'make the hidden build user, its broker and its one sudo line (asks for the administrator password once)',
+    )
     .option('--wall-minutes <n>', 'the longest a run may take (5-60, default 30)')
     .option('--runs-per-day <n>', 'the most runs a day (1-500, default 40)')
     .option('--waiting <n>', 'the most runs waiting at once (0-20, default 5)')
@@ -81,7 +92,9 @@ export function registerAppleCommands(program: Command, makeCtx: (dataDir?: stri
     .action(async (o) => done(await appleCheck(makeCtx(o.dataDir), Boolean(o.json))));
   apple
     .command('run <folder>')
-    .description('build or test one commit of the repository in <folder> (the working folder itself is never read)')
+    .description(
+      'build or test one commit of the repository in <folder> (the working folder itself is never read)',
+    )
     .requiredOption('--commit <commit>', 'the commit to build')
     .requiredOption('--kind <kind>', 'build, phone or watch')
     .option('--recipe <path>', 'the recipe inside the commit (default .guildwise/apple-recipe.json)')
@@ -110,7 +123,9 @@ export function registerAppleCommands(program: Command, makeCtx: (dataDir?: stri
     .action(async (o) => done(await appleStart(makeCtx(o.dataDir))));
   apple
     .command('remove')
-    .description('remove everything Apple builds setup made, and nothing else (asks for the administrator password once)')
+    .description(
+      'remove everything Apple builds setup made, and nothing else (asks for the administrator password once)',
+    )
     .option(...dataDirOpt)
     .action(async (o) => done(await appleRemove(makeCtx(o.dataDir))));
 }

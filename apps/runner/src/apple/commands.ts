@@ -4,18 +4,40 @@
  * build user's files and trusts nothing the broker writes.
  */
 
-import { randomBytes, createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { macAppleBuildProfile } from '../box/macos-apple-profile.ts';
-import { checkDaily, joinQueue, LimitError, type Limits, parseLimits, recordStart, releaseLock, takeLock, BACKSTOP_EXTRA_MS } from './limits.ts';
-import { type Mark, markCheck } from './mark.ts';
-import { APPLE_ROOT, BROKER_PATH, dataPaths, type Kind, KINDS, MACHINE_STOPPED, newRunId, slotPaths } from './names.ts';
-import { checkRecipe } from './recipe.ts';
-import { parseResultStream, type Parsed, writeResultFolder } from './results.ts';
-import { makeSource, RECIPE_PATH, readRecipeText, resolveCommit, SourceError } from './source.ts';
 import { shellQuote } from '../setup/admin-command.ts';
+import {
+  BACKSTOP_EXTRA_MS,
+  checkDaily,
+  joinQueue,
+  LimitError,
+  type Limits,
+  parseLimits,
+  recordStart,
+  releaseLock,
+  takeLock,
+} from './limits.ts';
+import { type Mark, markCheck } from './mark.ts';
+import {
+  APPLE_ROOT,
+  BROKER_PATH,
+  dataPaths,
+  KINDS,
+  type Kind,
+  MACHINE_STOPPED,
+  newRunId,
+  slotPaths,
+} from './names.ts';
+import { checkRecipe } from './recipe.ts';
+import { type Parsed, parseResultStream, writeResultFolder } from './results.ts';
+import { makeSource, RECIPE_PATH, readRecipeText, resolveCommit, SourceError } from './source.ts';
 import type { AppleSystem } from './system.ts';
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strip control characters from what the build prints
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 
 export const SLOT = 1;
 export const EXIT = { ok: 0, failed: 1, refused: 2, admin: 3, timeout: 4, error: 5, resetFailed: 6 } as const;
@@ -41,7 +63,10 @@ export function notMac(ctx: Pick<AppleCtx, 'sys' | 'err'>): number | null {
 }
 
 /** The exact sudo argv for a broker verb: this user may start exactly that broker as exactly that build user. */
-export function brokerArgv(verb: 'hello' | 'reset' | 'stop' | 'run', run?: { id: string; kind: Kind }): string[] {
+export function brokerArgv(
+  verb: 'hello' | 'reset' | 'stop' | 'run',
+  run?: { id: string; kind: Kind },
+): string[] {
   const p = slotPaths(SLOT);
   const base = ['/usr/bin/sudo', '-n', '-u', p.buildUser, '--', BROKER_PATH, verb];
   return verb === 'run' && run ? [...base, '--run', run.id, '--kind', run.kind] : base;
@@ -54,10 +79,17 @@ function readSys(ctx: AppleCtx, abs: string): string {
 /** The mark, and the current user is the one it names; or a plain reason. */
 function ownMark(ctx: AppleCtx): { ok: true; mark: Mark } | { ok: false; reason: string } {
   const c = markCheck(ctx.sys, SLOT, (abs) => readSys(ctx, abs));
-  if (!c.ok) return { ok: false, reason: `Apple builds are not set up on this Mac: ${c.reason}. Run guildwise-runner apple setup.` };
+  if (!c.ok)
+    return {
+      ok: false,
+      reason: `Apple builds are not set up on this Mac: ${c.reason}. Run guildwise-runner apple setup.`,
+    };
   const me = ctx.sys.me();
   if (me.name !== c.mark.runnerUser || me.uid !== c.mark.runnerUid)
-    return { ok: false, reason: `Apple builds on this Mac belong to ${c.mark.runnerUser}; run this as that user.` };
+    return {
+      ok: false,
+      reason: `Apple builds on this Mac belong to ${c.mark.runnerUser}; run this as that user.`,
+    };
   return c;
 }
 
@@ -165,35 +197,64 @@ export async function appleCheck(ctx: AppleCtx, json = false): Promise<number> {
   let sudoOk = Boolean(s?.isFile && !s.isLink && s.uid === 0 && (s.mode & 0o777) === 0o440);
   if (sudoOk && c.ok) {
     try {
-      sudoOk = readSys(ctx, p.sudoers) === `${c.mark.runnerUser} ALL=(${p.buildUser}) NOPASSWD: ${BROKER_PATH}\n`;
+      sudoOk =
+        readSys(ctx, p.sudoers) === `${c.mark.runnerUser} ALL=(${p.buildUser}) NOPASSWD: ${BROKER_PATH}\n`;
     } catch {
       sudoOk = false;
     }
   }
-  add('sudo line', sudoOk, sudoOk ? p.sudoers : `${p.sudoers} is missing or changed: run guildwise-runner apple setup`);
+  add(
+    'sudo line',
+    sudoOk,
+    sudoOk ? p.sudoers : `${p.sudoers} is missing or changed: run guildwise-runner apple setup`,
+  );
   let profileOk = false;
   try {
     profileOk = readSys(ctx, p.profile) === readFileSync(dataPaths(ctx.dataDir).profile, 'utf8');
   } catch {}
   add('profile', profileOk, profileOk ? 'up to date' : 'out of date: run guildwise-runner apple setup again');
-  add('stopped', !stoppedFlag(ctx), stoppedFlag(ctx) ? 'Apple builds are stopped: guildwise-runner apple start' : 'runs allowed');
+  add(
+    'stopped',
+    !stoppedFlag(ctx),
+    stoppedFlag(ctx) ? 'Apple builds are stopped: guildwise-runner apple start' : 'runs allowed',
+  );
   if (c.ok) {
     const argv = brokerArgv('hello');
-    const r = await ctx.sys.run(argv[0] as string, argv.slice(1), { timeoutMs: 120_000, maxBytes: 256 * 1024 });
+    const r = await ctx.sys.run(argv[0] as string, argv.slice(1), {
+      timeoutMs: 120_000,
+      maxBytes: 256 * 1024,
+    });
     let h: Record<string, unknown> | null = null;
     try {
       h = JSON.parse(r.stdout.toString('utf8').trim().split('\n')[0] ?? '');
     } catch {}
-    if (r.code !== 0 || !h) add('broker answer', false, 'the broker did not answer: run guildwise-runner apple setup again');
+    if (r.code !== 0 || !h)
+      add('broker answer', false, 'the broker did not answer: run guildwise-runner apple setup again');
     else {
-      add('broker answer', h.markOk === true, h.markOk === true ? 'the build user answers' : 'the broker does not see the mark');
+      add(
+        'broker answer',
+        h.markOk === true,
+        h.markOk === true ? 'the build user answers' : 'the broker does not see the mark',
+      );
       const xcode = (h.xcode as { version?: string } | undefined)?.version;
-      add('Xcode', Boolean(xcode), xcode ? String(xcode).slice(0, 80) : 'not found: install Xcode and open it once');
+      add(
+        'Xcode',
+        Boolean(xcode),
+        xcode ? String(xcode).slice(0, 80) : 'not found: install Xcode and open it once',
+      );
       const runtimes = Array.isArray(h.runtimes) ? h.runtimes.length : 0;
       add('simulator runtimes', runtimes > 0, `${runtimes} found`);
       const ids = Number(h.identities) || 0;
-      add('signing identities', ids === 0, ids === 0 ? 'none (builds never sign)' : `${ids}: remove them from the build user`);
-      add('simulator service', h.simulatorService === 'own', String(h.simulatorService ?? 'none').slice(0, 10));
+      add(
+        'signing identities',
+        ids === 0,
+        ids === 0 ? 'none (builds never sign)' : `${ids}: remove them from the build user`,
+      );
+      add(
+        'simulator service',
+        h.simulatorService === 'own',
+        String(h.simulatorService ?? 'none').slice(0, 10),
+      );
     }
   }
   if (json) ctx.out(JSON.stringify({ ok: lines.every((l) => l.ok), lines }));
@@ -213,7 +274,14 @@ export interface RunOpts {
   signal?: AbortSignal;
 }
 
-function stateOf(code: number | null, signal: string | null, parsed: Parsed, stopped: boolean, backstop: boolean, refusal: string | null): string {
+function stateOf(
+  code: number | null,
+  signal: string | null,
+  parsed: Parsed,
+  stopped: boolean,
+  backstop: boolean,
+  refusal: string | null,
+): string {
   if (stopped) return 'stopped';
   if (backstop || code === 124) return 'timeout';
   if (code === 75) return refusal === 'disk' ? 'limit' : 'refused';
@@ -269,13 +337,35 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
   if (!m.ok) return refuse(m.reason);
   if (stoppedFlag(ctx))
     return refuse('Apple builds are stopped on this Mac. Start them with guildwise-runner apple start.');
+  if (kind !== 'build') {
+    // phone and watch runs need the build user's own simulator service; started through sudo it may be another user's or none
+    const hello = brokerArgv('hello');
+    const h = await ctx.sys.run(hello[0] as string, hello.slice(1), {
+      timeoutMs: 120_000,
+      maxBytes: 256 * 1024,
+    });
+    let service = 'none';
+    try {
+      service = String(JSON.parse(h.stdout.toString('utf8').trim().split('\n')[0] ?? '').simulatorService);
+    } catch {}
+    if (h.code !== 0 || service !== 'own')
+      return refuse(
+        `The simulators do not start for the build user on this Mac (simulator service: ${service.slice(0, 10)}). Nothing was run. Run guildwise-runner apple check.`,
+      );
+  }
   const d = dataPaths(ctx.dataDir);
   mkdirSync(d.runs, { recursive: true, mode: 0o700 });
   if (existsSync(d.active)) {
-    if (!(await resetBuildUser(ctx))) return refuse('The build user is not clean after an earlier run and could not be reset. Run guildwise-runner apple stop, then try again.', EXIT.resetFailed);
+    if (!(await resetBuildUser(ctx)))
+      return refuse(
+        'The build user is not clean after an earlier run and could not be reset. Run guildwise-runner apple stop, then try again.',
+        EXIT.resetFailed,
+      );
     rmSync(d.active, { force: true });
   }
-  const limits: Limits = parseLimits(existsSync(ctx.sysPath(slotPaths(SLOT).limits)) ? readSys(ctx, slotPaths(SLOT).limits) : null);
+  const limits: Limits = parseLimits(
+    existsSync(ctx.sysPath(slotPaths(SLOT).limits)) ? readSys(ctx, slotPaths(SLOT).limits) : null,
+  );
   const now = ctx.sys.now();
   const id = newRunId(now, ctx.rand());
   // the recipe and the source, from the commit only
@@ -288,14 +378,30 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
     const recipePath = o.recipe ?? RECIPE_PATH;
     recipe = checkRecipe(await readRecipeText(ctx.sys, folder, sha, recipePath), kind);
     if (!recipe.ok) return refuse(`The recipe was refused:\n  ${recipe.problems.join('\n  ')}`);
-    const container = 'project' in recipe.recipe.container ? recipe.recipe.container.project : recipe.recipe.container.workspace;
-    source = await makeSource(ctx.sys, folder, sha, recipe.recipe.projectPath, container, limits.sourceMaxBytes);
+    const container =
+      'project' in recipe.recipe.container
+        ? recipe.recipe.container.project
+        : recipe.recipe.container.workspace;
+    source = await makeSource(
+      ctx.sys,
+      folder,
+      sha,
+      recipe.recipe.projectPath,
+      container,
+      limits.sourceMaxBytes,
+    );
   } catch (e) {
     if (e instanceof SourceError || e instanceof LimitError) return refuse(e.message);
     throw e;
   }
   // one run at a time, at most `waiting` in line
-  const ticket = joinQueue(d.queue, id, ctx.pid, limits, ctx.alive);
+  let ticket: string;
+  try {
+    ticket = joinQueue(d.queue, id, ctx.pid, limits, ctx.alive);
+  } catch (e) {
+    if (e instanceof LimitError) return refuse(e.message);
+    throw e;
+  }
   try {
     while (!takeLock(d.lock, ctx.pid, ctx.alive)) {
       if (o.signal?.aborted) return refuse('The run was stopped before it started.');
@@ -311,7 +417,7 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
   let signal: string | null = null;
   let backstop = false;
   let resetOk = false;
-  let stream = Buffer.alloc(0);
+  let stream: Buffer = Buffer.alloc(0);
   let refusal: string | null = null;
   let errorText: string | null = null;
   try {
@@ -327,10 +433,13 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
     const argv = brokerArgv('run', { id, kind });
     const child = ctx.sys.start(argv[0] as string, argv.slice(1));
     const stopNow = () => void stopVerb(ctx);
-    const timer = setTimeout(() => {
-      backstop = true;
-      stopNow();
-    }, limits.wallMinutes * 60_000 + BACKSTOP_EXTRA_MS);
+    const timer = setTimeout(
+      () => {
+        backstop = true;
+        stopNow();
+      },
+      limits.wallMinutes * 60_000 + BACKSTOP_EXTRA_MS,
+    );
     o.signal?.addEventListener('abort', stopNow, { once: true });
     child.stdin.on('error', () => {});
     child.stdin.write(`${header}\n`);
@@ -342,8 +451,7 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
         buf += c.toString('utf8');
         let nl = buf.indexOf('\n');
         while (nl >= 0) {
-          // biome-ignore lint/suspicious/noControlCharactersInRegex: strip control characters from what the build prints
-          const line = buf.slice(0, nl).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 500);
+          const line = buf.slice(0, nl).replace(CONTROL_CHARS, '').slice(0, 500);
           buf = buf.slice(nl + 1);
           if (errLines.length < 2000) {
             errLines.push(line);
@@ -404,9 +512,14 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
   });
   if (o.json) ctx.out(JSON.stringify(result));
   else {
-    ctx.out(`Apple ${kind} run ${id}: ${state}${result.counts ? ` (passed ${result.counts.passed}, failed ${result.counts.failed}, skipped ${result.counts.skipped})` : ''}`);
+    ctx.out(
+      `Apple ${kind} run ${id}: ${state}${result.counts ? ` (passed ${result.counts.passed}, failed ${result.counts.failed}, skipped ${result.counts.skipped})` : ''}`,
+    );
     ctx.out(`Result folder: ${dir}`);
-    if (!resetOk) ctx.err('The build user could not be reset after the run. Run guildwise-runner apple stop before the next run.');
+    if (!resetOk)
+      ctx.err(
+        'The build user could not be reset after the run. Run guildwise-runner apple stop before the next run.',
+      );
   }
   return resetOk ? (STATE_EXIT[state] ?? EXIT.error) : EXIT.resetFailed;
 }
@@ -422,15 +535,23 @@ export async function appleStop(ctx: AppleCtx): Promise<number> {
     return EXIT.refused;
   }
   // a local file and a local sudo: no network and no server
-  writeFileSync(ctx.sysPath(slotPaths(SLOT).stopped), JSON.stringify({ at: ctx.sys.now().toISOString(), by: 'apple stop' }), { mode: 0o644 });
+  writeFileSync(
+    ctx.sysPath(slotPaths(SLOT).stopped),
+    JSON.stringify({ at: ctx.sys.now().toISOString(), by: 'apple stop' }),
+    { mode: 0o644 },
+  );
   const killed = await stopVerb(ctx);
   const reset = await resetBuildUser(ctx);
   if (reset) rmSync(dataPaths(ctx.dataDir).active, { force: true });
   if (killed && reset) {
-    ctx.out('Apple builds are stopped. The build user was reset. guildwise-runner apple start allows runs again.');
+    ctx.out(
+      'Apple builds are stopped. The build user was reset. guildwise-runner apple start allows runs again.',
+    );
     return EXIT.ok;
   }
-  ctx.err('Apple builds are stopped, but the build user could not be fully reset. Run guildwise-runner apple stop again.');
+  ctx.err(
+    'Apple builds are stopped, but the build user could not be fully reset. Run guildwise-runner apple stop again.',
+  );
   return EXIT.resetFailed;
 }
 
@@ -468,7 +589,7 @@ export async function appleRemove(ctx: AppleCtx): Promise<number> {
   const args = ['apple', 'remove', '--slot', String(SLOT)];
   if (existsSync(ctx.sysPath(slotPaths(SLOT).mark))) {
     const argv = ctx.adminArgv(args);
-  const cmd = ['sudo', ...argv.map(shellQuote)].join(' ');
+    const cmd = ['sudo', ...argv.map(shellQuote)].join(' ');
     if (!ctx.sys.isTTY() || !(await canSudo(ctx))) {
       ctx.out('An administrator of this Mac runs this once (it asks for the password one time):');
       ctx.out(`  ${cmd}`);

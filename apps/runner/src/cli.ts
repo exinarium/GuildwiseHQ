@@ -30,6 +30,7 @@ import { withLock } from './adapters/claude-auth.ts';
 import { removeAccountCopiesLocked } from './adapters/login-copies.ts';
 import { fixPlatformOf, readOsRelease, startAppApiFromLink } from './app-api/link.ts';
 import { pairForApp } from './app-api/pair.ts';
+import { registerAppleCommands } from './apple/cli.ts';
 import {
   type AppsConnectOptions,
   appProviderOf,
@@ -140,7 +141,6 @@ import {
   instanceOfUser,
   instanceStartupPaths,
 } from './setup/admin-command.ts';
-import { registerAppleCommands } from './apple/cli.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import {
   aiSignInMethod,

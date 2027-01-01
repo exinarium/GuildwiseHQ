@@ -19,7 +19,14 @@ export function gitBase(folder: string): string[] {
 }
 
 /** The exact git calls of a run, in order (tests compare this list with what the fake records). */
-export function gitCommands(folder: string, commit: string, sha: string, recipePath: string, projectPath: string, container: string) {
+export function gitCommands(
+  folder: string,
+  commit: string,
+  sha: string,
+  recipePath: string,
+  projectPath: string,
+  container: string,
+) {
   const G = gitBase(folder);
   return {
     revParse: [...G, 'rev-parse', '--verify', '--end-of-options', `${commit}^{commit}`],
@@ -35,7 +42,10 @@ export class SourceError extends Error {}
 
 async function git(sys: AppleSystem, args: string[], maxBytes: number): Promise<Buffer> {
   const r = await sys.run('git', args, { env: GIT_ENV, maxBytes, timeoutMs: 300_000 });
-  if (r.code !== 0) throw new SourceError(`git ${args[args.indexOf('-c', 4) + 2] ?? ''} failed: ${r.stderr.trim().slice(0, 300)}`);
+  if (r.code !== 0)
+    throw new SourceError(
+      `git ${args[args.indexOf('-c', 4) + 2] ?? ''} failed: ${r.stderr.trim().slice(0, 300)}`,
+    );
   if (r.stdout.length > maxBytes) throw new SourceError('git gave more than allowed');
   return r.stdout;
 }
@@ -49,8 +59,15 @@ export async function resolveCommit(sys: AppleSystem, folder: string, commit: st
   return sha;
 }
 
-export async function readRecipeText(sys: AppleSystem, folder: string, sha: string, recipePath: string): Promise<string> {
-  return (await git(sys, gitCommands(folder, sha, sha, recipePath, '', '').recipe, RECIPE_MAX)).toString('utf8');
+export async function readRecipeText(
+  sys: AppleSystem,
+  folder: string,
+  sha: string,
+  recipePath: string,
+): Promise<string> {
+  return (await git(sys, gitCommands(folder, sha, sha, recipePath, '', '').recipe, RECIPE_MAX)).toString(
+    'utf8',
+  );
 }
 
 export interface Source {
@@ -75,20 +92,24 @@ export async function makeSource(
   checkSourceTar(tar, sha, projectPath, maxBytes);
   const listed = (await git(sys, c.list, 16 * 1024 * 1024)).toString('utf8').split('\0').filter(Boolean);
   const inTar = new Set(
-    readTar(tar, { maxEntryBytes: () => 0, maxTotalBytes: maxBytes, maxEntries: 1_000_000 }).entries.map((e) => e.name),
+    readTar(tar, { maxEntryBytes: () => 0, maxTotalBytes: maxBytes, maxEntries: 1_000_000 }).entries.map(
+      (e) => e.name,
+    ),
   );
   return { tar, leftOut: listed.filter((f) => !inTar.has(f)).slice(0, 200) };
 }
 
 /** Refuses anything in the source tar that is not a plain file, folder or an inside link; and key-like files. */
 export function checkSourceTar(tar: Buffer, sha: string, projectPath: string, maxBytes: number): void {
-  if (tar.length > maxBytes) throw new SourceError(`The source of this commit is larger than ${maxBytes} bytes.`);
+  if (tar.length > maxBytes)
+    throw new SourceError(`The source of this commit is larger than ${maxBytes} bytes.`);
   const r = readTar(tar, { maxEntryBytes: () => maxBytes, maxTotalBytes: maxBytes, maxEntries: 1_000_000 });
   if (r.error) throw new SourceError(`The source archive is broken: ${r.error}.`);
   r.entries.forEach((e, i) => {
     if (e.type === 'g') {
       const comment = /(?:^|\n)\d+ comment=([0-9a-f]+)\n/.exec(e.data?.toString('utf8') ?? '');
-      if (i !== 0 || comment?.[1] !== sha) throw new SourceError('The source archive is not for this commit.');
+      if (i !== 0 || comment?.[1] !== sha)
+        throw new SourceError('The source archive is not for this commit.');
       return;
     }
     const name = e.name.replace(/\/$/, '');
