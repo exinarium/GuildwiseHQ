@@ -168,7 +168,8 @@ The Guildwise app on a person's phone reads that person's Desk and chats with Ad
     organization key's Ada chat is never returned. Not the Owner: 403 `ada_owner_only`.
   - `POST /ada/messages` `{ "text", "clientMsgId" }` → 202 `{ "message", "queued" }`; the same `clientMsgId` again
     → 200 with the stored message, no second message. The message is stored and shown in the web chat as "From your
-    phone". **Ada answers a phone message in words and takes no action on it.** 409 `ada_off`, 409 `ada_busy`
+    phone". **Ada answers a phone message in words and takes no action on it.** Its turn always runs in the restricted mode, also on a computer with full power on, and
+    never uses a turn the owner opened on that computer. 409 `ada_off`, 409 `ada_busy`
     (an answer is running), 409 `ada_unavailable`, 429 `rate_limited` over 30 messages an hour per key.
   - `GET /changes?after=<seq>&limit=` (1–200): the person's changes after the cursor:
     `desk.item_opened` (with `title` and `sealed`), `desk.item_closed`, `desk.item_updated`, `ada.answer`,

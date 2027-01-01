@@ -839,7 +839,9 @@ export class ChatRelay {
             : CHAT_ERROR.runnerError,
       );
     // Full power (the server sent ceoMode and the machine owner switched it on): the turn may change the machine itself.
-    const localTools = !plan.degraded && (await workstationFullPower(ctx.pool, plan.workstationId));
+    // A phone turn is sent restricted: it has no local tools, whatever the computer's switch says.
+    const localTools =
+      !plan.degraded && !plan.restricted && (await workstationFullPower(ctx.pool, plan.workstationId));
     const inflight: Inflight = {
       chatId: turn.id,
       threadId: turn.thread_id,

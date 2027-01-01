@@ -60,6 +60,8 @@ export async function phoneChanges(
       WHERE seq > $1 AND org_id = $2 ORDER BY seq LIMIT $3`,
     [after, key.org_id, take + 1],
   );
+  // Nothing new (the stream's pump, most seconds): no Desk or chat lookup at all.
+  if (!evs.length) return { changes: [], scannedTo: after, more: false };
   const more = evs.length > take;
   const window = evs.slice(0, take);
   const scannedTo = Number(window[window.length - 1]?.seq ?? after);

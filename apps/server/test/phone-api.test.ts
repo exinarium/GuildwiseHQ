@@ -4,6 +4,7 @@ import { PHONE_STREAM_HEARTBEAT_MS, PhoneChangesResponseSchema, streamId } from 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ownerTurnOf } from '../src/ceo/owner-word.ts';
 import { resetPhoneAdaLimit } from '../src/phone/ada.ts';
+import { phoneChanges } from '../src/phone/changes.ts';
 import { resetPhoneLimits } from '../src/phone/keys.ts';
 import { openPhoneStreams } from '../src/phone/streams.ts';
 import { ORIGIN, uniqueEmail } from './helpers/app.ts';
@@ -386,5 +387,96 @@ describe('the change stream', () => {
     ).toBe(204);
     await until(async () => second.ended, 5000, 'stream closed on removal');
     expect((await phone(key, 'GET', '/me')).status).toBe(401);
+  });
+});
+
+describe('the change feed with nothing new', () => {
+  it('reads only the events when no new event is there; a new event reads the rest', async () => {
+    const { keyId } = await pairPhone();
+    const keyRow = (await q('SELECT * FROM phone_keys WHERE id=$1', [keyId]))[0]! as any;
+    const ctx = w.t.app.ctx;
+    const seen: string[] = [];
+    const counting = {
+      ...ctx,
+      pool: {
+        query: (text: string, params?: unknown[]) => {
+          seen.push(text);
+          return ctx.pool.query(text, params);
+        },
+      },
+    } as any;
+    const top = Number((await q(`SELECT max(seq)::text AS s FROM events`))[0]!.s);
+    // Past every event there is: an empty window, the cursor stays.
+    const empty = await phoneChanges(counting, keyRow, top + 1_000_000_000);
+    expect(empty).toEqual({ changes: [], scannedTo: top + 1_000_000_000, more: false });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/FROM events/);
+    expect(seen.some((s) => s.includes('attention_trail'))).toBe(false);
+
+    // With a new event the Desk trail is read as before.
+    seen.length = 0;
+    const { id } = await blockingQuestion(w, { title: 'After an empty window' });
+    const one = await phoneChanges(counting, keyRow, top);
+    expect(one.changes.some((c) => c.deskItemId === id)).toBe(true);
+    expect(seen.some((s) => s.includes('attention_trail'))).toBe(true);
+  });
+});
+
+describe('a phone message on a full-power computer', () => {
+  const FULL_POWER = ['ceo:1', 'ceo-full-power:1', 'chat-activity-tools:1'];
+
+  it('runs restricted with no ceoMode (also its retry), and the next browser message still gets full power', async () => {
+    r.close();
+    r = await w.connectRunner({ capabilities: FULL_POWER });
+    await keepOnline(w);
+    await q(`UPDATE workstation_capabilities SET capabilities=$2::text[] WHERE workstation_id=$1`, [
+      w.workstationId,
+      FULL_POWER,
+    ]);
+    const { key } = await pairPhone();
+    const text = `Phone on full power ${randomUUID()}`;
+    expect((await phone(key, 'POST', '/ada/messages', { text, clientMsgId: randomUUID() })).status).toBe(202);
+    const first = (await r.waitFor('chat.start', (f: any) => f.message === text)) as any;
+    // No ceoMode: the runner runs it restricted and never takes the turn the owner opened on the computer.
+    expect(first.ceoMode).toBeUndefined();
+    const t = await turn(first.chatId);
+    expect(t).toMatchObject({ source: 'phone', local_tools: false });
+
+    // Cut off before it did anything: the one automatic retry keeps the source and stays restricted.
+    r.send('chat.error', {
+      chatId: first.chatId,
+      threadId: first.threadId,
+      error: 'claude exited with code 1',
+    });
+    const retry = (await r.waitFor(
+      'chat.start',
+      (f: any) => f.message === text && f.chatId !== first.chatId,
+    )) as any;
+    expect(retry.ceoMode).toBeUndefined();
+    expect(await turn(retry.chatId)).toMatchObject({
+      source: 'phone',
+      retry_of: first.chatId,
+      local_tools: false,
+    });
+    await finish(retry, 'Answered from the phone');
+    // Not shown as a degraded turn.
+    const reply = (
+      await q(`SELECT data FROM thread_messages WHERE thread_id=$1 AND body='Answered from the phone'`, [
+        threadId,
+      ])
+    )[0]!;
+    expect(reply.data.degraded).toBeUndefined();
+    expect(reply.data.notice).toBeUndefined();
+    expect(
+      (await q(`SELECT degraded FROM ceo_turns WHERE id=$1`, [retry.chatId]))[0]!.degraded ?? null,
+    ).toBeNull();
+
+    // The next browser message is an owner turn as before: ceoMode owner, so the opened turn is used there.
+    const browserText = `Browser on full power ${randomUUID()}`;
+    b.send({ type: 'chat.send', threadId, body: browserText, clientMsgId: `m-${randomUUID()}` });
+    const bs = (await r.waitFor('chat.start', (f: any) => f.message === browserText)) as any;
+    expect(bs.ceoMode).toBe('owner');
+    expect(await turn(bs.chatId)).toMatchObject({ source: 'web_session', local_tools: true });
+    await finish(bs);
   });
 });
