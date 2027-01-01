@@ -26,6 +26,7 @@ import {
 import { usePushSubscription } from '../../hooks/usePushSubscription.ts';
 import { DEVICE_WORDS as W } from '../../lib/device-words.ts';
 import { removeDevice } from '../../lib/push.ts';
+import { PhoneApp } from './PhoneApp.tsx';
 import { WatchAnswers } from './WatchAnswers.tsx';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString();
@@ -103,6 +104,7 @@ export function Devices() {
             </p>
           )}
           <WatchAnswers keys={devices.data?.watchKeys ?? []} devices={list} />
+          <PhoneApp />
           {list.some((d) => d.kind !== 'computer') && <WristPolicyCard />}
           <QuietHoursCard />
           <SendTest devices={list} />

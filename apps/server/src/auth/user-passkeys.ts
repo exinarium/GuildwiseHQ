@@ -1,4 +1,5 @@
 import { exec, type Queryable } from '../db/sql.ts';
+import { revokePhoneKeysOf } from '../phone/keys.ts';
 import { revokeWatchKeysOf } from '../watch/keys.ts';
 
 /**
@@ -15,4 +16,6 @@ export async function revokeUserPasskeys(db: Queryable, userId: string, keep?: s
   );
   // Every watch answer key of the person ends too, whatever `keep` says.
   await revokeWatchKeysOf(db, userId, {}, 'account_locked');
+  // And every phone key of the person.
+  await revokePhoneKeysOf(db, userId, {}, 'account_locked');
 }

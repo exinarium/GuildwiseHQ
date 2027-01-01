@@ -194,6 +194,7 @@ export function MessageList({
                   body={m.body}
                   at={m.createdAt}
                   queued={m.data.queued === true}
+                  fromPhone={m.data.via === 'phone'}
                   failed={failedIds?.has(m.id) === true}
                   {...(notAnswered.has(m.id)
                     ? {

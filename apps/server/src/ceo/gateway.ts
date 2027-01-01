@@ -166,6 +166,8 @@ export async function ceoCallContext(
         chatThreadId: threadId,
         ...(turn ? { turnId: shift.id } : {}),
         untrusted: false,
+        // A message from the owner's phone: Ada answers in words and acts on nothing.
+        ...(turn?.source === 'phone' ? { phoneChatOnly: true } : {}),
       };
   } else {
     const batch = await one(ctx.pool, 'SELECT id FROM ceo_batches WHERE shift_id=$1', [shift.id]);
@@ -217,6 +219,12 @@ export async function ceoRpc(ctx: Ctx, shift: Row, params: Record<string, unknow
       false,
       undefined,
       'this is a chat message from an API key: answer it. To have you act, the key sends it with intent act',
+    ];
+  if (origin.phoneChatOnly && writes)
+    return [
+      false,
+      undefined,
+      "this message came from the owner's phone: answer it in words. To act, the owner asks in Guildwise",
     ];
   if (origin.fromKey && rpc.op === 'order' && rpc.sub === 'invoke')
     return [

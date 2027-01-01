@@ -8,6 +8,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { revokePhoneKeysOf } from '../phone/keys.ts';
 import { revokeWatchKeysOf } from '../watch/keys.ts';
 
 /** What the offboarding of one member would touch, counted without changing anything (the removal dialog shows it). */
@@ -290,6 +291,8 @@ export async function runOffboardingIn(
   );
   // The person's watch answer key for this organization ends (every time, not only for the last organization).
   await revokeWatchKeysOf(tx, userId, { orgId }, 'offboarded');
+  // So do the person's phone keys for this organization.
+  await revokePhoneKeysOf(tx, userId, { orgId }, 'offboarded');
   const signOut = last;
   if (signOut) await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
   if (last) {

@@ -541,8 +541,11 @@ export const ceoEvents = [
       orderVersionHash: z.string().length(64).optional(),
       /** The automatic retry of this turn, which ended without an answer (same message, the same place in the queue). */
       retryOf: Id.optional(),
-      /** Additive: the owner typed it in a signed-in browser session (only the chat relay sets it). */
-      source: z.literal('web_session').optional(),
+      /**
+       * Additive: where the owner typed it (only the chat relay sets it). `web_session`: a signed-in browser session;
+       * `phone`: the Guildwise app with a phone key, a chat-only turn (Ada answers in words and acts on nothing).
+       */
+      source: z.enum(['web_session', 'phone']).optional(),
     }),
   ),
   defineEvent(
