@@ -195,6 +195,7 @@ import { SessionTurnSpecSchema } from '../sessions/index.ts';
 import {
   DIRECT_UNAVAILABLE_REASONS,
   STORAGE_CHUNK_BYTES,
+  STORAGE_READ_PURPOSES,
   StorageAuthBeginPayloadSchema,
   StorageAuthCancelPayloadSchema,
   StorageConnectPayloadSchema,
@@ -3681,6 +3682,54 @@ export const StorageDeleteResultSchema = msg('storage.delete.result', {
   error: StorageWriteErrorSchema.optional(),
 });
 
+// The read relay (a mirror of the write relay): the runner reads one stored file, verifies its size and sha256 (and scans
+// it when its scanner is on) before the first byte, then streams it in credit-windowed chunks. None of it is acked.
+
+/** Server to runner: read one file the server wrote earlier. */
+export const StorageReadOpenSchema = msg('storage.read.open', {
+  transferId: z.uuid(),
+  connectionId: z.uuid(),
+  path: z.string().min(1).max(1024),
+  providerId: z.string().max(300).optional(),
+  size: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  maxBytes: z.number().int().positive(),
+  purpose: z.enum(STORAGE_READ_PURPOSES),
+  deadlineMs: z.number().int().positive(),
+});
+export const StorageReadCreditSchema = msg('storage.read.credit', {
+  transferId: z.uuid(),
+  upTo: z.number().int().positive(),
+});
+export const StorageReadAbortSchema = msg('storage.read.abort', {
+  transferId: z.uuid(),
+  reason: z.enum(['client_gone', 'timeout', 'changed', 'shutdown']),
+});
+/** Runner to server: the file is verified (and scanned when the scanner is on); chunks follow within credit. */
+export const StorageReadMetaSchema = msg('storage.read.meta', {
+  transferId: z.uuid(),
+  size: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  scan: z.enum(['clean', 'not_scanned']),
+});
+export const StorageReadChunkSchema = msg('storage.read.chunk', {
+  transferId: z.uuid(),
+  seq: z.number().int().nonnegative(),
+  data: z.base64().max(Math.ceil(STORAGE_CHUNK_BYTES / 3) * 4 + 4),
+});
+export const StorageReadEndSchema = msg('storage.read.end', {
+  transferId: z.uuid(),
+  chunks: z.number().int().nonnegative(),
+  size: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+/** Runner to server: the read failed (before or after the meta). */
+export const StorageReadResultSchema = msg('storage.read.result', {
+  transferId: z.uuid(),
+  ok: z.literal(false),
+  error: StorageWriteErrorSchema,
+});
+
 // ---------------------------------------------------------------- direct uploads (GWP-147)
 // The runner issues a short-lived upload grant for a OneDrive, Google Drive or S3 destination; the public browser uploads
 // to the provider and the runner verifies the staged object. None of these frames is acked. The grant URL is a secret.
@@ -3830,6 +3879,10 @@ export const RunnerToServerSchema = z.discriminatedUnion('type', [
   StorageWriteCreditSchema,
   StorageWriteResultSchema,
   StorageDeleteResultSchema,
+  StorageReadMetaSchema,
+  StorageReadChunkSchema,
+  StorageReadEndSchema,
+  StorageReadResultSchema,
   StorageGrantResultSchema,
   StorageGrantOffsetSchema,
   StorageGrantVerifiedSchema,
@@ -3872,6 +3925,9 @@ export const ServerToRunnerSchema = z.discriminatedUnion('type', [
   StorageWriteEndSchema,
   StorageWriteAbortSchema,
   StorageDeleteSchema,
+  StorageReadOpenSchema,
+  StorageReadCreditSchema,
+  StorageReadAbortSchema,
   StorageGrantOpenSchema,
   StorageGrantStatusSchema,
   StorageGrantFinishSchema,
