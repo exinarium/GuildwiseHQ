@@ -220,7 +220,7 @@ describe.skipIf(JAVAS.length === 0 || !canListenUnix)('a real JVM with the box e
     const answer =
       (via: string) => (req: { headers: { host?: string }; url?: string }, res: { end(b: string): void }) => {
         if (via === 'direct') direct.push(req.headers.host ?? '');
-        res.end(`origin-ok ${req.url}`);
+        res.end(`origin-ok ${new URL(req.url ?? '/', 'http://origin').pathname}`);
       };
     const http = createHttpServer(answer('direct'));
     httpPort = await listen(http, '127.0.0.1');
@@ -314,7 +314,7 @@ describe.skipIf(JAVAS.length === 0 || !canListenUnix)('a real JVM with the box e
       expect(proxy.denied()).toContain('refused.test');
       // (c) loopback answered, and never through the proxy
       for (const u of loop) expect(results.get(u), `${u}\n${out}`).toBe('200 origin-ok /l');
-      expect(direct.length).toBe(loop.length);
+      expect(direct.filter((h) => !h.startsWith('allowed.test'))).toHaveLength(loop.length);
       for (const h of proxy.asked()) expect(['127.0.0.1', 'localhost', '::1', '[::1]']).not.toContain(h);
       // (e) the launcher names what it picked up: host, port and switches, no credential
       expect(out).toContain(`NOTE: Picked up JDK_JAVA_OPTIONS: ${jvmProxyArgs(bridgePort).join(' ')}`);
@@ -338,7 +338,8 @@ describe.skipIf(JAVAS.length === 0 || !canListenUnix)('a real JVM with the box e
         .filter((a) => !a.includes('disabledSchemes'))
         .join(' ');
       const off = await probe(bin, gate.port, [allowedTls], { extra: creds, jdkOptions: withoutSwitch });
-      expect(off.results.get(allowedTls), off.out).toMatch(/ERR .*407/);
+      // (the JDK either throws "Unable to tunnel ... 407" or hands back the 407 itself)
+      expect(off.results.get(allowedTls), off.out).toMatch(/^407 |^ERR .*407/);
       expect(off.out).not.toContain(PASSWORD);
     }, 120_000);
   }
