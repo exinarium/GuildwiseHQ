@@ -4,6 +4,8 @@ import { loadVisibleProject } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { badRequest, forbidden, notFound } from '../errors.ts';
+import { isProjectOwner, startSubmissionOf } from '../form-submissions/access.ts';
+import { mayDecideGate } from '../journeys/approvers.ts';
 import { cancelFromWait, continueWait, extendWait, gotoFromWait, resendLink } from '../journeys/waits.ts';
 import { clientLinkUrl } from './public-forms.ts';
 
@@ -51,6 +53,11 @@ export interface WaitDto {
     linkSentAt: string | null;
     linkExpiresAt: string | null;
   };
+  /**
+   * An open gate of a form-started run that this viewer may read the submission of (its approver or a project owner).
+   * The page only asks for the submission then, so a plain look at the run is never recorded as a refused opening.
+   */
+  submissionReadable: boolean;
 }
 
 export interface CallDto {
@@ -66,6 +73,15 @@ export interface CallDto {
 }
 
 /** The waits and calls of an instance with their deadlines and history. The link URL is signed on read, never stored. */
+/** The check of the submission routes, without recording anything: a form-started run and an allowed viewer. */
+async function maySeeGateSubmission(db: Queryable, who: Who, inst: Row, wait: Row): Promise<boolean> {
+  if (!(await startSubmissionOf(db, inst))) return false;
+  return (
+    (await mayDecideGate(db, who.userId, inst, wait)) ||
+    (await isProjectOwner(db, who.userId, inst.project_id as string))
+  );
+}
+
 export async function listInstanceWaits(
   ctx: Ctx,
   who: Who,
@@ -125,6 +141,7 @@ export async function listInstanceWaits(
             }
           : null;
       })(),
+      submissionReadable: w.kind === 'gate' && open && (await maySeeGateSubmission(ctx.pool, who, inst, w)),
     });
   }
   const cs = await rows(ctx.pool, 'SELECT * FROM journey_webhook_calls WHERE instance_id=$1 ORDER BY visit', [

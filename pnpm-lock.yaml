@@ -475,6 +475,9 @@ importers:
       msw:
         specifier: ^3.0.4
         version: 3.0.4(@types/node@22.20.5)(supports-color@10.2.2)(typescript@5.9.3)(vite@8.3.7(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
+      pdfjs-dist:
+        specifier: ^5.4.296
+        version: 5.4.296
       qrcode-generator:
         specifier: ^1.5.2
         version: 1.5.2

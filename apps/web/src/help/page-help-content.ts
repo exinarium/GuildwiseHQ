@@ -327,6 +327,14 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         name: 'Running',
         text: 'Instances in progress, with filters by journey, step and status. Open one to see its history.',
       },
+      {
+        name: 'Approval of a form',
+        text: 'When a filled-in form started the run, the approver sees its answers and files next to Approve and Reject. A PDF or a picture opens in the page; other files only download. You decide: nothing is scored or rejected for you.',
+      },
+      {
+        name: 'May read the form that started this run',
+        text: "A workflow step setting, off unless you turn it on. The step's agent then gets a read-only copy of the answers and files for one shift, marked as text from outside.",
+      },
     ],
     article: 'journeys#design',
   },

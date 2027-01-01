@@ -198,6 +198,26 @@ describe('instance wait panel', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(posts[0]?.url).toBe(`/api/journey-gates/${W1}/decide`));
   });
+  it('asks for the form submission of an open gate only when the viewer may read it', async () => {
+    const asked = () =>
+      (fetch as unknown as { mock: { calls: Array<[string]> } }).mock.calls.filter(([u]) =>
+        String(u).endsWith('/submission'),
+      );
+    waits = { waits: [wait({ kind: 'gate', stepId: 'g', linkUrl: null })], calls: [] };
+    const first = wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.queryByTestId('submission-panel')).toBeNull();
+    expect(asked()).toHaveLength(0);
+    first.unmount();
+
+    waits = {
+      waits: [wait({ kind: 'gate', stepId: 'g', linkUrl: null, submissionReadable: true })],
+      calls: [],
+    };
+    wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0]![0]).toBe(`/api/journey-gates/${W1}/submission`);
+  });
 });
 
 describe('step settings', () => {

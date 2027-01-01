@@ -31,6 +31,7 @@ import type { DiscoveryService } from './sessions/discovery.ts';
 import type { SessionTurns } from './sessions/turns.ts';
 import type { DirectUploads } from './storage-relay/direct.ts';
 import type { StorageRelay } from './storage-relay/hub.ts';
+import type { StorageReadRelay } from './storage-relay/read.ts';
 import type { VideoDestinationClient } from './video/destinations.ts';
 import type { YouTubeClient } from './video/youtube.ts';
 import type { RelayHub } from './webhook-relay/hub.ts';
@@ -103,6 +104,8 @@ export interface Services {
   ciLog: CiLogHub;
   /** The write relay to a firm's own storage: streams a file to the runner that holds the connection and keeps nothing. */
   storage: StorageRelay;
+  /** The read relay from a firm's own storage: streams one stored file back through the server and keeps nothing. */
+  storageRead: StorageReadRelay;
   /** The check runs (Card 69): unset until that service provides it, so a gap that needs a run is refused. */
   checkRuns?: CheckRunLookup | undefined;
   /** Direct browser-to-storage uploads: reported upload hosts and open grants (memory only). */

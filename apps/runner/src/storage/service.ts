@@ -42,6 +42,7 @@ import {
 } from './oauth.ts';
 import { OneDriveConnector, setupOneDrive } from './onedrive.ts';
 import { PdfError, type PdfRenderer } from './pdf.ts';
+import { StorageReader } from './read.ts';
 import { checkS3Endpoint, S3Connector } from './s3.ts';
 import { type ClamdClient, clamdClient, quarantine, type ScanVerdict } from './scan.ts';
 import { KeyedMutex, StorageStore } from './store.ts';
@@ -113,6 +114,8 @@ interface Transfer {
   scan?: { field: string; fileName: string };
   derive?: { pdf: true };
   derivedWritten?: { path: string; providerId?: string };
+  /** The upload scan ran on this file and passed. */
+  scanned?: boolean;
   /** A direct-upload verification stands in for a transfer: its answer goes out as `storage.grant.verified`. */
   reply?: (r: { reference: StorageReference } | { error: StorageWriteError }) => void;
 }
@@ -182,11 +185,39 @@ export class StorageService {
   private readonly now: () => number;
   private readonly journal: SubmissionJournal;
   private scannerInstance?: ClamdClient;
+  /** The `storage.read.*` side: reading one stored file back (the submission view and the agent copy). */
+  readonly reader: StorageReader;
 
   constructor(private readonly deps: StorageServiceDeps) {
     this.store = new StorageStore(deps.secretsDir, deps.keyOf);
     this.fetchFn = deps.fetch ?? fetch;
     this.now = deps.now ?? Date.now;
+    this.reader = new StorageReader({
+      spoolDir: deps.spoolDir,
+      connectorOf: (id) => {
+        const conn = this.store.get(id);
+        if (!conn)
+          return { error: storageError('not_found', 'This storage is not set up on this computer.') };
+        if (conn.needsReauth)
+          return { error: storageError('auth_expired', 'The sign-in expired: reconnect this storage.') };
+        return this.connector(id, conn);
+      },
+      send: (type, payload) => deps.send(type, payload),
+      scan: () => {
+        if (!this.scanOn()) return undefined;
+        const cfg = deps.uploadScan as NonNullable<StorageServiceDeps['uploadScan']>;
+        const unusable = this.quarantineInsideDestination(cfg.quarantineDir);
+        return {
+          scanner: this.scanner,
+          timeoutMs: cfg.timeoutMs,
+          quarantineDir: cfg.quarantineDir,
+          ...(unusable ? { unusable } : {}),
+        };
+      },
+      quarantine,
+      now: this.now,
+      log: (line) => this.log(line),
+    });
     this.journal = new SubmissionJournal(
       deps.journalFile ?? join(deps.spoolDir, '..', 'storage-submissions.json'),
       this.now,
@@ -231,11 +262,13 @@ export class StorageService {
     state: StorageHealthReport['state'],
     error?: StorageWriteError,
     note?: string,
+    scan?: StorageHealthReport['scan'],
   ): StorageHealthReport {
     const h: StorageHealthReport = {
       connectionId: id,
       state,
       ...(error ? { errorCode: error.code, message: error.message } : note ? { message: note } : {}),
+      ...(scan ? { scan } : {}),
       checkedAt: new Date(this.now()).toISOString(),
     };
     this.health.set(id, h);
@@ -465,9 +498,9 @@ export class StorageService {
 
   /** Connected, plus the clamd line when the upload scan is on (and nothing about clamd when it is off). */
   private async reportWithScan(id: string): Promise<StorageHealthReport> {
-    if (!this.scanOn()) return this.report(id, 'connected');
+    if (!this.scanOn()) return this.report(id, 'connected', undefined, undefined, 'off');
     if (await this.scanner.ping(3000))
-      return this.report(id, 'connected', undefined, 'Malware scan: clamd reachable.');
+      return this.report(id, 'connected', undefined, 'Malware scan: clamd reachable.', 'on');
     return this.report(
       id,
       'unavailable',
@@ -475,6 +508,8 @@ export class StorageService {
         'scan_unavailable',
         `Storage reachable, but the malware scan is not: clamd not reachable at ${this.deps.uploadScan?.clamd}.`,
       ),
+      undefined,
+      'unreachable',
     );
   }
 
@@ -672,6 +707,11 @@ export class StorageService {
       case 'storage.grant.cancel':
         void this.grantCancel(msg.grantId);
         break;
+      case 'storage.read.open':
+      case 'storage.read.credit':
+      case 'storage.read.abort':
+        this.reader.onMessage(msg);
+        break;
       default:
         break;
     }
@@ -816,6 +856,7 @@ export class StorageService {
         return void (await this.reject(t, 'malware_detected', v, sha, cfg.quarantineDir));
       if (v.kind === 'failed')
         return void (await this.reject(t, 'scan_unavailable', v, sha, cfg.quarantineDir));
+      t.scanned = true;
     }
     try {
       const written = await this.connector(t.connectionId, conn).put(t.target, spooled, signal);
@@ -849,6 +890,7 @@ export class StorageService {
         sha256: sha,
         contentType: t.contentType,
         writtenAt: new Date(this.now()).toISOString(),
+        scan: t.scanned ? 'clean' : 'not_scanned',
       };
       this.log(
         `storage.write conn=${t.connectionId} kind=${t.kind} size=${t.bytes} ok ${this.now() - t.startedAt}ms`,
@@ -1042,7 +1084,7 @@ export class StorageService {
         );
       }
       this.logWarn(
-        `storage.scan infected conn=${t.connectionId} form=${sub.formId} submission=${sub.submissionId} transfer=${t.id} org=${sub.orgId} field=${scan.field} name=${scan.fileName} size=${t.bytes} sha256=${sha} signature=${v.signature} quarantined=${kept}`,
+        `storage.scan infected conn=${t.connectionId} form=${sub.formId} submission=${sub.submissionId} transfer=${t.id} org=${sub.orgId} field=${scan.field} size=${t.bytes} sha256=${sha} signature=${v.signature} quarantined=${kept}`,
       );
       this.answer(t, { error: storageError('malware_detected', 'The file failed the security check.') });
     } else {
@@ -1362,6 +1404,7 @@ export class StorageService {
       const sniff = checkUploadHead(gs.ext, head, gs.accepted);
       if (!sniff.ok)
         return await refuse(storageError('type_refused', 'The content of the file is not an accepted type.'));
+      let scanned = false;
       if (needFull && this.scanOn()) {
         const cfg = this.deps.uploadScan as NonNullable<StorageServiceDeps['uploadScan']>;
         const unusable = this.quarantineInsideDestination(cfg.quarantineDir);
@@ -1379,6 +1422,7 @@ export class StorageService {
           );
           return;
         }
+        scanned = true;
       }
       const written = await c.promote(gs.g, info, gs.target, signal);
       this.journal.add({
@@ -1404,6 +1448,7 @@ export class StorageService {
           sha256: gs.sha256,
           contentType: gs.contentType,
           writtenAt: new Date(this.now()).toISOString(),
+          scan: scanned ? 'clean' : 'not_scanned',
         },
       });
     } catch (err) {

@@ -41,6 +41,11 @@ export const WorkflowStepSchema = z.object({
     .default([]),
   playbook: z.object({ key: z.string().min(1).max(130), name: z.string().max(200) }).optional(),
   position: Position.optional(),
+  /**
+   * The step's agent gets a read-only copy of the form submission that started the run, for one shift. Optional (not
+   * `.default(false)`) so a definition without it parses to the identical object; absent means off.
+   */
+  readsSubmission: z.boolean().optional(),
 });
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 
@@ -77,6 +82,8 @@ export const JourneyDefinitionSchema = z.object({
   steps: z.array(JourneyStepSchema).min(1).max(50),
   /** Order matters: for one from-step the first handoff whose `on` and condition match is taken. */
   handoffs: z.array(JourneyHandoffSchema).max(200).default([]),
+  /** What the journey needs from the firm's computer. `uploadScan`: uploaded files must be checked for viruses. */
+  requires: z.object({ uploadScan: z.boolean().optional() }).optional(),
 });
 export type JourneyDefinition = z.infer<typeof JourneyDefinitionSchema>;
 export type JourneyDefinitionInput = z.input<typeof JourneyDefinitionSchema>;

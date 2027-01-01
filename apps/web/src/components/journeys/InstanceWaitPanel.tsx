@@ -10,6 +10,7 @@ import {
 } from '../../api/queries/journeys.ts';
 import { relativeTime } from '../../lib/journeys.ts';
 import { Badge, Button, Select, TextArea, useToast } from '../ui.tsx';
+import { SubmissionPanel } from './SubmissionPanel.tsx';
 
 const WAIT_TONE: Record<string, 'info' | 'warning' | 'success' | 'neutral' | 'danger'> = {
   open: 'info',
@@ -99,6 +100,12 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
             </li>
           ))}
         </ul>
+      )}
+      {/* only for who may read it: anyone else would be recorded as a refused opening by merely viewing the run */}
+      {open && w.kind === 'gate' && w.submissionReadable && (
+        <div className="mt-3">
+          <SubmissionPanel waitId={w.id} />
+        </div>
       )}
       {canAct && open && w.kind === 'gate' && (
         <div className="mt-3 flex flex-col gap-2">

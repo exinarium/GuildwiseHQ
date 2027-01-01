@@ -644,6 +644,12 @@ export class RunnerHandlers {
       case 'storage.delete.result':
         this.ctx.services.storage.onDeleteResult(conn.workstationId, msg.requestId, msg);
         return;
+      case 'storage.read.meta':
+      case 'storage.read.chunk':
+      case 'storage.read.end':
+      case 'storage.read.result':
+        readFrame(this.ctx, conn.workstationId, msg);
+        return;
       case 'storage.grant.result':
       case 'storage.grant.offset':
       case 'storage.grant.verified':
@@ -2477,4 +2483,13 @@ export class RunnerHandlers {
       reply(false, undefined, 'internal error');
     }
   }
+}
+
+/** The read relay frames (a file read back from a firm's storage): matched to the transfer by workstation. */
+export function readFrame(ctx: Ctx, workstationId: string, m: RunnerToServer): void {
+  const r = ctx.services.storageRead;
+  if (m.type === 'storage.read.meta') r.onMeta(workstationId, m.transferId, m);
+  else if (m.type === 'storage.read.chunk') r.onChunk(workstationId, m.transferId, m.seq, m.data);
+  else if (m.type === 'storage.read.end') r.onEnd(workstationId, m.transferId, m);
+  else if (m.type === 'storage.read.result') r.onResult(workstationId, m.transferId, m.error);
 }

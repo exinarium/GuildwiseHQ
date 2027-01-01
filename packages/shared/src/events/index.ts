@@ -193,6 +193,12 @@ export * from './intake.ts';
 export * from './intake-batch.ts';
 export * from './interest.ts';
 export * from './journey.ts';
+export {
+  FORM_SUBMISSION_OPEN_ACTIONS,
+  FORM_SUBMISSION_OPEN_OUTCOMES,
+  type FormSubmissionOpenAction,
+  type FormSubmissionOpenOutcome,
+} from './journey-waits.ts';
 export * from './ledger.ts';
 export * from './mail.ts';
 export * from './org.ts';

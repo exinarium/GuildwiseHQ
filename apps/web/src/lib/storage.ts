@@ -57,6 +57,7 @@ const ERROR_TEXT: Record<StorageErrorCode, string> = {
   malware_detected: 'A file was refused by the malware scan.',
   scan_unavailable: 'The malware scan (clamd) on the computer is not reachable.',
   type_refused: 'The content of a file did not match an accepted type.',
+  changed: 'The file was changed in the storage after it was sent.',
 };
 
 const DIRECT_REASON_TEXT: Record<string, string> = {

@@ -29,7 +29,7 @@ import { queueCiRecheck, queueMergeTrigger } from '../delivery/triggers.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { releaseDelegatesOf } from '../sessions/delegate.ts';
 import { enqueueRunnerCommand } from './commands-queue.ts';
-import { RunnerHandlers } from './handlers.ts';
+import { RunnerHandlers, readFrame } from './handlers.ts';
 import { handleLeaveSocket } from './leave.ts';
 import { lookupRunner } from './lookup.ts';
 import { pushOrgFacts } from './org-facts.ts';
@@ -174,6 +174,7 @@ export class RunnerGateway {
       if (gone) ctx.services.ciSourceRead.onDisconnect(gone.workstationId);
       if (gone) ctx.services.ciLog.onDisconnect(gone.workstationId);
       if (gone) ctx.services.storage.onDisconnect(gone.workstationId);
+      if (gone) ctx.services.storageRead?.onDisconnect(gone.workstationId);
       if (gone) ctx.services.direct.onDisconnect(gone.workstationId);
       // Plan drafts waiting for Ada on this computer fail as "offline" (the user sees Try again).
       if (gone) {
@@ -341,6 +342,7 @@ export class RunnerGateway {
     const head = text.slice(0, 160);
     if (
       !head.includes('"storage.write.') &&
+      !head.includes('"storage.read.') &&
       !head.includes('"storage.grant.') &&
       !head.includes('"storage.direct.')
     )
@@ -355,6 +357,10 @@ export class RunnerGateway {
     if (
       type !== 'storage.write.credit' &&
       type !== 'storage.write.result' &&
+      type !== 'storage.read.meta' &&
+      type !== 'storage.read.chunk' &&
+      type !== 'storage.read.end' &&
+      type !== 'storage.read.result' &&
       type !== 'storage.grant.result' &&
       type !== 'storage.grant.offset' &&
       type !== 'storage.grant.verified' &&
@@ -374,6 +380,7 @@ export class RunnerGateway {
       this.ctx.services.storage.onCredit(conn.workstationId, m.transferId, m.upTo);
     else if (m.type === 'storage.write.result')
       this.ctx.services.storage.onResult(conn.workstationId, m.transferId, m);
+    else if (m.type.startsWith('storage.read.')) readFrame(this.ctx, conn.workstationId, m);
     else this.directFrame(conn, m);
     return true;
   }

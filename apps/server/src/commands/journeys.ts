@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type CreateJourneyBody,
+  type FormDefinition,
   getJourneyStep,
   getJourneyTemplate,
   type JourneyDefinition,
@@ -96,7 +97,55 @@ export async function getJourney(ctx: Ctx, who: Who, id: string, version?: numbe
     definition: def,
     validation: await validationFor(ctx.pool, project, def),
     startedByForms: await startedByForms(ctx.pool, id),
+    warnings: await uploadScanWarnings(ctx.pool, id, def),
   };
+}
+
+export interface JourneyWarning {
+  code: 'upload_scan_off';
+  formId: string;
+  connectionId: string;
+}
+
+/**
+ * The journey asks for a virus check of uploaded files (`requires.uploadScan`), but a storage a form of it writes to is
+ * on a computer whose scanner is not on (off, unreachable, or not reported by an older app). Ids only.
+ */
+export async function uploadScanWarnings(
+  db: Queryable,
+  journeyId: string,
+  def: JourneyDefinition,
+): Promise<JourneyWarning[]> {
+  if (!def.requires?.uploadScan) return [];
+  const waitForms = def.steps.flatMap((s) =>
+    s.kind === 'wait' && s.waitFor?.kind === 'form' && s.waitFor.formId ? [s.waitFor.formId] : [],
+  );
+  const forms = await rows(
+    db,
+    `SELECT f.id, v.definition FROM forms f
+       JOIN form_versions v ON v.form_id = f.id AND v.version = f.latest_version
+      WHERE f.id = ANY($1::uuid[])
+         OR f.id IN (SELECT form_id FROM form_start_targets WHERE kind='journey' AND journey_id=$2)`,
+    [waitForms, journeyId],
+  );
+  const out: JourneyWarning[] = [];
+  for (const f of forms) {
+    const d = f.definition as FormDefinition;
+    const conns = new Set<string>();
+    if (d.settings?.answersDestination?.connectionId) conns.add(d.settings.answersDestination.connectionId);
+    for (const field of d.fields ?? [])
+      if (field.type === 'file' && field.destination.connectionId) conns.add(field.destination.connectionId);
+    if (conns.size === 0) continue;
+    const on = await rows(
+      db,
+      `SELECT connection_id FROM storage_connection_health WHERE connection_id = ANY($1::uuid[]) AND scan_state='on'`,
+      [[...conns]],
+    );
+    const ok = new Set(on.map((r) => r.connection_id as string));
+    for (const c of conns)
+      if (!ok.has(c)) out.push({ code: 'upload_scan_off', formId: f.id as string, connectionId: c });
+  }
+  return out;
 }
 
 /** The forms whose public link starts this journey ("When someone fills in this form"), with their latest title. */
@@ -475,6 +524,7 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
     endedAt: iso(inst.ended_at),
     definition: def,
     record: rec,
+    warnings: await uploadScanWarnings(ctx.pool, inst.journey_id, def),
     history: runs.map((r) => ({
       visit: r.visit,
       stepId: r.step_id,

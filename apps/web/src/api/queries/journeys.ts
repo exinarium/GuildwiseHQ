@@ -5,6 +5,8 @@ import type {
   JourneyRecordDto,
   JourneyTemplate,
   JourneyValidation,
+  SubmissionOpeningDto,
+  SubmissionViewDto,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, patch, post, put, qs } from '../client.ts';
@@ -30,6 +32,13 @@ export interface JourneyView {
   validation: JourneyValidation;
   /** Forms whose public link starts this journey; absent from an older server. */
   startedByForms?: Array<{ formId: string; title: string }>;
+  /** The journey needs the virus check but a storage of its forms has it off; absent from an older server. */
+  warnings?: JourneyWarning[];
+}
+export interface JourneyWarning {
+  code: 'upload_scan_off';
+  formId: string;
+  connectionId: string;
 }
 export interface InstanceListItem {
   id: string;
@@ -79,6 +88,8 @@ export interface InstanceView {
     /** Why it failed, redacted by the server; null when no reason was stored (a step that failed before it was). */
     failureReason?: string | null;
   }>;
+  /** The journey needs the virus check but a storage of its forms has it off; absent from an older server. */
+  warnings?: JourneyWarning[];
 }
 export type { JourneyIssue };
 
@@ -211,6 +222,8 @@ export interface InstanceWait {
     linkSentAt: string | null;
     linkExpiresAt: string | null;
   };
+  /** An open gate of a form-started run whose submission this viewer may read (its approver or a project owner). */
+  submissionReadable?: boolean;
 }
 export interface InstanceCall {
   id: string;
@@ -290,3 +303,31 @@ export function useRotateJourneyHook(journeyId: string) {
       post<{ id: string; url: string; secret: string }>(`/journeys/${journeyId}/hooks/${hookId}/rotate`, {}),
   });
 }
+
+/**
+ * The form submission that started a run, at its gate. Each fetch is a history entry, so it is fetched once per view:
+ * no refetch on focus, never stale, no retry of a refusal.
+ */
+export const useGateSubmission = (waitId: string | undefined) =>
+  useQuery({
+    queryKey: ['gate-submission', waitId],
+    queryFn: () => get<SubmissionViewDto>(`/journey-gates/${waitId}/submission`),
+    enabled: !!waitId,
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+/** The address of one file of that submission: shown in the page (`view`) or saved (`download`). */
+export const gateSubmissionFileUrl = (waitId: string, fileId: string, mode: 'view' | 'download') =>
+  `/api/journey-gates/${encodeURIComponent(waitId)}/submission/files/${encodeURIComponent(fileId)}?mode=${mode}`;
+
+/** Who opened the submission of a run (project owners). */
+export const useSubmissionOpenings = (instanceId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: ['submission-openings', instanceId],
+    queryFn: () =>
+      get<{ openings: SubmissionOpeningDto[] }>(`/journey-instances/${instanceId}/submission-openings`),
+    enabled: !!instanceId && enabled,
+    retry: false,
+  });
