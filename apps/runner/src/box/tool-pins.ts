@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
-import { pycacheEnv } from '../sandbox/sandbox.ts';
+import { pycacheEnv } from '../sandbox/pycache-env.ts';
 import { stripShellStartupEnv } from './guard-shell.ts';
 
 /**

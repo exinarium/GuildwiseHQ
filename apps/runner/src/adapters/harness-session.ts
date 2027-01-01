@@ -146,6 +146,22 @@ export function devopsBoxRefuseHost(routes: readonly EgressRoute[]): (host: stri
   return (h) => isModelApiHost(h) || own.has(normHost(h));
 }
 
+/**
+ * The upstream hosts of a launch's routes: the proxy lets a route (and only a route) reach them, whatever the allow-list says.
+ * A route without a valid upstream adds nothing. Pure.
+ */
+export function routeUpstreamHosts(routes: readonly EgressRoute[]): string[] {
+  const out: string[] = [];
+  for (const r of routes) {
+    try {
+      out.push(new URL(r.upstream).hostname);
+    } catch {
+      // a route without a valid upstream reaches nothing
+    }
+  }
+  return out;
+}
+
 /** The hosts the egress proxy of a launch reaches: the CLI's, the shell's (unless `noShellHosts`) and the extra ones. Pure. */
 export function harnessAllowedHosts(
   l: Pick<HarnessLaunch, 'cliHosts' | 'extraHosts' | 'noShellHosts'>,
@@ -166,15 +182,12 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
       socketPath: join(dir, 'p.sock'),
       allowedHosts: harnessAllowedHosts(l),
       ...(l.routes ? { routes: l.routes } : {}),
+      // a session reaches the upstream of its own routes through the route only (the allow-list for CONNECT and plain requests
+      // is not widened by it)
+      ...(l.routes?.length ? { routeHosts: routeUpstreamHosts(l.routes) } : {}),
       // runner-bare-bin (S5): a DevOps box reaches a model service only through its route, never by CONNECT or a plain request,
-      // whatever `extraHosts` lists
-      ...(l.sandbox.devopsBox
-        ? {
-            // GWP-519: the box's own model routes' hosts too (a local model on the LAN): only through the route
-            refuseHost: devopsBoxRefuseHost(l.routes ?? []),
-            routeHosts: (l.routes ?? []).map((r) => new URL(r.upstream).hostname),
-          }
-        : {}),
+      // whatever `extraHosts` lists; GWP-519: the box's own model routes' hosts too (a local model on the LAN)
+      ...(l.sandbox.devopsBox ? { refuseHost: devopsBoxRefuseHost(l.routes ?? []) } : {}),
       ...(l.onDeny ? { onDeny: l.onDeny } : {}),
       ...(l.privateEndpoints?.length ? { privateEndpoints: l.privateEndpoints } : {}),
       ...(l.publicEndpoints?.length ? { publicEndpoints: l.publicEndpoints } : {}),
