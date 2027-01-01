@@ -18,18 +18,24 @@ export const U_LATER_GAMES = (i: number, n: number, title: string) =>
 export const U_YOUR_GAME = 'Your game';
 export const U_KEPT_TITLE = 'Where your game is kept';
 export const U_KEPT_HERE = (computer: string) => `On ${computer}`;
-export const U_KEPT_HERE_LINE = 'Kept safe on this computer. You can put it in your private GitHub later; nothing is lost.';
+export const U_KEPT_HERE_LINE =
+  'Kept safe on this computer. You can put it in your private GitHub later; nothing is lost.';
 export const U_KEPT_GITHUB = 'In your private GitHub';
 export const U_KEPT_GITHUB_LINE = 'Only you and the people you invite can see it.';
 export const U_AGE_TITLE = 'For ages';
 export const U_AGE_HINT = 'Pick the age the game is made for.';
-export const U_AGES: Record<string, string> = { '5_under': '5 and under', '6_8': '6 to 8', '9_11': '9 to 11' };
+export const U_AGES: Record<string, string> = {
+  '5_under': '5 and under',
+  '6_8': '6 to 8',
+  '9_11': '9 to 11',
+};
 export const U_BUILT_WITH = 'Built with: Web game in an app shell · For: iPhone, iPad and Android';
 export const U_NEXT_GAME = (title: string) => `Next: plan ${title}`;
 
 /** The server's refusals for this flow, in plain words. */
 export const U_ERRORS: Record<string, string> = {
-  upload_changed: 'Your game files changed since they were checked. Nothing was created. Check your game again.',
+  upload_changed:
+    'Your game files changed since they were checked. Nothing was created. Check your game again.',
   upload_not_found: 'Your game files are no longer here. Add your game again.',
   age_band_needed: 'Pick the age the game is made for.',
   upload_used: 'Your game is already being made into a project. Start a new one to add files.',

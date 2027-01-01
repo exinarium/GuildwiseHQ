@@ -48,7 +48,11 @@ export function planResultFromText(payload: ProjectPlanPayload, text: string): P
     return failed(payload.requestId, 'bad_output', 'the answer was not a plan in the expected format');
   const done =
     answer.kind === 'upload_plan'
-      ? completeUploadPlan(answer, payload.facts, payload.uploadRef as { uploadId: string; game: number | null })
+      ? completeUploadPlan(
+          answer,
+          payload.facts,
+          payload.uploadRef as { uploadId: string; game: number | null },
+        )
       : completePlan(answer, payload.facts);
   if (!done.ok) return failed(payload.requestId, 'bad_output', `the plan was not complete: ${done.reason}`);
   return { outcome: 'plan', requestId: payload.requestId, plan: done.plan };

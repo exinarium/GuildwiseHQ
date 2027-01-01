@@ -28,10 +28,11 @@ export const BootstrapUploadSchema = z
   })
   .superRefine((u, ctx) => {
     const ns = new Set(u.parts.map((p) => p.n));
-    if (ns.size !== u.parts.length) ctx.addIssue({ code: 'custom', path: ['parts'], message: 'parts repeat' });
+    if (ns.size !== u.parts.length)
+      ctx.addIssue({ code: 'custom', path: ['parts'], message: 'parts repeat' });
     u.files.forEach((f, i) => {
-      if (!ns.has(f.part)) ctx.addIssue({ code: 'custom', path: ['files', i, 'part'], message: 'unknown part' });
+      if (!ns.has(f.part))
+        ctx.addIssue({ code: 'custom', path: ['files', i, 'part'], message: 'unknown part' });
     });
   });
 export type BootstrapUpload = z.infer<typeof BootstrapUploadSchema>;
-

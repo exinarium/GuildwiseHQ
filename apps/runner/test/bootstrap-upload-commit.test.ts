@@ -17,7 +17,11 @@ const UPLOAD = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d13';
 const enc = (s: string) => new TextEncoder().encode(s);
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const sh = (cwd: string, ...args: string[]) =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
+  execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
+  });
 
 let root: string;
 let origin: string;
@@ -43,7 +47,9 @@ async function specOf(parts: { path: string; bytes: Uint8Array }[]): Promise<Boo
   if (!summary) throw new Error('refused');
   const scans = await Promise.all(parts.map((p) => scanGamePart(p)));
   const files = summary.files.map((f) => {
-    const i = scans.findIndex((s) => s.ok && s.scan.files.some((x) => x.path === f.path && x.sha256 === f.sha256));
+    const i = scans.findIndex(
+      (s) => s.ok && s.scan.files.some((x) => x.path === f.path && x.sha256 === f.sha256),
+    );
     return { part: i + 1, path: f.path, size: f.size, sha256: f.sha256 };
   });
   return {
@@ -73,7 +79,9 @@ function payload(upload: BootstrapUpload, over: Partial<BootstrapStepPayload> = 
 }
 
 function deps(served: { path: string; bytes: Uint8Array }[], over: Partial<BootstrapDeps> = {}) {
-  const download = vi.fn(async (_u: string, n: number) => Buffer.from(served[n - 1]?.bytes ?? new Uint8Array()));
+  const download = vi.fn(async (_u: string, n: number) =>
+    Buffer.from(served[n - 1]?.bytes ?? new Uint8Array()),
+  );
   const log = vi.fn();
   const d: BootstrapDeps = {
     repoRoot: () => root,
@@ -119,15 +127,19 @@ describe('putting the files of a game upload in place (first version)', () => {
         return [path as string, (meta as string).split(' ')];
       }),
     );
-    expect([...byPath.keys()].sort()).toEqual(['README.md', ...upload.files.map((f) => `game/${f.path}`)].sort());
+    expect([...byPath.keys()].sort()).toEqual(
+      ['README.md', ...upload.files.map((f) => `game/${f.path}`)].sort(),
+    );
     for (const [, [mode, type]] of byPath) expect([mode, type]).toEqual(['100644', 'blob']);
     // the exec-bit entry is a plain file; the symlink was left out by the reader
     expect(byPath.get('game/levels/one/map.json')?.[0]).toBe('100644');
     expect(byPath.has('game/link.png')).toBe(false);
     // byte-identical blobs
-    const originals = new Map([...EXAMPLE_GAME.map((f) => [f.path, f.bytes] as const), ['extra.css', enc('p { color: red }')]]);
-    for (const [path, bytes] of originals)
-      expect(byPath.get(`game/${path}`)?.[2], path).toBe(blobId(bytes));
+    const originals = new Map([
+      ...EXAMPLE_GAME.map((f) => [f.path, f.bytes] as const),
+      ['extra.css', enc('p { color: red }')],
+    ]);
+    for (const [path, bytes] of originals) expect(byPath.get(`game/${path}`)?.[2], path).toBe(blobId(bytes));
     // one commit, no parent, with the trailer; the worktree is checked out by git
     expect(sh(clone, 'rev-list', '--parents', '-n', '1', commit).trim().split(' ')).toHaveLength(1);
     expect(sh(clone, 'log', '-1', '--format=%B', commit)).toContain(`Bootstrap-Job: ${JOB}`);
@@ -169,7 +181,9 @@ describe('putting the files of a game upload in place (first version)', () => {
     const served = [{ path: 'game.zip', bytes: changed }, parts[1], parts[2]] as typeof parts;
     const spec = {
       ...upload,
-      parts: upload.parts.map((p) => (p.n === 1 ? { ...p, size: changed.byteLength, sha256: sha(changed) } : p)),
+      parts: upload.parts.map((p) =>
+        p.n === 1 ? { ...p, size: changed.byteLength, sha256: sha(changed) } : p,
+      ),
     };
     const before = objectCount();
     const { d, log } = deps(served);
@@ -183,12 +197,18 @@ describe('putting the files of a game upload in place (first version)', () => {
   it('refuses a size mismatch and a file the spec names that the part does not hold', async () => {
     const parts = partsOf();
     const upload = await specOf(parts);
-    const bigger = { ...upload, parts: upload.parts.map((p) => (p.n === 3 ? { ...p, size: p.size + 1 } : p)) };
+    const bigger = {
+      ...upload,
+      parts: upload.parts.map((p) => (p.n === 3 ? { ...p, size: p.size + 1 } : p)),
+    };
     expect(await new BootstrapExecutor(deps(parts).d).run(payload(bigger))).toMatchObject({
       ok: false,
       code: 'upload_changed',
     });
-    const extra = { ...upload, files: [...upload.files, { part: 1, path: 'ghost.png', size: 1, sha256: 'a'.repeat(64) }] };
+    const extra = {
+      ...upload,
+      files: [...upload.files, { part: 1, path: 'ghost.png', size: 1, sha256: 'a'.repeat(64) }],
+    };
     expect(await new BootstrapExecutor(deps(parts).d).run(payload(extra))).toMatchObject({
       ok: false,
       code: 'upload_changed',
@@ -204,7 +224,10 @@ describe('putting the files of a game upload in place (first version)', () => {
         throw new UploadGoneError('gone');
       },
     });
-    expect(await new BootstrapExecutor(d).run(payload(upload))).toMatchObject({ ok: false, code: 'upload_gone' });
+    expect(await new BootstrapExecutor(d).run(payload(upload))).toMatchObject({
+      ok: false,
+      code: 'upload_gone',
+    });
   });
 
   it('keeps a game in a private GitHub only: the repository is asked for as private, then the same commit is pushed', async () => {
@@ -212,14 +235,19 @@ describe('putting the files of a game upload in place (first version)', () => {
     const upload = await specOf(parts);
     const { d } = deps(parts);
     const ex = new BootstrapExecutor(d);
-    const github = { repository: { kind: 'github', owner: 'pat', name: 'game' } } as Partial<BootstrapStepPayload>;
+    const github = {
+      repository: { kind: 'github', owner: 'pat', name: 'game' },
+    } as Partial<BootstrapStepPayload>;
     expect(await ex.run(payload(upload, { ...github, step: 'repository' }))).toMatchObject({ ok: true });
     expect(d.createRepo).toHaveBeenCalledTimes(1);
     expect(d.createRepo).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'private' }));
     expect(JSON.stringify(vi.mocked(d.createRepo).mock.calls)).not.toContain('public');
     const made = await ex.run(payload(upload, github));
     const commit = made.ok ? made.facts.sha : undefined;
-    expect(await ex.run(payload(upload, { ...github, step: 'commit' }))).toMatchObject({ ok: true, facts: { sha: commit } });
+    expect(await ex.run(payload(upload, { ...github, step: 'commit' }))).toMatchObject({
+      ok: true,
+      facts: { sha: commit },
+    });
     expect(sh(origin, 'rev-parse', 'refs/heads/main').trim()).toBe(commit);
   });
 

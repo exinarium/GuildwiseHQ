@@ -65,13 +65,15 @@ export function uploadPlanFacts(summary: GameUploadSummary, game: number | null)
   const files = filesForGame(summary, game);
   const inGame = (path: string) => fileInGame(summary, game, path);
   const by = (g: string) => files.filter((f) => f.group === g).length;
-  const games = (game === null ? summary.games : summary.games.slice(game, game + 1)).slice(0, 20).map((g) => ({
-    title: g.title === null ? null : oneLineText(g.title, 80) || null,
-    entry: oneLineText(g.page, 240),
-    viewport: g.viewport,
-    canvas: g.canvas,
-    engines: [...new Set(g.engines.map((e) => ENGINE_IDS[e]).filter((e) => e !== undefined))],
-  }));
+  const games = (game === null ? summary.games : summary.games.slice(game, game + 1))
+    .slice(0, 20)
+    .map((g) => ({
+      title: g.title === null ? null : oneLineText(g.title, 80) || null,
+      entry: oneLineText(g.page, 240),
+      viewport: g.viewport,
+      canvas: g.canvas,
+      engines: [...new Set(g.engines.map((e) => ENGINE_IDS[e]).filter((e) => e !== undefined))],
+    }));
   const external = summary.external.filter((x) => inGame(x.from));
   return UploadPlanFactsSchema.parse({
     games,

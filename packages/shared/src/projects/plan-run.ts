@@ -3,6 +3,7 @@
  * model runs on the user's computer; the runner answers with a checked plan, a question, or a failure.
  */
 import { z } from 'zod';
+import { UploadPlanFactsSchema } from '../uploads/plan-facts.ts';
 import {
   PLAN_STARTING_POINTS,
   PlanExchangeSchema,
@@ -10,7 +11,6 @@ import {
   PlanQuestionSchema,
   ProjectPlanSchema,
 } from './plan.ts';
-import { UploadPlanFactsSchema } from '../uploads/plan-facts.ts';
 
 /** Announced by a runner that can draft a project plan. */
 export const PROJECT_PLAN_CAPABILITY = 'project-plan:1';
@@ -53,7 +53,9 @@ export const ProjectPlanPayloadSchema = z.strictObject({
   exchanges: z.array(PlanExchangeSchema).max(5),
   facts: PlanFactsSchema,
   /** For an upload source only: which upload and game the plan is for. Ids, never shown to the model. */
-  uploadRef: z.strictObject({ uploadId: z.uuid(), game: z.number().int().min(0).max(19).nullable() }).optional(),
+  uploadRef: z
+    .strictObject({ uploadId: z.uuid(), game: z.number().int().min(0).max(19).nullable() })
+    .optional(),
 });
 export type ProjectPlanPayload = z.infer<typeof ProjectPlanPayloadSchema>;
 

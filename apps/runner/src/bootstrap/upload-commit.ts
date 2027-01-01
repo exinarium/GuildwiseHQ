@@ -46,10 +46,7 @@ const git = (cwd: string, args: string[], opts: { input?: Uint8Array; env?: Reco
 
 /** The object id git gives a blob with these bytes. */
 export function blobId(bytes: Uint8Array, format: 'sha1' | 'sha256' = 'sha1'): string {
-  return createHash(format)
-    .update(`blob ${bytes.byteLength}\0`)
-    .update(bytes)
-    .digest('hex');
+  return createHash(format).update(`blob ${bytes.byteLength}\0`).update(bytes).digest('hex');
 }
 
 const today = (): string => new Date().toISOString().slice(0, 10);

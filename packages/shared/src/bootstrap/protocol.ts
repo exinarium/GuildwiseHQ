@@ -5,8 +5,8 @@ import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { starterIdSchema } from '../stacks/catalogue.ts';
 import { BootstrapErrorCodeSchema, BootstrapFactsSchema } from './errors.ts';
 import { BootstrapRepositorySchema } from './repository.ts';
-import { BootstrapUploadSchema } from './upload.ts';
 import { RunnerStepSchema } from './steps.ts';
+import { BootstrapUploadSchema } from './upload.ts';
 
 /** `bootstrap.step`: one machine step of a bootstrap job. The payload holds no sign-in; the runner has its own. */
 export const BootstrapStepPayloadSchema = z.object({

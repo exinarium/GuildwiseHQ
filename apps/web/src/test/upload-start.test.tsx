@@ -40,7 +40,10 @@ const plan = (ageBand: string | null, kind: 'local' | 'new' = 'local'): ProjectP
     name: 'Farm Memory',
     key: 'FARM',
     builtWith: { pick: { id: 'web-game', reason: 'x' }, alternatives: [], chosen: 'web-game' },
-    repository: kind === 'local' ? { kind: 'local', name: 'farm-memory' } : { kind: 'new', owner: null, name: 'farm-memory' },
+    repository:
+      kind === 'local'
+        ? { kind: 'local', name: 'farm-memory' }
+        : { kind: 'new', owner: null, name: 'farm-memory' },
     crew: { preset: 'product', reason: 'x' },
     tools: [],
     runsOn: { workstationId: WS },

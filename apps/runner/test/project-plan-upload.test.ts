@@ -81,7 +81,9 @@ describe('Ada plans a game from the facts code counted, never from the files', (
   it('the facts hold strings only at the two file-derived fields', async () => {
     const p = await payloadFor();
     if (p.source.kind !== 'upload') throw new Error('not an upload');
-    const paths = new Set(strings(p.source.facts).filter((s) => !s.startsWith('externalKinds') && !s.includes('engines')));
+    const paths = new Set(
+      strings(p.source.facts).filter((s) => !s.startsWith('externalKinds') && !s.includes('engines')),
+    );
     expect([...paths].sort()).toEqual([...UPLOAD_FILE_STRING_FIELDS].sort());
   });
 
@@ -99,7 +101,9 @@ describe('Ada plans a game from the facts code counted, never from the files', (
 
   it('refuses a normal plan answer for an upload, and an upload answer for a sentence', async () => {
     const p = await payloadFor();
-    expect(planResultFromText(p, mockPlanReply('# What the owner wants\nA salon booking website for my shop'))).toMatchObject({
+    expect(
+      planResultFromText(p, mockPlanReply('# What the owner wants\nA salon booking website for my shop')),
+    ).toMatchObject({
       outcome: 'failed',
       code: 'bad_output',
     });

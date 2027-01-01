@@ -48,7 +48,9 @@ export async function scanGamePart(part: GamePart, opts: ReadOptions = {}): Prom
 export async function readGamePartFiles(
   part: GamePart,
   opts: ReadOptions = {},
-): Promise<{ ok: true; files: { path: string; bytes: Uint8Array }[] } | { ok: false; reason: GamePartRefusal }> {
+): Promise<
+  { ok: true; files: { path: string; bytes: Uint8Array }[] } | { ok: false; reason: GamePartRefusal }
+> {
   const files: { path: string; bytes: Uint8Array }[] = [];
   const r = await scanPart(part, opts, (path, bytes) => files.push({ path, bytes }));
   return r.ok ? { ok: true, files } : r;

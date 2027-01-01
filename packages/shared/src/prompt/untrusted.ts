@@ -58,7 +58,7 @@ export const UPLOAD_NAMES_NOTICE =
 export const renderUploadNames = (label: string, text: string): string =>
   renderUntrusted(label, text, UPLOAD_NAMES_NOTICE);
 
-export const renderCeoData =(label: string, text: string): string =>
+export const renderCeoData = (label: string, text: string): string =>
   renderUntrusted(label, text, CEO_DATA_NOTICE);
 
 // ---------------------------------------------------------------------------------------------- organisation text (R18-T)

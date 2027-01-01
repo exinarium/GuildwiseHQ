@@ -200,7 +200,10 @@ export const MOCK_UPLOAD_PLAN = {
   key: 'GAME',
   crew: { preset: 'product', reason: 'A small team turns the game into an app and keeps it working.' },
   firstCards: [
-    { title: 'Put the game in an app shell', description: 'Make the game run as an app on iPhone, iPad and Android.' },
+    {
+      title: 'Put the game in an app shell',
+      description: 'Make the game run as an app on iPhone, iPad and Android.',
+    },
   ],
 } as const;
 

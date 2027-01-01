@@ -63,7 +63,8 @@ const OWNED = 'SELECT * FROM game_uploads WHERE id=$1 AND user_id=$2 AND org_id=
 const NOT_DRAFTED = `NOT EXISTS (SELECT 1 FROM project_plan_drafts d WHERE d.state <> 'started'
   AND d.source->>'kind' = 'upload' AND d.source->>'uploadId' = game_uploads.id::text)`;
 
-export const UPLOAD_USED_MESSAGE = 'Your game is already being made into a project. Start a new one to add files.';
+export const UPLOAD_USED_MESSAGE =
+  'Your game is already being made into a project. Start a new one to add files.';
 
 /**
  * The caller's upload with its summary, for starting a project from it. It counts as accepted when it is the caller's
@@ -80,7 +81,11 @@ export async function loadOwnedUpload(
   const summary = row ? GameUploadSummarySchema.safeParse(row.summary) : null;
   if (!row || !summary?.success || summary.data.games.length === 0)
     throw notFound('Your game files are no longer here. Add your game again.', 'upload_not_found');
-  return { id: row.id as string, projectId: (row.project_id as string | null) ?? null, summary: summary.data };
+  return {
+    id: row.id as string,
+    projectId: (row.project_id as string | null) ?? null,
+    summary: summary.data,
+  };
 }
 
 function emptySummary(): GameUploadSummary {

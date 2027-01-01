@@ -36,7 +36,9 @@ export function UploadPlanView({ draft }: { draft: PlanDraftDto }) {
   const plan = draft.plan as ProjectPlan;
   const upload = plan.upload;
   const computer =
-    draft.computers.find((c) => c.id === plan.runsOn.workstationId)?.name ?? draft.computer?.name ?? W.W_THIS_COMPUTER;
+    draft.computers.find((c) => c.id === plan.runsOn.workstationId)?.name ??
+    draft.computer?.name ??
+    W.W_THIS_COMPUTER;
   const edit = useEditPlan();
   const start = useStartFromPlan();
   const navigate = useNavigate();
@@ -109,7 +111,10 @@ export function UploadPlanView({ draft }: { draft: PlanDraftDto }) {
         )}
       </div>
 
-      <fieldset className="flex flex-col gap-2 rounded-card border border-line p-4" data-testid="upload-plan-kept">
+      <fieldset
+        className="flex flex-col gap-2 rounded-card border border-line p-4"
+        data-testid="upload-plan-kept"
+      >
         <legend className="px-1 font-semibold text-fg">{U_KEPT_TITLE}</legend>
         {(
           [
@@ -135,7 +140,10 @@ export function UploadPlanView({ draft }: { draft: PlanDraftDto }) {
         ))}
       </fieldset>
 
-      <fieldset className="flex flex-col gap-2 rounded-card border border-line p-4" data-testid="upload-plan-age">
+      <fieldset
+        className="flex flex-col gap-2 rounded-card border border-line p-4"
+        data-testid="upload-plan-age"
+      >
         <legend className="px-1 font-semibold text-fg">{U_AGE_TITLE}</legend>
         <p className="text-sm text-muted">{U_AGE_HINT}</p>
         <div className="flex flex-wrap gap-3">
@@ -160,7 +168,10 @@ export function UploadPlanView({ draft }: { draft: PlanDraftDto }) {
         <p className="text-sm text-muted">{crew?.name ?? plan.crew.preset}</p>
       </div>
 
-      <div className="flex flex-col gap-1 rounded-card border border-line p-4" data-testid="upload-plan-cards">
+      <div
+        className="flex flex-col gap-1 rounded-card border border-line p-4"
+        data-testid="upload-plan-cards"
+      >
         <h2 className="font-semibold text-fg">{W.W_FIRST_CARDS}</h2>
         <ul className="list-disc pl-5 text-fg">
           {plan.firstCards.map((c) => (

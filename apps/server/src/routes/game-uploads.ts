@@ -44,7 +44,13 @@ export function gameUploadRoutes(ctx: Ctx) {
       },
       async (req, reply) => {
         const { workstationId } = await runnerOf(ctx, req);
-        const data = await readUploadPartForJob(ctx.pool, workstationId, req.query.job, req.params.uploadId, req.params.n);
+        const data = await readUploadPartForJob(
+          ctx.pool,
+          workstationId,
+          req.query.job,
+          req.params.uploadId,
+          req.params.n,
+        );
         return reply
           .header('content-type', 'application/octet-stream')
           .header('cache-control', 'no-store')

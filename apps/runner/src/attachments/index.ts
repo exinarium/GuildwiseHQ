@@ -1,4 +1,3 @@
-import { UploadGoneError } from '../bootstrap/upload-commit.ts';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -25,6 +24,7 @@ import {
   parseExternalRef,
   safeAttachmentName,
 } from '@aom/shared';
+import { UploadGoneError } from '../bootstrap/upload-commit.ts';
 import { SourceReadError } from '../external/github.ts';
 import type { JiraAdapter, JiraAttachmentInfo } from '../external/jira.ts';
 import { confineAny } from '../fs-safe.ts';

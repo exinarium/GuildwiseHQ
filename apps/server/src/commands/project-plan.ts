@@ -575,7 +575,11 @@ export async function startFromPlan(
     const source = PlanSourceSchema.safeParse(d.source);
     const upload =
       source.success && source.data.kind === 'upload'
-        ? await takeUploadAtStart(tx, user.id, org.id, p, source.data, { projectId, jobId, now: ctx.clock.now() })
+        ? await takeUploadAtStart(tx, user.id, org.id, p, source.data, {
+            projectId,
+            jobId,
+            now: ctx.clock.now(),
+          })
         : undefined;
     const spec = specFromPlan(p, upload ? { upload } : {});
     await assertWithinLimit(ctx, tx, org.id, 'projects');

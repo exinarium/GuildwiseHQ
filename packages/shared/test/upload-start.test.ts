@@ -3,8 +3,8 @@ import {
   BOOTSTRAP_ERROR_CODES,
   BOOTSTRAP_STEPS,
   type BootstrapSpec,
-  builtWithOption,
   BUILT_WITH_OPTIONS,
+  builtWithOption,
   completeUploadPlan,
   failureText,
   filesForGame,
@@ -38,15 +38,21 @@ const twoGames = (root = '') => [
 const BANNED = /\b(git|github repo|repositor(y|ies)|commits?|branch(es)?|push(es|ed)?)\b/i;
 
 describe('which files go into which project (APP-4 2.3)', () => {
-  it.each(['', 'my-games/'])('per game: the game folder plus shared files; one app: every file (root %j)', async (root) => {
-    const { summary } = await readGameUpload(twoGames(root));
-    if (!summary) throw new Error('refused');
-    expect(summary.games).toHaveLength(2);
-    const paths = (g: number | null) => filesForGame(summary, g).map((f) => f.path).sort();
-    expect(paths(0)).toEqual([`${root}farm/cow.png`, `${root}farm/index.html`, `${root}sounds/pop.mp3`]);
-    expect(paths(1)).toEqual([`${root}sounds/pop.mp3`, `${root}space/index.html`, `${root}space/ship.png`]);
-    expect(paths(null)).toHaveLength(5);
-  });
+  it.each(['', 'my-games/'])(
+    'per game: the game folder plus shared files; one app: every file (root %j)',
+    async (root) => {
+      const { summary } = await readGameUpload(twoGames(root));
+      if (!summary) throw new Error('refused');
+      expect(summary.games).toHaveLength(2);
+      const paths = (g: number | null) =>
+        filesForGame(summary, g)
+          .map((f) => f.path)
+          .sort();
+      expect(paths(0)).toEqual([`${root}farm/cow.png`, `${root}farm/index.html`, `${root}sounds/pop.mp3`]);
+      expect(paths(1)).toEqual([`${root}sounds/pop.mp3`, `${root}space/index.html`, `${root}space/ship.png`]);
+      expect(paths(null)).toHaveLength(5);
+    },
+  );
 
   it('one game at the top gets every file', async () => {
     const { summary } = await readGameUpload(EXAMPLE_GAME);
@@ -117,7 +123,8 @@ describe('the plan of a game from an upload', () => {
     ];
     for (const p of bad) expect(ProjectPlanSchema.safeParse(p).success).toBe(false);
     expect(
-      ProjectPlanSchema.safeParse({ ...r.plan, repository: { kind: 'new', owner: null, name: 'farm' } }).success,
+      ProjectPlanSchema.safeParse({ ...r.plan, repository: { kind: 'new', owner: null, name: 'farm' } })
+        .success,
     ).toBe(true);
   });
 
@@ -134,7 +141,9 @@ describe('the facts Ada gets', () => {
     const { summary } = await readGameUpload(twoGames());
     if (!summary) throw new Error('refused');
     const f = uploadPlanFacts(summary, 1);
-    expect(f.games).toEqual([{ title: 'Space', entry: 'space/index.html', viewport: false, canvas: true, engines: [] }]);
+    expect(f.games).toEqual([
+      { title: 'Space', entry: 'space/index.html', viewport: false, canvas: true, engines: [] },
+    ]);
     expect(f.counts).toMatchObject({ pages: 1, pictures: 1, sounds: 1 });
     expect(JSON.stringify(f)).not.toContain('ship.png');
     expect(JSON.stringify(f)).not.toContain('pop.mp3');
@@ -147,7 +156,8 @@ describe('the setting-up words of a game from an upload', () => {
       projectName: 'Farm',
       projectKey: 'FARM',
       workingBranch: 'main',
-      repository: kind === 'local' ? { kind: 'local', name: 'farm' } : { kind: 'github', owner: 'pat', name: 'farm' },
+      repository:
+        kind === 'local' ? { kind: 'local', name: 'farm' } : { kind: 'github', owner: 'pat', name: 'farm' },
       builtWith: { id: WEB_GAME_ID, name: 'Web game in an app shell' },
       starter: { id: null },
       tools: [],
@@ -163,18 +173,23 @@ describe('the setting-up words of a game from an upload', () => {
       },
     }) as BootstrapSpec;
 
-  it.each(['local', 'github'] as const)('never speak of git, repositories, commits, branches or pushes (%s)', (kind) => {
-    const s = spec(kind);
-    const texts: string[] = [...Object.values(UPLOAD_SETUP_WORDS).map((w) => (typeof w === 'function' ? w('x') : w))];
-    for (const step of BOOTSTRAP_STEPS) {
-      texts.push(stepTitle(step, s, 'Pat laptop', 'Ben'));
-      texts.push(stepSubtitle(step, s, { computer: 'Pat laptop', crewNames: ['Ben'], ba: 'Ben' }));
-    }
-    for (const code of BOOTSTRAP_ERROR_CODES) {
-      const t = failureText(code, {}, s, 'Pat laptop');
-      texts.push(t.title, t.body);
-    }
-    for (const t of texts) expect(t, t).not.toMatch(BANNED);
-    expect(stepTitle('starter', s, 'Pat laptop')).toBe('Put your game files in place');
-  });
+  it.each(['local', 'github'] as const)(
+    'never speak of git, repositories, commits, branches or pushes (%s)',
+    (kind) => {
+      const s = spec(kind);
+      const texts: string[] = [
+        ...Object.values(UPLOAD_SETUP_WORDS).map((w) => (typeof w === 'function' ? w('x') : w)),
+      ];
+      for (const step of BOOTSTRAP_STEPS) {
+        texts.push(stepTitle(step, s, 'Pat laptop', 'Ben'));
+        texts.push(stepSubtitle(step, s, { computer: 'Pat laptop', crewNames: ['Ben'], ba: 'Ben' }));
+      }
+      for (const code of BOOTSTRAP_ERROR_CODES) {
+        const t = failureText(code, {}, s, 'Pat laptop');
+        texts.push(t.title, t.body);
+      }
+      for (const t of texts) expect(t, t).not.toMatch(BANNED);
+      expect(stepTitle('starter', s, 'Pat laptop')).toBe('Put your game files in place');
+    },
+  );
 });

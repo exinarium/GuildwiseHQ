@@ -13,7 +13,12 @@ export const UPLOAD_SETUP_WORDS = {
   nextGame: (title: string) => `Next: plan ${title}`,
 } as const;
 
-export function uploadStepTitle(step: BootstrapStepKey, spec: BootstrapSpec, computer: string, ba: string): string {
+export function uploadStepTitle(
+  step: BootstrapStepKey,
+  spec: BootstrapSpec,
+  computer: string,
+  ba: string,
+): string {
   switch (step) {
     case 'project':
       return 'Create the project';
@@ -43,7 +48,9 @@ export function uploadStepSubtitle(
 ): string | null {
   switch (step) {
     case 'repository':
-      return spec.repository.kind === 'github' ? 'Only you and the people you invite can see it' : `On ${ctx.computer}`;
+      return spec.repository.kind === 'github'
+        ? 'Only you and the people you invite can see it'
+        : `On ${ctx.computer}`;
     case 'tools':
       return 'Nothing to install';
     case 'starter': {
@@ -72,7 +79,10 @@ export function uploadFailureText(
     case 'upload_gone':
       return { title: 'Your game files are no longer here.', body: 'Add your game again from New project.' };
     case 'create_refused':
-      return { title: 'The place for your game was not made.', body: 'Nothing was changed. Try again, or ask Atlas to look.' };
+      return {
+        title: 'The place for your game was not made.',
+        body: 'Nothing was changed. Try again, or ask Atlas to look.',
+      };
     case 'repo_exists_other':
     case 'repo_not_empty':
     case 'folder_exists':
@@ -81,7 +91,10 @@ export function uploadFailureText(
         body: 'Nothing was changed. Pick another name on the plan, or ask Atlas to look.',
       };
     case 'clone_failed':
-      return { title: `The place for your game could not be opened ${where}.`, body: 'Nothing was changed. Try again.' };
+      return {
+        title: `The place for your game could not be opened ${where}.`,
+        body: 'Nothing was changed. Try again.',
+      };
     case 'no_default_owner':
       return {
         title: 'Guildwise does not know where in GitHub to keep your game.',
@@ -100,9 +113,15 @@ export function uploadFailureText(
       };
     case 'starter_failed':
     case 'starter_timeout':
-      return { title: 'Your game files were not put in place.', body: 'Nothing was saved. Try again, or ask Atlas to look.' };
+      return {
+        title: 'Your game files were not put in place.',
+        body: 'Nothing was saved. Try again, or ask Atlas to look.',
+      };
     case 'not_signed_in':
-      return { title: `Guildwise cannot reach your GitHub from ${computer}.`, body: 'Connect GitHub, then try again.' };
+      return {
+        title: `Guildwise cannot reach your GitHub from ${computer}.`,
+        body: 'Connect GitHub, then try again.',
+      };
     default:
       return null;
   }

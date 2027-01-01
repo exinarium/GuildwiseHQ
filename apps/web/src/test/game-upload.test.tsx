@@ -6,8 +6,8 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { G_TILE } from '../pages/new-project/game-words.ts';
-import { U_DRAFT } from '../pages/new-project/upload-words.ts';
 import { NewProject } from '../pages/new-project/NewProject.tsx';
+import { U_DRAFT } from '../pages/new-project/upload-words.ts';
 
 const UPLOAD = '0192f3a0-0000-7000-8000-000000000099';
 const json = (body: unknown, status = 200) =>

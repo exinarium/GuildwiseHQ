@@ -70,7 +70,9 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 function uploadLines(shape: string, gameCount: number, f: UploadPlanFacts): string[] {
   const c = f.counts;
   const engines = [...new Set(f.games.flatMap((g) => g.engines))];
-  const names = f.games.map((g, i) => `${i + 1}. ${g.title ? `${g.title} (${g.entry})` : g.entry}`).join('\n');
+  const names = f.games
+    .map((g, i) => `${i + 1}. ${g.title ? `${g.title} (${g.entry})` : g.entry}`)
+    .join('\n');
   return [
     UPLOAD_FACTS_HEADING,
     gameCount > 1
