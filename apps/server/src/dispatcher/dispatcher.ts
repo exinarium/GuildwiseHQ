@@ -1,3 +1,4 @@
+import { staffingPass } from './staffing.ts';
 import { UNLIMITED_SHIFTS } from '@aom/shared';
 import pg from 'pg';
 import { bootstrapPass } from '../bootstrap/pass.ts';
@@ -326,6 +327,8 @@ export class Dispatcher {
     await this.safely('regression-loop', () => regressionLoopPass(this.ctx), undefined);
     // Every suite card gets its regression suite job (the runner runs the suite, the tester reads the results).
     await this.safely('suite-jobs', () => suiteJobPass(this.ctx), undefined);
+    // Small crews: design skipped without an architect, and one Desk notice per project for a step nobody can take.
+    await this.safely('staffing', () => staffingPass(this.ctx), 0);
     const made: ClaimResult[] = [];
     const agents = await this.freeAgents();
     // The account each project names for the provider or runtime the agent spends (docs/design/claude-accounts.md, S-A): chosen

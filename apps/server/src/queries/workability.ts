@@ -1,5 +1,5 @@
 import type { HeldFor, Workability } from '@aom/shared';
-import { getStage, heldForText } from '@aom/shared';
+import { getStage, heldForText, workabilityNobodyText } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
@@ -60,7 +60,7 @@ const AGENTS_SQL = `
 SELECT c.id AS card_id, a.id AS agent_id, ws.id AS workstation_id, ws.name AS workstation_name, a.name, a.capacity,
        a.runtime, a.model, a.org_id AS agent_org_id, ws.model_override AS ws_model_override, ws.runtimes AS ws_runtimes,
        (a.seniority = 'senior') AS is_senior,
-       (${E.senior}) AS senior_ok, (${E.reviewGuard}) AS review_guard_ok, (${E.tier}) AS tier_ok,
+       (${E.senior}) AS senior_ok, (${E.reviewGuard}) AS review_guard_ok, (${E.builderGuard}) AS builder_guard_ok, (${E.tier}) AS tier_ok,
        (${E.home}) AS home_ok, (${E.worktree}) AS worktree_ok, (${E.repo}) AS repo_ok, (${E.env}) AS env_ok,
        (${E.vault}) AS vault_ok, (${E.caps}) AS caps_ok, (${E.office}) AS office_ok, (${E.envReady}) AS env_ready,
        (ws.status = 'active' AND wu.status = 'active' AND ws.connected AND ws.last_seen_at > $2
@@ -279,7 +279,7 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
   async function judge(
     c: Row,
     st: NonNullable<ReturnType<typeof getStage>>,
-    agents: Row[],
+    takers: Row[],
     nowDate: Date,
   ): Promise<Workability> {
     // A tests-only card's build stage is worked by the tester (dispatcher `stageRoleSql`).
@@ -306,10 +306,18 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     const tier = (c.risk_tier ?? 'small') as 'small' | 'large';
 
     // 1. Is anybody hired for this stage at all?
-    if (agents.length === 0)
-      return blocked(
-        `no ${roleLower} is hired for this project, and the ${c.stage} stage needs one. Hire a ${seniorWord}${roleLower}.`,
-      );
+    // Nobody on the project has the stage's role, its declared fallback or a stand-in (dispatcher role clause).
+    if (takers.length === 0)
+      return { ok: false, level: 'blocked', reason: workabilityNobodyText(roleLower), hire, nobody: true };
+    // 1b. The builder guard: nobody reviews or tests a card they built. When every taker built it, hire another.
+    if (takers.every((a) => a.builder_guard_ok === false))
+      return {
+        ok: false,
+        level: 'blocked',
+        reason: `Waits for ${/^[aeiou]/i.test(roleLower) ? 'an' : 'a'} ${roleLower} who did not build it: hire one`,
+        hire,
+      };
+    const agents = takers.filter((a) => a.builder_guard_ok !== false);
     // 2. Seniority.
     const senior = agents.filter((a) => a.senior_ok);
     if (senior.length === 0)
