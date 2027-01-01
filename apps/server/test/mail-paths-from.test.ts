@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { JourneySendMessageStepSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { socialAlertMail, videoAlertMail, videoLockedMail } from '../src/mail/blog-mail.ts';
+import { renderJourneyMessage } from '../src/mail/journey-message.ts';
 import { createMailer, type MailMessage } from '../src/mail/mailer.ts';
 import { securityNoticeMail } from '../src/mail/security-notices.ts';
 import {
@@ -54,7 +56,9 @@ function sendSites(): { at: string; kind: string | null }[] {
   const out: { at: string; kind: string | null }[] = [];
   for (const file of tsFiles(join(SERVER, 'src'))) {
     const src = readFileSync(file, 'utf8');
-    for (const m of src.matchAll(/(mailer\s*\.send|sendQuietly|sendSecurityMail|sendMemberMail)\(/g)) {
+    for (const m of src.matchAll(
+      /(mailer\s*\.send(?:WithReceipt)?|sendForReceipt|sendQuietly|sendSecurityMail|sendMemberMail)\(/g,
+    )) {
       const start = m.index ?? 0;
       const lineStart = src.lastIndexOf('\n', start) + 1;
       // the helpers themselves (their definition, and the pass-through of the message they were given)
@@ -150,6 +154,34 @@ const PATHS: Record<string, () => MailMessage> = {
       inReplyTo: '<m0@acme.test>',
       references: ['<m0@acme.test>'],
     }),
+  'org.reply-address': () => site({ orgId: 'org-1', sensitive: true }),
+  'journey.message': () =>
+    renderJourneyMessage({
+      step: JourneySendMessageStepSchema.parse({
+        kind: 'send_message',
+        id: 'thanks',
+        label: 'Thanks',
+        formId: '00000000-0000-4000-8000-000000000001',
+        emailField: 'email_addr',
+        fields: ['full_name'],
+        subject: 'Thanks {answer.full_name}',
+        body: 'We got your application.',
+        mode: 'automatic',
+      }),
+      orgName: 'Acme',
+      orgId: 'org-1',
+      replyTo: 'hiring@acme.test',
+      to,
+      answers: { full_name: 'Ana' },
+      fromAddress: 'noreply@guildwise.test',
+      messageId: '<jm.1@guildwise.test>',
+    }).mail,
+};
+
+/** Paths whose own From is a display name on AOM_MAIL_FROM's address: kept as they build it. */
+const OWN_NAME: Record<string, string> = {
+  'mail.reply': 'Acme <noreply@guildwise.test>',
+  'journey.message': 'Acme <noreply@guildwise.test>',
 };
 
 function notice(): MailMessage {
@@ -204,8 +236,7 @@ describe('each mail path goes out From AOM_MAIL_FROM', () => {
       const log = captureLog();
       await createMailer('smtp://127.0.0.1:1025', FROM, { transport, log }).send({ ...message, from });
       const header = transport.fromHeader();
-      if (kind === 'mail.reply' && from === message.from)
-        expect(header).toBe('Acme <noreply@guildwise.test>');
+      if (OWN_NAME[kind] && from === message.from) expect(header).toBe(OWN_NAME[kind]);
       else expect(header).toBe(FROM_HEADER);
       if (message.replyTo) expect(transport.replyToHeader()).toBe(message.replyTo);
     }

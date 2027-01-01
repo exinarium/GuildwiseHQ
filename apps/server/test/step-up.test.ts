@@ -166,7 +166,19 @@ describe('configuration of the windows', () => {
     expect(() => loadConfig({ AOM_TWO_FACTOR_KEY: 'short' })).toThrow();
     const { configWarnings } = await import('../src/config.ts');
     expect(configWarnings(loadConfig(prod)).join(' ')).toMatch(/AOM_TWO_FACTOR_KEY/);
-    expect(configWarnings(loadConfig({ ...prod, AOM_TWO_FACTOR_KEY: 'y'.repeat(40) }))).toEqual([]);
+    // production without a mail relay warns that Send a message steps cannot go live; with the relay set it does not
+    expect(configWarnings(loadConfig({ ...prod, AOM_TWO_FACTOR_KEY: 'y'.repeat(40) }))).toEqual([
+      'Send a message steps cannot go live: set AOM_SMTP_URL to the mail relay of this server.',
+    ]);
+    expect(
+      configWarnings(
+        loadConfig({
+          ...prod,
+          AOM_TWO_FACTOR_KEY: 'y'.repeat(40),
+          AOM_SMTP_URL: 'smtp://relay.example.test:587',
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it('keeps the environment out of JSON, logs and spreads (env is non-enumerable)', () => {

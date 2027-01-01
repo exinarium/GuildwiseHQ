@@ -23,7 +23,7 @@ import {
   type RenderedJourneyMessage,
   renderJourneyMessage,
 } from '../mail/journey-message.ts';
-import type { MailMessage } from '../mail/mailer.ts';
+import { type MailMessage, sendForReceipt } from '../mail/mailer.ts';
 import { senderOf } from '../mail/sender.ts';
 import { mailDomain } from '../mail/threading.ts';
 import { resolveJourneyApprover } from './approvers.ts';
@@ -535,17 +535,12 @@ export async function sendOne(ctx: Ctx, messageId: string): Promise<boolean> {
   if (!c) return false;
   let out: Outcome;
   try {
-    if (ctx.mailer.sendWithReceipt) {
-      const r = await ctx.mailer.sendWithReceipt(c.mail);
-      out = {
-        kind: r.accepted ? 'accepted' : 'refused',
-        ...(r.smtpCode !== null ? { smtpCode: r.smtpCode } : {}),
-        ...(r.smtpStatus !== null ? { smtpStatus: r.smtpStatus } : {}),
-      };
-    } else {
-      await ctx.mailer.send(c.mail);
-      out = { kind: 'accepted' };
-    }
+    const r = await sendForReceipt(ctx.mailer, { ...c.mail, kind: 'journey.message' });
+    out = {
+      kind: r.accepted ? 'accepted' : 'refused',
+      ...(r.smtpCode !== null ? { smtpCode: r.smtpCode } : {}),
+      ...(r.smtpStatus !== null ? { smtpStatus: r.smtpStatus } : {}),
+    };
   } catch (err) {
     out = classifyMailError(err, c.tries);
   }

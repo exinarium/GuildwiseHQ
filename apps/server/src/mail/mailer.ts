@@ -87,6 +87,16 @@ export interface Mailer {
   close(): void;
 }
 
+/**
+ * Sends with the relay's answer when the mailer gives one; a mailer without `sendWithReceipt` counts a send that did
+ * not throw as accepted (no code).
+ */
+export async function sendForReceipt(mailer: Mailer, msg: MailMessage): Promise<MailReceipt> {
+  if (mailer.sendWithReceipt) return mailer.sendWithReceipt(msg);
+  await mailer.send(msg);
+  return { accepted: true, smtpCode: null, smtpStatus: null };
+}
+
 /** The logger the mailer reports refusals and rejections to (pino/Fastify shape). */
 export interface MailLog {
   error(obj: object, msg: string): void;
