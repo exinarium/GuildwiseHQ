@@ -7,12 +7,37 @@ import { expandWorkstation } from '../support/ui.ts';
 
 // A runner that reports its mock runtime as unsandboxed (test-only AOM_RUNNER_MOCK_SANDBOX, the real runtime reports it
 // from the platform and config): the warning shows on the workstation, on the agent's HR card, and the Hire form
-// asks for a confirmation.
+// asks for a confirmation. A runtime reported unavailable (as the runner does when its box fails the start-up write
+// check) names its reason on the workstation and takes no agent; one reported enforced shows no warning at all.
 test.describe.configure({ mode: 'serial' });
 
 const HOME = paths.runnerHome('sandbox');
+const CLOSED_HOME = paths.runnerHome('sandbox-closed');
+const ENFORCED_HOME = paths.runnerHome('sandbox-enforced');
 let api: APIRequestContext;
 let page: Page;
+
+type Runtime = { id: string; sandbox?: string; sandboxReason?: string };
+type Workstation = { id: string; name: string; connected: boolean; runtimes?: Runtime[] };
+
+/** Pairs and starts a mock runner whose runtime reports `sandbox`, and waits until the server shows that state. */
+async function runnerReporting(name: string, home: string, sandbox: string): Promise<Workstation> {
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
+  pairRunner(BASE_URL, code, name, home);
+  startRunner({ AOM_RUNNER_MOCK_SANDBOX: sandbox }, home);
+  const all = await waitFor(
+    `${name} connected with sandbox ${sandbox}`,
+    async () => (await (await api.get('/api/workstations')).json()).workstations as Workstation[],
+    (w) =>
+      w.some(
+        (s) =>
+          s.name === name && s.connected && s.runtimes?.some((r) => r.id === 'mock' && r.sandbox === sandbox),
+      ),
+    30_000,
+  );
+  return all.find((s) => s.name === name) as Workstation;
+}
 
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
@@ -81,4 +106,62 @@ test('an unsandboxed runtime is warned about on the workstation, the agent card 
   await form.getByRole('checkbox').check();
   await form.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(page.getByTestId('agent-Tom')).toBeVisible();
+});
+
+test('a runtime reported unavailable names its reason on the workstation and takes no agent', async () => {
+  const station = await runnerReporting('Closed Box', CLOSED_HOME, 'unavailable');
+  const reason = station.runtimes?.find((r) => r.id === 'mock')?.sandboxReason ?? '';
+  expect(reason, 'the runner sends the reason with the state').not.toBe('');
+
+  // refused even with the unsandboxed acknowledgement: an unavailable runtime never runs agents
+  const hired = await api.post('/api/agents', {
+    data: {
+      name: 'Ula',
+      roleKey: 'builder',
+      seniority: 'senior',
+      workstationId: station.id,
+      runtime: 'mock',
+      acknowledgeUnsandboxed: true,
+    },
+  });
+  expect(hired.status(), await hired.text()).toBe(409);
+  const error = (await hired.json()).error;
+  expect(error.code).toBe('sandbox_unavailable');
+  expect(error.message).toContain(reason);
+  const agents = (await (await api.get('/api/agents')).json()).agents as { name: string }[];
+  expect(agents.map((a) => a.name)).not.toContain('Ula');
+
+  await page.goto('/workstations');
+  const card = page.getByTestId('workstation-Closed Box');
+  await expandWorkstation(card);
+  const notice = card.getByTestId('sandbox-unavailable');
+  await expect(notice).toContainText('mock is unavailable:');
+  await expect(notice).toContainText(reason);
+  await expect(card.getByTestId('sandbox-warning')).toHaveCount(0);
+});
+
+test('a runtime reported enforced shows no warning and takes an agent without a confirmation', async () => {
+  const station = await runnerReporting('Enforced Box', ENFORCED_HOME, 'enforced');
+
+  const hired = await api.post('/api/agents', {
+    data: {
+      name: 'Eno',
+      roleKey: 'builder',
+      seniority: 'senior',
+      workstationId: station.id,
+      runtime: 'mock',
+    },
+  });
+  expect(hired.status(), await hired.text()).toBe(201);
+
+  await page.goto('/workstations');
+  const card = page.getByTestId('workstation-Enforced Box');
+  await expandWorkstation(card);
+  await expect(card.getByTestId('workstation-details')).toBeVisible();
+  await expect(card.getByTestId('sandbox-unavailable')).toHaveCount(0);
+  await expect(card.getByTestId('sandbox-warning')).toHaveCount(0);
+
+  await page.goto('/agents');
+  await expect(page.getByTestId('agent-Eno')).toBeVisible();
+  await expect(page.getByTestId('agent-Eno').getByTestId('agent-sandbox-warning')).toHaveCount(0);
 });
