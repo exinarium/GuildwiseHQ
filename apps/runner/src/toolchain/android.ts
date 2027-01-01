@@ -6,7 +6,7 @@
  * found while `node_modules`, `.git`, `build` and the like are never entered.
  */
 
-import { SKIP_DIRS } from './detect.ts';
+import { SKIP_DIRS } from './skip-dirs.ts';
 import type { Detection, Params, RepoView } from './types.ts';
 import { versionAtLeast } from './version.ts';
 
