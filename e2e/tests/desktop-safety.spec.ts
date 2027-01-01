@@ -151,8 +151,13 @@ test.beforeAll(async ({ browser }) => {
       return;
     }
     const type =
-      { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[extname(file)] ??
-      'application/octet-stream';
+      {
+        '.html': 'text/html',
+        '.js': 'text/javascript',
+        '.css': 'text/css',
+        '.svg': 'image/svg+xml',
+        '.woff2': 'font/woff2',
+      }[extname(file)] ?? 'application/octet-stream';
     res.writeHead(200, { 'content-type': type }).end(readFileSync(file));
   });
   await new Promise<void>((r) => rendererServer.listen(0, '127.0.0.1', r));

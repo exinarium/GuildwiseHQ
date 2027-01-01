@@ -1,5 +1,8 @@
 import { OFFICE_TEXT, WIN_SETUP_TEXT } from '@aom/shared';
 import { type ReactNode, useEffect, useState } from 'react';
+// the web app's logo (mark and name), packed as files by Vite: the window's CSP allows no data: images
+import logoDark from '../../../web/public/brand/logo-dark.svg';
+import logoLight from '../../../web/public/brand/logo-light.svg';
 import type { ControllerState } from '../core/controller.ts';
 import type { OsKind } from '../core/elevate.ts';
 import type { InvolvementStepView } from '../core/involvement-step.ts';
@@ -278,17 +281,25 @@ export function GuideModal({ view, onDone }: { view: WinSetupView; onDone: () =>
   const g = view.guide;
   if (!g) return null;
   return (
-    <div className="modal" role="dialog" aria-modal="true" data-testid="win-guide">
-      <h2>{g.displayName ? WIN_SETUP_TEXT.guide.title(g.displayName) : WIN_SETUP_TEXT.guide.titleGeneric}</h2>
-      <ol>
-        {g.steps.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-      {view.guideSent && <div className="callout">{WIN_SETUP_TEXT.guide.sentToPhone}</div>}
-      <button type="button" className="primary" onClick={onDone}>
-        {WIN_SETUP_TEXT.guide.done}
-      </button>
+    <div className="scrim">
+      <div className="modal" role="dialog" aria-modal="true" data-testid="win-guide">
+        <h2>
+          {g.displayName ? WIN_SETUP_TEXT.guide.title(g.displayName) : WIN_SETUP_TEXT.guide.titleGeneric}
+        </h2>
+        <ol>
+          {g.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        {view.guideSent && (
+          <div className="callout" data-tone="info">
+            {WIN_SETUP_TEXT.guide.sentToPhone}
+          </div>
+        )}
+        <button type="button" className="primary" onClick={onDone}>
+          {WIN_SETUP_TEXT.guide.done}
+        </button>
+      </div>
     </div>
   );
 }
@@ -328,7 +339,7 @@ export function WindowsSetupPanel({
           }
         >
           {phase === 'no-admin' && (
-            <div className="callout" role="alert" data-testid="fr-10">
+            <div className="callout" role="alert" data-testid="fr-10" data-tone="warning">
               <strong>{n.title}</strong> {n.body}
               <ul className="options">
                 <li>
@@ -365,7 +376,7 @@ export function WindowsSetupPanel({
         <WinLine title={stepTitle('separation', 'win32')} state={lines.separation}>
           {phase === 'asking' && <p className="note">{WIN_SETUP_TEXT.askedOnce}</p>}
           {phase === 'virtualization-off' && (
-            <div className="callout" role="alert" data-testid="fr-09">
+            <div className="callout" role="alert" data-testid="fr-09" data-tone="warning">
               <strong>{v.title}</strong> {v.body}
               {view.guide?.displayName &&
                 ` ${WIN_SETUP_TEXT.virtualization.foundModel(view.guide.displayName)}`}
@@ -393,7 +404,7 @@ export function WindowsSetupPanel({
             </div>
           )}
           {phase === 'restart-needed' && (
-            <div className="callout" role="alert" data-testid="fr-05">
+            <div className="callout" role="alert" data-testid="fr-05" data-tone="info">
               <strong>{WIN_SETUP_TEXT.restart.title}</strong> {WIN_SETUP_TEXT.restart.body}
               <button type="button" className="primary" onClick={() => press('restart-now')}>
                 {WIN_SETUP_TEXT.restart.now}
@@ -657,10 +668,14 @@ export function App({ bridge }: { bridge: Bridge }) {
   }, [bridge]);
   if (!boot) return null;
   return (
-    <>
+    <div className="shell">
+      <div className="brand">
+        <img className="brand-light" src={logoLight} alt="" width={147} height={32} />
+        <img className="brand-dark" src={logoDark} alt="" width={147} height={32} />
+      </div>
       <UpdateBanner view={update} os={boot.os} current={boot.version ?? ''} bridge={bridge} />
       <SetupWindow state={boot.state} os={boot.os} defaultServer={boot.defaultServer} bridge={bridge} />
       {boot.version && <p className="about">{updateWords.about(boot.version)}</p>}
-    </>
+    </div>
   );
 }

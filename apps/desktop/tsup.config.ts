@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'tsup';
 import { buildDefines } from './src/core/build-config.ts';
+import { windowColourDefines } from './src/core/window-colours.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string;
@@ -23,5 +24,7 @@ export default defineConfig({
     __GUILDWISE_DESKTOP_RELEASE_PUBKEY__: JSON.stringify(process.env.GUILDWISE_DESKTOP_RELEASE_PUBKEY ?? ''),
     // the server the app pairs with and checks for updates: an app opened from the menu has no environment
     ...buildDefines(process.env),
+    // the window's background before first paint: the page colour of the shared tokens, light and dark
+    ...windowColourDefines(readFileSync(new URL('../web/src/tokens.css', import.meta.url), 'utf8')),
   },
 });

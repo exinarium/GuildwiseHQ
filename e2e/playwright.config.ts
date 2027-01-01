@@ -313,6 +313,8 @@ const config = defineConfig({
     { name: 'tour', testMatch: 'tour.spec.ts', dependencies: ['installer'] },
     // the desktop app's window against the app API and the app-mode installer (makes its own account)
     { name: 'desktop-app', testMatch: 'desktop-app.spec.ts' },
+    // the look of the desktop window (alignment, overflow, marks, contrast, focus), light and dark at 460 x 640
+    { name: 'desktop-look', testMatch: 'desktop-look.spec.ts' },
     // the approval passkey made from the desktop app's setup list, then used on the runner's approvals page (own policy
     // folder; writes local approval settings, so it runs outside tester shifts)
     { name: 'approval-passkey', testMatch: 'approval-passkey.spec.ts' },
