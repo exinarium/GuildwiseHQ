@@ -321,8 +321,9 @@ export function probeHarnessSandbox(
           '--',
           '/bin/sh',
           '-c',
-          // the nested sandbox the shell shim starts, and the bridge's tool
-          'bwrap --unshare-pid --bind / / --proc /proc --dev /dev -- /bin/true && socat -V >/dev/null',
+          // the root is read-only while /tmp is writable, the nested sandbox the shell shim starts still starts under
+          // that root, and the bridge's tool
+          '! touch /x 2>/dev/null && touch /tmp/x && bwrap --unshare-pid --bind / / --proc /proc --dev /dev -- /bin/true && socat -V >/dev/null',
         ],
         { encoding: 'utf8', timeout: 20_000, cwd: dir },
       );

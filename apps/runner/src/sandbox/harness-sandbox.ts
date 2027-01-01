@@ -267,10 +267,9 @@ export function harnessBwrapArgs(i: HarnessSandboxInput): string[] {
   // `-try`: a fence path removed since the listing is skipped, never created on the host (GWP-480)
   for (const p of i.fdFence ?? []) if (exists(p)) args.push('--ro-bind-try', p, p);
   args.push(...guardShellArgs);
-  // gate-fixes-5 (F1): a DevOps box's root is read-only, LAST, so a write to a folder that is not bound fails loudly
-  // (EROFS) instead of landing in the box's tmpfs root and vanishing with the shift. Not recursive: every bind, /tmp, /run
-  // and /dev keep their own modes.
-  if (i.devopsBox) args.push('--remount-ro', '/');
+  // gate-fixes-5 (F1): every box's root is read-only, LAST, so a write to a folder that is not bound fails loudly (EROFS)
+  // instead of landing in the box's tmpfs root. Not recursive: every bind, /tmp, /run and /dev keep their own modes.
+  args.push('--remount-ro', '/');
   return args;
 }
 
