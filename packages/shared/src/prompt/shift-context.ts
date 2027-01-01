@@ -19,6 +19,7 @@ export type ShiftNoteKey =
   | 'worktree_prep'
   | 'folders'
   | 'attachments'
+  | 'form_submission'
   | 'graph'
   | 'update_branch'
   | 'recheck'
@@ -55,6 +56,7 @@ export const SHIFT_NOTE_ORDER: readonly ShiftNoteKey[] = [
   'kept_worktree',
   'folders',
   'attachments',
+  'form_submission',
   'graph',
   'update_branch',
   'worktree_prep',

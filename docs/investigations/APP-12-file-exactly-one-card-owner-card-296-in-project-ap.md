@@ -68,6 +68,7 @@ the one user message (`direct-model.ts` lines ~262-302). In all of them the bloc
 | 21 | Browser note (`browserNote`) | supervisor ~3565 | shift |
 | 22 | Suite job (`suiteJobInstructions`) | supervisor ~3571 | card |
 | 23 | Scan box note (`scanBoxNote(cwd)`, holds a path) | supervisor ~3445 | request |
+| 24 | Form submission copy (`startFormSubmissionCopy`: folder, answers and file list in untrusted blocks; came with development after this report) | supervisor ~3470 | card (journey step) |
 
 Other shift kinds carry their own per-shift lines in their renderers:
 
@@ -83,7 +84,9 @@ Other shift kinds carry their own per-shift lines in their renderers:
 Notes that are rules and stay fixed: `ENVIRONMENT_HELP_SECTION`, `READ_ONLY_WORKTREE_NOTE`, `readBoxNote`,
 `devopsBoxNote`, `devopsOutsideNote`, the maintenance section, `delegateNote` (a permission), `DEVOPS_RECHECK_RULE`, the
 sentences of `renderReadableFolders` that say what is blocked, the vault read-only sentence, and the "If a tool is
-missing, do not install it yourself" sentence of `toolchainNote`.
+missing, do not install it yourself" sentence of `toolchainNote`. For row 24 the untrusted-content rule of the copy
+stays in the block of every card shift as `FORM_SUBMISSION_RULE` (worded for the case the note is there); the copy
+keeps its untrusted blocks, each with its own notice, in the note.
 
 ### 2.3 Duplicates
 
@@ -311,7 +314,7 @@ both to spread `...settings.hooks` first, or add the SessionStart hook after the
 
 Notes that must survive compaction (the whole `# This shift` section): identity, report (still-blocked sentence,
 continue line), time limit, base commit, folders (working directory = card path, readable folders), attachments,
-graph, update-branch note, tester environment and scratch, test services, browser, toolchains, suite job. The outcomes
+form submission copy, graph, update-branch note, tester environment and scratch, test services, browser, toolchains, suite job. The outcomes
 of a card shift are in the card prompt, which `aom card` already prints again; the hook output also names
 `aom card` through the fixed "Other commands" list.
 

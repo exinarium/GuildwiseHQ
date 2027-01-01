@@ -45,6 +45,7 @@ import {
   type E2eChangeClaim,
   type E2eChangeEntry,
   E2eChangeInputSchema,
+  FORM_SUBMISSION_RULE,
   firstMessage,
   type GuardViolation,
   HANDOFF_BUDGET_CAP_DEFAULT_MIN,
@@ -3466,7 +3467,9 @@ export class ShiftSupervisor {
     // the attachment rule is the same for every card shift (with or without attachments): it stays in the block
     if (msg.kind === 'card') texts.instructions += `\n${CARD_ATTACHMENTS_RULE}\n`;
     // The form submission of the run, when the journey step may read it: a read-only copy for this shift only, listed in
-    // untrusted blocks (never its content). A leftover of a crashed shift is removed first; the copy goes at the end.
+    // untrusted blocks (never its content). A leftover of a crashed shift is removed first. The copy is per shift (a
+    // note in the first message); its rule is the same for every card shift and stays in the block.
+    if (msg.kind === 'card') texts.instructions += `\n${FORM_SUBMISSION_RULE}\n`;
     const submissionText = await startFormSubmissionCopy({
       agentTmp: sandbox.tmp,
       shiftId: msg.shiftId,
@@ -3475,7 +3478,7 @@ export class ShiftSupervisor {
       http: this.deps.http,
       warn: (m) => this.log.warn(m),
     });
-    if (submissionText) texts.instructions += `\n${submissionText}\n`;
+    if (submissionText) note('form_submission', submissionText);
     // The project's code graph: a short, fenced "Graph context" for the card's own words (the holdout arm gets none).
     if (msg.kind === 'card') {
       const card = (s.brief ?? msg.brief).card;
