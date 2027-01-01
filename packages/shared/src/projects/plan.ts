@@ -8,7 +8,13 @@ import { z } from 'zod';
 import { CrewIdSchema } from '../crews/index.ts';
 import { scanReportForSecrets } from '../investigation/index.ts';
 import { remoteUrlError } from '../safe.ts';
-import { builtWithOption, isStarterId, planCrewPreset, toolsForBuiltWith } from './plan-catalogue.ts';
+import {
+  builtWithOption,
+  isStarterId,
+  planCrewPreset,
+  toolsForBuiltWith,
+  WEB_GAME_ID,
+} from './plan-catalogue.ts';
 
 /** Messages shown on the fields (the old new-project dialog's words). */
 export const PLAN_NAME_REQUIRED = 'Name is required';
@@ -54,6 +60,17 @@ export const PlanSourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('starter'),
     starterId: z.string().max(60).refine(isStarterId, { message: PLAN_UNKNOWN_STARTER }),
+  }),
+  /**
+   * A checked web-game upload (APP-4 card 2). `shape` is the several-games choice; `game` is the game of a
+   * "one project per game" plan, null for one app. Ada plans from the code-made facts, never from the files.
+   */
+  z.strictObject({
+    kind: z.literal('upload'),
+    uploadId: z.uuid(),
+    shape: z.enum(['one_app', 'per_game']),
+    game: z.number().int().min(0).max(19).nullable(),
+    text: z.string().trim().max(500).optional(),
   }),
 ]);
 export type PlanSource = z.infer<typeof PlanSourceSchema>;
@@ -126,6 +143,18 @@ export type PlanFirstCard = z.infer<typeof PlanFirstCardSchema>;
 
 export const PLAN_MAX_FIRST_CARDS = 8;
 
+/** The ages a game from an upload is made for. */
+export const PLAN_AGE_BANDS = ['5_under', '6_8', '9_11'] as const;
+export type PlanAgeBand = (typeof PLAN_AGE_BANDS)[number];
+
+/** The plan of a project started from a web-game upload. */
+export const PlanUploadSchema = z.strictObject({
+  uploadId: z.uuid(),
+  game: z.number().int().min(0).max(19).nullable(),
+  ageBand: z.enum(PLAN_AGE_BANDS).nullable(),
+});
+export type PlanUpload = z.infer<typeof PlanUploadSchema>;
+
 const ProjectPlanShape = z.strictObject({
   version: z.literal(1),
   name: z.string().trim().min(1, PLAN_NAME_REQUIRED).max(120),
@@ -137,6 +166,7 @@ const ProjectPlanShape = z.strictObject({
   runsOn: z.strictObject({ workstationId: z.uuid() }),
   firstCards: z.array(PlanFirstCardSchema).min(1).max(PLAN_MAX_FIRST_CARDS),
   inspection: PlanInspectionSchema.optional(),
+  upload: PlanUploadSchema.optional(),
 });
 type PlanShape = z.infer<typeof ProjectPlanShape>;
 
@@ -164,6 +194,17 @@ export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
     ctx.addIssue({ code: 'custom', path, message });
   const bw = p.builtWith;
   const insp = p.inspection;
+  if (p.upload) {
+    // A game from an upload: the files are the code; kept on this computer or in a private GitHub, nothing to install.
+    if (bw.chosen !== WEB_GAME_ID || bw.pick?.id !== WEB_GAME_ID || bw.alternatives.length !== 0)
+      issue(['builtWith'], 'a game from an upload is built with the web game option');
+    if (p.repository.kind !== 'local' && p.repository.kind !== 'new')
+      issue(['repository'], 'a game is kept on this computer or in a private GitHub');
+    if (p.tools.length !== 0) issue(['tools'], 'a game from an upload installs no tools');
+    if (!planCrewPreset(p.crew.preset)) issue(['crew', 'preset'], 'unknown crew');
+    if (planTexts(p).some(planTextHasSecret)) issue([], 'Remove the password or key from the text.');
+    return;
+  }
   // An inspected repository no catalogue rule named has no pick; the user may still
   // choose any stack themselves under "I know what I want".
   if (!bw.pick && (!insp || bw.alternatives.length > 0)) issue(['builtWith', 'pick'], 'a stack is needed');
@@ -216,6 +257,14 @@ export const AdaPlanAnswerSchema = z.discriminatedUnion('kind', [
     firstCards: z.array(PlanFirstCardSchema).min(1).max(PLAN_MAX_FIRST_CARDS),
   }),
   z.strictObject({ kind: z.literal('question'), question: PlanQuestionSchema }),
+  /** For a game from an upload: no stack and no keeping place to pick. */
+  z.strictObject({
+    kind: z.literal('upload_plan'),
+    name: z.string().trim().min(1).max(120),
+    key: z.string().max(10),
+    crew: z.strictObject({ preset: z.string().max(40), reason: z.string().trim().min(1).max(300) }),
+    firstCards: z.array(PlanFirstCardSchema).min(1).max(PLAN_MAX_FIRST_CARDS),
+  }),
 ]);
 export type AdaPlanAnswer = z.infer<typeof AdaPlanAnswerSchema>;
 export type AdaPlanProposal = Extract<AdaPlanAnswer, { kind: 'plan' }>;
@@ -288,6 +337,38 @@ export function completePlan(answer: AdaPlanProposal, facts: PlanFacts): Complet
     tools: chosen.tools.map((t) => ({ id: t.id, install: true })),
     runsOn: { workstationId: facts.workstationId },
     firstCards: answer.firstCards,
+  };
+  const parsed = ProjectPlanSchema.safeParse(candidate);
+  if (!parsed.success) return { ok: false, reason: parsed.error.issues.map((i) => i.message).join('; ') };
+  return { ok: true, plan: parsed.data };
+}
+
+export const UPLOAD_PLAN_PICK_REASON = 'Your game is already made as a web page; it is put in an app shell.';
+
+/** Ada's answer for a game from an upload, completed by code: built with the web game option, kept on this computer. */
+export function completeUploadPlan(
+  answer: Extract<AdaPlanAnswer, { kind: 'upload_plan' }>,
+  facts: PlanFacts,
+  upload: { uploadId: string; game: number | null },
+): CompletePlanResult {
+  const key = freeKey(answer.key.trim().toUpperCase(), facts.takenKeys);
+  if (!key) return { ok: false, reason: 'no valid free key' };
+  const name = answer.name.trim();
+  const candidate = {
+    version: 1 as const,
+    name,
+    key,
+    builtWith: {
+      pick: { id: WEB_GAME_ID, reason: UPLOAD_PLAN_PICK_REASON },
+      alternatives: [] as [],
+      chosen: WEB_GAME_ID,
+    },
+    repository: { kind: 'local' as const, name: repoSlug(name) },
+    crew: answer.crew,
+    tools: [],
+    runsOn: { workstationId: facts.workstationId },
+    firstCards: answer.firstCards,
+    upload: { uploadId: upload.uploadId, game: upload.game, ageBand: null },
   };
   const parsed = ProjectPlanSchema.safeParse(candidate);
   if (!parsed.success) return { ok: false, reason: parsed.error.issues.map((i) => i.message).join('; ') };

@@ -120,6 +120,8 @@ export * from './storage/index.ts';
 export * from './testing/index.ts';
 export * from './time/index.ts';
 export * from './uploads/index.ts';
+export * from './uploads/files-for-game.ts';
+export * from './uploads/plan-facts.ts';
 export * from './vaults/index.ts';
 export * from './video/index.ts';
 export * from './workflows/index.ts';

@@ -5,6 +5,7 @@ import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { starterIdSchema } from '../stacks/catalogue.ts';
 import { BootstrapErrorCodeSchema, BootstrapFactsSchema } from './errors.ts';
 import { BootstrapRepositorySchema } from './repository.ts';
+import { BootstrapUploadSchema } from './spec.ts';
 import { RunnerStepSchema } from './steps.ts';
 
 /** `bootstrap.step`: one machine step of a bootstrap job. The payload holds no sign-in; the runner has its own. */
@@ -29,6 +30,8 @@ export const BootstrapStepPayloadSchema = z.object({
   access: DevOpsAccessSchema.optional(),
   repoId: z.uuid().optional(),
   repoRemoteUrlNormalized: z.string().max(500).optional(),
+  /** The starter step of a project from a web-game upload only: the files to put in place and their digests. */
+  upload: BootstrapUploadSchema.optional(),
 });
 export type BootstrapStepPayload = z.infer<typeof BootstrapStepPayloadSchema>;
 

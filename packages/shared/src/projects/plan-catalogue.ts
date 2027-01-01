@@ -75,8 +75,24 @@ const CODE_OPTIONS: readonly BuiltWithOption[] = STARTERS.map((s) => ({
 /** Every Built with choice, code starters first (in catalogue order), then the no-code options. */
 export const BUILT_WITH_OPTIONS: readonly BuiltWithOption[] = [...CODE_OPTIONS, ...NO_CODE_OPTIONS];
 
+/**
+ * A game brought as a web page (APP-4 card 2): the uploaded files are the code, nothing is installed and no starter
+ * runs. Found by `builtWithOption` but never listed, so it is only ever chosen for a plan from an upload.
+ */
+export const WEB_GAME_ID = 'web-game';
+export const WEB_GAME_OPTION: BuiltWithOption = {
+  id: WEB_GAME_ID,
+  name: 'Web game in an app shell',
+  tag: 'Your game as an app for iPhone, iPad and Android',
+  why: 'Your game is already made as a web page; it is put in an app shell.',
+  whenNot: 'You have no game made as a web page yet.',
+  noCode: false,
+  tools: [],
+  workflowKey: null,
+};
+
 export function builtWithOption(id: string): BuiltWithOption | undefined {
-  return BUILT_WITH_OPTIONS.find((o) => o.id === id);
+  return BUILT_WITH_OPTIONS.find((o) => o.id === id) ?? (id === WEB_GAME_ID ? WEB_GAME_OPTION : undefined);
 }
 
 /** The tools a project built with `id` needs, in catalogue order. Unknown id: none. */

@@ -3,6 +3,7 @@ import { commandText } from '../stacks/command.ts';
 import type { BootstrapErrorCode, BootstrapFacts } from './errors.ts';
 import type { BootstrapSpec } from './spec.ts';
 import type { BootstrapStepKey } from './steps.ts';
+import { uploadFailureText, uploadStepSubtitle, uploadStepTitle } from './upload-words.ts';
 
 /**
  * Every sentence of the bootstrap job (GW2-01-SPEC section 4; the undrawn ones are marked for the owner to confirm).
@@ -51,6 +52,7 @@ export function stepTitle(
   computer: string,
   ba = 'the analyst',
 ): string {
+  if (spec.upload) return uploadStepTitle(step, spec, computer, ba);
   switch (step) {
     case 'project':
       return 'Create the project';
@@ -81,6 +83,10 @@ export function stepSubtitle(
   ctx: { computer: string; facts?: BootstrapFacts; crewNames?: string[]; ba?: string; slug?: string },
 ): string {
   const r = spec.repository;
+  if (spec.upload) {
+    const u = uploadStepSubtitle(step, spec, ctx);
+    if (u !== null) return u;
+  }
   switch (step) {
     case 'project':
       return `${spec.projectName}, key ${spec.projectKey}`;
@@ -121,6 +127,10 @@ export function failureText(
   spec: BootstrapSpec,
   computer: string,
 ): { title: string; body: string } {
+  if (spec.upload) {
+    const u = uploadFailureText(code, spec, computer);
+    if (u) return u;
+  }
   const repo =
     facts.repoFullName ??
     (spec.repository.kind === 'github'
@@ -271,4 +281,5 @@ export function failureText(
 
 /** The failure words for Atlas's Desk note. */
 export const askAtlasSummary = (project: string, step: BootstrapStepKey, code: BootstrapErrorCode): string =>
+  // Atlas reads this on the Desk; the step key and code are for them, not for the person.
   `Setting up ${project}: the step "${step}" failed (${code}). Please look at why.`;

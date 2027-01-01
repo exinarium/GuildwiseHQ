@@ -29,6 +29,8 @@ import {
 
 export type GamePart = { path: string; bytes: Uint8Array };
 export type ReadOptions = { limits?: Partial<GameUploadLimits> };
+/** Called with every accepted file and its bytes, in scan order (only `readGamePartFiles` listens). */
+type OnFile = (path: string, bytes: Uint8Array) => void;
 export type GamePartResult = { ok: true; scan: GamePartScan } | { ok: false; reason: GamePartRefusal };
 
 const sha256 = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
@@ -36,6 +38,23 @@ const isZip = (b: Uint8Array): boolean => b[0] === 0x50 && b[1] === 0x4b;
 
 /** One part (a loose file or a zip), in memory. Never throws for bad input. */
 export async function scanGamePart(part: GamePart, opts: ReadOptions = {}): Promise<GamePartResult> {
+  return scanPart(part, opts);
+}
+
+/**
+ * The accepted files of one part with their bytes: the same passes and checks as `scanGamePart`, so it gives exactly
+ * the files that part's scan lists. Used where the files are put in place after they were accepted.
+ */
+export async function readGamePartFiles(
+  part: GamePart,
+  opts: ReadOptions = {},
+): Promise<{ ok: true; files: { path: string; bytes: Uint8Array }[] } | { ok: false; reason: GamePartRefusal }> {
+  const files: { path: string; bytes: Uint8Array }[] = [];
+  const r = await scanPart(part, opts, (path, bytes) => files.push({ path, bytes }));
+  return r.ok ? { ok: true, files } : r;
+}
+
+async function scanPart(part: GamePart, opts: ReadOptions, onFile?: OnFile): Promise<GamePartResult> {
   const limits = gameLimits(opts.limits);
   const bytes = part.bytes;
   if (bytes.byteLength === 0) return { ok: false, reason: 'empty_file' };
@@ -46,7 +65,7 @@ export async function scanGamePart(part: GamePart, opts: ReadOptions = {}): Prom
   if (gameExtension(part.path) === 'zip' && topLevel && (name.ok || name.code === 'nested_archive')) {
     if (!isZip(bytes)) return { ok: false, reason: 'zip_unreadable' };
     try {
-      return readZip(bytes, limits);
+      return readZip(bytes, limits, onFile);
     } catch {
       return { ok: false, reason: 'zip_unreadable' };
     }
@@ -71,6 +90,7 @@ export async function scanGamePart(part: GamePart, opts: ReadOptions = {}): Prom
   const facts = gameFileFacts(name.path, checked.kind, checked.text, bytes.byteLength, sha256(bytes));
   if (keepGameRefsWithin(facts, gameRefBudget([], limits))) scan.refsCut = true;
   scan.files.push(facts);
+  onFile?.(name.path, bytes);
   scan.expandedBytes = bytes.byteLength;
   return { ok: true, scan };
 }
@@ -207,7 +227,7 @@ function overlaps(b: Uint8Array, entries: Entry[], cdOffset: number): boolean {
   return false;
 }
 
-function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
+function readZip(b: Uint8Array, limits: GameUploadLimits, onFile?: OnFile): GamePartResult {
   const scan: GamePartScan = { kind: 'zip', files: [], leftOut: [], bytes: b.byteLength, expandedBytes: 0 };
   // What the files of the zip refer to is kept only up to the budget of one upload: more is never checked.
   const budget = gameRefBudget([], limits);
@@ -317,6 +337,7 @@ function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
     );
     if (keepGameRefsWithin(facts, budget)) scan.refsCut = true;
     scan.files.push(facts);
+    onFile?.(path, data);
   }
   return { ok: true, scan };
 }

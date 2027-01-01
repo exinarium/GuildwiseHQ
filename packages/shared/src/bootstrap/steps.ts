@@ -50,3 +50,5 @@ export type BootstrapJobState = z.infer<typeof BootstrapJobStateSchema>;
 
 /** The runner announces this when it can do `bootstrap.step`. */
 export const BOOTSTRAP_CAPABILITY = 'bootstrap:1';
+/** The runner announces this when its starter step can put the files of a web-game upload in place. */
+export const BOOTSTRAP_UPLOAD_CAPABILITY = 'bootstrap:2';
