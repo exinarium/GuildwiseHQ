@@ -1979,8 +1979,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           input.kind === 'devops' ||
           input.kind === 'release_prep'
         ),
+        // the same rule as the shift policy: a role that edits or commits has a writable worktree
         edits:
-          input.agent.permissions.allowedTools.includes('edit') &&
+          !isReadOnlyWorktreeRole(input.agent.permissions) &&
           input.kind !== 'consult' &&
           input.kind !== 'ceo',
       },
@@ -3067,11 +3068,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // a card shift: Claude's own sandbox is off here, so the box masks the other projects' vault folders and its `.git`
       ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
       gitDirs: gitDirsOf(input.cwd),
-      // a read-only mention never commits
-      mayCommit:
-        (!s.chat || ('work' in input && input.work === true)) &&
-        input.agent.permissions.allowedTools.includes('edit') &&
-        input.agent.permissions.mayCommit,
+      // a read-only mention never commits; a role that may commit does so with or without the edit tool, as the shift policy
+      // allows (the box opens the git folders only over a writable worktree)
+      mayCommit: (!s.chat || ('work' in input && input.work === true)) && input.agent.permissions.mayCommit,
       ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
       ...(nuget ? { nugetFallbackDir: nuget } : {}),
       ...(linux ? { linux: { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() } } : {}),
@@ -3209,7 +3208,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       session: {
         ...this.agentBoxSession(),
         devops: devops || box || input.agent.isDevops === true,
-        edits: input.work === true && input.agent.permissions.allowedTools.includes('edit'),
+        // a working mention has the shift policy: writable when the role edits or commits
+        edits: input.work === true && !isReadOnlyWorktreeRole(input.agent.permissions),
       },
     });
     if (chatBox && chatBox.kind !== 'scope') this.assertAgentBox();

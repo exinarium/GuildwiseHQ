@@ -20,10 +20,10 @@ cleanupTmp();
 /**
  * The agent box with the REAL Claude Code of this machine (AOM_REAL_CLAUDE_BIN, e.g. ~/.local/bin/claude) against a fake API
  * on 127.0.0.1: the fake model runs one Bash command that writes a marker into the session's own folders and tries a canary in
- * every folder outside its write list. For the builder (edits), the reviewer and the tester, with the shell-environment scrub
- * variable set and unset:
+ * every folder outside its write list. For the builder and the tester (they edit), the reviewer and the pre-reviewer (they do
+ * not), with the shell-environment scrub variable set and unset:
  * - the session's own home, scratch, temp folder and the shared cache are written;
- * - the worktree is written only by a role that edits (and the builder's `git commit` works);
+ * - the worktree is written only by a role that edits (and its `git commit` works);
  * - the account's home, its settings and programs folders, a tool folder, the runner's data folder, a main clone and the
  *   system folders the account can write are not.
  * The host checks the files, never the shell's output. Skipped without AOM_REAL_CLAUDE_BIN or a working bubblewrap; no tokens
@@ -33,10 +33,13 @@ const REAL = process.env.AOM_REAL_CLAUDE_BIN;
 const ok =
   !!REAL && existsSync(REAL) && process.platform === 'linux' && probeBwrap().ok && probeHarnessSandbox().ok;
 
+// the built-in tester has the edit tool and may commit (its worktree is writable, only HEAD stays fenced); the reviewer and
+// the pre-reviewer have neither, so their worktree is read-only
 const ROLES = [
   { key: 'builder', edits: true },
+  { key: 'tester', edits: true },
   { key: 'reviewer', edits: false },
-  { key: 'tester', edits: false },
+  { key: 'pre_reviewer', edits: false },
 ] as const;
 
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;

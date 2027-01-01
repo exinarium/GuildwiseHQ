@@ -94,7 +94,8 @@ async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
       },
     },
   );
-  const agentOf = (roleKey: string) => {
+  type Perms = (typeof BUILTIN_ROLES)[number]['permissions'];
+  const agentOf = (roleKey: string, permissions?: Perms) => {
     const r = role(roleKey);
     return {
       agentId: A,
@@ -104,7 +105,7 @@ async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
       runtime: 'claude-code',
       model: 'sonnet',
       skills: [],
-      permissions: r.permissions,
+      permissions: permissions ?? r.permissions,
       isDevops: false,
     };
   };
@@ -114,7 +115,7 @@ async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
     }
     return s;
   };
-  const start = async (roleKey: string) => {
+  const start = async (roleKey: string, o: { permissions?: Perms; kind?: string } = {}) => {
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
       return await drain(
@@ -127,14 +128,15 @@ async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
           addDirs: [],
           env: {},
           maxShiftMinutes: 5,
-          agent: agentOf(roleKey),
+          ...(o.kind ? { kind: o.kind } : {}),
+          agent: agentOf(roleKey, o.permissions),
         } as never),
       );
     } finally {
       delete process.env.AOM_CLAUDE_SMOKE;
     }
   };
-  const startChat = async (roleKey: string, work: boolean) => {
+  const startChat = async (roleKey: string, work: boolean, permissions?: Perms) => {
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
       return await drain(
@@ -146,7 +148,7 @@ async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
           env: {},
           readOnly: !work,
           ...(work ? { work: true } : {}),
-          agent: agentOf(roleKey),
+          agent: agentOf(roleKey, permissions),
         } as never),
       );
     } finally {
@@ -178,6 +180,38 @@ describe('Claude Code sessions in the runner box (Linux)', () => {
     const l = w.launches.at(-1) as HarnessLaunch;
     expect(l.sandbox.readOnlyCwd).toBe(true);
     expect(l.sandbox.mayCommit).toBe(false);
+  });
+
+  it('a pre-reviewer shift (no edit, no commit): the worktree read-only', async () => {
+    const w = await world({ sandbox: 'required' });
+    await w.start('pre_reviewer');
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.readOnlyCwd).toBe(true);
+    expect(l.sandbox.mayCommit).toBe(false);
+  });
+
+  it('a role that may commit but has no edit tool keeps a writable worktree, as the shift policy gives it', async () => {
+    const w = await world({ sandbox: 'required' });
+    const base = role('reviewer').permissions;
+    const permissions = {
+      ...base,
+      allowedTools: base.allowedTools.filter((t) => t !== 'edit'),
+      mayCommit: true,
+    };
+    await w.start('reviewer', { permissions });
+    const shift = w.launches.at(-1) as HarnessLaunch;
+    expect(shift.sandbox.readOnlyCwd).toBe(false);
+    expect(shift.sandbox.mayCommit).toBe(true);
+    await w.startChat('reviewer', true, permissions);
+    expect((w.launches.at(-1) as HarnessLaunch).sandbox.readOnlyCwd).toBe(false);
+    await w.startChat('reviewer', false, permissions);
+    expect((w.launches.at(-1) as HarnessLaunch).sandbox.readOnlyCwd).toBe(true);
+  });
+
+  it('a consult shift of an editing role stays read-only', async () => {
+    const w = await world({ sandbox: 'required' });
+    await w.start('builder', { kind: 'consult' });
+    expect((w.launches.at(-1) as HarnessLaunch).sandbox.readOnlyCwd).toBe(true);
   });
 
   it('chats: a read-only mention is read-only with an aom-only shell; a working mention edits', async () => {
