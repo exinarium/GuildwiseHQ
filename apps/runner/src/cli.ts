@@ -16,6 +16,7 @@ import {
 } from '@aom/shared';
 import { Command } from 'commander';
 import { execa } from 'execa';
+import { rememberConfigFolders } from './adapters/account-folders.ts';
 import {
   checkAccountDir,
   ensureClaudeAccount,
@@ -1789,6 +1790,7 @@ async function accountsAdd(
         ? { authMode: 'api_key', apiKey: value, via: 'cli', method: 'api_key' }
         : { authMode: 'oauth', oauthToken: value, via: 'cli', method: 'oauth_token' },
     );
+    rememberConfigFolders(paths);
     if (!registerAccount(paths.config, { key, source: 'token' }))
       setAccountSource(paths.config, key, 'token');
     console.log(`Saved the credential of account ${key} on this machine only (mode 0600).`);
@@ -1805,6 +1807,7 @@ async function accountsAdd(
         'Folder refused: use only letters, digits, space and . _ - + @ % : , = ~ / in the folder name (it goes into a shell alias).',
       );
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    rememberConfigFolders(paths);
     if (!registerAccount(paths.config, { key, configDir: shown, source: 'config_dir' })) {
       // the key exists: the folder named on purpose wins, and the owner is told what changed
       const old = setAccountDir(paths.config, key, shown);
@@ -1826,6 +1829,7 @@ async function accountsAdd(
       probeLogin: (k) => env.claude.probeLogin(k),
     },
   );
+  rememberConfigFolders(paths);
   console.log(
     `${key}: ${r.state}${r.configDir ? ` (${r.configDir})` : ''}${r.aliasAdded ? '; alias added to your shell rc file' : ''}${r.detail ? `. ${r.detail}` : ''}`,
   );
@@ -1864,6 +1868,8 @@ async function accountsRemove(key: string, opts: { dataDir?: string; pairing?: s
   let had = false;
   let copies = 0;
   const run = async () => {
+    // the folder stays hidden from every shift after the account goes (it may still hold a sign-in)
+    rememberConfigFolders(paths);
     had = unregisterAccount(paths.config, key);
     // the agents' copies of the account go in the same step (a running runner's harvest sees the account is gone)
     if (had) copies = removeAccountCopiesLocked('claude', paths.agents, key);

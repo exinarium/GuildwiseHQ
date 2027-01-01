@@ -375,6 +375,11 @@ export interface AccountRegistryDeps {
   /** The additional accounts in force right now (read fresh from config.json). */
   accounts: () => ClaudeAccountConfig[];
   mainCredential: () => AccountCredential;
+  /**
+   * Called at each re-read with every account folder the configuration names (also a token entry's `configDir`), so a folder
+   * is remembered before it can leave the configuration. Never breaks the registry.
+   */
+  seen?: (folders: string[]) => void;
   /** The monitors main uses (a test or an adapter built without a registry brings its own). */
   mainAuth?: ClaudeAuthMonitor;
   mainUsage?: ClaudeUsageMonitor;
@@ -505,6 +510,18 @@ export class ClaudeAccountRegistry {
     } catch {
       return;
     }
+    if (this.deps.seen)
+      try {
+        this.deps.seen(
+          cfgs.flatMap((c) =>
+            c.configDir || c.source !== 'token'
+              ? [expandHome(c.configDir ?? defaultAccountDir(c.key, this.deps.home), this.deps.home)]
+              : [],
+          ),
+        );
+      } catch {
+        // remembering never breaks the registry
+      }
     const keys = new Set(cfgs.map((c) => c.key));
     for (const k of [...this.accountsByKey.keys()])
       if (k !== MAIN_ACCOUNT && !keys.has(k)) this.accountsByKey.delete(k);
