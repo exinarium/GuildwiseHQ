@@ -254,6 +254,11 @@ export interface LoginRegistryDeps {
   mainFolder: () => string;
   /** `<dataDir>/<runtime>-accounts-state.json`; absent: state is kept in memory only. */
   stateFile?: string;
+  /**
+   * Called at each re-read with every login folder the configuration names (main and named accounts), so a folder is
+   * remembered before it can leave the configuration. Never breaks the registry.
+   */
+  seen?: (folders: string[]) => void;
   now?: () => Date;
   zone?: string;
 }
@@ -367,6 +372,12 @@ export class LoginAccountRegistry {
       return;
     }
     const mainFolder = resolve(this.deps.mainFolder());
+    if (this.deps.seen)
+      try {
+        this.deps.seen([mainFolder, ...cfgs.map((c) => this.def.loginFolder(this.rootOf(c)))]);
+      } catch {
+        // remembering never breaks the registry
+      }
     const main = this.byKey.get(MAIN_ACCOUNT);
     if (!main || main.folder !== mainFolder)
       this.byKey.set(

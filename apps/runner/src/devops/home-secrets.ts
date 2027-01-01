@@ -86,7 +86,7 @@ function absolute(value: string, home: string, cwd: string): string {
 }
 
 /** `/`, the home folder or a parent of it: hiding it whole would hide everything, so only the known files are listed. */
-function tooBroad(p: string, home: string): boolean {
+export function tooBroad(p: string, home: string): boolean {
   return p === '/' || home === p || home.startsWith(`${p}/`);
 }
 
@@ -220,26 +220,57 @@ export function isHomeSecretPath(p: string, home: string, o: HomeSecretOptions =
   return r !== null && r !== norm && hit(r);
 }
 
-let ownerSignInProvider: () => string[] = () => [];
+/** The folders that were account folders before (the sign-in memory): what to hide for those that are not live now. */
+export interface RememberedSignInDirs {
+  targets(live: readonly string[]): string[];
+}
+
+interface OwnerSignInSource {
+  provider: () => string[];
+  memory?: RememberedSignInDirs;
+}
+
+const ownerSignInSources = new Map<string, OwnerSignInSource>();
 
 /**
  * The runner registers where the owner's account folders are (Claude `configDir`s, Codex and Gemini login folders and their
- * named accounts, read from the configuration, never from an agent). Every consumer that builds a deny list adds them.
+ * named accounts, read from the configuration, never from an agent) and the folders that were account folders before
+ * (`memory`). Every consumer that builds a deny list adds them. `key` is the pairing's data dir, so several pairings in one
+ * process add to each other; a call without a key replaces the one default slot.
  */
-export function setOwnerSignInDirs(provider: () => string[]): void {
-  ownerSignInProvider = provider;
+export function setOwnerSignInDirs(
+  provider: () => string[],
+  memory?: RememberedSignInDirs,
+  key = 'default',
+): void {
+  ownerSignInSources.set(key, { provider, ...(memory ? { memory } : {}) });
+}
+
+/** Tests only: forget every registered source. */
+export function resetOwnerSignInDirs(): void {
+  ownerSignInSources.clear();
 }
 
 /**
- * The registered account folders, without any that is, or lies inside or around, one of `own` (the folders the session is
- * given to work in: denying those would stop it signing in).
+ * The registered account folders and the remembered ones, without any that is, or lies inside or around, one of `own` (the
+ * folders the session is given to work in: denying those would stop it signing in).
  */
 export function ownerSignInDirs(own: readonly string[] = []): string[] {
-  let all: string[] = [];
-  try {
-    all = ownerSignInProvider().filter(Boolean);
-  } catch {
-    all = [];
+  const all: string[] = [];
+  for (const s of ownerSignInSources.values()) {
+    let live: string[] = [];
+    try {
+      live = s.provider().filter(Boolean);
+    } catch {
+      live = [];
+    }
+    all.push(...live);
+    if (!s.memory) continue;
+    try {
+      all.push(...s.memory.targets(live).filter(Boolean));
+    } catch {
+      // a broken memory never takes the live folders with it
+    }
   }
   const cover = (a: string, b: string): boolean => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
   return [...new Set(all.map((p) => resolve(p)))].filter((d) => !own.some((o) => o && cover(resolve(o), d)));

@@ -199,6 +199,7 @@ import {
   type VaultWriteCommand,
   type WorktreeSweepResult,
 } from '@aom/shared';
+import { configSignInFolders, signInBackfill } from './adapters/account-folders.ts';
 import { ensureClaudeAccount } from './adapters/claude-account-provision.ts';
 import { ClaudeAccountRegistry, recheckMainUsage } from './adapters/claude-accounts.ts';
 import { probeClaudeLogin } from './adapters/claude-auth.ts';
@@ -319,6 +320,12 @@ import {
 } from './devops/dependency-install.ts';
 import { redactCommand } from './devops/guard.ts';
 import { setOwnerSignInDirs } from './devops/home-secrets.ts';
+import {
+  type RememberedFolder,
+  SignInMemory,
+  type SignInTool,
+  signInMemoryFile,
+} from './devops/sign-in-memory.ts';
 import {
   appendHousekeepingAudit,
   Housekeeping,
@@ -965,6 +972,8 @@ export class Runner {
    * usage-limit state (persisted in `claude-accounts-state.json`) and its own recovery probes.
    */
   readonly claudeAccounts: ClaudeAccountRegistry;
+  /** Every folder that was ever an account sign-in folder of this pairing (stays hidden after the account goes). */
+  readonly signInMemory: SignInMemory;
   /** The named login accounts of Codex and of the Gemini CLI (S-A), with the same login and usage state per account. */
   readonly codexAccounts: LoginAccountRegistry;
   readonly geminiAccounts: LoginAccountRegistry;
@@ -1314,7 +1323,24 @@ export class Runner {
     };
     // a "Make main" swap that stopped half-way is finished before the accounts are read
     recoverClaudeMainSwap(this.paths.root);
+    // every folder that was ever an account folder stays hidden after the account goes (built before the registries: they record)
+    this.signInMemory = new SignInMemory({
+      file: signInMemoryFile(this.paths.secrets),
+      home: homedir(),
+      openRoots: () => {
+        const c = this.freshConfig();
+        return [this.paths.root, ...c.repoRoots, ...Object.values(c.orgSourceFolders)];
+      },
+      log: (l) => this.log.warn(l),
+    });
+    // read the saved list (fail safe) with the back-fill from the runner's own records, before anything records
+    this.signInMemory.load(signInBackfill(this.paths, homedir()));
+    const seen =
+      (tool: SignInTool) =>
+      (folders: string[]): void =>
+        this.signInMemory.record(folders.map((path) => ({ path, tool })));
     this.claudeAccounts = new ClaudeAccountRegistry({
+      seen: seen('claude'),
       home: homedir(),
       root: this.paths.root,
       secretsDir: this.paths.secrets,
@@ -1327,6 +1353,7 @@ export class Runner {
       def: CODEX_DEF,
       home: homedir(),
       stateFile: join(this.paths.root, 'codex-accounts-state.json'),
+      seen: seen('codex'),
       accounts: () => this.freshConfig().runtimes.codex?.accounts ?? [],
       mainFolder: () => codexMainFolder(this.freshConfig().runtimes.codex, homedir()),
     });
@@ -1334,6 +1361,7 @@ export class Runner {
       def: GEMINI_DEF,
       home: homedir(),
       stateFile: join(this.paths.root, 'gemini-accounts-state.json'),
+      seen: seen('gemini'),
       accounts: () => this.freshConfig().runtimes.gemini?.accounts ?? [],
       mainFolder: () => geminiMainFolder(this.freshConfig().runtimes.gemini, homedir()),
     });
@@ -1344,12 +1372,29 @@ export class Runner {
     this.geminiAccounts.onChange((a) => {
       if (a.main && a.auth.state === 'none') void this.dropCopies('gemini');
     });
-    // every owner-chosen account folder joins the one secret list (deny lists, Mac profiles, DevOps guard)
-    setOwnerSignInDirs(() => [
-      ...this.claudeAccounts.list().flatMap((a) => (a.configDir ? [a.configDir] : [])),
-      ...this.codexAccounts.list().map((a) => a.folder),
-      ...this.geminiAccounts.list().map((a) => a.folder),
-    ]);
+    // every owner-chosen account folder joins the one secret list (deny lists, Mac profiles, DevOps guard), and so does every
+    // folder that was one before (this pairing's sign-in memory, with the back-fill from the runner's own records)
+    const liveFolders = (): RememberedFolder[] => [
+      ...this.claudeAccounts
+        .list()
+        .flatMap((a) => (a.configDir ? [{ path: a.configDir, tool: 'claude' as const }] : [])),
+      ...this.codexAccounts.list().map((a) => ({ path: a.folder, tool: 'codex' as const })),
+      ...this.geminiAccounts.list().map((a) => ({ path: a.folder, tool: 'gemini' as const })),
+    ];
+    try {
+      this.signInMemory.record([...liveFolders(), ...configSignInFolders(this.freshConfig(), homedir())]);
+    } catch {
+      // the live accounts still come from the provider below
+    }
+    setOwnerSignInDirs(
+      () => {
+        const live = liveFolders();
+        this.signInMemory.record(live);
+        return live.map((f) => f.path);
+      },
+      this.signInMemory,
+      this.paths.root,
+    );
     this.adapters =
       opts.adapters ??
       buildAdapters(
@@ -3756,13 +3801,16 @@ export class Runner {
       const reg = scope === 'codex' ? this.codexAccounts : this.geminiAccounts;
       if (!reg.get(key) || key === 'main')
         return { ok: false, error: `there is no account ${key} on this computer` };
+      this.rememberAccountFolders();
       const r = swapMainLoginAccount(this.paths.config, reg.def, key, homedir(), reg.main.folder);
       reg.refresh();
+      this.rememberAccountFolders();
       return r.ok ? { ok: true } : { ok: false, error: r.error };
     }
     if (isKeyScope(scope)) return this.providers.promote(scope, key);
-    if (scope === 'claude-code')
-      return swapClaudeMain(key, {
+    if (scope === 'claude-code') {
+      this.rememberAccountFolders();
+      const r = await swapClaudeMain(key, {
         home: homedir(),
         root: this.paths.root,
         registry: this.claudeAccounts,
@@ -3772,7 +3820,19 @@ export class Runner {
         busy: () => this.supervisor.size > 0 || this.chat.size > 0,
         mainAuthMode: () => this.claudeAccounts.main.credential().authMode,
       });
+      this.rememberAccountFolders();
+      return r;
+    }
     return { ok: false, error: `no accounts for ${scope}` };
+  }
+
+  /** Records every account folder config.json names now (around an account write). Never throws. */
+  private rememberAccountFolders(): void {
+    try {
+      this.signInMemory.record(configSignInFolders(this.freshConfig(), homedir()));
+    } catch {
+      // the registries record what they read as well
+    }
   }
 
   /** The instructions note for granted plugin MCP servers that are not signed in on this workstation. */

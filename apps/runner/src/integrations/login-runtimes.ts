@@ -11,6 +11,7 @@ import {
 import { join } from 'node:path';
 import type { IntegrationKindId, IntegrationScope, IntegrationStatus } from '@aom/shared';
 import { MAIN_ACCOUNT } from '@aom/shared';
+import { rememberConfigFolders } from '../adapters/account-folders.ts';
 import { OWNER_MARKER } from '../adapters/claude-account-provision.ts';
 import {
   ensureLoginAccount,
@@ -313,7 +314,9 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
     if (mode !== 'current' || runnerOwned(current, this.env.paths.root)) return { ok: true, folder: current };
     try {
       const dir = ensureCodexMainOwnedDir(this.env.paths.root);
+      rememberConfigFolders(this.env.paths);
       setMainLoginDir(this.env.paths.config, 'codex', dir);
+      rememberConfigFolders(this.env.paths);
       h.registry.refresh();
       this.env.log?.info('codex main account: login moved to a runner-owned folder', { folder: dir });
       return { ok: true, folder: dir };
@@ -422,6 +425,7 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
         mainFolder: h.registry.main.folder,
       });
       if (!r.ok) return { error: r.error ?? 'The account could not be set up.', code: 'failed' };
+      rememberConfigFolders(this.env.paths);
       h.registry.refresh();
       account = this.account(instance);
     }
@@ -491,6 +495,8 @@ export class LoginRuntimeIntegration implements IntegrationAdapter {
       let copies = 0;
       try {
         await withLoginLock(this.def.runtime, this.def.lockFiles(folder), () => {
+          // the folder stays hidden from every shift after the account goes
+          rememberConfigFolders(this.env.paths);
           unregisterLoginAccount(this.env.paths.config, this.def.runtime, instance);
           h.registry.refresh();
           // the agents' copies of this account go in the same step, under the same lock (no prepare or harvest between)

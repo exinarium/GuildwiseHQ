@@ -8,6 +8,7 @@ import {
   unregisterAccount,
 } from '../adapters/claude-account-provision.ts';
 import { type ClaudeAccount, readProfile } from '../adapters/claude-accounts.ts';
+import { rememberConfigFolders } from '../adapters/account-folders.ts';
 import { withLock } from '../adapters/claude-auth.ts';
 import { removeAccountCopiesLocked } from '../adapters/login-copies.ts';
 import { cliHint } from '../policy/local-command.ts';
@@ -349,6 +350,8 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
   private saveAccountToken(key: string, cred: Parameters<ClaudeCredentialStore['save']>[0]): void {
     this.tokenStore(key).save(cred);
     const have = this.account(key);
+    // the folder of a config-dir account stays hidden after it switches to a token
+    rememberConfigFolders(this.env.paths);
     if (!have) registerAccount(this.env.paths.config, { key, source: 'token' });
     else if (have.source !== 'token') setAccountSource(this.env.paths.config, key, 'token');
     this.env.claudeAccounts?.refresh();
@@ -489,6 +492,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       if (r.state === 'failed' || r.state === 'needs_owner')
         return { error: r.detail ?? 'The account could not be set up.', code: 'failed' };
       account = registry.get(instance);
+      rememberConfigFolders(this.env.paths);
     }
     if (!account) return { error: 'The account could not be set up.', code: 'failed' };
     if (account.source !== 'config_dir' || !account.configDir)
@@ -554,7 +558,8 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       let copies = 0;
       const run = async () => {
         if (have.source === 'token') this.tokenStore(instance).remove();
-        // a config-dir account is only unregistered: its folder and alias stay
+        // a config-dir account is only unregistered: its folder and alias stay (and the folder stays hidden)
+        rememberConfigFolders(this.env.paths);
         unregisterAccount(this.env.paths.config, instance);
         this.env.claudeAccounts?.refresh();
         // the agents' copies of this account go in the same step, under its lock (no prepare or harvest between)
