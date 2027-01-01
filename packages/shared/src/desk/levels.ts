@@ -188,6 +188,7 @@ export const DESK_SUBKIND_LEVEL: Readonly<Record<string, Row>> = {
   [DESK_SUBKIND.roleSmokeFailed]: 'notice',
   [DESK_SUBKIND.claudeUsageLimit]: 'notice',
   [DESK_SUBKIND.noArchitect]: 'notice',
+  unstaffed_step: 'notice', // UNSTAFFED_STEP_SUBKIND (server): cards wait for a role nobody on the project has
   [DESK_SUBKIND.subworkflowRefused]: 'notice',
   [DESK_SUBKIND.journeyStepRefused]: 'notice',
   [DESK_SUBKIND.formOfflineLink]: 'notice',
