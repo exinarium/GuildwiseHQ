@@ -211,6 +211,18 @@ export function noteCreated(host: string, repo: RepoId): void {
   if (bound) recordCreated(bound.store, host, repo);
 }
 
+/** True when `owner/name` is under the host's default owner in the bound record (false in legacy mode or when unreadable). */
+export function underDefaultOwner(
+  fullName: string,
+  host = 'github.com',
+  read: AccessRead = boundAccess(),
+): boolean {
+  if (read.kind !== 'ok') return false;
+  const entry = read.access.hosts[normHost(host)];
+  const owner = fullName.split('/')[0];
+  return !!entry?.defaultOwner && !!owner && entry.defaultOwner.toLowerCase() === owner.toLowerCase();
+}
+
 /**
  * Which gh serves a host: the private gh (binary, environment, credential helper) when the host has a record, else
  * null (legacy: the system gh, exactly as before). An unreadable record still means the private gh: never fall back.
