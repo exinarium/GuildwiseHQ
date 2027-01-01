@@ -65,6 +65,10 @@ icon) and fails when electron-builder reports `application icon is not set`.
 - Linux x64 and arm64, deb or rpm, on distributions still supported by their maker (Ubuntu 22.04 or later, Debian 12,
   Fedora, RHEL-family).
 
+## Servers with their own certificate authority
+
+A server whose certificate comes from a private authority is refused until the person chooses that authority's certificate file. The app names the server, shows who the certificate belongs to, its end date and its SHA-256 fingerprint, and saves it only after a yes. It is kept per server (scheme, host and port) in `server-ca/` inside the app's data folder (folder 0700, files 0600), used for that server's calls and updates only, and passed to the installer as `--ca-file` on Linux and macOS. Nothing goes into the computer's trust list, and there is no way to skip the check. A saved choice is listed in the app and can be removed; an expired or changed certificate asks again. `windows.ps1` has no such option yet, so on Windows only the app's own calls use the saved certificate.
+
 ## Release
 
 `.github/workflows/desktop-release.yml` runs on a `desktop-v<version>` tag or by hand (the version must equal

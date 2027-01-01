@@ -9,6 +9,7 @@ import type { RunnerState } from '../src/core/service.ts';
 import { STATE_LABELS } from '../src/core/setup-steps.ts';
 import { trayModel } from '../src/core/tray-model.ts';
 import {
+  caWords,
   connectedWords,
   linkWords,
   passkeyWords,
@@ -78,6 +79,34 @@ async function visibleTexts(): Promise<string[]> {
   );
   for (const r of ['used', 'expired', 'unknown', 'relink', 'signed', 'other'] as const)
     texts.push(linkWords.failed(r));
+  texts.push(
+    caWords.untrusted('hq.example:8443'),
+    caWords.untrustedBody,
+    caWords.choose,
+    caWords.expired('hq.example:8443', '2026-01-01'),
+    caWords.changed('hq.example:8443'),
+    caWords.confirm('hq.example:8443'),
+    caWords.belongsTo,
+    caWords.validUntil,
+    caWords.fingerprint,
+    caWords.compare,
+    caWords.trust('hq.example:8443'),
+    caWords.checking('hq.example:8443'),
+    caWords.savedTitle,
+    caWords.remove,
+  );
+  for (const r of [
+    'too-large',
+    'private-key',
+    'not-certificate',
+    'several',
+    'not-ca',
+    'expired',
+    'no-match',
+    'hostname',
+    'unreachable',
+  ] as const)
+    texts.push(caWords.refused(r, 'hq.example:8443', '2026-01-01'));
   texts.push(
     updateWords.about('2.1.0'),
     updateWords.applied('2.1.0', '28 December'),

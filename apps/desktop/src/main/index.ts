@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WIN_SETUP_TEXT, type WinFacts } from '@aom/shared';
@@ -9,6 +9,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -30,13 +31,7 @@ import {
   wslRootCommand,
 } from '../core/elevate.ts';
 import { TRAY_ICON, WINDOW_ICON } from '../core/icons.ts';
-import {
-  autostartEntry,
-  installCommand,
-  installerUrl,
-  progressName,
-  progressPath,
-} from '../core/installer.ts';
+import { autostartEntry, installerUrl, progressPath } from '../core/installer.ts';
 import {
   linkFromArgv,
   type PendingLink,
@@ -44,6 +39,9 @@ import {
   URL_HANDLER_DESKTOP_FILE,
   urlHandlerEntry,
 } from '../core/link-pairing.ts';
+import { prepareInstall as makePrepareInstall } from '../core/prepare-install.ts';
+import { type CaStore, caStore, MAX_CA_FILE_BYTES } from '../core/server-ca.ts';
+import { probeServer, serverFetch } from '../core/server-fetch.ts';
 import { parseLaunchctlPrint, parseSystemctlShow, readCommand, type ServiceState } from '../core/service.ts';
 import {
   forgetSetupState,
@@ -122,26 +120,28 @@ async function readService(): Promise<ServiceState> {
   return parseSystemctlShow(r.stdout, answers);
 }
 
-async function prepareInstall(o: {
-  server: string;
-  pairingCode?: string;
-}): Promise<{ command: Command; progress: string }> {
-  const res = await fetch(installerUrl(o.server, os));
-  if (!res.ok) throw new Error(`the server answered ${res.status}`);
-  const dir = mkdtempSync(join(tmpdir(), 'guildwise-'));
-  const script = join(dir, os === 'win32' ? 'windows.ps1' : 'install.sh');
-  writeFileSync(script, await res.text(), { mode: 0o600 });
-  // windows.ps1 writes no progress file: its lines wait until the runner answers
-  const progress = os === 'win32' ? '' : progressName((n) => randomBytes(n));
-  const command = installCommand(os, {
-    script,
-    forUser: userInfo().username,
-    progress,
-    server: o.server,
-    ...(o.pairingCode ? { pairingCode: o.pairingCode } : {}),
-  });
-  return { command, progress };
-}
+/**
+ * The certificate authorities people saved per server, in the app's own data folder (never the system's trust list).
+ * Made on first use: the data folder is known once the app is ready.
+ */
+let caStoreValue: CaStore | undefined;
+const caSaved = (): CaStore => (caStoreValue ??= caStore(join(app.getPath('userData'), 'server-ca')));
+
+/** Every call to the server goes through here: a saved authority is used for its own server only. */
+const sfetch = serverFetch({
+  caFor: (origin) => caSaved().get(origin),
+  now: () => new Date(),
+  fetch: (url, init) => fetch(url, init),
+});
+
+const prepareInstall = makePrepareInstall({
+  os,
+  fetch: sfetch,
+  caFileFor: (origin) => caSaved().get(origin)?.file ?? null,
+  tmpdir,
+  user: () => userInfo().username,
+  random: (n) => randomBytes(n),
+});
 
 /** Opens the app at login, hidden in the tray, once the runner is installed. */
 function startAtLogin(): void {
@@ -208,7 +208,7 @@ function runPhase(
 
 /** The app copy of windows.ps1, fetched again for every phase into a fresh folder (it holds no secret). */
 async function fetchWindowsScript(server: string): Promise<string> {
-  const res = await fetch(installerUrl(server, 'win32'));
+  const res = await sfetch(installerUrl(server, 'win32'));
   if (!res.ok) throw new Error(`the server answered ${res.status}`);
   const dir = mkdtempSync(join(tmpdir(), 'guildwise-'));
   const script = join(dir, 'windows.ps1');
@@ -277,7 +277,7 @@ async function reportProgress(kind: WinReport, facts: WinFacts | null): Promise<
               : {}),
           };
   try {
-    const res = await fetch(`${link.server}/desktop/progress`, {
+    const res = await sfetch(`${link.server}/desktop/progress`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${link.token}` },
       body: JSON.stringify(body),
@@ -402,6 +402,28 @@ function makeController(): Controller {
     readProgress: (name) => readFile(progressPath(name), 'utf8').catch(() => ''),
     onInstalled: startAtLogin,
     trusted: trustedServers(SERVERS),
+    serverCa: {
+      pick: async () => {
+        const r = await dialog.showOpenDialog(win as BrowserWindow, {
+          properties: ['openFile'],
+          filters: [
+            { name: 'Certificate', extensions: ['pem', 'crt', 'cer', 'der'] },
+            { name: 'All files', extensions: ['*'] },
+          ],
+        });
+        const file = r.filePaths[0];
+        if (r.canceled || !file) return null;
+        const st = await stat(file);
+        if (!st.isFile()) return { bytes: new Uint8Array() };
+        // a large file is never read
+        if (st.size > MAX_CA_FILE_BYTES) return 'too-large';
+        return { bytes: await readFile(file) };
+      },
+      probe: (origin, pem) => probeServer(origin, pem ?? caSaved().get(origin)?.pem),
+      list: () => caSaved().list(),
+      save: (origin, ca) => caSaved().save(origin, ca),
+      remove: (origin) => caSaved().remove(origin),
+    },
   });
 }
 
@@ -583,6 +605,14 @@ function wireIpc(): void {
   ipcMain.handle('link', (_e, d: unknown) =>
     d === 'connect' || d === 'cancel' ? controller.linkDecision(d) : undefined,
   );
+  // The certificate authority choice: only these words, and a server's address to remove; there is no way to skip
+  ipcMain.handle('server-ca', (_e, a: unknown) => {
+    if (a === 'choose') return controller.chooseServerCa();
+    if (a === 'confirm') return controller.confirmServerCa();
+    if (a === 'cancel') return controller.cancelServerCa();
+    const remove = (a as { remove?: unknown } | null)?.remove;
+    return typeof remove === 'string' ? controller.removeServerCa(remove) : undefined;
+  });
   controller.subscribe((s) => {
     win?.webContents.send('state', s);
     updateTray(s);
@@ -630,6 +660,7 @@ function startApp(): void {
     const updates = startUpdates({
       os,
       server: () => updateServer(SERVERS),
+      fetch: sfetch,
       run: async (cmd) => {
         const r = await run(cmd);
         return { code: r.exitCode ?? 1, stdout: r.stdout, stderr: r.stderr };
