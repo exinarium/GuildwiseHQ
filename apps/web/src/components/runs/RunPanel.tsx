@@ -4,8 +4,9 @@ import {
   RUN_STOP_TIMEOUT_REASON,
   type RunEnvironmentDto,
   type RunEnvState,
+  type RunDockerPart,
   type RunServiceState,
-  runDockerLine,
+  runDockerNotice,
   stopCauseText,
   stopProblemText,
 } from '@aom/shared';
@@ -14,18 +15,16 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import {
   useDismissRun,
+  useDismissRuns,
   useExtendRun,
   useRestartRun,
   useRetryRun,
   useStopRun,
 } from '../../api/queries/runs.ts';
-import { Badge, Button, ConfirmDialog, ErrorBox, Panel, useToast } from '../ui.tsx';
-import { runnerCommandHelp, runnerCommandString, useWorkstationCli } from '../workstations/RunnerCommand.tsx';
+import { Badge, Button, ConfirmDialog, Disclosure, ErrorBox, Panel, useToast } from '../ui.tsx';
 import { RunLogs } from './RunLogs.tsx';
+import { groupRuns } from './runGroups.ts';
 import { useRunKeepAlive } from './useRunKeepAlive.ts';
-
-/** The Docker switches whose place names a runner command (the project switch is changed in the app). */
-const RUNNER_COMMAND_OFF: ReadonlySet<string> = new Set(['ceiling', 'docker_none', 'setup']);
 
 /** What the environment is for: a card's test copy, a try of the run steps, or a manual run. */
 export function purposeLabel(env: Pick<RunEnvironmentDto, 'purpose' | 'cardRef' | 'origin'>): string {
@@ -101,27 +100,110 @@ const isWebUrl = (u: string) => /^https?:\/\//i.test(u);
 const short = (sha: string | null) => (sha ? sha.slice(0, 8) : 'resolving');
 const clock = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 
+/** The parts of the environment that use Docker: from its plan, and the services that did run with Docker. */
+function dockerUseOf(env: RunEnvironmentDto): RunDockerPart[] {
+  const ran = env.servicesStatus
+    .filter((s) => s.sandbox === 'docker')
+    .map((s) => ({ kind: 'service' as const, name: s.name }));
+  return [...(env.dockerUse ?? []), ...ran];
+}
+
+/** Where the one thing to do about Docker is done: the project's settings, or the computer's page. */
+function dockerActionHref(env: RunEnvironmentDto, kind: 'project' | 'computer'): string {
+  return kind === 'project'
+    ? `/p/${env.projectKey}/environments#run-technical`
+    : `/settings/computers?open=${env.workstationId}#computer-${env.workstationId}`;
+}
+
+/** The first line of why a try failed, for the list of earlier tries. */
+const firstLine = (t: string | null) => (t ?? '').split('\n').find((l) => l.trim()) ?? '';
+
+/** The earlier tries of an entry: one short row each, with the full panel of one opened in place. */
+function OlderTries({ older, live }: { older: RunEnvironmentDto[]; live: boolean }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const dismissAll = useDismissRuns();
+  const dismissable = older.filter((o) => o.canDismiss).map((o) => o.id);
+  return (
+    <Disclosure
+      summary={`Show the ${older.length} earlier ${older.length === 1 ? 'try' : 'tries'}`}
+      data-testid="run-older"
+    >
+      <ul className="flex min-w-0 flex-col divide-y divide-line rounded-control border border-line">
+        {older.map((o) => (
+          <li key={o.id} className="flex min-w-0 flex-col gap-2 px-3 py-2" data-testid="run-older-item">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <Badge tone={ENV_TONE[o.state]}>{ENV_STATE_LABEL[o.state]}</Badge>
+              <span className="text-xs text-muted">
+                {o.state === 'failed' ? 'Failed' : 'Ended'} {untilText(o.stoppedAt ?? o.createdAt)}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="run-older-details"
+                aria-expanded={open === o.id}
+                onClick={() => setOpen((v) => (v === o.id ? null : o.id))}
+              >
+                {open === o.id ? 'Hide details' : 'Details'}
+              </Button>
+            </div>
+            {(o.failureReason || o.lastError) && (
+              <p className="line-clamp-2 text-xs text-muted [overflow-wrap:anywhere]">
+                {firstLine(o.failureReason ?? o.lastError)}
+              </p>
+            )}
+            {open === o.id && <RunPanel env={o} />}
+          </li>
+        ))}
+      </ul>
+      {live && dismissable.length > 0 && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="mt-2"
+          data-testid="run-older-dismiss"
+          loading={dismissAll.isPending}
+          onClick={() => dismissAll.mutate(dismissable)}
+        >
+          <X aria-hidden="true" className="size-4" />
+          Dismiss the earlier tries
+        </Button>
+      )}
+      <ErrorBox error={dismissAll.error} />
+    </Disclosure>
+  );
+}
+
 /**
  * One run environment: state, services with their links and ports, the commit of every repository, when it stops (with
- * Extend), Stop, and a live log tail. Used on the card page, the project board and the Workstations page.
+ * Extend), Stop, and a live log tail. Used on the card page, the project board and the Workstations page. `older`: the
+ * earlier ended tries of the same thing (same computer, purpose, card and branches), shown under it and dismissed with it.
  */
-export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto; showProject?: boolean }) {
+export function RunPanel({
+  env,
+  showProject = false,
+  older = [],
+}: {
+  env: RunEnvironmentDto;
+  showProject?: boolean;
+  older?: RunEnvironmentDto[];
+}) {
   const stop = useStopRun();
   const extend = useExtendRun();
   const restart = useRestartRun();
   const retry = useRetryRun();
   const dismiss = useDismissRun();
+  const dismissGroup = useDismissRuns();
   const toast = useToast();
   const [logs, setLogs] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  // the run's workstation's own runner command, for the Docker line's "change it in" places
-  const ws = useWorkstationCli(env.workstationId);
-  const dockerLine = runDockerLine(env.docker, (sub) => runnerCommandString(ws, sub));
-  // the help line when the line names a runner command of a workstation whose command is not known
-  const dockerHelp =
-    env.docker && !env.docker.allowed && env.docker.off.some((k) => RUNNER_COMMAND_OFF.has(k))
-      ? runnerCommandHelp(ws).trim()
-      : '';
+  // the Docker line only when something of this run uses Docker or the runner refused it for lack of Docker
+  const docker = runDockerNotice({
+    docker: env.docker,
+    use: dockerUseOf(env),
+    refused: env.dockerRefused ?? null,
+    computer: env.workstationName,
+  });
+  const tries = older.length + 1;
   const live = isLiveRunState(env.state);
   const remote =
     typeof location !== 'undefined' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -141,6 +223,11 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             {showProject ? `${env.projectKey} · ` : ''}
             {env.sources.map((s) => `${s.repoName}@${s.branch}`).join(', ')}
           </span>
+          {tries > 1 && (
+            <Badge tone="neutral" data-testid="run-tries">
+              Tried {tries} times
+            </Badge>
+          )}
           {env.waiting ? (
             <Badge tone="warning" data-testid="run-state">
               Waiting for you
@@ -174,8 +261,13 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
                 size="sm"
                 variant="ghost"
                 data-testid="run-dismiss"
-                loading={dismiss.isPending}
-                onClick={() => dismiss.mutate(env.id)}
+                loading={dismiss.isPending || dismissGroup.isPending}
+                onClick={() => {
+                  // the whole group: this try and its earlier ones (all ended; a live run is never sent)
+                  const rest = older.filter((o) => o.canDismiss).map((o) => o.id);
+                  if (rest.length) dismissGroup.mutate([env.id, ...rest]);
+                  else dismiss.mutate(env.id);
+                }}
               >
                 <X aria-hidden="true" className="size-4" />
                 Dismiss
@@ -416,16 +508,23 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
           ))}
         </ul>
 
-        {dockerLine && (
+        {docker && (
           <p
-            className={env.docker?.allowed ? 'text-xs text-muted' : 'text-xs text-warning'}
+            className={docker.tone === 'muted' ? 'text-xs text-muted' : 'text-xs text-warning'}
             data-testid="run-docker"
           >
-            {dockerLine}
-            {dockerHelp && (
-              <span className="block text-xs text-muted" data-testid="run-docker-help">
-                {dockerHelp}
-              </span>
+            {docker.text}
+            {docker.action && (
+              <>
+                {' '}
+                <Link
+                  to={dockerActionHref(env, docker.action.kind)}
+                  className="text-brand-text underline-offset-2 hover:underline"
+                  data-testid="run-docker-action"
+                >
+                  {docker.action.label}
+                </Link>
+              </>
             )}
           </p>
         )}
@@ -505,7 +604,12 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             {logs && <RunLogs envId={env.id} services={env.servicesStatus.map((s) => s.name)} />}
           </div>
         )}
-        <ErrorBox error={stop.error ?? extend.error ?? restart.error ?? retry.error ?? dismiss.error} />
+        {older.length > 0 && <OlderTries older={older} live={live} />}
+        <ErrorBox
+          error={
+            stop.error ?? extend.error ?? restart.error ?? retry.error ?? dismiss.error ?? dismissGroup.error
+          }
+        />
       </div>
       <ConfirmDialog
         open={confirm}
@@ -521,12 +625,15 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
   );
 }
 
-/** The environments of a card, project or workstation, newest first. */
+/**
+ * The environments of a card, project or workstation, newest first. Ended tries of the same thing are one entry (the
+ * newest, with "Tried N times" and the earlier tries); a live run is always its own entry.
+ */
 export function RunList({ envs, showProject = false }: { envs: RunEnvironmentDto[]; showProject?: boolean }) {
   return (
-    <div className="flex flex-col gap-3" data-testid="run-list">
-      {envs.map((e) => (
-        <RunPanel key={e.id} env={e} showProject={showProject} />
+    <div className="flex min-w-0 flex-col gap-3" data-testid="run-list">
+      {groupRuns(envs).map((g) => (
+        <RunPanel key={g.env.id} env={g.env} older={g.older} showProject={showProject} />
       ))}
     </div>
   );

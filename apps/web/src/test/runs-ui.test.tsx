@@ -1,4 +1,3 @@
-import { RUNNER_COMMAND_HELP } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,7 +5,8 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunLogs } from '../components/runs/RunLogs.tsx';
-import { RunPanel, stoppingText, untilText } from '../components/runs/RunPanel.tsx';
+import { RunList, RunPanel, stoppingText, untilText } from '../components/runs/RunPanel.tsx';
+import { groupRuns } from '../components/runs/runGroups.ts';
 import { RunSettingsTechnical } from '../components/runs/RunSettingsTechnical.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
@@ -159,64 +159,81 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-expiry')).toHaveTextContent(/in 7 h 2\d min|in 7 h 30 min/);
   });
 
-  it('the Docker line says allowed, or not allowed with the switch that is off and where to change it', () => {
-    const line = (docker: unknown) => {
-      const { unmount } = wrap(<RunPanel env={env({ docker }) as never} />);
-      const el = screen.queryByTestId('run-docker');
-      const text = el?.textContent ?? null;
-      unmount();
-      return text;
-    };
-    expect(line(null)).toBeNull();
-    expect(line({ allowed: true, off: [] })).toContain('Docker: allowed');
-    const project = line({ allowed: false, off: ['project'] });
-    expect(project).toContain('not allowed');
-    expect(project).toContain('Branch code may use Docker');
-    expect(project).not.toContain('--ceiling-docker');
-    const ceiling = line({ allowed: false, off: ['ceiling'] });
-    expect(ceiling).toContain('--ceiling-docker');
-    expect(ceiling).not.toContain('Branch code may use Docker');
-    const both = line({ allowed: false, off: ['project', 'ceiling'] });
-    expect(both).toContain('Branch code may use Docker');
-    expect(both).toContain('--ceiling-docker');
-  });
-
-  it("the Docker line names the command of the environment's own workstation, with no help line", async () => {
-    routes['GET /api/workstations'] = () =>
-      json({
-        workstations: [
-          workstation({ id: ID(21), name: 'Other', localAuthority: { shortCli: 'guildwise-runner-other' } }),
-          workstation({ localAuthority: { shortCli: 'guildwise-runner-uat' } }),
-        ],
-      });
-    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['ceiling'] } }) as never} />);
-    await waitFor(() =>
-      expect(screen.getByTestId('run-docker')).toHaveTextContent(
-        '`guildwise-runner-uat setup --ceiling-docker on`',
-      ),
+  it('a failed run whose plan uses no Docker shows no Docker line, not even grey (the Astro case)', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'failed',
+            lastError: 'npm run dev exited with 1',
+            canRetry: true,
+            canDismiss: true,
+            docker: { allowed: false, off: ['project', 'docker_none'] },
+            dockerUse: [],
+            dockerRefused: null,
+            servicesStatus: [
+              { name: 'web', state: 'failed', ports: [], urls: [], health: 'unknown', restarts: 0 },
+            ],
+          }) as never
+        }
+      />,
     );
-    expect(screen.getByTestId('run-docker')).not.toHaveTextContent('guildwise-runner-other');
-    expect(screen.queryByTestId('run-docker-help')).toBeNull();
-    expect(within(screen.getByTestId('run-docker')).queryByRole('button')).toBeNull();
+    expect(screen.getByTestId('run-state')).toHaveTextContent('Failed');
+    expect(screen.queryByTestId('run-docker')).toBeNull();
+    expect(screen.queryByText(/Docker/)).toBeNull();
   });
 
-  it('the Docker line shows the placeholder and the help line when that workstation has reported no command', async () => {
-    routes['GET /api/workstations'] = () =>
-      json({
-        workstations: [workstation({ id: ID(21), localAuthority: { shortCli: 'guildwise-runner-uat' } })],
-      });
-    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['project', 'docker_none'] } }) as never} />);
-    expect(await screen.findByTestId('run-docker-help')).toHaveTextContent(RUNNER_COMMAND_HELP);
-    expect(screen.getByTestId('run-docker')).toHaveTextContent('`<runner command> setup --docker <mode>`');
-    expect(screen.getByTestId('run-docker')).not.toHaveTextContent('guildwise-runner-uat');
-    expect(within(screen.getByTestId('run-docker')).queryByRole('button')).toBeNull();
+  it('a run whose plan has a Docker service names it, with one action linked to the project settings', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            docker: { allowed: false, off: ['project', 'docker_none'] },
+            dockerUse: [{ kind: 'service', name: 'db' }],
+          }) as never
+        }
+      />,
+    );
+    const line = screen.getByTestId('run-docker');
+    expect(line).toHaveTextContent('The service "db" needs Docker, but Docker is off for this project.');
+    expect(line).not.toHaveTextContent(/<|`|setup --/);
+    const links = within(line).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(screen.getByTestId('run-docker-action')).toHaveAttribute('href', '/p/TOY/environments#run-technical');
   });
 
-  it('the Docker line has no help line when only the project switch is off', async () => {
-    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['project'] } }) as never} />);
-    await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/workstations'))).toBe(true));
-    expect(screen.getByTestId('run-docker')).toHaveTextContent('Branch code may use Docker');
-    expect(screen.queryByTestId('run-docker-help')).toBeNull();
+  it('a run the runner refused for lack of Docker on the computer links to the computer page', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'failed',
+            docker: { allowed: false, off: ['docker_none'] },
+            dockerUse: [],
+            dockerRefused: { kind: 'step', name: 'Start the database' },
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-docker')).toHaveTextContent(
+      'The step "Start the database" needs Docker, but Desk was set up without Docker.',
+    );
+    expect(screen.getByTestId('run-docker-action')).toHaveTextContent('Set up Docker on Desk');
+    expect(screen.getByTestId('run-docker-action')).toHaveAttribute(
+      'href',
+      `/settings/computers?open=${WS}#computer-${WS}`,
+    );
+  });
+
+  it('a run with Docker allowed shows a muted line without an action', () => {
+    wrap(
+      <RunPanel
+        env={env({ docker: { allowed: true, off: [] }, dockerUse: [{ kind: 'service', name: 'db' }] }) as never}
+      />,
+    );
+    expect(screen.getByTestId('run-docker')).toHaveTextContent('Docker: the service "db" runs with Docker');
+    expect(screen.getByTestId('run-docker')).toHaveClass('text-muted');
+    expect(screen.queryByTestId('run-docker-action')).toBeNull();
   });
 
   it('while it starts it says who is working on it, with no links', () => {
@@ -928,5 +945,130 @@ describe('a stop the runner does not confirm', () => {
     expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent(
       'no stop confirmation from the Guildwise app',
     );
+  });
+});
+
+describe('repeated tries of the same thing', () => {
+  const CORNER = ID(12);
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  const tryOf = (n: number, over: Record<string, unknown> = {}) =>
+    env({
+      id: ID(100 + n),
+      state: 'failed',
+      createdAt: at(100 - n),
+      stoppedAt: at(99 - n),
+      lastError: `npm run dev exited with ${n}\nmore lines`,
+      canRetry: true,
+      canDismiss: true,
+      canStop: false,
+      canExtend: false,
+      sources: [{ repoId: CORNER, repoName: 'coffee-corner', branch: 'main', commit: 'abcdef0123456789' }],
+      servicesStatus: [],
+      ...over,
+    });
+  const eight = () => Array.from({ length: 8 }, (_, i) => tryOf(i + 1));
+
+  it('eight failed tries show one entry, the newest, with "Tried 8 times" and the seven older tries', async () => {
+    wrap(<RunList envs={eight() as never} />);
+    const list = screen.getByTestId('run-list');
+    expect(within(list).getAllByTestId(/^run-0192/)).toHaveLength(1);
+    expect(screen.getByTestId(`run-${ID(108)}`)).toBeInTheDocument();
+    expect(screen.getByTestId('run-tries')).toHaveTextContent('Tried 8 times');
+    const older = screen.getByTestId('run-older');
+    expect(older).toHaveTextContent('Show the 7 earlier tries');
+    await userEvent.click(within(older).getByText('Show the 7 earlier tries'));
+    const items = within(older).getAllByTestId('run-older-item');
+    expect(items).toHaveLength(7);
+    expect(items[0]).toHaveTextContent('npm run dev exited with 7');
+    // one try's full panel opens in place
+    await userEvent.click(within(items[0] as HTMLElement).getByTestId('run-older-details'));
+    expect(within(items[0] as HTMLElement).getByTestId(`run-${ID(107)}`)).toBeInTheDocument();
+  });
+
+  it('Dismiss on the grouped entry dismisses all eight tries at once', async () => {
+    routes['POST /api/runs/dismiss'] = () => json({ ids: [] });
+    wrap(<RunList envs={eight() as never} />);
+    await userEvent.click(screen.getByTestId('run-dismiss'));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/runs/dismiss')).toBe(true));
+    const call = calls.find((c) => c.url === '/api/runs/dismiss');
+    expect([...call?.body.ids].sort()).toEqual(Array.from({ length: 8 }, (_, i) => ID(101 + i)).sort());
+  });
+
+  it('a live run of the same branch is its own entry with the ended tries under it, and is never dismissed', async () => {
+    routes['POST /api/runs/dismiss'] = () => json({ ids: [] });
+    const live = tryOf(9, {
+      state: 'starting',
+      lastError: null,
+      stoppedAt: null,
+      canRetry: false,
+      canDismiss: false,
+      canStop: true,
+    });
+    wrap(<RunList envs={[live, tryOf(1), tryOf(2), tryOf(3)] as never} />);
+    const list = screen.getByTestId('run-list');
+    expect(within(list).getAllByTestId(/^run-0192/)).toHaveLength(1);
+    const panel = screen.getByTestId(`run-${ID(109)}`);
+    expect(within(panel).getByTestId('run-state')).toHaveTextContent('Starting');
+    expect(within(panel).getByTestId('run-tries')).toHaveTextContent('Tried 4 times');
+    expect(screen.queryByTestId('run-dismiss')).toBeNull();
+    await userEvent.click(screen.getByText('Show the 3 earlier tries'));
+    await userEvent.click(screen.getByTestId('run-older-dismiss'));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/runs/dismiss')).toBe(true));
+    const ids = calls.find((c) => c.url === '/api/runs/dismiss')?.body.ids as string[];
+    expect(ids).not.toContain(ID(109));
+    expect([...ids].sort()).toEqual([ID(101), ID(102), ID(103)]);
+  });
+
+  it('Try again replaces the failed entry: the number of entries stays the same', () => {
+    const { rerender } = wrap(<RunList envs={[tryOf(1)] as never} />);
+    const count = () => within(screen.getByTestId('run-list')).getAllByTestId(/^run-0192/).length;
+    expect(count()).toBe(1);
+    // after Try again the server lists the new try (live) and keeps the failed one
+    const fresh = tryOf(2, { state: 'requested', lastError: null, stoppedAt: null, canDismiss: false });
+    const qc = new QueryClient();
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter>
+            <RunList envs={[fresh, tryOf(1)] as never} />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(count()).toBe(1);
+    expect(screen.getByTestId(`run-${ID(102)}`)).toBeInTheDocument();
+    expect(screen.getByTestId('run-tries')).toHaveTextContent('Tried 2 times');
+  });
+
+  it('a group of one looks as before, with no count', () => {
+    wrap(<RunList envs={[tryOf(1)] as never} />);
+    expect(screen.queryByTestId('run-tries')).toBeNull();
+    expect(screen.queryByTestId('run-older')).toBeNull();
+  });
+
+  it('groups by computer, purpose, card and branches, never by origin', () => {
+    const base = tryOf(1);
+    const other = [
+      tryOf(2, { sources: [{ repoId: CORNER, repoName: 'coffee-corner', branch: 'dev', commit: null }] }),
+      tryOf(3, { purpose: 'test', cardId: ID(70), cardRef: 'TOY-1' }),
+      tryOf(4, { workstationId: ID(21), workstationName: 'Other' }),
+      tryOf(5, { cardId: ID(71) }),
+    ];
+    expect(groupRuns([base, ...other] as never)).toHaveLength(5);
+    const sameButOrigin = tryOf(6, { origin: 'try' });
+    const g = groupRuns([base, tryOf(7, { origin: 'branch' }), sameButOrigin] as never);
+    expect(g).toHaveLength(1);
+    expect(g[0]?.env.id).toBe(ID(107));
+    expect(g[0]?.older.map((e) => e.id)).toEqual([ID(106), ID(101)]);
+  });
+
+  it('keeps every live run as an entry, newest first', () => {
+    const a = tryOf(1, { state: 'healthy' });
+    const b = tryOf(2, { state: 'starting' });
+    const c = tryOf(3);
+    const g = groupRuns([a, b, c] as never);
+    expect(g.map((e) => e.env.id)).toEqual([ID(102), ID(101)]);
+    expect(g[0]?.older.map((e) => e.id)).toEqual([ID(103)]);
+    expect(g[1]?.older).toEqual([]);
   });
 });
