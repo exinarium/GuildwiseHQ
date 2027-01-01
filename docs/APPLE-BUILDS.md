@@ -56,7 +56,12 @@ change of this format or of the disk layout.
   200 MB, at least 30 GB of free disk, at most 20 GB written, at most 2000 processes, 3600 CPU seconds, lowered priority.
   Set them at setup with `--wall-minutes`, `--runs-per-day`, `--waiting`, `--disk-floor-gb`, `--run-write-gb`.
 - After every run, whatever the outcome (passed, failed, timeout, stop, crash), the build user is reset: its processes
-  ended, simulators erased, its home restored from a clean template.
+  ended, simulators erased, its home restored from a clean template. Before removing, the reset unlocks files and
+  opens read-only folders of the home (`chflags -R -P nouchg`, `chmod -R -P u+rwX`). It never follows a link: a link
+  where `Library`, `Library/Developer` or `Library/Developer/CoreSimulator` should be is removed itself, and what it
+  points to is left alone.
+- A build step that prints a very long log runs to its end; its output goes to a file in the run folder (so it counts
+  for the write limit) and only the first 20 MB of it is kept.
 - The result folder holds `result.json` (counts, steps, failures, state), `log.txt` (errors first) and `shots/` with
   checked pictures. What the broker writes is never trusted: links are never followed, files that are not what they
   say (a false picture) are dropped, oversize files are cut, paths outside the folder are refused.
@@ -120,6 +125,6 @@ Watch simulators installed, plus a repository with a recipe as above.
 ## What was not tested on a Mac
 
 Every real macOS call: `dscl`, `dseditgroup`, `dsmemberutil`, `sudo` and the sudo line, `visudo`, `pgrep`, `pkill`,
-`sandbox-exec` and the profile, `nice`, `ulimit`, `tar`, `simctl`, `xcodebuild`, `xcresulttool`, `security`; the
-simulator service under `sudo`; the network denial; the reset on a real home; the timing of stop; and all of the steps
+`sandbox-exec` and the profile, `nice`, `ulimit`, `tar`, `simctl`, `xcodebuild`, `xcresulttool`, `security`, `chflags`,
+`chmod`, `du`; the watcher that checks the write limit every 30 seconds during a long step; the simulator service under `sudo`; the network denial; the reset on a real home; the timing of stop; and all of the steps
 above. The tests run on Linux with a fake of the small macOS interface (`apps/runner/test/apple/fake-mac.ts`).

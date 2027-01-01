@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LIMITS_DEFAULT, LIMITS_RANGE } from '../../src/apple/limits.ts';
@@ -197,6 +208,60 @@ describe('the reset and the stop by the broker (T6, T7, T9)', () => {
     const w = world({ procs: [BUILD(10)] });
     (w.sys as Record<string, unknown>).killAllOfMine = () => {};
     expect(captureReset(w).ok).toBe(false);
+  });
+  for (const level of ['Library', 'Library/Developer', 'Library/Developer/CoreSimulator'])
+    it(`a link at ${level} is removed itself and never followed; what is behind it stays`, () => {
+      const w = world({});
+      const outside = join(w.root, 'outside');
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, 'keep.txt'), 'keep');
+      writeFileSync(join(outside, 'Devices'), 'keep');
+      const at = join(w.root, P.home, level);
+      rmSync(join(w.root, P.home, 'Library'), { recursive: true, force: true });
+      mkdirSync(dirname(at), { recursive: true });
+      symlinkSync(outside, at);
+      const out = captureReset(w);
+      expect(out, w.out.join('|')).toMatchObject({ ok: true });
+      expect(readFileSync(join(outside, 'keep.txt'), 'utf8')).toBe('keep');
+      expect(readFileSync(join(outside, 'Devices'), 'utf8')).toBe('keep');
+      expect(lstatSync(join(w.root, P.home, 'Library')).isSymbolicLink()).toBe(false);
+      expect(existsSync(at) && lstatSync(at).isSymbolicLink()).toBe(false);
+      expect(existsSync(join(w.root, P.home, 'leftover.txt'))).toBe(false);
+    });
+  it('a file where a kept folder belongs is removed, and the reset goes on', () => {
+    const w = world({});
+    rmSync(join(w.root, P.home, 'Library'), { recursive: true, force: true });
+    writeFileSync(join(w.root, P.home, 'Library'), 'not a folder');
+    expect(captureReset(w)).toMatchObject({ ok: true });
+    expect(lstatSync(join(w.root, P.home, 'Library')).isDirectory()).toBe(true);
+  });
+  it('the Devices folder is kept, other simulator data is removed', () => {
+    const w = world({});
+    const cs = join(w.root, P.home, 'Library/Developer/CoreSimulator');
+    mkdirSync(join(cs, 'Devices'), { recursive: true });
+    mkdirSync(join(cs, 'Caches'), { recursive: true });
+    mkdirSync(join(w.root, P.home, 'Library/Developer/Xcode'), { recursive: true });
+    expect(captureReset(w)).toMatchObject({ ok: true });
+    expect(existsSync(join(cs, 'Devices'))).toBe(true);
+    expect(existsSync(join(cs, 'Caches'))).toBe(false);
+    expect(existsSync(join(w.root, P.home, 'Library/Developer/Xcode'))).toBe(false);
+  });
+  it('unlocks files and opens read-only folders of the home by full path, without links, before removing', () => {
+    const w = world({});
+    const sys = w.sys as unknown as { run: (c: string, a: string[], o?: unknown) => unknown };
+    const inner = sys.run;
+    const seen: { cmd: string; args: string[]; leftoverThere: boolean }[] = [];
+    sys.run = (c, a, o) => {
+      if (c === '/usr/bin/chflags' || c === '/bin/chmod')
+        seen.push({ cmd: c, args: a, leftoverThere: existsSync(join(w.root, P.home, 'leftover.txt')) });
+      return inner(c, a, o);
+    };
+    expect(captureReset(w)).toMatchObject({ ok: true });
+    expect(seen).toEqual([
+      { cmd: '/usr/bin/chflags', args: ['-R', '-P', 'nouchg', P.home], leftoverThere: true },
+      { cmd: '/bin/chmod', args: ['-R', '-P', 'u+rwX', P.home], leftoverThere: true },
+    ]);
+    expect(existsSync(join(w.root, P.home, 'leftover.txt'))).toBe(false);
   });
   for (const [name, o] of [
     ['a wrong user id', { userUid: 999 }],
@@ -520,6 +585,18 @@ describe('the run verb and its limits (T5)', () => {
     expect(new Set(seen)).toEqual(new Set([1024 ** 2]));
     expect(r.resetsDone()).toBeGreaterThanOrEqual(2);
   });
+  it('every child writes its output in the run folder, where the write limit counts it', () => {
+    const dirs = new Set<string>();
+    const r = runWorld({
+      hook: (_c, _a, opts) => {
+        const d = (opts as { outDir?: string; watch?: unknown }).outDir;
+        if ((opts as { watch?: unknown }).watch) dirs.add(String(d));
+        return undefined;
+      },
+    });
+    expect(r.code()).toBe(0);
+    expect([...dirs]).toEqual([join(r.w.root, P.home, 'runs', RUN_ID)]);
+  });
   it('a phone run whose simulator list is not readable ends non-zero and is not a pass', () => {
     const r = runWorld({
       kind: 'phone',
@@ -530,5 +607,67 @@ describe('the run verb and its limits (T5)', () => {
     });
     expect(r.code()).toBe(1);
     expect(r.written().toString('latin1')).not.toContain('"name":"results"');
+  });
+});
+
+describe('the output of a child of a build', () => {
+  const capture = (
+    admin as unknown as {
+      appleCaptureRun: (
+        cmd: string,
+        args: string[],
+        opts: Record<string, unknown>,
+        max?: number,
+      ) => { code: number; stdout: string; stderr: string; timedOut: boolean };
+    }
+  ).appleCaptureRun;
+  const dirOf = () => {
+    const d = mkdtempSync(join(tmpdir(), 'apple-out-'));
+    roots.push(d);
+    return d;
+  };
+  it('a child that prints more than 20 MB runs to its end with 0, and the log is cut at 20 MB', () => {
+    const outDir = dirOf();
+    const r = capture(
+      process.execPath,
+      [
+        '-e',
+        "const b=Buffer.alloc(1<<20,120);for(let i=0;i<25;i++)process.stdout.write(b);process.stderr.write('end');",
+      ],
+      { env: { PATH: '/usr/bin:/bin' }, outDir, timeoutMs: 60000 },
+    );
+    expect(r.code).toBe(0);
+    expect(r.timedOut).toBe(false);
+    expect(r.stdout.length).toBe(20 * 1024 * 1024);
+    expect(r.stderr).toBe('end');
+    expect(readdirSync(outDir)).toEqual([]);
+  });
+  it('keeps the exit code of a failing child and its short output', () => {
+    const r = capture(process.execPath, ['-e', "console.log('out');console.error('err');process.exit(3)"], {
+      env: {},
+      outDir: dirOf(),
+    });
+    expect(r).toMatchObject({ code: 3, stdout: 'out\n', stderr: 'err\n', timedOut: false });
+  });
+  it('never writes through a link a build left where the output goes', () => {
+    const outDir = dirOf();
+    const target = join(dirOf(), 'victim.txt');
+    writeFileSync(target, 'keep');
+    symlinkSync(target, join(outDir, '.child-out.log'));
+    const r = capture(process.execPath, ['-e', "console.log('new')"], { env: {}, outDir });
+    expect(r.stdout).toBe('new\n');
+    expect(readFileSync(target, 'utf8')).toBe('keep');
+  });
+  it('a child that runs too long is reported as timed out', () => {
+    const r = capture(process.execPath, ['-e', 'setTimeout(()=>{},10000)'], {
+      env: {},
+      outDir: dirOf(),
+      timeoutMs: 300,
+    });
+    expect(r.timedOut).toBe(true);
+    expect(r.code).not.toBe(0);
+  });
+  it('refuses a child without a folder for its output', () => {
+    expect(() => capture(process.execPath, ['-e', ''], { env: {} })).toThrow(/folder for its output/);
   });
 });

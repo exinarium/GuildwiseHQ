@@ -3771,10 +3771,13 @@ function appleProfileRules(text) {
       if (rest !== '(allow network-outbound )') bad.push(`the profile allows more than this Mac: ${l}`);
     }
   const homeAllow = lines.findIndex((l) => l.startsWith('(allow file-write* (subpath '));
-  const agents = lines.findIndex((l) => l.startsWith('(deny file-write*') && l.includes('/Library/LaunchAgents"'));
+  const agents = lines.findIndex(
+    (l) => l.startsWith('(deny file-write*') && l.includes('/Library/LaunchAgents"'),
+  );
   if (homeAllow < 0 || agents < homeAllow)
     bad.push('the profile does not deny writing LaunchAgents after the home write');
-  if (!t.includes('(global-name "com.apple.SecurityServer")')) bad.push('the profile does not deny the keychain');
+  if (!t.includes('(global-name "com.apple.SecurityServer")'))
+    bad.push('the profile does not deny the keychain');
   const allowedRoots = ['/Users', '/Volumes', '/private/var', '/dev', APPLE_ROOT];
   for (const m of t.matchAll(/\((?:subpath|path-literal|literal) "([^"]*)"\)/g)) {
     const p = m[1];
@@ -3891,9 +3894,11 @@ function appleMarkCheck(sys, slot, opts = {}) {
   }
   if (!mark || typeof mark !== 'object' || Array.isArray(mark)) return fail('the mark is not valid');
   const keys = Object.keys(mark).sort();
-  if (keys.join(',') !== [...APPLE_MARK_KEYS].sort().join(',')) return fail('the mark has other settings than expected');
+  if (keys.join(',') !== [...APPLE_MARK_KEYS].sort().join(','))
+    return fail('the mark has other settings than expected');
   if (mark.v !== 1 || mark.slot !== p.slot) return fail('the mark is for another slot or version');
-  if (mark.buildUser !== p.buildUser) return fail(`the mark names ${String(mark.buildUser)}, not ${p.buildUser}`);
+  if (mark.buildUser !== p.buildUser)
+    return fail(`the mark names ${String(mark.buildUser)}, not ${p.buildUser}`);
   if (mark.home !== p.home) return fail('the mark names another home folder');
   if (!USER_RE.test(String(mark.runnerUser)) || mark.runnerUser === 'root')
     return fail('the mark names an unexpected user of the Guildwise app');
@@ -3906,8 +3911,10 @@ function appleMarkCheck(sys, slot, opts = {}) {
   }
   const u = appleUserRecord(sys, p.buildUser);
   if (!u) return fail(`the user ${p.buildUser} does not exist`);
-  if (u.uid !== mark.uid) return fail(`the user ${p.buildUser} has user id ${u.uid}, the mark says ${mark.uid}`);
-  if (u.gid !== mark.gid) return fail(`the user ${p.buildUser} has group id ${u.gid}, the mark says ${mark.gid}`);
+  if (u.uid !== mark.uid)
+    return fail(`the user ${p.buildUser} has user id ${u.uid}, the mark says ${mark.uid}`);
+  if (u.gid !== mark.gid)
+    return fail(`the user ${p.buildUser} has group id ${u.gid}, the mark says ${mark.gid}`);
   if (u.generatedUid !== mark.userGeneratedUid)
     return fail(`the user ${p.buildUser} is not the one setup made (another GeneratedUID)`);
   if (u.home !== mark.home) return fail(`the user ${p.buildUser} has another home folder than the mark`);
@@ -3921,7 +3928,8 @@ function appleMarkCheck(sys, slot, opts = {}) {
 
 function appleMustMark(sys, slot, opts = {}) {
   const c = appleMarkCheck(sys, slot, opts);
-  if (!c.ok) throw new AdminError(`${c.reason[0].toUpperCase()}${c.reason.slice(1)}. Nothing was changed.`, 3);
+  if (!c.ok)
+    throw new AdminError(`${c.reason[0].toUpperCase()}${c.reason.slice(1)}. Nothing was changed.`, 3);
   return c.mark;
 }
 
@@ -3950,7 +3958,8 @@ function appleOpenHomes(sys, skip) {
     if (!home.startsWith('/') || home === '/var/empty' || home === '/dev/null') continue;
     const st = appleLstat(sys, home);
     if (!st || !st.isDir || st.isLink) continue;
-    if (st.mode & 0o055) out.push({ user: m[1], home, mode: st.mode & 0o777, shared: home === '/Users/Shared' });
+    if (st.mode & 0o055)
+      out.push({ user: m[1], home, mode: st.mode & 0o777, shared: home === '/Users/Shared' });
   }
   return out;
 }
@@ -3961,7 +3970,11 @@ async function appleAskHomes(sys, homes) {
     return;
   }
   note(sys, 'These home folders can be opened by other users of this Mac, the builds included:');
-  for (const h of homes) note(sys, `  ${h.home}   (mode ${h.mode.toString(8)})${h.shared ? ' shared by design, left as it is' : ''}`);
+  for (const h of homes)
+    note(
+      sys,
+      `  ${h.home}   (mode ${h.mode.toString(8)})${h.shared ? ' shared by design, left as it is' : ''}`,
+    );
   const closable = homes.filter((h) => !h.shared);
   let yes = false;
   if (closable.length && !sys.dryRun && sys.isTTY()) {
@@ -3989,7 +4002,10 @@ async function appleAskHomes(sys, homes) {
 /** `guildwise-admin apple setup --for <user> --profile <file> [--slot 1] [limits] [--dry-run]` (design 4.1). */
 async function appleSetup(sys, o = {}) {
   if (sys.platform !== 'darwin')
-    throw new AdminError(`Apple builds run only on a Mac (this computer runs ${sys.platform}). Nothing was changed.`, 2);
+    throw new AdminError(
+      `Apple builds run only on a Mac (this computer runs ${sys.platform}). Nothing was changed.`,
+      2,
+    );
   const p = appleSlotPaths(o.slot ?? '1');
   if (p.slot !== 1) throw new AdminError('A second person on this Mac comes in a later version.', 2);
   // 1. checks before any change
@@ -4027,7 +4043,15 @@ async function appleSetup(sys, o = {}) {
     // 3. group and user
     const id = appleFreeId(sys);
     const rec = `/Users/${p.buildUser}`;
-    mustRun(sys, 'dseditgroup', ['-o', 'create', '-i', String(id), '-r', 'Guildwise Apple builds', p.buildUser]);
+    mustRun(sys, 'dseditgroup', [
+      '-o',
+      'create',
+      '-i',
+      String(id),
+      '-r',
+      'Guildwise Apple builds',
+      p.buildUser,
+    ]);
     mustRun(sys, 'dscl', ['.', '-create', rec]);
     mustRun(sys, 'dscl', ['.', '-create', rec, 'UserShell', '/usr/bin/false']);
     mustRun(sys, 'dscl', ['.', '-create', rec, 'RealName', 'Guildwise Apple builds']);
@@ -4036,13 +4060,17 @@ async function appleSetup(sys, o = {}) {
     mustRun(sys, 'dscl', ['.', '-create', rec, 'NFSHomeDirectory', p.home]);
     mustRun(sys, 'dscl', ['.', '-create', rec, 'IsHidden', '1']);
     mustRun(sys, 'dscl', ['.', '-create', rec, 'Password', '*']);
-    note(sys, `Created the hidden standard user ${p.buildUser} (user id ${id}), without administrator rights.`);
+    note(
+      sys,
+      `Created the hidden standard user ${p.buildUser} (user id ${id}), without administrator rights.`,
+    );
     if (!sys.dryRun) {
       if (appleIsMember(sys, p.buildUser, 'admin') || appleIsMember(sys, p.buildUser, '_developer'))
         throw new AdminError(`${p.buildUser} is in the admin or _developer group; setup stopped`);
       const u = appleUserRecord(sys, p.buildUser);
       const g = appleGroupRecord(sys, p.buildUser);
-      if (!u || !g || u.uid !== id || g.gid !== id) throw new AdminError(`${p.buildUser} could not be read back`);
+      if (!u || !g || u.uid !== id || g.gid !== id)
+        throw new AdminError(`${p.buildUser} could not be read back`);
       mark = {
         v: 1,
         slot: p.slot,
@@ -4061,14 +4089,18 @@ async function appleSetup(sys, o = {}) {
   }
   // 4. folders
   const root = { name: 'root', uid: 0, gid: 0 };
-  for (const d of [APPLE_ROOT, `${APPLE_ROOT}/people`, p.dir, p.template]) ensureOwnedDir(sys, d, root, 0o755);
+  for (const d of [APPLE_ROOT, `${APPLE_ROOT}/people`, p.dir, p.template])
+    ensureOwnedDir(sys, d, root, 0o755);
   for (const d of ['Library', 'Library/Preferences', 'Library/Caches', 'runs'])
     ensureOwnedDir(sys, `${p.template}/${d}`, root, 0o755);
   ensureOwnedDir(sys, p.control, { name: forName, uid: runner.uid, gid: 0 }, 0o755);
-  const bu = mark ? { name: p.buildUser, uid: mark.uid, gid: mark.gid } : { name: p.buildUser, uid: -1, gid: -1 };
+  const bu = mark
+    ? { name: p.buildUser, uid: mark.uid, gid: mark.gid }
+    : { name: p.buildUser, uid: -1, gid: -1 };
   ensureOwnedDir(sys, p.home, bu, 0o700);
   // 5.-7. mark, limits, broker, profile
-  if (mark && !appleLstat(sys, p.mark)) writeRootFile(sys, p.mark, `${JSON.stringify(mark, null, 2)}\n`, 0o644);
+  if (mark && !appleLstat(sys, p.mark))
+    writeRootFile(sys, p.mark, `${JSON.stringify(mark, null, 2)}\n`, 0o644);
   writeRootFile(sys, p.limits, `${JSON.stringify(limits, null, 2)}\n`, 0o644);
   writeRootFile(sys, APPLE_BROKER_PATH, fs.readFileSync(o.selfPath || sys.adminFile || __filename), 0o755);
   writeRootFile(sys, p.profile, profile, 0o644);
@@ -4093,9 +4125,13 @@ async function appleSetup(sys, o = {}) {
     try {
       hello = JSON.parse(String(h.stdout).trim().split('\n')[0] || 'null');
     } catch {}
-    if (h.code !== 0 || !hello) note(sys, 'Problem: the broker did not answer as the build user. Run guildwise-runner apple check.');
+    if (h.code !== 0 || !hello)
+      note(sys, 'Problem: the broker did not answer as the build user. Run guildwise-runner apple check.');
     else {
-      note(sys, `Xcode: ${hello.xcode?.version || 'not found'}; simulator runtimes: ${(hello.runtimes || []).length}`);
+      note(
+        sys,
+        `Xcode: ${hello.xcode?.version || 'not found'}; simulator runtimes: ${(hello.runtimes || []).length}`,
+      );
       note(sys, `signing identities the build user can reach: ${hello.identities}`);
       if (hello.identities > 0) note(sys, 'Problem: remove them from the build user; builds never sign.');
     }
@@ -4109,7 +4145,10 @@ async function appleSetup(sys, o = {}) {
 /** `guildwise-admin apple remove --slot 1 [--dry-run]` (design 4.5): only what setup made, checked by the mark. */
 function appleRemove(sys, o = {}) {
   if (sys.platform !== 'darwin')
-    throw new AdminError(`Apple builds run only on a Mac (this computer runs ${sys.platform}). Nothing was changed.`, 2);
+    throw new AdminError(
+      `Apple builds run only on a Mac (this computer runs ${sys.platform}). Nothing was changed.`,
+      2,
+    );
   const p = appleSlotPaths(o.slot ?? '1');
   const c = appleMarkCheck(sys, p.slot);
   if (!c.ok)
@@ -4157,7 +4196,11 @@ function appleRemove(sys, o = {}) {
   removeFile(sys, p.mark);
   if (!sys.dryRun) appleRmdirOrName(sys, p.dir);
   // the machine-wide part when no other person is left
-  const peopleLeft = sys.dryRun ? [] : fs.existsSync(P(sys, `${APPLE_ROOT}/people`)) ? fs.readdirSync(P(sys, `${APPLE_ROOT}/people`)) : [];
+  const peopleLeft = sys.dryRun
+    ? []
+    : fs.existsSync(P(sys, `${APPLE_ROOT}/people`))
+      ? fs.readdirSync(P(sys, `${APPLE_ROOT}/people`))
+      : [];
   if (!peopleLeft.length) {
     removeFile(sys, APPLE_BROKER_PATH);
     if (!sys.dryRun) {
@@ -4200,8 +4243,12 @@ function appleCheckRecipeAgain(r, kind) {
     r.version === 1 &&
     appleRecipePart(r.projectPath) &&
     r.container &&
-    ((typeof r.container.project === 'string' && appleRecipePart(r.container.project) && r.container.project.endsWith('.xcodeproj')) ||
-      (typeof r.container.workspace === 'string' && appleRecipePart(r.container.workspace) && r.container.workspace.endsWith('.xcworkspace'))) &&
+    ((typeof r.container.project === 'string' &&
+      appleRecipePart(r.container.project) &&
+      r.container.project.endsWith('.xcodeproj')) ||
+      (typeof r.container.workspace === 'string' &&
+        appleRecipePart(r.container.workspace) &&
+        r.container.workspace.endsWith('.xcworkspace'))) &&
     r.kinds &&
     r.kinds[kind];
   if (!ok) return false;
@@ -4213,15 +4260,27 @@ function appleCheckRecipeAgain(r, kind) {
       k.targets.length <= 8 &&
       k.targets.every((t) => APPLE_SCHEME_RE.test(t.scheme) && ['iOS', 'watchOS'].includes(t.platform))
     );
-  if (!APPLE_SCHEME_RE.test(k.scheme) || !APPLE_DEVICE_RE.test(k.device) || String(k.device).includes('=')) return false;
-  if (k.testPlan !== undefined && !APPLE_SCHEME_RE.test(k.testPlan)) return false;
-  if (k.onlyTesting !== undefined && !(Array.isArray(k.onlyTesting) && k.onlyTesting.length <= 50 && k.onlyTesting.every((t) => APPLE_ONLY_TESTING_RE.test(t))))
+  if (!APPLE_SCHEME_RE.test(k.scheme) || !APPLE_DEVICE_RE.test(k.device) || String(k.device).includes('='))
     return false;
-  if (kind === 'watch' && !(k.pairWith === 'phone' && r.kinds.phone && APPLE_DEVICE_RE.test(r.kinds.phone.device)))
+  if (k.testPlan !== undefined && !APPLE_SCHEME_RE.test(k.testPlan)) return false;
+  if (
+    k.onlyTesting !== undefined &&
+    !(
+      Array.isArray(k.onlyTesting) &&
+      k.onlyTesting.length <= 50 &&
+      k.onlyTesting.every((t) => APPLE_ONLY_TESTING_RE.test(t))
+    )
+  )
+    return false;
+  if (
+    kind === 'watch' &&
+    !(k.pairWith === 'phone' && r.kinds.phone && APPLE_DEVICE_RE.test(r.kinds.phone.device))
+  )
     return false;
   if (r.helper) {
     const h = r.helper;
-    if (!Array.isArray(h.cmd) || h.cmd[0] !== 'python3' || !h.cmd.slice(1).every(appleRecipePart)) return false;
+    if (!Array.isArray(h.cmd) || h.cmd[0] !== 'python3' || !h.cmd.slice(1).every(appleRecipePart))
+      return false;
     if (!Number.isInteger(h.port) || h.port < 1024 || h.port > 65535) return false;
   }
   return true;
@@ -4274,7 +4333,12 @@ function appleXcodebuildPlan(recipe, kind, runDir, udids = {}) {
   const C = recipe.container.project
     ? ['-project', `${src}/${recipe.container.project}`]
     : ['-workspace', `${src}/${recipe.container.workspace}`];
-  const X = ['-derivedDataPath', `${runDir}/derived`, '-disableAutomaticPackageResolution', ...APPLE_SIGNING_OFF];
+  const X = [
+    '-derivedDataPath',
+    `${runDir}/derived`,
+    '-disableAutomaticPackageResolution',
+    ...APPLE_SIGNING_OFF,
+  ];
   const xb = '/usr/bin/xcodebuild';
   if (kind === 'build')
     return recipe.kinds.build.targets.map((t, n) => ({
@@ -4334,7 +4398,12 @@ function appleTarEntry(name, data) {
   h.write('0000000\0', 108);
   h.write('0000000\0', 116);
   h.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124);
-  h.write(`${Math.floor(Date.now() / 1000).toString(8).padStart(11, '0')}\0`, 136);
+  h.write(
+    `${Math.floor(Date.now() / 1000)
+      .toString(8)
+      .padStart(11, '0')}\0`,
+    136,
+  );
   h.write('        ', 148);
   h.write('0', 156);
   h.write('ustar\0', 257);
@@ -4398,31 +4467,56 @@ function appleReset(sys, slot) {
     const home = P(sys, p.home);
     const hst = appleLstat(sys, p.home);
     if (!hst || !hst.isDir || hst.isLink) throw new Error('the home is not a folder');
+    // a build may have locked files or made folders read-only: open them up first, by full path, never through a link
+    sys.run('/usr/bin/chflags', ['-R', '-P', 'nouchg', p.home], { timeoutMs: 120000 });
+    sys.run('/bin/chmod', ['-R', '-P', 'u+rwX', p.home], { timeoutMs: 120000 });
+    // every level that is kept must be a real folder; a link (or anything else) is removed itself, never followed
+    const rm = (f) => fs.rmSync(f, { recursive: true, force: true });
+    const keptDir = (f) => {
+      let st;
+      try {
+        st = fs.lstatSync(f);
+      } catch {
+        return false;
+      }
+      if (st.isDirectory() && !st.isSymbolicLink()) return true;
+      fs.unlinkSync(f);
+      return false;
+    };
     for (const e of fs.readdirSync(home)) {
-      if (e === 'Library') {
-        for (const l of fs.readdirSync(path.join(home, 'Library'))) {
-          if (l === 'Developer' && simOk) {
-            for (const d of fs.readdirSync(path.join(home, 'Library/Developer')))
-              if (d !== 'CoreSimulator') fs.rmSync(path.join(home, 'Library/Developer', d), { recursive: true, force: true });
-            const cs = path.join(home, 'Library/Developer/CoreSimulator');
-            if (fs.existsSync(cs))
-              for (const d of fs.readdirSync(cs))
-                if (d !== 'Devices') fs.rmSync(path.join(cs, d), { recursive: true, force: true });
-            continue;
-          }
-          fs.rmSync(path.join(home, 'Library', l), { recursive: true, force: true });
-        }
+      if (e !== 'Library') {
+        rm(path.join(home, e));
         continue;
       }
-      fs.rmSync(path.join(home, e), { recursive: true, force: true });
+      const lib = path.join(home, 'Library');
+      if (!keptDir(lib)) continue;
+      for (const l of fs.readdirSync(lib)) {
+        const dev = path.join(lib, l);
+        if (l !== 'Developer' || !simOk) {
+          rm(dev);
+          continue;
+        }
+        if (!keptDir(dev)) continue;
+        for (const d of fs.readdirSync(dev)) if (d !== 'CoreSimulator') rm(path.join(dev, d));
+        const cs = path.join(dev, 'CoreSimulator');
+        if (!keptDir(cs)) continue;
+        for (const d of fs.readdirSync(cs)) if (d !== 'Devices') rm(path.join(cs, d));
+        keptDir(path.join(cs, 'Devices'));
+      }
     }
-    fs.cpSync(P(sys, p.template), home, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: false });
+    fs.cpSync(P(sys, p.template), home, {
+      recursive: true,
+      verbatimSymlinks: true,
+      force: false,
+      errorOnExist: false,
+    });
   } catch {
     homeOk = false;
   }
   steps.push({ name: 'home', ok: homeOk, detail: homeOk ? 'restored' : 'could not restore' });
   const home = P(sys, p.home);
-  const runsEmpty = !fs.existsSync(path.join(home, 'runs')) || fs.readdirSync(path.join(home, 'runs')).length === 0;
+  const runsEmpty =
+    !fs.existsSync(path.join(home, 'runs')) || fs.readdirSync(path.join(home, 'runs')).length === 0;
   const clean =
     runsEmpty &&
     !fs.existsSync(path.join(home, 'Library/LaunchAgents')) &&
@@ -4435,7 +4529,9 @@ function appleReset(sys, slot) {
 
 function appleStopVerb(sys, slot) {
   const { p, mark } = appleBrokerCtx(sys, slot);
-  const before = String(sys.run('pgrep', ['-U', String(mark.uid)]).stdout).split('\n').filter((x) => x.trim()).length;
+  const before = String(sys.run('pgrep', ['-U', String(mark.uid)]).stdout)
+    .split('\n')
+    .filter((x) => x.trim()).length;
   const left = appleKillMine(sys, p.slot, mark);
   sys.out(JSON.stringify({ v: 1, killed: Math.max(0, before - 1 - left), left }));
   return left === 0 ? 0 : 1;
@@ -4456,7 +4552,9 @@ function appleHello(sys, slot) {
   } catch {}
   const id = sys.run('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning']);
   const idm = /(\d+) valid identities found/.exec(id.stdout);
-  const svc = c.ok ? sys.run('pgrep', ['-U', String(c.mark.uid), '-x', 'CoreSimulatorService']).code === 0 : false;
+  const svc = c.ok
+    ? sys.run('pgrep', ['-U', String(c.mark.uid), '-x', 'CoreSimulatorService']).code === 0
+    : false;
   const anySvc = sys.run('pgrep', ['-x', 'CoreSimulatorService']).code === 0;
   let freeGb = null;
   try {
@@ -4509,7 +4607,8 @@ function appleDirSize(abs) {
 /** The `run` verb (design 8.1): header and source on stdin, the result as a tar stream on stdout. */
 function appleRunVerb(sys, slot, runId, kind) {
   const { p, mark } = appleBrokerCtx(sys, slot);
-  if (fs.existsSync(P(sys, p.stopped)) || fs.existsSync(P(sys, `${APPLE_ROOT}/stopped`))) return appleRefuse(sys, 'stopped');
+  if (fs.existsSync(P(sys, p.stopped)) || fs.existsSync(P(sys, `${APPLE_ROOT}/stopped`)))
+    return appleRefuse(sys, 'stopped');
   let limits;
   try {
     limits = appleLimitsCheck(JSON.parse(fs.readFileSync(P(sys, p.limits), 'utf8')));
@@ -4556,7 +4655,8 @@ function appleRunVerb(sys, slot, runId, kind) {
   try {
     if (appleReset(sys, p.slot) !== 0) return appleRefuse(sys, 'busy');
     const runDir = `${p.home}/runs/${runId}`;
-    for (const d of ['', '/src', '/derived', '/results', '/tmp']) ensureOwnedDir(sys, `${runDir}${d}`, { name: p.buildUser, uid: mark.uid, gid: mark.gid }, 0o700);
+    for (const d of ['', '/src', '/derived', '/results', '/tmp'])
+      ensureOwnedDir(sys, `${runDir}${d}`, { name: p.buildUser, uid: mark.uid, gid: mark.gid }, 0o700);
     fs.writeFileSync(P(sys, `${runDir}/source.tar`), source, { mode: 0o600, flag: 'wx' });
     const PFX = appleChildPrefix(p.slot);
     const env = appleChildEnv(p.home, runDir);
@@ -4564,12 +4664,14 @@ function appleRunVerb(sys, slot, runId, kind) {
     const child = (argv, opts = {}) => {
       const left = deadline - sys.now().getTime();
       if (left <= 0) throw new AdminError('wall time', 124);
-      if (appleDirSize(P(sys, runDir)) > limits.runWriteGb * 1024 ** 3) throw new AdminError('write limit', 125);
+      if (appleDirSize(P(sys, runDir)) > limits.runWriteGb * 1024 ** 3)
+        throw new AdminError('write limit', 125);
       const marker = P(sys, `${runDir}/.over-limit`);
       const r = sys.run(PFX[0], [...PFX.slice(1), ...argv], {
         env,
         timeoutMs: left,
         cwd: opts.cwd,
+        outDir: P(sys, runDir),
         watch: { dir: P(sys, runDir), limitKb: Math.floor(limits.runWriteGb * 1024 ** 2), marker },
       });
       addLog(`$ ${argv.join(' ')}\n${r.stdout}${r.stderr}\n`);
@@ -4579,7 +4681,16 @@ function appleRunVerb(sys, slot, runId, kind) {
     };
     const t0 = () => sys.now().getTime();
     let t = t0();
-    const x = child(['/usr/bin/tar', '-x', '--no-same-owner', '--no-same-permissions', '-f', `${runDir}/source.tar`, '-C', `${runDir}/src`]);
+    const x = child([
+      '/usr/bin/tar',
+      '-x',
+      '--no-same-owner',
+      '--no-same-permissions',
+      '-f',
+      `${runDir}/source.tar`,
+      '-C',
+      `${runDir}/src`,
+    ]);
     steps.push({ name: 'source', ok: x.code === 0, seconds: Math.round((t0() - t) / 1000) });
     if (x.code !== 0) throw new AdminError('source', 1);
     const udids = {};
@@ -4589,14 +4700,27 @@ function appleRunVerb(sys, slot, runId, kind) {
       const j = JSON.parse(l.stdout || '{}');
       const types = j.devicetypes || [];
       const newest = (plat) =>
-        (j.runtimes || []).filter((r) => r.isAvailable && r.platform === plat).map((r) => r.identifier).pop();
-      const find = (name) => Object.values(j.devices || {}).flat().find((d) => d.name === name);
+        (j.runtimes || [])
+          .filter((r) => r.isAvailable && r.platform === plat)
+          .map((r) => r.identifier)
+          .pop();
+      const find = (name) =>
+        Object.values(j.devices || {})
+          .flat()
+          .find((d) => d.name === name);
       const make = (k, plat) => {
         const existing = find(APPLE_SIM_NAMES[k]);
         if (existing) return existing.udid;
         const dt = types.find((d) => d.name === recipe.kinds[k].device);
         if (!dt) throw new AdminError(`device:${types.map((d) => d.name).join(', ')}`, 75);
-        const c = child(['/usr/bin/xcrun', 'simctl', 'create', APPLE_SIM_NAMES[k], dt.identifier, String(newest(plat))]);
+        const c = child([
+          '/usr/bin/xcrun',
+          'simctl',
+          'create',
+          APPLE_SIM_NAMES[k],
+          dt.identifier,
+          String(newest(plat)),
+        ]);
         return String(c.stdout).trim();
       };
       udids.phone = make('phone', 'iOS');
@@ -4617,7 +4741,12 @@ function appleRunVerb(sys, slot, runId, kind) {
       }
       t = t0();
       const r = child(s.argv);
-      steps.push({ name: s.step, scheme: s.scheme, ok: r.code === 0, seconds: Math.round((t0() - t) / 1000) });
+      steps.push({
+        name: s.step,
+        scheme: s.scheme,
+        ok: r.code === 0,
+        seconds: Math.round((t0() - t) / 1000),
+      });
       if (r.code !== 0) break;
     }
     if (helper) helper.kill();
@@ -4626,14 +4755,34 @@ function appleRunVerb(sys, slot, runId, kind) {
     const failures = [];
     if (kind !== 'build') {
       const bundle = `${runDir}/results/${kind}.xcresult`;
-      const sum = child(['/usr/bin/xcrun', 'xcresulttool', 'get', 'test-results', 'summary', '--path', bundle]);
+      const sum = child([
+        '/usr/bin/xcrun',
+        'xcresulttool',
+        'get',
+        'test-results',
+        'summary',
+        '--path',
+        bundle,
+      ]);
       try {
         const j = JSON.parse(sum.stdout);
         counts = { passed: j.passedTests | 0, failed: j.failedTests | 0, skipped: j.skippedTests | 0 };
         for (const f of (j.testFailures || []).slice(0, 20))
-          failures.push({ test: String(f.testIdentifierString || f.testName || ''), message: String(f.failureText || '') });
+          failures.push({
+            test: String(f.testIdentifierString || f.testName || ''),
+            message: String(f.failureText || ''),
+          });
       } catch {}
-      child(['/usr/bin/xcrun', 'xcresulttool', 'export', 'attachments', '--path', bundle, '--output-path', `${runDir}/results/shots`]);
+      child([
+        '/usr/bin/xcrun',
+        'xcresulttool',
+        'export',
+        'attachments',
+        '--path',
+        bundle,
+        '--output-path',
+        `${runDir}/results/shots`,
+      ]);
     }
     steps.push({ name: 'results', ok: true, seconds: Math.round((t0() - t) / 1000) });
     outFiles.push(['counts.json', Buffer.from(JSON.stringify(counts))]);
@@ -4704,6 +4853,75 @@ function isBrokerFile(filename) {
   return filename === APPLE_BROKER_PATH;
 }
 
+/** A fresh file for a child's output: an old entry (or a link a build left there) is removed, never followed. */
+function appleOpenOutFile(file) {
+  try {
+    fs.unlinkSync(file);
+  } catch {}
+  const c = fs.constants;
+  return fs.openSync(file, c.O_WRONLY | c.O_CREAT | c.O_EXCL | (c.O_NOFOLLOW || 0), 0o600);
+}
+
+/** The first `max` bytes of a file (not through a link); the rest of a long output is cut, not an error. */
+function appleReadHead(file, max) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    const buf = Buffer.alloc(Math.min(max, Math.max(0, fs.fstatSync(fd).size)));
+    let got = 0;
+    while (got < buf.length) {
+      const n = fs.readSync(fd, buf, got, buf.length - got, got);
+      if (n === 0) break;
+      got += n;
+    }
+    return buf.subarray(0, got).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Runs one child of a build with its output in two files of the run folder (so it counts for the write limit), and
+ * reads back at most APPLE_FULL_LOG_MAX of each: a child that prints a very long log is not ended for it.
+ */
+function appleCaptureRun(cmd, args, opts = {}, max = APPLE_FULL_LOG_MAX) {
+  if (!opts.outDir) throw new Error('a child of a build needs a folder for its output');
+  const outFile = path.join(opts.outDir, '.child-out.log');
+  const errFile = path.join(opts.outDir, '.child-err.log');
+  const out = appleOpenOutFile(outFile);
+  let err;
+  let r;
+  try {
+    err = appleOpenOutFile(errFile);
+    r = childProcess.spawnSync(cmd, args, {
+      input: opts.input,
+      env: opts.env,
+      cwd: opts.cwd,
+      stdio: [opts.input === undefined ? 'ignore' : 'pipe', out, err],
+      timeout: opts.timeoutMs || 120000,
+    });
+  } finally {
+    fs.closeSync(out);
+    if (err !== undefined) fs.closeSync(err);
+  }
+  const read = (f) => {
+    try {
+      return appleReadHead(f, max);
+    } catch {
+      return '';
+    } finally {
+      try {
+        fs.unlinkSync(f);
+      } catch {}
+    }
+  };
+  return {
+    code: r.error && r.error.code !== 'ETIMEDOUT' ? 127 : r.status === null ? 1 : r.status,
+    stdout: read(outFile),
+    stderr: read(errFile),
+    timedOut: Boolean(r.error && r.error.code === 'ETIMEDOUT'),
+  };
+}
+
 function brokerSystem() {
   const sys = realSystem();
   sys.pid = () => process.pid;
@@ -4758,26 +4976,11 @@ function brokerSystem() {
         { stdio: 'ignore' },
       );
     }
-    let r;
     try {
-      r = childProcess.spawnSync(cmd, args, {
-        input: opts.input,
-        encoding: 'utf8',
-        env: opts.env,
-        cwd: opts.cwd,
-        stdio: 'pipe',
-        timeout: opts.timeoutMs || 120000,
-        maxBuffer: APPLE_FULL_LOG_MAX,
-      });
+      return appleCaptureRun(cmd, args, opts);
     } finally {
       if (watcher) watcher.kill('SIGKILL');
     }
-    return {
-      code: r.error ? 127 : r.status === null ? 1 : r.status,
-      stdout: r.stdout || '',
-      stderr: r.stderr || '',
-      timedOut: Boolean(r.error && r.error.code === 'ETIMEDOUT'),
-    };
   };
   sys.start = (cmd, args, opts = {}) =>
     childProcess.spawn(cmd, args, { env: opts.env, cwd: opts.cwd, stdio: 'ignore' });
@@ -4786,7 +4989,10 @@ function brokerSystem() {
 
 async function appleAdmin(sys, sub, o) {
   if (sys.platform !== 'darwin')
-    throw new AdminError(`Apple builds run only on a Mac (this computer runs ${sys.platform}). Nothing was changed.`, 2);
+    throw new AdminError(
+      `Apple builds run only on a Mac (this computer runs ${sys.platform}). Nothing was changed.`,
+      2,
+    );
   if (sub === 'setup')
     return appleSetup(sys, {
       for: o.for,
@@ -5042,6 +5248,7 @@ module.exports = {
   appleCheckRecipeAgain,
   appleReset,
   appleRunVerb,
+  appleCaptureRun,
   brokerMain,
   isBrokerFile,
 };
