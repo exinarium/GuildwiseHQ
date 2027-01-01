@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { execa } from 'execa';
 import { describe, expect, it } from 'vitest';
+import { accountHome, mockToolchainsRoot, toolchainsRoot } from '../src/toolchain/user-install.ts';
 import { FakeServer } from './fake-server.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { cleanupTmp, makeRepo, tmp } from './helpers.ts';
@@ -50,7 +51,20 @@ describe.skipIf(!built)('bundled runner (dist/)', () => {
     const repo = makeRepo();
     const node = process.execPath;
     const bin = join(dist, 'aom-runner.mjs');
-    await execa(node, [
+    // its own tool and policy folders, as the E2E runners have (e2e/support/runner.ts): the first check after the start
+    // must never read the computer's real tool folder (gigabytes on a build machine)
+    const tools = join(tmp('aom-dist-tools-'), 'toolchains'); // absent: nothing to check
+    const env = {
+      ...process.env,
+      AOM_RUNNER_MOCK: '1',
+      AOM_RUNNER_TOOLCHAINS_ROOT: tools,
+      AOM_RUNNER_POLICY_DIR: tmp('aom-dist-policy-'),
+    };
+    expect(mockToolchainsRoot(env)).toBe(tools);
+    expect(mockToolchainsRoot(env)).not.toBe(toolchainsRoot(accountHome()));
+    await execa(
+      node,
+      [
       bin,
       'pair',
       '--server',
@@ -59,10 +73,12 @@ describe.skipIf(!built)('bundled runner (dist/)', () => {
       'ABCD-EFGH',
       '--data-dir',
       dir,
-      '--mock',
-    ]);
-    await execa(node, [bin, 'repos', 'add', repo.scanRoot, '--data-dir', dir]);
-    const child = execa(node, [bin, 'start', '--data-dir', dir], { reject: false });
+        '--mock',
+      ],
+      { env },
+    );
+    await execa(node, [bin, 'repos', 'add', repo.scanRoot, '--data-dir', dir], { env });
+    const child = execa(node, [bin, 'start', '--data-dir', dir], { reject: false, env });
     try {
       await server.waitFor('hello');
       const msg = makeShiftStart({ remoteNormalized: repo.remoteNormalized });
