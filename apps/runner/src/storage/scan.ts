@@ -153,6 +153,8 @@ export interface QuarantineMeta {
   transferId: string;
   orgId: string;
   field: string;
+  /** `read`: a copy spooled for reading a stored file (the firm's original stays where it is). Absent: an upload. */
+  kind?: 'read';
 }
 
 const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace('.', '');
@@ -216,6 +218,7 @@ export async function quarantine(
     transferId: meta.transferId,
     organisationId: meta.orgId,
     field: meta.field,
+    ...(meta.kind ? { kind: meta.kind } : {}),
     quarantinedAt: now.toISOString(),
   };
   await writeFile(join(dir, `${base}.json`), `${JSON.stringify(side, null, 2)}\n`, {

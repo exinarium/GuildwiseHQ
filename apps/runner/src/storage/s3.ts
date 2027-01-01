@@ -11,6 +11,7 @@ import {
   type FetchLike,
   PROBE_BODY,
   PROBE_NAME,
+  type ReadHandle,
   type Spooled,
   STAGING_FOLDER,
   type StagedInfo,
@@ -185,6 +186,23 @@ export class S3Connector implements StorageConnector, DirectCapable {
     if (!del.ok) await this.fail(del);
     await del.arrayBuffer().catch(() => undefined);
     return 'deleted';
+  }
+
+  async openRead(ref: { path: string }, signal: AbortSignal): Promise<ReadHandle | 'not_found'> {
+    const prefix = this.cfg.prefix.replace(/^\/+|\/+$/g, '');
+    const segs = storedPathSegments(ref.path, prefix);
+    if (!segs) throw new StorageError('invalid', 'The file is outside the storage destination.');
+    const res = await this.call('GET', this.key(segs), signal, createHash('sha256').update('').digest('hex'));
+    if (res.status === 404) {
+      await res.arrayBuffer().catch(() => undefined);
+      return 'not_found';
+    }
+    if (!res.ok || !res.body) await this.fail(res);
+    const len = Number(res.headers.get('content-length'));
+    return {
+      size: Number.isFinite(len) && len >= 0 ? len : -1,
+      stream: res.body as ReadableStream<Uint8Array>,
+    };
   }
 
   // ------------------------------------------------------------------------------------------ direct uploads

@@ -170,6 +170,14 @@ describe('upload scan off (the default)', () => {
     expect(t.calls).toEqual({ scan: 0, ping: 0 });
     expect(t.logs.warn.length + t.logs.error.length).toBe(0);
   });
+  it('the receipt says not_scanned and the health report says the scan is off', async () => {
+    const t = setup(() => ({ kind: 'clean' }), false);
+    await connect(t);
+    const r = await send(t, Buffer.from('hello'));
+    expect(r.reference.scan).toBe('not_scanned');
+    const x = (await t.svc.handle('storage.test', { requestId: 'r2', connectionId: CONN })) as any;
+    expect(x.health.scan).toBe('off');
+  });
   it('connect and test say nothing about clamd', async () => {
     const t = setup(() => ({ kind: 'clean' }), false);
     const r = (await connect(t)) as any;
@@ -201,7 +209,15 @@ describe('upload scan on', () => {
     });
     it('connect/test report that clamd answers', async () => {
       const x = (await t.svc.handle('storage.test', { requestId: 'r2', connectionId: CONN })) as any;
-      expect(x.health).toMatchObject({ state: 'connected', message: 'Malware scan: clamd reachable.' });
+      expect(x.health).toMatchObject({
+        state: 'connected',
+        message: 'Malware scan: clamd reachable.',
+        scan: 'on',
+      });
+    });
+    it('the receipt of a scanned file says clean, an unscanned answers document says not_scanned', async () => {
+      expect((await send(t, Buffer.from('fine'))).reference.scan).toBe('clean');
+      expect((await send(t, Buffer.from('<html>'), { scan: false })).reference.scan).toBe('not_scanned');
     });
   });
 
@@ -248,6 +264,10 @@ describe('upload scan on', () => {
       expect(t.logs.warn.join('\n')).toMatch(/storage\.scan infected .*signature=Eicar-Signature/);
       expect(t.logs.warn.join('\n')).toContain(`sha256=${sha}`);
       expect(t.logs.warn.join('\n')).not.toContain('second-bad-file');
+      // The candidate's file name stays in the quarantine sidecar, never in a log line.
+      const all = [...t.logs.info, ...t.logs.warn, ...t.logs.error].join('\n');
+      expect(all).not.toContain('report.pdf');
+      expect(all).not.toMatch(/ name=/);
       expect(readdirSync(join(t.root, 'tmp', 'storage'))).toEqual([]); // spool is gone
     });
     it('leaves another submission alone', async () => {

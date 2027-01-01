@@ -8,6 +8,7 @@ import {
   type FetchLike,
   PROBE_BODY,
   PROBE_NAME,
+  type ReadHandle,
   type Spooled,
   STAGING_FOLDER,
   type StagedInfo,
@@ -206,6 +207,27 @@ export class OneDriveConnector implements StorageConnector, DirectCapable {
     if (res.status === 409)
       throw new StorageError('unavailable', 'The storage is busy or unavailable: try again.');
     return 'deleted';
+  }
+
+  /** Reads one file below the base folder, path addressing only (the same rule as deleteFile). */
+  async openRead(ref: { path: string }, signal: AbortSignal): Promise<ReadHandle | 'not_found'> {
+    const segs = storedPathSegments(ref.path);
+    if (!segs) throw new StorageError('invalid', 'The file is outside the storage destination.');
+    const url = `${GRAPH}/drives/${this.cfg.driveId}/items/${this.base}:/${segs.map(enc).join('/')}:/content`;
+    const res = await authed(this.fetchFn, 'onedrive', this.token, url, { method: 'GET' }, signal);
+    if (res.status === 404) {
+      await res.arrayBuffer().catch(() => undefined);
+      return 'not_found';
+    }
+    if (!res.ok || !res.body) {
+      const { httpError } = await import('./http.ts');
+      throw await httpError('onedrive', res);
+    }
+    const len = Number(res.headers.get('content-length'));
+    return {
+      size: Number.isFinite(len) && len >= 0 ? len : -1,
+      stream: res.body as ReadableStream<Uint8Array>,
+    };
   }
 
   // ------------------------------------------------------------------------------------------ direct uploads

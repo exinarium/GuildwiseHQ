@@ -1,13 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { constants, createReadStream, createWriteStream, lstatSync, statSync } from 'node:fs';
-import { link, lstat, mkdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { STORAGE_MAX_CLASH, storageClashName, storedPathSegments } from '@aom/shared';
 import { fromNodeError } from './errors.ts';
 import {
   PROBE_BODY,
   PROBE_NAME,
+  type ReadHandle,
   type Spooled,
   type StorageConnector,
   StorageError,
@@ -143,6 +145,47 @@ export class LocalConnector implements StorageConnector {
     }
     return 'deleted';
   }
+
+  async openRead(ref: { path: string }): Promise<ReadHandle | 'not_found'> {
+    return openLocalFile(this.root, ref.path);
+  }
+}
+
+/**
+ * Opens a stored file below `root` for reading: the path must be a stored path, every segment below the root must not be
+ * a link, the real path must stay under the real root, and the target must be a regular file.
+ */
+export async function openLocalFile(root: string, path: string): Promise<ReadHandle | 'not_found'> {
+  const segs = storedPathSegments(path);
+  if (!segs) throw new StorageError('invalid', 'The file is outside the storage destination.');
+  let realRoot: string;
+  try {
+    if (!statSync(resolve(root)).isDirectory()) throw new Error('not a directory');
+    realRoot = await realpath(resolve(root));
+  } catch {
+    throw new StorageError('unavailable', 'The storage folder is not reachable on this computer.');
+  }
+  const f = confineUnder(root, segs);
+  let st: Awaited<ReturnType<typeof lstat>>;
+  try {
+    st = await lstat(f);
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 'not_found';
+    throw fromNodeError(err);
+  }
+  if (!st.isFile()) throw new StorageError('invalid', 'Only files are read, not folders or links.');
+  let real: string;
+  try {
+    real = await realpath(f);
+  } catch (err) {
+    throw fromNodeError(err);
+  }
+  const rel = relative(realRoot, real);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel))
+    throw new StorageError('invalid', 'The file is outside the storage destination.');
+  const stream = createReadStream(real);
+  return { size: st.size, stream: Readable.toWeb(stream) as ReadableStream<Uint8Array> };
 }
 
 function existsSyncSafe(p: string): boolean {

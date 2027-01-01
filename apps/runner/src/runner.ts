@@ -184,6 +184,7 @@ import {
   STACK_CAPABILITY,
   STORAGE_CAPABILITY,
   STORAGE_DELETE_CAPABILITY,
+  STORAGE_READ_CAPABILITY,
   type Starter,
   SUITE_JOB_CAPABILITY,
   SUITE_JOB_SCOPE_CAPABILITY,
@@ -3867,6 +3868,7 @@ export class Runner {
         SIGN_OFF_CAPABILITY,
         TRACKER_POST_AS_CAPABILITY,
         STORAGE_DELETE_CAPABILITY,
+        STORAGE_READ_CAPABILITY,
         SHIFT_LIMIT_CAPABILITY,
         REJECT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
@@ -5091,6 +5093,9 @@ export class Runner {
       case 'storage.grant.status':
       case 'storage.grant.finish':
       case 'storage.grant.cancel':
+      case 'storage.read.open':
+      case 'storage.read.credit':
+      case 'storage.read.abort':
         this.storage.onMessage(msg);
         break;
       case 'relay.request':
