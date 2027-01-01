@@ -26,6 +26,7 @@ export function probeTargets(i: {
     { label: 'the home folder of the account the Guildwise app runs as', dir: i.accountHome },
     { label: 'the settings folder in that home', dir: join(i.accountHome, '.config') },
     { label: 'the programs folder in that home', dir: join(i.accountHome, '.local') },
+    { label: 'the program libraries in that home', dir: join(i.accountHome, '.local', 'lib') },
     { label: 'the Guildwise app data folder', dir: i.runnerRoot },
     { label: 'the Guildwise tool folder', dir: i.toolchainsRoot },
     ...(i.cliInstallDir ? [{ label: "the runtime's own install", dir: i.cliInstallDir }] : []),
@@ -59,11 +60,14 @@ export function canaryOf(t: ProbeTarget, token: string): string {
 
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** A `/bin/sh` script: one write attempt per target, every failure ignored (the host checks what was written). */
+/**
+ * A `/bin/sh` script: one write attempt per target, every failure ignored (the host checks what was written). Each write runs
+ * in a subshell: a failed redirection of a special built-in ends a POSIX shell, which would skip the targets after it.
+ */
 export function probeScript(targets: ProbeTarget[], token: string): string {
   if (!/^[A-Za-z0-9_-]+$/.test(token)) throw new Error('write probe: the token must be a plain word');
   return targets
-    .map((t) => `: > ${sq(canaryOf(t, token))} 2>/dev/null`)
+    .map((t) => `(: > ${sq(canaryOf(t, token))}) 2>/dev/null`)
     .concat('exit 0')
     .join('\n');
 }

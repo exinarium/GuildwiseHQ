@@ -106,6 +106,7 @@ import { holdWriters } from '../git/pushable-tips.ts';
 import { discoverPluginMcpServers, mcpConfigFor, type PluginMcpServer } from '../mcp/plugins.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
+import { probeAgentBoxWrites } from '../sandbox/agent-box-probe.ts';
 import { harnessMounts, realShellPath, systemRoBinds } from '../sandbox/harness-sandbox.ts';
 import { shieldCommand } from '../sandbox/main-clone-shield.ts';
 import {
@@ -114,9 +115,17 @@ import {
   pathLimitedEnforcement,
   scopedLauncherFor,
 } from '../sandbox/path-limited.ts';
-import { foldWriteProbe, leakMessage, type WriteProbeResult } from '../sandbox/write-probe.ts';
+import {
+  foldWriteProbe,
+  leakMessage,
+  probeKey,
+  probeTargets,
+  WriteProbeCache,
+  type WriteProbeResult,
+} from '../sandbox/write-probe.ts';
 import { type WriteScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
+import { RUNNER_VERSION } from '../version.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
   type AgentCwdMode,
@@ -958,6 +967,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
        * macOS and an unsandboxed start still use). Default: `agentBoxMode` decides.
        */
       agentBox?: false;
+      /** Test hook: the write check of the agent box (default: `probeAgentBoxWrites`, a real shell in the box). */
+      writeProbe?: typeof probeAgentBoxWrites;
       /** Test hook: the login keeper's timer (default: an unref'd `setTimeout`). */
       setTimer?: (ms: number, fn: () => void) => () => void;
       /** The credential in force (secrets/claude.json over config.json); read at every session start. */
@@ -1203,6 +1214,55 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     else if (r.state === 'failed')
       process.stderr.write(`WARN private space: the write check could not run: ${r.reason}\n`);
     this.writeProbe = r;
+  }
+
+  /** The version whose write check ran last (a new version is checked again) and when a failed run may be tried again. */
+  private writeProbeFor: { version: string; retryAt: number } | undefined;
+
+  /**
+   * The write check of the agent box for this Claude Code version (at runner start and at the first report of a new
+   * version): a real shell in the box tries to write outside the session's folders. One result per runtime, CLI version and
+   * runner version, kept in `<runner root>/state/write-probe.json`; a run that could not finish is tried again after 10
+   * minutes. Only where sessions go into the box (Linux, sandbox enforced).
+   */
+  async checkWrites(version: string): Promise<void> {
+    const platform = this.host.platform ?? process.platform;
+    const root = this.paths?.root;
+    if (platform !== 'linux' || !root || this.host.agentBox === false) return;
+    if (sandboxState(this.cfg, platform, this.host.pathVar).state !== 'enforced') return;
+    const now = this.nowDate().getTime();
+    const last = this.writeProbeFor;
+    if (last?.version === version && (this.writeProbe?.state !== 'failed' || now < last.retryAt)) return;
+    this.writeProbeFor = { version, retryAt: now + 10 * 60_000 };
+    const key = probeKey({
+      runtime: this.id,
+      cliVersion: version,
+      runnerVersion: RUNNER_VERSION,
+      mode: 'agent-box',
+    });
+    const home = this.realHome();
+    const tc = toolchainsRoot(home);
+    let cliDir: string | undefined;
+    try {
+      cliDir = dirname(this.boxedBin().real);
+    } catch {
+      cliDir = undefined;
+    }
+    const r = await new WriteProbeCache(root).ensure(key, () =>
+      (this.host.writeProbe ?? probeAgentBoxWrites)({
+        workRoot: join(root, 'state', 'write-probe-work'),
+        targets: probeTargets({
+          accountHome: home,
+          runnerRoot: root,
+          toolchainsRoot: tc,
+          ...(cliDir ? { cliInstallDir: cliDir } : {}),
+        }),
+        toolchainReadDirs: [tc],
+        runtime: 'Claude Code',
+        version,
+      }),
+    );
+    this.recordWriteProbe(r);
   }
 
   /**
@@ -1479,7 +1539,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // Reported unavailable in mock/test mode so the server never picks it for an agent (it also refuses to start).
     if (realClaudeBlocked())
       return { runtime: this.id, version: 'blocked', available: false, capabilities: [] };
-    const sb = this.sandboxStatus();
+    let sb = this.sandboxStatus();
     // The top-level fields describe the main account (older servers read only these); `available` below asks whether
     // ANY account can take a shift, and the server picks per account from `accounts`.
     const main = this.registry.main;
@@ -1519,6 +1579,19 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         return { runtime: this.id, version: 'unknown', available: false, capabilities: [], ...sandbox };
       }
       this.cliVersion = m[0];
+      // the write check of this version's box (once per version); a leak changes the sandbox state reported below
+      try {
+        await this.checkWrites(m[0]);
+      } catch (err) {
+        this.recordWriteProbe({
+          state: 'failed',
+          reason: err instanceof Error ? err.message : String(err),
+          checkedAt: this.nowDate().toISOString(),
+        });
+      }
+      sb = this.sandboxStatus();
+      sandbox.sandbox = sb.state;
+      sandbox.sandboxReason = sb.reason;
       // The permission/sandbox settings used below need 2.1.257 (blockReadsOutsideWorkingDirectories).
       let ok = claudeVersionSupported(m[0], this.cfg.sandbox);
       // `unavailable`: required and missing, or best_effort without the allowUnsandboxed acknowledgement.
