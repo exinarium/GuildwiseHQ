@@ -23,7 +23,9 @@ import type { PhoneKeyRow } from './keys.ts';
  * marked as from the phone, and its turn is chat-only: Ada answers in words and acts on nothing.
  */
 
-const ownerOnly = () => new HttpError(403, 'ada_owner_only', "Only the organization's Owner chats with Ada.");
+/** The errors name the organization's CEO agent (`ceoName`): the person can rename Ada. The codes stay. */
+const ownerOnly = (name: string) =>
+  new HttpError(403, 'ada_owner_only', `Only the organization's Owner chats with ${name}.`);
 
 let messagesPerKey = new SlidingLimit(PHONE_ADA_MESSAGES_PER_HOUR, 3600_000);
 
@@ -36,7 +38,7 @@ export function resetPhoneAdaLimit(): void {
 export async function phoneAdaState(
   db: Queryable,
   key: PhoneKeyRow,
-): Promise<{ available: boolean; name: string | null; reason?: 'owner_only' | 'ada_off' }> {
+): Promise<{ available: boolean; name: string; reason?: 'owner_only' | 'ada_off' }> {
   const name = await ceoName(db, key.org_id);
   if ((await orgRoleOf(db, key.user_id, key.org_id)) !== 'owner')
     return { available: false, name, reason: 'owner_only' };
@@ -86,7 +88,8 @@ export async function phoneAdaMessages(
   key: PhoneKeyRow,
   q: { before?: string | undefined; limit?: number | undefined },
 ): Promise<PhoneAdaMessagesResponse> {
-  if ((await orgRoleOf(ctx.pool, key.user_id, key.org_id)) !== 'owner') throw ownerOnly();
+  const name = await ceoName(ctx.pool, key.org_id);
+  if ((await orgRoleOf(ctx.pool, key.user_id, key.org_id)) !== 'owner') throw ownerOnly(name);
   const threadId = await phoneAdaThreadOf(ctx.pool, key);
   if (!threadId) return { threadId: null, data: [], olderCursor: null };
   const limit = q.limit ?? 30;
@@ -107,7 +110,6 @@ export async function phoneAdaMessages(
   );
   const more = list.length > limit;
   const page = list.slice(0, limit).reverse();
-  const name = (await ceoName(ctx.pool, key.org_id)) ?? 'Ada';
   return {
     threadId,
     data: page.map((m) => toMessage(m, name)),
@@ -115,9 +117,9 @@ export async function phoneAdaMessages(
   };
 }
 
-const SEND_ERRORS: Record<string, () => HttpError> = {
-  [CHAT_ERROR.busy]: () =>
-    new HttpError(409, 'ada_busy', 'Ada is answering. Send it again after the answer.'),
+const SEND_ERRORS: Record<string, (name: string) => HttpError> = {
+  [CHAT_ERROR.busy]: (name) =>
+    new HttpError(409, 'ada_busy', `${name} is answering. Send it again after the answer.`),
   [CHAT_ERROR.unknownThread]: ownerOnly,
 };
 
@@ -129,11 +131,11 @@ export async function sendPhoneAdaMessage(
   req: PhoneAdaSendRequest,
 ): Promise<{ status: 200 | 202; body: PhoneAdaSendResponse }> {
   const state = await phoneAdaState(ctx.pool, key);
-  if (state.reason === 'owner_only') throw ownerOnly();
+  const name = state.name;
+  if (state.reason === 'owner_only') throw ownerOnly(name);
   if (state.reason === 'ada_off')
-    throw new HttpError(409, 'ada_off', 'Ada is not switched on in this organization.');
+    throw new HttpError(409, 'ada_off', `${name} is not switched on in this organization.`);
   const threadId = await ceoChatThread(ctx, user, key.org_id);
-  const name = state.name ?? 'Ada';
   const again = await one(
     ctx.pool,
     `SELECT id, author_kind, body, data, created_at FROM thread_messages
@@ -154,8 +156,8 @@ export async function sendPhoneAdaMessage(
     const reason = r.reason ?? CHAT_ERROR.runnerError;
     throw (
       SEND_ERRORS[reason] ??
-      (() => new HttpError(409, 'ada_unavailable', 'Ada cannot take a message now.', { reason }))
-    )();
+      ((n: string) => new HttpError(409, 'ada_unavailable', `${n} cannot take a message now.`, { reason }))
+    )(name);
   }
   const stored = await one(
     ctx.pool,

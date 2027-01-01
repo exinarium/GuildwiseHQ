@@ -53,18 +53,20 @@ beforeEach(async () => {
   await q('DELETE FROM phone_keys');
 });
 
-async function pairPhone(s: { id: string; cookie: string } = w.owner) {
+async function pairPhone(s: { id: string; cookie: string } = w.owner, orgId?: string) {
+  const headers = orgId ? { 'x-aom-org': orgId } : undefined;
   const auth = new SoftAuthenticator();
   await q(
     `INSERT INTO user_passkeys (id, user_id, credential_id, public_key, alg, name, created_at)
      VALUES ($1,$2,$3,$4,-7,'Phone',now())`,
     [randomUUID(), s.id, auth.id, auth.spki()],
   );
-  const o = await w.t.req('POST', '/api/devices/phone-keys/options', { cookie: s.cookie, body: {} });
+  const o = await w.t.req('POST', '/api/devices/phone-keys/options', { cookie: s.cookie, headers, body: {} });
   expect(o.status).toBe(200);
   const a = auth.assert({ challenge: o.body.options.challenge, origin: ORIGIN, rpId: RP_ID });
   const c = await w.t.req('POST', '/api/devices/phone-keys/pairings', {
     cookie: s.cookie,
+    headers,
     body: {
       challengeId: o.body.challengeId,
       credential: {
@@ -193,6 +195,35 @@ describe('Ada from the phone', () => {
     const bm = (await q('SELECT data FROM thread_messages WHERE id=$1', [bt.message_id]))[0]!;
     expect(bm.data.via).toBeUndefined();
     await finish(bs);
+  });
+
+  it("names the organization's CEO in its errors, not Ada, and keeps the codes", async () => {
+    const [before] = await q('SELECT name FROM agents WHERE id=$1', [ceoAgentId]);
+    await q(`UPDATE agents SET name='Iris' WHERE id=$1`, [ceoAgentId]);
+    try {
+      const member = await w.t.userSession(uniqueEmail('phone-ceo-name'));
+      await w.t.addOrgMember(w.owner.id, member.id, 'member');
+      const memberKey = (await pairPhone(member, w.owner.id)).key;
+      expect((await phone(memberKey, 'GET', '/me')).body.organization.id).toBe(w.owner.id);
+      for (const res of [
+        await phone(memberKey, 'GET', '/ada/messages'),
+        await phone(memberKey, 'POST', '/ada/messages', { text: 'hi', clientMsgId: randomUUID() }),
+      ]) {
+        expect(res.status).toBe(403);
+        expect(res.body.error.code).toBe('ada_owner_only');
+        expect(res.body.error.message).toBe("Only the organization's Owner chats with Iris.");
+      }
+
+      const { key } = await pairPhone();
+      await q(`UPDATE ceo_settings SET enabled=false WHERE org_id=$1`, [w.owner.id]);
+      const off = await phone(key, 'POST', '/ada/messages', { text: 'hi', clientMsgId: randomUUID() });
+      expect(off.status).toBe(409);
+      expect(off.body.error.code).toBe('ada_off');
+      expect(off.body.error.message).toBe('Iris is not switched on in this organization.');
+    } finally {
+      await q(`UPDATE ceo_settings SET enabled=true WHERE org_id=$1`, [w.owner.id]);
+      await q('UPDATE agents SET name=$2 WHERE id=$1', [ceoAgentId, before!.name]);
+    }
   });
 
   it("never returns the organization key's chat", async () => {

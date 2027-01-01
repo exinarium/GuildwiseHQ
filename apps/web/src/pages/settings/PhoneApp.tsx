@@ -9,6 +9,7 @@ import {
   usePhonePairingState,
   useRemovePhoneKey,
 } from '../../api/queries/phone.ts';
+import { useCeoName } from '../../components/ceo/useCeoName.ts';
 import { QrCode } from '../../components/security/QrCode.tsx';
 import { Badge, Button, ConfirmDialog, Dialog, Panel, useToast } from '../../components/ui.tsx';
 import { DEVICE_WORDS } from '../../lib/device-words.ts';
@@ -23,11 +24,12 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-di
  */
 export function PhoneApp() {
   const phones = usePhoneKeys();
+  const ceoName = useCeoName();
   const [pairing, setPairing] = useState(false);
   const list = phones.data?.phones ?? [];
   return (
     <Panel title={W.title} padding="none" data-testid="phone-app">
-      <p className="px-4 pt-3 text-sm text-muted">{W.sub}</p>
+      <p className="px-4 pt-3 text-sm text-muted">{W.sub(ceoName)}</p>
       {phones.isError ? (
         // A quiet line, not an alert: the rest of the page stays usable.
         <div className="flex flex-wrap items-center gap-3 px-4 pt-3" data-testid="phone-app-failed">

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const webauthn = vi.hoisted(() => ({ startRegistration: vi.fn(), startAuthentication: vi.fn() }));
 vi.mock('@simplewebauthn/browser', () => webauthn);
 
+import { meKey } from '../api/queries/auth.ts';
 import { ToastProvider } from '../components/ui.tsx';
 import { DEVICE_WORDS } from '../lib/device-words.ts';
 import { Devices } from '../pages/settings/Devices.tsx';
@@ -93,8 +94,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderPage() {
+function renderPage(ceoName: string | null = null) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (ceoName)
+    qc.setQueryData(meKey, {
+      user: { id: KEY },
+      activeOrg: { id: ORG, role: 'owner', features: {}, ceoName },
+    });
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
@@ -107,6 +113,19 @@ function renderPage() {
 }
 
 describe('Settings > Phones and watches: the Guildwise app on a phone', () => {
+  it("names the organization's CEO in its text", async () => {
+    renderPage('Iris');
+    const panel = await screen.findByTestId('phone-app');
+    expect(within(panel).getByText(W.sub('Iris'))).toBeInTheDocument();
+    expect(within(panel).queryByText(/\bAda\b/)).toBeNull();
+  });
+
+  it('falls back to Ada when the organization named no CEO', async () => {
+    renderPage();
+    const panel = await screen.findByTestId('phone-app');
+    expect(within(panel).getByText(W.sub('Ada'))).toBeInTheDocument();
+  });
+
   it('asks for a passkey before it shows the QR code, then waits until the phone has paired', async () => {
     renderPage();
     await userEvent.click(await screen.findByTestId('phone-app-add'));

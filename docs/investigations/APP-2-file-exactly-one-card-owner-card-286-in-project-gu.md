@@ -352,7 +352,8 @@ Only the Owner's standing thread (`ceo.chatThreadId`) and only when it was creat
 `kind = 'chat'` messages by the person (`author: "you"`) or the agent (`author: "ada"`); system messages, Desk-turn
 blocks and the stored `data` are never sent. `before` is a message id of that thread (the web's `beforeId` paging);
 `olderCursor` is null at the start. No thread yet: `{ "threadId": null, "data": [], "olderCursor": null }`. A
-non-Owner: 403 `ada_owner_only` ("Only the organization's Owner chats with Ada.").
+non-Owner: 403 `ada_owner_only` ("Only the organization's Owner chats with <CEO name>.", the name the organization
+gave its CEO agent, as every error of this chat does).
 
 `POST /api/phone/v1/ada/messages` body `{ "text": "What needs me today?", "clientMsgId": "2d0f…uuid" }` (`text` 1 to
 the web chat's message limit) → 202

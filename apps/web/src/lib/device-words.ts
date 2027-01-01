@@ -123,10 +123,11 @@ export const DEVICE_WORDS = {
     done: 'Done',
   },
 
-  // The Guildwise app on a phone (a key per person and organization, read the Desk and chat with Ada).
+  // The Guildwise app on a phone (a key per person and organization, read the Desk and chat with the CEO).
   phoneApp: {
     title: 'Guildwise app on your phone',
-    sub: 'Read your Desk and chat with Ada from the Guildwise app. It cannot answer or approve anything.',
+    sub: (ceoName: string) =>
+      `Read your Desk and chat with ${ceoName} from the Guildwise app. It cannot answer or approve anything.`,
     add: 'Pair a phone',
     sheetTitle: 'Pair a phone',
     advice:
