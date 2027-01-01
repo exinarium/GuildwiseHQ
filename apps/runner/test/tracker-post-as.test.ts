@@ -14,6 +14,7 @@ import {
   SourceReadError,
 } from '../src/external/index.ts';
 import { OutboundExecutor } from '../src/external/outbound.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 
 const DRAFT = '019e3f6a-7b1c-7a2d-8c3e-0123456789b1';
 const INTEGRATION = '019e3f6a-7b1c-7a2d-8c3e-0123456789b9';
@@ -56,6 +57,8 @@ function fakeGh(
   const exec: Exec = async (...a: Parameters<Exec>) => {
     const [bin, args, opts] = a;
     calls.push({ bin, args, ...(opts ? { opts } : {}), argc: a.length });
+    const bad = ghJsonFieldError(args);
+    if (bad) return bad;
     const r = respond(args);
     return { exitCode: r.exitCode ?? 0, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
   };

@@ -10,6 +10,7 @@ import {
   readScopedJira,
   SourceReadError,
 } from '../src/external/index.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 
 const issue = {
   title: 'Add dark mode',
@@ -30,7 +31,7 @@ const fakeExec = (
     calls,
     exec: async (bin, args) => {
       calls.push({ bin, args });
-      return { exitCode, stdout, stderr };
+      return ghJsonFieldError(args) ?? { exitCode, stdout, stderr };
     },
   };
 };
