@@ -30,6 +30,7 @@ import {
   startInstance,
 } from '../commands/journeys.ts';
 import type { Ctx } from '../context.ts';
+import { getJourneyMessage, sendReviewedMessage, stopReviewedMessage } from '../journeys/messages.ts';
 import { typed } from './util.ts';
 
 /** Journeys (docs/investigations/GWP-66): definitions, the shared record, instances. Bodies are strict zod schemas. */
@@ -101,6 +102,21 @@ export function journeyRoutes(ctx: Ctx) {
         reply.code(201);
         return out;
       },
+    );
+
+    app.get('/api/journey-messages/:id', { schema: { params: Id } }, async (req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return getJourneyMessage(ctx, await member(req), req.params.id);
+    });
+    app.post(
+      '/api/journey-messages/:id/send',
+      { schema: { params: Id, body: z.strictObject({ contentHash: z.string().regex(/^[a-f0-9]{64}$/) }) } },
+      async (req) => sendReviewedMessage(ctx, await member(req), req.params.id, req.body.contentHash),
+    );
+    app.post(
+      '/api/journey-messages/:id/stop',
+      { schema: { params: Id, body: z.strictObject({}).optional() } },
+      async (req) => stopReviewedMessage(ctx, await member(req), req.params.id),
     );
 
     app.get('/api/journey-records/:id', { schema: { params: Id } }, async (req) =>

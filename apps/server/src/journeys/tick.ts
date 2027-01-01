@@ -2,6 +2,7 @@ import type { Ctx } from '../context.ts';
 import { rows } from '../db/sql.ts';
 import { enterServerStep } from './enter.ts';
 import { settleJourneyReviewSteps } from './pr-review-step.ts';
+import { sendDueMessages, settleStaleSending } from './messages.ts';
 import { fireDueWaits, resolveFormWait } from './waits.ts';
 import { callDue } from './webhook-calls.ts';
 
@@ -46,6 +47,8 @@ export async function journeyTick(ctx: Ctx, only?: { projectId: string }): Promi
   for (const f of forms) await attempt(`form:${f.id}`, () => resolveFormWait(ctx, f.id));
   await attempt('due waits', () => fireDueWaits(ctx, pid));
   await attempt('due calls', () => callDue(ctx, pid));
+  await attempt('stale messages', () => settleStaleSending(ctx, pid));
+  await attempt('due messages', () => sendDueMessages(ctx, pid));
   await attempt('review steps', () => settleJourneyReviewSteps(ctx, pid));
   return n;
 }

@@ -23,6 +23,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cancelWaitsIn } from '../journeys/cancel-waits.ts';
+import { stopMessagesIn } from '../journeys/messages.ts';
 import { endWaitSideEffects } from '../journeys/wait-effects.ts';
 import { createCardIn, workflowView } from './cards.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
@@ -516,6 +517,7 @@ export async function cancelInstanceIn(
 ): Promise<boolean> {
   if (inst.status === 'completed' || inst.status === 'cancelled') return false;
   await cancelWaitsIn(tx, ctx, inst, reason);
+  await stopMessagesIn(tx, ctx, inst);
   const events: AppendInput[] = [
     {
       streamId: streamId.journeyInstance(inst.id),
