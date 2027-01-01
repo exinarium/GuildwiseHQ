@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { ToolDeskItem } from '../pages/Desk.tsx';
 import { failureWords, SettingsTools, TOOLS_WORDS } from '../pages/SettingsTools.tsx';
+import { devopsAgents } from './devops-agent-fixture.ts';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 let overview: Record<string, unknown>;
+let agentsBody: unknown = { agents: [] };
 const puts: unknown[] = [];
 
 const node = {
@@ -25,6 +27,7 @@ const node = {
 beforeEach(() => {
   puts.length = 0;
   overview = { policy: 'trusted', canChange: true, computers: [], waiting: [] };
+  agentsBody = { agents: [] };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -35,6 +38,7 @@ beforeEach(() => {
         return json(overview);
       }
       if (url.endsWith('/api/tools')) return json(overview);
+      if (url.split('?')[0]?.endsWith('/api/agents')) return json(agentsBody);
       return json({}, 404);
     }),
   );
@@ -123,9 +127,30 @@ describe('Settings > Tools', () => {
     expect(failureWords({ ...node, state: 'failed', failure: { code: 'checksum_failed' } } as never)).toEqual(
       {
         title: 'The Node.js 22 download did not match its checksum.',
-        detail: 'Nothing was installed. Try again; if it happens again, ask Atlas to look.',
+        detail: 'Nothing was installed. Try again; if it happens again, ask the DevOps engineer to look.',
       },
     );
+    expect(
+      failureWords({ ...node, state: 'failed', failure: { code: 'checksum_failed' } } as never, 'Forge')?.detail,
+    ).toBe('Nothing was installed. Try again; if it happens again, ask Forge to look.');
+  });
+
+  it("names the computer's DevOps engineer Forge on a failed tool, never Atlas", async () => {
+    agentsBody = devopsAgents(ID(10), 'Forge');
+    overview = {
+      ...overview,
+      computers: [
+        {
+          workstationId: ID(10),
+          name: 'Sam’s PC',
+          tools: [{ ...node, state: 'failed', failure: { code: 'checksum_failed' } }],
+        },
+      ],
+    };
+    const { container } = page(<SettingsTools />);
+    const row = await screen.findByTestId('tool-node');
+    await waitFor(() => expect(row).toHaveTextContent('ask Forge to look'));
+    expect(container.textContent).not.toMatch(/\bAtlas\b/);
   });
 
   it('reads the policy and lets an owner change it; others see it read only', async () => {

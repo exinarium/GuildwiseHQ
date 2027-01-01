@@ -12,6 +12,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { NewProject } from '../pages/new-project/NewProject.tsx';
+import { devopsAgents } from './devops-agent-fixture.ts';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const WS = ID(10);
@@ -80,12 +81,15 @@ const inspection = (over: Partial<RepoInspectionDto>): RepoInspectionDto => ({
 let current: PlanDraftDto | null = null;
 let inspected: RepoInspectionDto = inspection({});
 let refuseOpen = false;
+/** `GET /api/agents`: none by default (the texts say "the DevOps engineer"). */
+let agentsBody: unknown = { agents: [] };
 const fetchMock = vi.fn();
 
 beforeEach(() => {
   current = null;
   inspected = inspection({});
   refuseOpen = false;
+  agentsBody = { agents: [] };
   fetchMock.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0] as string;
     const method = init?.method ?? 'GET';
@@ -130,6 +134,7 @@ beforeEach(() => {
         visibleProjectIds: [],
       });
     if (path === '/api/projects') return json({ projects: [] });
+    if (path === '/api/agents') return json(agentsBody);
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -178,11 +183,11 @@ describe('bring in existing code: the plan screen', () => {
     mount();
     const view = await screen.findByTestId('plan-view');
     expect(within(view).getByTestId('plan-summary-built')).toHaveTextContent(
-      'Atlas did not recognise what this is built with.',
+      'The DevOps engineer did not recognise what this is built with.',
     );
     await userEvent.click(within(view).getByTestId('plan-toggle-built'));
     expect(within(view).getByTestId('plan-not-recognised')).toHaveTextContent(
-      'Atlas did not recognise what this is built with. Nothing is guessed: choose it yourself, or start and let the team find out.',
+      'The DevOps engineer did not recognise what this is built with. Nothing is guessed: choose it yourself, or start and let the team find out.',
     );
     expect(within(view).queryByTestId('plan-found')).toBeNull();
     expect(within(view).queryAllByRole('radio', { name: /./ }).length).toBe(0);
@@ -241,7 +246,7 @@ describe('bring in existing code: picker, waiting and failed', () => {
 
   it('sends the address only, then waits while the computer reads it', async () => {
     await pick();
-    const heading = await screen.findByRole('heading', { name: 'Atlas is reading shop-web' });
+    const heading = await screen.findByRole('heading', { name: 'The DevOps engineer is reading shop-web' });
     expect(heading).toBeInTheDocument();
     const post = fetchMock.mock.calls.find(
       ([u, i]) => String(u) === '/api/repo-inspections' && (i as RequestInit).method === 'POST',
@@ -258,9 +263,9 @@ describe('bring in existing code: picker, waiting and failed', () => {
     inspected = inspection({ state: 'failed', failure: 'offline' });
     await pick();
     const failed = await screen.findByTestId('bring-failed');
-    expect(failed).toHaveTextContent('Atlas could not read shop-web');
+    expect(failed).toHaveTextContent('The DevOps engineer could not read shop-web');
     expect(failed).toHaveTextContent(
-      'Sam’s PC is offline. Atlas reads the repository there, so it has to be on.',
+      'Sam’s PC is offline. The DevOps engineer reads the repository there, so it has to be on.',
     );
     await userEvent.click(screen.getByTestId('bring-retry'));
     await waitFor(() =>
@@ -348,5 +353,35 @@ describe('bring in existing code: the plan screen source and redraft', () => {
       });
     });
     expect(await screen.findByTestId('plan-view')).toBeInTheDocument();
+  });
+});
+
+describe('bring in existing code: the DevOps engineer by name', () => {
+  it('says Forge, never Atlas, on the picker, while reading, when it failed and on the plan', async () => {
+    agentsBody = devopsAgents(WS, 'Forge');
+    inspected = inspection({ state: 'failed', failure: 'offline' });
+    const { container } = mount();
+    await userEvent.click(await screen.findByTestId('plan-tile-existing-code'));
+    await waitFor(() => expect(screen.getByText(/^Forge reads it on Sam’s PC\./)).toBeInTheDocument());
+    expect(container.textContent).not.toMatch(/\bAtlas\b/);
+    await userEvent.type(screen.getByTestId('bring-address'), 'https://github.com/sam/shop-web');
+    await userEvent.click(screen.getByTestId('bring-read'));
+    const failed = await screen.findByTestId('bring-failed');
+    expect(failed).toHaveTextContent('Forge could not read shop-web');
+    expect(failed).toHaveTextContent('Sam’s PC is offline. Forge reads the repository there, so it has to be on.');
+    expect(container.textContent).not.toMatch(/\bAtlas\b/);
+  });
+
+  it('says Forge on the plan for a stack it did not recognise', async () => {
+    agentsBody = devopsAgents(WS, 'Forge');
+    current = readyDraft(UNKNOWN);
+    const { container } = mount();
+    const view = await screen.findByTestId('plan-view');
+    await waitFor(() =>
+      expect(within(view).getByTestId('plan-summary-built')).toHaveTextContent(
+        'Forge did not recognise what this is built with.',
+      ),
+    );
+    expect(container.textContent).not.toMatch(/\bAtlas\b/);
   });
 });
