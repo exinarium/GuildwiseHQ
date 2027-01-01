@@ -404,7 +404,7 @@ through the stream registry, otherwise within `PHONE_STREAM_RECHECK_MS`), expire
 Any other method on `/api/phone/v1/*` (for example `POST /api/phone/v1/desk/{id}/answer`): 405
 
 ```json
-{ "error": { "code": "read_only", "message": "The phone app can read the Desk and chat with Ada. Open Guildwise to do this." } }
+{ "error": { "code": "read_only", "message": "The phone app can read the Desk and send chat messages. Open Guildwise to do this." } }
 ```
 
 Key errors on every key route (401, the app shows `message`):

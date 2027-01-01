@@ -227,6 +227,10 @@ describe('the phone key', () => {
       });
       expect(r.status).toBe(405);
       expect(r.body.error.code).toBe('read_only');
+      expect(r.body.error.message).toBe(
+        'The phone app can read the Desk and send chat messages. Open Guildwise to do this.',
+      );
+      expect(r.body.error.message).not.toContain('Ada');
     }
   });
 

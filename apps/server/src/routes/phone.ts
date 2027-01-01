@@ -52,7 +52,7 @@ const ChangesQuery = z.object({
 });
 const StreamQuery = z.object({ after: z.string().regex(/^\d+$/).optional() });
 
-export const READ_ONLY_TEXT = 'The phone app can read the Desk and chat with Ada. Open Guildwise to do this.';
+export const READ_ONLY_TEXT = 'The phone app can read the Desk and send chat messages. Open Guildwise to do this.';
 
 /** Every route the phone app may call (the docs list each of them). */
 export const PHONE_ROUTES = [
