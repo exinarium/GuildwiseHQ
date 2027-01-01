@@ -124,7 +124,7 @@ async function orgItem(orgId: string, title: string) {
         },
       },
       actor: { kind: 'system', id: null },
-      scope: { orgId, audience: 'org' },
+      scope: { orgId, projectId: null, audience: 'org' },
     },
   ]);
   return id;

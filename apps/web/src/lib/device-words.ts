@@ -129,7 +129,8 @@ export const DEVICE_WORDS = {
     sub: 'Read your Desk and chat with Ada from the Guildwise app. It cannot answer or approve anything.',
     add: 'Pair a phone',
     sheetTitle: 'Pair a phone',
-    advice: 'Confirm with your passkey, then scan the code with the Guildwise app. The code works once, for 5 minutes.',
+    advice:
+      'Confirm with your passkey, then scan the code with the Guildwise app. The code works once, for 5 minutes.',
     confirm: "Confirm it's you",
     qrLabel: 'Pairing code for the Guildwise app',
     codeHint: 'Or type this code in the app:',

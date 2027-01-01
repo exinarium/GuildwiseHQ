@@ -107,9 +107,10 @@ interface Position {
   id: string;
 }
 
-const encodeCursor = (p: Position): string => Buffer.from(JSON.stringify(p)).toString('base64url');
+// A position in the web Desk's order, not a Public API keyset cursor: the phone list keeps the web order.
+const positionToken = (p: Position): string => Buffer.from(JSON.stringify(p)).toString('base64url');
 
-function decodeCursor(c: string | undefined): Position | null {
+function positionOf(c: string | undefined): Position | null {
   if (!c) return null;
   try {
     const p = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as Position;
@@ -130,7 +131,7 @@ export async function phoneDeskList(
   q: { cursor?: string | undefined; limit?: number | undefined },
 ): Promise<PhoneDeskListResponse> {
   const limit = q.limit ?? 50;
-  const after = decodeCursor(q.cursor);
+  const after = positionOf(q.cursor);
   const res = await listDesk(ctx.pool, key.user_id, key.org_id, { status: 'open', now: ctx.clock.now() });
   const facts = await rowsOf(
     ctx,
@@ -149,7 +150,7 @@ export async function phoneDeskList(
   return {
     data: page.map((d) => toPhoneDeskItem(d, facts.get(d.id))),
     nextCursor:
-      last && start + limit < mine.length ? encodeCursor({ i: start + page.length - 1, id: last.id }) : null,
+      last && start + limit < mine.length ? positionToken({ i: start + page.length - 1, id: last.id }) : null,
     counts: { open: mine.length, waitingOnYou: mine.filter((d) => d.attention === 'waiting').length },
   };
 }
