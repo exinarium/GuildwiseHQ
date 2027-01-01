@@ -73,6 +73,18 @@ export const pnpmLockDirs = (uid: number, root = '/tmp'): string[] =>
   PNPM_LOCK_DIR_NAMES.map((n) => `${root}/${n}-${uid}`);
 
 /**
+ * `GRADLE_OPTS=-Dgradle.user.home=<dir>`. gradlew and the gradle launcher split GRADLE_OPTS like a shell (xargs in
+ * Gradle 7+, `eval` before), so a folder with a space is passed in double quotes. A folder holding a quote, a
+ * backslash, `$` or a backtick cannot be passed safely both ways: then nothing is set and GRADLE_USER_HOME alone
+ * names the folder.
+ */
+export function gradleOpts(dir: string): { GRADLE_OPTS?: string } {
+  if (/["'\\$`\n\r]/.test(dir)) return {};
+  const arg = `-Dgradle.user.home=${dir}`;
+  return { GRADLE_OPTS: /\s/.test(dir) ? `"${arg}"` : arg };
+}
+
+/**
  * Env that makes every package manager use the runner's shared caches (never the agent's empty private HOME).
  * Cargo is left out on purpose: its home also holds installed binaries and credentials.
  */
@@ -90,6 +102,9 @@ export function cacheEnv(cacheRoot: string): Record<string, string> {
     PIP_CACHE_DIR: d('pip'),
     // caches only: the agents' homes are empty, so there is no gradle.properties with credentials to share
     GRADLE_USER_HOME: d('gradle'),
+    // The same folder again as a system property: Claude Code's subprocess scrub removes GRADLE_USER_HOME from
+    // every shell, and then gradlew downloads its distribution again instead of using the one set up here.
+    ...gradleOpts(d('gradle')),
     MAVEN_OPTS: `-Dmaven.repo.local=${d('maven')}`,
     GOMODCACHE: d('go-mod'),
     GOCACHE: d('go-build'),

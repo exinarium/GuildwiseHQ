@@ -15,6 +15,7 @@ import {
   cacheEnv,
   DOTNET_SHM_DIR,
   ensureSandbox,
+  gradleOpts,
   sandboxEnv,
   sharedCacheDir,
   sharedCacheRoot,
@@ -62,6 +63,7 @@ describe('shared package caches (one set per runner)', () => {
       YARN_CACHE_FOLDER: c('yarn'),
       PIP_CACHE_DIR: c('pip'),
       GRADLE_USER_HOME: c('gradle'),
+      GRADLE_OPTS: `-Dgradle.user.home=${c('gradle')}`,
       MAVEN_OPTS: `-Dmaven.repo.local=${c('maven')}`,
       GOMODCACHE: c('go-mod'),
       GOCACHE: c('go-build'),
@@ -77,6 +79,37 @@ describe('shared package caches (one set per runner)', () => {
     expect(env.npm_config_store_dir).toBe(join('/r/cache', 'pnpm'));
     expect(env.pnpm_config_store_dir).toBe(env.npm_config_store_dir);
     expect(CACHE_ENV_KEYS).toEqual(expect.arrayContaining(['npm_config_store_dir', 'pnpm_config_store_dir']));
+  });
+
+  it('GRADLE_OPTS names the same folder as GRADLE_USER_HOME (Claude Code scrubs GRADLE_USER_HOME from its shells)', () => {
+    const env = cacheEnv('/r/cache');
+    expect(env.GRADLE_OPTS).toBe(`-Dgradle.user.home=${env.GRADLE_USER_HOME}`);
+    expect(CACHE_ENV_KEYS).toEqual(expect.arrayContaining(['GRADLE_USER_HOME', 'GRADLE_OPTS']));
+  });
+
+  it('GRADLE_OPTS survives a folder with spaces in the way gradlew splits it (Gradle 7+ xargs, older eval)', () => {
+    const dir = '/data dir/run ner/cache/gradle';
+    const opts = gradleOpts(dir).GRADLE_OPTS as string;
+    expect(opts).toBe(`"-Dgradle.user.home=${dir}"`);
+    // the argument splitting of gradlew (Gradle 8) and of the gradlew before Gradle 7, printed one per line
+    const xargsSplit =
+      'eval "set -- $( printf \'%s\\n\' "$DEFAULT_JVM_OPTS $JAVA_OPTS $GRADLE_OPTS" | xargs -n1 | ' +
+      "sed ' s~[^-[:alnum:]+,./:=@_]~\\\\&~g; ' | tr '\\n' ' ' )\"; printf '[%s]\\n' \"$@\"";
+    const evalSplit = 'eval set -- $DEFAULT_JVM_OPTS $JAVA_OPTS $GRADLE_OPTS; printf \'[%s]\\n\' "$@"';
+    for (const script of [xargsSplit, evalSplit]) {
+      const r = spawnSync('sh', ['-c', script], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, GRADLE_OPTS: opts, DEFAULT_JVM_OPTS: '"-Xmx64m"', JAVA_OPTS: '' },
+      });
+      expect(r.stdout, `${script}\n${r.stderr}`).toBe(`[-Xmx64m]\n[-Dgradle.user.home=${dir}]\n`);
+    }
+  });
+
+  it('GRADLE_OPTS is left out for a folder a shell split cannot carry; GRADLE_USER_HOME still names it', () => {
+    for (const bad of ['/a"b', "/a'b", '/a\\b', '/a$b', '/a`b`']) expect(gradleOpts(bad), bad).toEqual({});
+    const env = cacheEnv('/r/ca$he');
+    expect(env.GRADLE_OPTS).toBeUndefined();
+    expect(env.GRADLE_USER_HOME).toBe(join('/r/ca$he', 'gradle'));
   });
 
   it('a sandboxed run environment points pnpm 11+ at the shared store', () => {
@@ -138,6 +171,7 @@ describe('shared package caches (one set per runner)', () => {
       'npm_config_store_dir',
       'pnpm_config_store_dir',
       'MAVEN_OPTS',
+      'GRADLE_OPTS',
       'MSBUILDDISABLENODEREUSE',
       'DOTNET_PROCESSOR_COUNT',
       'EnableSourceControlManagerQueries',
