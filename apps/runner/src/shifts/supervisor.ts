@@ -206,6 +206,7 @@ import {
   type CardWorktreeSnapshot,
   enforceCardFence,
   fenceViolation,
+  restartCardFence,
   snapshotCardWorktrees,
 } from '../devops/card-fence.ts';
 import { applySafeFixes, biomeFixPlans, CONFLICT_AUTOFIX_TIMEOUT_MS } from '../devops/conflict-autofix.ts';
@@ -4990,8 +4991,7 @@ export class ShiftSupervisor {
         fenceCheck: () => this.checkCardFence(s),
         fenceRefresh: async () => {
           if (!s.cardFence) return;
-          s.cardFence.before = await snapshotCardWorktrees(this.deps.paths.worktrees);
-          s.cardFence.startedAtMs = Date.now() + 1;
+          await restartCardFence(s.cardFence, () => snapshotCardWorktrees(this.deps.paths.worktrees));
         },
         ...(this.deps.serverTakesRepair?.() === true
           ? {

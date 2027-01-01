@@ -129,6 +129,24 @@ export async function snapshotCardWorktrees(root: string): Promise<CardWorktreeS
   return snap;
 }
 
+/**
+ * Restarts a DevOps card fence after a repair released its worktree hold (GWP-921). The start time is read before the
+ * snapshot, as at the shift start: another shift that holds and releases a worktree while the snapshot runs (a shift
+ * end, a commit, a sign-off) counts as "used since" and is not judged. The 1 ms keeps the repair's own hold, released
+ * just before this call, from counting as "used since" (usedSince compares with >=), so a later DevOps change in that
+ * worktree is still refused. Both fields change together, after the snapshot: a check that runs meanwhile keeps the
+ * old, consistent pair. A snapshot that throws changes neither.
+ */
+export async function restartCardFence(
+  fence: { before: CardWorktreeSnapshot; startedAtMs: number },
+  snapshot: () => Promise<CardWorktreeSnapshot>,
+): Promise<void> {
+  const startedAtMs = Date.now() + 1;
+  const before = await snapshot();
+  fence.before = before;
+  fence.startedAtMs = startedAtMs;
+}
+
 /** Ignored entries that are new or were modified (node_modules after an install, a new .env). */
 const ignoredWrites = (a: CardWorktreeState, b: CardWorktreeState): string[] =>
   Object.keys(b.ignored).filter((k) => a.ignored[k] !== b.ignored[k]);
