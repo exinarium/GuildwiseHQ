@@ -209,7 +209,7 @@ export async function readUploadPartForJob(
   const spec = BootstrapSpecSchema.safeParse(job.spec);
   const u = spec.success ? spec.data.upload : undefined;
   if (!u || u.uploadId !== uploadId || !u.parts.some((p) => p.n === n)) throw missing();
-  const step = await one(db, `SELECT state FROM bootstrap_steps WHERE job_id=$1 AND key='starter'`, [jobId]);
+  const step = await one(db, `SELECT state FROM bootstrap_steps WHERE job_id=$1 AND step='starter'`, [jobId]);
   if (step?.state !== 'running') throw missing();
   const part = await one<{ data: Buffer | null }>(
     db,
