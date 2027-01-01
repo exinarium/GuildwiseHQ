@@ -44,6 +44,7 @@ import { hygieneConflictEvents } from './conflict-attempts.ts';
 import { anyItemForSubject } from './desk-coalesce.ts';
 import { createDevOpsRequestIn, threadMessage } from './devops.ts';
 import { userBy } from './phase-events.ts';
+import { bootstrapHoldsEnvironment } from './workstation-setup.ts';
 
 /** Phases whose own working branch the hygiene job uses: the phase is not over (nor discarded). */
 const ACTIVE_PHASE = `('open','reporting','awaiting_approval','running_followups','reporting_results')`;
@@ -684,7 +685,20 @@ export async function hygieneReportEvents(
   if (!spec) return [];
   const byRepo = new Map(spec.repos.map((r) => [r.repoId, r]));
   const events: AppendInput[] = [];
-  const reported = report.repos.filter((r) => byRepo.has(r.repoId));
+  // A project the setup is still making has no working branch until its first version is saved: not a finding yet.
+  const held = new Map<string, boolean>();
+  const reported: HygieneReport['repos'] = [];
+  for (const r of report.repos.filter((x) => byRepo.has(x.repoId))) {
+    const projectId = (byRepo.get(r.repoId) as HygieneRepoSpec).projectId;
+    if (r.problem?.kind === 'branch_missing') {
+      if (!held.has(projectId)) held.set(projectId, await bootstrapHoldsEnvironment(tx, projectId));
+      if (held.get(projectId)) {
+        reported.push({ ...r, problem: null });
+        continue;
+      }
+    }
+    reported.push(r);
+  }
   events.push({
     streamId: streamId.workstation(req.workstation_id),
     event: {

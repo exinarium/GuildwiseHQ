@@ -54,6 +54,11 @@ export async function toolItemEffectsIn(
     );
     out.workstationToDeliver = d.workstationId;
   }
+  // a no fails the setup's test copy that waits for this tool, with the declined text
+  if (outcome === 'declined' && item.project_id) {
+    const { testCopyToolDeclinedIn } = await import('../bootstrap/engine.ts');
+    await testCopyToolDeclinedIn(ctx, tx, item);
+  }
   // the environment check runs again, so the project goes on with the tool in place
   if (outcome === 'approved' && item.project_id) {
     const events = await environmentRequestEvents(

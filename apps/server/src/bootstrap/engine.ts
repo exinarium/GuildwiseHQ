@@ -12,6 +12,7 @@ import {
   type BootstrapStepState,
   CreateProjectRequestSchema,
   DevOpsAccessSchema,
+  type EnvironmentReport,
   nextStepOf,
   normalizeRemoteUrl,
   runPlanForStarter,
@@ -51,6 +52,16 @@ export interface StepRow {
   envId: string | null;
   facts: BootstrapFacts;
   waitingOnDesk: number | null;
+  /** The environment check (`env.ensure` request id) the test copy waits for before it starts. */
+  envCheckId: string | null;
+  /** The exact Desk item the test copy waits for. */
+  waitingFor: WaitingFor | null;
+}
+
+export interface WaitingFor {
+  deskItemId: string;
+  toolId?: string;
+  toolVersion?: string;
 }
 
 export async function loadSteps(db: Queryable, jobId: string): Promise<StepRow[]> {
@@ -63,6 +74,8 @@ export async function loadSteps(db: Queryable, jobId: string): Promise<StepRow[]
     envId: (s.env_id as string | null) ?? null,
     facts: (s.facts ?? {}) as BootstrapFacts,
     waitingOnDesk: (s.waiting_on_desk as number | null) ?? null,
+    envCheckId: (s.env_check_id as string | null) ?? null,
+    waitingFor: (s.waiting_for as WaitingFor | null) ?? null,
   }));
 }
 
@@ -233,20 +246,21 @@ async function advanceOnce(ctx: Ctx, jobId: string): Promise<Outcome> {
       return { again: false, deliverTo: ws };
     }
     // the test copy
-    const repo = await one(
-      tx,
-      `SELECT pr.id, pr.name FROM project_repos pr
-         JOIN workstation_repos wr ON wr.project_repo_id = pr.id AND wr.workstation_id = $2
-        WHERE pr.project_id=$1 AND pr.removed_at IS NULL ORDER BY pr.name, pr.id LIMIT 1`,
-      [job.project_id, job.workstation_id],
-    );
+    const plan = await testCopyPlanOf(tx, job);
     // the computer has not yet reported its clone: the pass looks again
-    if (!repo) return { again: false };
-    const starter = STARTERS.find((s) => s.id === spec.starter.id);
-    const plan = starter ? runPlanForStarter(starter, repo.id as string, repoNameOf(spec)) : null;
+    if (plan === 'no_clone') return { again: false };
     if (!plan) {
+      // nothing to start: the environment is still prepared once, as after any first version
+      const env = await environmentRequestEvents(
+        ctx,
+        tx,
+        job.project_id as string,
+        job.workstation_id as string,
+        'bootstrap',
+      );
       await ctx.store.append(
         [
+          ...env,
           started,
           ev(job, 'BootstrapStepDone', {
             step: step.key,
@@ -258,38 +272,247 @@ async function advanceOnce(ctx: Ctx, jobId: string): Promise<Outcome> {
       );
       return { again: true };
     }
-    const envId = randomUUID();
-    let adopted: string | undefined;
-    let wsId = job.workstation_id as string;
-    try {
-      const r = await startRunIn(
-        ctx,
-        tx,
-        user,
-        { projectId: job.project_id as string, workstationId: wsId } as StartRunRequest,
-        { testPlan: plan, keep: true },
-        envId,
-      );
-      wsId = r.wsId;
-    } catch (e) {
-      const d = e instanceof HttpError ? (e.details as { envId?: string } | undefined) : undefined;
-      if (e instanceof HttpError && e.code === 'already_running' && d?.envId) adopted = d.envId;
-      else throw e;
-    }
-    await ensureCopyAddressIn(ctx, tx, {
-      orgId: job.org_id as string,
-      projectId: job.project_id as string,
-      kind: 'starter',
-      envId: adopted ?? envId,
-      workstationId: wsId,
-    });
-    await ctx.store.append(
-      [ev(job, 'BootstrapStepStarted', { step: step.key, attempt: step.attempt, envId: adopted ?? envId })],
-      { tx },
+    // the test copy waits for its own environment check: run.start goes only after it ended ready
+    const check = await environmentRequestEvents(
+      ctx,
+      tx,
+      job.project_id as string,
+      job.workstation_id as string,
+      'bootstrap_testcopy',
     );
-    if (!adopted) afterCommit(tx, () => deliver(ctx, [wsId]));
+    const requestId = requestIdOf(check);
+    if (requestId) {
+      await ctx.store.append(
+        [
+          ...check,
+          ev(job, 'BootstrapStepStarted', { step: step.key, attempt: step.attempt, envCheckId: requestId }),
+        ],
+        { tx },
+      );
+      afterCommit(tx, () => deliver(ctx, [job.workstation_id as string]));
+      return { again: false };
+    }
+    // no check can be sent (a runner too old for it is never held back): the copy starts as before
+    await startTestCopyIn(ctx, tx, job, step, user, plan);
     return { again: false };
   });
+}
+
+type TestCopyPlan = NonNullable<ReturnType<typeof runPlanForStarter>>;
+
+/** The test copy's run plan; `no_clone` while the computer has not reported its clone, null when nothing is started. */
+async function testCopyPlanOf(tx: Tx, job: Row): Promise<TestCopyPlan | null | 'no_clone'> {
+  const spec = specOf(job);
+  const repo = await one(
+    tx,
+    `SELECT pr.id, pr.name FROM project_repos pr
+       JOIN workstation_repos wr ON wr.project_repo_id = pr.id AND wr.workstation_id = $2
+      WHERE pr.project_id=$1 AND pr.removed_at IS NULL ORDER BY pr.name, pr.id LIMIT 1`,
+    [job.project_id, job.workstation_id],
+  );
+  if (!repo) return 'no_clone';
+  const starter = STARTERS.find((s) => s.id === spec.starter.id);
+  return starter ? runPlanForStarter(starter, repo.id as string, repoNameOf(spec)) : null;
+}
+
+/** The request id of the `env.ensure` the events queued, if they queued one. */
+const requestIdOf = (events: AppendInput[]): string | undefined => {
+  const e = events.find((x) => x.event.type === 'EnvironmentPrepareRequested');
+  return (e?.event.payload as { requestId?: string } | undefined)?.requestId;
+};
+
+/** Starts the setup's test copy (`run.start`), or adopts the one already running. */
+async function startTestCopyIn(
+  ctx: Ctx,
+  tx: Tx,
+  job: Row,
+  step: Pick<StepRow, 'key' | 'attempt'>,
+  user: AuthSession['user'],
+  plan: TestCopyPlan,
+): Promise<void> {
+  const envId = randomUUID();
+  let adopted: string | undefined;
+  let wsId = job.workstation_id as string;
+  try {
+    const r = await startRunIn(
+      ctx,
+      tx,
+      user,
+      { projectId: job.project_id as string, workstationId: wsId } as StartRunRequest,
+      { testPlan: plan, keep: true },
+      envId,
+    );
+    wsId = r.wsId;
+  } catch (e) {
+    const d = e instanceof HttpError ? (e.details as { envId?: string } | undefined) : undefined;
+    if (e instanceof HttpError && e.code === 'already_running' && d?.envId) adopted = d.envId;
+    else throw e;
+  }
+  await ensureCopyAddressIn(ctx, tx, {
+    orgId: job.org_id as string,
+    projectId: job.project_id as string,
+    kind: 'starter',
+    envId: adopted ?? envId,
+    workstationId: wsId,
+  });
+  await ctx.store.append(
+    [ev(job, 'BootstrapStepStarted', { step: step.key, attempt: step.attempt, envId: adopted ?? envId })],
+    { tx },
+  );
+  if (!adopted) afterCommit(tx, () => deliver(ctx, [wsId]));
+}
+
+/**
+ * The answer to the environment check a setup test copy waits for (called in the transaction of the answer). Ready
+ * starts the copy; a tool question on the Desk makes it wait for that exact item; a no, a failure or a question with
+ * nothing to answer fails the step with its reason. Any other check (stale, or not the one the step waits for) is left
+ * alone. Returns the job id when the step moved.
+ */
+export async function bootstrapEnvChecked(
+  ctx: Ctx,
+  tx: Tx,
+  projectId: string,
+  workstationId: string,
+  requestId: string,
+  report: Pick<EnvironmentReport, 'state'>,
+): Promise<string | null> {
+  const found = await one(
+    tx,
+    `SELECT j.id FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id = j.id AND s.step = 'testcopy'
+      WHERE j.project_id=$1 AND j.workstation_id=$2 AND j.state='running'
+        AND s.state='running' AND s.env_id IS NULL AND s.env_check_id=$3
+      LIMIT 1`,
+    [projectId, workstationId, requestId],
+  );
+  if (!found) return null;
+  const job = await one(tx, 'SELECT * FROM bootstrap_jobs WHERE id=$1 FOR UPDATE', [found.id]);
+  if (!job) return null;
+  const step = (await loadSteps(tx, job.id as string)).find((s) => s.key === 'testcopy');
+  if (!step || step.state !== 'running' || step.envId || step.envCheckId !== requestId) return null;
+  const fail = (code: BootstrapErrorCode, facts: BootstrapFacts) =>
+    ctx.store.append(
+      [ev(job, 'BootstrapStepFailed', { step: step.key, attempt: step.attempt, code, facts })],
+      {
+        tx,
+      },
+    );
+  if (report.state === 'ready') {
+    const plan = await testCopyPlanOf(tx, job);
+    if (!plan || plan === 'no_clone') {
+      await fail('start_failed', {});
+      return job.id as string;
+    }
+    try {
+      await startTestCopyIn(ctx, tx, job, step, await userOf(tx, job.started_by as string), plan);
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      const { code, facts } = mapHttp(e, step.key);
+      await fail(code, facts);
+    }
+    return job.id as string;
+  }
+  if (report.state === 'needs_access') {
+    const open = await rows(
+      tx,
+      `SELECT id, data FROM desk_items
+        WHERE kind='tool' AND status='open' AND project_id=$1 AND data->>'workstationId' = $2
+        ORDER BY created_at DESC`,
+      [projectId, workstationId],
+    );
+    const item = open[0];
+    if (item) {
+      const d = (item.data ?? {}) as { toolId?: string; toolVersion?: string };
+      await ctx.store.append(
+        [
+          ev(job, 'BootstrapStepNeedsYou', {
+            step: step.key,
+            attempt: step.attempt,
+            waitingOnDesk: open.length,
+            deskItemId: item.id,
+            ...(typeof d.toolId === 'string' ? { toolId: d.toolId.slice(0, 60) } : {}),
+            ...(typeof d.toolVersion === 'string' ? { toolVersion: d.toolVersion.slice(0, 40) } : {}),
+          }),
+        ],
+        { tx },
+      );
+      return job.id as string;
+    }
+    const declined = await lastDeclinedTool(tx, projectId, workstationId, await stepStartedAt(tx, job));
+    if (declined) {
+      await fail('env_tool_declined', declined);
+      return job.id as string;
+    }
+  }
+  if (report.state === 'preparing') return null;
+  await fail('env_not_ready', {});
+  return job.id as string;
+}
+
+async function stepStartedAt(tx: Tx, job: Row): Promise<Date | null> {
+  const r = await one(tx, `SELECT started_at FROM bootstrap_steps WHERE job_id=$1 AND step='testcopy'`, [
+    job.id,
+  ]);
+  return (r?.started_at as Date | null) ?? null;
+}
+
+/** The newest tool question of the project on the computer answered with no (or not answered) since `since`. */
+async function lastDeclinedTool(
+  tx: Tx,
+  projectId: string,
+  workstationId: string,
+  since: Date | null,
+): Promise<BootstrapFacts | null> {
+  const r = await one(
+    tx,
+    `SELECT data FROM desk_items
+      WHERE kind='tool' AND project_id=$1 AND data->>'workstationId' = $2 AND status <> 'open'
+        AND answer_option IS DISTINCT FROM 'approved'
+        AND ($3::timestamptz IS NULL OR answered_at >= $3::timestamptz)
+      ORDER BY answered_at DESC NULLS LAST LIMIT 1`,
+    [projectId, workstationId, since],
+  );
+  if (!r) return null;
+  return toolFacts(r.data);
+}
+
+const toolFacts = (data: unknown): BootstrapFacts => {
+  const d = (data ?? {}) as { toolId?: unknown; toolVersion?: unknown };
+  return {
+    ...(typeof d.toolId === 'string' ? { toolId: d.toolId.slice(0, 60) } : {}),
+    ...(typeof d.toolVersion === 'string' ? { toolVersion: d.toolVersion.slice(0, 40) } : {}),
+  };
+};
+
+/**
+ * A no on the Desk (or on the computer) to the tool a setup test copy waits for fails that step with the declined text.
+ * A yes needs nothing here: the check that follows it becomes the one the step waits for.
+ */
+export async function testCopyToolDeclinedIn(ctx: Ctx, tx: Tx, item: Row): Promise<void> {
+  const d = (item.data ?? {}) as { workstationId?: string };
+  if (!item.project_id || !d.workstationId) return;
+  const waiting = await rows(
+    tx,
+    `SELECT j.id FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id = j.id AND s.step = 'testcopy'
+      WHERE j.project_id=$1 AND j.workstation_id=$2 AND j.state='running' AND s.state='running'
+        AND s.env_id IS NULL AND (s.waiting_for->>'deskItemId' = $3 OR s.waiting_on_desk IS NOT NULL)`,
+    [item.project_id, d.workstationId, item.id],
+  );
+  for (const w of waiting) {
+    const job = await one(tx, 'SELECT * FROM bootstrap_jobs WHERE id=$1 FOR UPDATE', [w.id]);
+    const step = job ? (await loadSteps(tx, job.id as string)).find((s) => s.key === 'testcopy') : undefined;
+    if (!job || !step || step.state !== 'running') continue;
+    await ctx.store.append(
+      [
+        ev(job, 'BootstrapStepFailed', {
+          step: step.key,
+          attempt: step.attempt,
+          code: 'env_tool_declined',
+          facts: toolFacts(item.data),
+        }),
+      ],
+      { tx },
+    );
+  }
 }
 
 async function runServerStep(
@@ -490,7 +713,9 @@ export async function applyBootstrapStepResult(
     const commit = after.find((s) => s.key === 'commit');
     const ready =
       key === 'commit' || (key === 'repository' && (commit?.state === 'skipped' || commit?.state === 'done'));
-    if (ready) {
+    // the test copy sends its own check and waits for it; only without a test copy is the check sent here
+    const testcopy = after.find((s) => s.key === 'testcopy');
+    if (ready && testcopy?.state === 'skipped') {
       const events = await environmentRequestEvents(
         ctx,
         tx,
@@ -507,18 +732,18 @@ export async function applyBootstrapStepResult(
 
 /** Try again: only from failed. The step goes back to waiting with a new attempt, and the job carries on by itself. */
 /**
- * Retry after `tools_declined`: the computer forgets the declined (or unanswered) tools of this project first, so the
+ * Retry after `tools_declined` (or the test copy's `env_tool_declined`): the computer forgets the declined (or unanswered) tools of this project first, so the
  * re-sent step asks again instead of finding the old decline. Only to a runner with the tool manager; sent before the
  * step itself (same transaction, queued in order).
  */
 async function askToolsAgainIn(tx: Tx, job: Row, key: BootstrapStepKey): Promise<void> {
-  if (key !== 'tools' || !job.workstation_id || !job.project_id) return;
+  if ((key !== 'tools' && key !== 'testcopy') || !job.workstation_id || !job.project_id) return;
   const row = await one(
     tx,
     'SELECT error_code, started_at FROM bootstrap_steps WHERE job_id=$1 AND step=$2',
     [job.id, key],
   );
-  if (row?.error_code !== 'tools_declined') return;
+  if (row?.error_code !== (key === 'tools' ? 'tools_declined' : 'env_tool_declined')) return;
   if (!(await runnerHasToolManager(tx, job.workstation_id as string))) return;
   const declined = await rows<{ tool_id: string }>(
     tx,

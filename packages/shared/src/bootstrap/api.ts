@@ -12,7 +12,17 @@ export const BootstrapStepDtoSchema = z.object({
   mono: z.boolean(),
   notApplicable: z.boolean(),
   /** The drawn callout; only while the step is failed. */
-  error: z.object({ code: BootstrapErrorCodeSchema, title: z.string(), body: z.string() }).optional(),
+  error: z
+    .object({
+      code: BootstrapErrorCodeSchema,
+      title: z.string(),
+      body: z.string(),
+      /** Why the test copy failed: the failing step and its last output lines. */
+      output: z.object({ reason: z.string(), lines: z.array(z.string()) }).optional(),
+      /** An open Desk question that is the reason. */
+      deskItemId: z.uuid().optional(),
+    })
+    .optional(),
   /** The last failure ever recorded for the step, kept after a retry. */
   lastError: z.object({ code: BootstrapErrorCodeSchema, at: z.string() }).optional(),
   canRetry: z.boolean(),
@@ -21,7 +31,13 @@ export const BootstrapStepDtoSchema = z.object({
   note: z.string().optional(),
   needsYou: z
     .discriminatedUnion('kind', [
-      z.object({ kind: z.literal('desk'), count: z.number().int() }),
+      z.object({
+        kind: z.literal('desk'),
+        count: z.number().int(),
+        /** The exact Desk item, with the full sentence (the test copy waiting for a tool). */
+        deskItemId: z.uuid().optional(),
+        text: z.string().optional(),
+      }),
       z.object({ kind: z.literal('computer_offline'), computer: z.string() }),
     ])
     .optional(),
