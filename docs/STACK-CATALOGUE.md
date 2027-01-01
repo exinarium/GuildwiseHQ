@@ -102,8 +102,9 @@ AOM_STARTERS_ROOTS=/a:/b      # tool folders (default: the user-space toolchains
 
 The web-game starter has its own proof: the invented example game in `apps/runner/test/fixtures/web-game-example/`
 (pictures, a sound, saved progress and a library it loads from a CDN) goes through the starter and its whole check. It
-needs Node.js 24, the Android SDK with `platforms;android-37` at `ANDROID_HOME`, JDK 17 at `JAVA_HOME` and the npm,
-Google Maven and Gradle hosts.
+needs Node.js 24, the Android SDK with `platforms;android-37` at `ANDROID_HOME`, JDK 21 at `JAVA_HOME` (the Capacitor 9
+Android library compiles for Java 21; JDK 17 stops with `invalid source release: 21`) and the npm, Google Maven and Gradle
+hosts. Gradle's JVM does not read the `*_proxy` variables: behind a proxy, pass it with `JAVA_TOOL_OPTIONS`.
 
 ```
 AOM_WEB_GAME_REAL=1 AOM_WEB_GAME_NODE_BIN=/path/to/node-24/bin pnpm --filter @aom/runner exec vitest run test/web-game-real.test.ts

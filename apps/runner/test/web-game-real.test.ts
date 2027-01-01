@@ -20,7 +20,7 @@ import { tmp } from './helpers.ts';
 /**
  * The proof of the web-game starter (docs/STACK-CATALOGUE.md "capacitor-web-game"): the invented example game in
  * test/fixtures/web-game-example goes through the starter and its whole check on this computer. It needs the network
- * (packages, Gradle), Node.js 24, the Android SDK (ANDROID_HOME with platforms;android-37) and JDK 17 (JAVA_HOME), so it
+ * (packages, Gradle), Node.js 24, the Android SDK (ANDROID_HOME with platforms;android-37) and JDK 21 (JAVA_HOME), so it
  * runs only when AOM_WEB_GAME_REAL=1:
  *
  *   AOM_WEB_GAME_REAL=1 AOM_WEB_GAME_NODE_BIN=/path/to/node-24/bin pnpm --filter @aom/runner exec vitest run test/web-game-real.test.ts
