@@ -101,7 +101,8 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
           ))}
         </ul>
       )}
-      {open && w.kind === 'gate' && (
+      {/* only for who may read it: anyone else would be recorded as a refused opening by merely viewing the run */}
+      {open && w.kind === 'gate' && w.submissionReadable && (
         <div className="mt-3">
           <SubmissionPanel waitId={w.id} />
         </div>

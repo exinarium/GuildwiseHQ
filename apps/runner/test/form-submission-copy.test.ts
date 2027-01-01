@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  endFormSubmissionCopy,
   formSubmissionDir,
   removeFormSubmissionCopy,
   type SubmissionHttp,
+  startFormSubmissionCopy,
   syncFormSubmission,
 } from '../src/attachments/form-submission.ts';
 
@@ -94,5 +96,90 @@ describe('the form submission copy of a shift', () => {
     removeFormSubmissionCopy(dest);
     removeFormSubmissionCopy(dest);
     expect(existsSync(dest)).toBe(false);
+  });
+});
+
+describe('the copy at the start and end of a shift', () => {
+  const BRIEF = { files: [{ fileId: 'a'.repeat(32) }] };
+  const start = (over: Partial<Parameters<typeof startFormSubmissionCopy>[0]>) => {
+    const warns: string[] = [];
+    const agentTmp = tmp();
+    const h = http();
+    const run = startFormSubmissionCopy({
+      agentTmp,
+      shiftId: 's1',
+      kind: 'card',
+      formSubmission: BRIEF,
+      http: h,
+      warn: (m) => warns.push(m),
+      ...over,
+    });
+    return { run, agentTmp, h, warns };
+  };
+
+  it('a card shift whose brief names the submission gets the copy; the end of the shift removes it', async () => {
+    const s = start({});
+    const text = await s.run;
+    expect(text).toContain('Files from outside');
+    expect(s.h.calls).toEqual(['answers:s1', `file:${'a'.repeat(32)}:s1`]);
+    const dir = formSubmissionDir(s.agentTmp);
+    expect(existsSync(join(dir, 'files', 'CV-1.pdf'))).toBe(true);
+    endFormSubmissionCopy(s.agentTmp);
+    expect(existsSync(dir)).toBe(false);
+    // ending twice (or a shift that never had one) is harmless
+    endFormSubmissionCopy(s.agentTmp);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('no copy and no server call when the brief has no submission, for a chat shift, or without a server connection', async () => {
+    for (const over of [
+      { formSubmission: undefined },
+      { kind: 'chat' },
+      { kind: 'ceo', formSubmission: BRIEF },
+      { http: undefined },
+    ]) {
+      const s = start(over);
+      expect(await s.run).toBe('');
+      expect(s.h.calls).toEqual([]);
+      expect(existsSync(formSubmissionDir(s.agentTmp))).toBe(false);
+    }
+  });
+
+  it('a leftover of a crashed shift is removed even when this shift gets no copy', async () => {
+    const agentTmp = tmp();
+    const dir = formSubmissionDir(agentTmp);
+    mkdirSync(join(dir, 'files'), { recursive: true });
+    writeFileSync(join(dir, 'files', 'old.pdf'), 'stale');
+    const h = http();
+    const text = await startFormSubmissionCopy({
+      agentTmp,
+      shiftId: 's2',
+      kind: 'card',
+      formSubmission: undefined,
+      http: h,
+      warn: () => {},
+    });
+    expect(text).toBe('');
+    expect(h.calls).toEqual([]);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('a failed copy is logged by field and the shift starts without it', async () => {
+    const s = start({ http: http({ failFile: true }) });
+    const text = await s.run;
+    expect(s.warns).toHaveLength(1);
+    expect(s.warns[0]).toMatch(/^form submission file not copied: field cv: /);
+    expect(s.warns.join(' ')).not.toContain('my cv');
+    expect(existsSync(join(formSubmissionDir(s.agentTmp), 'files', 'CV-1.pdf'))).toBe(false);
+    expect(text).not.toContain(HIDDEN);
+    const broken: SubmissionHttp = {
+      submissionAnswers: async () => {
+        throw new Error('HTTP 503');
+      },
+      submissionFile: async () => ({ bytes: PDF, sha256: null }),
+    };
+    const b = start({ http: broken });
+    expect(await b.run).toBe('');
+    expect(b.warns).toEqual(['form submission file not copied: the form submission could not be copied']);
   });
 });

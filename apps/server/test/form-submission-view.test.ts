@@ -3,9 +3,11 @@ import fs, { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { STORAGE_CHUNK_BYTES } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { gateSubmission, submissionFileId } from '../src/form-submissions/access.ts';
+import { sweepJourneys } from '../src/commands/journey-runtime.ts';
+import { briefFormSubmission, gateSubmission, submissionFileId } from '../src/form-submissions/access.ts';
 import { downloadName } from '../src/form-submissions/routes.ts';
 import { journeyTick } from '../src/journeys/tick.ts';
+import { buildBrief } from '../src/runner-gateway/brief.ts';
 import { q } from './helpers/db.ts';
 import { addMember } from './helpers/members.ts';
 import { PDF, PNG, sha, usePublicFormsWorld } from './helpers/public-forms.ts';
@@ -119,7 +121,30 @@ const setup = async () => {
   );
 };
 
-const createJourney = async (formId: string) =>
+/** A user of the world's organization (not another org), an active project manager (not a project owner). */
+async function sameOrgMember(label: string) {
+  const u = await pf.w.t.userSession(`${label}-${randomUUID().slice(0, 6)}@example.test`);
+  await pf.w.t.addOrgMember(pf.orgId, u.id, 'member');
+  await q(
+    `INSERT INTO project_members (project_id, user_id, role, status, joined_at, direct, org_grant)
+     VALUES ($1,$2,'manager','active',now(),true,false) ON CONFLICT DO NOTHING`,
+    [pf.w.projectId, u.id],
+  );
+  const headers = { 'x-aom-org': pf.orgId };
+  return {
+    ...u,
+    get: (url: string) => pf.w.t.req('GET', url, { cookie: u.cookie, headers }),
+    fget: (url: string) => pf.get(url, { cookie: u.cookie, ...headers }),
+    decide: (waitId: string, decision: 'approved' | 'rejected') =>
+      pf.w.t.req('POST', `/api/journey-gates/${waitId}/decide`, {
+        cookie: u.cookie,
+        headers,
+        body: { decision },
+      }),
+  };
+}
+
+const createJourney = async (formId: string, approver: unknown = { kind: 'project_owner' }) =>
   (
     await ok<any>(
       pf.api('POST', '/api/journeys', {
@@ -137,7 +162,7 @@ const createJourney = async (formId: string) =>
               duration: { amount: 2, unit: 'days' },
               onTimeout: { action: 'escalate' },
             },
-            { kind: 'gate', id: 'g', label: 'Decide', approver: { kind: 'project_owner' }, question: 'OK?' },
+            { kind: 'gate', id: 'g', label: 'Decide', approver, question: 'OK?' },
             { kind: 'wait', id: 'yes', label: 'yes' },
           ],
           handoffs: [
@@ -152,10 +177,10 @@ const createJourney = async (formId: string) =>
   ).id as string;
 
 /** A published form that starts a journey, one submission with a PDF and a PNG, and the gate it reached. */
-async function gateRun() {
+async function gateRun(approver?: unknown) {
   await setup();
   const { formId, publicId } = await pf.published(pf.definition('Intake form'));
-  const j = await createJourney(formId);
+  const j = await createJourney(formId, approver);
   await ok(pf.api('PUT', `/api/forms/${formId}/start-target`, { kind: 'journey', journeyId: j }));
   const s = await pf.submit(publicId, { full_name: MARKER }, [
     { field: 'id_copy', name: `${NAME_MARKER}.pdf`, bytes: PDF },
@@ -324,6 +349,57 @@ describe('the submission at a gate', () => {
     expect(denied).toMatchObject({ denied: 'refused', submissionId: g.sid });
   });
 
+  it('a member of the same organization who may not decide gets the same 404 over HTTP, and each refusal is recorded', async () => {
+    const g = await gateRun();
+    const dto = await ok<any>(get(`/api/journey-gates/${g.waitId}/submission`, pf.w.owner.cookie));
+    const m = await sameOrgMember('colleague');
+    const before = (await openings(g.instanceId)).length;
+    const list = await m.get(`/api/journey-gates/${g.waitId}/submission`);
+    const file = await m.fget(
+      `/api/journey-gates/${g.waitId}/submission/files/${dto.files[0].fileId}?mode=view`,
+    );
+    const download = await m.fget(
+      `/api/journey-gates/${g.waitId}/submission/files/${dto.files[1].fileId}?mode=download`,
+    );
+    const missing = await m.get(`/api/journey-gates/${randomUUID()}/submission`);
+    const bodies = [list.body, file.json, download.json, missing.body];
+    for (const [i, r] of [list, file, download, missing].entries()) {
+      expect(r.status).toBe(404);
+      expect(bodies[i]).toEqual({ error: { code: 'not_found', message: 'Not found.' } });
+    }
+    const after = (await openings(g.instanceId)).slice(before);
+    expect(after.map((o) => [o.action, o.outcome, o.actor_id])).toEqual([
+      ['list', 'refused', m.id],
+      ['view', 'refused', m.id],
+      ['download', 'refused', m.id],
+    ]);
+    // a refusal carries ids only: no file id for a file the caller was not allowed to know about
+    expect(after.every((o) => o.file_id === null)).toBe(true);
+    expect(after.map((o) => JSON.stringify(o)).join('\n')).not.toContain(MARKER);
+  });
+
+  it('the run page marks the gate readable only for its approver and project owners, and a plain look records nothing', async () => {
+    const approver = await sameOrgMember('gate-approver');
+    const g = await gateRun({ kind: 'member', userId: approver.id });
+    const other = await sameOrgMember('onlooker');
+    const before = (await openings(g.instanceId)).length;
+    const gateOf = (r: any) => r.body.waits.find((w: any) => w.id === g.waitId);
+    const url = `/api/journey-instances/${g.instanceId}/waits`;
+    expect(gateOf(await get(url, pf.w.owner.cookie)).submissionReadable).toBe(true);
+    expect(gateOf(await approver.get(url)).submissionReadable).toBe(true);
+    const seen = await other.get(url);
+    expect(seen.status).toBe(200);
+    expect(gateOf(seen).submissionReadable).toBe(false);
+    // the form wait is never readable, and listing the waits is no opening
+    expect(
+      seen.body.waits.filter((w: any) => w.kind !== 'gate').every((w: any) => !w.submissionReadable),
+    ).toBe(true);
+    expect((await openings(g.instanceId)).length).toBe(before);
+    // once decided, not even the owner gets the panel on the run page
+    await ok(approver.decide(g.waitId, 'approved'));
+    expect(gateOf(await get(url, pf.w.owner.cookie)).submissionReadable).toBe(false);
+  });
+
   it('without a session every address gets 401, existing or not', async () => {
     const g = await gateRun();
     expect((await get(`/api/journey-gates/${g.waitId}/submission`)).status).toBe(401);
@@ -451,19 +527,38 @@ describe('the submission at a gate', () => {
   });
 
   it('after the decision the approver no longer sees it; a project owner still does, and sees the Opened list', async () => {
-    const g = await gateRun();
-    await ok(
-      pf.w.t.req('POST', `/api/journey-gates/${g.waitId}/decide`, {
-        cookie: pf.w.owner.cookie,
-        body: { decision: 'rejected' },
-      }),
-    );
+    const approver = await sameOrgMember('approver');
+    const g = await gateRun({ kind: 'member', userId: approver.id });
+    // the named approver (not a project owner) sees it while the gate is open
+    const open = await approver.get(`/api/journey-gates/${g.waitId}/submission`);
+    expect(open.status).toBe(200);
+    expect(open.body.submissionId).toBe(g.sid);
+    await ok(approver.decide(g.waitId, 'rejected'));
+    // and gets the same 404 once it is decided, recorded as a refusal
+    const after = await approver.get(`/api/journey-gates/${g.waitId}/submission`);
+    expect(after.status).toBe(404);
+    expect(after.body).toEqual({ error: { code: 'not_found', message: 'Not found.' } });
+    expect((await openings(g.instanceId)).at(-1)).toMatchObject({
+      actor_id: approver.id,
+      action: 'list',
+      outcome: 'refused',
+    });
     // the owner is a project owner: still allowed
     await ok(get(`/api/journey-gates/${g.waitId}/submission`, pf.w.owner.cookie));
     const list = await ok<any>(
       get(`/api/journey-instances/${g.instanceId}/submission-openings`, pf.w.owner.cookie),
     );
-    expect(list.openings[0]).toMatchObject({ actorKind: 'member', action: 'list', outcome: 'ok' });
+    expect(list.openings[0]).toMatchObject({
+      actorKind: 'member',
+      actorId: pf.w.owner.id,
+      action: 'list',
+      outcome: 'ok',
+    });
+    expect(list.openings.map((o: any) => [o.actorId, o.outcome])).toContainEqual([approver.id, 'refused']);
+    // neither the former approver nor a shared member sees the list of openings
+    expect((await approver.get(`/api/journey-instances/${g.instanceId}/submission-openings`)).status).toBe(
+      404,
+    );
     const m = await addMember(pf.w, 'nosy');
     expect((await get(`/api/journey-instances/${g.instanceId}/submission-openings`, m.cookie)).status).toBe(
       404,
@@ -516,9 +611,217 @@ describe('download name', () => {
   });
 });
 
+/**
+ * A form-started run whose first step after the form is a workflow step (with or without `readsSubmission`), its step
+ * card, and a running shift of this workstation on that card.
+ */
+async function readingRun(readsSubmission: boolean | undefined) {
+  await setup();
+  const { formId, publicId } = await pf.published(pf.definition('Reading form'));
+  const wf = (
+    await q('SELECT workflow_key FROM project_workflows WHERE project_id=$1 AND is_primary', [pf.w.projectId])
+  )[0]!.workflow_key as string;
+  const journeyId = (
+    await ok<any>(
+      pf.api('POST', '/api/journeys', {
+        projectId: pf.w.projectId,
+        definition: {
+          name: 'Reading',
+          recordType: 'client',
+          firstStepId: 'apply',
+          steps: [
+            {
+              kind: 'wait',
+              id: 'apply',
+              label: 'apply',
+              waitFor: { kind: 'form', formId, purpose: 'answers', send: { via: 'desk' } },
+              duration: { amount: 2, unit: 'days' },
+              onTimeout: { action: 'escalate' },
+            },
+            {
+              kind: 'workflow',
+              id: 'read',
+              label: 'Read',
+              workflowKey: wf,
+              ...(readsSubmission === undefined ? {} : { readsSubmission }),
+            },
+          ],
+          handoffs: [{ id: 'h1', from: 'apply', on: 'done', to: 'read' }],
+        },
+      }),
+      201,
+    )
+  ).id as string;
+  await ok(pf.api('PUT', `/api/forms/${formId}/start-target`, { kind: 'journey', journeyId }));
+  const s = await pf.submit(publicId, { full_name: MARKER }, [
+    { field: 'id_copy', name: `${NAME_MARKER}.pdf`, bytes: PDF },
+    { field: 'photo', name: 'me.png', bytes: PNG },
+  ]);
+  expect(s.complete?.status).toBe(200);
+  const inst = await until(
+    async () =>
+      ((
+        await q(`SELECT * FROM form_starts WHERE submission_id=$1 AND status='started'`, [s.sid])
+      )[0] as any) ?? false,
+    5000,
+    'start',
+  );
+  const run = await until(
+    async () => {
+      await journeyTick(ctx(), { projectId: pf.w.projectId });
+      await sweepJourneys(ctx());
+      return (
+        ((
+          await q(
+            `SELECT * FROM journey_step_runs WHERE instance_id=$1 AND step_id='read' AND card_id IS NOT NULL`,
+            [inst.instance_id],
+          )
+        )[0] as any) ?? false
+      );
+    },
+    5000,
+    'step card',
+  );
+  const agent = (await q(`SELECT id FROM agents WHERE status='active' LIMIT 1`))[0] as any;
+  const shiftId = randomUUID();
+  await q(
+    `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, status, runtime, model, started_at)
+     SELECT $1, w.user_id, $2, w.id, $3, 'card', 'running', 'mock', 'mock', now() FROM workstations w WHERE w.id=$4`,
+    [shiftId, agent.id, run.card_id, pf.w.workstationId],
+  );
+  return {
+    sid: s.sid as string,
+    instanceId: inst.instance_id as string,
+    cardId: run.card_id as string,
+    shiftId,
+    agentId: agent.id as string,
+  };
+}
+
 describe('the agent copy routes', () => {
   const runnerGet = (url: string, token?: string) =>
     pf.w.t.req('GET', url, token ? { headers: { authorization: `Bearer ${token}` } } : {});
+  const NOT_FOUND_BODY = { error: { code: 'not_found', message: 'Not found.' } };
+
+  it('give the shift of a reading step the answers and the bytes with their hash, each recorded as an agent copy', async () => {
+    const r = await readingRun(true);
+    const fileId = submissionFileId(r.sid, 0, sha(PDF));
+    const a = await ok<any>(runnerGet(`/api/runner/submission/answers?shift=${r.shiftId}`, pf.w.runnerToken));
+    expect(a.answers.state).toBe('ok');
+    expect(a.answers.items.find((x: any) => x.fieldId === 'full_name')).toMatchObject({ value: MARKER });
+    expect(a.files.map((f: any) => f.fileId)).toEqual([fileId, submissionFileId(r.sid, 1, sha(PNG))]);
+    expect(a.files[0]).toMatchObject({
+      contentType: 'application/pdf',
+      size: PDF.length,
+      scan: 'not_scanned',
+    });
+
+    const f = await pf.get(`/api/runner/submission/files/${fileId}?shift=${r.shiftId}`, {
+      authorization: `Bearer ${pf.w.runnerToken}`,
+    });
+    expect(f.status).toBe(200);
+    expect(f.headers['x-content-sha256']).toBe(sha(PDF));
+    expect(f.headers['content-type']).toBe('application/octet-stream');
+    expect(f.headers['content-disposition']).toMatch(/^attachment;/);
+    expect(Buffer.from(f.text).equals(PDF)).toBe(true);
+
+    const o = (await openings(r.instanceId)).filter((x) => x.action === 'agent_copy');
+    expect(o).toHaveLength(2);
+    expect(o[0]).toMatchObject({
+      outcome: 'ok',
+      actor_kind: 'agent',
+      actor_id: r.agentId,
+      shift_id: r.shiftId,
+      submission_id: r.sid,
+      file_id: null,
+    });
+    expect(o[1]).toMatchObject({ outcome: 'ok', shift_id: r.shiftId, file_id: fileId, field_id: 'id_copy' });
+    const rowsText = o.map((x) => JSON.stringify(x)).join('\n');
+    expect(rowsText).not.toContain(MARKER);
+    expect(rowsText).not.toContain(NAME_MARKER);
+  });
+
+  it('give the same 404 to the shift of a step without the flag or with it off, and to a shift on any other card', async () => {
+    for (const flag of [undefined, false] as const) {
+      const r = await readingRun(flag);
+      const opens = reader.opens;
+      const a = await runnerGet(`/api/runner/submission/answers?shift=${r.shiftId}`, pf.w.runnerToken);
+      const f = await runnerGet(
+        `/api/runner/submission/files/${submissionFileId(r.sid, 0, sha(PDF))}?shift=${r.shiftId}`,
+        pf.w.runnerToken,
+      );
+      for (const x of [a, f]) {
+        expect(x.status).toBe(404);
+        expect(x.body).toEqual(NOT_FOUND_BODY);
+      }
+      expect(reader.opens).toBe(opens);
+      expect((await openings(r.instanceId)).some((o) => o.action === 'agent_copy')).toBe(false);
+    }
+    // a shift of this workstation on a card that is no journey step (the run's gate has no card of its own)
+    const on = await readingRun(true);
+    const wf = (
+      await q('SELECT workflow_key FROM project_workflows WHERE project_id=$1 AND is_primary', [
+        pf.w.projectId,
+      ])
+    )[0]!.workflow_key as string;
+    const other = await ok<any>(
+      pf.api('POST', '/api/cards', {
+        projectId: pf.w.projectId,
+        title: 'Plain card',
+        cardType: 'support',
+        fields: {},
+        specify: true,
+        workflowKey: wf,
+      }),
+      201,
+    );
+    const shiftId = randomUUID();
+    await q(
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, status, runtime, model, started_at)
+       SELECT $1, w.user_id, $2, w.id, $3, 'card', 'running', 'mock', 'mock', now() FROM workstations w WHERE w.id=$4`,
+      [shiftId, on.agentId, other.id, pf.w.workstationId],
+    );
+    const x = await runnerGet(`/api/runner/submission/answers?shift=${shiftId}`, pf.w.runnerToken);
+    expect(x.status).toBe(404);
+    expect(x.body).toEqual(NOT_FOUND_BODY);
+    // the reading shift once it ended
+    await q(`UPDATE shifts SET status='ended', ended_at=now() WHERE id=$1`, [on.shiftId]);
+    const ended = await runnerGet(`/api/runner/submission/answers?shift=${on.shiftId}`, pf.w.runnerToken);
+    expect(ended.status).toBe(404);
+    expect(ended.body).toEqual(NOT_FOUND_BODY);
+  });
+
+  it('the brief names the submission (ids, labels, types, sizes) only for the step card of a reading step', async () => {
+    const on = await readingRun(true);
+    const off = await readingRun(false);
+    const shiftOf = (id: string, cardId: string, agentId: string) =>
+      ({ id, kind: 'card', card_id: cardId, agent_id: agentId, stage: 'build' }) as any;
+    const b = (await buildBrief(ctx(), shiftOf(on.shiftId, on.cardId, on.agentId)))!;
+    expect(b.card.formSubmission).toEqual({
+      files: [
+        {
+          fileId: submissionFileId(on.sid, 0, sha(PDF)),
+          label: 'ID copy',
+          contentType: 'application/pdf',
+          size: PDF.length,
+          scan: 'not_scanned',
+        },
+        {
+          fileId: submissionFileId(on.sid, 1, sha(PNG)),
+          label: expect.any(String),
+          contentType: 'image/png',
+          size: PNG.length,
+          scan: 'not_scanned',
+        },
+      ],
+    });
+    expect(JSON.stringify(b)).not.toContain(MARKER);
+    expect(JSON.stringify(b)).not.toContain(NAME_MARKER);
+    const n = (await buildBrief(ctx(), shiftOf(off.shiftId, off.cardId, off.agentId)))!;
+    expect(n.card.formSubmission).toBeUndefined();
+    expect(await briefFormSubmission(ctx().pool, off.cardId)).toBeUndefined();
+    expect(await briefFormSubmission(ctx().pool, randomUUID())).toBeUndefined();
+  });
 
   it('refuse without a runner token, and give the same 404 for a shift that is not a reading step', async () => {
     const g = await gateRun();

@@ -222,6 +222,8 @@ export interface InstanceWait {
     linkSentAt: string | null;
     linkExpiresAt: string | null;
   };
+  /** An open gate of a form-started run whose submission this viewer may read (its approver or a project owner). */
+  submissionReadable?: boolean;
 }
 export interface InstanceCall {
   id: string;

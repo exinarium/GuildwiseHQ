@@ -129,11 +129,7 @@ import {
 } from '../adapters/sandbox-placeholders.ts';
 import type { RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../adapters/types.ts';
 import { FILE_ROOTS_UNAVAILABLE } from '../aom/file-read.ts';
-import {
-  formSubmissionDir,
-  removeFormSubmissionCopy,
-  syncFormSubmission,
-} from '../attachments/form-submission.ts';
+import { endFormSubmissionCopy, startFormSubmissionCopy } from '../attachments/form-submission.ts';
 import {
   attachFileFromAgent,
   cardAttachmentsDir,
@@ -1942,7 +1938,7 @@ export class ShiftSupervisor {
       shift.releaseTmp?.();
       if (shift.sandbox) {
         // the read-only copy of a form submission lasts this shift only (its folders are made writable to remove it)
-        removeFormSubmissionCopy(formSubmissionDir(shift.sandbox.tmp));
+        endFormSubmissionCopy(shift.sandbox.tmp);
         await cleanAgentTmp(shift.sandbox.tmp);
         // scratch retention: age and size limits (a no-op while another shift or chat of the agent runs)
         const sb = shift.sandbox;
@@ -3425,17 +3421,15 @@ export class ShiftSupervisor {
     }
     // The form submission of the run, when the journey step may read it: a read-only copy for this shift only, listed in
     // untrusted blocks (never its content). A leftover of a crashed shift is removed first; the copy goes at the end.
-    const submissionDir = formSubmissionDir(sandbox.tmp);
-    removeFormSubmissionCopy(submissionDir);
-    if (msg.kind === 'card' && this.deps.http && msg.brief.card.formSubmission) {
-      const copy = await syncFormSubmission({
-        dest: submissionDir,
-        shiftId: msg.shiftId,
-        http: this.deps.http,
-      }).catch(() => ({ text: '', copied: 0, errors: ['the form submission could not be copied'] }));
-      for (const e of copy.errors) this.log.warn(`form submission file not copied: ${e}`);
-      if (copy.text) texts.instructions += `\n${copy.text}\n`;
-    }
+    const submissionText = await startFormSubmissionCopy({
+      agentTmp: sandbox.tmp,
+      shiftId: msg.shiftId,
+      kind: msg.kind,
+      formSubmission: msg.kind === 'card' ? msg.brief.card.formSubmission : undefined,
+      http: this.deps.http,
+      warn: (m) => this.log.warn(m),
+    });
+    if (submissionText) texts.instructions += `\n${submissionText}\n`;
     // The project's code graph: a short, fenced "Graph context" for the card's own words (the holdout arm gets none).
     if (msg.kind === 'card') {
       const card = (s.brief ?? msg.brief).card;

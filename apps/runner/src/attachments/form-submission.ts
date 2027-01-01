@@ -104,3 +104,33 @@ export async function syncFormSubmission(opts: {
   lockDown(dest, 0o555);
   return { text: renderFormSubmissionCopy(dest, files, answers), copied: files.length, errors };
 }
+
+/**
+ * The start of a shift: a leftover copy of a crashed shift is removed, then a fresh copy is made only for a card shift
+ * whose brief says its journey step may read the form submission (and only when the runner can reach the server).
+ * Returns the prompt text ('' when nothing was copied); failures are logged by field, never thrown.
+ */
+export async function startFormSubmissionCopy(opts: {
+  agentTmp: string;
+  shiftId: string;
+  kind: string;
+  formSubmission: unknown;
+  http: SubmissionHttp | undefined;
+  warn: (message: string) => void;
+}): Promise<string> {
+  const dest = formSubmissionDir(opts.agentTmp);
+  removeFormSubmissionCopy(dest);
+  if (opts.kind !== 'card' || !opts.http || !opts.formSubmission) return '';
+  const copy = await syncFormSubmission({ dest, shiftId: opts.shiftId, http: opts.http }).catch(() => ({
+    text: '',
+    copied: 0,
+    errors: ['the form submission could not be copied'],
+  }));
+  for (const e of copy.errors) opts.warn(`form submission file not copied: ${e}`);
+  return copy.text;
+}
+
+/** The end of a shift, whatever its outcome: the read-only copy lasts this shift only. */
+export function endFormSubmissionCopy(agentTmp: string): void {
+  removeFormSubmissionCopy(formSubmissionDir(agentTmp));
+}
