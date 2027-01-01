@@ -1,4 +1,4 @@
-import { formatBytes, MAX_ATTACHMENT_BYTES } from '@aom/shared';
+import { ATTACHMENT_ACCEPT, formatBytes, MAX_ATTACHMENT_BYTES } from '@aom/shared';
 import { Paperclip, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Button, Panel } from './ui.tsx';
@@ -27,7 +27,7 @@ export function NewCardFiles({ files, onChange }: { files: File[]; onChange: (fi
         id={id}
         type="file"
         multiple
-        accept="image/*,application/*,text/*,audio/*,video/*"
+        accept={ATTACHMENT_ACCEPT}
         className="sr-only"
         aria-label="Add files to the new card"
         data-testid="new-card-file-input"

@@ -165,6 +165,12 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     table: 'app_drafts',
     restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
   },
+  // Web-game uploads (migration 3087): the uploader's checked files until a project uses them; kept over a rebuild.
+  {
+    table: 'game_uploads',
+    restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
+  },
+  { table: 'game_upload_parts', restoreWhere: 'upload_id IN (SELECT id FROM game_uploads)' },
   // What a runner found when it read a repository (migration 3052): operational, written by the runner's answer.
   {
     table: 'repo_inspections',

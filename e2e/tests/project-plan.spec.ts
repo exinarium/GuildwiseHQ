@@ -112,9 +112,10 @@ test('empty state: the Projects page offers "Start your first project" and /new 
   await expect(page).toHaveURL(/\/new$/);
   await expect(page.getByRole('heading', { name: 'What do you want to build?' })).toBeVisible();
   await expect(page.getByText('Or start from')).toBeVisible();
-  // eight starting points and "I already have code" (B6)
-  await expect(page.getByTestId('plan-tiles').getByRole('button')).toHaveCount(9);
+  // eight starting points, "I already have code" (B6) and "I already have it as a web page" (APP-4 S1)
+  await expect(page.getByTestId('plan-tiles').getByRole('button')).toHaveCount(10);
   await expect(page.getByTestId('plan-tile-existing-code')).toHaveText('I already have code');
+  await expect(page.getByTestId('plan-tile-web-game')).toHaveText('I already have it as a web page');
   await expect(page.getByTestId('plan-draft')).toBeDisabled();
 });
 
@@ -690,7 +691,7 @@ test('the plan screen warns when the open crew is larger than the seats the AI p
 // ---- A starting point from the stack catalogue (B4 follow-up) ----
 test('a stack picked from the catalogue gives a plan through the same screen, built by code, and Edit keeps the starter', async () => {
   await page.goto('/new');
-  await expect(page.getByTestId('plan-tiles').getByRole('button')).toHaveCount(9);
+  await expect(page.getByTestId('plan-tiles').getByRole('button')).toHaveCount(10);
   const pick = page.getByTestId('plan-pick-stack');
   await expect(pick).toHaveText('Start from a stack');
   // reachable from the keyboard

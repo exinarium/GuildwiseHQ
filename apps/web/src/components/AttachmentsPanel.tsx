@@ -1,4 +1,4 @@
-import { type CardAttachmentDto, formatBytes, MAX_ATTACHMENT_BYTES } from '@aom/shared';
+import { ATTACHMENT_ACCEPT, type CardAttachmentDto, formatBytes, MAX_ATTACHMENT_BYTES } from '@aom/shared';
 import { Download, FileText, Paperclip, Trash2 } from 'lucide-react';
 import { type DragEvent, useId, useRef, useState } from 'react';
 import { attachmentUrl, useRemoveAttachment, useUploadAttachments } from '../api/queries/attachments.ts';
@@ -61,7 +61,7 @@ export function AttachmentsPanel({
               id={inputId}
               type="file"
               multiple
-              accept="image/*,application/*,text/*,audio/*,video/*"
+              accept={ATTACHMENT_ACCEPT}
               className="sr-only"
               data-testid="attachment-input"
               aria-label="Add files to this card"
