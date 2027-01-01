@@ -5,10 +5,9 @@ CREATE TABLE IF NOT EXISTS game_upload_projects (
   upload_id   uuid NOT NULL REFERENCES game_uploads(id) ON DELETE CASCADE,
   game_index  int  NULL,
   project_id  uuid NOT NULL,
-  job_id      uuid NOT NULL,
+  job_id      uuid PRIMARY KEY,
   commit_sha  text NULL,
   created_at  timestamptz NOT NULL,
   UNIQUE (upload_id, game_index)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS game_upload_projects_one_app ON game_upload_projects (upload_id) WHERE game_index IS NULL;
-CREATE INDEX IF NOT EXISTS game_upload_projects_job ON game_upload_projects (job_id);
