@@ -25,15 +25,34 @@ import { tmp } from './helpers.ts';
  *
  *   AOM_WEB_GAME_REAL=1 AOM_WEB_GAME_NODE_BIN=/path/to/node-24/bin pnpm --filter @aom/runner exec vitest run test/web-game-real.test.ts
  *   AOM_WEB_GAME_OUT=/some/dir   (optional: the summary, the APK and the screenshots are copied there)
+ *
+ * GRADLE_USER_HOME (where the Gradle wrapper finds its distribution) and PLAYWRIGHT_BROWSERS_PATH are passed on from the
+ * starting environment, because each test runs with a HOME of its own.
  */
 const enabled = process.env.AOM_WEB_GAME_REAL === '1';
 const nodeBin = process.env.AOM_WEB_GAME_NODE_BIN ?? '';
 const fixture = join(import.meta.dirname, 'fixtures', 'web-game-example');
 
 const path = () => [nodeBin, process.env.PATH ?? ''].filter(Boolean).join(delimiter);
+/**
+ * The test setup gives every test its own HOME, so the tool folders that would otherwise be found under the real HOME
+ * (the Gradle distributions, the browsers) are passed on from the environment the test was started with.
+ */
+export const TOOL_VARS = [
+  'GRADLE_USER_HOME',
+  'ANDROID_HOME',
+  'ANDROID_SDK_ROOT',
+  'JAVA_HOME',
+  'PLAYWRIGHT_BROWSERS_PATH',
+] as const;
+export function toolEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(TOOL_VARS.flatMap((k) => (env[k] ? [[k, env[k] as string]] : [])));
+}
+const tools = toolEnv(process.env);
 /** The starter's commands run with Node.js 24 first on PATH; a step's own env is kept. */
 const exec: Executor = {
-  run: (cmd, args, opts = {}) => realExecutor.run(cmd, args, { ...opts, env: { ...opts.env, PATH: path() } }),
+  run: (cmd, args, opts = {}) =>
+    realExecutor.run(cmd, args, { ...opts, env: { ...tools, ...opts.env, PATH: path() } }),
 };
 
 function sh(cmd: string, args: string[], cwd: string, timeoutMs = 20 * 60_000) {
@@ -41,7 +60,7 @@ function sh(cmd: string, args: string[], cwd: string, timeoutMs = 20 * 60_000) {
     cwd,
     encoding: 'utf8',
     timeout: timeoutMs,
-    env: { ...process.env, PATH: path(), CI: '1', CAP_TELEMETRY_DISABLED: '1' },
+    env: { ...process.env, ...tools, PATH: path(), CI: '1', CAP_TELEMETRY_DISABLED: '1' },
     maxBuffer: 64 * 1024 * 1024,
   });
   return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
@@ -53,6 +72,27 @@ function walk(dir: string): string[] {
     return statSync(f).isDirectory() ? walk(f) : [f];
   });
 }
+
+describe('the tool folders of the proof', () => {
+  it('passes on the Gradle home, the Android SDK, the JDK and the browsers, and nothing else', () => {
+    expect(
+      toolEnv({
+        GRADLE_USER_HOME: '/g',
+        ANDROID_HOME: '/a',
+        JAVA_HOME: '/j',
+        PLAYWRIGHT_BROWSERS_PATH: '/p',
+        HOME: '/h',
+        SECRET: 's',
+        ANDROID_SDK_ROOT: '',
+      }),
+    ).toEqual({
+      GRADLE_USER_HOME: '/g',
+      ANDROID_HOME: '/a',
+      JAVA_HOME: '/j',
+      PLAYWRIGHT_BROWSERS_PATH: '/p',
+    });
+  });
+});
 
 describe.skipIf(!enabled).sequential('the example game goes through the web-game starter', () => {
   it(
