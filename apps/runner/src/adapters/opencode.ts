@@ -86,6 +86,9 @@ import {
   withWriteScope,
 } from '../sandbox/path-limited.ts';
 import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
+import type { probeAgentBoxWrites, ProbeDirs } from '../sandbox/agent-box-probe.ts';
+import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
+import { runtimeWriteCheck } from '../sandbox/runtime-write-check.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
@@ -689,6 +692,10 @@ export interface OpencodeHost {
   guardShellProbe?: () => string | null;
   /** Test hook: runs right after the outer box's toolchain writer entry is added, before the pins are read. */
   afterToolchainWriter?: () => void;
+  /** Test hook: the write check of the box (default: `probeAgentBoxWrites`, a real shell in the box). */
+  writeProbe?: typeof probeAgentBoxWrites;
+  /** Test hook: the queue of the write checks (default: the runner's one queue). */
+  writeCheckQueue?: WriteCheckQueue;
 }
 
 const MODELS_TTL_MS = 10 * 60_000;
@@ -702,7 +709,52 @@ export class OpencodeAdapter implements RuntimeAdapter {
     private readonly paths: RunnerPaths | undefined,
     private readonly store: ProviderStore | undefined,
     private readonly host: OpencodeHost = {},
-  ) {}
+  ) {
+    this.writeCheck =
+      this.platform() === 'linux'
+        ? runtimeWriteCheck({
+            runtime: this.id,
+            label: 'opencode',
+            root: this.paths?.root,
+            accountHome: () => this.realHome(),
+            cliInstallDir: () => dirname(this.boxedBin().real),
+            box: (dirs, mode, cmd) => this.probeBox(dirs, mode.kind === 'readOnly', cmd),
+            ...(this.host.writeProbe ? { writeProbe: this.host.writeProbe } : {}),
+            ...(this.host.writeCheckQueue ? { queue: this.host.writeCheckQueue } : {}),
+          })
+        : undefined;
+  }
+
+  /** The write check of this runtime's box (Linux): a finding makes the runtime unavailable. */
+  readonly writeCheck: BoxWriteCheck | undefined;
+
+  /** The box of a session, built by the same builder as a real start, around the write check's command. */
+  private probeBox(dirs: ProbeDirs, readOnlyCwd: boolean, cmd: HarnessLaunch['cmd']): Promise<LaunchedHarness> {
+    return (this.host.launch ?? launchInHarnessSandbox)({
+      cliHosts: [],
+      noShellHosts: true,
+      hiddenFromShell: [],
+      sandbox: this.probeBoxSpec(dirs, readOnlyCwd),
+      cmd,
+    });
+  }
+
+  /** The box spec of the write check: the opencode home and a session folder prepared as a start prepares them. */
+  probeBoxSpec(dirs: ProbeDirs, readOnlyCwd: boolean): HarnessLaunch['sandbox'] {
+    const ohome = join(dirs.configDir, 'opencode');
+    for (const d of ['data', 'state'].map((x) => join(ohome, x))) mkdirSync(d, { recursive: true, mode: 0o700 });
+    prepareOpencodeHome(ohome, dirs.home);
+    const own = openSessionDir(join(ohome, AOM_SESSIONS_DIR), 'write-check');
+    const session = opencodeSessionDirs(own.dir);
+    mkdirSync(session.confDir, { recursive: true, mode: 0o700 });
+    mkdirSync(session.cacheHome, { recursive: true, mode: 0o700 });
+    return this.boxSpec(
+      { cwd: dirs.cwd, sandbox: { ...dirs } as ShiftStartInput['sandbox'], env: {}, toolchainReadDirs: [toolchainsRoot(this.realHome())] },
+      { readOnlyCwd, mayCommit: false },
+      ohome,
+      own.dir,
+    );
+  }
 
   private realHome(): string {
     return this.host.home ?? homedir();
@@ -735,7 +787,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
   }
 
   private sandboxProblem(): { ok: boolean; reason: string } {
-    return (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
+    const sb = (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
+    if (!sb.ok) return sb;
+    // a write that got through in this runtime's box: its sessions do not start
+    const leak = this.writeCheck?.problem();
+    return leak ? { ok: false, reason: leak } : sb;
   }
 
   /** GWP-625: why a woken CEO shift cannot get the read box here, or null. */
@@ -839,6 +895,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
     } catch {
       return down('the opencode binary does not run');
     }
+    // the write check of this version: a stored result applies now, a new version is checked in the background
+    this.writeCheck?.note(version);
     const sb = this.sandboxProblem();
     let models: ReportedModel[] = [];
     try {
@@ -918,6 +976,8 @@ export class OpencodeAdapter implements RuntimeAdapter {
       readBox?: boolean;
     },
   ): Promise<RuntimeSession> {
+    // a write check of this runtime still queued or running decides first
+    await this.writeCheck?.idle();
     const sb = this.sandboxProblem();
     if (!sb.ok)
       throw startFailure(START_FAILURE.privateSpace, `the opencode sandbox is unavailable: ${sb.reason}`);
@@ -965,6 +1025,66 @@ export class OpencodeAdapter implements RuntimeAdapter {
     }
   }
 
+  /**
+   * The box of a session (one builder for a real start and the write check): its folders, the writable opencode home and
+   * the session's own files, the read-only tool folders and installs.
+   */
+  private boxSpec(
+    input: Pick<ShiftStartInput, 'cwd' | 'sandbox' | 'env' | 'readDirs' | 'toolchainReadDirs' | 'scopedVaults'> & {
+      addDirs?: string[];
+    },
+    opts: { readOnlyCwd: boolean; mayCommit: boolean; writeScope?: WriteScope },
+    ohome: string,
+    ownDir: string,
+  ): HarnessLaunch['sandbox'] {
+    const script = selfCommand('aom').at(-1);
+    const nuget = userNugetPackages(this.realHome());
+    const runnerOwned = opencodeRunnerOwned(ohome, input.sandbox.home);
+    return {
+      cwd: input.cwd,
+      readOnlyCwd: opts.readOnlyCwd,
+      ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
+      home: input.sandbox.home,
+      scratch: input.sandbox.scratch,
+      tmp: input.sandbox.tmp,
+      ...(input.sandbox.cacheRoot ? { cacheRoot: input.sandbox.cacheRoot } : {}),
+      // GWP-719: the session's own config and cache folders (inside its read-only session folder) are writable here only
+      // `data` and `data/opencode` are binds of their own (writable as before) so the parents of the read-only
+      // auth.json and bin are mount points too: rename(2) refuses a mount point, so no session can move them aside
+      // and put its own auth.json or bin at the same path for another session
+      writable: [ohome, ...opencodeRunnerOwnedParents(ohome), opencodeSessionDirs(ownDir).xdg],
+      readonly: [
+        ...toolchainReadPaths(
+          [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
+          process.execPath,
+          this.realHome(),
+        ),
+        this.paths?.bin ?? join(this.paths?.root ?? dirname(dirname(input.sandbox.home)), 'bin'),
+        ...(script ? [dirname(script)] : []),
+        ...opencodeInstallDirs(this.cfg.bin),
+        ...(input.addDirs ?? []),
+        // the folder of all sessions is read-only: another live session's folder cannot be changed from this box
+        join(ohome, AOM_SESSIONS_DIR),
+        // GWP-77: the session's own files, a read-only bind inside the writable home
+        ownDir,
+        // GWP-719: what every session reads and none may change: written by the runner at each start
+        runnerOwned.dotOpencode,
+        runnerOwned.auth,
+        runnerOwned.dataBin,
+      ],
+      readDirs: input.readDirs ?? [],
+      // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
+      ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
+      gitDirs: gitCommonDirs(input.cwd),
+      mayCommit: opts.mayCommit,
+      ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
+      ...(nuget ? { nugetFallbackDir: nuget } : {}),
+      ...(process.platform === 'linux'
+        ? { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() }
+        : {}),
+    };
+  }
+
   private async runIn(
     input: ShiftStartInput | ChatStartInput,
     opts: {
@@ -986,7 +1106,6 @@ export class OpencodeAdapter implements RuntimeAdapter {
     own: OwnSessionDir,
   ): Promise<RuntimeSession> {
     const dirs = opencodeSessionDirs(own.dir);
-    const runnerOwned = opencodeRunnerOwned(ohome, input.sandbox.home);
     // GWP-77: the session's own global instructions
     let ownAgents: string | undefined;
     // (no text, no file: an empty AGENTS.md added nothing before either)
@@ -1045,8 +1164,6 @@ export class OpencodeAdapter implements RuntimeAdapter {
       return [bearer ? { ...route, bearer } : route];
     });
     const root = this.paths?.root ?? dirname(dirname(input.sandbox.home));
-    const script = selfCommand('aom').at(-1);
-    const nuget = userNugetPackages(this.realHome());
     const testServices = harnessTestServices(input, opts.roleKey, opts.chat);
     const launch: HarnessLaunch = {
       // opencode makes no call of its own besides the model's (its model list, updates, sharing and plugins are off)
@@ -1057,49 +1174,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       ...(testServices ? { testServices } : {}),
       ...(opts.readBox ? { aomOnlyShell: true, replaceShell: true, noShellHosts: true as const } : {}),
       ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
-      sandbox: {
-        cwd: input.cwd,
-        readOnlyCwd: opts.readOnlyCwd,
-        ...(opts.writeScope ? { writeScope: opts.writeScope } : {}),
-        home: input.sandbox.home,
-        scratch: input.sandbox.scratch,
-        tmp: input.sandbox.tmp,
-        ...(input.sandbox.cacheRoot ? { cacheRoot: input.sandbox.cacheRoot } : {}),
-        // GWP-719: the session's own config and cache folders (inside its read-only session folder) are writable here only
-        // `data` and `data/opencode` are binds of their own (writable as before) so the parents of the read-only
-        // auth.json and bin are mount points too: rename(2) refuses a mount point, so no session can move them aside
-        // and put its own auth.json or bin at the same path for another session
-        writable: [ohome, ...opencodeRunnerOwnedParents(ohome), dirs.xdg],
-        readonly: [
-          ...toolchainReadPaths(
-            [...this.cfg.toolchainPaths, ...(input.toolchainReadDirs ?? [])],
-            process.execPath,
-            this.realHome(),
-          ),
-          this.paths?.bin ?? join(root, 'bin'),
-          ...(script ? [dirname(script)] : []),
-          ...opencodeInstallDirs(this.cfg.bin),
-          ...(('addDirs' in input ? input.addDirs : []) ?? []),
-          // the folder of all sessions is read-only: another live session's folder cannot be changed from this box
-          join(ohome, AOM_SESSIONS_DIR),
-          // GWP-77: the session's own files, a read-only bind inside the writable home
-          own.dir,
-          // GWP-719: what every session reads and none may change: written by the runner at each start
-          runnerOwned.dotOpencode,
-          runnerOwned.auth,
-          runnerOwned.dataBin,
-        ],
-        readDirs: input.readDirs ?? [],
-        // a card shift: the other projects' folders and the `.git` of the organization vault are masked in the box
-        ...(input.scopedVaults?.length ? { scopedVaults: input.scopedVaults } : {}),
-        gitDirs: gitCommonDirs(input.cwd),
-        mayCommit: opts.mayCommit,
-        ...(input.env.AOM_IPC_SOCKET ? { ipcSocket: input.env.AOM_IPC_SOCKET } : {}),
-        ...(nuget ? { nugetFallbackDir: nuget } : {}),
-        ...(process.platform === 'linux'
-          ? { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() }
-          : {}),
-      },
+      sandbox: this.boxSpec(input, opts, ohome, own.dir),
       cmd: { bin: cmd.bin, args: cmd.args, env: cmd.env },
     };
     let harness: LaunchedHarness;

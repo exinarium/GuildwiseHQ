@@ -217,7 +217,8 @@ export class BoxWriteCheck {
   /** Resolves when no check of this box is queued or running, or after `ms`. */
   async idle(ms = 180_000): Promise<void> {
     const p = this.pending;
-    if (!p) return;
+    // before the queue opens nothing runs: there is nothing to wait for
+    if (!p || !(this.o.queue ?? writeCheckQueue).isOpen()) return;
     let cancel: (() => void) | undefined;
     await Promise.race([
       p,
