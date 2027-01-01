@@ -140,6 +140,7 @@ import {
   instanceOfUser,
   instanceStartupPaths,
 } from './setup/admin-command.ts';
+import { registerAppleCommands } from './apple/cli.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
 import {
   aiSignInMethod,
@@ -2583,6 +2584,7 @@ export function buildProgram(): Command {
     .option(...dataDirOpt)
     .action(backendSet);
   registerSetupCommand(program);
+  registerAppleCommands(program);
   return program;
 }
 
