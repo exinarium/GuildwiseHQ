@@ -4,10 +4,13 @@ import type { DevOpsAccess, EnvEnsurePayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { InstalledStore } from '../src/toolbox/installed.ts';
 import { type ComputerLevel, ToolManager, type ToolPolicy } from '../src/toolbox/manager.ts';
+import { detectStacks, viewOf } from '../src/toolchain/detect.ts';
 import {
+  checkTools,
   type DockerDaemonResult,
   type EnsureDeps,
   ensureEnvironment,
+  planEnvironment,
   SYSTEM_DEPENDENCY,
 } from '../src/toolchain/ensure.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
@@ -391,7 +394,87 @@ describe('env.ensure', () => {
     expect(r.state).toBe('ready');
     expect(r.stacks.map((s) => s.id)).toContain('android');
     expect(m.calls.some((c) => c.endsWith('platforms;android-35'))).toBe(true);
-    expect(m.calls.some((c) => c.endsWith('build-tools;35.0.0'))).toBe(true);
+    // no buildToolsVersion: the Android Gradle plugin's default applies, nothing is invented or installed
+    const bt = r.tools.find((t) => t.tool === 'Android build-tools');
+    expect(bt?.status).toBe('skipped');
+    expect(bt?.detail).toMatch(/buildToolsVersion is not set in build\.gradle: .*default build-tools/);
+    expect(m.calls.some((c) => c.includes('build-tools;'))).toBe(false);
+  });
+
+  /** The Android project of the devbox find: app in `android/`, plugin through the catalog, block-form compileSdk. */
+  const SUBFOLDER_APP = (compileSdk: string, extra = ''): Record<string, string> => ({
+    'README.md': '# caller\n',
+    'android/settings.gradle.kts': 'rootProject.name = "caller"\ninclude(":app")\n',
+    'android/build.gradle.kts': 'plugins {\n  alias(libs.plugins.app) apply false\n}\n',
+    'android/gradle/libs.versions.toml':
+      '[versions]\nagp = "9.5.3"\n\n[plugins]\napp = { id = "com.android.application", version.ref = "agp" }\n',
+    'android/app/build.gradle.kts': `plugins {\n  alias(libs.plugins.app)\n}\nandroid {\n  ${compileSdk}\n${extra}}\n`,
+    'android/app/src/main/AndroidManifest.xml': '<manifest/>',
+  });
+
+  it('an unreadable API level: the check fails naming the file, says unknown, and never installs android-34', async () => {
+    const files = SUBFOLDER_APP('compileSdk = Versions.sdk');
+    const { m, installer, deps, payload } = setup(files);
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    androidSdkInstalls(m, installer, '34', '34.0.0');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(r.state).toBe('failed');
+    const platform = r.tools.find((t) => t.tool === 'Android SDK platform');
+    expect(platform?.status).toBe('failed');
+    expect(platform?.detail).toContain('android/app/build.gradle.kts');
+    expect(platform?.detail).toContain('unknown');
+    expect(platform?.fix).toContain('compileSdk');
+    expect(r.summary).toMatch(
+      /^Not ready: .*Android SDK platform \(Android API level unknown: android\/app\/build\.gradle\.kts/,
+    );
+    expect(m.calls.some((c) => c.includes('android-34'))).toBe(false);
+    expect(m.calls.some((c) => c.includes('platforms;'))).toBe(false);
+    // no buildToolsVersion either: the plugin default, named with the catalog's AGP version
+    const bt = r.tools.find((t) => t.tool === 'Android build-tools');
+    expect(bt?.status).toBe('skipped');
+    expect(bt?.detail).toContain('Android Gradle plugin 9.5.3 uses its default build-tools');
+  });
+
+  it('the unknown level is reported even while the SDK command-line tools are missing (no access to install)', async () => {
+    const { m, deps, payload } = setup(SUBFOLDER_APP('compileSdk = Versions.sdk'));
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    const r = await ensureEnvironment(payload(access({ allowInstall: false })), deps);
+    expect(r.state).not.toBe('ready');
+    expect(r.tools.find((t) => t.tool === 'Android SDK platform')?.detail).toContain(
+      'android/app/build.gradle.kts',
+    );
+  });
+
+  it('the block form release(37) { minorApiLevel = 2 } in a subfolder app installs platforms;android-37.2 and build-tools when set', async () => {
+    const files = SUBFOLDER_APP(
+      'compileSdk {\n    version = release(37) {\n      minorApiLevel = 2\n    }\n  }',
+      '  buildToolsVersion = "37.0.0"\n',
+    );
+    const { m, installer, deps, payload } = setup(files);
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    androidSdkInstalls(m, installer, '37.2', '37.0.0');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(r.state).toBe('ready');
+    expect(r.stacks.map((s) => s.id)).toContain('android');
+    expect(m.calls.some((c) => c.endsWith('platforms;android-37.2'))).toBe(true);
+    expect(m.calls.some((c) => c.endsWith('build-tools;37.0.0'))).toBe(true);
+  });
+
+  it('checkTools and planEnvironment: an unknown level is missing / a problem; absent build-tools is left out', async () => {
+    const files = SUBFOLDER_APP('compileSdk = Versions.sdk');
+    const { m, deps, payload, repoDir } = setup(files);
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    const checked = await checkTools(detectStacks(viewOf(repoDir, 'linux')), deps);
+    const platform = checked.find((t) => t.id === 'android-platform');
+    expect(platform?.state).toBe('missing');
+    expect(platform?.note).toContain('android/app/build.gradle.kts');
+    expect(checked.find((t) => t.id === 'android-build-tools')).toBeUndefined();
+    const plan = await planEnvironment(payload(access()), deps);
+    expect(plan.problems.some((p) => p.startsWith('Android SDK platform: Android API level unknown'))).toBe(
+      true,
+    );
+    expect(plan.problems.some((p) => p.startsWith('Android build-tools'))).toBe(false);
+    expect(JSON.stringify(plan.actions)).not.toContain('android-34');
   });
 
   it('D6: after the tools, the project dependencies are installed (pnpm install)', async () => {

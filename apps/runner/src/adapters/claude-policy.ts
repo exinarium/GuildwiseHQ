@@ -240,7 +240,11 @@ export interface SandboxProfile {
   movesBranch?: boolean;
 }
 
-/** Hosts a shell may reach: package registries and source hosts, enough to install dependencies. */
+/**
+ * Hosts a shell may reach: package registries (npm, PyPI, crates, Go, RubyGems, Maven Central, NuGet, Gradle and
+ * Google's Maven for Android) and source hosts, enough to install dependencies. Exact hosts only.
+ * The single list for every runtime: Claude Code's sandbox and the harness box (`SHELL_DOMAINS`).
+ */
 export const REGISTRY_DOMAINS = [
   'registry.npmjs.org',
   '*.npmjs.org',
@@ -260,6 +264,8 @@ export const REGISTRY_DOMAINS = [
   '*.nuget.org',
   'plugins.gradle.org',
   'services.gradle.org',
+  'dl.google.com',
+  'maven.google.com',
   'github.com',
   'codeload.github.com',
   'objects.githubusercontent.com',
