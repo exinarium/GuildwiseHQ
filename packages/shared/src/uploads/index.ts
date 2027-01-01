@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { EXECUTABLE_EXTENSIONS, executableMagic } from '../attachments/index.ts';
-import { engineOf, resolveRef, scanCss, scanHtml, scanJs } from './refs.ts';
+import { engineOf, joinRef, scanCss, scanHtml, scanJs, splitRef } from './refs.ts';
 
 /**
  * Web-game uploads: the files of a game made as a web page, checked before a project is made from them
@@ -25,6 +25,8 @@ export const GAME_UPLOAD_LIMITS = {
   /** The unpack ratio is only judged once an entry has grown past this many bytes. */
   ratioFromBytes: 1024 * 1024,
   maxRatio: 100,
+  /** References (to the game's own files) checked in one summary; past this the summary says it stopped. */
+  maxCheckedRefs: 50_000,
   /** An upload no project uses is removed this many days after its last file. */
   keepDays: 14,
 } as const;
@@ -558,6 +560,7 @@ export const GAME_NOTICE_CODES = [
   'no_page',
   'no_start_page',
   'more',
+  'not_all_checked',
 ] as const;
 export type GameNoticeCode = (typeof GAME_NOTICE_CODES)[number];
 
@@ -638,6 +641,37 @@ export const MAX_SUMMARY_ITEMS = 50;
 
 type Kept = GameScannedFile;
 
+const reachKey = (ups: number, rest: string): string => `${ups}/${rest}`;
+
+/**
+ * Every `reachKey(ups, rest)` for which `resolveRef(pageDir, ref)` is a kept path for some start page, where `ref`
+ * splits into `ups` and `rest` (`splitRef`). Work is files x depth x depth, whatever the number of start pages.
+ */
+function reachableFrom(gamePages: readonly Kept[], paths: ReadonlySet<string>): Set<string> {
+  // each start page's folder and every folder above it, with how many levels above the page's folder it is
+  const upsAt = new Map<string, Set<number>>();
+  for (const page of gamePages) {
+    const dir = page.path.split('/').slice(0, -1);
+    for (let ups = 0; ups <= dir.length; ups++) {
+      const key = dir.slice(0, dir.length - ups).join('/');
+      const set = upsAt.get(key) ?? new Set<number>();
+      set.add(ups);
+      upsAt.set(key, set);
+    }
+  }
+  const reach = new Set<string>();
+  for (const path of paths) {
+    const segs = path.split('/');
+    for (let k = 0; k < segs.length; k++) {
+      const ups = upsAt.get(segs.slice(0, k).join('/'));
+      if (!ups) continue;
+      const below = segs.slice(k).join('/');
+      for (const u of ups) reach.add(reachKey(u, below));
+    }
+  }
+  return reach;
+}
+
 /**
  * Combines the scans of every part of one upload into the summary (APP-4 3.6): Found (files, games), Needs a look
  * (`notices`: missing files, things loaded from the internet, no start page) and Left out. Pure; refuses the whole
@@ -681,7 +715,7 @@ export function summarizeGameScans(
       ? (first[0] as string)
       : null;
   const rel = (p: string): string => (root ? p.slice(root.length + 1) : p);
-  const rootDir = root ? [root] : [];
+  const rootPath = root ?? '';
 
   const pages = kept.filter((f) => f.group === 'page');
   let gamePages: Kept[] = [];
@@ -718,22 +752,43 @@ export function summarizeGameScans(
     seenMissing.add(path);
     if (missing.length < MAX_SUMMARY_ITEMS) missing.push({ path, from });
   };
+  // A loose script reference counts as found next to the script, at the game's root or next to any start page. There
+  // may be many start pages, so the start-page folders are not tried one by one: `fromPages` holds, worked out once,
+  // every "levels up + name below" that reaches a kept file from some start page (see `splitRef`).
+  const fromPages =
+    gamePages.length > 0 && kept.some((f) => f.looseRefs?.length) ? reachableFrom(gamePages, paths) : null;
+  // Each reference and internet address checked uses one of these; the summary is worked out again for every file
+  // added to the upload, so the work of one request stays small whatever the files hold.
+  let checksLeft = limits.maxCheckedRefs;
+  const check = (): boolean => checksLeft-- > 0;
   for (const f of kept) {
-    for (const r of f.refs) if (!paths.has(r)) addMissing(r, f.path);
+    for (const r of f.refs) {
+      if (!check()) break;
+      if (!paths.has(r)) addMissing(r, f.path);
+    }
     if (f.looseRefs?.length) {
       const dir = f.path.split('/').slice(0, -1);
-      const pageDirs = gamePages.map((g) => g.path.split('/').slice(0, -1));
+      const dirPath = dir.join('/');
       for (const raw of f.looseRefs) {
-        const candidates = [dir, rootDir, ...pageDirs].map((d) => resolveRef(d, raw));
-        if (!candidates.some((c) => c !== null && paths.has(c))) addMissing(candidates[0] ?? raw, f.path);
+        if (!check()) break;
+        const ref = splitRef(raw);
+        const here = joinRef(dirPath, dir.length, ref);
+        if (here !== null && paths.has(here)) continue;
+        const atRoot = joinRef(rootPath, root ? 1 : 0, ref);
+        if (atRoot !== null && paths.has(atRoot)) continue;
+        if (!ref.absolute && ref.rest.length && fromPages?.has(reachKey(ref.ups, ref.rest.join('/'))))
+          continue;
+        addMissing(here ?? raw, f.path);
       }
     }
   }
 
   const external: GameUploadSummary['external'] = [];
   const seenUrl = new Set<string>();
+  let urlsLeft = limits.maxCheckedRefs;
   for (const f of kept)
     for (const x of f.external) {
+      if (urlsLeft-- <= 0) break;
       const url = x.url.slice(0, MAX_URL);
       if (seenUrl.has(url)) continue;
       seenUrl.add(url);
@@ -785,6 +840,11 @@ export function summarizeGameScans(
     notices.push({
       code: 'more',
       sentence: `The game loads ${moreExternal} more ${moreExternal === 1 ? 'thing' : 'things'} from the internet.`,
+    });
+  if (checksLeft < 0 || urlsLeft < 0)
+    notices.push({
+      code: 'not_all_checked',
+      sentence: `Your files name more than ${limits.maxCheckedRefs} other files or web addresses, so we only checked the first ${limits.maxCheckedRefs}.`,
     });
   // two links to the same website read the same: say it once
   const sentences = new Set<string>();

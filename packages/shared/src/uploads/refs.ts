@@ -26,6 +26,37 @@ export function resolveRef(dir: readonly string[], raw: string): string | null {
   return out.length ? out.join('/') : null;
 }
 
+/**
+ * A relative reference split once into how many folders it climbs (`ups`) and what it names below that (`rest`), so
+ * that `resolveRef(dir, raw)` is `[...dir.slice(0, dir.length - ups), ...rest]` when `dir` has at least `ups` folders
+ * and the result is not empty, else null. `absolute` references start at the top whatever the folder.
+ */
+export function splitRef(raw: string): { absolute: boolean; ups: number; rest: string[] } {
+  const absolute = raw.startsWith('/');
+  const rest: string[] = [];
+  let ups = 0;
+  for (const seg of raw.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (rest.length) rest.pop();
+      else ups++;
+    } else rest.push(seg);
+  }
+  return { absolute, ups, rest };
+}
+
+/** `resolveRef(dir, raw)` from `splitRef(raw)` and the folder's path (`dir.join('/')`) and folder count. */
+export function joinRef(dirPath: string, dirLength: number, ref: ReturnType<typeof splitRef>): string | null {
+  const { absolute, ups, rest } = ref;
+  if (absolute || dirLength === 0) return ups > 0 || !rest.length ? null : rest.join('/');
+  if (dirLength < ups || (dirLength === ups && !rest.length)) return null;
+  let cut = dirPath.length;
+  for (let i = 0; i < ups; i++) cut = dirPath.lastIndexOf('/', cut - 1);
+  const base = cut <= 0 ? '' : dirPath.slice(0, cut);
+  if (!rest.length) return base;
+  return base ? `${base}/${rest.join('/')}` : rest.join('/');
+}
+
 const fileNameOf = (url: string): string => {
   const clean = url.replace(/[?#].*$/, '');
   return (clean.slice(clean.lastIndexOf('/') + 1) || clean).toLowerCase();

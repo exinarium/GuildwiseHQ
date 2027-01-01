@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { ATTACHMENT_ACCEPT, ATTACHMENT_KINDS } from '../src/attachments/index.ts';
 import {
+  GAME_UPLOAD_LIMITS,
   type GamePartScan,
   type GameScannedFile,
   MAX_SUMMARY_ITEMS,
   summarizeGameScans,
 } from '../src/uploads/index.ts';
 import { readGameUpload, scanGamePart } from '../src/uploads/read.ts';
+import { joinRef, resolveRef, splitRef } from '../src/uploads/refs.ts';
 import { BROKEN_GAME, EXAMPLE_GAME, gameZip, PNG } from './helpers/game-fixtures.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -161,7 +163,7 @@ describe('a summary of very many references', () => {
       ),
     );
     const start = performance.now();
-    const result = summarizeGameScans([scan(files)], { maxFiles: 1000 });
+    const result = summarizeGameScans([scan(files)], { maxFiles: 1000, maxCheckedRefs: 200_000 });
     expect(performance.now() - start).toBeLessThan(2000);
     if (!result.ok) throw new Error(result.reason);
     const s = result.summary;
@@ -173,6 +175,7 @@ describe('a summary of very many references', () => {
       `The game loads ${200_000 - MAX_SUMMARY_ITEMS} more things from the internet.`,
     ]);
     expect(s.notices.filter((n) => n.code === 'missing')).toHaveLength(MAX_SUMMARY_ITEMS);
+    expect(s.notices.some((n) => n.code === 'not_all_checked')).toBe(false);
   });
 
   it('says a repeated sentence once, keeping the first', () => {
@@ -193,5 +196,153 @@ describe('a summary of very many references', () => {
     expect(result.ok && result.summary.notices.at(-1)?.sentence).toBe(
       '1 more file is used by the game but was not in your files.',
     );
+  });
+});
+
+describe('loose script references and many start pages', () => {
+  const page = (path: string): GameScannedFile => ({
+    path,
+    group: 'page',
+    size: 1,
+    sha256: 'x',
+    refs: [],
+    external: [],
+    saves: false,
+  });
+  const script = (path: string, looseRefs: string[]): GameScannedFile => ({
+    ...page(path),
+    group: 'script',
+    looseRefs,
+  });
+  const picture = (path: string): GameScannedFile => ({ ...page(path), group: 'picture' });
+  const scan = (files: GameScannedFile[]): GamePartScan => ({
+    kind: 'zip',
+    files,
+    leftOut: [],
+    bytes: 1,
+    expandedBytes: 1,
+  });
+
+  it('splits a reference once into the same answer resolveRef gives for every folder', () => {
+    const dirs = [[], ['a'], ['a', 'b'], ['a', 'b', 'c']];
+    const raws = [
+      'x.png',
+      './x.png',
+      '../x.png',
+      '../../x.png',
+      'y/../x.png',
+      'y/../../x.png',
+      '/x.png',
+      '/../x.png',
+    ];
+    for (const raw of [
+      ...raws,
+      'y/..',
+      '..',
+      '../..',
+      '../../..',
+      'a/b/../../..',
+      './/x//y.png',
+      'a/..',
+      '/',
+    ])
+      for (const dir of [...dirs, ['aa', 'bb', 'cc']]) {
+        const ref = splitRef(raw);
+        const { absolute, ups, rest } = ref;
+        const base = absolute ? [] : dir;
+        const expected =
+          base.length >= ups && base.length - ups + rest.length > 0
+            ? [...base.slice(0, base.length - ups), ...rest].join('/')
+            : null;
+        expect([raw, dir, resolveRef(dir, raw)]).toEqual([raw, dir, expected]);
+        expect([raw, dir, joinRef(dir.join('/'), dir.length, ref)]).toEqual([raw, dir, expected]);
+      }
+  });
+
+  it('finds a loose reference next to the script, at the root or next to any start page', () => {
+    const files = [
+      page('g1/index.html'),
+      page('g2/index.html'),
+      page('g3/deep/index.html'),
+      picture('g2/cow.png'),
+      picture('shared/pig.png'),
+      picture('js/hen.png'),
+      script('js/game.js', [
+        'cow.png',
+        '../shared/pig.png',
+        'hen.png',
+        'duck.png',
+        '../../nope.png',
+        'deep/../cow.png',
+      ]),
+    ];
+    const result = summarizeGameScans([scan(files)]);
+    if (!result.ok) throw new Error(result.reason);
+    // g3/deep/index.html is not a start page (two folders down), so nothing is found from its folder
+    expect(result.summary.games.map((g) => g.page)).toEqual(['g1/index.html', 'g2/index.html']);
+    expect(result.summary.missing).toEqual([
+      { path: 'js/duck.png', from: 'js/game.js' },
+      { path: '../../nope.png', from: 'js/game.js' },
+    ]);
+  });
+
+  const manyPages = (refsPerScript: number): GameScannedFile[] => {
+    const files: GameScannedFile[] = [];
+    for (let p = 0; p < 1000; p++) files.push(page(`p${p}/index.html`));
+    for (let s = 0; s < 1000; s++)
+      files.push(
+        script(
+          `s${s}/game.js`,
+          Array.from({ length: refsPerScript }, (_, i) => `a${s}-${i}.png`),
+        ),
+      );
+    return files;
+  };
+
+  it('checks loose references against 1000 start pages in linear time', () => {
+    // the old way tried every start page for every reference: 200k x 1000 folders
+    const files = manyPages(200);
+    const start = performance.now();
+    const result = summarizeGameScans([scan(files)], { maxCheckedRefs: 200_000 });
+    expect(performance.now() - start).toBeLessThan(2000);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.summary.games).toHaveLength(1000);
+    expect(result.summary.missing).toHaveLength(MAX_SUMMARY_ITEMS);
+    expect(result.summary.notices.find((n) => n.code === 'more')?.sentence).toBe(
+      `${200_000 - MAX_SUMMARY_ITEMS} more files are used by the game but were not in your files.`,
+    );
+  });
+
+  it('checks no more than the limit of references and says so', () => {
+    const files = manyPages(1000);
+    const start = performance.now();
+    const result = summarizeGameScans([scan(files)]);
+    expect(performance.now() - start).toBeLessThan(500);
+    if (!result.ok) throw new Error(result.reason);
+    const limit = GAME_UPLOAD_LIMITS.maxCheckedRefs;
+    expect(result.summary.notices.filter((n) => n.code !== 'missing').map((n) => n.sentence)).toEqual([
+      `${limit - MAX_SUMMARY_ITEMS} more files are used by the game but were not in your files.`,
+      `Your files name more than ${limit} other files or web addresses, so we only checked the first ${limit}.`,
+    ]);
+  });
+
+  it('checks no more than the limit of internet addresses, apart from the files', () => {
+    const external = Array.from({ length: 30 }, (_, i) => ({
+      url: `https://cdn.example.com/${i}.png`,
+      host: 'cdn.example.com',
+      kind: 'image' as const,
+      library: null,
+    }));
+    const refs = Array.from({ length: 10 }, (_, i) => `${i}.png`);
+    const result = summarizeGameScans(
+      [scan([page('index.html'), { ...page('game.html'), refs, external }])],
+      {
+        maxCheckedRefs: 20,
+      },
+    );
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.summary.missing).toHaveLength(10);
+    expect(result.summary.external).toHaveLength(20);
+    expect(result.summary.notices.at(-1)?.code).toBe('not_all_checked');
   });
 });
