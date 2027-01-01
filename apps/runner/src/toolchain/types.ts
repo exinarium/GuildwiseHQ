@@ -97,6 +97,11 @@ export interface ToolSpec {
   docker?: boolean;
   /** What to tell the manager when nothing can install it. */
   manual?: (p: Params, platform: Platform) => string;
+  /**
+   * The repository's requirement for this tool cannot be read (`failed`: the file and what to set) or there is nothing
+   * to check because the build supplies it (`skipped`). Evaluated before any check or install; null: go on as usual.
+   */
+  undetermined?: (p: Params) => { status: 'failed' | 'skipped'; detail: string; fix?: string } | null;
 }
 
 /**

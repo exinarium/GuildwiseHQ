@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { detectAndroid, platformPackage } from './android.ts';
 import { PNPM_VERSION } from './pins.ts';
 import {
   chromiumBuildFor,
@@ -174,17 +175,29 @@ const dotnetMaui: StackSpec = {
     const sdk = dotnetSdkMajor(repo, tfms);
     const restore = dotnetRestoreTarget(repo);
     const api = tfms.map(androidApiOfTfm).find((a) => a !== undefined);
+    const evidence = projects.find((p) => /UseMaui/i.test(repo.read(p) ?? '')) ?? (projects[0] as string);
+    // Which platform workloads the target frameworks ask for; `tfms` lists nothing when they come from a property.
+    const wantsAndroid = has(/-android/i) || tfms.length === 0;
     return {
       id: 'dotnet-maui',
       name: '.NET MAUI',
-      evidence: projects.find((p) => /UseMaui/i.test(repo.read(p) ?? '')) ?? (projects[0] as string),
+      evidence,
       params: {
         ...(sdk ? { sdkMajor: sdk } : {}),
         ...dotnetNeedParams(repo, tfms),
         ...(restore ? { restore } : {}),
-        ...(api ? { androidApi: api } : {}),
-        // Which platform workloads the target frameworks ask for; `tfms` lists nothing when they come from a property.
-        ...(has(/-android/i) || tfms.length === 0 ? { android: '1' } : {}),
+        // The build-tools .NET for Android uses by default (`AndroidSdkBuildToolsVersion`) is `<API>.0.0`.
+        ...(api ? { androidApi: api, androidApiFrom: evidence, buildTools: `${api}.0.0` } : {}),
+        ...(wantsAndroid && !api
+          ? {
+              androidApiUnread: `${evidence}: ${
+                tfms.length
+                  ? `the Android target framework (${tfms.find((t) => /-android/i.test(t))}) names no API level`
+                  : 'the Android target framework comes from a property'
+              }`,
+            }
+          : {}),
+        ...(wantsAndroid ? { android: '1' } : {}),
         ...(has(/-ios/i) ? { ios: '1' } : {}),
         ...(has(/-maccatalyst/i) ? { maccatalyst: '1' } : {}),
         ...(has(/-windows10/i) ? { windows: '1' } : {}),
@@ -211,25 +224,14 @@ const ANDROID_SDK_TOOLS = [
   'android-build-tools',
 ];
 
-/** A native Android project (Gradle with the Android plugin, or an AndroidManifest). */
+/**
+ * A native Android project: a Gradle module applying the Android plugin (directly or through the version catalog) or
+ * with `src/main/AndroidManifest.xml`, at the root or in a subfolder (`android.ts`).
+ */
 const android: StackSpec = {
   id: 'android',
   name: 'Android',
-  detect: (repo) => {
-    const manifest = findFiles(repo, /(^|\/)AndroidManifest\.xml$/i)[0];
-    const gradleFiles = findFiles(repo, /(^|\/)build\.gradle(\.kts)?$/i);
-    const text = readAll(repo, gradleFiles);
-    const isAndroid = /com\.android\.(application|library)|id\(["']com\.android/.test(text);
-    if (!isAndroid && !(manifest && gradleFiles.length)) return null;
-    const api = /compileSdk(?:Version)?\s*(?:=\s*)?(\d+)/.exec(text)?.[1];
-    const bt = /buildToolsVersion\s*(?:=\s*)?["']([\d.]+)["']/.exec(text)?.[1];
-    return {
-      id: 'android',
-      name: 'Android',
-      evidence: gradleFiles[0] ?? (manifest as string),
-      params: { ...(api ? { androidApi: api } : {}), ...(bt ? { buildTools: bt } : {}) },
-    };
-  },
+  detect: detectAndroid,
   tools: () => ['jdk', ...ANDROID_SDK_TOOLS],
 };
 
@@ -638,9 +640,13 @@ const sdkHas = (platform: Platform, pkgName: string): Check[] => [
   ),
 ];
 
-/** The API level the project targets (its own setting, else a current default) and the build-tools that go with it. */
-const androidApi = (p: Params): string => p.androidApi ?? '34';
-const androidBuildTools = (p: Params): string => p.buildTools ?? `${androidApi(p)}.0.0`;
+/**
+ * The SDK packages the project asks for (`platforms;android-37.2`, `build-tools;36.0.0`). Never a default: without the
+ * value the `undetermined` hooks stop the tool before its checks and recipes run, and the table's own texts (read
+ * without a project) say `unknown`, which names no real package.
+ */
+const androidPlatform = (p: Params): string => platformPackage(p.androidApi ?? 'unknown');
+const androidBuildTools = (p: Params): string => `build-tools;${p.buildTools ?? 'unknown'}`;
 
 const ANDROID_TOOLS: ToolSpec[] = [
   {
@@ -666,17 +672,40 @@ const ANDROID_TOOLS: ToolSpec[] = [
     id: 'android-platform',
     name: 'Android SDK platform',
     after: ['android-cmdline-tools'],
-    checks: (p, platform) => sdkHas(platform, `platforms;android-${androidApi(p)}`),
-    recipes: (p, platform) => ({ any: sdkInstall(platform, `platforms;android-${androidApi(p)}`) }),
-    manual: (p) => `sdkmanager "platforms;android-${androidApi(p)}"`,
+    checks: (p, platform) => sdkHas(platform, androidPlatform(p)),
+    recipes: (p, platform) => ({ any: sdkInstall(platform, androidPlatform(p)) }),
+    manual: (p) => `sdkmanager "${androidPlatform(p)}"`,
+    // No default level: an unreadable compileSdk is a failed check that names the file, never a guess.
+    undetermined: (p) =>
+      p.androidApi && !p.androidApiUnread
+        ? null
+        : {
+            status: 'failed',
+            detail: `Android API level unknown: ${p.androidApiUnread ?? 'no compileSdk found'} could not be read${
+              p.androidApi
+                ? `; ${platformPackage(p.androidApi)} read${p.androidApiFrom ? ` from ${p.androidApiFrom}` : ''}`
+                : ''
+            }`,
+            fix: 'Set compileSdk to a number or release(N) { minorApiLevel = M } in that build script (or a [versions] entry of gradle/libs.versions.toml), or install the platform yourself: sdkmanager "platforms;android-<level>", then check again.',
+          },
   },
   {
     id: 'android-build-tools',
     name: 'Android build-tools',
     after: ['android-cmdline-tools'],
-    checks: (p, platform) => sdkHas(platform, `build-tools;${androidBuildTools(p)}`),
-    recipes: (p, platform) => ({ any: sdkInstall(platform, `build-tools;${androidBuildTools(p)}`) }),
-    manual: (p) => `sdkmanager "build-tools;${androidBuildTools(p)}"`,
+    checks: (p, platform) => sdkHas(platform, androidBuildTools(p)),
+    recipes: (p, platform) => ({ any: sdkInstall(platform, androidBuildTools(p)) }),
+    manual: (p) => `sdkmanager "${androidBuildTools(p)}"`,
+    // No buildToolsVersion: the Android Gradle plugin brings its own default, which no file in the repository names.
+    undetermined: (p) =>
+      p.buildTools
+        ? null
+        : {
+            status: 'skipped',
+            detail: `buildToolsVersion is not set${p.androidApiFrom ? ` in ${p.androidApiFrom}` : ''}: the Android Gradle plugin${
+              p.agpVersion ? ` ${p.agpVersion}` : ''
+            } uses its default build-tools`,
+          },
   },
 ];
 

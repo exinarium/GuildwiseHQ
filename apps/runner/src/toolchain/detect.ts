@@ -4,7 +4,8 @@ import { matchStarters, type StarterId } from '@aom/shared';
 import { STACKS } from './stacks.ts';
 import type { Detection, Platform, RepoView } from './types.ts';
 
-const SKIP_DIRS = new Set([
+/** Folders never entered: build output, dependencies, tool state (also refused as Android module paths, `android.ts`). */
+export const SKIP_DIRS: ReadonlySet<string> = new Set([
   '.git',
   'node_modules',
   'bin',

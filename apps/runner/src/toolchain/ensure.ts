@@ -312,6 +312,11 @@ export async function planEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Pr
   const installer = deps.userInstaller ?? createUserInstaller();
   for (const t of det.need.values()) {
     const { spec, params } = t;
+    const undetermined = spec.undetermined?.(params);
+    if (undetermined) {
+      if (undetermined.status === 'failed') problems.push(`${spec.name}: ${undetermined.detail}`);
+      continue;
+    }
     if (deps.allowInstalls === false) {
       problems.push(`${spec.name}: ${TOOL_FOLDER_CHANGED}`);
       continue;
@@ -565,6 +570,18 @@ export async function checkTools(detections: Detection[], deps: EnsureDeps): Pro
   const out: CheckedTool[] = [];
   for (const [id, t] of toolNeeds(detections, tables, deps.platform)) {
     const { spec, params } = t;
+    const undetermined = spec.undetermined?.(params);
+    if (undetermined) {
+      if (undetermined.status === 'failed')
+        out.push({
+          id,
+          name: spec.name,
+          stack: t.stack,
+          state: 'missing',
+          note: undetermined.detail.slice(0, 300),
+        });
+      continue;
+    }
     if (spec.id === PLAYWRIGHT_TOOL_ID) {
       const r = chromiumRequestFor(params, deps.platform, process.arch);
       if (r.kind === 'skip') continue;
@@ -1123,6 +1140,13 @@ async function ensureTool(
 ): Promise<ToolReport> {
   const { spec, params, stack } = t;
   const base = { stack, tool: spec.name };
+  // The repository's requirement could not be read (or the build supplies it): say so before anything else, so an
+  // unknown requirement is reported even while a prerequisite is still missing.
+  const undetermined = spec.undetermined?.(params);
+  if (undetermined) {
+    log(`${spec.name}: ${undetermined.detail}`);
+    return { ...base, ...undetermined };
+  }
   const blocker = (spec.after ?? [])
     .map((a) => done.get(a))
     .find((r) => r && r.status !== 'ok' && r.status !== 'installed');
