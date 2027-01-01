@@ -94,6 +94,7 @@ export function dataPaths(dataDir: string) {
     root,
     profile: join(root, 'profile.sb'),
     lock: join(root, 'run.lock'),
+    brokerLock: join(root, 'broker.lock'),
     queue: join(root, 'queue'),
     history: join(root, 'history.jsonl'),
     active: join(root, 'active.json'),

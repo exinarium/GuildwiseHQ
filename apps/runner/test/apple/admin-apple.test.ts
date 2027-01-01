@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LIMITS_DEFAULT, LIMITS_RANGE } from '../../src/apple/limits.ts';
 import { MARK_KEYS } from '../../src/apple/mark.ts';
 import { APPLE_ROOT, BROKER_PATH, SUDOERS_PREFIX, slotPaths } from '../../src/apple/names.ts';
+import { checkRecipe } from '../../src/apple/recipe.ts';
 import { admin, type FakeProc, fakeSystem } from '../admin/fake-system.ts';
+import { RECIPE, sourceTar } from './fake-mac.ts';
 
 /*
  * The root half and the broker of Apple builds (the apple section of guildwise-admin), on the fake system: a table of
@@ -182,7 +185,7 @@ describe('the reset and the stop by the broker (T6, T7, T9)', () => {
     expect(w.procs.map((p) => p.pid)).toEqual([20]);
     expect(existsSync(join(w.root, P.home, 'leftover.txt'))).toBe(false);
   });
-  it('kills the exact listed pids and never the broker\'s own pid', () => {
+  it("kills the exact listed pids and never the broker's own pid", () => {
     const w = world({ procs: [BUILD(1), BUILD(10), BUILD(11), OTHER(20)] });
     captureReset(w);
     expect(w.killed.length).toBeGreaterThan(0);
@@ -403,5 +406,129 @@ describe('the exact commands a run starts (T3)', () => {
     expect(admin.appleCheckRecipeAgain({ ...ok, container: { project: '/etc/x.xcodeproj' } }, 'build')).toBe(
       false,
     );
+  });
+});
+
+describe('the run verb and its limits (T5)', () => {
+  const RUN_ID = '20270101-100000-ab12';
+  type Sys = Record<string, unknown> & { run: (...a: unknown[]) => unknown };
+  function runWorld(o: {
+    limits?: Record<string, number>;
+    kind?: 'build' | 'phone' | 'watch';
+    freeGb?: number;
+    headOver?: Record<string, unknown>;
+    hook?: (
+      cmd: string,
+      args: string[],
+      opts: { watch?: { marker: string } },
+      w: ReturnType<typeof world>,
+    ) => unknown;
+    clock?: () => Date;
+  }) {
+    const kind = o.kind ?? 'build';
+    const w = world({});
+    const sys = w.sys as unknown as Sys;
+    put(w, P.limits, JSON.stringify(o.limits ?? {}));
+    mkdirSync(join(w.root, P.template, 'runs'), { recursive: true });
+    mkdirSync(join(w.root, P.home, 'runs'), { recursive: true });
+    const src = sourceTar();
+    const rec = checkRecipe(JSON.stringify(RECIPE), kind);
+    if (!rec.ok) throw new Error('the test recipe must be valid');
+    const head = {
+      v: 1,
+      run: RUN_ID,
+      kind,
+      commit: 'a'.repeat(40),
+      recipe: rec.recipe,
+      sourceBytes: src.length,
+      sourceSha256: createHash('sha256').update(src).digest('hex'),
+      ...o.headOver,
+    };
+    const stdin = Buffer.concat([Buffer.from(`${JSON.stringify(head)}\n`), src]);
+    let written = Buffer.alloc(0);
+    sys.statfs = () => ({ bavail: (o.freeGb ?? 100) * 1024 ** 3, bsize: 1 });
+    sys.readStdin = () => stdin;
+    sys.writeStdout = (b: Buffer) => {
+      written = Buffer.concat([written, b]);
+    };
+    if (o.clock) sys.now = o.clock;
+    const inner = sys.run;
+    sys.run = (cmd: unknown, args: unknown, opts: unknown) => {
+      const hooked = o.hook?.(cmd as string, args as string[], (opts ?? {}) as never, w);
+      if (hooked) return hooked;
+      return inner(cmd, args, opts);
+    };
+    const resetsDone = () => w.calls.filter((c) => c.args.includes('erase')).length;
+    const code = () => admin.appleRunVerb(w.sys, 1, RUN_ID, kind);
+    return { w, code, written: () => written, resetsDone };
+  }
+  function put(w: ReturnType<typeof world>, abs: string, text: string) {
+    mkdirSync(dirname(join(w.root, abs)), { recursive: true });
+    writeFileSync(join(w.root, abs), text);
+  }
+
+  it('a normal build run ends with 0 and a reset', () => {
+    const r = runWorld({});
+    const c0 = r.code();
+    expect(c0, r.w.err.join('|') + r.written().toString('latin1')).toBe(0);
+    expect(r.written().toString('latin1')).toContain('steps.json');
+    expect(r.resetsDone()).toBeGreaterThanOrEqual(2);
+  });
+  it('the wall time ends the run with 124 and the reset still runs', () => {
+    let t = 0;
+    const r = runWorld({
+      limits: { wallMinutes: 5 },
+      clock: () => new Date(2027, 0, 1, 10, 0, 0, 0) && new Date(2027, 0, 1, 10, t++ > 3 ? 30 : 0, 0),
+    });
+    expect(r.code()).toBe(124);
+    expect(r.resetsDone()).toBeGreaterThanOrEqual(2);
+  });
+  it('a child that runs past the wall time (timed out) ends the run with 124', () => {
+    const r = runWorld({
+      hook: (_cmd, args) =>
+        args.includes('-build-for-testing') || args.includes('build-for-testing')
+          ? { code: 1, stdout: '', stderr: '', timedOut: true }
+          : undefined,
+    });
+    expect(r.code()).toBe(124);
+    expect(r.resetsDone()).toBeGreaterThanOrEqual(2);
+  });
+  it('too little free disk refuses the run before anything starts', () => {
+    const r = runWorld({ freeGb: 2 });
+    expect(r.code()).toBe(75);
+    expect(r.w.err.join('')).toContain('"refused":"disk"');
+    expect(r.w.calls.some((c) => c.args.includes('-x'))).toBe(false);
+  });
+  it('a source larger than the limit in the header is refused as input', () => {
+    const r = runWorld({ headOver: { sourceBytes: 300 * 1024 * 1024 } });
+    expect(r.code()).toBe(75);
+    expect(r.w.err.join('')).toContain('"refused":"input"');
+  });
+  it('the write limit: the watcher is asked for it on every child, and a marker ends the run with 125 and the reset', () => {
+    const seen: number[] = [];
+    const r = runWorld({
+      limits: { runWriteGb: 1 },
+      hook: (_c, args, opts) => {
+        const watch = (opts as { watch?: { limitKb: number; marker: string } }).watch;
+        if (watch) seen.push(watch.limitKb);
+        if (args.includes('-x') && watch) writeFileSync(watch.marker, '');
+        return undefined;
+      },
+    });
+    expect(r.code()).toBe(125);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen)).toEqual(new Set([1024 ** 2]));
+    expect(r.resetsDone()).toBeGreaterThanOrEqual(2);
+  });
+  it('a phone run whose simulator list is not readable ends non-zero and is not a pass', () => {
+    const r = runWorld({
+      kind: 'phone',
+      hook: (_c, args) =>
+        args.includes('simctl') && args.includes('list') && args.includes('-j')
+          ? { code: 0, stdout: 'not json', stderr: '' }
+          : undefined,
+    });
+    expect(r.code()).toBe(1);
+    expect(r.written().toString('latin1')).not.toContain('"name":"results"');
   });
 });

@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   appleCheck,
   appleRemove,
@@ -372,6 +372,86 @@ describe('run', () => {
     expect(m.events).toContain('broker:stop');
     expect(resets(m)).toBe(1);
     expect(JSON.parse(readFileSync(join(m.root, 'out', 'result.json'), 'utf8')).state).toBe('stopped');
+  });
+
+  it('apple stop during a run: the stop and the resets never overlap and the stop ends before the reset (no lock race)', async () => {
+    const m = mac({ broker: (v) => (v === 'run' ? { hold: true } : {}) });
+    m.installed();
+    const ctrl = new AbortController();
+    const p = run(m, 'phone', { signal: ctrl.signal });
+    for (let i = 0; i < 50 && !m.starts.length; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 50));
+    const stopped = appleStop(m.ctx);
+    ctrl.abort();
+    await new Promise((r) => setTimeout(r, 100));
+    m.release();
+    expect(await stopped).toBe(EXIT.ok);
+    expect(await p).toBe(EXIT.refused);
+    expect(m.verbs.max).toBe(1);
+    expect(resets(m)).toBeGreaterThanOrEqual(2);
+    expect(existsSync(join(m.dataDir, 'apple', 'broker.lock'))).toBe(false);
+    // a reset of the run comes only after its stop verb has ended
+    const order = m.events.filter((e) => e === 'broker:stop' || e === 'broker:reset');
+    expect(order.at(-1)).toBe('broker:reset');
+  });
+
+  describe('a run never reports passed without its end (false pass)', () => {
+    const counts = tarEntry('counts.json', Buffer.from('{"passed":1,"failed":0,"skipped":0}'));
+    const steps = (j: string) => tarEntry('steps.json', Buffer.from(j));
+    const res = (...e: Buffer[]) => ({ stdout: Buffer.concat([...e, TAR_END]), code: 0 });
+    it('the write limit (broker code 125) is a limit, with the reset run', async () => {
+      const m = mac({ broker: (v) => (v === 'run' ? { ...res(counts), code: 125 } : {}) });
+      m.installed();
+      expect(await run(m)).toBe(EXIT.timeout);
+      expect(JSON.parse(readFileSync(join(m.root, 'out', 'result.json'), 'utf8')).state).toBe('limit');
+      expect(resets(m)).toBe(1);
+    });
+    it('an unexpected end (broker code 1, no failed step) is an error', async () => {
+      const m = mac({ broker: (v) => (v === 'run' ? { ...res(counts), code: 1 } : {}) });
+      m.installed();
+      expect(await run(m)).toBe(EXIT.error);
+    });
+    it('a clean exit without the final results step is an error, not passed', async () => {
+      const m = mac({
+        broker: (v) =>
+          v === 'run' ? res(counts, steps('[{"name":"build-for-testing","ok":true,"seconds":1}]')) : {},
+      });
+      m.installed();
+      expect(await run(m)).toBe(EXIT.error);
+      expect(JSON.parse(readFileSync(join(m.root, 'out', 'result.json'), 'utf8')).state).toBe('error');
+    });
+  });
+
+  describe('the limits the Guildwise app holds (T5)', () => {
+    it('a source over the size limit is refused before the broker starts', async () => {
+      const big = Buffer.concat([tarEntry('ios/big.bin', Buffer.alloc(1024 * 1024 + 1024)), TAR_END]);
+      const m = mac({ tar: big });
+      m.installed();
+      mkdirSync(dirname(join(m.root, m.p.limits)), { recursive: true });
+      writeFileSync(join(m.root, m.p.limits), JSON.stringify({ sourceMaxBytes: 1024 * 1024 }));
+      expect(await run(m)).toBe(EXIT.refused);
+      expect(m.starts).toEqual([]);
+      expect(m.err.join('\n')).toMatch(/more than allowed/);
+    });
+    it('the backstop timer stops a run the broker did not end, and the reset runs', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const m = mac({ broker: (v) => (v === 'run' ? { hold: true } : {}) });
+        m.installed();
+        const p = run(m);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(m.starts).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(30 * 60_000 + 2 * 60_000 + 1000);
+        expect(m.events).toContain('broker:stop');
+        m.release();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await p).toBe(EXIT.timeout);
+        expect(resets(m)).toBe(1);
+        expect(JSON.parse(readFileSync(join(m.root, 'out', 'result.json'), 'utf8')).state).toBe('timeout');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('refuses while stopped, and after start it runs again', async () => {

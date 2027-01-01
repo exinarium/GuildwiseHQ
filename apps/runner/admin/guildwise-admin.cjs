@@ -4565,8 +4565,15 @@ function appleRunVerb(sys, slot, runId, kind) {
       const left = deadline - sys.now().getTime();
       if (left <= 0) throw new AdminError('wall time', 124);
       if (appleDirSize(P(sys, runDir)) > limits.runWriteGb * 1024 ** 3) throw new AdminError('write limit', 125);
-      const r = sys.run(PFX[0], [...PFX.slice(1), ...argv], { env, timeoutMs: left, cwd: opts.cwd });
+      const marker = P(sys, `${runDir}/.over-limit`);
+      const r = sys.run(PFX[0], [...PFX.slice(1), ...argv], {
+        env,
+        timeoutMs: left,
+        cwd: opts.cwd,
+        watch: { dir: P(sys, runDir), limitKb: Math.floor(limits.runWriteGb * 1024 ** 2), marker },
+      });
       addLog(`$ ${argv.join(' ')}\n${r.stdout}${r.stderr}\n`);
+      if (fs.existsSync(marker)) throw new AdminError('write limit', 125);
       if (r.timedOut) throw new AdminError('wall time', 124);
       return r;
     };
@@ -4660,8 +4667,10 @@ function appleRunVerb(sys, slot, runId, kind) {
       appleReset(sys, p.slot);
     } catch {}
   }
-  if (code === 125) return 0;
-  return code === 124 ? 124 : code === 75 ? 75 : 0;
+  // 0 only when the run reached its end or a step reported its own failure; any other end is not a pass
+  if (code === 124 || code === 125 || code === 75) return code;
+  if (code !== 0 && !steps.some((s) => !s.ok)) return 1;
+  return 0;
 }
 
 /** Broker mode: only the four verbs, with exactly their options; anything else exits 64 and does nothing. */
@@ -4731,16 +4740,38 @@ function brokerSystem() {
   sys.writeStdout = (b) => fs.writeSync(1, b);
   const run = sys.run;
   sys.run = (cmd, args, opts = {}) => {
-    const r = childProcess.spawnSync(cmd, args, {
-      input: opts.input,
-      encoding: 'utf8',
-      env: opts.env || { PATH: SAFE_PATH, LANG: 'C' },
-      cwd: opts.cwd,
-      stdio: 'pipe',
-      timeout: opts.timeoutMs || 120000,
-      maxBuffer: APPLE_FULL_LOG_MAX,
-    });
     if (!opts.env) return run(cmd, args, opts);
+    // a watcher outside this process checks the write limit every 30 s while a long child runs
+    let watcher = null;
+    if (opts.watch) {
+      watcher = childProcess.spawn(
+        '/bin/sh',
+        [
+          '-c',
+          'while kill -0 "$1" 2>/dev/null; do sleep 30; s=$(/usr/bin/du -sk "$2" | cut -f1); if [ "${s:-0}" -gt "$3" ]; then : > "$4"; /usr/bin/pkill -KILL -P "$1"; exit 0; fi; done',
+          'watch',
+          String(process.pid),
+          opts.watch.dir,
+          String(opts.watch.limitKb),
+          opts.watch.marker,
+        ],
+        { stdio: 'ignore' },
+      );
+    }
+    let r;
+    try {
+      r = childProcess.spawnSync(cmd, args, {
+        input: opts.input,
+        encoding: 'utf8',
+        env: opts.env,
+        cwd: opts.cwd,
+        stdio: 'pipe',
+        timeout: opts.timeoutMs || 120000,
+        maxBuffer: APPLE_FULL_LOG_MAX,
+      });
+    } finally {
+      if (watcher) watcher.kill('SIGKILL');
+    }
     return {
       code: r.error ? 127 : r.status === null ? 1 : r.status,
       stdout: r.stdout || '',
@@ -5010,6 +5041,7 @@ module.exports = {
   appleXcodebuildPlan,
   appleCheckRecipeAgain,
   appleReset,
+  appleRunVerb,
   brokerMain,
   isBrokerFile,
 };

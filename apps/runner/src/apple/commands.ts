@@ -39,6 +39,9 @@ import type { AppleSystem } from './system.ts';
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strip control characters from what the build prints
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 
+const BROKER_LOCK_POLL_MS = 100;
+const BROKER_LOCK_WAIT_TRIES = 6000;
+
 export const SLOT = 1;
 export const EXIT = { ok: 0, failed: 1, refused: 2, admin: 3, timeout: 4, error: 5, resetFailed: 6 } as const;
 
@@ -99,6 +102,28 @@ function stoppedFlag(ctx: AppleCtx): boolean {
 
 /** The reset verb, always after a fresh mark check; true only when the broker says every step passed. */
 export async function resetBuildUser(ctx: AppleCtx): Promise<boolean> {
+  return withBrokerLock(ctx, () => resetRaw(ctx));
+}
+
+/**
+ * Only one stop or reset verb runs at a time, in this process and across processes: a stop ends every process of the
+ * build user, so a second verb running beside it would be ended halfway.
+ */
+async function withBrokerLock<T>(ctx: AppleCtx, fn: () => Promise<T>): Promise<T> {
+  const file = dataPaths(ctx.dataDir).brokerLock;
+  mkdirSync(dataPaths(ctx.dataDir).root, { recursive: true, mode: 0o700 });
+  for (let i = 0; !takeLock(file, ctx.pid, ctx.alive); i++) {
+    if (i > BROKER_LOCK_WAIT_TRIES) throw new Error('another stop or reset did not finish in time');
+    await new Promise((r) => setTimeout(r, BROKER_LOCK_POLL_MS));
+  }
+  try {
+    return await fn();
+  } finally {
+    releaseLock(file, ctx.pid);
+  }
+}
+
+async function resetRaw(ctx: AppleCtx): Promise<boolean> {
   const c = markCheck(ctx.sys, SLOT, (abs) => readSys(ctx, abs));
   if (!c.ok) {
     ctx.err(`The build user was not reset: ${c.reason}.`);
@@ -116,6 +141,10 @@ export async function resetBuildUser(ctx: AppleCtx): Promise<boolean> {
 
 /** Ends every process of the build user, after a fresh mark check. */
 async function stopVerb(ctx: AppleCtx): Promise<boolean> {
+  return withBrokerLock(ctx, () => stopRaw(ctx));
+}
+
+async function stopRaw(ctx: AppleCtx): Promise<boolean> {
   const c = markCheck(ctx.sys, SLOT, (abs) => readSys(ctx, abs));
   if (!c.ok) {
     ctx.err(`No process was ended: ${c.reason}.`);
@@ -284,12 +313,14 @@ function stateOf(
 ): string {
   if (stopped) return 'stopped';
   if (backstop || code === 124) return 'timeout';
+  if (code === 125) return 'limit';
   if (code === 75) return refusal === 'disk' ? 'limit' : 'refused';
   if (code !== 0 || signal) return 'error';
   const buildFailed = parsed.steps.some((s) => !s.ok);
   if (buildFailed) return 'build_failed';
   if (!parsed.counts && parsed.steps.some((s) => s.name === 'test-without-building')) return 'error';
   if (parsed.counts && parsed.counts.failed > 0) return 'failed';
+  if (!parsed.steps.some((s) => s.name === 'results' && s.ok)) return 'error';
   return 'passed';
 }
 
@@ -420,6 +451,7 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
   let stream: Buffer = Buffer.alloc(0);
   let refusal: string | null = null;
   let errorText: string | null = null;
+  let stopping: Promise<boolean> | null = null;
   try {
     const header = JSON.stringify({
       v: 1,
@@ -432,7 +464,9 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
     });
     const argv = brokerArgv('run', { id, kind });
     const child = ctx.sys.start(argv[0] as string, argv.slice(1));
-    const stopNow = () => void stopVerb(ctx);
+    const stopNow = () => {
+      stopping ??= stopVerb(ctx).catch(() => false);
+    };
     const timer = setTimeout(
       () => {
         backstop = true;
@@ -481,6 +515,7 @@ export async function appleRun(ctx: AppleCtx, folder: string, o: RunOpts): Promi
   } finally {
     // whatever the end: a killed broker runs no finally of its own, so the reset verb always runs from here
     try {
+      await stopping;
       resetOk = await resetBuildUser(ctx);
     } catch {
       resetOk = false;
@@ -540,8 +575,10 @@ export async function appleStop(ctx: AppleCtx): Promise<number> {
     JSON.stringify({ at: ctx.sys.now().toISOString(), by: 'apple stop' }),
     { mode: 0o644 },
   );
-  const killed = await stopVerb(ctx);
-  const reset = await resetBuildUser(ctx);
+  const { killed, reset } = await withBrokerLock(ctx, async () => ({
+    killed: await stopRaw(ctx),
+    reset: await resetRaw(ctx),
+  }));
   if (reset) rmSync(dataPaths(ctx.dataDir).active, { force: true });
   if (killed && reset) {
     ctx.out(

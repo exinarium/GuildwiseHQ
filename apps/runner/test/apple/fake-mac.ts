@@ -79,7 +79,7 @@ export function goodResult(): Buffer {
     tarEntry(
       'steps.json',
       Buffer.from(
-        '[{"name":"build-for-testing","ok":true,"seconds":5},{"name":"test-without-building","ok":true,"seconds":7}]',
+        '[{"name":"build-for-testing","ok":true,"seconds":5},{"name":"test-without-building","ok":true,"seconds":7},{"name":"results","ok":true,"seconds":1}]',
       ),
     ),
     tarEntry('full.log', Buffer.from('warning: x\nerror: boom\nok\n')),
@@ -109,6 +109,7 @@ export function fakeMac(
   const members = new Set<string>();
   const stats = new Map<string, Lstat>();
   let releaseRun: () => void = () => {};
+  const verbs = { now: 0, max: 0 };
 
   const recipeText = typeof o.recipe === 'string' ? o.recipe : JSON.stringify(o.recipe ?? RECIPE);
   const broker: NonNullable<typeof o.broker> =
@@ -146,6 +147,12 @@ export function fakeMac(
         const verb = args[args.indexOf('/Library/GuildwiseApple/broker') + 1] as string;
         events.push(`broker:${verb}`);
         const a = broker(verb, [...args], Buffer.alloc(0));
+        if (verb === 'reset' || verb === 'stop') {
+          verbs.now++;
+          verbs.max = Math.max(verbs.max, verbs.now);
+          await new Promise((r) => setTimeout(r, 15));
+          verbs.now--;
+        }
         if (verb === 'reset') return ok(a.stdout ?? '{"ok":true}\n', a.code ?? 0);
         if (verb === 'hello')
           return ok(
@@ -207,7 +214,7 @@ export function fakeMac(
     err: (l) => err.push(l),
     adminArgv: (args) => ['/usr/local/lib/guildwise/admin/guildwise-admin', ...args],
     sysPath: (abs) => join(root, abs),
-    alive: () => false,
+    alive: (pid) => pid === 9999,
     pid: 9999,
     rand: () => 'ab12',
   };
@@ -279,6 +286,7 @@ export function fakeMac(
     installed,
     p,
     release: () => releaseRun(),
+    verbs,
     /** the calls that would change the build user: everything that is not a read */
     brokerCalls: () => calls.filter((c) => c.cmd === '/usr/bin/sudo'),
   };
