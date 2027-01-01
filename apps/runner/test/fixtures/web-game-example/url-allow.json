@@ -1,0 +1,27 @@
+[
+  {
+    "file": "*",
+    "prefix": "http://www.w3.org/",
+    "reason": "XML namespaces in pictures and pages; a name, never loaded"
+  },
+  {
+    "file": "www/__shell/lib/",
+    "prefix": "https://capacitorjs.com/",
+    "reason": "help addresses in Capacitor error messages; never loaded"
+  },
+  {
+    "file": "www/__vendor/canvas-confetti@1.9.4/dist/confetti.browser.js",
+    "prefix": "https://github.com/catdad/canvas-confetti/issues/209",
+    "reason": "a link in a comment of the library; never loaded"
+  },
+  {
+    "file": "www/__vendor/canvas-confetti@1.9.4/dist/confetti.browser.js",
+    "prefix": "https://developer.mozilla.org/en-US/docs/Web/API/DOMMatrix/DOMMatrix",
+    "reason": "a link in a comment of the library; never loaded"
+  },
+  {
+    "file": "www/__vendor/canvas-confetti@1.9.4/dist/confetti.browser.js",
+    "prefix": "https://nolanlawson.com/2022/04/08/the-struggle-of-using-native-emoji-on-the-web/",
+    "reason": "a link in a comment of the library; never loaded"
+  }
+]
