@@ -40,7 +40,7 @@ describe('trusted list', () => {
     }
   });
 
-  it('holds exactly what the twelve starters declare, by id and exact version', () => {
+  it('holds exactly what the starters declare (apart from the ones approved on the Desk), by id and exact version', () => {
     const declared = new Map<string, string>();
     // The web-game starter needs Node.js 24 for the Capacitor CLI and pins pnpm: both are installed through the
     // owner's approval on the Desk (the project's own pin), not from this list.
