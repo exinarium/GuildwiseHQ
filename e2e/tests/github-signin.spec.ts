@@ -5,6 +5,7 @@ import { type APIRequestContext, expect, type Locator, type Page, test } from '@
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, E2E_DIR, paths, ROOT } from '../support/env.ts';
+import { ghJsonFieldCheckSh } from '../../apps/runner/test/gh-json-fields.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
 
 // Connect GitHub with no keys: the runner's own gh (here a stand-in that plays GitHub's device approval) signs in from
@@ -43,7 +44,7 @@ const PRIVATE_CONFIG = join(HOME, 'secrets', 'gh');
 function fakeGh(): string {
   const profile = JSON.stringify({ login: LOGIN, id: 4242, name: 'Octo E2E', email: null });
   return `#!/usr/bin/env bash
-S='${STATE}'
+${ghJsonFieldCheckSh()}S='${STATE}'
 printf '%s\\tCFG=%s\\tDBUS=%s\\n' "$*" "\${GH_CONFIG_DIR:-}" "\${DBUS_SESSION_BUS_ADDRESS:-}" >> "$S/calls.log"
 cfg="\${GH_CONFIG_DIR:-$S/no-config}"
 signed() { [ -f "$cfg/hosts.yml" ]; }
@@ -80,6 +81,7 @@ case "$1" in
     case " $* " in
       *user/orgs*) echo "e2e-org"; exit 0;;
       *" -i "*) printf 'HTTP/2.0 200 OK\\r\\nX-Oauth-Scopes: repo, workflow\\r\\n\\r\\n'; echo '${profile}'; exit 0;;
+      *" repos/"*--jq*.id*) printf '%s' "$2" | cksum | cut -d' ' -f1; exit 0;;
       *--jq*) echo "${LOGIN}"; exit 0;;
       *) echo '${profile}'; exit 0;;
     esac;;
@@ -98,7 +100,7 @@ case "$1" in
         fi
         empty=true
         git --git-dir "$bare" rev-parse -q --verify HEAD >/dev/null 2>&1 && empty=false
-        echo "{\\"nameWithOwner\\":\\"$name\\",\\"url\\":\\"https://github.com/$name\\",\\"sshUrl\\":\\"git@github.com:$name.git\\",\\"isPrivate\\":true,\\"isEmpty\\":$empty,\\"owner\\":{\\"login\\":\\"\${name%%/*}\\"},\\"databaseId\\":77,\\"id\\":\\"R_77\\",\\"defaultBranchRef\\":null}"; exit 0;;
+        echo "{\\"nameWithOwner\\":\\"$name\\",\\"url\\":\\"https://github.com/$name\\",\\"sshUrl\\":\\"git@github.com:$name.git\\",\\"isPrivate\\":true,\\"isEmpty\\":$empty,\\"owner\\":{\\"login\\":\\"\${name%%/*}\\"},\\"id\\":\\"R_77\\",\\"defaultBranchRef\\":null}"; exit 0;;
       list)
         echo '[{"nameWithOwner":"${LOGIN}/notes","url":"https://github.com/${LOGIN}/notes","sshUrl":"git@github.com:${LOGIN}/notes.git","isPrivate":true,"defaultBranchRef":{"name":"main"}},{"nameWithOwner":"e2e-org/tools","url":"https://github.com/e2e-org/tools","sshUrl":"git@github.com:e2e-org/tools.git","isPrivate":true,"defaultBranchRef":{"name":"main"}}]'
         exit 0;;
@@ -594,6 +596,71 @@ test('create under an owner outside the limit is refused; create under the defau
     },
   );
   expect(head.trim()).toBe('first');
+});
+
+test('create under the limit asks gh for no unknown JSON field and reads the numeric id through gh api', async () => {
+  const log = calls();
+  expect(log).not.toContain('databaseId');
+  expect(log).toMatch(/api repos\/[^\t]*made-here[^\t]*--jq \.id/);
+});
+
+test('Try again on an empty repository left on GitHub and not on the created list: it is recorded as created, cloned and pushed to', async () => {
+  const name = `${LOGIN}/left-over`;
+  mkdirSync(join(FAKE_GITHUB, LOGIN), { recursive: true });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', join(FAKE_GITHUB, LOGIN, 'left-over.git')]);
+  expect(record()?.created.map((r) => r.fullName)).not.toContain(name);
+  const id = await addRepo({
+    name: 'left-over',
+    remoteUrl: `https://github.com/${name}.git`,
+    create: { name, visibility: 'private' },
+  });
+  const out = await waitFor(
+    'the retry is answered',
+    () => cloneOutcome(id),
+    (o) => o !== '',
+    90_000,
+  );
+  expect(out, out).toContain('"state":"created"');
+  expect(record()?.created.map((r) => r.fullName)).toContain(name);
+  expect(existsSync(join(REPO_ROOT, 'left-over', '.git'))).toBe(true);
+});
+
+test('a repository with content left on GitHub is still refused on create, and is not put on the created list', async () => {
+  const name = `${LOGIN}/has-content`;
+  const bare = join(FAKE_GITHUB, LOGIN, 'has-content.git');
+  mkdirSync(join(FAKE_GITHUB, LOGIN), { recursive: true });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  const work = join(E2E_DIR, 'github-signin', 'has-content-work');
+  rmSync(work, { recursive: true, force: true });
+  execFileSync('git', ['init', '-q', '-b', 'main', work]);
+  execFileSync('git', [
+    '-C',
+    work,
+    '-c',
+    'user.name=E2E',
+    '-c',
+    'user.email=e2e@e2e.test',
+    'commit',
+    '--allow-empty',
+    '-q',
+    '-m',
+    'x',
+  ]);
+  execFileSync('git', ['-C', work, 'push', '-q', bare, 'HEAD:main']);
+  const id = await addRepo({
+    name: 'has-content',
+    remoteUrl: `https://github.com/${name}.git`,
+    create: { name, visibility: 'private' },
+  });
+  const out = await waitFor(
+    'the create is answered',
+    () => cloneOutcome(id),
+    (o) => o !== '',
+    90_000,
+  );
+  expect(out).not.toContain('"state":"created"');
+  expect(record()?.created.map((r) => r.fullName)).not.toContain(name);
+  expect(existsSync(join(REPO_ROOT, 'has-content', '.git'))).toBe(false);
 });
 
 const OUTSIDE_CREATED =
