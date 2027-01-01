@@ -693,3 +693,68 @@ describe('Team page: the CEO by its configured name', () => {
     expect(within(sheet).getByTestId('hire-more').textContent).not.toMatch(/\bAda\b/);
   });
 });
+
+describe('Team page: rename the CEO', () => {
+  let put: { url: string; body: unknown } | undefined;
+  let putAnswer: { status: number; body: unknown };
+  beforeEach(() => {
+    put = undefined;
+    putAnswer = { status: 200, body: { name: 'Max' } };
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.split('?')[0] === '/api/ceo/name' && init?.method === 'PUT') {
+        put = { url, body: JSON.parse(String(init.body)) };
+        return json(putAnswer.body, putAnswer.status);
+      }
+      return base(url, init);
+    });
+    hrAgents = fullTeam();
+  });
+
+  it('the owner renames the CEO: the name is sent as typed and the dialog closes', async () => {
+    mount();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('team-ceo-rename'));
+    const input = await screen.findByTestId('team-ceo-rename-input');
+    expect(input).toHaveValue('Ada');
+    expect(input).toHaveAttribute('maxlength', '60');
+    await user.clear(input);
+    await user.type(input, '  Max ');
+    await user.click(screen.getByTestId('team-ceo-rename-save'));
+    await waitFor(() => expect(put?.body).toEqual({ name: '  Max ' }));
+    await waitFor(() => expect(screen.queryByTestId('team-ceo-rename-input')).toBeNull());
+  });
+
+  it('cannot be saved while the name is empty', async () => {
+    mount();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('team-ceo-rename'));
+    await user.clear(await screen.findByTestId('team-ceo-rename-input'));
+    expect(screen.getByTestId('team-ceo-rename-save')).toBeDisabled();
+    await user.type(screen.getByTestId('team-ceo-rename-input'), '   ');
+    expect(screen.getByTestId('team-ceo-rename-save')).toBeDisabled();
+  });
+
+  it("shows the server's plain error in the dialog and keeps it open", async () => {
+    putAnswer = {
+      status: 409,
+      body: { error: { code: 'name_taken', message: "the name 'Atlas' is already used in this organization" } },
+    };
+    mount();
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId('team-ceo-rename'));
+    const input = await screen.findByTestId('team-ceo-rename-input');
+    await user.clear(input);
+    await user.type(input, 'Atlas');
+    await user.click(screen.getByTestId('team-ceo-rename-save'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already used');
+    expect(screen.getByTestId('team-ceo-rename-input')).toBeInTheDocument();
+  });
+
+  it.each(['admin', 'member'])('a %s has no rename control', async (r) => {
+    role = r as typeof role;
+    mount();
+    await screen.findByTestId('team-grid');
+    expect(screen.queryByTestId('team-ceo-rename')).toBeNull();
+  });
+});

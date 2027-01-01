@@ -3,6 +3,7 @@ import { Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRoles } from '../api/queries/agents.ts';
 import { useAiSeats } from '../api/queries/crews.ts';
+import { useMe } from '../api/queries/auth.ts';
 import { useDesk } from '../api/queries/desk.ts';
 import { useHrBoard } from '../api/queries/hr.ts';
 import { useProjects } from '../api/queries/projects.ts';
@@ -15,6 +16,7 @@ import { activityOf } from '../components/team/activity.ts';
 import { CapacityPanel } from '../components/team/CapacityPanel.tsx';
 import { HireSheet } from '../components/team/HireSheet.tsx';
 import { roleLineOf } from '../components/team/roleLines.ts';
+import { RenameCeo } from '../components/team/RenameCeo.tsx';
 import { projectsLine, TeamTile } from '../components/team/TeamTile.tsx';
 import {
   EMPTY_ACTION,
@@ -46,6 +48,7 @@ export function Team() {
   // The same queries and live refresh as the Agents page: a shift that starts or ends changes the tile with no reload.
   const board = useHrBoard();
   const ceoName = useCeoName();
+  const isOwner = useMe().data?.activeOrg?.role === 'owner';
   const shifts = useRunningShifts();
   const stations = useWorkstations();
   const projects = useProjects();
@@ -104,6 +107,7 @@ export function Team() {
         sub={TEAM_SUB}
         actions={
           <>
+            {isOwner && ada && <RenameCeo name={ada.name} />}
             <ButtonLink to="/agents">{MANAGE}</ButtonLink>
             <Button variant="primary" onClick={() => openSheet(null)} data-testid="team-hire">
               {HIRE}
