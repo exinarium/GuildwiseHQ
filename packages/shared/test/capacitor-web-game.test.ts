@@ -162,7 +162,10 @@ describe('the capacitor-web-game template', () => {
       writeFileSync(join(dir, 'android', 'variables.gradle'), 'ext {\n    compileSdkVersion = 37\n}\n');
       const jdk = join(dir, 'jdk');
       mkdirSync(join(jdk, 'bin'), { recursive: true });
-      writeFileSync(join(jdk, 'bin', 'java'), '#!/bin/sh\necho \'openjdk version "17.0.15" 2025-04-15\' >&2\n');
+      writeFileSync(
+        join(jdk, 'bin', 'java'),
+        '#!/bin/sh\necho \'openjdk version "17.0.15" 2025-04-15\' >&2\n',
+      );
       chmodSync(join(jdk, 'bin', 'java'), 0o755);
       const sdk = join(dir, 'sdk');
       mkdirSync(join(sdk, 'platforms', 'android-37.2'), { recursive: true });
@@ -172,7 +175,10 @@ describe('the capacitor-web-game template', () => {
         'JDK 17 found, JDK 21 needed: set JAVA_HOME (Capacitor 9 needs JDK 21)',
         `Android platform missing in ${sdk}: install platforms;android-37.0 with sdkmanager`,
       ]);
-      writeFileSync(join(jdk, 'bin', 'java'), '#!/bin/sh\necho \'openjdk version "21.0.13" 2026-10-20 LTS\' >&2\n');
+      writeFileSync(
+        join(jdk, 'bin', 'java'),
+        '#!/bin/sh\necho \'openjdk version "21.0.13" 2026-10-20 LTS\' >&2\n',
+      );
       mkdirSync(join(sdk, 'platforms', 'android-37.0'));
       writeFileSync(join(sdk, 'platforms', 'android-37.0', 'package.xml'), '<x/>');
       expect(needs.look(dir, { ANDROID_HOME: sdk, JAVA_HOME: jdk })).toEqual([]);
