@@ -57,6 +57,31 @@ export function joinRef(dirPath: string, dirLength: number, ref: ReturnType<type
   return base ? `${base}/${rest.join('/')}` : rest.join('/');
 }
 
+/** The same as GAME_UPLOAD_LIMITS.maxPathBytes and maxDepth (checked by a test; index.ts imports this file). */
+export const REF_MAX_BYTES = 240;
+export const REF_MAX_DEPTH = 16;
+/** Internet addresses and library names are kept this long at most; the summary shows no more. */
+export const MAX_KEPT_URL = 200;
+
+const utf8Length = (s: string): number => new TextEncoder().encode(s).byteLength;
+
+/**
+ * A relative reference as a file keeps it: written out once as the folders it climbs and the name below them
+ * (`./img/../a.png` is `a.png`, `x/../../a.png` is `../a.png`, `/img/a.png` stays), never with the file's own folder
+ * in front, so a short reference stays short wherever the file is. `splitRef` of it gives what `splitRef` of the
+ * reference gives. A name below longer than any kept path can be is cut and ends in `…`: it could not be found before
+ * and still cannot (the result stays longer than a kept path). Climbing more folders than any path has stays a climb
+ * past the top.
+ */
+export function storedRef(raw: string): string {
+  const { absolute, ups, rest } = splitRef(raw);
+  let below = rest.join('/');
+  if (below.length > REF_MAX_BYTES || utf8Length(below) > REF_MAX_BYTES)
+    below = `${[...below].slice(0, REF_MAX_BYTES).join('')}…`;
+  const climb = `${absolute ? '/' : ''}${'../'.repeat(Math.min(ups, REF_MAX_DEPTH + 1))}`;
+  return `${climb}${below}` || '.';
+}
+
 const fileNameOf = (url: string): string => {
   const clean = url.replace(/[?#].*$/, '');
   return (clean.slice(clean.lastIndexOf('/') + 1) || clean).toLowerCase();
@@ -91,7 +116,7 @@ type Found = { refs: string[]; external: GameExternal[]; seen: Set<string> };
 const newFound = (): Found => ({ refs: [], external: [], seen: new Set() });
 const foundOf = ({ refs, external }: Found) => ({ refs, external });
 
-function add(found: Found, dir: readonly string[], raw: string, kind: GameExternalKind): void {
+function add(found: Found, raw: string, kind: GameExternalKind): void {
   const ref = raw.trim();
   if (!ref || IGNORED.test(ref)) return;
   // each reference once per file (and kind), and no more than the cap: work and storage stay bounded
@@ -105,10 +130,10 @@ function add(found: Found, dir: readonly string[], raw: string, kind: GameExtern
     const k: GameExternalKind =
       kind !== 'link' && (FONT_HOSTS.has(host) || FONT_EXT.test(fileNameOf(url))) ? 'font' : kind;
     found.external.push({
-      url,
+      url: url.slice(0, MAX_KEPT_URL),
       host,
       kind: k,
-      library: k === 'script' || k === 'style' ? libraryOf(url) : null,
+      library: k === 'script' || k === 'style' ? libraryOf(url).slice(0, MAX_KEPT_URL) : null,
     });
     return;
   }
@@ -120,7 +145,7 @@ function add(found: Found, dir: readonly string[], raw: string, kind: GameExtern
     // keep it as written
   }
   if (!clean) return;
-  found.refs.push(resolveRef(dir, clean) ?? clean);
+  found.refs.push(storedRef(clean));
 }
 
 // Each pattern's bounded runs stop at the character that begins its next possible match (`<` for a tag, `(` or
@@ -149,17 +174,14 @@ function tagKind(tag: string, stylesheet: boolean, value: string): GameExternalK
   }
 }
 
-function scanUrls(found: Found, text: string, dir: readonly string[]): void {
+function scanUrls(found: Found, text: string): void {
   for (const m of text.matchAll(URL_FN)) {
     const v = m[1] ?? m[2] ?? m[3] ?? '';
-    add(found, dir, v, FONT_EXT.test(fileNameOf(v)) ? 'font' : 'image');
+    add(found, v, FONT_EXT.test(fileNameOf(v)) ? 'font' : 'image');
   }
 }
 
-export function scanHtml(
-  text: string,
-  dir: readonly string[],
-): Omit<Found, 'seen'> & {
+export function scanHtml(text: string): Omit<Found, 'seen'> & {
   page: { title: string | null; viewport: boolean; canvas: boolean };
   saves: boolean;
 } {
@@ -170,10 +192,10 @@ export function scanHtml(
     const stylesheet = tag === 'link' && /rel\s{0,20}=\s{0,20}["']?[^"'<>]{0,100}stylesheet/i.test(attrs);
     for (const a of attrs.matchAll(ATTR)) {
       const v = a[2] ?? a[3] ?? a[4] ?? '';
-      add(found, dir, v, tagKind(tag, stylesheet, v));
+      add(found, v, tagKind(tag, stylesheet, v));
     }
   }
-  scanUrls(found, text, dir);
+  scanUrls(found, text);
   const title = /<title[^<>]{0,200}>([^<]{0,500})<\/title>/i.exec(text)?.[1]?.trim() || null;
   return {
     ...foundOf(found),
@@ -186,21 +208,18 @@ export function scanHtml(
   };
 }
 
-export function scanCss(text: string, dir: readonly string[]): Omit<Found, 'seen'> {
+export function scanCss(text: string): Omit<Found, 'seen'> {
   const found = newFound();
-  scanUrls(found, text, dir);
+  scanUrls(found, text);
   for (const m of text.matchAll(/@import\s{1,20}(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi))
-    add(found, dir, m[1] ?? m[2] ?? '', 'style');
+    add(found, m[1] ?? m[2] ?? '', 'style');
   return foundOf(found);
 }
 
 const ASSET_LITERAL =
   /["'`]([\w\-./ ]{1,240}\.(?:png|jpe?g|gif|webp|svg|avif|mp3|m4a|aac|ogg|oga|wav|opus|woff2?|ttf|otf|mp4|webm|json|css|js))["'`]/gi;
 
-export function scanJs(
-  text: string,
-  dir: readonly string[],
-): Omit<Found, 'seen'> & { looseRefs: string[]; saves: boolean } {
+export function scanJs(text: string): Omit<Found, 'seen'> & { looseRefs: string[]; saves: boolean } {
   const found = newFound();
   const explicit = new Set<string>();
   // `import "x"` and `... from "x"` as two patterns: no run of names before `from` to scan back and forth over.
@@ -209,11 +228,11 @@ export function scanJs(
   )) {
     const v = m[1] ?? m[2] ?? '';
     explicit.add(v);
-    add(found, dir, v, 'script');
+    add(found, v, 'script');
   }
   for (const m of text.matchAll(/\bfetch\(\s{0,20}["'`]([^"'`\n]{1,2000})["'`]/g)) {
     explicit.add(m[1] ?? '');
-    add(found, dir, m[1] ?? '', 'fetch');
+    add(found, m[1] ?? '', 'fetch');
   }
   const looseRefs = new Set<string>();
   for (const m of text.matchAll(ASSET_LITERAL)) {

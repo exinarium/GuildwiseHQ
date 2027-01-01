@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { EXECUTABLE_EXTENSIONS, executableMagic } from '../attachments/index.ts';
-import { engineOf, joinRef, scanCss, scanHtml, scanJs, splitRef } from './refs.ts';
+import { engineOf, joinRef, MAX_KEPT_URL, scanCss, scanHtml, scanJs, splitRef } from './refs.ts';
 
 /**
  * Web-game uploads: the files of a game made as a web page, checked before a project is made from them
@@ -25,8 +25,11 @@ export const GAME_UPLOAD_LIMITS = {
   /** The unpack ratio is only judged once an entry has grown past this many bytes. */
   ratioFromBytes: 1024 * 1024,
   maxRatio: 100,
-  /** References (to the game's own files) checked in one summary; past this the summary says it stopped. */
-  maxCheckedRefs: 50_000,
+  /**
+   * References to the game's own files, and apart from them internet addresses, kept in the scans of one upload and
+   * checked in its summary; past this the rest are not kept and the summary says it stopped.
+   */
+  maxCheckedRefs: 20_000,
   /** An upload no project uses is removed this many days after its last file. */
   keepDays: 14,
 } as const;
@@ -531,7 +534,10 @@ export const GameScannedFileSchema = z.object({
   size: z.number().int().nonnegative(),
   sha256: z.string(),
   page: z.object({ title: z.string().nullable(), viewport: z.boolean(), canvas: z.boolean() }).optional(),
-  /** References already resolved to upload paths (strings only). */
+  /**
+   * References to the game's own files, relative to this file's folder and written out once (`storedRef`): resolved
+   * only in the summary, so a file deep in folders keeps short strings.
+   */
   refs: z.array(z.string()),
   /** Script string literals that look like a relative asset: found next to the script or at the game's root. */
   looseRefs: z.array(z.string()).optional(),
@@ -549,6 +555,8 @@ export const GamePartScanSchema = z.object({
   leftOut: z.array(GameLeftOutFactSchema),
   bytes: z.number().int().nonnegative(),
   expandedBytes: z.number().int().nonnegative(),
+  /** Some references or internet addresses were not kept: the upload's budget for them was used up. */
+  refsCut: z.boolean().optional(),
 });
 export type GamePartScan = z.infer<typeof GamePartScanSchema>;
 
@@ -634,7 +642,7 @@ const LIBRARY_NAMES: Record<string, string> = {
 };
 export const gameLibraryName = (library: string): string => LIBRARY_NAMES[library] ?? library;
 
-const MAX_URL = 200;
+const MAX_URL = MAX_KEPT_URL;
 const MAX_TITLE = 80;
 /** Missing files and internet addresses named in the summary; the rest are counted in one sentence. */
 export const MAX_SUMMARY_ITEMS = 50;
@@ -762,13 +770,14 @@ export function summarizeGameScans(
   let checksLeft = limits.maxCheckedRefs;
   const check = (): boolean => checksLeft-- > 0;
   for (const f of kept) {
+    const dir = f.path.split('/').slice(0, -1);
+    const dirPath = dir.join('/');
     for (const r of f.refs) {
       if (!check()) break;
-      if (!paths.has(r)) addMissing(r, f.path);
+      const here = joinRef(dirPath, dir.length, splitRef(r));
+      if (here === null || !paths.has(here)) addMissing(here ?? r, f.path);
     }
     if (f.looseRefs?.length) {
-      const dir = f.path.split('/').slice(0, -1);
-      const dirPath = dir.join('/');
       for (const raw of f.looseRefs) {
         if (!check()) break;
         const ref = splitRef(raw);
@@ -841,7 +850,7 @@ export function summarizeGameScans(
       code: 'more',
       sentence: `The game loads ${moreExternal} more ${moreExternal === 1 ? 'thing' : 'things'} from the internet.`,
     });
-  if (checksLeft < 0 || urlsLeft < 0)
+  if (checksLeft < 0 || urlsLeft < 0 || scans.some((s) => s.refsCut))
     notices.push({
       code: 'not_all_checked',
       sentence: `Your files name more than ${limits.maxCheckedRefs} other files or web addresses, so we only checked the first ${limits.maxCheckedRefs}.`,
@@ -879,7 +888,6 @@ export function gameFileFacts(
   size: number,
   sha256: string,
 ): GameScannedFile {
-  const dir = path.split('/').slice(0, -1);
   const base: GameScannedFile = {
     path,
     group: kindOf.group,
@@ -891,16 +899,68 @@ export function gameFileFacts(
   };
   if (text === null) return base;
   if (kindOf.group === 'page') {
-    const r = scanHtml(text, dir);
+    const r = scanHtml(text);
     return { ...base, page: r.page, refs: r.refs, external: r.external, saves: r.saves };
   }
   if (kindOf.group === 'style') {
-    const r = scanCss(text, dir);
+    const r = scanCss(text);
     return { ...base, refs: r.refs, external: r.external };
   }
   if (kindOf.group === 'script') {
-    const r = scanJs(text, dir);
+    const r = scanJs(text);
     return { ...base, refs: r.refs, looseRefs: r.looseRefs, external: r.external, saves: r.saves };
   }
   return base;
+}
+
+/** What is left of one upload's budget of references to its own files and of internet addresses kept in its scans. */
+export type GameRefBudget = { refs: number; urls: number };
+
+/** The budget left after the scans already kept (none for a new upload or a single part). */
+export function gameRefBudget(
+  scans: readonly GamePartScan[] = [],
+  over?: Partial<GameUploadLimits>,
+): GameRefBudget {
+  const limits = gameLimits(over);
+  let refs = limits.maxCheckedRefs;
+  let urls = limits.maxCheckedRefs;
+  for (const s of scans)
+    for (const f of s.files) {
+      refs -= f.refs.length + (f.looseRefs?.length ?? 0);
+      urls -= f.external.length;
+    }
+  return { refs: Math.max(0, refs), urls: Math.max(0, urls) };
+}
+
+/**
+ * Keeps in the file only the references and internet addresses that fit in what is left of the budget, and takes them
+ * from it. True when some were not kept (the part then says so with `refsCut`, and the summary with `not_all_checked`).
+ */
+export function keepGameRefsWithin(file: GameScannedFile, budget: GameRefBudget): boolean {
+  let cut = false;
+  const take = <T>(list: T[], key: keyof GameRefBudget): T[] => {
+    if (list.length <= budget[key]) {
+      budget[key] -= list.length;
+      return list;
+    }
+    cut = true;
+    const keptPart = list.slice(0, budget[key]);
+    budget[key] = 0;
+    return keptPart;
+  };
+  file.refs = take(file.refs, 'refs');
+  if (file.looseRefs) file.looseRefs = take(file.looseRefs, 'refs');
+  file.external = take(file.external, 'urls');
+  return cut;
+}
+
+/** The part with every file kept within the budget (which it uses up); marks the part when something was not kept. */
+export function keepGameScanWithin(scan: GamePartScan, budget: GameRefBudget): GamePartScan {
+  let cut = scan.refsCut ?? false;
+  const files = scan.files.map((f) => {
+    const copy = { ...f };
+    if (keepGameRefsWithin(copy, budget)) cut = true;
+    return copy;
+  });
+  return cut ? { ...scan, files, refsCut: true } : { ...scan, files };
 }

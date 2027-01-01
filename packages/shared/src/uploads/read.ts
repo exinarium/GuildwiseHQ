@@ -12,6 +12,8 @@ import {
   gameExtension,
   gameFileFacts,
   gameLimits,
+  gameRefBudget,
+  keepGameRefsWithin,
   summarizeGameScans,
 } from './index.ts';
 
@@ -66,7 +68,9 @@ export async function scanGamePart(part: GamePart, opts: ReadOptions = {}): Prom
     scan.leftOut.push({ path: name.path, reason: checked.code });
     return { ok: true, scan };
   }
-  scan.files.push(gameFileFacts(name.path, checked.kind, checked.text, bytes.byteLength, sha256(bytes)));
+  const facts = gameFileFacts(name.path, checked.kind, checked.text, bytes.byteLength, sha256(bytes));
+  if (keepGameRefsWithin(facts, gameRefBudget([], limits))) scan.refsCut = true;
+  scan.files.push(facts);
   scan.expandedBytes = bytes.byteLength;
   return { ok: true, scan };
 }
@@ -205,6 +209,8 @@ function overlaps(b: Uint8Array, entries: Entry[], cdOffset: number): boolean {
 
 function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
   const scan: GamePartScan = { kind: 'zip', files: [], leftOut: [], bytes: b.byteLength, expandedBytes: 0 };
+  // What the files of the zip refer to is kept only up to the budget of one upload: more is never checked.
+  const budget = gameRefBudget([], limits);
   let cd: { entries: Entry[]; cdOffset: number };
   try {
     cd = centralDirectory(b, limits);
@@ -309,6 +315,7 @@ function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
       data.byteLength,
       sha256(data),
     );
+    if (keepGameRefsWithin(facts, budget)) scan.refsCut = true;
     scan.files.push(facts);
   }
   return { ok: true, scan };

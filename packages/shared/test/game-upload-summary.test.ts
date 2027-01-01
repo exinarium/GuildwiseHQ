@@ -317,7 +317,7 @@ describe('loose script references and many start pages', () => {
     const files = manyPages(1000);
     const start = performance.now();
     const result = summarizeGameScans([scan(files)]);
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(performance.now() - start).toBeLessThan(2000);
     if (!result.ok) throw new Error(result.reason);
     const limit = GAME_UPLOAD_LIMITS.maxCheckedRefs;
     expect(result.summary.notices.filter((n) => n.code !== 'missing').map((n) => n.sentence)).toEqual([

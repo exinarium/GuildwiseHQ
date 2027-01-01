@@ -216,25 +216,22 @@ describe('names and contents', () => {
   // Each text repeats the start of a pattern with no end, the shape that makes a pattern scan back and forth.
   const MB = 1024 * 1024;
   it.each([
-    ['page of unclosed tags', () => scanHtml('<a'.repeat(2 * MB), [])],
-    ['page of unclosed titles', () => scanHtml('<title'.repeat(MB / 2), [])],
-    ['page of unclosed meta tags', () => scanHtml('<meta name'.repeat(MB / 4), [])],
-    ['style sheet of nested url(', () => scanCss('url('.repeat(MB), [])],
-    ['style sheet of url( and spaces', () => scanCss(`url(${' '.repeat(4 * MB)}x`, [])],
-    ['style sheet of unclosed imports', () => scanCss('@import '.repeat(MB / 2), [])],
-    ['script of bare imports', () => scanJs('import '.repeat(MB / 2), [])],
-    ['script of names before from', () => scanJs(`import ${'a, '.repeat(MB)}`, [])],
-    ['script of unclosed fetches', () => scanJs('fetch("'.repeat(MB / 2), [])],
-    [
-      'page of link tags full of attributes',
-      () => scanHtml(`<link${' src=a'.repeat(660)}>`.repeat(5000), []),
-    ],
+    ['page of unclosed tags', () => scanHtml('<a'.repeat(2 * MB))],
+    ['page of unclosed titles', () => scanHtml('<title'.repeat(MB / 2))],
+    ['page of unclosed meta tags', () => scanHtml('<meta name'.repeat(MB / 4))],
+    ['style sheet of nested url(', () => scanCss('url('.repeat(MB))],
+    ['style sheet of url( and spaces', () => scanCss(`url(${' '.repeat(4 * MB)}x`)],
+    ['style sheet of unclosed imports', () => scanCss('@import '.repeat(MB / 2))],
+    ['script of bare imports', () => scanJs('import '.repeat(MB / 2))],
+    ['script of names before from', () => scanJs(`import ${'a, '.repeat(MB)}`)],
+    ['script of unclosed fetches', () => scanJs('fetch("'.repeat(MB / 2))],
+    ['page of link tags full of attributes', () => scanHtml(`<link${' src=a'.repeat(660)}>`.repeat(5000))],
     [
       'page of distinct pictures',
-      () => scanHtml(Array.from({ length: 400_000 }, (_, i) => `<img src=${i}>`).join(''), []),
+      () => scanHtml(Array.from({ length: 400_000 }, (_, i) => `<img src=${i}>`).join('')),
     ],
-    ['style sheet of quoted url( without an end', () => scanCss(`url("${'('.repeat(4 * MB)}`, [])],
-    ['style sheet of quoted url( repeated', () => scanCss(`url("url('`.repeat(MB / 2), [])],
+    ['style sheet of quoted url( without an end', () => scanCss(`url("${'('.repeat(4 * MB)}`)],
+    ['style sheet of quoted url( repeated', () => scanCss(`url("url('`.repeat(MB / 2))],
   ])('scans a %s of several MB in linear time', (_name, scan) => {
     const start = performance.now();
     scan();
@@ -242,35 +239,32 @@ describe('names and contents', () => {
   });
 
   it('still finds the usual references', () => {
-    expect(scanHtml('<img alt="cow" src="img/cow.png"><title>Farm</title>', []).refs).toEqual([
-      'img/cow.png',
-    ]);
-    expect(scanCss('body{background:url( "bg.png" )} @import "more.css";', []).refs).toEqual([
+    expect(scanHtml('<img alt="cow" src="img/cow.png"><title>Farm</title>').refs).toEqual(['img/cow.png']);
+    expect(scanCss('body{background:url( "bg.png" )} @import "more.css";').refs).toEqual([
       'bg.png',
       'more.css',
     ]);
     expect(
-      scanJs('import "./a.js";\nimport { b, c } from "./b.js";\nexport * from \'./c.js\';', []).refs,
+      scanJs('import "./a.js";\nimport { b, c } from "./b.js";\nexport * from \'./c.js\';').refs,
     ).toEqual(['a.js', 'b.js', 'c.js']);
-    expect(scanCss('a{background:url("image (1).png")} b{background:url(\'x (2).png\')}', []).refs).toEqual([
+    expect(scanCss('a{background:url("image (1).png")} b{background:url(\'x (2).png\')}').refs).toEqual([
       'image (1).png',
       'x (2).png',
     ]);
     const link = scanHtml(
       '<link rel="stylesheet" href="https://cdn.example.com/look" data="https://x.org/y">',
-      [],
     );
     expect(link.external.map((x) => x.kind)).toEqual(['style', 'style']);
-    expect(scanHtml('<link rel="icon" href="https://x.org/i">', []).external[0]?.kind).toBe('image');
+    expect(scanHtml('<link rel="icon" href="https://x.org/i">').external[0]?.kind).toBe('image');
   });
 
   it('keeps each reference once per file and no more than the cap', () => {
     const page = `${'<img src="a.png">'.repeat(50)}${Array.from({ length: 3000 }, (_, i) => `<img src=${i}.png>`).join('')}`;
-    const { refs } = scanHtml(page, []);
+    const { refs } = scanHtml(page);
     expect(refs[0]).toBe('a.png');
     expect(refs.filter((r) => r === 'a.png')).toHaveLength(1);
     expect(refs).toHaveLength(MAX_REFS_PER_FILE);
-    const js = scanJs(Array.from({ length: 3000 }, (_, i) => `"${i}.png";`).join(''), []);
+    const js = scanJs(Array.from({ length: 3000 }, (_, i) => `"${i}.png";`).join(''));
     expect(js.looseRefs).toHaveLength(MAX_REFS_PER_FILE);
   });
 });

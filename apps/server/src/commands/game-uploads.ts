@@ -15,7 +15,9 @@ import {
   type GameUploadDto,
   type GameUploadSummary,
   GameUploadSummarySchema,
+  gameRefBudget,
   gameRefusalSentence,
+  keepGameScanWithin,
   type OrgRole,
   safeGameName,
   summarizeGameScans,
@@ -106,7 +108,6 @@ export async function addGameUploadFile(
     bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
   });
   if (!r.ok) throw refused(r.reason);
-  const scan = r.scan;
   return withTx(ctx.pool, async (tx) => {
     const up = await one(tx, `${OWNED} FOR UPDATE`, [uploadId, user.id, org.id]);
     if (!up) throw gone();
@@ -119,6 +120,9 @@ export async function addGameUploadFile(
     if (Number(up.bytes) + bytes.byteLength > GAME_UPLOAD_LIMITS.maxUploadBytes)
       throw refused('upload_too_large');
     const scans: GamePartScan[] = stored.map((s) => GamePartScanSchema.parse(s.scan));
+    // The references kept for the whole upload stay within one budget, so what is stored, read back and checked on
+    // every later file stays small whatever the files hold.
+    const scan = keepGameScanWithin(r.scan, gameRefBudget(scans));
     const s = summarizeGameScans([...scans, scan]);
     if (!s.ok) throw refused(s.reason);
     const n = (stored.at(-1)?.n ?? 0) + 1;

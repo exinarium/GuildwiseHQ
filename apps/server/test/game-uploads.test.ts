@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { GAME_REFUSALS, type GameRefusal } from '@aom/shared';
+import { GAME_REFUSALS, GAME_UPLOAD_LIMITS, type GameRefusal } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   BROKEN_GAME,
@@ -206,6 +206,33 @@ describe('game uploads', () => {
     expect(await qa('SELECT n, path, sha256, data FROM game_upload_parts WHERE upload_id=$1', [id])).toEqual(
       before,
     );
+  });
+
+  it('keeps no more references over all files of one upload than the budget, and says so', async () => {
+    const id = await newUpload();
+    const limit = GAME_UPLOAD_LIMITS.maxCheckedRefs;
+    const files = limit / 1000 + 1;
+    let last: any;
+    for (let p = 0; p < files; p++) {
+      const page = Array.from({ length: 1000 }, (_, i) => `<img src=${p}-${i}.png>`).join('');
+      const r = await send(
+        id,
+        `p${p}.html`,
+        new TextEncoder().encode(page),
+        owner,
+        `${'f'.repeat(190)}/p${p}.html`,
+      );
+      expect(r.statusCode, r.body).toBe(200);
+      last = r.json();
+    }
+    const parts = await qa('SELECT scan FROM game_upload_parts WHERE upload_id=$1 ORDER BY n', [id]);
+    expect(parts).toHaveLength(files);
+    const kept = parts.reduce((n, p) => n + p.scan.files[0].refs.length, 0);
+    expect(kept).toBe(limit);
+    expect(parts.at(-1).scan).toMatchObject({ refsCut: true, files: [{ refs: [] }] });
+    // the stored references hold no folder
+    expect(parts[0].scan.files[0].refs[0]).toBe('0-0.png');
+    expect(last.summary.notices.some((n: { code: string }) => n.code === 'not_all_checked')).toBe(true);
   });
 
   it('keeps at most five unused uploads per person', async () => {
