@@ -37,7 +37,7 @@ describe('the claude-code adapter writes the runner endpoint into the sandbox al
       const sandbox = await ensureSandbox(paths, A, 'Ada');
       // `best_effort`: the settings carry the sandbox block whether or not bubblewrap is on this machine
       const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
-      const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
+      const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths, { agentBox: false }));
       const run = async (env: Record<string, string>) => {
         const s = await adapter.start({
           shiftId: 'zz',

@@ -85,7 +85,12 @@ export type ModelCredential =
   | { kind: 'api_key'; apiKey: string }
   | { kind: 'oauth_token'; token: string }
   /** A Claude login (`.credentials.json`): the access token is read per request, so the runner's refresh outside applies. */
-  | { kind: 'login'; credentialsFile: string }
+  | {
+      kind: 'login';
+      credentialsFile: string;
+      /** Renews the login outside the box (under the account's lock); the route calls it when the token runs out. */
+      renew?: () => Promise<void>;
+    }
   /**
    * An Anthropic-compatible gateway (Claude Code's gateway backend, a local model behind one): its base URL and token stay
    * with the runner, the box gets a per-session bearer. A gateway of this workstation may be local or on the LAN; an
@@ -389,8 +394,11 @@ export interface ModelProxyPlan {
   baseUrlEnv?: readonly string[];
 }
 
-/** The access token of a Claude login file, or null (missing, unreadable, expired by its own clock). */
-export function loginAccessToken(file: string, now: number = Date.now()): string | null {
+/** The access token of a Claude login file and its expiry (0: none stated), or null (missing, unreadable, expired). */
+export function loginToken(
+  file: string,
+  now: number = Date.now(),
+): { token: string; expiresAt: number } | null {
   try {
     const j = JSON.parse(readFileSync(file, 'utf8')) as {
       claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown };
@@ -399,10 +407,64 @@ export function loginAccessToken(file: string, now: number = Date.now()): string
     const exp = Number(j.claudeAiOauth?.expiresAt ?? 0);
     if (typeof t !== 'string' || !t) return null;
     if (exp && exp < now) return null;
-    return t;
+    return { token: t, expiresAt: Number.isFinite(exp) ? exp : 0 };
   } catch {
     return null;
   }
+}
+
+/** The access token of a Claude login file, or null (missing, unreadable, expired by its own clock). */
+export function loginAccessToken(file: string, now: number = Date.now()): string | null {
+  return loginToken(file, now)?.token ?? null;
+}
+
+/** A login token that runs out within this is renewed before the request is sent. */
+export const LOGIN_RENEW_AHEAD_MS = 60_000;
+/** An upstream 401 renews the login at most this often. */
+export const LOGIN_RENEW_ON_401_MS = 60_000;
+
+/**
+ * The login route's headers: the file's token; when it is missing, expired or about to run out and the credential can
+ * be renewed, one renewal is awaited and the file read again (only then is the answer a promise). Nothing usable: null
+ * (the route answers 503).
+ */
+export function loginHeaders(
+  cred: Extract<ModelCredential, { kind: 'login' }>,
+  now: () => number = Date.now,
+): () => Record<string, string> | null | Promise<Record<string, string> | null> {
+  const headers = (t: { token: string } | null) => (t ? { authorization: `Bearer ${t.token}` } : null);
+  return () => {
+    const t = loginToken(cred.credentialsFile, now());
+    const stale = !t || (t.expiresAt > 0 && t.expiresAt - now() < LOGIN_RENEW_AHEAD_MS);
+    const renew = cred.renew;
+    if (!stale || !renew) return headers(t);
+    return renew().then(
+      () => headers(loginToken(cred.credentialsFile, now())),
+      // a renewal that failed leaves what the file holds
+      () => headers(loginToken(cred.credentialsFile, now())),
+    );
+  };
+}
+
+/** The login route's observer: an upstream 401 starts one renewal (not awaited), at most once a minute. */
+function loginObserver(
+  cred: Extract<ModelCredential, { kind: 'login' }>,
+  inner: RouteObserver | undefined,
+  now: () => number = Date.now,
+): RouteObserver | undefined {
+  const renew = cred.renew;
+  if (!renew) return inner;
+  let last = Number.NEGATIVE_INFINITY;
+  return {
+    request: (body, path) => inner?.request?.(body, path),
+    response: (status, headers) => {
+      if (status === 401 && now() - last >= LOGIN_RENEW_ON_401_MS) {
+        last = now();
+        renew().catch(() => undefined);
+      }
+      return inner?.response?.(status, headers);
+    },
+  };
 }
 
 export interface ModelRouteOptions {
@@ -471,18 +533,16 @@ export function modelProxyPlan(
       },
       env: { CLAUDE_CODE_OAUTH_TOKEN: bearer },
     };
-  const file = cred.credentialsFile;
+  const observe = loginObserver(cred, o.observe);
   return {
     bearer,
     route: {
       ...base,
+      ...(observe ? { observe } : {}),
       headers: {},
       requiredHeaders: { 'anthropic-beta': OAUTH_BETA },
       bearer,
-      dynamicHeaders: () => {
-        const t = loginAccessToken(file);
-        return t ? { authorization: `Bearer ${t}` } : null;
-      },
+      dynamicHeaders: loginHeaders(cred),
     },
     env: { CLAUDE_CODE_OAUTH_TOKEN: bearer },
   };

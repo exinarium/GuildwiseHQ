@@ -187,6 +187,12 @@ export interface EgressProxyOptions {
    */
   publicEndpoints?: string[];
   /**
+   * A session whose shell runs only `aom` and whose role may browse the web: a CONNECT or plain request may reach any host on
+   * the allowed ports (80 and 443) that resolves to a public address. Loopback, private, link-local and metadata addresses stay
+   * refused, also when listed as private endpoints; `refuseHost` still applies. Absent: the allow-list only.
+   */
+  publicWeb?: boolean;
+  /**
    * runner-bare-bin (S5): hosts a CONNECT or a plain (absolute-form) request is refused, whatever the allow-list says (the
    * model APIs from a box: the box reaches its model only through a route). Routes are not affected.
    */
@@ -681,6 +687,8 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
     let privateOk = false;
     let routeHit = false;
     let testHit: string | undefined;
+    // a host reached only through the `publicWeb` mode: public addresses only
+    let webOnly = false;
     let filtered:
       | { body: Buffer; sent: JsonValue; headers: Record<string, string>; observe?: RouteObserver }
       | undefined;
@@ -774,15 +782,12 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
         deny(target.hostname);
         return fail(403, 'host not allowed');
       }
-      if (
-        !testHit &&
-        (target.protocol !== 'http:' ||
-          !(
-            listed ||
-            endpointListed(target.hostname, port, o.publicEndpoints ?? []) ||
-            (portOk(port) && hostAllowed(target.hostname, o.allowedHosts))
-          ))
-      ) {
+      const known =
+        listed ||
+        endpointListed(target.hostname, port, o.publicEndpoints ?? []) ||
+        (portOk(port) && hostAllowed(target.hostname, o.allowedHosts));
+      webOnly = !testHit && !known && o.publicWeb === true && portOk(port);
+      if (!testHit && (target.protocol !== 'http:' || !(known || webOnly))) {
         deny(target.hostname);
         return fail(403, 'host not allowed');
       }
@@ -793,7 +798,7 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
       try {
         ip = await publicAddress(
           target.hostname,
-          o,
+          webOnly ? { ...o, privateEndpoints: [] } : o,
           Number(target.port || (target.protocol === 'https:' ? 443 : 80)),
           routeHit && privateOk,
         );
@@ -877,11 +882,14 @@ export async function startEgressProxy(o: EgressProxyOptions): Promise<EgressPro
     }
     const listed = !!hp && endpointListed(hp.host, hp.port, o.privateEndpoints ?? []);
     const pub = !!hp && endpointListed(hp.host, hp.port, o.publicEndpoints ?? []);
-    if (!hp || !(listed || pub || (portOk(hp.port) && hostAllowed(hp.host, o.allowedHosts)))) {
+    const known = !!hp && (listed || pub || (portOk(hp.port) && hostAllowed(hp.host, o.allowedHosts)));
+    // any public host on the allowed ports, never a private endpoint (the `publicWeb` mode)
+    const webOnly = !!hp && !known && o.publicWeb === true && portOk(hp.port);
+    if (!hp || !(known || webOnly)) {
       deny(hp?.host ?? '?');
       return refuse('403 Forbidden');
     }
-    void publicAddress(hp.host, o, hp.port).then(
+    void publicAddress(hp.host, webOnly ? { ...o, privateEndpoints: [] } : o, hp.port).then(
       (ip) => {
         if (!ip) {
           deny(hp.host);

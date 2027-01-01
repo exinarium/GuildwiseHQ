@@ -46,11 +46,13 @@ const argvInput = (devopsBox: boolean) => {
 };
 
 describe('gate-fixes-5: the read-only box root', () => {
-  it('a DevOps box ends its argv with --remount-ro / (after the fd binds); other boxes have none', () => {
+  it('every box ends its argv with --remount-ro / (after the fd binds), DevOps or not', () => {
     const a = harnessBwrapArgs(argvInput(true));
     expect(a.slice(-2)).toEqual(['--remount-ro', '/']);
     expect(a.indexOf('--bind-fd')).toBeLessThan(a.indexOf('--remount-ro'));
-    expect(harnessBwrapArgs(argvInput(false))).not.toContain('--remount-ro');
+    const b = harnessBwrapArgs(argvInput(false));
+    expect(b.slice(-2)).toEqual(['--remount-ro', '/']);
+    expect(b.filter((x) => x === '--remount-ro')).toHaveLength(1);
   });
 
   it('S5: probeBwrap needs --remount-ro in --help', () => {

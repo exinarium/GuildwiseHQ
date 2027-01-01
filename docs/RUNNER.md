@@ -2349,6 +2349,44 @@ Each agent runs with its own home directory and config, wiped when the agent is 
 On top of that, Claude Code sessions run inside Claude Code's own sandbox and permission system. Read
 [Threat model](#threat-model-and-residual-risk) for what this does and does not protect against.
 
+### The agent box on Linux
+
+On Linux, with the sandbox `required` (or `best_effort` and a working box), every Claude Code session runs in the runner's own
+box (bubblewrap), the same box the other runtimes use; Claude Code's own sandbox is switched off inside it. The box decides
+what an agent's shell may write:
+
+| Session | Working folder | Also writable |
+| --- | --- | --- |
+| A role that may edit, on its card or in a working mention | writable | the agent's own home, scratch and temp folders, the shared package caches, the git folders the role writes today |
+| A path-limited role (architect, writer) | only its write scope | as above |
+| A read-only role (reviewer, planner, BA, CEO, consult) and read-only mentions | read-only | the agent's own home, scratch and temp folders, the shared package caches |
+
+The root of the box is read-only; everything not bound into it is absent. The tool folder is bound read-only, and Python
+writes its compiled files into the agent's own home (`PYTHONPYCACHEPREFIX`), so a toolchain run never changes the tool folder.
+A role that does not move its branch gets the worktree's `HEAD` read-only. The shell-environment setting
+(`runtimes.claude.scrubSubprocessEnv`) is unchanged and stays on by default.
+
+Sessions that stay on their own launch path: DevOps work (its own boxes), the DevOps read-only scan, the CEO full-power turn,
+the CEO read box (already a runner box), `sandbox: "off"`, `best_effort` with `allowUnsandboxed` and no working box, and
+every platform other than Linux. When the box cannot start, a session is refused with the reason (`sandbox: "required"`).
+
+**Web access in the box.** The model's web search goes through the runner's model route for roles whose settings allow it.
+The CLI's own web fetches go through the box's proxy: roles with the `shell` tool reach the allow-listed hosts only; roles
+without it (their shell runs only `aom`) reach any host at a public address on ports 80 and 443, never a loopback, private,
+link-local or metadata address.
+
+**Sign-in.** The login never enters the box. The runner renews it for the main account and every named account shortly
+before it expires, and once more when a request finds it expired, while a boxed session runs.
+
+**Write check.** At runner start, and the first time the runner sees a new Claude Code version, a real shell in the box of
+an editing session and of a read-only session tries to write into folders outside its list (the account's home, its
+settings and programs folders, the Guildwise app data and tool folders, the runtime's install, `/var/tmp`); the runner then
+checks on disk which files exist. The result is kept per runtime, CLI version and runner version in
+`<runner root>/state/write-probe.json`, so the check runs once per version. When a write got through, the runtime is not
+reported as `sandbox: enforced` and shifts on it do not start; the status and the log say, in plain words, what could be
+written and which runtime and version. A check that cannot run is logged, tried again after 10 minutes, and leaves the status
+unchanged.
+
 **Sign-in folders of the AI tools are hidden from every agent.** One list (`HOME_SECRET_ENTRIES`, `devops/home-secrets.ts`)
 feeds the Claude Code sandbox, the run sandbox, the reference-folder check, the macOS profiles and the DevOps guard. Besides
 the credential stores (`~/.ssh`, cloud tools, browsers) it holds `~/.claude`, `~/.claude-gw-*`, `~/.gemini`, `~/.gemini-gw-*`,
