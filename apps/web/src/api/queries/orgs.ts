@@ -201,3 +201,42 @@ export function useOrgGuests(enabled = true) {
 }
 
 export type { OrgGuestDto, OrgMemberDto };
+
+/** The organization's reply address for messages journeys send to people outside. */
+export interface ReplyAddressState {
+  address: string | null;
+  verified: boolean;
+  pending: string | null;
+}
+const replyAddressKey = ['org-reply-address'] as const;
+
+export const useReplyAddress = (enabled = true) =>
+  useQuery({
+    queryKey: replyAddressKey,
+    enabled,
+    queryFn: () => get<ReplyAddressState>('/org/reply-address'),
+  });
+
+function useReplyAddressMutation<V>(fn: (v: V) => Promise<ReplyAddressState>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (state) => {
+      qc.setQueryData(replyAddressKey, state);
+      // the designer's go-live checks depend on it
+      void qc.invalidateQueries({ queryKey: ['journey'] });
+    },
+  });
+}
+
+/** Asks for a new reply address: the server mails a confirmation link to it. */
+export const useRequestReplyAddress = () =>
+  useReplyAddressMutation((v: { address: string }) => put<ReplyAddressState>('/org/reply-address', v));
+export const useClearReplyAddress = () =>
+  useReplyAddressMutation(() => del<ReplyAddressState>('/org/reply-address'));
+
+/** The mailed confirmation link (no sign-in needed). */
+export const useConfirmReplyAddress = () =>
+  useMutation({
+    mutationFn: (v: { token: string }) => post<{ ok: true }>('/public/reply-address/confirm', v),
+  });

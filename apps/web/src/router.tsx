@@ -30,6 +30,7 @@ import { CardNew } from './pages/CardNew.tsx';
 import { Ceo } from './pages/Ceo.tsx';
 import { CeoChat } from './pages/CeoChat.tsx';
 import { Chat } from './pages/Chat.tsx';
+import { ConfirmReplyAddress } from './pages/ConfirmReplyAddress.tsx';
 import { ConsultationDetail } from './pages/ConsultationDetail.tsx';
 import CopyAccess from './pages/CopyAccess.tsx';
 import { Costs } from './pages/Costs.tsx';
@@ -157,6 +158,8 @@ export const routes = [
   // C4: a phone opening the code shown on the computer (the token is in the fragment)
   { path: '/pair', element: <Pair />, errorElement: <RouteError /> },
   { path: '/invite/:token', element: <AcceptInvite />, errorElement: <RouteError /> },
+  // the link mailed to a new reply address of the organization (no sign-in: the token is the proof)
+  { path: '/confirm-reply-address', element: <ConfirmReplyAddress />, errorElement: <RouteError /> },
   // S-B1: the page a notification button opens; it signs the person in first and applies nothing until they press the button
   { path: '/m/desk/:token', element: <DeskActionConfirm />, errorElement: <RouteError /> },
   {

@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import type { InstanceView } from '../../api/queries/journeys.ts';
 import { Badge } from '../ui.tsx';
+import { InstanceMessageLine } from './InstanceMessageLine.tsx';
 
 const fmt = (s: string | null) => (s ? new Date(s).toLocaleString() : '—');
 
@@ -47,6 +48,7 @@ export function InstanceHistory({ history }: { history: InstanceView['history'] 
               Why it failed: {h.failureReason || 'No reason recorded'}
             </p>
           )}
+          {h.message && <InstanceMessageLine message={h.message} />}
         </li>
       ))}
     </ol>

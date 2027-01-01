@@ -16,6 +16,7 @@ import { MembersTab } from '../components/orgsettings/MembersTab.tsx';
 import { PlanTab } from '../components/orgsettings/PlanTab.tsx';
 import { ProjectLinksTab } from '../components/orgsettings/ProjectLinksTab.tsx';
 import { RelayTab } from '../components/orgsettings/RelayTab.tsx';
+import { ReplyAddressCard } from '../components/orgsettings/ReplyAddressCard.tsx';
 import { StorageTab } from '../components/orgsettings/StorageTab.tsx';
 import { WebhooksTab } from '../components/orgsettings/WebhooksTab.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
@@ -106,6 +107,7 @@ export function OrgSettings({ framed = false }: { framed?: boolean } = {}) {
       />
       <div role="tabpanel" id={panelId('org', tab)} aria-labelledby={tabId('org', tab)}>
         {tab === 'general' && <GeneralTab org={org.data} userId={me.data.user.id} />}
+        {tab === 'general' && manager && <ReplyAddressCard />}
         {tab === 'members' && role && <MembersTab me={{ userId: me.data.user.id, role }} />}
         {tab === 'relay' && <RelayTab canManage={manager} />}
         {tab === 'storage' && <StorageTab canManage={manager} />}
