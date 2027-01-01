@@ -153,6 +153,7 @@ import { ownershipTransferRoutes } from './routes/ownership-transfer.ts';
 import { packRoutes } from './routes/packs.ts';
 import { passkeyRoutes } from './routes/passkeys.ts';
 import { phaseRoutes } from './routes/phases.ts';
+import { phoneRoutes } from './routes/phone.ts';
 import { platformRoutes } from './routes/platform.ts';
 import { platformSettingsRoutes } from './routes/platform-settings.ts';
 import { platformTeamRoutes } from './routes/platform-team.ts';
@@ -786,6 +787,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(pushRoutes(ctx));
   await app.register(deviceRoutes(ctx));
   await app.register(watchRoutes(ctx));
+  await app.register(phoneRoutes(ctx));
   await app.register(cardAttachmentRoutes(ctx));
   await app.register(gameUploadRoutes(ctx));
   await app.register(formRoutes(ctx));
