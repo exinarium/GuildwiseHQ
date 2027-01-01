@@ -1,6 +1,6 @@
-import { DEFAULT_CEO_NAME, withCeoName } from '../ceo/ceo-name.ts';
 import { feedMaxItems } from '../cards/fields.ts';
 import type { CheckEvidence } from '../cards/lean-v6.ts';
+import { DEFAULT_CEO_NAME, withCeoName } from '../ceo/ceo-name.ts';
 import { renderCardConsultations } from '../consultations/index.ts';
 import { NO_SIZE_BUDGET, SIZE_UNIT_WORDS } from '../projects/size-verdict.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';

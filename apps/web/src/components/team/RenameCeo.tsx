@@ -3,14 +3,7 @@ import { useState } from 'react';
 import { errorMessage } from '../../api/client.ts';
 import { useRenameCeo } from '../../api/queries/ceo.ts';
 import { Button, Dialog, TextInput } from '../ui.tsx';
-import {
-  RENAME,
-  RENAME_CANCEL,
-  RENAME_LABEL,
-  RENAME_SAVE,
-  RENAME_TEXT,
-  renameTitle,
-} from './words.ts';
+import { RENAME, RENAME_CANCEL, RENAME_LABEL, RENAME_SAVE, RENAME_TEXT, renameTitle } from './words.ts';
 
 /** The owner's "Rename" for the CEO: a small dialog with the name, the server's plain error shown in it. */
 export function RenameCeo({ name }: { name: string }) {

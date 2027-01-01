@@ -738,7 +738,9 @@ describe('Team page: rename the CEO', () => {
   it("shows the server's plain error in the dialog and keeps it open", async () => {
     putAnswer = {
       status: 409,
-      body: { error: { code: 'name_taken', message: "the name 'Atlas' is already used in this organization" } },
+      body: {
+        error: { code: 'name_taken', message: "the name 'Atlas' is already used in this organization" },
+      },
     };
     mount();
     const user = userEvent.setup();

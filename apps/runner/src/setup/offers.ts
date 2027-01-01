@@ -195,10 +195,12 @@ export function applyOrgFacts(
     const next: SetupOffer = { ...stored, orgName: f.orgName };
     if (f.ceoName) next.ceoName = f.ceoName;
     else delete next.ceoName;
-    if (f.involvementLevel) next.involvement = { ...(stored.involvement ?? { ask: false }), level: f.involvementLevel };
+    if (f.involvementLevel)
+      next.involvement = { ...(stored.involvement ?? { ask: false }), level: f.involvementLevel };
     else delete next.involvement;
     if (roleRank(f.role) <= roleRank(stored.role)) next.role = f.role;
-    else refused.push({ orgId: stored.orgId, field: 'role', reason: `${f.role} is higher than ${stored.role}` });
+    else
+      refused.push({ orgId: stored.orgId, field: 'role', reason: `${f.role} is higher than ${stored.role}` });
     if (stored.devopsAgentId && f.devopsAgentId === stored.devopsAgentId) {
       if (f.devopsAgentName) next.devopsAgentName = f.devopsAgentName;
     } else if (stored.devopsAgentId && !f.devopsAgentId) {

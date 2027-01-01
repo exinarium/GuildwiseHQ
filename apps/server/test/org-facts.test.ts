@@ -1,8 +1,8 @@
 import { ORG_FACTS_CAPABILITY, OrgFactsWireSchema, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { orgScope, userActor } from '../src/commands/common.ts';
 import { ceoProvisionEvents } from '../src/ceo/provision.ts';
 import { loadCeo } from '../src/ceo/state.ts';
+import { orgScope, userActor } from '../src/commands/common.ts';
 import { ceoName } from '../src/push/ceo-name.ts';
 import { orgFactsFor } from '../src/runner-gateway/org-facts.ts';
 import { uniqueEmail } from './helpers/app.ts';
@@ -50,14 +50,16 @@ const settle = async (r: FakeRunner) => {
 };
 const commands = (r: FakeRunner) => r.of('command').filter((c) => c.command === 'org.facts');
 const rowsOf = (world: { workstationId: string }) =>
-  q(`SELECT status, payload FROM runner_commands WHERE workstation_id=$1 AND type='org.facts' ORDER BY created_at`, [
-    world.workstationId,
-  ]) as unknown as Promise<Array<{ status: string; payload: { orgs: Array<Record<string, unknown>> } }>>;
+  q(
+    `SELECT status, payload FROM runner_commands WHERE workstation_id=$1 AND type='org.facts' ORDER BY created_at`,
+    [world.workstationId],
+  ) as unknown as Promise<Array<{ status: string; payload: { orgs: Array<Record<string, unknown>> } }>>;
 const mine = (p: { orgs: Array<Record<string, unknown>> }) => p.orgs.find((o) => o.orgId === orgId)!;
 const owner = (method: string, url: string, body?: unknown) =>
   w.t.req(method, url, { cookie: w.owner.cookie, body });
 const rename = (name: string) => owner('PUT', '/api/ceo/name', { name });
-const lastPayload = (r: FakeRunner) => commands(r).at(-1)!.payload as { orgs: Array<Record<string, unknown>> };
+const lastPayload = (r: FakeRunner) =>
+  commands(r).at(-1)!.payload as { orgs: Array<Record<string, unknown>> };
 
 describe('org.facts pushed to connected runners', () => {
   it('a renamed CEO reaches a capable runner of the organization, not one of another organization', async () => {
@@ -77,7 +79,10 @@ describe('org.facts pushed to connected runners', () => {
     const r = await connect(w);
     await ok(owner('PATCH', '/api/org', { name: 'Renamed Org' }));
     await settle(r);
-    const cmd = await r.waitFor('command', (c) => c.command === 'org.facts' && JSON.stringify(c.payload).includes('Renamed Org'));
+    const cmd = await r.waitFor(
+      'command',
+      (c) => c.command === 'org.facts' && JSON.stringify(c.payload).includes('Renamed Org'),
+    );
     expect(mine(cmd.payload as never)).toMatchObject({ orgName: 'Renamed Org' });
     r.close();
   });
@@ -129,9 +134,19 @@ describe('org.facts pushed to connected runners', () => {
   it('carries exactly the five values and nothing else', async () => {
     const facts = await orgFactsFor(w.t.app.ctx.pool, w.workstationId);
     expect(() => OrgFactsWireSchema.parse(facts)).not.toThrow();
-    const allowed = new Set(['orgId', 'orgName', 'role', 'devopsAgentId', 'devopsAgentName', 'involvementLevel', 'ceoName']);
+    const allowed = new Set([
+      'orgId',
+      'orgName',
+      'role',
+      'devopsAgentId',
+      'devopsAgentName',
+      'involvementLevel',
+      'ceoName',
+    ]);
     for (const o of facts.orgs) for (const k of Object.keys(o)) expect(allowed.has(k)).toBe(true);
-    expect(OrgFactsWireSchema.parse({ orgs: [{ ...facts.orgs[0], secret: 'x', repos: [1] }] }).orgs[0]).not.toHaveProperty('secret');
+    expect(
+      OrgFactsWireSchema.parse({ orgs: [{ ...facts.orgs[0], secret: 'x', repos: [1] }] }).orgs[0],
+    ).not.toHaveProperty('secret');
   });
 });
 
@@ -190,7 +205,9 @@ describe('org.facts while away, twice in a row, and for an older runner', () => 
 });
 
 describe('rename CEO', () => {
-  const nameOf = async () => (await q(`SELECT name FROM agents WHERE id=$1`, [(await loadCeo(w.t.app.ctx.pool, orgId))!.agentId]))[0]!.name as string;
+  const nameOf = async () =>
+    (await q(`SELECT name FROM agents WHERE id=$1`, [(await loadCeo(w.t.app.ctx.pool, orgId))!.agentId]))[0]!
+      .name as string;
 
   it('an owner renames the CEO; the name is trimmed and shown on /me', async () => {
     const res = await ok<{ name: string }>(rename('  Nova  '));
@@ -202,7 +219,9 @@ describe('rename CEO', () => {
 
   it('records who renamed and when, and no event for the same name', async () => {
     await ok(rename('Nova'));
-    const ev = await q(`SELECT actor_kind, actor_id, created_at, payload FROM events WHERE type='CeoRenamed' ORDER BY seq DESC LIMIT 5`);
+    const ev = await q(
+      `SELECT actor_kind, actor_id, created_at, payload FROM events WHERE type='CeoRenamed' ORDER BY seq DESC LIMIT 5`,
+    );
     expect(ev.filter((e) => (e.payload as any).name === 'Nova')).toHaveLength(1);
     expect(ev[0]).toMatchObject({ actor_kind: 'user', actor_id: w.owner.id });
   });
@@ -246,7 +265,9 @@ describe('rename CEO', () => {
     expect(before).toBe('Hello from First');
     expect(after).toBe('Hello from Second');
     // nothing rewrites what was stored: no stored message or desk item carries the new name by the rename
-    const rewritten = await q(`SELECT 1 FROM thread_messages WHERE body LIKE '%First%' AND body LIKE '%Second%'`);
+    const rewritten = await q(
+      `SELECT 1 FROM thread_messages WHERE body LIKE '%First%' AND body LIKE '%Second%'`,
+    );
     expect(rewritten).toHaveLength(0);
   });
 });

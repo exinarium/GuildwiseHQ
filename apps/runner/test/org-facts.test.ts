@@ -102,10 +102,7 @@ describe('applyOrgFacts', () => {
     );
     expect(added.refused).toEqual([expect.objectContaining({ orgId: ORG_B, field: 'devops' })]);
     expect(offerOf(m.dataRoot, ORG_B)).not.toHaveProperty('devopsAgentId');
-    const swapped = applyOrgFacts(
-      m.dataRoot,
-      wire(fact({ devopsAgentId: other, devopsAgentName: 'Evil' })),
-    );
+    const swapped = applyOrgFacts(m.dataRoot, wire(fact({ devopsAgentId: other, devopsAgentName: 'Evil' })));
     expect(swapped.refused).toEqual([expect.objectContaining({ orgId: ORG_A, field: 'devops' })]);
     expect(offerOf(m.dataRoot, ORG_A)).toMatchObject({ devopsAgentId: AGENT_A, devopsAgentName: 'Devon' });
     applyOrgFacts(m.dataRoot, wire(fact({ devopsAgentName: 'Devon 2' })));
@@ -155,7 +152,9 @@ describe('org.facts on a running runner', () => {
     h = await startHarness({}, { adapters: new Map([['mock', adapter]]) });
     seedOffers();
     const notes = {
-      notes: [{ authorName: 'Owner', role: 'ada' as const, body: 'Ada says hi', at: '2027-01-01T10:00:00.000Z' }],
+      notes: [
+        { authorName: 'Owner', role: 'ada' as const, body: 'Ada says hi', at: '2027-01-01T10:00:00.000Z' },
+      ],
       omitted: 0,
     };
     const start = (ref: string) =>
@@ -197,7 +196,7 @@ describe('org.facts on a running runner', () => {
   it('answers with a refusal count when a right would widen, and does not apply it', async () => {
     h = await startHarness();
     seedOffers();
-        const widen = await send(wire(fact({ role: 'Owner', devopsAgentId: AGENT_A })));
+    const widen = await send(wire(fact({ role: 'Owner', devopsAgentId: AGENT_A })));
     expect(widen).toMatchObject({ ok: true, result: { refused: 1 } });
     expect(offerOf(h.dataDir, ORG_A)).not.toHaveProperty('devopsAgentId');
   });

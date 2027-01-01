@@ -2,8 +2,8 @@ import { teamCapacity, withCeoName } from '@aom/shared';
 import { Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRoles } from '../api/queries/agents.ts';
-import { useAiSeats } from '../api/queries/crews.ts';
 import { useMe } from '../api/queries/auth.ts';
+import { useAiSeats } from '../api/queries/crews.ts';
 import { useDesk } from '../api/queries/desk.ts';
 import { useHrBoard } from '../api/queries/hr.ts';
 import { useProjects } from '../api/queries/projects.ts';
@@ -15,8 +15,8 @@ import { AdaSuggestion, type HirePrefill } from '../components/team/AdaSuggestio
 import { activityOf } from '../components/team/activity.ts';
 import { CapacityPanel } from '../components/team/CapacityPanel.tsx';
 import { HireSheet } from '../components/team/HireSheet.tsx';
-import { roleLineOf } from '../components/team/roleLines.ts';
 import { RenameCeo } from '../components/team/RenameCeo.tsx';
+import { roleLineOf } from '../components/team/roleLines.ts';
 import { projectsLine, TeamTile } from '../components/team/TeamTile.tsx';
 import {
   EMPTY_ACTION,

@@ -6,7 +6,6 @@ import {
   DEVOPS_PARK_FEATURE,
   DEVOPS_STATE_CAPABILITY,
   DISK_GUARD_FEATURE,
-  ORG_FACTS_CAPABILITY,
   detectedPlanChanges,
   HEARTBEAT_SEC,
   HELD_DENY_CAPABILITY,
@@ -17,6 +16,7 @@ import {
   MAINTENANCE_FEATURE,
   type McpCall,
   normalizeRemoteUrl,
+  ORG_FACTS_CAPABILITY,
   PACK_AUTHORING_CAPABILITY,
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
@@ -252,10 +252,10 @@ import {
 } from './commands-queue.ts';
 import { consultAskRpc, consultReplyRpc, consultRpc, consultShowRpc } from './consult-rpc.ts';
 import { diskLimitsWire } from './disk-limits.ts';
-import { orgFactsWaiting, queueOrgFacts } from './org-facts.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
 import { syncLocalHolds } from './local-holds.ts';
+import { orgFactsWaiting, queueOrgFacts } from './org-facts.ts';
 import type { RunnerConn } from './registry.ts';
 import { issueRotatedToken } from './rotation.ts';
 import {
