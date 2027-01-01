@@ -78,7 +78,7 @@ export function ContinueSetupOffer({ name, className }: { name: string; classNam
   const setupOf = useProjectSetups(projects);
   if (!name.trim()) return null;
   for (const p of projects) {
-    if (!sameName(p.name, name)) continue;
+    if (!p.setup?.jobId || !sameName(p.name, name)) continue;
     const s = setupOf(p);
     if (!s?.canContinue) continue;
     return (
