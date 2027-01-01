@@ -32,7 +32,8 @@ function folder(): string {
 }
 
 const later = () => Date.now() + 60_000;
-const entriesOf = (c: DigestCache) => [...(c as unknown as { map: Map<string, unknown> }).map.entries()].sort();
+const entriesOf = (c: DigestCache) =>
+  [...(c as unknown as { map: Map<string, unknown> }).map.entries()].sort();
 
 describe('limiter', () => {
   it('never runs more than n at once, runs all, and keeps a failure to its own call', async () => {
@@ -93,7 +94,9 @@ describe('warmTree with bounded concurrency', () => {
     const b = rootTreeHash(root, { cache: eight, budgetBytes: 0 });
     expect(a.kind).toBe('ok'); // nothing left to read: everything came from the warm cache
     expect(b).toEqual(a);
-    expect(rootTreeHash(root, { cache: new DigestCache(), budgetBytes: Number.POSITIVE_INFINITY })).toEqual(a);
+    expect(rootTreeHash(root, { cache: new DigestCache(), budgetBytes: Number.POSITIVE_INFINITY })).toEqual(
+      a,
+    );
   });
 
   it('counts the entries visited and the bytes read', async () => {

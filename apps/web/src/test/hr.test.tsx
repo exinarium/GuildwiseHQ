@@ -204,7 +204,12 @@ describe('RecommendationList', () => {
       vi.fn(
         async () =>
           new Response(
-            JSON.stringify({ applied: true, effect: 'Bea moved from sonnet to opus', deskItemId: null, agentIds: [] }),
+            JSON.stringify({
+              applied: true,
+              effect: 'Bea moved from sonnet to opus',
+              deskItemId: null,
+              agentIds: [],
+            }),
             { status: 200 },
           ),
       ),

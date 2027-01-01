@@ -4755,7 +4755,11 @@ export class ShiftSupervisor {
           this.flushProgress(s);
         },
         onProgress: (p) => {
-          this.addProgress(s, 'status', `${TOOLS_CHECK_LINE}: ${p.entries.toLocaleString('en')} files read so far`);
+          this.addProgress(
+            s,
+            'status',
+            `${TOOLS_CHECK_LINE}: ${p.entries.toLocaleString('en')} files read so far`,
+          );
           this.flushProgress(s);
         },
       });
@@ -4769,7 +4773,11 @@ export class ShiftSupervisor {
           'The tools check on this computer made no progress: this shift starts without its tools',
         );
       else if (out.kind === 'failed')
-        this.addProgress(s, 'status', 'The tools check on this computer failed: this shift starts without its tools');
+        this.addProgress(
+          s,
+          'status',
+          'The tools check on this computer failed: this shift starts without its tools',
+        );
       else this.addProgress(s, 'status', 'Stopped while the tools on this computer were checked');
       this.flushProgress(s);
     } finally {

@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { uuidv7 } from '@aom/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FirstToolCheck } from '../src/box/first-tool-check.ts';
-import { TOOLS_CHECK_LINE, waitsWhileToolsRead } from '../src/shifts/supervisor.ts';
 import { TreePins } from '../src/box/tool-box.ts';
 import { ensurePolicyKey } from '../src/policy/integrity.ts';
+import { TOOLS_CHECK_LINE, waitsWhileToolsRead } from '../src/shifts/supervisor.ts';
 import type { ToolchainRegistry } from '../src/toolchain/registry.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { type Harness, startHarness } from './harness.ts';
@@ -205,99 +205,107 @@ const waitingLine = (shiftId: string) =>
     'the shift waiting for the tools check',
   );
 
-describe.skipIf(process.platform !== 'linux')('work shifts wait while the first check reads (GWP-928)', () => {
-  it('waitsWhileToolsRead: card, DevOps and release prep work waits; Ada, consult, question and BA tasks do not', () => {
-    for (const k of ['card', 'devops', 'release_prep']) expect(waitsWhileToolsRead(k)).toBe(true);
-    for (const k of ['ceo', 'consult', 'question', 'ba_task']) expect(waitsWhileToolsRead(k)).toBe(false);
-  });
-
-  it('a card shift keeps waiting past the idle limit while the check reads, says so, then has its tools', async () => {
-    const w = await setup({ delay: false });
-    const g = readingGate(w.tc);
-    try {
-      const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
-      (h as Harness).server.send('shift.start', msg);
-      await waitingLine(msg.shiftId as string);
-      await new Promise((r) => setTimeout(r, 2_000)); // five idle limits
-      expect(w.adapter.inputs).toHaveLength(0);
-      g.release();
-      await (h as Harness).server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
-      expect(w.adapter.inputs).toHaveLength(1);
-      expect(w.adapter.inputs[0]?.env.PATH).toContain(join(w.tc, 'bin'));
-      expect(w.adapter.instructions[0]).not.toContain('first tool-folder check');
-    } finally {
-      g.stop();
-    }
-  }, 90_000);
-
-  it('a check that stops reading: the shift starts after the idle limit with toolchains off and the note', async () => {
-    const w = await setup({ delay: false });
-    const g = readingGate(w.tc);
-    g.stall();
-    vi.spyOn(TreePins.prototype, 'status').mockReturnValue({ state: 'pending' }); // the folder is still being read
-    try {
-      const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
-      const t0 = Date.now();
-      (h as Harness).server.send('shift.start', msg);
-      await (h as Harness).server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
-      expect(Date.now() - t0).toBeLessThan(15_000);
-      expect(w.adapter.inputs[0]?.env.PATH ?? '').not.toContain(join(w.tc, 'bin'));
-      expect(w.adapter.instructions[0]).toContain('first tool-folder check timed out after');
-    } finally {
-      g.stop();
-    }
-  }, 90_000);
-
-  it('the lease: heartbeats carry the waiting shift, so the server renews its claim', async () => {
-    const w = await setup({ delay: false, heartbeatSec: 1 });
-    const g = readingGate(w.tc);
-    try {
-      const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
-      const server = (h as Harness).server;
-      server.send('shift.start', msg);
-      await waitingLine(msg.shiftId as string);
-      const from = server.of('heartbeat').length;
-      await new Promise((r) => setTimeout(r, 3_500));
-      expect(w.adapter.inputs).toHaveLength(0); // still waiting
-      const carrying = server.of('heartbeat').slice(from).filter((b) => b.activeShifts.includes(msg.shiftId as string));
-      expect(carrying.length).toBeGreaterThanOrEqual(2);
-      // the hello and the approvals page still list only shifts with a session
-      expect((h as Harness).runner.supervisor.activeShifts().map((s) => s.shiftId)).not.toContain(msg.shiftId);
-      g.release();
-      await server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
-    } finally {
-      g.stop();
-    }
-  }, 90_000);
-
-  it('a stop during the wait ends it at once: the shift ends stopped, its session does no work', async () => {
-    let worked = false;
-    // a session that reports unless it was stopped first
-    const w = await setup({
-      delay: false,
-      script: async (ctl) => {
-        await new Promise((r) => setTimeout(r, 200));
-        if (ctl.signal.aborted) return;
-        worked = true;
-        await ctl.post('/v1/report', outcome);
-      },
+describe.skipIf(process.platform !== 'linux')(
+  'work shifts wait while the first check reads (GWP-928)',
+  () => {
+    it('waitsWhileToolsRead: card, DevOps and release prep work waits; Ada, consult, question and BA tasks do not', () => {
+      for (const k of ['card', 'devops', 'release_prep']) expect(waitsWhileToolsRead(k)).toBe(true);
+      for (const k of ['ceo', 'consult', 'question', 'ba_task']) expect(waitsWhileToolsRead(k)).toBe(false);
     });
-    const g = readingGate(w.tc);
-    try {
-      const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
-      const server = (h as Harness).server;
-      server.send('shift.start', msg);
-      await waitingLine(msg.shiftId as string);
-      const t0 = Date.now();
-      server.send('shift.stop', { shiftId: msg.shiftId as string, reason: 'card_cancelled' });
-      const ended = await server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
-      expect(Date.now() - t0).toBeLessThan(10_000);
-      expect(ended.outcome).toBe('stopped');
-      expect(worked).toBe(false);
-      expect(server.of('shift.report').filter((m) => m.shiftId === msg.shiftId)).toHaveLength(0);
-    } finally {
-      g.stop();
-      g.release();
-    }
-  }, 90_000);
-});
+
+    it('a card shift keeps waiting past the idle limit while the check reads, says so, then has its tools', async () => {
+      const w = await setup({ delay: false });
+      const g = readingGate(w.tc);
+      try {
+        const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
+        (h as Harness).server.send('shift.start', msg);
+        await waitingLine(msg.shiftId as string);
+        await new Promise((r) => setTimeout(r, 2_000)); // five idle limits
+        expect(w.adapter.inputs).toHaveLength(0);
+        g.release();
+        await (h as Harness).server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+        expect(w.adapter.inputs).toHaveLength(1);
+        expect(w.adapter.inputs[0]?.env.PATH).toContain(join(w.tc, 'bin'));
+        expect(w.adapter.instructions[0]).not.toContain('first tool-folder check');
+      } finally {
+        g.stop();
+      }
+    }, 90_000);
+
+    it('a check that stops reading: the shift starts after the idle limit with toolchains off and the note', async () => {
+      const w = await setup({ delay: false });
+      const g = readingGate(w.tc);
+      g.stall();
+      vi.spyOn(TreePins.prototype, 'status').mockReturnValue({ state: 'pending' }); // the folder is still being read
+      try {
+        const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
+        const t0 = Date.now();
+        (h as Harness).server.send('shift.start', msg);
+        await (h as Harness).server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+        expect(Date.now() - t0).toBeLessThan(15_000);
+        expect(w.adapter.inputs[0]?.env.PATH ?? '').not.toContain(join(w.tc, 'bin'));
+        expect(w.adapter.instructions[0]).toContain('first tool-folder check timed out after');
+      } finally {
+        g.stop();
+      }
+    }, 90_000);
+
+    it('the lease: heartbeats carry the waiting shift, so the server renews its claim', async () => {
+      const w = await setup({ delay: false, heartbeatSec: 1 });
+      const g = readingGate(w.tc);
+      try {
+        const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
+        const server = (h as Harness).server;
+        server.send('shift.start', msg);
+        await waitingLine(msg.shiftId as string);
+        const from = server.of('heartbeat').length;
+        await new Promise((r) => setTimeout(r, 3_500));
+        expect(w.adapter.inputs).toHaveLength(0); // still waiting
+        const carrying = server
+          .of('heartbeat')
+          .slice(from)
+          .filter((b) => b.activeShifts.includes(msg.shiftId as string));
+        expect(carrying.length).toBeGreaterThanOrEqual(2);
+        // the hello and the approvals page still list only shifts with a session
+        expect((h as Harness).runner.supervisor.activeShifts().map((s) => s.shiftId)).not.toContain(
+          msg.shiftId,
+        );
+        g.release();
+        await server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+      } finally {
+        g.stop();
+      }
+    }, 90_000);
+
+    it('a stop during the wait ends it at once: the shift ends stopped, its session does no work', async () => {
+      let worked = false;
+      // a session that reports unless it was stopped first
+      const w = await setup({
+        delay: false,
+        script: async (ctl) => {
+          await new Promise((r) => setTimeout(r, 200));
+          if (ctl.signal.aborted) return;
+          worked = true;
+          await ctl.post('/v1/report', outcome);
+        },
+      });
+      const g = readingGate(w.tc);
+      try {
+        const msg = makeShiftStart({ remoteNormalized: w.repo.remoteNormalized });
+        const server = (h as Harness).server;
+        server.send('shift.start', msg);
+        await waitingLine(msg.shiftId as string);
+        const t0 = Date.now();
+        server.send('shift.stop', { shiftId: msg.shiftId as string, reason: 'card_cancelled' });
+        const ended = await server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+        expect(Date.now() - t0).toBeLessThan(10_000);
+        expect(ended.outcome).toBe('stopped');
+        expect(worked).toBe(false);
+        expect(server.of('shift.report').filter((m) => m.shiftId === msg.shiftId)).toHaveLength(0);
+      } finally {
+        g.stop();
+        g.release();
+      }
+    }, 90_000);
+  },
+);

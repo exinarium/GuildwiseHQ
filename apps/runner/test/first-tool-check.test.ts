@@ -245,7 +245,9 @@ describe('FirstToolCheck.waitWhileReading (GWP-928)', () => {
     const ac = new AbortController();
     ac.abort();
     const onWaiting = vi.fn();
-    await expect(s.gate.waitWhileReading({ signal: ac.signal, onWaiting })).resolves.toEqual({ kind: 'cancelled' });
+    await expect(s.gate.waitWhileReading({ signal: ac.signal, onWaiting })).resolves.toEqual({
+      kind: 'cancelled',
+    });
     s.release();
     await vi.advanceTimersByTimeAsync(0);
     await expect(s.gate.waitWhileReading({ onWaiting })).resolves.toEqual({ kind: 'done' });

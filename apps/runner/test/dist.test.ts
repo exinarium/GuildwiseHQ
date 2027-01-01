@@ -64,17 +64,7 @@ describe.skipIf(!built)('bundled runner (dist/)', () => {
     expect(mockToolchainsRoot(env)).not.toBe(toolchainsRoot(accountHome()));
     await execa(
       node,
-      [
-      bin,
-      'pair',
-      '--server',
-      server.url,
-      '--code',
-      'ABCD-EFGH',
-      '--data-dir',
-      dir,
-        '--mock',
-      ],
+      [bin, 'pair', '--server', server.url, '--code', 'ABCD-EFGH', '--data-dir', dir, '--mock'],
       { env },
     );
     await execa(node, [bin, 'repos', 'add', repo.scanRoot, '--data-dir', dir], { env });
