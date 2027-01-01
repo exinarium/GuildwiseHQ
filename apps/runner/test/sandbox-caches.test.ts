@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
@@ -15,7 +15,8 @@ import {
   cacheEnv,
   DOTNET_SHM_DIR,
   ensureSandbox,
-  gradleOpts,
+  ensureSharedCaches,
+  removeGradleUserProperties,
   sandboxEnv,
   sharedCacheDir,
   sharedCacheRoot,
@@ -63,7 +64,7 @@ describe('shared package caches (one set per runner)', () => {
       YARN_CACHE_FOLDER: c('yarn'),
       PIP_CACHE_DIR: c('pip'),
       GRADLE_USER_HOME: c('gradle'),
-      GRADLE_OPTS: `-Dgradle.user.home=${c('gradle')}`,
+      AOM_GRADLE_HOME: c('gradle'),
       MAVEN_OPTS: `-Dmaven.repo.local=${c('maven')}`,
       GOMODCACHE: c('go-mod'),
       GOCACHE: c('go-build'),
@@ -81,35 +82,56 @@ describe('shared package caches (one set per runner)', () => {
     expect(CACHE_ENV_KEYS).toEqual(expect.arrayContaining(['npm_config_store_dir', 'pnpm_config_store_dir']));
   });
 
-  it('GRADLE_OPTS names the same folder as GRADLE_USER_HOME (Claude Code scrubs GRADLE_USER_HOME from its shells)', () => {
+  it('AOM_GRADLE_HOME names the same folder as GRADLE_USER_HOME (Claude Code scrubs GRADLE_USER_HOME from its shells)', async () => {
+    const paths = runnerPaths(tmp());
+    const sb = await ensureSandbox(paths, A1, 'Ada');
+    const agent = sandboxEnv(sb);
+    expect(agent.AOM_GRADLE_HOME).toBe(join(paths.root, 'cache', 'gradle'));
+    expect(agent.AOM_GRADLE_HOME).toBe(agent.GRADLE_USER_HOME);
     const env = cacheEnv('/r/cache');
-    expect(env.GRADLE_OPTS).toBe(`-Dgradle.user.home=${env.GRADLE_USER_HOME}`);
-    expect(CACHE_ENV_KEYS).toEqual(expect.arrayContaining(['GRADLE_USER_HOME', 'GRADLE_OPTS']));
-  });
-
-  it('GRADLE_OPTS survives a folder with spaces in the way gradlew splits it (Gradle 7+ xargs, older eval)', () => {
-    const dir = '/data dir/run ner/cache/gradle';
-    const opts = gradleOpts(dir).GRADLE_OPTS as string;
-    expect(opts).toBe(`"-Dgradle.user.home=${dir}"`);
-    // the argument splitting of gradlew (Gradle 8) and of the gradlew before Gradle 7, printed one per line
-    const xargsSplit =
-      'eval "set -- $( printf \'%s\\n\' "$DEFAULT_JVM_OPTS $JAVA_OPTS $GRADLE_OPTS" | xargs -n1 | ' +
-      "sed ' s~[^-[:alnum:]+,./:=@_]~\\\\&~g; ' | tr '\\n' ' ' )\"; printf '[%s]\\n' \"$@\"";
-    const evalSplit = 'eval set -- $DEFAULT_JVM_OPTS $JAVA_OPTS $GRADLE_OPTS; printf \'[%s]\\n\' "$@"';
-    for (const script of [xargsSplit, evalSplit]) {
-      const r = spawnSync('sh', ['-c', script], {
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH, GRADLE_OPTS: opts, DEFAULT_JVM_OPTS: '"-Xmx64m"', JAVA_OPTS: '' },
-      });
-      expect(r.stdout, `${script}\n${r.stderr}`).toBe(`[-Xmx64m]\n[-Dgradle.user.home=${dir}]\n`);
-    }
-  });
-
-  it('GRADLE_OPTS is left out for a folder a shell split cannot carry; GRADLE_USER_HOME still names it', () => {
-    for (const bad of ['/a"b', "/a'b", '/a\\b', '/a$b', '/a`b`']) expect(gradleOpts(bad), bad).toEqual({});
-    const env = cacheEnv('/r/ca$he');
+    // runner variables stay out of the plain cache env (runs, docs prep and merge checks have no scrub)
+    expect(env.AOM_GRADLE_HOME).toBeUndefined();
+    // the scrub removes any JVM option naming gradle.user.home: none is set
     expect(env.GRADLE_OPTS).toBeUndefined();
-    expect(env.GRADLE_USER_HOME).toBe(join('/r/ca$he', 'gradle'));
+    expect(env.JAVA_OPTS).toBeUndefined();
+    expect(CACHE_ENV_KEYS).toEqual(expect.arrayContaining(['GRADLE_USER_HOME', 'AOM_GRADLE_HOME']));
+    expect(CACHE_ENV_KEYS).not.toContain('GRADLE_OPTS');
+  });
+
+  it('the shared Gradle folder is handed out without a gradle.properties (file, link or folder)', async () => {
+    const root = join(tmp(), 'cache');
+    await ensureSharedCaches(root);
+    const props = join(root, 'gradle', 'gradle.properties');
+    expect(existsSync(props)).toBe(false);
+    expect(await removeGradleUserProperties(root)).toBe(false);
+    const warned: string[] = [];
+    const log = { info() {}, warn: (m: string) => warned.push(m), error() {} };
+    writeFileSync(props, 'systemProp.https.proxyHost=example.com\n');
+    await ensureSharedCaches(root, log);
+    expect(existsSync(props)).toBe(false);
+    expect(warned.join('\n')).toContain('gradle.properties');
+    const elsewhere = join(tmp(), 'creds.properties');
+    writeFileSync(elsewhere, 'x=1\n');
+    symlinkSync(elsewhere, props);
+    expect(await removeGradleUserProperties(root)).toBe(true);
+    expect(existsSync(elsewhere)).toBe(true);
+    mkdirSync(props);
+    expect(await removeGradleUserProperties(root)).toBe(true);
+    expect(existsSync(props)).toBe(false);
+    // the rest of the folder is left alone
+    mkdirSync(join(root, 'gradle', 'wrapper', 'dists'), { recursive: true });
+    await ensureSharedCaches(root);
+    expect(existsSync(join(root, 'gradle', 'wrapper', 'dists'))).toBe(true);
+  });
+
+  it('a sandbox handed out at shift start has no gradle.properties in the shared Gradle folder', async () => {
+    const paths = runnerPaths(tmp());
+    const sb = await ensureSandbox(paths, A1, 'Ada');
+    const props = join(paths.root, 'cache', 'gradle', 'gradle.properties');
+    writeFileSync(props, 'org.gradle.jvmargs=-Dx=1\n');
+    await ensureSandbox(paths, A1, 'Ada');
+    expect(existsSync(props)).toBe(false);
+    expect(sandboxEnv(sb).AOM_GRADLE_HOME).toBe(join(paths.root, 'cache', 'gradle'));
   });
 
   it('a sandboxed run environment points pnpm 11+ at the shared store', () => {
@@ -171,7 +193,8 @@ describe('shared package caches (one set per runner)', () => {
       'npm_config_store_dir',
       'pnpm_config_store_dir',
       'MAVEN_OPTS',
-      'GRADLE_OPTS',
+      'GRADLE_USER_HOME',
+      'AOM_GRADLE_HOME',
       'MSBUILDDISABLENODEREUSE',
       'DOTNET_PROCESSOR_COUNT',
       'EnableSourceControlManagerQueries',

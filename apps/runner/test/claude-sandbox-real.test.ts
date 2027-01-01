@@ -497,14 +497,17 @@ describe.skipIf(!enabled || !gradleOk)(
         if (!read || !('dist' in read))
           throw new Error(`the generated wrapper was refused: ${JSON.stringify(read)}`);
         const d = read.dist;
+        let probeRoot = '';
         const r = await runBashAs(
           'builder',
-          './gradlew --offline --version 2>&1; echo "GUH=${GRADLE_USER_HOME:-unset}"',
+          'export GRADLE_USER_HOME="$AOM_GRADLE_HOME"; ./gradlew --offline --version 2>&1; echo "GUH=${GRADLE_USER_HOME:-unset}"',
           {
             scrub: true,
             env: javaEnv,
-            before: (root) => {
-              const cwd = join(root, 'worktrees', 'P-1', 'X-1');
+            // a linked worktree, like a real card shift: with the scrub on, the shell does not start in a plain clone
+            linkedNode: true,
+            afterSettings: () => {
+              const cwd = join(probeRoot, 'worktrees', 'P-1', 'X-1');
               mkdirSync(join(cwd, 'gradle', 'wrapper'), { recursive: true });
               for (const f of [
                 'gradlew',
@@ -513,6 +516,9 @@ describe.skipIf(!enabled || !gradleOk)(
                 'gradle/wrapper/gradle-wrapper.jar',
               ])
                 cpSync(join(gen, f), join(cwd, f));
+            },
+            before: (root) => {
+              probeRoot = root;
               // what placeWrapperDist leaves: the unpacked distribution and the .ok marker in the hash folder
               const hashDir = join(root, 'cache', 'gradle', 'wrapper', 'dists', d.distName, d.hash);
               mkdirSync(hashDir, { recursive: true });
@@ -523,6 +529,8 @@ describe.skipIf(!enabled || !gradleOk)(
         );
         expect(r.output, r.stderr).toContain(`Gradle ${d.version}`);
         expect(r.output, r.stderr).not.toMatch(/Downloading|services\.gradle\.org/);
+        // the folder came through AOM_GRADLE_HOME (the scrub removes GRADLE_USER_HOME itself)
+        expect(r.output, r.stderr).toContain(`GUH=${join(probeRoot, 'cache', 'gradle')}`);
       } finally {
         rmSync(gen, { recursive: true, force: true });
       }

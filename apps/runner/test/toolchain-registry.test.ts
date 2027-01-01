@@ -18,6 +18,7 @@ import {
   agentPath,
   describeToolchains,
   detectToolchains,
+  GRADLE_HOME_NOTE,
   ToolchainRegistry,
   toolchainNote,
   toolchainRpc,
@@ -490,6 +491,13 @@ describe('agent toolchain registry', () => {
     expect(line).toContain('aom devops');
     expect(line).toContain('aom toolchain add');
     expect(toolchainNote('')).toContain('none registered');
+  });
+
+  it('the agent instruction line says to export GRADLE_USER_HOME from AOM_GRADLE_HOME before a Gradle command', () => {
+    const line = toolchainNote('jdk 21');
+    expect(line).toContain(GRADLE_HOME_NOTE);
+    expect(GRADLE_HOME_NOTE).toContain('export GRADLE_USER_HOME="$AOM_GRADLE_HOME"');
+    expect(GRADLE_HOME_NOTE).toContain('Each Bash call is a new shell');
   });
 
   it('sandbox env carries the toolchain variables but cannot be overridden by them', () => {
