@@ -552,7 +552,7 @@ export async function makeAppLive(
         [d.journey_id],
       );
       if (!j) throw notFound('journey not found');
-      const v = await validationFor(tx, project, j.definition);
+      const v = await validationFor(tx, project, j.definition, ctx.config.journeyMail);
       if (v.errors.length)
         throw unprocessable('journey_invalid', 'the journey cannot run yet', { issues: v.errors });
     }

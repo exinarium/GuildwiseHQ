@@ -29,16 +29,29 @@ import {
 
 /** Journeys: the definitions, the shared record and the instances (the runtime that moves them is journey-runtime.ts). */
 
-export async function validationFor(db: Queryable, project: Row, def: JourneyDefinition) {
+/**
+ * The journey's issues for this project. `mail` is the server's outbound mail readiness: a Send a message step cannot go
+ * live without it, nor without the organization's confirmed reply address.
+ */
+export async function validationFor(
+  db: Queryable,
+  project: Row,
+  def: JourneyDefinition,
+  mail: { ready: boolean },
+) {
   const enabled = (await enabledWorkflows(db, project)).map((e) => e.workflowKey);
   const forms = await rows(
     db,
     `SELECT form_id FROM form_publications WHERE org_id=$1 AND status='published'`,
     [project.org_id],
   );
+  const org = await one(db, 'SELECT reply_address, reply_address_verified_at FROM organizations WHERE id=$1', [
+    project.org_id,
+  ]);
   return validateJourney(def, {
     enabledWorkflowKeys: new Set(enabled),
     publishedFormIds: new Set(forms.map((f) => f.form_id as string)),
+    outboundMail: { ready: mail.ready, replyAddress: !!(org?.reply_address && org.reply_address_verified_at) },
   });
 }
 
@@ -95,7 +108,7 @@ export async function getJourney(ctx: Ctx, who: Who, id: string, version?: numbe
     currentVersion: journey.current_version,
     canEdit: project.my_role === 'owner',
     definition: def,
-    validation: await validationFor(ctx.pool, project, def),
+    validation: await validationFor(ctx.pool, project, def, ctx.config.journeyMail),
     startedByForms: await startedByForms(ctx.pool, id),
     warnings: await uploadScanWarnings(ctx.pool, id, def),
   };
@@ -187,7 +200,7 @@ export async function createJourneyIn(
   } else def = JourneyDefinitionSchema.parse(body.definition);
   const id = opts.journeyId ?? randomUUID();
   await ctx.store.append([savedEvent(id, project, def, 1, who.userId)], { tx });
-  return { id, version: 1, validation: await validationFor(tx, project, def), project };
+  return { id, version: 1, validation: await validationFor(tx, project, def, ctx.config.journeyMail), project };
 }
 
 export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
@@ -240,7 +253,7 @@ export async function saveJourney(
     }
     const version = cur.current_version + 1;
     await ctx.store.append([savedEvent(id, project, definition, version, who.userId)], { tx });
-    return { id, version, validation: await validationFor(tx, project, definition) };
+    return { id, version, validation: await validationFor(tx, project, definition, ctx.config.journeyMail) };
   });
 }
 
@@ -378,7 +391,7 @@ export async function startInstanceIn(
   },
 ): Promise<{ id: string; recordId: string }> {
   const { journey, project, def } = a;
-  const v = await validationFor(tx, project, def);
+  const v = await validationFor(tx, project, def, ctx.config.journeyMail);
   if (v.errors.length) throw badRequest('journey_invalid', 'fix the journey before starting it', v.errors);
   const events: AppendInput[] = [];
   const scope = projectScope(project.org_id, project.id);

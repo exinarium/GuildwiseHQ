@@ -71,6 +71,7 @@ async function checkTarget(
   userId: string,
   orgId: string,
   t: Row,
+  mail: { ready: boolean },
 ): Promise<
   | { cause: FormStartHoldCause }
   | { cause: null; project: Row; journey?: Row; def?: Awaited<ReturnType<typeof loadDefinition>> }
@@ -83,7 +84,7 @@ async function checkTarget(
     if (!journey || journey.project_id !== project.id || journey.status !== 'active')
       return { cause: 'target_off' };
     const def = await loadDefinition(db as Tx, journey.id, journey.current_version);
-    const v = await validationFor(db, project, def);
+    const v = await validationFor(db, project, def, mail);
     if (v.errors.length) return { cause: 'target_invalid' };
     return { cause: null, project, journey, def };
   }
@@ -456,7 +457,7 @@ export async function processFormStart(ctx: Ctx, submissionId: string): Promise<
         box.held = s;
         return { held: cause };
       };
-      const checked = await checkTarget(tx, s.set_by, s.org_id, s);
+      const checked = await checkTarget(tx, s.set_by, s.org_id, s, ctx.config.journeyMail);
       if (checked.cause) return hold(checked.cause);
       if (!s.released_by) {
         const c = await one(

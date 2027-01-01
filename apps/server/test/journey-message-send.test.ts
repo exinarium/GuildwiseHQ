@@ -281,3 +281,23 @@ describe('privacy', () => {
     expect(events).not.toContain('QUOKKA-LOG-7781');
   });
 });
+
+describe('go-live gates', () => {
+  const codes = async (journeyId: string) =>
+    ((await ok<any>(pf.api('GET', `/api/journeys/${journeyId}`))).validation.errors as any[]).map((e) => e.code);
+
+  it('needs outbound mail and a confirmed reply address, and the designer says why', async () => {
+    const r = await run({ full_name: 'Jane', notes: 'x' });
+    expect(await codes(r.journeyId)).not.toContain('no_reply_address');
+    await q('UPDATE organizations SET reply_address_verified_at=NULL WHERE id=$1', [pf.orgId]);
+    ctx().config.journeyMail.ready = false;
+    try {
+      const c = await codes(r.journeyId);
+      expect(c).toContain('no_reply_address');
+      expect(c).toContain('mail_not_configured');
+    } finally {
+      ctx().config.journeyMail.ready = true;
+      await q('UPDATE organizations SET reply_address_verified_at=now() WHERE id=$1', [pf.orgId]);
+    }
+  });
+});

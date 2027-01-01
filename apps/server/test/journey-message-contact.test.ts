@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { decryptFor } from '../src/auth/secrets.ts';
 import { FORM_START_CONTACT_PURPOSE } from '../src/commands/form-starts.ts';
 import { JOURNEY_CONTACT_PURPOSE } from '../src/journeys/messages.ts';
@@ -10,7 +10,19 @@ import { ok, until } from './helpers/world.ts';
  * A run started by a form keeps the address of the e-mail field its Send a message steps use, and the answers they
  * picked, encrypted; it is gone when the run ends. Nothing is kept for a journey without such a step.
  */
-const pf = usePublicFormsWorld({ AOM_FORMS_IP_SUBMITS_PER_HOUR: '1000', AOM_FORMS_IP_SUBMIT_BURST: '1000' });
+const pf = usePublicFormsWorld({
+  AOM_FORMS_IP_SUBMITS_PER_HOUR: '1000',
+  AOM_FORMS_IP_SUBMIT_BURST: '1000',
+  AOM_SMTP_URL: 'smtp://127.0.0.1:2525',
+  AOM_MAIL_FROM: 'Server <noreply@example.test>',
+});
+// a journey with a Send a message step goes live only with outbound mail and a confirmed reply address
+beforeAll(async () => {
+  await q('UPDATE organizations SET reply_address=$1, reply_address_verified_at=now() WHERE id=$2', [
+    'hiring@firm.example',
+    pf.orgId,
+  ]);
+});
 const ctx = () => pf.w.t.app.ctx;
 const MARKER = 'QUOKKA-MARKER-5521';
 const ADDRESS = 'jane.marker@example.com';
