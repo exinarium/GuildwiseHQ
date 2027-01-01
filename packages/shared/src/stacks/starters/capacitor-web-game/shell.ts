@@ -412,7 +412,8 @@ const PARENT_GATE = String.raw`(function (root) {
           var t = parts.makeParentTask(random);
           box.textContent = '';
           var p = doc.createElement('p');
-          p.textContent = 'For grown-ups' + (req && req.reason ? ': ' + req.reason : '') + '. What is ' + t.question + '?';
+          p.textContent =
+            'For grown-ups' + (req && req.reason ? ': ' + req.reason : '') + '. What is ' + t.question + '?';
           box.appendChild(p);
           t.choices.forEach(function (c) {
             var b = doc.createElement('button');
@@ -578,7 +579,9 @@ const SAFE_AREA = String.raw`:root {
   gap: 16px;
   background: rgba(0, 0, 0, 0.75);
   color: #fff;
-  font: 24px system-ui, sans-serif;
+  font:
+    24px system-ui,
+    sans-serif;
 }
 .gw-pause button,
 .gw-parent button {
@@ -898,9 +901,11 @@ test('the policy allows nothing outside the app', () => {
 
 test('library addresses are replaced by the local copy', () => {
   const url = 'https:' + '//cdn.example.org/lib@1.0.0/lib.js';
-  const out = replaceVendor('<script src="' + url + '"></script>', [
-    { url, package: 'lib', version: '1.0.0', file: 'lib.js' },
-  ], '');
+  const out = replaceVendor(
+    '<script src="' + url + '"></script>',
+    [{ url, package: 'lib', version: '1.0.0', file: 'lib.js' }],
+    '',
+  );
   assert.equal(out, '<script src="__vendor/lib@1.0.0/lib.js"></script>');
 });
 

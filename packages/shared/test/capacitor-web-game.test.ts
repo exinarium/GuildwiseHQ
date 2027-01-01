@@ -89,7 +89,7 @@ describe('the capacitor-web-game template', () => {
     expect(WEB_GAME_CSP).toBe(
       "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
     );
-    expect(text('scripts/build-web.mjs')).toContain(`export const CSP = "${WEB_GAME_CSP}";`);
+    expect(text('scripts/build-web.mjs')).toContain(`export const CSP =\n  "${WEB_GAME_CSP}";`);
     const cfg = JSON.parse(text('capacitor.config.json'));
     expect(cfg.server).toBeUndefined();
     expect(cfg.plugins.CapacitorHttp.enabled).toBe(false);

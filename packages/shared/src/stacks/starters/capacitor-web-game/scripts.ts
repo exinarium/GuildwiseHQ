@@ -14,9 +14,20 @@ import { findAddresses, loadAllowList, TEXT_FILE } from './check-defaults.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-export const CSP = "__CSP__";
-const VIEWPORT = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">';
-export const SHELL_ORDER = ['settings.js', 'net.js', 'links.js', 'save.js', 'audio.js', 'lifecycle.js', 'parent-gate.js', 'shell.js'];
+export const CSP =
+  "__CSP__";
+const VIEWPORT =
+  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">';
+export const SHELL_ORDER = [
+  'settings.js',
+  'net.js',
+  'links.js',
+  'save.js',
+  'audio.js',
+  'lifecycle.js',
+  'parent-gate.js',
+  'shell.js',
+];
 const LIBS = [
   ['@capacitor/core', 'dist/capacitor.js', 'capacitor.js'],
   ['@capacitor/app', 'dist/plugin.js', 'app.js'],
@@ -88,7 +99,8 @@ export function build() {
   for (const f of walk(www)) {
     const rel = relative(root, f).split(sep).join('/');
     if (!TEXT_FILE.test(rel)) continue;
-    for (const a of findAddresses(readFileSync(f, 'utf8'))) if (!allow(rel, a.url)) left.push(rel + ':' + a.line + ' ' + a.url);
+    for (const a of findAddresses(readFileSync(f, 'utf8')))
+      if (!allow(rel, a.url)) left.push(rel + ':' + a.line + ' ' + a.url);
   }
   if (left.length) throw new Error('addresses outside the app are left in www/:\n' + left.join('\n'));
   return www;
@@ -113,10 +125,30 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Names and patterns that never belong in a children's app made from this starter. */
 export const DENY = [
-  'firebase', '@capacitor-firebase/', 'google-services', 'admob', 'play-services-ads', 'play-services-analytics',
-  'analytics', 'sentry', 'bugsnag', 'amplitude', 'mixpanel', 'segment', 'appsflyer', 'adjust', 'facebook',
-  '@capacitor/browser', '@capacitor/share', 'in-app-purchase', 'revenuecat', 'billing', 'storekit',
-  '@capacitor/push-notifications', '@capacitor/geolocation', 'AD_ID',
+  'firebase',
+  '@capacitor-firebase/',
+  'google-services',
+  'admob',
+  'play-services-ads',
+  'play-services-analytics',
+  'analytics',
+  'sentry',
+  'bugsnag',
+  'amplitude',
+  'mixpanel',
+  'segment',
+  'appsflyer',
+  'adjust',
+  'facebook',
+  '@capacitor/browser',
+  '@capacitor/share',
+  'in-app-purchase',
+  'revenuecat',
+  'billing',
+  'storekit',
+  '@capacitor/push-notifications',
+  '@capacitor/geolocation',
+  'AD_ID',
 ];
 export const TEXT_FILE = /\.(html?|m?js|css|json|svg|txt|xml|webmanifest)$/i;
 
@@ -154,7 +186,7 @@ function walk(dir) {
 export function checkDefaults(base = root) {
   const problems = [];
   const pkg = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8'));
-  for (const n of deniedPackages(pkg)) problems.push('package.json: ' + n + ' is not allowed in a children\'s app');
+  for (const n of deniedPackages(pkg)) problems.push('package.json: ' + n + " is not allowed in a children's app");
   const native = [
     ...walk(join(base, 'android')).filter((f) => /(build\.gradle|AndroidManifest\.xml)$/.test(f)),
     join(base, 'ios', 'App', 'CapApp-SPM', 'Package.swift'),
@@ -166,7 +198,9 @@ export function checkDefaults(base = root) {
   const www = join(base, 'www');
   if (!existsSync(join(www, 'index.html'))) problems.push('www/index.html is missing: build the web part first');
   else {
-    const csp = readFileSync(join(base, 'scripts', 'build-web.mjs'), 'utf8').match(/export const CSP = "([^"]+)"/)?.[1];
+    const csp = readFileSync(join(base, 'scripts', 'build-web.mjs'), 'utf8').match(
+      /export const CSP =\s*"([^"]+)"/,
+    )?.[1];
     if (!csp || !readFileSync(join(www, 'index.html'), 'utf8').includes('content="' + csp + '"'))
       problems.push('www/index.html: the content security policy is missing or changed');
   }
@@ -184,7 +218,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const problems = checkDefaults();
   for (const p of problems) console.error(p);
   if (problems.length) process.exit(1);
-  console.log('children\'s defaults: no ads, analytics, sign-in, links out, purchases or data collection');
+  console.log("children's defaults: no ads, analytics, sign-in, links out, purchases or data collection");
 }
 `;
 
@@ -199,10 +233,23 @@ const www = join(root, 'www');
 const args = process.argv.slice(2);
 const port = Number(args[args.indexOf('--port') + 1] || process.env.PORT || 4173);
 const TYPES = {
-  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
-  '.webp': 'image/webp', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg',
-  '.woff2': 'font/woff2', '.txt': 'text/plain',
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain',
 };
 
 if (args.includes('--build')) build();
@@ -232,11 +279,15 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Runs the pinned Capacitor CLI with its telemetry switched off. Never call npx cap directly. */
 export function cap(args) {
-  const r = spawnSync(process.execPath, [join(root, 'node_modules', '@capacitor', 'cli', 'bin', 'capacitor'), ...args], {
-    cwd: root,
-    stdio: 'inherit',
-    env: { ...process.env, CAP_TELEMETRY_DISABLED: '1', CI: '1' },
-  });
+  const r = spawnSync(
+    process.execPath,
+    [join(root, 'node_modules', '@capacitor', 'cli', 'bin', 'capacitor'), ...args],
+    {
+      cwd: root,
+      stdio: 'inherit',
+      env: { ...process.env, CAP_TELEMETRY_DISABLED: '1', CI: '1' },
+    },
+  );
   return r.status ?? 1;
 }
 
@@ -272,7 +323,8 @@ patch(
     let o = t.replace(/\s*<uses-permission android:name="android\.permission\.INTERNET"\s*\/>/g, '');
     o = o.replace(/android:allowBackup="true"/, 'android:allowBackup="false"');
     o = o.replace(/\s*android:screenOrientation="[^"]*"/g, '');
-    if (ANDROID_ORIENTATION) o = o.replace(/(<activity\b)/, '$1 android:screenOrientation="' + ANDROID_ORIENTATION + '"');
+    if (ANDROID_ORIENTATION)
+      o = o.replace(/(<activity\b)/, '$1 android:screenOrientation="' + ANDROID_ORIENTATION + '"');
     return o;
   },
   (t) =>
@@ -292,8 +344,12 @@ patch(
 patch(
   'android/app/build.gradle',
   (t) => {
-    let o = t.replace(/\ntry \{\s*\n\s*def servicesJSON[\s\S]*?\n\}\s*catch\s*\(Exception e\)\s*\{[\s\S]*?\n\}\n?/, '\n');
-    if (!/buildToolsVersion/.test(o)) o = o.replace(/(\n(\s*)compileSdk[^\n]*)/, '$1\n$2buildToolsVersion "' + BUILD_TOOLS + '"');
+    let o = t.replace(
+      /\ntry \{\s*\n\s*def servicesJSON[\s\S]*?\n\}\s*catch\s*\(Exception e\)\s*\{[\s\S]*?\n\}\n?/,
+      '\n',
+    );
+    if (!/buildToolsVersion/.test(o))
+      o = o.replace(/(\n(\s*)compileSdk[^\n]*)/, '$1\n$2buildToolsVersion "' + BUILD_TOOLS + '"');
     return o;
   },
   (t) =>
@@ -305,20 +361,26 @@ patch(
 );
 
 const IOS_ORIENTATION = {
-  any: ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
+  any: [
+    'UIInterfaceOrientationPortrait',
+    'UIInterfaceOrientationLandscapeLeft',
+    'UIInterfaceOrientationLandscapeRight',
+  ],
   landscape: ['UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
   portrait: ['UIInterfaceOrientationPortrait'],
 }[orientation];
 patch(
   'ios/App/App/Info.plist',
   (t) =>
-    t.replace(/(<key>UISupportedInterfaceOrientations(?:~ipad)?<\/key>\s*<array>)[\s\S]*?(<\/array>)/g, (_m, a, b) =>
-      a + IOS_ORIENTATION.map((x) => '\n\t\t<string>' + x + '</string>').join('') + '\n\t' + b,
+    t.replace(
+      /(<key>UISupportedInterfaceOrientations(?:~ipad)?<\/key>\s*<array>)[\s\S]*?(<\/array>)/g,
+      (_m, a, b) => a + IOS_ORIENTATION.map((x) => '\n\t\t<string>' + x + '</string>').join('') + '\n\t' + b,
     ),
   (t) => (IOS_ORIENTATION.every((x) => t.includes(x)) ? '' : 'the iOS orientations do not match package.json'),
 );
 
-const PRIVACY = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "__APPLE_DTD__">\n<plist version="1.0">\n<dict>\n\t<key>NSPrivacyTracking</key>\n\t<false/>\n\t<key>NSPrivacyTrackingDomains</key>\n\t<array/>\n\t<key>NSPrivacyCollectedDataTypes</key>\n\t<array/>\n\t<key>NSPrivacyAccessedAPITypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>NSPrivacyAccessedAPIType</key>\n\t\t\t<string>NSPrivacyAccessedAPICategoryUserDefaults</string>\n\t\t\t<key>NSPrivacyAccessedAPITypeReasons</key>\n\t\t\t<array>\n\t\t\t\t<string>CA92.1</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>\n';
+const PRIVACY =
+  '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "__APPLE_DTD__">\n<plist version="1.0">\n<dict>\n\t<key>NSPrivacyTracking</key>\n\t<false/>\n\t<key>NSPrivacyTrackingDomains</key>\n\t<array/>\n\t<key>NSPrivacyCollectedDataTypes</key>\n\t<array/>\n\t<key>NSPrivacyAccessedAPITypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>NSPrivacyAccessedAPIType</key>\n\t\t\t<string>NSPrivacyAccessedAPICategoryUserDefaults</string>\n\t\t\t<key>NSPrivacyAccessedAPITypeReasons</key>\n\t\t\t<array>\n\t\t\t\t<string>CA92.1</string>\n\t\t\t</array>\n\t\t</dict>\n\t</array>\n</dict>\n</plist>\n';
 const privacy = at('ios', 'App', 'App', 'PrivacyInfo.xcprivacy');
 if (!check) {
   mkdirSync(dirname(privacy), { recursive: true });
@@ -329,7 +391,9 @@ if (!existsSync(privacy) || !readFileSync(privacy, 'utf8').includes('NSPrivacyTr
 
 for (const p of problems) console.error(p);
 if (problems.length) {
-  console.error('The native projects do not have the children\'s defaults. If Capacitor was upgraded, its template may have changed shape.');
+  console.error(
+    "The native projects do not have the children's defaults. If Capacitor was upgraded, its template may have changed shape.",
+  );
   process.exit(1);
 }
 console.log(check ? 'native defaults in place' : 'native defaults set (orientation: ' + orientation + ')');
@@ -381,7 +445,9 @@ const git = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, enco
 const commit = git.status === 0 ? git.stdout.trim() : 'not committed';
 const xcode = spawnSync('xcodebuild', ['-version'], { encoding: 'utf8' });
 if (xcode.status === 0) {
-  console.log('iPhone and iPad: this computer is a Mac; the Mac build job builds and tests the app (nothing is built here).');
+  console.log(
+    'iPhone and iPad: this computer is a Mac; the Mac build job builds and tests the app (nothing is built here).',
+  );
   process.exit(0);
 }
 mkdirSync(join(root, 'build'), { recursive: true });
@@ -423,7 +489,11 @@ for (const [name, cmd, args] of STEPS) {
   const r = spawnSync(cmd, args, { cwd: root, stdio: 'inherit' });
   let status = r.status === 0 ? 'passed' : 'failed';
   if (name === 'iOS in step' && status === 'passed') {
-    const g = spawnSync('git', ['status', '--porcelain', '--', 'ios', 'android/app/src/main/assets/capacitor.config.json'], { cwd: root, encoding: 'utf8' });
+    const g = spawnSync(
+      'git',
+      ['status', '--porcelain', '--', 'ios', 'android/app/src/main/assets/capacitor.config.json'],
+      { cwd: root, encoding: 'utf8' },
+    );
     if (g.status === 0 && g.stdout.trim()) status = 'failed (commit ios/)';
   }
   if (name === 'iPhone/iPad build' && r.status === 0) status = 'waiting for a Mac';

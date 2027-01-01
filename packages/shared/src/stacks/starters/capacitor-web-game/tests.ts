@@ -57,7 +57,8 @@ test('the game sits inside the safe areas', async ({ page, baseURL }) => {
   await offline(page, baseURL);
   await page.goto('/');
   const v = page.viewportSize() ?? { width: 1, height: 1 };
-  const inset = v.width > v.height ? { top: 0, right: 47, bottom: 21, left: 47 } : { top: 47, right: 0, bottom: 34, left: 0 };
+  const inset =
+    v.width > v.height ? { top: 0, right: 47, bottom: 21, left: 47 } : { top: 47, right: 0, bottom: 34, left: 0 };
   const outside = await page.evaluate((i) => {
     const r = document.documentElement.style;
     r.setProperty('--gw-safe-top', i.top + 'px');
@@ -70,7 +71,10 @@ test('the game sits inside the safe areas', async ({ page, baseURL }) => {
       .filter((e) => !(e instanceof HTMLScriptElement) && e.getClientRects().length > 0)
       .map((e) => ({ tag: e.tagName + (e.id ? '#' + e.id : ''), b: e.getBoundingClientRect() }))
       .filter(({ b }) => b.width > 0 && b.height > 0)
-      .filter(({ b }) => b.top < i.top - 0.5 || b.left < i.left - 0.5 || b.right > w - i.right + 0.5 || b.bottom > h - i.bottom + 0.5)
+      .filter(
+        ({ b }) =>
+          b.top < i.top - 0.5 || b.left < i.left - 0.5 || b.right > w - i.right + 0.5 || b.bottom > h - i.bottom + 0.5,
+      )
       .map(({ tag }) => tag);
   }, inset);
   expect(outside).toEqual([]);

@@ -63,8 +63,21 @@ const BIOME = `${JSON.stringify(
     formatter: { indentStyle: 'space', indentWidth: 2, lineWidth: 120 },
     javascript: { formatter: { quoteStyle: 'single' } },
     linter: {
-      rules: { recommended: true, complexity: { useArrowFunction: 'off' }, style: { useTemplate: 'off' } },
+      rules: { preset: 'recommended', complexity: { useArrowFunction: 'off' }, style: { useTemplate: 'off' } },
     },
+    // The shell runs as classic scripts in old WebViews too: 'use strict' in each, var and plain functions, no ?.
+    overrides: [
+      {
+        includes: ['shell/*.js'],
+        linter: {
+          rules: {
+            complexity: { noArguments: 'off', useOptionalChain: 'off' },
+            correctness: { noInnerDeclarations: 'off' },
+            suspicious: { noAssignInExpressions: 'off', noRedundantUseStrict: 'off' },
+          },
+        },
+      },
+    ],
   },
   null,
   2,

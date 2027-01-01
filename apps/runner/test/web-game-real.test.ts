@@ -65,6 +65,7 @@ describe.skipIf(!enabled).sequential('the example game goes through the web-game
       rmSync(join(project, 'game'), { recursive: true, force: true });
       cpSync(join(fixture, 'game'), join(project, 'game'), { recursive: true });
       cpSync(join(fixture, 'vendor.json'), join(project, 'vendor.json'));
+      cpSync(join(fixture, 'url-allow.json'), join(project, 'url-allow.json'));
       cpSync(join(fixture, 'game.spec.ts.txt'), join(project, 'tests', 'e2e', 'game.spec.ts'));
       const pkgFile = join(project, 'package.json');
       const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'));
