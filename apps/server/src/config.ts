@@ -387,10 +387,9 @@ export function configWarnings(config: Config): string[] {
     out.push('AOM_MAIL_FROM has no e-mail address: no mail will be sent until it does.');
   if (config.supportFrom && !senderOf(config.supportFrom))
     out.push('AOM_SUPPORT_FROM has no e-mail address: support mail is sent From AOM_MAIL_FROM.');
-  if (config.journeyMail.on && !config.journeyMail.ready)
-    out.push(
-      'Send a message steps cannot go live: set AOM_SMTP_URL and AOM_MAIL_FROM (with an e-mail address).',
-    );
+  // A From without an address is warned about above; here only the relay that was never set.
+  if (config.journeyMail.on && !config.journeyMail.ready && senderOf(config.mailFrom))
+    out.push('Send a message steps cannot go live: set AOM_SMTP_URL to the mail relay of this server.');
   return out;
 }
 
