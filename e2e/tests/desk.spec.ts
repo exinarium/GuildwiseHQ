@@ -1,14 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, storagePath } from '../support/api.ts';
-import { pool, q, waitFor } from '../support/db.ts';
+import { pool, q, waitFor, waitForCardsInStage } from '../support/db.ts';
 import { MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';
 import { openDeskItem } from '../support/ui.ts';
 
 // M2: decision desk, questions and ledger. Runs after core-loop, which leaves the runner killed and the server
-// clock one hour ahead; the builders Alan and Grace and the reviewer Linus are still hired.
+// clock one hour ahead; one builder (core-loop AC8 fired the other) and the reviewer Linus are still hired.
 test.describe.configure({ mode: 'serial' });
 test.use({ storageState: storagePath('member') });
 
@@ -195,12 +195,9 @@ test('AC3: a standing order added on the desk is in the instructions of the next
 
   const a = await createCard('Standing order A');
   const b = await createCard('Standing order B');
-  await waitFor(
-    'both cards reach test',
-    () => q(`SELECT ref FROM cards WHERE ref = ANY($1) AND stage='test'`, [[a.ref, b.ref]]),
-    (r) => r.length === 2,
-    120_000,
-  );
+  // The one builder and the reviewer may still be busy with the cards of AC1, AC2 and core-loop's AC7b: wait while
+  // the cards still move, under one limit.
+  await waitForCardsInStage('both cards reach test', [a.ref, b.ref], 'test');
   // Every agent that worked a shift after the order was added got it, whatever its role.
   const agents = await q<any>(
     `SELECT DISTINCT s.agent_id, ag.name, ag.role_key FROM shifts s JOIN agents ag ON ag.id=s.agent_id
