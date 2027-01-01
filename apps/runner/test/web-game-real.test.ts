@@ -67,13 +67,10 @@ describe.skipIf(!enabled).sequential('the example game goes through the web-game
       cpSync(join(fixture, 'vendor.json'), join(project, 'vendor.json'));
       cpSync(join(fixture, 'url-allow.json'), join(project, 'url-allow.json'));
       cpSync(join(fixture, 'game.spec.ts.txt'), join(project, 'tests', 'e2e', 'game.spec.ts'));
-      const pkgFile = join(project, 'package.json');
-      const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'));
-      pkg.dependencies['canvas-confetti'] = '1.9.4';
-      writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);
-
-      const install = sh('pnpm', ['install'], project);
+      const install = sh('pnpm', ['add', '--save-exact', 'canvas-confetti@1.9.4'], project);
       expect(install.status, install.out).toBe(0);
+      const pkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'));
+      expect(pkg.dependencies['canvas-confetti']).toBe('1.9.4');
       for (const args of [
         ['init', '-q'],
         ['add', '-A'],
