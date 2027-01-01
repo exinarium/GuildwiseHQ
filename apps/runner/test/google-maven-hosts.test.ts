@@ -4,8 +4,8 @@ import { buildShiftSettings, REGISTRY_DOMAINS } from '../src/adapters/claude-pol
 import { harnessAllowedHosts, SHELL_DOMAINS } from '../src/adapters/harness-session.ts';
 import { POLICY_PATHS, policyCtx } from './policy-fixtures.ts';
 
-/** Google's Maven (Android libraries) and GitHub's release files (the Gradle wrapper's download). */
-const ADDED = ['dl.google.com', 'maven.google.com', 'release-assets.githubusercontent.com'];
+/** Google's Maven (Android libraries). */
+const ADDED = ['dl.google.com', 'maven.google.com'];
 
 const role = (key: string) => {
   const r = BUILTIN_ROLES.find((x) => x.key === key);
@@ -13,7 +13,7 @@ const role = (key: string) => {
   return r;
 };
 
-describe("Android builds reach Google's Maven and the Gradle wrapper's download, for shell roles only", () => {
+describe("Android builds reach Google's Maven, for shell roles only", () => {
   it('the library-server list names the exact hosts, no wildcard and no other Google host', () => {
     for (const h of ADDED) expect(REGISTRY_DOMAINS).toContain(h);
     expect(REGISTRY_DOMAINS.filter((h) => /google/.test(h)).sort()).toEqual([
@@ -21,6 +21,9 @@ describe("Android builds reach Google's Maven and the Gradle wrapper's download,
       'maven.google.com',
     ]);
     expect(REGISTRY_DOMAINS.some((h) => h.includes('*') && /google|githubusercontent/.test(h))).toBe(false);
+    // GitHub's release-asset host stays in the outer box only (download-tools tick), not on the inner shell list
+    expect(REGISTRY_DOMAINS).not.toContain('release-assets.githubusercontent.com');
+    expect(SHELL_DOMAINS).not.toContain('release-assets.githubusercontent.com');
   });
 
   it('Claude Code: a builder and a tester have them; a role without a shell and an offline reviewer do not', () => {

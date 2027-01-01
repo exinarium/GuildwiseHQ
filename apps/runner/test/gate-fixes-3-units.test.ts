@@ -62,21 +62,21 @@ describe('gate-fixes-3 (b): GitHub download hosts, a fixed named list tied to gi
       c.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
     });
 
-  it('the proxy: the outer list reaches release-assets; raw, gist and evil.com get 403; the inner list reaches release-assets (the Gradle wrapper) but not raw or gist', async () => {
+  it('the proxy: the outer list reaches release-assets; raw, gist and evil.com get 403; the inner list (no implied hosts) refuses release-assets', async () => {
     const outer = [...SHELL_DOMAINS, ...impliedHosts(SHELL_DOMAINS)];
     expect(hostAllowed('release-assets.githubusercontent.com', outer)).toBe(true);
-    // the Gradle wrapper's download redirects there: the exact host is on every shell list, no wildcard
-    expect(hostAllowed('release-assets.githubusercontent.com', [...SHELL_DOMAINS])).toBe(true);
+    expect(hostAllowed('release-assets.githubusercontent.com', [...SHELL_DOMAINS])).toBe(false);
     // without github.com in the list nothing is implied (unit level only: github.com is on every base list, DESIGN S1)
     const noGithub = SHELL_DOMAINS.filter((h) => h !== 'github.com');
-    expect(impliedHosts(noGithub)).toEqual([]);
+    expect(
+      hostAllowed('release-assets.githubusercontent.com', [...noGithub, ...impliedHosts(noGithub)]),
+    ).toBe(false);
     for (const [list, host] of [
       [outer, 'raw.githubusercontent.com'],
       [outer, 'gist.githubusercontent.com'],
       [outer, 'evil.com'],
       [outer, 'uploads.github.com'],
-      [[...SHELL_DOMAINS], 'raw.githubusercontent.com'],
-      [[...SHELL_DOMAINS], 'gist.githubusercontent.com'],
+      [[...SHELL_DOMAINS], 'release-assets.githubusercontent.com'],
     ] as const) {
       const s = join(mkdtempSync(join(tmpdir(), 'aom-gf3-')), 'p.sock');
       const proxy = await startEgressProxy({ socketPath: s, allowedHosts: [...list] });
