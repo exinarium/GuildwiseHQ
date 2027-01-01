@@ -509,6 +509,25 @@ export const ShiftBriefSchema = z.object({
     /** The card was made by a filled-in public form; its answers are never in the brief. */
     fromForm: z.literal(true).optional(),
     /**
+     * The step may read the form submission that started its journey run (docs/investigations/APP-5, 4.6): the runner
+     * fetches a read-only copy for this shift only. Ids, labels, types, sizes and scan status: never a name or an answer.
+     */
+    formSubmission: z
+      .object({
+        files: z
+          .array(
+            z.object({
+              fileId: z.string().regex(/^[0-9a-f]{32}$/),
+              label: z.string().max(500),
+              contentType: z.string().max(200),
+              size: z.number().int().nonnegative(),
+              scan: z.enum(['clean', 'not_scanned']),
+            }),
+          )
+          .max(100),
+      })
+      .optional(),
+    /**
      * The card was made from an inbound e-mail (docs/design/workflow-builder.md D9): these fields (and the title) hold
      * text from an outside sender and are rendered inside an untrusted block, never as instructions.
      */

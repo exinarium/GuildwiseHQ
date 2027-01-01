@@ -182,3 +182,45 @@ export async function shiftSubmission(
     answersRef: d.answersRef,
   };
 }
+
+/**
+ * What the brief says about the submission a step may read: ids, labels, types, sizes and scan status only (briefs are
+ * kept: never a name, a path or an answer). Undefined unless the card is the step card of a reading workflow step.
+ */
+export async function briefFormSubmission(
+  db: Queryable,
+  cardId: string,
+): Promise<
+  | {
+      files: Array<{
+        fileId: string;
+        label: string;
+        contentType: string;
+        size: number;
+        scan: 'clean' | 'not_scanned';
+      }>;
+    }
+  | undefined
+> {
+  const run = await one(db, 'SELECT instance_id, step_id FROM journey_step_runs WHERE card_id=$1', [cardId]);
+  if (!run) return undefined;
+  const inst = await one(db, 'SELECT * FROM journey_instances WHERE id=$1', [run.instance_id]);
+  if (!inst) return undefined;
+  const def = await loadDefinition(db, inst.journey_id as string, inst.journey_version as number).catch(
+    () => null,
+  );
+  const step = def?.steps.find((s) => s.id === run.step_id);
+  if (!step || step.kind !== 'workflow' || step.readsSubmission !== true) return undefined;
+  const start = await startSubmissionOf(db, inst);
+  if (!start || start.expired) return undefined;
+  const d = await describeSubmission(db, start.submission);
+  return {
+    files: d.files.map((f) => ({
+      fileId: f.fileId,
+      label: f.label,
+      contentType: f.reference.contentType,
+      size: f.reference.size,
+      scan: f.reference.scan === 'clean' ? 'clean' : 'not_scanned',
+    })),
+  };
+}
