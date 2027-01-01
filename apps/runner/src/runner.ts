@@ -6078,7 +6078,10 @@ export class Runner {
     agent: { runtime: string };
   }): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion' | 'platform'> {
     // GWP-934: the OS too, so a runtime whose DevOps box is Linux-only is refused plainly on a Mac (nothing parked)
-    const env = { platform: this.platform(), ...(this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {}) };
+    const env = {
+      platform: this.platform(),
+      ...(this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {}),
+    };
     // GWP-650: the runner always knows the version of a runtime with proven versions: no adapter (the program is not
     // installed here) or no version from it reads as unreadable, which is refused (deny by default)
     if (RUNTIME_GUARANTEES[msg.agent.runtime]?.devopsProvenVersions && env.runtimeVersion === undefined)

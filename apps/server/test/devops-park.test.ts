@@ -325,6 +325,71 @@ describe('parking DevOps work', () => {
     );
   });
 
+  it('GWP-934: a Mac park with the bubblewrap reason resumes by itself once the runtime DevOps uses reports its box working; another runtime with no box neither parks nor holds it', async () => {
+    await q(`UPDATE shifts SET status='ended' WHERE kind='devops' AND status <> 'ended'`);
+    w.t.app.ctx.services.dispatcher.cooldown.clear();
+    w.t.clock.advance(31_000);
+    const [s1] = await pass();
+    expect(s1).toBeTruthy();
+    const row = (await q('SELECT org_id, agent_id FROM shifts WHERE id=$1', [s1.shiftId]))[0] as any;
+    const runtime = ((await q('SELECT runtime FROM agents WHERE id=$1', [row.agent_id]))[0] as any).runtime;
+    const parks = async () => (await q('SELECT 1 FROM devops_parks WHERE resumed_at IS NULL')).length;
+    const before = await parks();
+
+    // an installed runtime DevOps does not use, with no box on this computer: reported, but nothing is parked
+    r.send('devops.state', {
+      grants: [],
+      boxes: [
+        { runtime, missing: null },
+        {
+          runtime: 'codex',
+          missing: 'The DevOps engineer cannot run on Codex on a Mac yet. Use Claude Code.',
+        },
+      ],
+    });
+    await r.barrier();
+    expect(await parks()).toBe(before);
+
+    // the old runner on a Mac: refused with the bubblewrap reason and parked
+    r.rejected(s1.shiftId, 'devops_blocked', {
+      detail:
+        'DevOps cannot work on this computer yet: bubblewrap is not installed (apt install bubblewrap).',
+      devopsBlocked: {
+        cause: 'box',
+        orgId: row.org_id,
+        agentId: row.agent_id,
+        missing: 'bubblewrap is not installed (apt install bubblewrap)',
+        command: 'guildwise-runner setup',
+      },
+    });
+    await until(
+      async () => (await q(`SELECT 1 FROM devops_parks WHERE resumed_at IS NULL AND cause='box'`))[0],
+      3000,
+      'box park',
+    );
+
+    // the updated runner reconnects and reports: its runtime's box works, the unused one still has none
+    r.send('devops.state', {
+      grants: [],
+      boxes: [
+        { runtime, missing: null },
+        {
+          runtime: 'codex',
+          missing: 'The DevOps engineer cannot run on Codex on a Mac yet. Use Claude Code.',
+        },
+      ],
+    });
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM devops_parks WHERE resumed_at IS NULL AND cause='box'`)).length === 0,
+      3000,
+      'resumed with no manual step',
+    );
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`)).toHaveLength(
+      0,
+    );
+  });
+
   it('isolation: a park of another key or workstation does not hold this one back', async () => {
     // end the open shift of the previous test
     await q(`UPDATE shifts SET status='ended' WHERE kind='devops' AND status <> 'ended'`);
