@@ -24,11 +24,18 @@ describe('summary of a web game', () => {
     const { summary } = await readGameUpload(BROKEN_GAME);
     expect(summary?.missing).toEqual([{ path: 'images/cow.png', from: 'index.html' }]);
     expect(summary?.external).toEqual([
-      expect.objectContaining({ host: 'cdn.jsdelivr.net', kind: 'script', library: 'phaser', from: 'index.html' }),
+      expect.objectContaining({
+        host: 'cdn.jsdelivr.net',
+        kind: 'script',
+        library: 'phaser',
+        from: 'index.html',
+      }),
     ]);
     const sentences = summary?.notices.map((n) => n.sentence) ?? [];
     expect(sentences).toContain('"images/cow.png" is used by index.html but was not in your files.');
-    expect(sentences).toContain('Loads Phaser from the internet; we will put it inside the app so it works offline.');
+    expect(sentences).toContain(
+      'Loads Phaser from the internet; we will put it inside the app so it works offline.',
+    );
     expect(summary?.games[0]?.engines).toEqual(['Phaser']);
   });
 
@@ -79,12 +86,17 @@ describe('summary of a web game', () => {
       { path: '.DS_Store', bytes: enc('x') },
     ]);
     expect(summary?.notices.map((n) => n.code)).toEqual(['external_file', 'external_link']);
-    expect(summary?.leftOut).toEqual([expect.objectContaining({ path: '.DS_Store', reason: 'system', system: true })]);
+    expect(summary?.leftOut).toEqual([
+      expect.objectContaining({ path: '.DS_Store', reason: 'system', system: true }),
+    ]);
   });
 
   it('refuses the whole upload over the upload-wide limits', () => {
     const scan = { kind: 'file' as const, files: [], leftOut: [], bytes: 600, expandedBytes: 600 };
-    expect(summarizeGameScans([scan, scan], { maxUploadBytes: 1000 })).toEqual({ ok: false, reason: 'upload_too_large' });
+    expect(summarizeGameScans([scan, scan], { maxUploadBytes: 1000 })).toEqual({
+      ok: false,
+      reason: 'upload_too_large',
+    });
     expect(summarizeGameScans([scan, scan], { maxExpandedBytes: 1000 })).toEqual({
       ok: false,
       reason: 'expanded_too_large',
@@ -96,7 +108,9 @@ describe('card attachment picker list', () => {
   const accept = ATTACHMENT_ACCEPT.split(',');
   it('holds every allowed extension and no audio, video or wildcard', () => {
     for (const ext of Object.keys(ATTACHMENT_KINDS)) expect(accept).toContain(`.${ext}`);
-    expect(accept.some((a) => a.startsWith('audio/') || a.startsWith('video/') || a.endsWith('/*'))).toBe(false);
+    expect(accept.some((a) => a.startsWith('audio/') || a.startsWith('video/') || a.endsWith('/*'))).toBe(
+      false,
+    );
   });
   it('holds only MIME types of allowed kinds', () => {
     const mimes = new Set(Object.values(ATTACHMENT_KINDS).map((k) => k.contentType));

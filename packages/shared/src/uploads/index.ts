@@ -35,7 +35,16 @@ export const gameLimits = (over?: Partial<GameUploadLimits>): GameUploadLimits =
   ...over,
 });
 
-export const GAME_FILE_GROUPS = ['page', 'script', 'style', 'data', 'picture', 'sound', 'font', 'video'] as const;
+export const GAME_FILE_GROUPS = [
+  'page',
+  'script',
+  'style',
+  'data',
+  'picture',
+  'sound',
+  'font',
+  'video',
+] as const;
 export type GameFileGroup = (typeof GAME_FILE_GROUPS)[number];
 export interface GameFileKind {
   group: GameFileGroup;
@@ -97,7 +106,11 @@ export const GAME_ARCHIVES = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'b
 export function isGameSystemFile(segment: string): boolean {
   const s = segment.toLowerCase();
   return (
-    segment === '__MACOSX' || s === '.ds_store' || segment.startsWith('._') || s === 'thumbs.db' || s === 'desktop.ini'
+    segment === '__MACOSX' ||
+    s === '.ds_store' ||
+    segment.startsWith('._') ||
+    s === 'thumbs.db' ||
+    s === 'desktop.ini'
   );
 }
 
@@ -200,16 +213,24 @@ export const GAME_REFUSALS: Record<
     sentence: () =>
       'Your files contain a hidden .git folder, which can hold settings that run programs, so nothing was kept. Please send the game without it.',
   },
-  path_outside: { scope: 'file', sentence: fileSentence('tries to point outside your game folder, so it was left out.') },
+  path_outside: {
+    scope: 'file',
+    sentence: fileSentence('tries to point outside your game folder, so it was left out.'),
+  },
   path_absolute: {
     scope: 'file',
-    sentence: fileSentence('points to a fixed place on a computer instead of your game folder, so it was left out.'),
+    sentence: fileSentence(
+      'points to a fixed place on a computer instead of your game folder, so it was left out.',
+    ),
   },
   path_bad_characters: {
     scope: 'file',
     sentence: fileSentence('has characters that a file name cannot have, so it was left out.'),
   },
-  path_too_deep: { scope: 'file', sentence: fileSentence('is inside more than 16 folders, so it was left out.') },
+  path_too_deep: {
+    scope: 'file',
+    sentence: fileSentence('is inside more than 16 folders, so it was left out.'),
+  },
   path_too_long: {
     scope: 'file',
     sentence: fileSentence('has a path longer than 240 characters, so it was left out.'),
@@ -240,7 +261,9 @@ export const GAME_REFUSALS: Record<
   },
   nested_archive: {
     scope: 'file',
-    sentence: fileSentence('is a packed file inside your files; packed files inside packed files are not opened.'),
+    sentence: fileSentence(
+      'is a packed file inside your files; packed files inside packed files are not opened.',
+    ),
   },
   encrypted: { scope: 'file', sentence: fileSentence('is locked with a password, so it could not be read.') },
   unsupported_packing: {
@@ -253,7 +276,10 @@ export const GAME_REFUSALS: Record<
     scope: 'file',
     sentence: fileSentence('is a hidden settings file that a game does not need, so it was left out.'),
   },
-  system: { scope: 'file', sentence: fileSentence('is a file your computer adds by itself; your game does not need it.') },
+  system: {
+    scope: 'file',
+    sentence: fileSentence('is a file your computer adds by itself; your game does not need it.'),
+  },
   program: { scope: 'file', sentence: fileSentence('is a program, and programs cannot be uploaded.') },
   server_code: {
     scope: 'file',
@@ -268,10 +294,15 @@ export const GAME_REFUSALS: Record<
     sentence: (p) =>
       `"${shown(p.path)}" is not really a .${p.ext ?? ''} file: what is inside does not match its name, so it was left out.`,
   },
-  binary_text: { scope: 'file', sentence: fileSentence('should be text but holds other data, so it was left out.') },
+  binary_text: {
+    scope: 'file',
+    sentence: fileSentence('should be text but holds other data, so it was left out.'),
+  },
   not_utf8: {
     scope: 'file',
-    sentence: fileSentence('is not saved as standard text (UTF-8). Open it, save it again as UTF-8 and add it again.'),
+    sentence: fileSentence(
+      'is not saved as standard text (UTF-8). Open it, save it again as UTF-8 and add it again.',
+    ),
   },
   wasm: {
     scope: 'file',
@@ -313,7 +344,8 @@ export type GamePathCheck =
  * `.`/`..`, bad characters and the depth and length limits. A trailing `/` is a folder entry.
  */
 export function checkGamePath(raw: string, limits: GameUploadLimits = GAME_UPLOAD_LIMITS): GamePathCheck {
-  if (/^[/~]/.test(raw) || raw.startsWith('\\\\') || /^[A-Za-z]:/.test(raw)) return { ok: false, code: 'path_absolute' };
+  if (/^[/~]/.test(raw) || raw.startsWith('\\\\') || /^[A-Za-z]:/.test(raw))
+    return { ok: false, code: 'path_absolute' };
   for (const ch of raw) {
     const c = ch.codePointAt(0) ?? 0;
     if (ch === '\\' || c < 0x20 || c === 0x7f) return { ok: false, code: 'path_bad_characters' };
@@ -341,7 +373,8 @@ export function classifyGamePath(raw: string, limits: GameUploadLimits = GAME_UP
   const p = checkGamePath(raw, limits);
   if (!p.ok) return { ok: false, code: p.code, path: raw, ext: gameExtension(raw) };
   const ext = gameExtension(p.path);
-  if (p.segments.some((s) => s.toLowerCase() === '.git')) return { ok: false, code: 'git_folder', path: p.path, ext };
+  if (p.segments.some((s) => s.toLowerCase() === '.git'))
+    return { ok: false, code: 'git_folder', path: p.path, ext };
   if (p.segments.some(isGameSystemFile)) return { ok: false, code: 'system', path: p.path, ext };
   if (p.segments.some((s) => s.startsWith('.'))) return { ok: false, code: 'hidden', path: p.path, ext };
   if (p.folder) return { ok: true, path: p.path, folder: true };
@@ -429,7 +462,10 @@ export function checkGameFile(path: string, bytes: Uint8Array): GameFileCheck {
   const k = GAME_FILE_KINDS[ext] as GameFileKind;
   if (bytes.byteLength === 0) return { ok: false, code: 'empty_entry', ext };
   if (executableMagic(bytes)) return { ok: false, code: 'executable_content', ext };
-  if (!k.text) return gameMagicMatches(ext, bytes) ? { ok: true, ext, kind: k, text: null } : { ok: false, code: 'content_mismatch', ext };
+  if (!k.text)
+    return gameMagicMatches(ext, bytes)
+      ? { ok: true, ext, kind: k, text: null }
+      : { ok: false, code: 'content_mismatch', ext };
   if (bytes.subarray(0, 8192).includes(0)) return { ok: false, code: 'binary_text', ext };
   let text: string;
   try {
@@ -522,7 +558,12 @@ export const GameUploadSummarySchema = z.object({
   external: z.array(GameExternalSchema.extend({ from: z.string() })),
   saves: z.boolean(),
   leftOut: z.array(
-    z.object({ path: z.string(), reason: z.enum(GAME_FILE_REFUSALS), sentence: z.string(), system: z.boolean() }),
+    z.object({
+      path: z.string(),
+      reason: z.enum(GAME_FILE_REFUSALS),
+      sentence: z.string(),
+      system: z.boolean(),
+    }),
   ),
   /** Needs a look. */
   notices: z.array(z.object({ code: z.enum(GAME_NOTICE_CODES), sentence: z.string() })),
@@ -607,7 +648,9 @@ export function summarizeGameScans(
   const paths = new Set(kept.map((f) => f.path));
   const first = kept[0]?.path.split('/');
   const root =
-    first && first.length > 1 && kept.every((f) => f.path.startsWith(`${first[0]}/`)) ? (first[0] as string) : null;
+    first && first.length > 1 && kept.every((f) => f.path.startsWith(`${first[0]}/`))
+      ? (first[0] as string)
+      : null;
   const rel = (p: string): string => (root ? p.slice(root.length + 1) : p);
   const rootDir = root ? [root] : [];
 
@@ -672,14 +715,19 @@ export function summarizeGameScans(
   for (const f of kept) byGroup[f.group] = (byGroup[f.group] ?? 0) + 1;
 
   const notices: GameUploadSummary['notices'] = [];
-  if (pages.length === 0) notices.push({ code: 'no_page', sentence: 'We did not find a web page (an .html file) in your files.' });
+  if (pages.length === 0)
+    notices.push({ code: 'no_page', sentence: 'We did not find a web page (an .html file) in your files.' });
   else if (games.length === 0)
     notices.push({
       code: 'no_start_page',
-      sentence: 'We found several web pages but none called index.html, so we do not know which one starts the game.',
+      sentence:
+        'We found several web pages but none called index.html, so we do not know which one starts the game.',
     });
   for (const m of missing)
-    notices.push({ code: 'missing', sentence: `"${shown(m.path)}" is used by ${shown(m.from)} but was not in your files.` });
+    notices.push({
+      code: 'missing',
+      sentence: `"${shown(m.path)}" is used by ${shown(m.from)} but was not in your files.`,
+    });
   for (const x of external) {
     if (x.kind === 'link')
       notices.push({
@@ -714,7 +762,8 @@ export function summarizeGameScans(
         sentence: gameRefusalSentence(l.reason, { path: l.path, ext: gameExtension(l.path) }),
         system: l.reason === 'system',
       })),
-      notices,
+      // two links to the same website read the same: say it once
+      notices: notices.filter((n, i) => notices.findIndex((x) => x.sentence === n.sentence) === i),
     },
   };
 }
@@ -728,7 +777,15 @@ export function gameFileFacts(
   sha256: string,
 ): GameScannedFile {
   const dir = path.split('/').slice(0, -1);
-  const base: GameScannedFile = { path, group: kindOf.group, size, sha256, refs: [], external: [], saves: false };
+  const base: GameScannedFile = {
+    path,
+    group: kindOf.group,
+    size,
+    sha256,
+    refs: [],
+    external: [],
+    saves: false,
+  };
   if (text === null) return base;
   if (kindOf.group === 'page') {
     const r = scanHtml(text, dir);

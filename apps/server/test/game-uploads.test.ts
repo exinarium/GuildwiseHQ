@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { GAME_REFUSALS, type GameRefusal } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BROKEN_GAME, EXAMPLE_GAME, gameZip, isPartRefusal, THREATS } from '../../../packages/shared/test/helpers/game-fixtures.ts';
+import {
+  BROKEN_GAME,
+  EXAMPLE_GAME,
+  gameZip,
+  isPartRefusal,
+  THREATS,
+} from '../../../packages/shared/test/helpers/game-fixtures.ts';
 import { pruneGameUploads } from '../src/commands/game-uploads.ts';
 import { createTestApp, ORIGIN, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
@@ -80,7 +86,10 @@ describe('game uploads', () => {
     expect(sentences).toContain('"images/cow.png" is used by index.html but was not in your files.');
     expect(sentences.some((s: string) => s.startsWith('Loads Phaser from the internet'))).toBe(true);
 
-    const got = await t.req('GET', `/api/uploads/${zipId}`, { cookie: owner.cookie, headers: { 'x-aom-org': orgId } });
+    const got = await t.req('GET', `/api/uploads/${zipId}`, {
+      cookie: owner.cookie,
+      headers: { 'x-aom-org': orgId },
+    });
     expect(got.status).toBe(200);
     expect(got.body.summary).toEqual(z.json().summary);
     expect(await counts()).toEqual(before);
@@ -103,7 +112,9 @@ describe('game uploads', () => {
     const id = await newUpload();
     const r = await send(id, 'save.php', new TextEncoder().encode('<?php echo 1;'));
     expect(r.statusCode, r.body).toBe(200);
-    expect(r.json().summary.leftOut).toEqual([expect.objectContaining({ path: 'save.php', reason: 'server_code' })]);
+    expect(r.json().summary.leftOut).toEqual([
+      expect.objectContaining({ path: 'save.php', reason: 'server_code' }),
+    ]);
     const [part] = await qa('SELECT data FROM game_upload_parts WHERE upload_id=$1', [id]);
     expect(part.data).toBeNull();
   });
@@ -113,19 +124,34 @@ describe('game uploads', () => {
     const bytes = EXAMPLE_GAME[0]?.bytes as Uint8Array;
     for (const other of [admin, member, stranger]) {
       const org = other === stranger ? stranger.id : orgId;
-      const get = await t.req('GET', `/api/uploads/${id}`, { cookie: other.cookie, headers: { 'x-aom-org': org } });
+      const get = await t.req('GET', `/api/uploads/${id}`, {
+        cookie: other.cookie,
+        headers: { 'x-aom-org': org },
+      });
       expect(get.status).toBe(404);
       const post = await send(id, 'index.html', bytes, other);
       expect(post.statusCode).toBe(other === stranger ? 403 : 404);
-      const del = await t.req('DELETE', `/api/uploads/${id}`, { cookie: other.cookie, headers: { 'x-aom-org': org } });
+      const del = await t.req('DELETE', `/api/uploads/${id}`, {
+        cookie: other.cookie,
+        headers: { 'x-aom-org': org },
+      });
       expect(del.status).toBe(404);
     }
     // the uploader in another organization of theirs does not see it either
-    const own = await t.req('GET', `/api/uploads/${id}`, { cookie: owner.cookie, headers: { 'x-aom-org': owner.id } });
+    const own = await t.req('GET', `/api/uploads/${id}`, {
+      cookie: owner.cookie,
+      headers: { 'x-aom-org': owner.id },
+    });
     expect(own.status).toBe(404);
-    const mine = await t.req('GET', `/api/uploads/${id}`, { cookie: owner.cookie, headers: { 'x-aom-org': orgId } });
+    const mine = await t.req('GET', `/api/uploads/${id}`, {
+      cookie: owner.cookie,
+      headers: { 'x-aom-org': orgId },
+    });
     expect(mine.status).toBe(200);
-    const unknown = await t.req('GET', `/api/uploads/${randomUUID()}`, { cookie: owner.cookie, headers: { 'x-aom-org': orgId } });
+    const unknown = await t.req('GET', `/api/uploads/${randomUUID()}`, {
+      cookie: owner.cookie,
+      headers: { 'x-aom-org': orgId },
+    });
     expect(unknown.status).toBe(404);
   });
 
@@ -137,7 +163,10 @@ describe('game uploads', () => {
   it('deletes an upload and its parts', async () => {
     const id = await newUpload();
     await send(id, 'index.html', EXAMPLE_GAME[0]?.bytes as Uint8Array);
-    const del = await t.req('DELETE', `/api/uploads/${id}`, { cookie: owner.cookie, headers: { 'x-aom-org': orgId } });
+    const del = await t.req('DELETE', `/api/uploads/${id}`, {
+      cookie: owner.cookie,
+      headers: { 'x-aom-org': orgId },
+    });
     expect(del.status).toBe(204);
     expect(await qa('SELECT 1 FROM game_upload_parts WHERE upload_id=$1', [id])).toHaveLength(0);
   });
@@ -148,10 +177,10 @@ describe('game uploads', () => {
       ids.push(await newUpload());
       t.clock.advance(1000);
     }
-    const left = await qa('SELECT id FROM game_uploads WHERE user_id=$1 AND org_id=$2 AND project_id IS NULL', [
-      owner.id,
-      orgId,
-    ]);
+    const left = await qa(
+      'SELECT id FROM game_uploads WHERE user_id=$1 AND org_id=$2 AND project_id IS NULL',
+      [owner.id, orgId],
+    );
     expect(left).toHaveLength(5);
     expect(left.map((r) => r.id)).not.toContain(ids[0]);
   });
@@ -166,7 +195,9 @@ describe('game uploads', () => {
     const recent = await newUpload();
     t.clock.advance(14 * 86_400_000 - 3_600_000);
     await pruneGameUploads(t.app.ctx);
-    const left = (await qa('SELECT id FROM game_uploads WHERE id = ANY($1)', [[old, used, recent]])).map((r) => r.id);
+    const left = (await qa('SELECT id FROM game_uploads WHERE id = ANY($1)', [[old, used, recent]])).map(
+      (r) => r.id,
+    );
     expect(left.sort()).toEqual([used, recent].sort());
     expect(await qa('SELECT 1 FROM game_upload_parts WHERE upload_id=$1', [old])).toHaveLength(0);
   });

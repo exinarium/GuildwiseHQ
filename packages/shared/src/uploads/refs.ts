@@ -34,7 +34,10 @@ const fileNameOf = (url: string): string => {
 /** The library a script or style on the internet is: a known name, else its file name. */
 function libraryOf(url: string): string {
   const name = fileNameOf(url);
-  const known = LIBRARIES.find((l) => name === `${l}.js` || name.startsWith(`${l}.`) || name.startsWith(`${l}-`) || name.startsWith(`${l}@`));
+  const known = LIBRARIES.find(
+    (l) =>
+      name === `${l}.js` || name.startsWith(`${l}.`) || name.startsWith(`${l}-`) || name.startsWith(`${l}@`),
+  );
   if (known) return known;
   const inPath = LIBRARIES.find((l) => new RegExp(`/${l}(@[^/]*)?/`, 'i').test(url));
   return inPath ?? name;
@@ -44,7 +47,9 @@ function libraryOf(url: string): string {
 export function engineOf(pathOrUrl: string): string | null {
   const name = fileNameOf(pathOrUrl);
   if (!name.endsWith('.js')) return null;
-  return ENGINES.find((e) => name === `${e}.js` || name.startsWith(`${e}.`) || name.startsWith(`${e}-`)) ?? null;
+  return (
+    ENGINES.find((e) => name === `${e}.js` || name.startsWith(`${e}.`) || name.startsWith(`${e}-`)) ?? null
+  );
 }
 
 type Found = { refs: string[]; external: GameExternal[] };
@@ -55,7 +60,8 @@ function add(found: Found, dir: readonly string[], raw: string, kind: GameExtern
   if (/^(https?:)?\/\//i.test(ref)) {
     const url = ref.startsWith('//') ? `https:${ref}` : ref;
     const host = (/^https?:\/\/([^/?#:]{1,253})/i.exec(url)?.[1] ?? '').toLowerCase();
-    const k: GameExternalKind = kind !== 'link' && (FONT_HOSTS.has(host) || FONT_EXT.test(fileNameOf(url))) ? 'font' : kind;
+    const k: GameExternalKind =
+      kind !== 'link' && (FONT_HOSTS.has(host) || FONT_EXT.test(fileNameOf(url))) ? 'font' : kind;
     found.external.push({
       url,
       host,
@@ -76,7 +82,8 @@ function add(found: Found, dir: readonly string[], raw: string, kind: GameExtern
 }
 
 const TAG = /<(script|link|img|audio|video|source|a|object|iframe|embed)\b([^>]{0,4000})>/gi;
-const ATTR = /(?:^|\s)(src|href|poster|data)\s*=\s*(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^\s"'>]{1,2000}))/gi;
+const ATTR =
+  /(?:^|\s)(src|href|poster|data)\s*=\s*(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^\s"'>]{1,2000}))/gi;
 const URL_FN = /url\(\s*(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^)"'\s]{0,2000}))\s*\)/gi;
 const SAVES = /\b(localStorage|indexedDB)\b/;
 
@@ -85,7 +92,9 @@ function tagKind(tag: string, attrs: string, value: string): GameExternalKind {
     case 'script':
       return 'script';
     case 'link':
-      return /rel\s*=\s*["']?[^"'>]{0,100}stylesheet/i.test(attrs) || /\.css$/i.test(fileNameOf(value)) ? 'style' : 'image';
+      return /rel\s*=\s*["']?[^"'>]{0,100}stylesheet/i.test(attrs) || /\.css$/i.test(fileNameOf(value))
+        ? 'style'
+        : 'image';
     case 'img':
       return 'image';
     case 'a':
@@ -131,17 +140,23 @@ export function scanHtml(
 export function scanCss(text: string, dir: readonly string[]): Found {
   const found: Found = { refs: [], external: [] };
   scanUrls(found, text, dir);
-  for (const m of text.matchAll(/@import\s+(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi)) add(found, dir, m[1] ?? m[2] ?? '', 'style');
+  for (const m of text.matchAll(/@import\s+(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi))
+    add(found, dir, m[1] ?? m[2] ?? '', 'style');
   return found;
 }
 
 const ASSET_LITERAL =
   /["'`]([\w\-./ ]{1,240}\.(?:png|jpe?g|gif|webp|svg|avif|mp3|m4a|aac|ogg|oga|wav|opus|woff2?|ttf|otf|mp4|webm|json|css|js))["'`]/gi;
 
-export function scanJs(text: string, dir: readonly string[]): Found & { looseRefs: string[]; saves: boolean } {
+export function scanJs(
+  text: string,
+  dir: readonly string[],
+): Found & { looseRefs: string[]; saves: boolean } {
   const found: Found = { refs: [], external: [] };
   const explicit = new Set<string>();
-  for (const m of text.matchAll(/\bimport\s{0,20}(?:[\w*{}\s,]{0,500}from\s{0,20})?["']([^"'\n]{1,2000})["']/g)) {
+  for (const m of text.matchAll(
+    /\bimport\s{0,20}(?:[\w*{}\s,]{0,500}from\s{0,20})?["']([^"'\n]{1,2000})["']/g,
+  )) {
     explicit.add(m[1] ?? '');
     add(found, dir, m[1] ?? '', 'script');
   }

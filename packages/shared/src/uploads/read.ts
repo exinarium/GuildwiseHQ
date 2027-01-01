@@ -49,7 +49,13 @@ export async function scanGamePart(part: GamePart, opts: ReadOptions = {}): Prom
       return { ok: false, reason: 'zip_unreadable' };
     }
   }
-  const scan: GamePartScan = { kind: 'file', files: [], leftOut: [], bytes: bytes.byteLength, expandedBytes: 0 };
+  const scan: GamePartScan = {
+    kind: 'file',
+    files: [],
+    leftOut: [],
+    bytes: bytes.byteLength,
+    expandedBytes: 0,
+  };
   if (!name.ok) {
     scan.leftOut.push({ path: name.path, reason: name.code as GameFileRefusal });
     return { ok: true, scan };
@@ -143,7 +149,8 @@ function centralDirectory(b: Uint8Array, limits: GameUploadLimits): { entries: E
   const cdSize = v.getUint32(eocd + 12, true);
   const cdOffset = v.getUint32(eocd + 16, true);
   // Zip64 and split archives are not read (no game needs them at these sizes).
-  if (count === 0xffff || cdOffset === 0xffffffff || v.getUint16(eocd + 4, true) !== 0) throw new PartRefused('zip_unreadable');
+  if (count === 0xffff || cdOffset === 0xffffffff || v.getUint16(eocd + 4, true) !== 0)
+    throw new PartRefused('zip_unreadable');
   if (count > limits.maxFiles) throw new PartRefused('too_many_files');
   if (cdOffset + cdSize > eocd) throw new PartRefused('zip_unreadable');
   const entries: Entry[] = [];
@@ -159,7 +166,12 @@ function centralDirectory(b: Uint8Array, limits: GameUploadLimits): { entries: E
     const raw = b.subarray(p + 46, p + 46 + nameLength);
     const extraBytes = b.subarray(p + 46 + nameLength, p + 46 + nameLength + extraLength);
     entries.push({
-      name: decodeName(flags, raw, new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength), extraBytes),
+      name: decodeName(
+        flags,
+        raw,
+        new DataView(extraBytes.buffer, extraBytes.byteOffset, extraBytes.byteLength),
+        extraBytes,
+      ),
       flags,
       method: v.getUint16(p + 10, true),
       compressedSize: v.getUint32(p + 20, true),
@@ -243,7 +255,8 @@ function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
   // Pass 2: unpack the accepted entries one by one, capped.
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   for (const { entry: e, path } of accepted) {
-    if (e.offset + 30 > b.byteLength || v.getUint32(e.offset, true) !== 0x04034b50) return { ok: false, reason: 'zip_unreadable' };
+    if (e.offset + 30 > b.byteLength || v.getUint32(e.offset, true) !== 0x04034b50)
+      return { ok: false, reason: 'zip_unreadable' };
     const start = e.offset + 30 + v.getUint16(e.offset + 26, true) + v.getUint16(e.offset + 28, true);
     if (start + e.compressedSize > b.byteLength) return { ok: false, reason: 'zip_unreadable' };
     const packed = b.subarray(start, start + e.compressedSize);
@@ -292,7 +305,13 @@ function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
       scan.leftOut.push({ path, reason: checked.code });
       continue;
     }
-    const facts: GameScannedFile = gameFileFacts(path, checked.kind, checked.text, data.byteLength, sha256(data));
+    const facts: GameScannedFile = gameFileFacts(
+      path,
+      checked.kind,
+      checked.text,
+      data.byteLength,
+      sha256(data),
+    );
     scan.files.push(facts);
   }
   return { ok: true, scan };

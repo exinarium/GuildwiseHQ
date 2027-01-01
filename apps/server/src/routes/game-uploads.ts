@@ -2,7 +2,12 @@ import { GAME_UPLOAD_LIMITS, GameUploadDtoSchema } from '@aom/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
-import { addGameUploadFile, createGameUpload, deleteGameUpload, getGameUpload } from '../commands/game-uploads.ts';
+import {
+  addGameUploadFile,
+  createGameUpload,
+  deleteGameUpload,
+  getGameUpload,
+} from '../commands/game-uploads.ts';
 import type { Ctx } from '../context.ts';
 import { badRequest } from '../errors.ts';
 import { typed } from './util.ts';
@@ -37,15 +42,26 @@ export function gameUploadRoutes(ctx: Ctx) {
       {
         schema: {
           params: IdParam,
-          querystring: z.object({ name: z.string().min(1).max(1000), path: z.string().min(1).max(1000).optional() }),
+          querystring: z.object({
+            name: z.string().min(1).max(1000),
+            path: z.string().min(1).max(1000).optional(),
+          }),
         },
         bodyLimit: BODY_LIMIT,
       },
       async (req) => {
         const w = await who(req);
-        if (!Buffer.isBuffer(req.body)) throw badRequest('file_required', 'send the file as the request body');
+        if (!Buffer.isBuffer(req.body))
+          throw badRequest('file_required', 'send the file as the request body');
         return GameUploadDtoSchema.parse(
-          await addGameUploadFile(ctx, w.user, w.org, req.params.id, req.query.path ?? req.query.name, req.body),
+          await addGameUploadFile(
+            ctx,
+            w.user,
+            w.org,
+            req.params.id,
+            req.query.path ?? req.query.name,
+            req.body,
+          ),
         );
       },
     );

@@ -51,15 +51,20 @@ describe('game upload refusals', () => {
       const out = summary?.leftOut.find((l) => l.reason === code);
       expect(out).toBeDefined();
       expect(out?.path).toBe(t.leftOut);
-      expect(out?.sentence).toBe(gameRefusalSentence(code, { path: t.leftOut, ext: gameExtension(t.leftOut ?? '') }));
+      expect(out?.sentence).toBe(
+        gameRefusalSentence(code, { path: t.leftOut, ext: gameExtension(t.leftOut ?? '') }),
+      );
     }
   });
 
-  it.each(SMALL_LIMIT_THREATS.map((t) => [t.code, t] as const))('refuses %s with small limits', async (code, t) => {
-    const { summary, refused } = await readGameUpload([t.part], { limits: t.limits });
-    if (isPartRefusal(code)) expect(refused.map((r) => r.reason)).toContain(code);
-    else expect(summary?.leftOut.map((l) => l.reason)).toContain(code);
-  });
+  it.each(SMALL_LIMIT_THREATS.map((t) => [t.code, t] as const))(
+    'refuses %s with small limits',
+    async (code, t) => {
+      const { summary, refused } = await readGameUpload([t.part], { limits: t.limits });
+      if (isPartRefusal(code)) expect(refused.map((r) => r.reason)).toContain(code);
+      else expect(summary?.leftOut.map((l) => l.reason)).toContain(code);
+    },
+  );
 
   it('keeps the rest of a zip when one file is left out', async () => {
     const t = THREATS.find((x) => x.code === 'server_code');
@@ -80,7 +85,9 @@ describe('nothing is written to disk', () => {
   it('the reader modules import no file system, path or process module', () => {
     for (const f of ['index.ts', 'read.ts', 'refs.ts']) {
       const src = readFileSync(join(here, '../src/uploads', f), 'utf8');
-      const imports = src.split('\n').filter((l) => /^\s*(import|export)\b.*from\s/.test(l) || /require\(/.test(l));
+      const imports = src
+        .split('\n')
+        .filter((l) => /^\s*(import|export)\b.*from\s/.test(l) || /require\(/.test(l));
       for (const l of imports) expect(l).not.toMatch(/['"](node:)?(fs|fs\/promises|path|child_process)['"]/);
     }
   });
@@ -90,7 +97,13 @@ describe('nothing is written to disk', () => {
       const t = THREATS.find((x) => x.code === code);
       await readGameUpload([t?.part ?? { path: '', bytes: new Uint8Array() }]);
     }
-    const places = [process.cwd(), resolve(process.cwd(), '..'), resolve(process.cwd(), '../..'), tmpdir(), '/tmp'];
+    const places = [
+      process.cwd(),
+      resolve(process.cwd(), '..'),
+      resolve(process.cwd(), '../..'),
+      tmpdir(),
+      '/tmp',
+    ];
     for (const p of places) expect(existsSync(join(p, `${DISK_MARKER}.txt`))).toBe(false);
   });
 });
@@ -161,19 +174,34 @@ describe('names and contents', () => {
   });
 
   it('accepts a normal path and a folder entry', () => {
-    expect(checkGamePath('img/cow.png')).toEqual({ ok: true, path: 'img/cow.png', segments: ['img', 'cow.png'], folder: false });
+    expect(checkGamePath('img/cow.png')).toEqual({
+      ok: true,
+      path: 'img/cow.png',
+      segments: ['img', 'cow.png'],
+      folder: false,
+    });
     expect(checkGamePath('img/')).toMatchObject({ ok: true, folder: true, path: 'img' });
   });
 
   it('checks content against the name', () => {
-    expect(checkGameFile('a.svg', new TextEncoder().encode('hello'))).toMatchObject({ ok: false, code: 'content_mismatch' });
-    expect(checkGameFile('a.js', new TextEncoder().encode('#!/bin/sh'))).toMatchObject({ ok: false, code: 'executable_content' });
-    expect(checkGameFile('a.cjs', new TextEncoder().encode('x'))).toMatchObject({ ok: false, code: 'program' });
+    expect(checkGameFile('a.svg', new TextEncoder().encode('hello'))).toMatchObject({
+      ok: false,
+      code: 'content_mismatch',
+    });
+    expect(checkGameFile('a.js', new TextEncoder().encode('#!/bin/sh'))).toMatchObject({
+      ok: false,
+      code: 'executable_content',
+    });
+    expect(checkGameFile('a.cjs', new TextEncoder().encode('x'))).toMatchObject({
+      ok: false,
+      code: 'program',
+    });
     expect(checkGameFile('a.txt', new Uint8Array([0xe9]))).toMatchObject({ ok: true });
   });
 
   it('offers zip, pages and sounds in the picker', () => {
-    for (const x of ['.html', '.zip', 'application/zip', 'text/html', '.mp3', 'image/png']) expect(GAME_UPLOAD_ACCEPT.split(',')).toContain(x);
+    for (const x of ['.html', '.zip', 'application/zip', 'text/html', '.mp3', 'image/png'])
+      expect(GAME_UPLOAD_ACCEPT.split(',')).toContain(x);
   });
 
   it('scans a huge page of angle brackets quickly', async () => {

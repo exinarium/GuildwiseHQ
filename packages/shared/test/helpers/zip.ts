@@ -52,7 +52,7 @@ export function makeZip(entries: ZipEntry[], tweak: ZipTweak = {}): Uint8Array {
     const raw = bytesOf(e.data);
     const method = e.method ?? 8;
     const packed = method === 8 ? deflateRawSync(raw) : Buffer.from(raw);
-    const flags = (e.utf8 ?? typeof e.name === 'string' ? 0x800 : 0) | (e.encrypted ? 1 : 0);
+    const flags = ((e.utf8 ?? typeof e.name === 'string') ? 0x800 : 0) | (e.encrypted ? 1 : 0);
     const crc = crc32(raw);
     const size = e.declaredSize ?? raw.byteLength;
     const shared = tweak.sharedData && i > 0;

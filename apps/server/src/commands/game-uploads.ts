@@ -100,7 +100,10 @@ export async function addGameUploadFile(
 ): Promise<GameUploadDto> {
   // Ownership first, so a stranger learns nothing (not even a refusal sentence) about an upload that is not theirs.
   if (!(await one(ctx.pool, OWNED, [uploadId, user.id, org.id]))) throw gone();
-  const r = await scanGamePart({ path: rawPath, bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
+  const r = await scanGamePart({
+    path: rawPath,
+    bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+  });
   if (!r.ok) throw refused(r.reason);
   const scan = r.scan;
   return withTx(ctx.pool, async (tx) => {
@@ -112,7 +115,8 @@ export async function addGameUploadFile(
       [uploadId],
     );
     if (stored.length >= GAME_UPLOAD_LIMITS.maxFiles) throw refused('too_many_files');
-    if (Number(up.bytes) + bytes.byteLength > GAME_UPLOAD_LIMITS.maxUploadBytes) throw refused('upload_too_large');
+    if (Number(up.bytes) + bytes.byteLength > GAME_UPLOAD_LIMITS.maxUploadBytes)
+      throw refused('upload_too_large');
     const scans: GamePartScan[] = stored.map((s) => GamePartScanSchema.parse(s.scan));
     const s = summarizeGameScans([...scans, scan]);
     if (!s.ok) throw refused(s.reason);
@@ -150,7 +154,12 @@ function partPath(rawPath: string, scan: GamePartScan): string {
 
 const createHashHex = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 
-export async function getGameUpload(ctx: Ctx, user: User, org: GameUploadOrg, id: string): Promise<GameUploadDto> {
+export async function getGameUpload(
+  ctx: Ctx,
+  user: User,
+  org: GameUploadOrg,
+  id: string,
+): Promise<GameUploadDto> {
   const row = await one(ctx.pool, OWNED, [id, user.id, org.id]);
   if (!row) throw gone();
   return dto(ctx.pool, row);
