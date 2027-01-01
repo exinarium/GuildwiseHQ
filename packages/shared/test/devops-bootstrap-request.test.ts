@@ -23,8 +23,12 @@ describe('the bootstrap kind of DevOps request', () => {
   });
 
   it('refuses a bootstrap request without its job or step', () => {
-    expect(DevOpsRequestContextSchema.safeParse({ requestKind: 'bootstrap', jobId: U.a }).success).toBe(false);
-    expect(DevOpsRequestContextSchema.safeParse({ requestKind: 'bootstrap', step: 'tools' }).success).toBe(false);
+    expect(DevOpsRequestContextSchema.safeParse({ requestKind: 'bootstrap', jobId: U.a }).success).toBe(
+      false,
+    );
+    expect(DevOpsRequestContextSchema.safeParse({ requestKind: 'bootstrap', step: 'tools' }).success).toBe(
+      false,
+    );
     expect(
       DevOpsRequestContextSchema.safeParse({ requestKind: 'bootstrap', jobId: U.a, step: 'nope' }).success,
     ).toBe(false);
@@ -54,7 +58,9 @@ describe('the bootstrap kind of DevOps request', () => {
       },
     });
     expect(DomainEventSchema.safeParse(event(undefined)).success).toBe(true);
-    expect(DomainEventSchema.safeParse(event({ requestKind: 'run_scan', projectId: U.d })).success).toBe(true);
+    expect(DomainEventSchema.safeParse(event({ requestKind: 'run_scan', projectId: U.d })).success).toBe(
+      true,
+    );
     const parsed = DomainEventSchema.parse(event({ requestKind: 'bootstrap', jobId: U.c, step: 'starter' }));
     expect((parsed.payload as { context?: unknown }).context).toEqual({
       requestKind: 'bootstrap',

@@ -60,7 +60,8 @@ export function devopsHelpOf(
   name: string,
 ): BootstrapStepDto['devopsHelp'] {
   if (!req) return undefined;
-  if (isOpen(req.status)) return { requestId: req.id, state: 'open', text: BOOTSTRAP_WORDS.devopsLooking(name) };
+  if (isOpen(req.status))
+    return { requestId: req.id, state: 'open', text: BOOTSTRAP_WORDS.devopsLooking(name) };
   if (errorAt && req.created_at.getTime() < errorAt.getTime()) return undefined;
   if (req.status === 'done')
     return { requestId: req.id, state: 'finished', text: BOOTSTRAP_WORDS.devopsFinished(name) };
@@ -78,11 +79,11 @@ export async function bootstrapBriefFor(db: Queryable, req: Row): Promise<Devops
   if (c.requestKind !== 'bootstrap' || typeof c.jobId !== 'string') return undefined;
   const step = BootstrapStepKeySchema.safeParse(c.step);
   if (!step.success) return undefined;
-  const job = await one(
-    db,
-    'SELECT * FROM bootstrap_jobs WHERE id=$1 AND org_id=$2 AND workstation_id=$3',
-    [c.jobId, req.org_id, req.workstation_id],
-  );
+  const job = await one(db, 'SELECT * FROM bootstrap_jobs WHERE id=$1 AND org_id=$2 AND workstation_id=$3', [
+    c.jobId,
+    req.org_id,
+    req.workstation_id,
+  ]);
   if (!job) return undefined;
   const row = await one(db, 'SELECT * FROM bootstrap_steps WHERE job_id=$1 AND step=$2', [job.id, step.data]);
   const project = await one(db, 'SELECT key, name FROM projects WHERE id=$1', [job.project_id]);

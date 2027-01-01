@@ -1662,8 +1662,12 @@ export async function withRequestContext(ctx: Ctx, req: Record<string, any>): Pr
         WHERE s.job_id=$1 AND s.step=$2 AND j.org_id=$3`,
       [c.jobId, c.step, orgId],
     );
-    lines.push(`Start the project: job ${c.jobId}, step ${c.step}${s?.error_code ? ` (error ${s.error_code})` : ''}`);
-    lines.push('Look at and repair this computer only; start nothing else (no runs, deploys, scans or cards).');
+    lines.push(
+      `Start the project: job ${c.jobId}, step ${c.step}${s?.error_code ? ` (error ${s.error_code})` : ''}`,
+    );
+    lines.push(
+      'Look at and repair this computer only; start nothing else (no runs, deploys, scans or cards).',
+    );
   }
   if (c.errorText) lines.push(`Last error:\n${c.errorText}`);
   // 1.10.0 (R18-T): the names, titles and error text come from other people and agents, not from the person who asked.

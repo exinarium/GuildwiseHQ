@@ -2,7 +2,12 @@
  * "I already have code" on `/new`: pick a repository, wait while the computer reads it, then open the same plan screen
  * with Built with, Code lives in and the tools filled in from what was found. Failed: the reason, "Try again", "Back".
  */
-import { devopsNameOr, type PlanDraftDto, type RepoInspectionCreate, type RepoInspectionDto } from '@aom/shared';
+import {
+  devopsNameOr,
+  type PlanDraftDto,
+  type RepoInspectionCreate,
+  type RepoInspectionDto,
+} from '@aom/shared';
 import { Check, Circle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDevopsName } from '../../api/queries/agents.ts';
@@ -198,7 +203,9 @@ function Reading({
       >
         <AdaAvatar />
         <h1 className="text-xl font-semibold text-fg">{B.B_FAILED(i.repoName, devops)}</h1>
-        <p className="text-muted">{B.failureLine(i.failure ?? 'clone_failed', computer, i.message, devops)}</p>
+        <p className="text-muted">
+          {B.failureLine(i.failure ?? 'clone_failed', computer, i.message, devops)}
+        </p>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={onBack} data-testid="bring-failed-back">
             {B.B_BACK}

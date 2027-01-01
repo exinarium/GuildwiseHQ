@@ -24,7 +24,8 @@ export function useDevopsNames(): (workstationId?: string | null) => string | un
   const agents = useAgents();
   return (workstationId) =>
     workstationId
-      ? agents.data?.find((a) => a.isDevops && a.status === 'active' && a.workstationId === workstationId)?.name
+      ? agents.data?.find((a) => a.isDevops && a.status === 'active' && a.workstationId === workstationId)
+          ?.name
       : undefined;
 }
 

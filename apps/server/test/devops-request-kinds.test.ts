@@ -29,7 +29,13 @@ describe('the readers of the DevOps request kind', () => {
   });
 
   it('covers every kind', () => {
-    expect([...DEVOPS_REQUEST_KINDS].sort()).toEqual(['bootstrap', 'deploy_scan', 'recipe', 'run', 'run_scan']);
+    expect([...DEVOPS_REQUEST_KINDS].sort()).toEqual([
+      'bootstrap',
+      'deploy_scan',
+      'recipe',
+      'run',
+      'run_scan',
+    ]);
   });
 
   it('keeps the old defaults for no kind and an unknown one', () => {

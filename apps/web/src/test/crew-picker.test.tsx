@@ -25,7 +25,13 @@ describe('crew picker and the DevOps engineer by name', () => {
     const { container } = render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
-          <CrewPicker value="product" onChange={() => {}} seats={claude3} computerName="Desk" devopsName="Forge" />
+          <CrewPicker
+            value="product"
+            onChange={() => {}}
+            seats={claude3}
+            computerName="Desk"
+            devopsName="Forge"
+          />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -57,7 +63,9 @@ describe('crew picker and the seat warning', () => {
   it('shows no warning for a crew that fits', () => {
     mount('product', claude3);
     expect(screen.queryByTestId('crew-over-product')).toBeNull();
-    expect(screen.getByTestId('crew-summary')).toHaveTextContent('Product crew: 5 agents and the DevOps engineer');
+    expect(screen.getByTestId('crew-summary')).toHaveTextContent(
+      'Product crew: 5 agents and the DevOps engineer',
+    );
     expect(screen.getByTestId('crew-summary')).not.toHaveTextContent('more than your plan');
     expect(screen.getByTestId('ai-plan-card')).toHaveTextContent('3 agents at once');
     expect(screen.getByTestId('ai-plan-card')).toHaveTextContent(

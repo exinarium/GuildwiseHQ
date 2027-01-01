@@ -13,9 +13,9 @@ import {
   stepSubtitle,
   stepTitle,
 } from '@aom/shared';
+import { devopsAgentOn } from '../commands/devops.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { devopsAgentOn } from '../commands/devops.ts';
 import { devopsHelpOf, latestBootstrapRequests } from './devops-help.ts';
 import { loadSteps, repoNameOf, specOf } from './engine.ts';
 
@@ -42,7 +42,9 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
   const online = ctx.services.runners.isOnline(job.workstation_id as string);
   const slug = repoNameOf(spec);
   // the organization's own engineer only, the same rule the ask route files the request under
-  const devopsAgent = await devopsAgentOn(db, job.workstation_id as string, job.org_id as string, { strict: true });
+  const devopsAgent = await devopsAgentOn(db, job.workstation_id as string, job.org_id as string, {
+    strict: true,
+  });
   const devopsName = devopsAgent?.name ?? null;
   const devops = devopsNameOr(devopsName);
   const asked = await latestBootstrapRequests(db, job.id as string);

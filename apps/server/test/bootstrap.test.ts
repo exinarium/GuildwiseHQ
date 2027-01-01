@@ -419,7 +419,9 @@ describe('bootstrap job', () => {
       step: 'repository',
       errorCode: 'clone_failed',
     });
-    expect(start?.devops?.summary).toContain(`Start the project: job ${jobId}, step repository (error clone_failed)`);
+    expect(start?.devops?.summary).toContain(
+      `Start the project: job ${jobId}, step repository (error clone_failed)`,
+    );
 
     // the public DevOps request route does not file this kind
     const direct = await owner('POST', '/api/devops/requests', {

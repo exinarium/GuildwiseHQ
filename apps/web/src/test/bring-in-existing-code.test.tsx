@@ -368,7 +368,9 @@ describe('bring in existing code: the DevOps engineer by name', () => {
     await userEvent.click(screen.getByTestId('bring-read'));
     const failed = await screen.findByTestId('bring-failed');
     expect(failed).toHaveTextContent('Forge could not read shop-web');
-    expect(failed).toHaveTextContent('Sam’s PC is offline. Forge reads the repository there, so it has to be on.');
+    expect(failed).toHaveTextContent(
+      'Sam’s PC is offline. Forge reads the repository there, so it has to be on.',
+    );
     expect(container.textContent).not.toMatch(/\bAtlas\b/);
   });
 

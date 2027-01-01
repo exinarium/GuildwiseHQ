@@ -495,7 +495,11 @@ describe('Setting up: asking the DevOps engineer to look', () => {
         <MemoryRouter>
           <SettingUpView
             job={failed({
-              devopsHelp: { requestId: rid, state: 'finished', text: BOOTSTRAP_WORDS.devopsFinished('Forge') },
+              devopsHelp: {
+                requestId: rid,
+                state: 'finished',
+                text: BOOTSTRAP_WORDS.devopsFinished('Forge'),
+              },
             })}
           />
         </MemoryRouter>

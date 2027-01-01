@@ -131,7 +131,8 @@ describe('Settings > Tools', () => {
       },
     );
     expect(
-      failureWords({ ...node, state: 'failed', failure: { code: 'checksum_failed' } } as never, 'Forge')?.detail,
+      failureWords({ ...node, state: 'failed', failure: { code: 'checksum_failed' } } as never, 'Forge')
+        ?.detail,
     ).toBe('Nothing was installed. Try again; if it happens again, ask Forge to look.');
   });
 
