@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { classifyMailError, sendOne, settleStaleSending } from '../src/journeys/messages.ts';
 import { journeyTick } from '../src/journeys/tick.ts';
 import { createMailer } from '../src/mail/mailer.ts';
-import { classifyMailError, sendOne, settleStaleSending } from '../src/journeys/messages.ts';
 import { q } from './helpers/db.ts';
 import { captureTransport } from './helpers/mail-transport.ts';
 import { PNG, usePublicFormsWorld } from './helpers/public-forms.ts';
@@ -72,8 +72,13 @@ async function run(answers: Record<string, string>, extra: Record<string, unknow
   return { journeyId: j, inst, msg: () => msgOf(inst.id) };
 }
 const msgOf = async (instanceId: string) =>
-  ((await q('SELECT * FROM journey_messages WHERE instance_id=$1 ORDER BY created_at', [instanceId])) as any[])[0];
-const instOf = async (id: string) => ((await q('SELECT * FROM journey_instances WHERE id=$1', [id])) as any[])[0];
+  (
+    (await q('SELECT * FROM journey_messages WHERE instance_id=$1 ORDER BY created_at', [
+      instanceId,
+    ])) as any[]
+  )[0];
+const instOf = async (id: string) =>
+  ((await q('SELECT * FROM journey_instances WHERE id=$1', [id])) as any[])[0];
 const header = (raw: string, name: string) =>
   raw
     .split('\n\n')[0]
@@ -90,7 +95,12 @@ beforeAll(async () => {
 beforeEach(async () => {
   transport = captureTransport();
   ctx().mailer = createMailer('smtp://127.0.0.1:2525', ctx().config.mailFrom, { transport });
-  Object.assign(ctx().config.journeyMail, { perRun: 5, perJourneyHour: 20, perOrgDay: 100, serverPerHour: 0 });
+  Object.assign(ctx().config.journeyMail, {
+    perRun: 5,
+    perJourneyHour: 20,
+    perOrgDay: 100,
+    serverPerHour: 0,
+  });
   // each test starts clean: runs of earlier tests no longer wait (their step would be entered again)
   await q(`UPDATE journey_instances SET status='cancelled' WHERE status='waiting'`);
   await q('DELETE FROM journey_messages');
@@ -150,6 +160,14 @@ describe('review mode', () => {
     const done = await r.msg();
     expect(done.status).toBe('accepted');
     expect(done.approved_by).toBe(pf.w.owner.id);
+    // the run history: sent, accepted with the relay's code, approved by the owner, the address masked only
+    const h = await ok<any>(pf.api('GET', `/api/journey-instances/${r.inst.id}`));
+    const line = h.history.find((x: any) => x.stepId === 'thanks').message;
+    expect(line).toMatchObject({ mode: 'review', status: 'accepted', maskedTo: 'j***@e***.com' });
+    expect(line.approvedBy).toEqual(expect.any(String));
+    expect(line.approvedAt).toEqual(expect.any(String));
+    expect(JSON.stringify(h.history)).not.toContain(ADDRESS);
+    expect(JSON.stringify(h)).not.toContain(ADDRESS);
   });
 
   it('stopping sends nothing, records it, and the run moves on', async () => {
@@ -161,6 +179,12 @@ describe('review mode', () => {
     const s = await r.msg();
     expect(s.status).toBe('stopped');
     expect(s.stopped_by).toBe(pf.w.owner.id);
+    const h = await ok<any>(pf.api('GET', `/api/journey-instances/${r.inst.id}`));
+    expect(h.history.find((x: any) => x.stepId === 'thanks').message).toMatchObject({
+      status: 'stopped',
+      stoppedBy: expect.any(String),
+      smtpCode: null,
+    });
     expect((await instOf(r.inst.id)).status).not.toBe('waiting');
   });
 
@@ -201,9 +225,10 @@ describe('at most once', () => {
     // the server stopped after the claim was committed, before the relay answered
     const again = await run({ full_name: 'Jane', notes: 'x' });
     const m = await again.msg();
-    await q(`UPDATE journey_messages SET status='sending', claimed_at=now(), updated_at=now() - interval '1 hour' WHERE id=$1`, [
-      m.id,
-    ]);
+    await q(
+      `UPDATE journey_messages SET status='sending', claimed_at=now(), updated_at=now() - interval '1 hour' WHERE id=$1`,
+      [m.id],
+    );
     const before = transport.sent.length;
     expect(await settleStaleSending(ctx())).toBe(1);
     expect(await settleStaleSending(ctx())).toBe(0);
@@ -234,7 +259,10 @@ describe('limits', () => {
     const before = (await notices()).length;
     const r = await run({ full_name: 'Jane', notes: 'x' }, { mode: 'automatic' });
     for (let i = 0; i < 3; i++) {
-      await q(`UPDATE journey_messages SET next_attempt_at=now() - interval '1 second' WHERE instance_id=$1`, [r.inst.id]);
+      await q(
+        `UPDATE journey_messages SET next_attempt_at=now() - interval '1 second' WHERE instance_id=$1`,
+        [r.inst.id],
+      );
       await journeyTick(ctx());
     }
     expect(transport.sent).toHaveLength(0);
@@ -250,7 +278,9 @@ describe('limits', () => {
     ctx().config.journeyMail.perOrgDay = 0;
     const before = (await notices()).length;
     const r = await run({ full_name: 'Jane', notes: 'x' }, { mode: 'automatic' });
-    await q(`UPDATE journey_messages SET next_attempt_at=now() - interval '1 second' WHERE instance_id=$1`, [r.inst.id]);
+    await q(`UPDATE journey_messages SET next_attempt_at=now() - interval '1 second' WHERE instance_id=$1`, [
+      r.inst.id,
+    ]);
     await journeyTick(ctx());
     expect(transport.sent).toHaveLength(0);
     expect((await r.msg()).hold_reason).toBe('org_day');
@@ -284,7 +314,9 @@ describe('privacy', () => {
 
 describe('go-live gates', () => {
   const codes = async (journeyId: string) =>
-    ((await ok<any>(pf.api('GET', `/api/journeys/${journeyId}`))).validation.errors as any[]).map((e) => e.code);
+    ((await ok<any>(pf.api('GET', `/api/journeys/${journeyId}`))).validation.errors as any[]).map(
+      (e) => e.code,
+    );
 
   it('needs outbound mail and a confirmed reply address, and the designer says why', async () => {
     const r = await run({ full_name: 'Jane', notes: 'x' });

@@ -45,13 +45,18 @@ export async function validationFor(
     `SELECT form_id FROM form_publications WHERE org_id=$1 AND status='published'`,
     [project.org_id],
   );
-  const org = await one(db, 'SELECT reply_address, reply_address_verified_at FROM organizations WHERE id=$1', [
-    project.org_id,
-  ]);
+  const org = await one(
+    db,
+    'SELECT reply_address, reply_address_verified_at FROM organizations WHERE id=$1',
+    [project.org_id],
+  );
   return validateJourney(def, {
     enabledWorkflowKeys: new Set(enabled),
     publishedFormIds: new Set(forms.map((f) => f.form_id as string)),
-    outboundMail: { ready: mail.ready, replyAddress: !!(org?.reply_address && org.reply_address_verified_at) },
+    outboundMail: {
+      ready: mail.ready,
+      replyAddress: !!(org?.reply_address && org.reply_address_verified_at),
+    },
   });
 }
 
@@ -200,7 +205,12 @@ export async function createJourneyIn(
   } else def = JourneyDefinitionSchema.parse(body.definition);
   const id = opts.journeyId ?? randomUUID();
   await ctx.store.append([savedEvent(id, project, def, 1, who.userId)], { tx });
-  return { id, version: 1, validation: await validationFor(tx, project, def, ctx.config.journeyMail), project };
+  return {
+    id,
+    version: 1,
+    validation: await validationFor(tx, project, def, ctx.config.journeyMail),
+    project,
+  };
 }
 
 export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
@@ -523,6 +533,34 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
     [id],
   );
   const rec = await getRecord(ctx, who, inst.record_id);
+  // Send a message steps: what happened to the message, with the masked address and the relay's codes only.
+  const messages = await rows(
+    ctx.pool,
+    `SELECT m.visit, m.mode, m.status, m.hold_reason, m.fail_reason, m.masked_to, m.smtp_code, m.smtp_status,
+            m.approved_at, m.finished_at, m.created_at, a.display_name AS approved_by_name, s.display_name AS stopped_by_name
+       FROM journey_messages m
+       LEFT JOIN users a ON a.id=m.approved_by
+       LEFT JOIN users s ON s.id=m.stopped_by
+      WHERE m.instance_id=$1 ORDER BY m.created_at`,
+    [id],
+  );
+  const messageOf = (visit: number) => {
+    const m = messages.filter((x) => x.visit === visit).at(-1);
+    if (!m) return null;
+    return {
+      mode: m.mode as 'review' | 'automatic',
+      status: m.status as string,
+      holdReason: (m.hold_reason as string | null) ?? null,
+      failReason: (m.fail_reason as string | null) ?? null,
+      maskedTo: (m.masked_to as string | null) ?? null,
+      smtpCode: (m.smtp_code as number | null) ?? null,
+      smtpStatus: (m.smtp_status as string | null) ?? null,
+      approvedBy: (m.approved_by_name as string | null) ?? null,
+      approvedAt: iso(m.approved_at),
+      stoppedBy: (m.stopped_by_name as string | null) ?? null,
+      at: iso(m.finished_at ?? m.created_at),
+    };
+  };
   return {
     id,
     projectId: inst.project_id,
@@ -557,6 +595,7 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
         (r.status === 'cancelled' && def.steps.find((s) => s.id === r.step_id)?.kind === 'pr_review'),
       // redacted when it was written (advanceIn); null for a step that failed before the reason was stored
       failureReason: r.failure_reason ?? null,
+      message: messageOf(r.visit),
     })),
   };
 }
