@@ -40,7 +40,7 @@ async function solo() {
 }
 
 async function candidatesOf(name: string): Promise<string[]> {
-  const [a] = await q('SELECT * FROM agents WHERE name=$1', [name]);
+  const a = (await q('SELECT * FROM agents WHERE name=$1', [name]))[0] as Record<string, any>;
   return (await candidateCards(w.t.app.ctx.pool, agentView(a, []), new Date())).map((c) => c.id);
 }
 
@@ -71,9 +71,10 @@ describe('a small crew carries its cards', () => {
   it('the reviewer stands in for the tester; a tester hired later takes over with nothing stored', async () => {
     await solo();
     const card = await w.card({ title: 'Test me' });
-    await q(`UPDATE cards SET stage='test', status='queued', claim_id=NULL, test_deploy_state='skipped' WHERE id=$1`, [
-      card.id,
-    ]);
+    await q(
+      `UPDATE cards SET stage='test', status='queued', claim_id=NULL, test_deploy_state='skipped' WHERE id=$1`,
+      [card.id],
+    );
     const before = await q('SELECT * FROM projects WHERE id=$1', [w.projectId]);
     expect(await candidatesOf('Rex')).toContain(card.id);
     expect(await candidatesOf('Bea')).not.toContain(card.id);
@@ -87,15 +88,16 @@ describe('a small crew carries its cards', () => {
     await solo();
     // A builder who also reviews: hired as a reviewer under the same agent is impossible, so turn Rex into its builder.
     const card = await w.card({ title: 'Own work' });
-    const [rex] = await q(`SELECT id FROM agents WHERE name='Rex'`);
+    const rex = (await q(`SELECT id FROM agents WHERE name='Rex'`))[0] as { id: string };
     await q(
       `INSERT INTO shifts (id, card_id, agent_id, stage, kind, status, started_at, org_id)
        SELECT gen_random_uuid(), c.id, $2, 'build', 'card', 'ended', now(), c.org_id FROM cards c WHERE c.id=$1`,
       [card.id, rex.id],
     ).catch(() => undefined);
-    await q(`UPDATE cards SET stage='test', status='queued', claim_id=NULL, test_deploy_state='skipped' WHERE id=$1`, [
-      card.id,
-    ]);
+    await q(
+      `UPDATE cards SET stage='test', status='queued', claim_id=NULL, test_deploy_state='skipped' WHERE id=$1`,
+      [card.id],
+    );
     const built = await q(`SELECT 1 FROM shifts WHERE card_id=$1 AND agent_id=$2`, [card.id, rex.id]);
     if (built.length) expect(await candidatesOf('Rex')).not.toContain(card.id);
   });
@@ -109,13 +111,17 @@ describe('a small crew carries its cards', () => {
     }
     await refreshUnstaffedNotices(w.t.app.ctx);
     await refreshUnstaffedNotices(w.t.app.ctx);
-    const items = await q(`SELECT title, status FROM desk_items WHERE subject_key=$1`, [unstaffedStepKey(w.projectId)]);
+    const items = await q(`SELECT title, status FROM desk_items WHERE subject_key=$1`, [
+      unstaffedStepKey(w.projectId),
+    ]);
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ status: 'open' });
-    expect(items[0].title).toContain('Waits for a builder: nobody on this team does that');
+    expect(items[0]?.title).toContain('Waits for a builder: nobody on this team does that');
     await w.hire('Bob', 'builder', 'junior');
     await refreshUnstaffedNotices(w.t.app.ctx);
-    const after = await q(`SELECT status FROM desk_items WHERE subject_key=$1`, [unstaffedStepKey(w.projectId)]);
+    const after = await q(`SELECT status FROM desk_items WHERE subject_key=$1`, [
+      unstaffedStepKey(w.projectId),
+    ]);
     expect(after.map((x) => x.status)).not.toContain('open');
   });
 });
