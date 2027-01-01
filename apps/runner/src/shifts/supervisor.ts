@@ -139,6 +139,7 @@ import {
   syncCardAttachments,
 } from '../attachments/index.ts';
 import { outerEgress } from '../box/egress-allow.ts';
+import type { FirstToolCheck } from '../box/first-tool-check.ts';
 import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
 import { dockerApi } from '../box/test-services.ts';
@@ -621,6 +622,16 @@ const shiftPathTag = (shiftId: string): string | null => {
  * same card overlap, and so do the consult shifts of one consultation. A resumed shift keeps its id, so it gets the same
  * path. A consult shift's checkout is keyed by its consultation, never by a card. Null when the shift id is not usable.
  */
+/** GWP-928: the progress line of a work shift waiting for the first tool-folder check after a start. */
+export const TOOLS_CHECK_LINE = 'Checking the tools on this computer (first start)';
+
+/**
+ * GWP-928: card work (builder, reviewer, tester...), DevOps and release prep wait for the first tool-folder check as long
+ * as it reads; the others (Ada, consult, question, BA task) start after its fixed limit, as chats do.
+ */
+export const waitsWhileToolsRead = (kind: string): boolean =>
+  kind === 'card' || kind === 'devops' || kind === 'release_prep';
+
 export const readOnlyCheckoutPath = (
   paths: Pick<RunnerPaths, 'worktrees' | 'worktreePath'>,
   msg: Pick<ShiftStartMsg, 'shiftId' | 'consultation' | 'brief'>,
@@ -978,8 +989,11 @@ export interface SupervisorDeps {
   idle?: Partial<IdleLimits> & { now?: () => number };
   /** Agent toolchains (PATH, read access, variables of sandboxed agents; `aom toolchain` of the DevOps engineer). */
   toolchains?: ToolchainRegistry;
-  /** Resolves when the first tool-folder check after a start has an outcome; awaited before a session takes its toolchains. */
-  firstToolCheck?: () => Promise<unknown> | undefined;
+  /**
+   * The first tool-folder check after a start (absent: none); waited for before a session takes its toolchains. Work
+   * shifts (`waitsWhileToolsRead`) wait while it reads, the others at most its fixed limit.
+   */
+  firstToolCheck?: () => Pick<FirstToolCheck, 'wait' | 'waitWhileReading'> | undefined;
   /** T4: the owner allowed install scripts for this normalized remote (policy.json `installScripts`); absent: never. */
   installScriptsAllowed?: (remote: string) => boolean;
   /** Run a branch (#58): the environments `aom run` of a DevOps `run` request works on. */
@@ -1233,6 +1247,8 @@ interface ActiveShift {
   counter?: ContextCounter;
   /** Resumed after a runner restart: the server already holds the claim and has seen accepted/started. */
   resumed?: boolean;
+  /** GWP-928: waiting for the first tool-folder check before its session starts (its lease is kept alive meanwhile). */
+  waitingForTools?: boolean;
   /** The card branch was rebased (or merged) onto its base before the shift: the commit moved with it. */
   rebased?: boolean;
   startedSent?: boolean;
@@ -1563,6 +1579,16 @@ export class ShiftSupervisor {
   /** The shifts running here right now. */
   runningShiftIds(): Set<string> {
     return new Set([...this.active.values()].map((a) => a.msg.shiftId));
+  }
+
+  /**
+   * GWP-928: the shifts whose lease the heartbeat renews: those with a session (or resumed) and those still waiting for
+   * the first tool-folder check (a long first check must not let the server take the card back).
+   */
+  heartbeatShiftIds(): string[] {
+    return [...this.active.values()]
+      .filter((s) => s.session || s.resumed || s.waitingForTools)
+      .map((s) => s.msg.shiftId);
   }
 
   activeShifts(): Array<{ shiftId: string; cardId?: string; agentId: string; startedAt: string }> {
@@ -3481,7 +3507,7 @@ export class ShiftSupervisor {
       texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
     if (s.scratchClone && s.conflictFf)
       texts.instructions += `\n${scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch)}\n`;
-    await this.deps.firstToolCheck?.();
+    await this.waitForFirstToolCheck(s);
     const tc = this.deps.toolchains?.resolve();
     if (tc && msg.kind !== 'devops')
       texts.instructions += `\n${toolchainNote(describeToolchains(tc.entries), tc.offNote)}\n`;
@@ -4702,6 +4728,53 @@ export class ShiftSupervisor {
       `the worktree build for E2E failed (worktree preparation, not a test result): ${what}`,
     );
     return false;
+  }
+
+  /**
+   * GWP-928: waits for the first tool-folder check after a start. Card (builder, reviewer, tester), DevOps and release
+   * prep work waits as long as the check keeps reading (idle limit), says so in its progress and keeps its lease; a stop
+   * ends the wait at once (the session is then stopped as soon as it starts: "stop arrived while preparing"). Other
+   * shifts wait at most the fixed limit, as chats do.
+   */
+  private async waitForFirstToolCheck(s: ActiveShift): Promise<void> {
+    const gate = this.deps.firstToolCheck?.();
+    if (!gate) return;
+    if (!waitsWhileToolsRead(s.msg.kind)) {
+      await gate.wait();
+      return;
+    }
+    const t0 = Date.now();
+    let waited = false;
+    s.waitingForTools = true;
+    try {
+      const out = await gate.waitWhileReading({
+        signal: s.stopAbort.signal,
+        onWaiting: () => {
+          waited = true;
+          this.addProgress(s, 'status', TOOLS_CHECK_LINE);
+          this.flushProgress(s);
+        },
+        onProgress: (p) => {
+          this.addProgress(s, 'status', `${TOOLS_CHECK_LINE}: ${p.entries.toLocaleString('en')} files read so far`);
+          this.flushProgress(s);
+        },
+      });
+      if (!waited) return;
+      const secs = Math.round((Date.now() - t0) / 1000);
+      if (out.kind === 'done') this.addProgress(s, 'status', `Tools checked (${secs} s)`);
+      else if (out.kind === 'timeout')
+        this.addProgress(
+          s,
+          'status',
+          'The tools check on this computer made no progress: this shift starts without its tools',
+        );
+      else if (out.kind === 'failed')
+        this.addProgress(s, 'status', 'The tools check on this computer failed: this shift starts without its tools');
+      else this.addProgress(s, 'status', 'Stopped while the tools on this computer were checked');
+      this.flushProgress(s);
+    } finally {
+      s.waitingForTools = false;
+    }
   }
 
   private addProgress(s: ActiveShift, kind: 'text' | 'tool' | 'status', text: string): void {
