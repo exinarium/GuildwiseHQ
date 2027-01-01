@@ -570,6 +570,33 @@ export interface ClaudeCommandFiles {
   instructionsFile?: string;
   /** The CLI version `capabilities()` detected; decides `--system-prompt-snapshot`. */
   cliVersion?: string;
+  /** The installed CLI lists `--exclude-dynamic-system-prompt-sections` in its `--help` (`capabilities()` asks once). */
+  excludeDynamicSections?: boolean;
+}
+
+/**
+ * Claude Code option that moves its own per-session sections (working directory, environment, memory paths, git status)
+ * out of the system prompt into the first user message. Without it those sections sit in front of the appended
+ * instructions in the same cached segment, so two shifts in different folders never share the cached instructions.
+ */
+export const EXCLUDE_DYNAMIC_SECTIONS_FLAG = '--exclude-dynamic-system-prompt-sections';
+
+/** Does this `claude --help` output list the option? An older CLI must start as before (it fails on an unknown option). */
+export function helpListsExcludeDynamic(help: string): boolean {
+  return help.includes(EXCLUDE_DYNAMIC_SECTIONS_FLAG);
+}
+
+/**
+ * The option for a new session only (a resumed session keeps the system prompt it started with), and only when the
+ * installed CLI knows it.
+ */
+export function dynamicSectionArgs(
+  opts: Pick<ClaudeCommandFiles, 'instructionsFile' | 'excludeDynamicSections'>,
+  resumed: boolean,
+): string[] {
+  return opts.instructionsFile && opts.excludeDynamicSections === true && !resumed
+    ? [EXCLUDE_DYNAMIC_SECTIONS_FLAG]
+    : [];
 }
 
 /** The session's own instructions file of a per-session folder. */
@@ -659,6 +686,7 @@ export function buildClaudeCommand(
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
     ...instructionArgs(opts.instructionsFile, opts.cliVersion),
+    ...dynamicSectionArgs(opts, input.resumeSessionId !== undefined),
     '--strict-mcp-config',
     '--mcp-config',
     opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
@@ -730,6 +758,7 @@ export function buildClaudeChatCommand(
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
     ...instructionArgs(opts.instructionsFile, opts.cliVersion),
+    ...dynamicSectionArgs(opts, input.resumeSessionId !== undefined),
     '--strict-mcp-config',
     '--mcp-config',
     opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
@@ -1380,6 +1409,27 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   private warnedTruncated = false;
   /** The version the last `capabilities()` probe parsed (undefined: not probed or the probe failed). */
   private cliVersion: string | undefined;
+  /** `--help` lists EXCLUDE_DYNAMIC_SECTIONS_FLAG, asked once per binary and version (`<bin>@<version>` → answer). */
+  private readonly excludeDynamicByCli = new Map<string, boolean>();
+
+  /** Does the probed CLI know EXCLUDE_DYNAMIC_SECTIONS_FLAG? (false until `capabilities()` asked it) */
+  private get excludeDynamicSections(): boolean {
+    return this.cliVersion !== undefined && this.excludeDynamicByCli.get(`${this.cfg.bin}@${this.cliVersion}`) === true;
+  }
+
+  /** Asks `claude --help` once per binary and version; a failed probe counts as "not known" (start as before). */
+  private async probeExcludeDynamic(version: string): Promise<void> {
+    const key = `${this.cfg.bin}@${version}`;
+    if (this.excludeDynamicByCli.has(key)) return;
+    let known = false;
+    try {
+      const r = await execa(this.cfg.bin, ['--help'], { reject: false, timeout: 10_000, stdin: 'ignore' });
+      known = r.exitCode === 0 && helpListsExcludeDynamic(String(r.stdout));
+    } catch {
+      known = false;
+    }
+    this.excludeDynamicByCli.set(key, known);
+  }
 
   /** The accounts as reported in hello / runtimes.report: at most `MAX_REPORTED_ACCOUNTS` (main first), so validation never fails. */
   private accountInfos(): ClaudeAccountInfo[] {
@@ -1439,6 +1489,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         return { runtime: this.id, version: 'unknown', available: false, capabilities: [], ...sandbox };
       }
       this.cliVersion = m[0];
+      await this.probeExcludeDynamic(m[0]);
       // The permission/sandbox settings used below need 2.1.257 (blockReadsOutsideWorkingDirectories).
       let ok = claudeVersionSupported(m[0], this.cfg.sandbox);
       // `unavailable`: required and missing, or best_effort without the allowUnsandboxed acknowledgement.
@@ -2702,6 +2753,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           mcpFile: join(own.dir, 'mcp.json'),
           ...(instructionsFile ? { instructionsFile } : {}),
           ...(this.cliVersion ? { cliVersion: this.cliVersion } : {}),
+          ...(this.excludeDynamicSections ? { excludeDynamicSections: true } : {}),
         },
       );
       if (bk) Object.assign(cmd.env, bk.env);
@@ -3163,6 +3215,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           mcpFile: join(own.dir, 'mcp.json'),
           ...(instructionsFile ? { instructionsFile } : {}),
           ...(this.cliVersion ? { cliVersion: this.cliVersion } : {}),
+          ...(this.excludeDynamicSections ? { excludeDynamicSections: true } : {}),
         },
       );
       if (bk) Object.assign(cmd.env, bk.env);
