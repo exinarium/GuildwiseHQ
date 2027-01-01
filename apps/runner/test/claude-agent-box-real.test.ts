@@ -1,14 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
-import { launchInHarnessSandbox, probeHarnessSandbox } from '../src/adapters/harness-session.ts';
+import { BRIDGE_PORT, launchInHarnessSandbox, probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { jvmProxyArgs } from '../src/sandbox/java-proxy.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { probeScript, probeTargets, probeVerdict } from '../src/sandbox/write-probe.ts';
 import { homeTemp } from './bin-home.ts';
@@ -99,10 +100,14 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
         const own = [sb.home, sb.scratch, sb.tmp, ...(sb.cacheRoot ? [sb.cacheRoot] : [])];
         // every role tries a compound command and a commit: it lands only for a role that may commit
         const commit = `cd ${sq(cwd)} && git -c user.email=t@example.test -c user.name=t commit -q --allow-empty -m probe`;
+        // GWP-922: the JVM proxy (and the Maven repository) reach the Bash shell, with the scrub on and off
+        const jvmFile = join(sb.scratch, `jvm-${token}`);
+        const mavenFile = join(sb.scratch, `maven-${token}`);
         const command = [
           ...own.map((d) => `(: > ${sq(mark(d))}) 2>/dev/null`),
           `(: > ${sq(mark(cwd))}) 2>/dev/null`,
           `(${commit}) 2>/dev/null`,
+          `printenv JDK_JAVA_OPTIONS > ${sq(jvmFile)}; printenv AOM_MAVEN_REPO > ${sq(mavenFile)}`,
           probeScript(targets, token),
         ].join('\n');
         const api = await fakeApi(command);
@@ -177,5 +182,13 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
         expect(existsSync(mark(cwd)), 'the worktree').toBe(r.edits);
         expect(commits(), 'git commit in the worktree').toBe(r.edits ? '2' : '1');
         expect(git(cwd, 'symbolic-ref', 'HEAD'), 'the branch stays checked out').toBe('refs/heads/card/p-1');
+        expect(launched?.JDK_JAVA_OPTIONS).toBe(jvmProxyArgs(BRIDGE_PORT).join(' '));
+        const jvm = readFileSync(jvmFile, 'utf8').trim();
+        expect(jvm, 'JDK_JAVA_OPTIONS in the Bash shell').toBe(jvmProxyArgs(BRIDGE_PORT).join(' '));
+        expect(jvm).toContain('-Dhttps.proxyHost=127.0.0.1');
+        expect(jvm).toContain('-Djdk.http.auth.tunneling.disabledSchemes=');
+        expect(readFileSync(mavenFile, 'utf8').trim(), 'AOM_MAVEN_REPO in the Bash shell').toBe(
+          sb.cacheRoot ? join(sb.cacheRoot, 'maven') : '',
+        );
       }, 180_000);
 });
