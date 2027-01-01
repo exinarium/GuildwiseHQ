@@ -123,6 +123,7 @@ import {
   directModelAccess,
   openScopedConfigDir,
   type ScopedModelAccess,
+  type AgentCwdMode,
   scopedClaudeEnv,
   scopedClaudeSandbox,
 } from './claude-scoped-box.ts';
@@ -139,6 +140,15 @@ import {
 export function scopedBoxProbe(platform: NodeJS.Platform): { ok: boolean; reason: string } {
   const b = probeBwrap();
   return b.ok ? probeHarnessSandbox(platform) : { ok: false, reason: b.reason };
+}
+
+/**
+ * Whether a Claude Code session runs in the runner's agent box, and how its working folder is bound there. `null`: the
+ * session keeps its own launch path. A path-limited role's write scope (`pathLimitedScope`, `chatScope`) boxes it with that
+ * scope; every other session keeps its launch path.
+ */
+export function agentBoxMode(i: { scope: WriteScope | null }): AgentCwdMode | null {
+  return i.scope ? { kind: 'scope', scope: i.scope } : null;
 }
 
 /** GWP-443: the backend part of a boxed session's environment (model pins only); the backend's credential never enters. */
@@ -1855,7 +1865,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           input = ceoReadBoxFallback(input);
         }
       }
-      return await this.startShiftSession(input, account, bk, scope ?? undefined);
+      return await this.startShiftSession(input, account, bk, agentBoxMode({ scope }) ?? undefined);
     } catch (err) {
       bk?.cleanup();
       this.dropGuardFile(input, 'shift', input.devopsGuard?.sessionRef);
@@ -2592,8 +2602,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     input: ShiftStartInput,
     account: ReturnType<ClaudeCodeAdapter['account']>,
     bk: ReturnType<ClaudeCodeAdapter['backendSession']>,
-    /** Path-limited edit: the whole claude process runs in the runner's sandbox with this write scope. */
-    scope?: WriteScope,
+    /** The whole claude process runs in the runner's box with the working folder bound this way (`agentBoxMode`). */
+    box?: AgentCwdMode,
   ): Promise<RuntimeSession> {
     // quiet-approvals phase B: a DevOps request session runs in the box the runner builds (fail closed)
     // GWP-443: a backend DevOps session goes into the same box (its model calls through the box's route); a backend the box
@@ -2606,7 +2616,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     let closeScoped = () => {};
     // the session id Claude reports in its stream (bound once the parser exists): the one transcript that leaves the box
     let ownSession: () => string | undefined = () => undefined;
-    if (scope) {
+    if (box) {
       const agentConfigDir = input.sandbox.configDir;
       const scopedDir = openScopedConfigDir({
         agentDir: dirname(input.sandbox.home),
@@ -2668,7 +2678,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             input.agent.isDevops,
           );
     // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
-    if (scope) delete settings.sandbox;
+    if (box) delete settings.sandbox;
     if (settings.sandbox)
       for (const d of shadowedWrites(settings.sandbox.filesystem, input.cwd))
         process.stderr.write(
@@ -2712,7 +2722,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const instructionsFile = this.writeSessionInstructions(dir, own.dir, input.instructionsMarkdown);
       // A backend session has no Claude login: nothing of the account's credentials is copied into its config dir.
       // A path-limited box never holds the Claude login either: the model route adds it outside the box.
-      if (bk || scope) rmSync(join(dir, '.credentials.json'), { force: true });
+      if (bk || box) rmSync(join(dir, '.credentials.json'), { force: true });
       else await this.linkCredentials(dir, used, account.key);
 
       const cmd = buildClaudeCommand(
@@ -2740,13 +2750,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
       ownSession = () => parser.sessionId;
-      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
-      if (scope) {
-        return await this.spawnScoped(input, {
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !box);
+      if (box) {
+        return await this.spawnInAgentBox(input, {
           cmd,
           dir,
           ownDir: own.dir,
-          scope,
+          cwdMode: box,
           bk,
           parser,
           hooks,
@@ -2805,13 +2815,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    * except the write scope; the model through an egress-proxy route (direct Anthropic and gateways, local models included),
    * Bedrock and Vertex by their own hosts with the credential kept from the commands claude starts. Fails closed.
    */
-  private async spawnScoped(
+  private async spawnInAgentBox(
     input: ShiftStartInput | ChatStartInput,
     s: {
       cmd: ClaudeCommand;
       dir: string;
       ownDir: string;
-      scope: WriteScope;
+      /** How the working folder is bound in the box. */
+      cwdMode: AgentCwdMode;
       bk: ReturnType<ClaudeCodeAdapter['backendSession']>;
       parser: ClaudeStreamParser;
       hooks: Partial<ReturnType<ClaudeCodeAdapter['sessionHooks']>>;
@@ -2859,7 +2870,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const linux = platform === 'linux';
     const sandbox = scopedClaudeSandbox({
       cwd: input.cwd,
-      writeScope: s.scope,
+      cwdMode: s.cwdMode,
+      movesBranch: input.agent.roleKey === 'builder',
       sandbox: input.sandbox,
       ownDir: s.ownDir,
       claudeBin: bin.real,
@@ -2951,7 +2963,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         },
       });
       // the scope the box was started with: a merge of main mid-shift that conflicts outside it is undone
-      return Object.assign(session, { writeScope: s.scope });
+      return s.cwdMode.kind === 'scope' ? Object.assign(session, { writeScope: s.cwdMode.scope }) : session;
     } catch (err) {
       releaseLogin();
       await launch.cleanup();
@@ -3023,7 +3035,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         account,
         bk,
         workPolicy,
-        scope ?? undefined,
+        agentBoxMode({ scope }) ?? undefined,
       );
     } catch (err) {
       bk?.cleanup();
@@ -3084,14 +3096,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     bk: ReturnType<ClaudeCodeAdapter['backendSession']>,
     /** gate-fixes-1 F4: a working mention's policy folders (its git dir and own main clone left out); see `startChat`. */
     workPolicy?: { readDirs: string[]; ownRepoDirs: string[] },
-    /** Path-limited edit: the whole claude process runs in the runner's sandbox with this write scope (`chatScope`). */
-    scope?: WriteScope,
+    /** The whole claude process runs in the runner's box with the working folder bound this way (`agentBoxMode`). */
+    box?: AgentCwdMode,
   ): Promise<RuntimeSession> {
     // as a shift's: the box gets a config dir of its own (a unique one per start, so a second turn of the same chat never
     // removes it), and only its own transcript goes back to the agent's dir when the session ends
     let closeScoped = () => {};
     let ownSession: () => string | undefined = () => undefined;
-    if (scope) {
+    if (box) {
       const agentConfigDir = input.sandbox.configDir;
       const scopedDir = openScopedConfigDir({
         agentDir: dirname(input.sandbox.home),
@@ -3160,7 +3172,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
                   input.sandbox,
                 );
     // path-limited edit: the runner's box is the boundary; Claude Code's own sandbox is off inside it (never nested)
-    if (scope) delete chatSettings.sandbox;
+    if (box) delete chatSettings.sandbox;
     if (input.work && chatSettings.sandbox)
       for (const d of shadowedWrites(chatSettings.sandbox.filesystem, input.cwd))
         process.stderr.write(
@@ -3202,7 +3214,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           );
       const sessionSettings = this.writeSessionSettings(dir, own, chatSettings);
       // a path-limited box never holds the Claude login: the model route adds it outside the box
-      if (bk || scope) rmSync(join(dir, '.credentials.json'), { force: true });
+      if (bk || box) rmSync(join(dir, '.credentials.json'), { force: true });
       else await this.linkCredentials(dir, used, account.key);
       const chatInputFinal = guard ? { ...withSkills, env: input.env } : withSkills;
       const cmd = buildClaudeChatCommand(
@@ -3219,16 +3231,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       if (bk) Object.assign(cmd.env, bk.env);
       const parser = new ClaudeStreamParser();
       ownSession = () => parser.sessionId;
-      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
-      if (scope)
+      const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !box);
+      if (box)
         // a working mention's git dir is bound writable for the commit: never a read-only folder of the box as well (GWP-86)
-        return await this.spawnScoped(
+        return await this.spawnInAgentBox(
           workPolicy ? { ...chatInputFinal, readDirs: workPolicy.readDirs } : chatInputFinal,
           {
             cmd,
             dir,
             ownDir: own.dir,
-            scope,
+            cwdMode: box,
             bk,
             parser,
             hooks,

@@ -1,6 +1,6 @@
 import { lstatSync, readlinkSync, realpathSync, type Stats, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { homeSecretsOf, type ScopedVault, scopedVaultHidden } from '../adapters/claude-policy.ts';
 import { gitAdminDirOf } from '../adapters/codex.ts';
 import { scanMasksFor } from '../adapters/read-only-dirs.ts';
@@ -51,6 +51,11 @@ export interface HarnessSandboxInput {
   gitDirs: string[];
   /** The agent commits: the worktree's git admin folder, objects, refs and logs become writable. */
   mayCommit: boolean;
+  /**
+   * The role never moves its own branch: the worktree's `HEAD` is bound read-only over its writable admin folder (commits
+   * write the branch ref, never HEAD). Absent or false: unchanged.
+   */
+  fenceHead?: boolean;
   /** The runner's IPC socket, for the `aom` command. */
   ipcSocket?: string;
   /** The egress proxy's Unix socket on the host. */
@@ -314,6 +319,8 @@ export function harnessMounts(i: HarnessMountInput): Mount[] {
     bind(common, false);
     if (i.mayCommit && (!i.readOnlyCwd || scope) && admin) {
       for (const p of [admin, `${common}/objects`, `${common}/refs`, `${common}/logs`]) bind(p, true);
+      // the same HEAD rule as the CLI's own policy (`headFence`): read-only over the writable admin folder (longer path)
+      if (i.fenceHead) bind(join(admin, 'HEAD'), false);
     }
   }
   // gate-fixes-2 S7: the ref fence, read-only over the writable refs (bound after them)
