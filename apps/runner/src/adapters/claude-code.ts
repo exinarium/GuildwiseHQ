@@ -1199,9 +1199,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   private writeProbe: WriteProbeResult | undefined;
 
   recordWriteProbe(r: WriteProbeResult): void {
-    if (r.state === 'leaked') process.stderr.write(`WARN sandbox: ${leakMessage(r)}\n`);
+    if (r.state === 'leaked') process.stderr.write(`WARN private space: ${leakMessage(r)}\n`);
     else if (r.state === 'failed')
-      process.stderr.write(`WARN sandbox: the write probe could not run: ${r.reason}\n`);
+      process.stderr.write(`WARN private space: the write check could not run: ${r.reason}\n`);
     this.writeProbe = r;
   }
 
