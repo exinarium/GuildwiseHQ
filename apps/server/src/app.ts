@@ -75,6 +75,7 @@ import { Notifier } from './eventstore/notifier.ts';
 import { PgEventStore } from './eventstore/pg-event-store.ts';
 import { ConcurrencyError } from './eventstore/types.ts';
 import { createExtensionHost, type ServerExtension } from './extension.ts';
+import { formSubmissionRoutes } from './form-submissions/routes.ts';
 import { registerHrHook } from './hr/hr.ts';
 import { journeyHookRoutes } from './journeys/hooks/route.ts';
 import { createMailer, type Mailer, type MailTransport } from './mail/mailer.ts';
@@ -767,6 +768,7 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
   await app.register(playbookRoutes(ctx));
   await app.register(journeyRoutes(ctx));
   await app.register(journeyWaitRoutes(ctx));
+  await app.register(formSubmissionRoutes(ctx));
   await app.register(formsOfflineRoutes(ctx));
   await app.register(agentUxRoutes(ctx));
   await app.register(healthRoutes(ctx));
