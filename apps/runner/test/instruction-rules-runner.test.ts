@@ -136,10 +136,13 @@ describe('the values-only notes leave the rule out and the rule text carries it'
     expect(note).toContain('aom devops-still-needed');
     expect(note).not.toContain('Read and look only');
     expect(note).not.toContain('are not used here');
-    expect(DEVOPS_RECHECK_ONLY_RULE).toContain(
-      'Read and look only: do not install, start, stop or change anything, and write only in your scratch folder.',
+    const rule = oneLine(DEVOPS_RECHECK_ONLY_RULE);
+    expect(rule).toContain(
+      'read and look only (do not install, start, stop or change anything, and write only in your scratch folder)',
     );
-    expect(DEVOPS_RECHECK_ONLY_RULE).toContain('`aom devops-approval` are not used here.');
+    expect(rule).toContain(
+      '`aom devops-outside`, `aom devops-done` and `aom devops-approval` are not used in it.',
+    );
     // the default text is the one the combined tests read
     expect(devopsRecheckNote({ attempt: 2 }, 'only')).toContain(
       '(it keeps waiting for the yes).\n`aom devops-outside`, `aom devops-done` and `aom devops-approval` are not used here.',
@@ -196,8 +199,24 @@ describe('the values-only notes leave the rule out and the rule text carries it'
   it('the rules that every shift of the role gets are worded for their case (true with or without the note)', () => {
     expect(ENVIRONMENT_RULES).toContain('When this shift has an environment');
     expect(SUITE_JOB_RULE.startsWith('When the end-to-end suite of this card already ran')).toBe(true);
-    expect(DEVOPS_RECHECK_ONLY_RULE).toContain('this is a check-only\nsession.');
     expect(SCRATCH_CLONE_RULE).toContain('When this request resolves a conflict in a scratch clone');
+  });
+
+  it('the check-only rule scopes every sentence to a check-only session (a normal request reads the same block)', () => {
+    const rule = oneLine(DEVOPS_RECHECK_ONLY_RULE);
+    expect(rule).toContain(
+      'A session whose "# This shift" (in the first message) has the note "Only check: is this request still needed?" is a check-only session.',
+    );
+    // the unscoped sentences of the note's own text are not in the rule
+    expect(rule).not.toContain('This session does not do the request');
+    expect(rule).not.toContain('are not used here');
+    // every sentence after the heading names the check-only case
+    for (const sentence of sentences(rule.replace(/^# [^\n]*?session /, '')))
+      expect(sentence, sentence).toMatch(/check-only session/);
+    // the heading of the note the rule names is the one the note really has
+    expect(devopsRecheckNote({}, 'only', { rules: false })).toMatch(
+      /^# Only check: is this request still needed\?\n/,
+    );
   });
 });
 
@@ -246,6 +265,14 @@ describe('a DevOps request in the box: the check-only and conflict-work rules ar
     expect(prompt).not.toContain('Only check: is this request still needed?');
     expect(prompt).not.toContain('Read and look only');
     expect(prompt).not.toContain('not in a main clone or a card worktree');
+    // a normal request is still told to report with `aom devops-done`, and nothing in its block tells it otherwise:
+    // the only sentence that says devops-done is not used is scoped to a check-only session
+    expect(block).toContain('Report with `aom devops-done`');
+    expect(block).not.toContain('This session does not do the request');
+    expect(block).not.toContain('`aom devops-approval` are not used here');
+    const notUsed = doneNotUsedSentences(block);
+    expect(notUsed.length).toBeGreaterThan(0);
+    for (const sentence of notUsed) expect(sentence, sentence).toMatch(/^A check-only session /);
   }, 90_000);
 });
 
@@ -277,3 +304,24 @@ describe('a tester shift without an environment or a suite job still gets their 
     expect(prompt).not.toContain('## The suite has already run');
   }, 60_000);
 });
+
+/** Joins the wrapped lines of a rule text into one line. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/** The sentences of a one-line text (split after a full stop). */
+function sentences(text: string): string[] {
+  return text
+    .split(/(?<=\.)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * The sentences of an instruction block that say `aom devops-done` is not used (in the same clause: "Report with
+ * `aom devops-done` ... as usual; `aom devops-approval` is not used here." does not count).
+ */
+function doneNotUsedSentences(block: string): string[] {
+  return sentences(oneLine(block)).filter((s) => /`aom devops-done`[^.;]*\bnot used\b/.test(s));
+}
