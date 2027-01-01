@@ -30,7 +30,9 @@ function launch(env: Record<string, string>, over: Partial<HarnessLaunch> = {}):
 
 /** No credential, no folder property (Claude Code's scrub removes JVM options naming those) and nothing to quote. */
 function expectClean(value: string): void {
-  expect(value).not.toMatch(/proxyUser|proxyPassword|user\.home|gradle\.user\.home|maven\.repo\.local|@|["']/);
+  expect(value).not.toMatch(
+    /proxyUser|proxyPassword|user\.home|gradle\.user\.home|maven\.repo\.local|@|["']/,
+  );
 }
 
 describe('jvmProxyArgs', () => {
@@ -70,7 +72,11 @@ describe('withProxyEnv', () => {
   });
 
   it('leaves the agent’s own JAVA_TOOL_OPTIONS, GRADLE_OPTS and MAVEN_OPTS alone', () => {
-    const own = { JAVA_TOOL_OPTIONS: '-Da=1', GRADLE_OPTS: '-Db=2', MAVEN_OPTS: '-Dmaven.repo.local=/c/maven' };
+    const own = {
+      JAVA_TOOL_OPTIONS: '-Da=1',
+      GRADLE_OPTS: '-Db=2',
+      MAVEN_OPTS: '-Dmaven.repo.local=/c/maven',
+    };
     expect(withProxyEnv(own, 3128)).toMatchObject(own);
   });
 
