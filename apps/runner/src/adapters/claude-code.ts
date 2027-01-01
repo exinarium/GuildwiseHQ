@@ -142,13 +142,41 @@ export function scopedBoxProbe(platform: NodeJS.Platform): { ok: boolean; reason
   return b.ok ? probeHarnessSandbox(platform) : { ok: false, reason: b.reason };
 }
 
+/** What decides whether a Claude Code session runs in the runner's agent box (`agentBoxMode`). */
+export interface AgentBoxInput {
+  /** A path-limited role's write scope (`pathLimitedScope`, `chatScope`). */
+  scope: WriteScope | null;
+  /** Absent: the scope alone decides (every other session keeps its launch path). */
+  session?: {
+    platform: NodeJS.Platform;
+    /** The runtime's OS-sandbox state (`sandboxStatus`): `off` and "unsandboxed by choice" keep today's path. */
+    sandbox: SandboxStateName;
+    /** Any DevOps session (unboxed work, the read-only scan, a DevOps box): it has its own launch path. */
+    devops: boolean;
+    /** The session may write in its working folder (the role edits and the session is not read-only). */
+    edits: boolean;
+  };
+}
+
 /**
  * Whether a Claude Code session runs in the runner's agent box, and how its working folder is bound there. `null`: the
- * session keeps its own launch path. A path-limited role's write scope (`pathLimitedScope`, `chatScope`) boxes it with that
- * scope; every other session keeps its launch path.
+ * session keeps its own launch path. A path-limited role's write scope boxes it with that scope on every platform. On Linux,
+ * with the OS sandbox enforced, every other session that is not DevOps work runs in the box too: the whole working folder
+ * writable when the session edits, read-only otherwise.
  */
-export function agentBoxMode(i: { scope: WriteScope | null }): AgentCwdMode | null {
-  return i.scope ? { kind: 'scope', scope: i.scope } : null;
+export function agentBoxMode(i: AgentBoxInput): AgentCwdMode | null {
+  if (i.scope) return { kind: 'scope', scope: i.scope };
+  const s = i.session;
+  if (!s || s.platform !== 'linux' || s.sandbox !== 'enforced' || s.devops) return null;
+  return s.edits ? { kind: 'writable' } : { kind: 'readOnly' };
+}
+
+/**
+ * The box's shell runs only `aom` for a role without the `shell` tool, a read-only mention and a CEO turn (its shell is
+ * for `aom` alone in every launch path).
+ */
+export function agentBoxAomOnly(i: { tools: string[]; chat: boolean; work: boolean; ceo: boolean }): boolean {
+  return i.ceo || !i.tools.includes('shell') || (i.chat && !i.work);
 }
 
 /** GWP-443: the backend part of a boxed session's environment (model pins only); the backend's credential never enters. */
@@ -286,6 +314,7 @@ import {
   type LaunchSettings,
   type SandboxMode,
   type SandboxState,
+  type SandboxStateName,
   sandboxMissing,
   sandboxState,
   serverToolsFor,
@@ -923,6 +952,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       /** Test hook: the clock and the zone used to read and show reset times. */
       now?: () => Date;
       zone?: string;
+      /**
+       * Test hook: `false` keeps every session that is not path-limited on its own launch path (the tests of that path, which
+       * macOS and an unsandboxed start still use). Default: `agentBoxMode` decides.
+       */
+      agentBox?: false;
       /** Test hook: the login keeper's timer (default: an unref'd `setTimeout`). */
       setTimer?: (ms: number, fn: () => void) => () => void;
       /** The credential in force (secrets/claude.json over config.json); read at every session start. */
@@ -1837,6 +1871,25 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // path-limited edit (architect, writer): the runner's sandbox with a write scope, or a refusal naming the guarantee
     // (never an unconfined start); decided before any credential file is written
     const scope = this.pathLimitedScope(input);
+    // every other Linux session runs in the runner's box too (or is refused when that box cannot start here)
+    const box = agentBoxMode({
+      scope,
+      session: {
+        ...this.agentBoxSession(),
+        devops: !!(
+          input.agent.isDevops ||
+          input.devopsBox ||
+          input.boxRequestId ||
+          input.kind === 'devops' ||
+          input.kind === 'release_prep'
+        ),
+        edits:
+          input.agent.permissions.allowedTools.includes('edit') &&
+          input.kind !== 'consult' &&
+          input.kind !== 'ceo',
+      },
+    });
+    if (box && box.kind !== 'scope') this.assertAgentBox();
     // a backend model (Bedrock, Vertex, a gateway) has no Claude login: its `account` names a credential of the backend, not a Claude account
     const account = this.account(backendOfModel(input.agent.model) ? undefined : input.account);
     // GWP-443: a DevOps engineer on a backend model runs only in the runner-built box (its request shifts), never outside it
@@ -1865,7 +1918,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           input = ceoReadBoxFallback(input);
         }
       }
-      return await this.startShiftSession(input, account, bk, agentBoxMode({ scope }) ?? undefined);
+      return await this.startShiftSession(input, account, bk, box ?? undefined);
     } catch (err) {
       bk?.cleanup();
       this.dropGuardFile(input, 'shift', input.devopsGuard?.sessionRef);
@@ -1882,6 +1935,28 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       probe: () => this.host.scopedProbe?.() ?? scopedBoxProbe(platform),
       seatbeltProbe: () => this.host.seatbeltProbe?.() ?? probeMacScopedBox(platform),
     };
+  }
+
+  /** The platform and sandbox state the agent box decision reads (`agentBoxMode`). */
+  private agentBoxSession(): { platform: NodeJS.Platform; sandbox: SandboxStateName } {
+    return {
+      platform: this.host.platform ?? process.platform,
+      // the test hook's own-path sessions read as "not enforced": the scope alone decides for them
+      sandbox: this.host.agentBox === false ? 'unsandboxed' : this.sandboxStatus().state,
+    };
+  }
+
+  /**
+   * The runner's box must start here for a session `agentBoxMode` puts there: otherwise the session is refused with the
+   * reason (never started in another sandbox instead). Decided before any credential file is written.
+   */
+  private assertAgentBox(): void {
+    const p = this.pathLimitedInput().probe();
+    if (!p.ok)
+      throw startFailure(
+        START_FAILURE.privateSpace,
+        `the Guildwise app's private space for Claude Code cannot start on this computer: ${p.reason}`,
+      );
   }
 
   /** What an architect's or writer's shift would get here now (the runtime report). */
@@ -2757,6 +2832,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           dir,
           ownDir: own.dir,
           cwdMode: box,
+          aomOnlyShell:
+            box.kind !== 'scope' &&
+            agentBoxAomOnly({
+              tools: input.agent.permissions.allowedTools,
+              chat: false,
+              work: false,
+              ceo: input.kind === 'ceo' || input.agent.roleKey === 'ceo',
+            }),
           bk,
           parser,
           hooks,
@@ -2827,8 +2910,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       parser: ClaudeStreamParser;
       hooks: Partial<ReturnType<ClaudeCodeAdapter['sessionHooks']>>;
       end: () => void;
-      /** A chat in the box: no test services; a read-only mention's shell runs only `aom` and never commits. */
-      chat?: { aomOnlyShell: boolean };
+      /** A chat in the box: no test services; only a working mention commits. */
+      chat?: boolean;
+      /** The box's shell runs only `aom` (`agentBoxAomOnly`). */
+      aomOnlyShell?: boolean;
       /** The server tools the model route admits (`serverToolsFor` the session's settings). */
       serverTools: 'none' | 'web_search';
     },
@@ -2898,7 +2983,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const testServices = harnessTestServices(input, input.agent.roleKey, !!s.chat);
     const common = {
       // macOS: the Seatbelt box refuses this (it has no second sandbox for the shell); `chatScope` never sends it there
-      ...(s.chat?.aomOnlyShell ? { aomOnlyShell: true } : {}),
+      ...(s.aomOnlyShell ? { aomOnlyShell: true } : {}),
       routes: access.routes,
       cliHosts: access.cliHosts,
       extraHosts: this.cfg.extraAllowedDomains,
@@ -3017,6 +3102,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // path-limited edit: an architect's or writer's chat in the card worktree runs in the runner's box as its shifts do (or is
     // refused as they are); decided before any credential file is written
     const scope = this.chatScope(input, devops);
+    const chatBox = agentBoxMode({
+      scope,
+      session: {
+        ...this.agentBoxSession(),
+        devops: devops || box || input.agent.isDevops === true,
+        edits: input.work === true && input.agent.permissions.allowedTools.includes('edit'),
+      },
+    });
+    if (chatBox && chatBox.kind !== 'scope') this.assertAgentBox();
     const bk = this.backendSession(input.agent, input.chatId, input.orgId, input.account);
     this.assertClaudeSignIn(bk, account);
     // see `start`: the Vertex key file is removed when anything fails before the process runs
@@ -3035,7 +3129,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         account,
         bk,
         workPolicy,
-        agentBoxMode({ scope }) ?? undefined,
+        chatBox ?? undefined,
       );
     } catch (err) {
       bk?.cleanup();
@@ -3245,7 +3339,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             parser,
             hooks,
             end,
-            chat: { aomOnlyShell: input.work !== true },
+            chat: true,
+            // a path-limited mention keeps its rule; every other boxed chat by `agentBoxAomOnly`
+            aomOnlyShell:
+              box.kind === 'scope'
+                ? input.work !== true
+                : agentBoxAomOnly({
+                    tools: input.agent.permissions.allowedTools,
+                    chat: true,
+                    work: input.work === true,
+                    ceo: input.agent.roleKey === 'ceo',
+                  }),
             serverTools: serverToolsFor(chatSettings),
           },
         );

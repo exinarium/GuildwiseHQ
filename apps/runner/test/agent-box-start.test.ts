@@ -1,0 +1,208 @@
+import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BUILTIN_ROLES, BUSINESS_ROLES } from '@aom/shared';
+import { describe, expect, it } from 'vitest';
+import { agentBoxAomOnly, agentBoxMode, ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
+import type { HarnessLaunch } from '../src/adapters/harness-session.ts';
+import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
+import { runnerPaths } from '../src/paths.ts';
+import { ensureSandbox } from '../src/sandbox/sandbox.ts';
+import { homeTemp } from './bin-home.ts';
+import { cleanupTmp } from './helpers.ts';
+
+cleanupTmp();
+
+const A = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
+const role = (key: string) =>
+  [...BUILTIN_ROLES, ...BUSINESS_ROLES].find((r) => r.key === key) as (typeof BUILTIN_ROLES)[number];
+
+const linux = { platform: 'linux' as const, sandbox: 'enforced' as const, devops: false };
+
+describe('agentBoxMode: which Claude Code sessions run in the runner box', () => {
+  it('Linux with the sandbox enforced: an editing session gets the whole worktree, any other a read-only one', () => {
+    expect(agentBoxMode({ scope: null, session: { ...linux, edits: true } })).toEqual({ kind: 'writable' });
+    expect(agentBoxMode({ scope: null, session: { ...linux, edits: false } })).toEqual({ kind: 'readOnly' });
+  });
+
+  it("keeps today's launch path for DevOps work, `off`, an unsandboxed start, a missing sandbox and other platforms", () => {
+    expect(agentBoxMode({ scope: null, session: { ...linux, devops: true, edits: true } })).toBeNull();
+    for (const sandbox of ['unsandboxed', 'unavailable'] as const)
+      expect(agentBoxMode({ scope: null, session: { ...linux, sandbox, edits: true } })).toBeNull();
+    for (const platform of ['darwin', 'win32'] as const)
+      expect(agentBoxMode({ scope: null, session: { ...linux, platform, edits: true } })).toBeNull();
+    expect(agentBoxMode({ scope: null })).toBeNull();
+  });
+
+  it('a path-limited write scope wins on every platform and sandbox state', () => {
+    const scope = { dirs: ['/w/docs'], files: [] };
+    expect(
+      agentBoxMode({ scope, session: { ...linux, platform: 'darwin', sandbox: 'unsandboxed', edits: true } }),
+    ).toEqual({ kind: 'scope', scope });
+  });
+
+  it('the shell runs only aom for a role without the shell tool, a read-only mention and the CEO', () => {
+    const shell = ['read', 'edit', 'shell'];
+    expect(agentBoxAomOnly({ tools: shell, chat: false, work: false, ceo: false })).toBe(false);
+    expect(agentBoxAomOnly({ tools: ['read', 'web'], chat: false, work: false, ceo: false })).toBe(true);
+    expect(agentBoxAomOnly({ tools: shell, chat: true, work: false, ceo: false })).toBe(true);
+    expect(agentBoxAomOnly({ tools: shell, chat: true, work: true, ceo: false })).toBe(false);
+    expect(agentBoxAomOnly({ tools: shell, chat: false, work: false, ceo: true })).toBe(true);
+  });
+});
+
+async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
+  const t = realpathSync(homeTemp('abs-'));
+  const binDir = join(t, 'bin');
+  mkdirSync(binDir, { recursive: true });
+  const bin = join(binDir, 'claude');
+  writeFileSync(
+    bin,
+    `#!${process.execPath}\nif (process.argv[2] === '--version') { console.log('2.1.400 (Claude Code)'); process.exit(0); }\nconsole.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 's1', usage: { input_tokens: 1, output_tokens: 1 } }));\n`,
+  );
+  chmodSync(bin, 0o755);
+  // the sandbox check finds bubblewrap and socat on this PATH: the runtime reads as enforced
+  for (const tool of ['bwrap', 'socat']) {
+    writeFileSync(join(binDir, tool), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(binDir, tool), 0o755);
+  }
+  const cwd = join(t, 'data', 'worktrees', 'P4-98eeafb0', 'P4-3');
+  mkdirSync(cwd, { recursive: true });
+  const paths = runnerPaths(join(t, 'data'));
+  const sandbox = await ensureSandbox(paths, A, 'Bob');
+  const launches: HarnessLaunch[] = [];
+  const adapter = new ClaudeCodeAdapter(
+    ClaudeRuntimeConfigSchema.parse({
+      bin,
+      sandbox: o.sandbox,
+      authMode: 'api_key',
+      apiKey: 'sk-ant-own-key',
+    }),
+    paths,
+    {
+      platform: 'linux',
+      pathVar: `${binDir}:/usr/bin:/bin`,
+      scopedBin: () => ({ path: bin, real: bin }),
+      scopedProbe: () =>
+        o.probeOk === false ? { ok: false, reason: 'bwrap is missing' } : { ok: true, reason: '' },
+      launch: async (l) => {
+        launches.push(l);
+        return {
+          command: { bin: l.cmd.bin, args: l.cmd.args, env: l.cmd.env },
+          proxy: { denied: () => [] } as never,
+          cleanup: async () => {},
+        };
+      },
+    },
+  );
+  const agentOf = (roleKey: string) => {
+    const r = role(roleKey);
+    return {
+      agentId: A,
+      name: 'Bob',
+      roleKey: r.key,
+      seniority: 'senior',
+      runtime: 'claude-code',
+      model: 'sonnet',
+      skills: [],
+      permissions: r.permissions,
+      isDevops: false,
+    };
+  };
+  const drain = async (s: Awaited<ReturnType<typeof adapter.start>>) => {
+    for await (const _ of s.events()) {
+      // drain
+    }
+    return s;
+  };
+  const start = async (roleKey: string) => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      return await drain(
+        await adapter.start({
+          shiftId: 'zz',
+          prompt: 'go',
+          instructionsMarkdown: '',
+          cwd,
+          sandbox,
+          addDirs: [],
+          env: {},
+          maxShiftMinutes: 5,
+          agent: agentOf(roleKey),
+        } as never),
+      );
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  };
+  const startChat = async (roleKey: string, work: boolean) => {
+    process.env.AOM_CLAUDE_SMOKE = '1';
+    try {
+      return await drain(
+        await adapter.startChat({
+          chatId: 'c1',
+          message: 'hi',
+          cwd,
+          sandbox,
+          env: {},
+          readOnly: !work,
+          ...(work ? { work: true } : {}),
+          agent: agentOf(roleKey),
+        } as never),
+      );
+    } finally {
+      delete process.env.AOM_CLAUDE_SMOKE;
+    }
+  };
+  return { cwd, launches, start, startChat };
+}
+
+describe('Claude Code sessions in the runner box (Linux)', () => {
+  it('builder and tester shifts: the whole worktree writable, a shell of their own; the login never enters the box', async () => {
+    const w = await world({ sandbox: 'required' });
+    for (const key of ['builder', 'tester']) {
+      await w.start(key);
+      const l = w.launches.at(-1) as HarnessLaunch;
+      expect(l.sandbox.cwd).toBe(w.cwd);
+      expect(l.sandbox.readOnlyCwd).toBe(false);
+      expect(l.sandbox.writeScope).toBeUndefined();
+      expect(l.aomOnlyShell).toBeFalsy();
+      expect(l.sandbox.fenceHead).toBe(key === 'builder' ? undefined : true);
+      expect(JSON.stringify(l.cmd.env)).not.toContain('sk-ant-own-key');
+    }
+    expect(w.launches).toHaveLength(2);
+  });
+
+  it('a reviewer shift: the worktree read-only and nothing to commit', async () => {
+    const w = await world({ sandbox: 'required' });
+    await w.start('reviewer');
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.readOnlyCwd).toBe(true);
+    expect(l.sandbox.mayCommit).toBe(false);
+  });
+
+  it('chats: a read-only mention is read-only with an aom-only shell; a working mention edits', async () => {
+    const w = await world({ sandbox: 'required' });
+    await w.startChat('builder', false);
+    const ro = w.launches.at(-1) as HarnessLaunch;
+    expect(ro.sandbox.readOnlyCwd).toBe(true);
+    expect(ro.aomOnlyShell).toBe(true);
+    await w.startChat('builder', true);
+    const rw = w.launches.at(-1) as HarnessLaunch;
+    expect(rw.sandbox.readOnlyCwd).toBe(false);
+    expect(rw.aomOnlyShell).toBeFalsy();
+  });
+
+  it('a box that cannot start here refuses the session with the reason, never another sandbox instead', async () => {
+    const w = await world({ sandbox: 'required', probeOk: false });
+    await expect(w.start('builder')).rejects.toThrow(
+      /private space for Claude Code cannot start.*bwrap is missing/,
+    );
+    expect(w.launches).toHaveLength(0);
+  });
+
+  it('sandbox "off" keeps today\'s launch path', async () => {
+    const w = await world({ sandbox: 'off' });
+    await w.start('builder');
+    expect(w.launches).toHaveLength(0);
+  });
+});
