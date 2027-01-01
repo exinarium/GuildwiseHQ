@@ -268,15 +268,23 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/**
+ * APP-12: the rule of a card's attachments, the same for every card shift (the instruction block); the list is in
+ * `renderCardAttachments(..., { rules: false })` under `# This shift`.
+ */
+export const CARD_ATTACHMENTS_RULE =
+  'A card\'s attachments (listed under "# This shift" when it has any) are read-only copies outside the worktree: never commit them.';
+
 /** The part of the instructions that lists a card's attachments (the runner copied them to `dir`). */
 export function renderCardAttachments(
   dir: string,
   files: Array<{ name: string; size: number; path: string }>,
+  opts: { rules?: boolean } = {},
 ): string {
   if (files.length === 0) return '';
   return [
     '# Attachments of this card',
-    `The manager or the BA attached these files to the card. They are read-only copies in ${dir} (outside the worktree; never commit them). Images can be looked at with the Read tool; SVG and text files read as text.`,
+    `The manager or the BA attached these files to the card. They are read-only copies in ${dir} (outside the worktree${opts.rules === false ? '' : '; never commit them'}). Images can be looked at with the Read tool; SVG and text files read as text.`,
     ...files.map((f) => `- ${f.path} (${f.name}, ${formatBytes(f.size)})`),
     'If a file is missing or changed, `aom card attachments` copies them again.',
   ].join('\n');

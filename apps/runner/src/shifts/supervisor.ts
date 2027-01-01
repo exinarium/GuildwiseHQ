@@ -28,6 +28,7 @@ import {
   branchUpdateNote,
   buildEvidenceProblem,
   busiestLine,
+  CARD_ATTACHMENTS_RULE,
   CHECKS_BUDGET_MS,
   CHECKS_POLICY,
   type CheckEvidence,
@@ -150,6 +151,7 @@ import { grantPrecheck, readBoxFile, underRoot } from '../box/folder-check.ts';
 import { grantFolders, inGrantFolder } from '../box/grant-record.ts';
 import { dockerApi } from '../box/test-services.ts';
 import {
+  BROWSER_RULE,
   type BrowserToolState,
   browserNote,
   noBrowserProgress,
@@ -299,6 +301,7 @@ import {
   boxRefusal,
   cardPayload,
   DEVOPS_ALREADY_OUTSIDE,
+  DEVOPS_RECHECK_ONLY_RULE,
   type DevopsMode,
   devopsBoxNote,
   devopsGuardFor,
@@ -394,6 +397,7 @@ import {
   quarantineResolution,
   SAFE_GIT_ENV,
   SCRATCH_CLONE_DIR,
+  SCRATCH_CLONE_RULE,
   type ScratchClone,
   scratchCloneNote,
 } from '../git/scratch-clone.ts';
@@ -484,6 +488,7 @@ import {
   testerShiftEnv,
   testServiceDomains,
   testServicesNote,
+  testServicesRule,
   testServicesSpec,
   withReachability,
 } from '../sandbox/test-services.ts';
@@ -495,7 +500,7 @@ import { copySessionTranscript, SessionRegistry } from '../sessions/registry.ts'
 import { readAllOffers } from '../setup/offers.ts';
 import { e2eAreasSection } from '../testing/e2e-areas.ts';
 import { defaultEnvChecker, type EnvChecker, needsTestEnvironment } from '../testing/environment.ts';
-import { environmentNote } from '../testing/environment-note.ts';
+import { ENVIRONMENT_RULES, environmentNote } from '../testing/environment-note.ts';
 import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
@@ -593,6 +598,7 @@ import { killShiftProcesses, shiftProcessPids, stopEvidenceOf } from './shift-pr
 import {
   copySuiteResults,
   excludedBlock,
+  SUITE_JOB_RULE,
   type SuiteResultsCopy,
   suiteFailProblem,
   suiteJobInstructions,
@@ -3450,9 +3456,12 @@ export class ShiftSupervisor {
         items: wanted.map((attachment) => ({ attachment })),
       }).catch((err) => ({ files: [], errors: [String(err)] }));
       for (const e of synced.errors) this.log.warn(`card attachment not copied: ${e}`);
-      if (synced.files.length > 0) note('attachments', renderCardAttachments(attachDir, synced.files));
+      if (synced.files.length > 0)
+        note('attachments', renderCardAttachments(attachDir, synced.files, { rules: false }));
       mkdirSync(attachDir, { recursive: true });
     }
+    // the attachment rule is the same for every card shift (with or without attachments): it stays in the block
+    if (msg.kind === 'card') texts.instructions += `\n${CARD_ATTACHMENTS_RULE}\n`;
     // The project's code graph: a short, fenced "Graph context" for the card's own words (the holdout arm gets none).
     if (msg.kind === 'card') {
       const card = (s.brief ?? msg.brief).card;
@@ -3501,13 +3510,21 @@ export class ShiftSupervisor {
         ...(msg.devops.attempt ? { attempt: msg.devops.attempt } : {}),
         ...s.recheck,
       };
-      if (s.recheckOnly) note('recheck', devopsRecheckNote(facts, 'only'));
-      else if (sr || s.recheck) note('recheck', devopsRecheckNote(facts, 'first'));
+      if (s.recheckOnly) {
+        // the limits of a check-only session are rules (block); its facts and ways out are the note
+        note('recheck', devopsRecheckNote(facts, 'only', { rules: false }));
+        texts.instructions += `\n${DEVOPS_RECHECK_ONLY_RULE}\n`;
+      } else if (sr || s.recheck) note('recheck', devopsRecheckNote(facts, 'first'));
     }
     if (s.devopsMode === 'outside' && s.docker)
       texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
-    if (s.scratchClone && s.conflictFf)
-      note('scratch_clone', scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch));
+    if (s.scratchClone && s.conflictFf) {
+      note(
+        'scratch_clone',
+        scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch, { rules: false }),
+      );
+      texts.instructions += `\n${SCRATCH_CLONE_RULE}\n`;
+    }
     await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     if (tc && msg.kind !== 'devops') {
@@ -3517,11 +3534,15 @@ export class ShiftSupervisor {
     const signIn = msg.kind === 'card' ? this.deps.mcpSignInNote?.(msg.mcpServers) : undefined;
     if (signIn) note('mcp_sign_in', signIn);
     // The tester's environment: where the app is, which suites to run, how to reach it from the sandbox.
-    if (hasEnv && testEnv)
+    if (hasEnv && testEnv) {
       note(
         'environment',
-        environmentNote(testEnv, testEnv.envId ? this.deps.runs?.testEnvironment(testEnv.envId) : null),
+        environmentNote(testEnv, testEnv.envId ? this.deps.runs?.testEnvironment(testEnv.envId) : null, {
+          rules: false,
+        }),
       );
+      texts.instructions += `\n${ENVIRONMENT_RULES}\n`;
+    }
     // The project's local test services (GWP-41): the loopback ports this shift's sandbox may reach, decided here.
     // A tester's every bash bridges the allowed ones (BASH_ENV, GWP-102); the runner first checks that each answers here.
     const isTester = isTesterShift(msg.kind, msg.agent.roleKey, !!msg.agent.isDevops);
@@ -3531,9 +3552,14 @@ export class ShiftSupervisor {
     );
     const autoBridged = isTester && testServicesSpec(testDecisions) !== '';
     const testNote =
-      testServicesNote(testDecisions, { autoBridged }) ||
-      (isTester && msg.agent.permissions.allowedTools.includes('shell') ? noTestServicesNote() : '');
-    if (testNote) note('test_services', testNote);
+      testServicesNote(testDecisions, { autoBridged, rules: false }) ||
+      (isTester && msg.agent.permissions.allowedTools.includes('shell')
+        ? noTestServicesNote({ rules: false })
+        : '');
+    if (testNote) {
+      note('test_services', testNote);
+      texts.instructions += `\n${testServicesRule(isTester)}\n`;
+    }
     for (const d of testDecisions)
       if (d.state === 'refused') this.addProgress(s, 'status', refusedProgress(d));
       else if (d.answering === false) this.addProgress(s, 'status', notAnsweringLine(d));
@@ -3612,13 +3638,18 @@ export class ShiftSupervisor {
         this.deps.adapters.get(msg.agent.runtime),
         this.deps.browserMcpWanted,
       );
-      note('browser', browserNote({ tool, shell, typed: s.browserMcp }));
+      note('browser', browserNote({ tool, shell, typed: s.browserMcp, rules: false }));
+      texts.instructions += `\n${BROWSER_RULE}\n`;
       if (!tool.available) this.addProgress(s, 'status', noBrowserProgress(tool.reason));
     }
     // A suite card whose suite already ran as a runner job: the tester reads the results and never reruns the suite.
     if (isTester && msg.brief.suiteJob) {
       s.suiteResults = copySuiteResults(this.deps.paths.root, msg.brief.suiteJob, sandbox.tmp);
-      note('suite_job', suiteJobInstructions(msg.brief.suiteJob, s.suiteResults?.dir ?? null));
+      note(
+        'suite_job',
+        suiteJobInstructions(msg.brief.suiteJob, s.suiteResults?.dir ?? null, { rules: false }),
+      );
+      texts.instructions += `\n${SUITE_JOB_RULE}\n`;
     }
     // Delegation (R3b): only an agent that was granted targets is told about `aom delegate`, and only a Claude Code agent gets
     // native subagents (the same targets, in its own process). The work a child shares with this shift is its working directory.

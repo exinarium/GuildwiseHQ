@@ -626,6 +626,23 @@ export function addCompactReplay(settings: ClaudeSettings, file: string): void {
 }
 
 /**
+ * A boxed session (DevOps box, Mac box, CEO read box): the `# This shift` notes go into the box's own config folder, which
+ * the box binds at the same path, and the same `compact` hook prints them back. Returns the settings to write.
+ */
+export function withBoxCompactReplay(
+  settings: ClaudeSettings,
+  configDir: string,
+  shiftContextMarkdown: string | undefined,
+): ClaudeSettings {
+  if (!shiftContextMarkdown) return settings;
+  const file = join(configDir, SHIFT_CONTEXT_FILE);
+  writeFileAtomic(file, shiftContextMarkdown);
+  const out: ClaudeSettings = { ...settings };
+  addCompactReplay(out, file);
+  return out;
+}
+
+/**
  * First Claude Code version that accepts `--system-prompt-snapshot`. Claude Code's CHANGELOG.md lists it under 2.1.267
  * ("Added `--system-prompt-snapshot off` to render the system prompt fresh on every request ...",
  * https://raw.githubusercontent.com/anthropics/claude-code/v2.1.267/CHANGELOG.md). The CLI reference
@@ -2288,9 +2305,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       };
       const boxPlan = boxSandbox(planInput);
       const bound = new Set(boundDirsOf(boxPlan));
-      const settings = withBoxWorkDirs(
-        rb.settings,
-        boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+      const settings = withBoxCompactReplay(
+        withBoxWorkDirs(
+          rb.settings,
+          boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+        ),
+        configDir,
+        input.shiftContextMarkdown,
       );
       writeBoxSettings(configDir, settings);
       // GWP-665: the runner's files (settings.json, mcp.json, CLAUDE.md) and the code folders (shell snapshots, skills,
@@ -2536,7 +2557,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const sb = boxSandbox(planInput);
     writeBoxSettings(
       configDir,
-      withBoxWorkDirs(rb.settings, boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)),
+      withBoxCompactReplay(
+        withBoxWorkDirs(rb.settings, boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)),
+        configDir,
+        input.shiftContextMarkdown,
+      ),
     );
     // GWP-665: as the Linux overlays, by a Seatbelt write deny (path-based: a recreated name matches again)
     const sealed = claudeBoxRoOverlays(configDir).map((o) => o.dest);
@@ -3401,11 +3426,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const bound = new Set(darwin ? [] : boundDirsOf(sb));
     writeBoxSettings(
       configDir,
-      withBoxWorkDirs(
-        settings,
-        darwin
-          ? boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)
-          : boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+      withBoxCompactReplay(
+        withBoxWorkDirs(
+          settings,
+          darwin
+            ? boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)
+            : boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+        ),
+        configDir,
+        input.shiftContextMarkdown,
       ),
     );
     // no web search, no extra host: the model route and the IPC socket only

@@ -173,16 +173,25 @@ export async function promoteHandover(mainRepo: string, name: string, sha: strin
 }
 
 /** What the DevOps engineer is told about the scratch clone (from the runner, never from server text). */
-export function scratchCloneNote(dir: string, branch: string): string {
+export function scratchCloneNote(dir: string, branch: string, opts: { rules?: boolean } = {}): string {
+  const rules = opts.rules !== false;
   return `# Conflict work in a scratch clone
 
-Resolve this conflict in the scratch clone at \`${dir}\` (branch \`${branch}\` is checked out there), not in a main clone or
-a card worktree. Its \`origin/<branch>\` refs are this computer's view of the git host; the main clone's own branches are
+Resolve this conflict in the scratch clone at \`${dir}\` (branch \`${branch}\` is checked out there)${
+    rules
+      ? `, not in a main clone or
+a card worktree`
+      : ''
+  }. Its \`origin/<branch>\` refs are this computer's view of the git host; the main clone's own branches are
 \`local/<branch>\`. Create \`conflict/<name>-a<n>\` there, merge and resolve, commit, and finish with \`Resolved:\`. The runner
 takes your \`conflict/*\` branch from the scratch clone and moves the real branch itself.
 
-Run git with \`git -C ${dir} <command>\` (for example \`git -C ${dir} status\`), not \`cd ${dir} && git ...\`: a compound
-\`cd\` plus \`git\` is refused on some runners.
+Run git with \`git -C ${dir} <command>\` (for example \`git -C ${dir} status\`)${
+    rules
+      ? `, not \`cd ${dir} && git ...\`: a compound
+\`cd\` plus \`git\` is refused on some runners`
+      : ''
+  }.
 
 Before the runner moves the branch it checks the resolution (guards, an offline install, the project's checks), which can
 take several minutes: give \`aom devops-done\` a Bash timeout of 15 minutes, as for \`aom handoff\`. If it was cut off
@@ -219,3 +228,13 @@ export async function estimateScratchCloneBytes(mainRepo: string, branch: string
     return null;
   }
 }
+
+/**
+ * APP-12: the rules of conflict work in a scratch clone, the same for every such shift (the instruction block); the clone's
+ * folder and branch are in `scratchCloneNote(..., { rules: false })` under `# This shift`.
+ */
+export const SCRATCH_CLONE_RULE = `# Conflict work: where
+
+Resolve a conflict only in the scratch clone named under "# This shift", not in a main clone or a card worktree. Run git
+there with \`git -C <scratch clone> <command>\`, not \`cd <scratch clone> && git ...\`: a compound \`cd\` plus \`git\` is
+refused on some runners.`;

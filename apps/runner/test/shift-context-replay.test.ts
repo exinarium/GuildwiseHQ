@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderShiftContext, SHIFT_CONTEXT_RPC } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { addCompactReplay, addInstallRedirect, SHIFT_CONTEXT_FILE } from '../src/adapters/claude-code.ts';
+import {
+  addCompactReplay,
+  addInstallRedirect,
+  SHIFT_CONTEXT_FILE,
+  withBoxCompactReplay,
+} from '../src/adapters/claude-code.ts';
 import type { ClaudeSettings } from '../src/adapters/claude-policy.ts';
 import { TOOLCHAIN_INSTALL_RULE, toolchainListNote, toolchainNote } from '../src/toolchain/registry.ts';
 
@@ -16,6 +21,21 @@ describe('the per-shift notes come back after a Claude Code compaction', () => {
     { key: 'base_commit' as const, text: '## Base commit\nYour branch is based on `abc123`.' },
     { key: 'time_limit' as const, text: 'This shift may run for at most 60 minutes.' },
   ];
+
+  it('a boxed session (DevOps box, Mac box, CEO read box) writes the notes in its config folder and gets the same hook', () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'box-config-'));
+    const before = settings();
+    const out = withBoxCompactReplay(before, configDir, renderShiftContext(notes));
+    const hook = out.hooks?.SessionStart?.find((e) => e.matcher === 'compact');
+    const command = hook?.hooks[0]?.command ?? '';
+    expect(command).toContain(join(configDir, SHIFT_CONTEXT_FILE));
+    const printed = execFileSync('sh', ['-c', command], { encoding: 'utf8' });
+    expect(printed).toContain('Your branch is based on `abc123`.');
+    expect(printed).toContain('at most 60 minutes');
+    // the settings it was given are not changed; without notes nothing is added
+    expect(before.hooks).toBeUndefined();
+    expect(withBoxCompactReplay(before, configDir, undefined)).toBe(before);
+  });
 
   it("a SessionStart hook with matcher 'compact' prints the session's shift-context.md", () => {
     const dir = mkdtempSync(join(tmpdir(), "ctx it's "));
