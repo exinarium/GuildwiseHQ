@@ -369,13 +369,18 @@ export async function captureContact(
     const picked: Record<string, string> = {};
     for (const f of new Set(steps.flatMap((x) => x.fields))) {
       const v = answers[f];
-      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') picked[f] = String(v).slice(0, 1000);
-      else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) picked[f] = v.join(', ').slice(0, 1000);
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
+        picked[f] = String(v).slice(0, 1000);
+      else if (Array.isArray(v) && v.every((x) => typeof x === 'string'))
+        picked[f] = v.join(', ').slice(0, 1000);
     }
     const blob = { formId, email: isPlainMailbox(raw) ? raw.trim() : null, answers: picked };
     return await encryptFor(ctx, FORM_START_CONTACT_PURPOSE, submissionId, JSON.stringify(blob));
   } catch (err) {
-    ctx.log.warn({ err: { name: (err as Error)?.name }, formStart: { submissionId } }, 'form start contact not kept');
+    ctx.log.warn(
+      { err: { name: (err as Error)?.name }, formStart: { submissionId } },
+      'form start contact not kept',
+    );
     return null;
   }
 }

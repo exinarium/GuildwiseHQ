@@ -42,7 +42,8 @@ export class JourneyMessageRenderError extends Error {
 }
 
 /** A display name for the From and the footer: one line, no quotes or angle brackets. */
-const displayName = (s: string): string => cleanHeaderText(s.replace(/["<>\\,;]/g, ' '), 80) || 'Organization';
+const displayName = (s: string): string =>
+  cleanHeaderText(s.replace(/["<>\\,;]/g, ' '), 80) || 'Organization';
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
@@ -72,9 +73,7 @@ export function renderJourneyMessage(o: JourneyMessageInput): RenderedJourneyMes
     .split(/\n{2,}/)
     .filter((p) => p.trim())
     .map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`);
-  const button = link
-    ? `<p><a href="${esc(link.url)}">${esc(link.label)}<br>${esc(link.url)}</a></p>`
-    : '';
+  const button = link ? `<p><a href="${esc(link.url)}">${esc(link.label)}<br>${esc(link.url)}</a></p>` : '';
   const html = [
     '<!doctype html><html><body style="font-family:sans-serif;line-height:1.5;color:#222">',
     ...paragraphs,

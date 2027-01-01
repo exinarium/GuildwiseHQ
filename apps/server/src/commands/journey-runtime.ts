@@ -69,10 +69,7 @@ export async function loadDefinition(
   return JourneyDefinitionSchema.parse(r.definition);
 }
 
-export const kindOf = (
-  def: JourneyDefinition,
-  stepId: string,
-): JourneyStep['kind'] =>
+export const kindOf = (def: JourneyDefinition, stepId: string): JourneyStep['kind'] =>
   getJourneyStep(def, stepId)?.kind ?? 'workflow';
 
 export function alert(inst: Row, title: string, body: string): { deskItemId: string; event: AppendInput } {
