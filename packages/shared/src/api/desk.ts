@@ -211,6 +211,8 @@ export const DeskItemDtoSchema = z.object({
       /** easy-runner-setup (`workstation_local_step`): the copy-paste command and the step kind for its sentence. */
       command: z.string().max(900).optional(),
       stepKind: z.string().max(60).optional(),
+      /** GWP-934: the workstation's operating system (`process.platform`), so a Mac gets its own step sentence. */
+      platform: z.string().max(40).optional(),
       /** gate-fixes-5 (R7): a held item's notice: the local command that refuses it (`<cli> deny <id>`). */
       denyCommand: z.string().max(900).optional(),
       /** A grouped workstation hold: every step one yes runs, in order, and the steps that run without a yes. */

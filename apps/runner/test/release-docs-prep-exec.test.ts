@@ -263,8 +263,10 @@ describe('docs-prep exec: fails closed', () => {
     const err = await exec('corepack', ['pnpm'], { cwd: w.worktree, timeoutMs: 1000 }).catch((e) => e);
     expect(err).toBeInstanceOf(DocsPrepSandboxError);
     expect(err.message).toMatch(
-      /release prep step 'assistant-pack' needs the private space \(Linux bubblewrap\).*darwin/,
+      /release prep step 'assistant-pack' needs the Guildwise app's private space.*Linux \(and WSL2\) only.*darwin/,
     );
+    // a Mac owner is never pointed at a Linux package
+    expect(err.message).not.toMatch(/\bapt\b|bubblewrap/i);
     expect(t.calls).toHaveLength(0);
     expect(t.probes()).toBe(0);
   });

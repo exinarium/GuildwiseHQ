@@ -23,6 +23,7 @@ import {
   CODEX_DEVOPS_TOOL_FORM_REFUSED,
   CODEX_RUNTIME,
   codexRoleProblem,
+  devopsMacRuntimeText,
   devopsRuntimeProblem,
   devopsUnboxedProblem,
   devopsVersionProblem,
@@ -1062,6 +1063,11 @@ export class CodexAdapter implements RuntimeAdapter {
     return this.host.home ?? homedir();
   }
 
+  /** The OS this runner's boxes are built for: the test hook when set, else this computer's. */
+  private platform(): NodeJS.Platform {
+    return this.host.platform ?? process.platform;
+  }
+
   private parentEnv(): NodeJS.ProcessEnv {
     return this.host.parent ?? process.env;
   }
@@ -1150,7 +1156,7 @@ export class CodexAdapter implements RuntimeAdapter {
   sandboxKind(): 'harness' | 'native' {
     const c = this.cfg.sandbox ?? 'auto';
     if (c !== 'auto') return c;
-    return (this.host.platform ?? process.platform) === 'linux' ? 'harness' : 'native';
+    return this.platform() === 'linux' ? 'harness' : 'native';
   }
 
   /** Only in the harness box does Codex's shell go through the runner's egress proxy; its native sandbox has none. */
@@ -1159,7 +1165,7 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   private sandboxPlatformProblem(): string | undefined {
-    const p = this.host.platform ?? process.platform;
+    const p = this.platform();
     return p === 'linux' || p === 'darwin'
       ? undefined
       : 'the Codex sandbox is supported by the Guildwise app on Linux (WSL2) and macOS only';
@@ -1173,7 +1179,7 @@ export class CodexAdapter implements RuntimeAdapter {
   ceoReadBoxMissing(): string | null {
     if (this.sandboxKind() !== 'harness')
       return "Codex: the read box needs the Guildwise app's private space, and Codex runs in its own sandbox here";
-    const platform = this.host.platform ?? process.platform;
+    const platform = this.platform();
     return harnessReadBoxMissing({
       runtime: 'Codex',
       platform,
@@ -1189,7 +1195,7 @@ export class CodexAdapter implements RuntimeAdapter {
     if (this.sandboxKind() === 'harness') {
       if (this.host.harnessProbe) return this.host.harnessProbe();
       if (this.host.sandboxProbe) return this.host.sandboxProbe();
-      return probeHarnessSandbox(this.host.platform);
+      return probeHarnessSandbox(this.platform());
     }
     const platformProblem = this.sandboxPlatformProblem();
     if (platformProblem) return { ok: false, reason: platformProblem };
@@ -1260,7 +1266,7 @@ export class CodexAdapter implements RuntimeAdapter {
         return {
           ok: true,
           reason:
-            (this.host.platform ?? process.platform) === 'darwin'
+            this.platform() === 'darwin'
               ? 'Codex permission profile (macOS Seatbelt)'
               : 'Codex permission profile (bubblewrap + seccomp)',
         };
@@ -1354,7 +1360,7 @@ export class CodexAdapter implements RuntimeAdapter {
 
   /** macOS, path-limited edit: the runner's Seatbelt box replaces Codex's own profile (it is never nested in it). */
   private seatbeltScoped(pathLimited: boolean): boolean {
-    return pathLimited && scopedLauncherFor(this.host.platform ?? process.platform) === 'seatbelt';
+    return pathLimited && scopedLauncherFor(this.platform()) === 'seatbelt';
   }
 
   /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
@@ -1365,7 +1371,7 @@ export class CodexAdapter implements RuntimeAdapter {
         : { ok: false, reason: 'not probed' };
     return {
       runtime: 'codex' as const,
-      platform: this.host.platform ?? process.platform,
+      platform: this.platform(),
       codexSandbox: this.sandboxKind(),
       probe: () => probed,
       seatbeltProbe: () => this.seatbeltProbe(),
@@ -1378,7 +1384,7 @@ export class CodexAdapter implements RuntimeAdapter {
   }
 
   private seatbeltProbe(): { ok: boolean; reason: string } {
-    return this.host.seatbeltProbe?.() ?? probeMacScopedBox(this.host.platform ?? process.platform);
+    return this.host.seatbeltProbe?.() ?? probeMacScopedBox(this.platform());
   }
 
   // -------------------------------------------------------------------------------------- DevOps safety box
@@ -1413,11 +1419,13 @@ export class CodexAdapter implements RuntimeAdapter {
    * DevOps request whose box cannot start; it never runs outside the box.
    */
   boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
+    const platform = this.platform();
+    // a Mac has no Codex DevOps box: say so plainly, never the Linux-only "harness" advice
+    if (platform === 'darwin') return devopsMacRuntimeText(CODEX_RUNTIME);
     if (this.sandboxKind() !== 'harness')
       return devopsRuntimeProblem(CODEX_RUNTIME, { harness: false }) ?? 'Codex runs in its own sandbox here';
-    if ((this.host.platform ?? process.platform) !== 'linux')
-      return 'Codex runs in the safety box only on Linux here';
-    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    if (platform !== 'linux') return 'Codex runs in the safety box only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(platform, this.host.pathVar)))();
     if (probe) return probe;
     if (!agent) return null;
     if (!this.devopsKey(agent.orgId))
@@ -1472,7 +1480,11 @@ export class CodexAdapter implements RuntimeAdapter {
 
   private devopsEnv(): RuntimeEnvironment {
     const missing = this.guardShellMissing();
-    return { ...this.devopsEnvironment(), ...(missing ? { guardShellMissing: missing } : {}) };
+    return {
+      ...this.devopsEnvironment(),
+      platform: this.platform(),
+      ...(missing ? { guardShellMissing: missing } : {}),
+    };
   }
 
   /** The codex binary of a boxed start, looked up on the runner's own PATH and checked (as opencode's). */
@@ -1621,7 +1633,7 @@ export class CodexAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
-      platform: this.host.platform,
+      platform: this.platform(),
     });
   }
 
@@ -1911,7 +1923,7 @@ export class CodexAdapter implements RuntimeAdapter {
     return {
       cwd: input.cwd,
       readOnlyCwd,
-      platform: this.host.platform ?? process.platform,
+      platform: this.platform(),
       ...(shielded ? { shielded: true } : {}),
       sandbox: input.sandbox,
       gitDirs: gitCommonDirs(input.cwd),
@@ -1927,7 +1939,7 @@ export class CodexAdapter implements RuntimeAdapter {
       aomReadPaths: [this.paths?.bin ?? join(root, 'bin'), ...(script ? [dirname(script)] : [])],
       codexReadPaths: this.installPaths(),
       ...(nuget ? { nugetFallbackDir: nuget } : {}),
-      ...((this.host.platform ?? process.platform) === 'linux'
+      ...(this.platform() === 'linux'
         ? { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() }
         : {}),
     };
@@ -2041,7 +2053,7 @@ export class CodexAdapter implements RuntimeAdapter {
     cwd: string,
     build: (shielded: boolean) => CodexCommand,
   ): Promise<CodexCommand & { wrapped?: true }> {
-    const platform = this.host.platform ?? process.platform;
+    const platform = this.platform();
     if (platform !== 'linux') return build(false);
     const cmd = await shieldCommand(build(true), {
       gitDirs: gitCommonDirs(cwd),
@@ -2067,7 +2079,7 @@ export class CodexAdapter implements RuntimeAdapter {
     own?: OwnSessionDir,
   ): RuntimeSession {
     // GWP-538: the other branches are fenced inside the shield (Linux) or by Seatbelt (macOS); never by the table alone
-    const fenced = !!cmd.wrapped || (this.host.platform ?? process.platform) === 'darwin';
+    const fenced = !!cmd.wrapped || this.platform() === 'darwin';
     const session = this.spawnRaw(cmd, cwd, parser, logFile, codexHome, cleanup, account, own);
     session.otherBranchesFenced = fenced;
     return session;
@@ -2541,7 +2553,7 @@ export class CodexAdapter implements RuntimeAdapter {
       // GWP-509: a DevOps chat turn runs in the inner box (harness sandbox only); never anywhere else
       if (input.devopsBox !== true || this.sandboxKind() !== 'harness')
         throw new Error(
-          `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, this.devopsEnvironment())}`,
+          `codex_role_refused: ${devopsUnboxedProblem(CODEX_RUNTIME, { ...this.devopsEnvironment(), platform: this.platform() })}`,
         );
       return this.startBoxed(input, true);
     }

@@ -15,6 +15,7 @@ import {
   type AgentPermissions,
   type DevopsWork,
   devopsGuaranteeProblem,
+  devopsMacRuntimeText,
   devopsUnboxedProblem,
   devopsWorkProblem,
   isDevopsRole,
@@ -1163,8 +1164,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
    * never run outside the box.
    */
   boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
-    if ((this.host.platform ?? process.platform) !== 'linux') return 'opencode runs only on Linux here';
-    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    const platform = this.platform();
+    if (platform === 'darwin') return devopsMacRuntimeText(OPENCODE_RUNTIME);
+    if (platform !== 'linux') return 'opencode runs only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(platform, this.host.pathVar)))();
     if (probe) return probe;
     if (!agent) return null;
     const id = agent.model.split('/')[0] ?? '';
@@ -1330,7 +1333,7 @@ export class OpencodeAdapter implements RuntimeAdapter {
       endpoints: this.store?.endpoints() ?? [],
       launch: this.host.launch,
       ...(this.host.proxyTest ? { proxyTest: this.host.proxyTest } : {}),
-      platform: this.host.platform,
+      platform: this.platform(),
       afterToolchainWriter: this.host.afterToolchainWriter,
     });
   }

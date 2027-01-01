@@ -157,6 +157,7 @@ function HeldPanel({
                 <LocalCommand
                   command={s.command}
                   kind={s.kind}
+                  sentence={localStepText(s.kind, ws?.platform)}
                   testId={`local-step-command-${s.key}`}
                   {...(s.kind === 'devops.ceiling'
                     ? {
@@ -165,7 +166,7 @@ function HeldPanel({
                         // the ceiling is raised on the approvals page, never by a command
                         fallback: (
                           <div className="flex flex-col gap-2" data-testid={`local-step-page-${s.key}`}>
-                            <p className="text-sm text-muted">{localStepText(s.kind)}</p>
+                            <p className="text-sm text-muted">{localStepText(s.kind, ws?.platform)}</p>
                             {data.windowPort ? (
                               <ApprovalsLink port={data.windowPort} anchor="ceiling" />
                             ) : null}

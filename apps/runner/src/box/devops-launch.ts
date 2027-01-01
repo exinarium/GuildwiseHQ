@@ -54,18 +54,24 @@ export interface OpenedGrants {
   existed: string[];
 }
 
+/** `devopsBoxProbe` on any OS but Linux. */
+export const DEVOPS_BOX_LINUX_ONLY = 'the DevOps safety box of this runtime runs on Linux (and WSL2) only';
+
 /**
  * Why the DevOps box cannot start on this computer (Linux: bubblewrap 0.8+, the harness sandbox's self-test, the box
  * itself with its read-only root), or null. The same probe sequence as Claude Code's `boxMissing` before its model check.
  */
 export function devopsBoxProbe(platform?: NodeJS.Platform, pathVar?: string): string | null {
-  const missing = sandboxMissing(platform, pathVar);
+  const p = platform ?? process.platform;
+  // only Linux (and WSL2) has this box; never point a Mac or Windows owner at a Linux package
+  if (p !== 'linux') return DEVOPS_BOX_LINUX_ONLY;
+  const missing = sandboxMissing(p, pathVar);
   if (missing) return missing;
   const bw = probeBwrap();
   if (!bw.ok) return bw.reason;
-  const hs = probeHarnessSandbox(platform);
+  const hs = probeHarnessSandbox(p);
   if (!hs.ok) return hs.reason;
-  const db = probeDevopsBox(platform);
+  const db = probeDevopsBox(p);
   if (!db.ok) return db.reason;
   return null;
 }

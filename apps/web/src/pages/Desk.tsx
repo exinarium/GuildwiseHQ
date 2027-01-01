@@ -5,6 +5,7 @@ import {
   GO_WITH_ADA_LABEL,
   isPhaseDeskSubkind,
   localCommandOk,
+  localStepText,
   NEEDS_SPLIT_DESK_SUBKIND,
   RELEASE_SIGNATURE_SUBKIND,
   SIZE_EXCEPTION_SUBKIND,
@@ -1020,6 +1021,10 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           <LocalCommand
             command={item.data.command}
             kind={typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held'}
+            sentence={localStepText(
+              typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held',
+              typeof item.data.platform === 'string' ? item.data.platform : null,
+            )}
             testId="desk-local-command"
           />
         </div>

@@ -189,6 +189,8 @@ export interface RunManagerDeps {
   /** The runner's sandbox setting for the claude-code runtime. Absent: no service sandbox (tests). */
   sandboxMode?(): { mode: SandboxMode; allowUnsandboxed: boolean };
   launcher?: ServiceLauncher;
+  /** Test hook: the OS the refusal texts are written for (default `process.platform`). */
+  platform?: NodeJS.Platform;
   /** The real home directory (its credential folders are unreadable for services). */
   realHome?: string;
   /** The runner's `repoRoots`: build guides are looked for in the folders above a clone, up to the root that holds it. */
@@ -1522,6 +1524,10 @@ export class RunManager {
     if (!cfg || cfg.mode === 'off') return 'off';
     if (await this.launcher.sandboxAvailable()) return 'sandboxed';
     if (cfg.mode === 'best_effort' && cfg.allowUnsandboxed) return 'off';
+    if ((this.deps.platform ?? process.platform) !== 'linux')
+      throw new Error(
+        'the private space for services runs on Linux (and WSL2) only, so it is not available on this computer: allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)',
+      );
     throw new Error(
       'the private space for services (bubblewrap) is not available on this computer: install bubblewrap (`apt install bubblewrap`), or allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)',
     );

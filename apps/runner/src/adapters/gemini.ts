@@ -18,6 +18,7 @@ import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   type AgentPermissions,
+  devopsMacRuntimeText,
   devopsUnboxedProblem,
   GEMINI_RUNTIME,
   isDevopsRole,
@@ -1508,8 +1509,10 @@ export class GeminiAdapter implements RuntimeAdapter {
    * never run outside the box.
    */
   boxMissing(agent?: { model: string; orgId?: string; account?: string }): string | null {
-    if ((this.host.platform ?? process.platform) !== 'linux') return 'the Gemini CLI runs only on Linux here';
-    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(this.host.platform, this.host.pathVar)))();
+    const platform = this.platform();
+    if (platform === 'darwin') return devopsMacRuntimeText(GEMINI_RUNTIME);
+    if (platform !== 'linux') return 'the Gemini CLI runs only on Linux here';
+    const probe = (this.host.boxProbe ?? (() => devopsBoxProbe(platform, this.host.pathVar)))();
     if (probe) return probe;
     const policies = this.systemPoliciesProblem();
     if (policies) return policies;
@@ -1693,7 +1696,7 @@ export class GeminiAdapter implements RuntimeAdapter {
       ...(this.host.upstream
         ? { proxyTest: { allowPrivate: true as const, resolve: async () => '127.0.0.1' } }
         : {}),
-      platform: this.host.platform,
+      platform: this.platform(),
     });
   }
 
