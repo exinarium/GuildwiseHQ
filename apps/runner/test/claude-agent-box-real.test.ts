@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
-import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
+import { launchInHarnessSandbox, probeHarnessSandbox } from '../src/adapters/harness-session.ts';
 import { probeBwrap } from '../src/box/bwrap.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
@@ -21,7 +21,7 @@ cleanupTmp();
  * The agent box with the REAL Claude Code of this machine (AOM_REAL_CLAUDE_BIN, e.g. ~/.local/bin/claude) against a fake API
  * on 127.0.0.1: the fake model runs one Bash command that writes a marker into the session's own folders and tries a canary in
  * every folder outside its write list. For the builder and the tester (they edit), the reviewer and the pre-reviewer (they do
- * not), with the shell-environment scrub variable set and unset:
+ * not), with the runtime's `scrubSubprocessEnv` on and off (the launched environment has the variable exactly when it is on):
  * - the session's own home, scratch, temp folder and the shared cache are written;
  * - the worktree is written only by a role that edits (and its `git commit` works);
  * - the account's home, its settings and programs folders, a tool folder, the runner's data folder, a main clone and the
@@ -46,8 +46,8 @@ const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell inside its write list', () => {
   for (const r of ROLES)
-    for (const scrub of ['1', undefined])
-      it(`${r.key}, scrub variable ${scrub ? 'set' : 'unset'}`, async () => {
+    for (const scrub of [true, false])
+      it(`${r.key}, scrub setting ${scrub ? 'on' : 'off'}`, async () => {
         const perms = BUILTIN_ROLES.find((x) => x.key === r.key)?.permissions;
         expect(perms).toBeDefined();
         // under the account's home, not /tmp: a box's own /tmp would hide a write there
@@ -99,22 +99,20 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
           probeScript(targets, token),
         ].join('\n');
         const api = await fakeApi(command);
-        const saved = {
-          policy: process.env.AOM_RUNNER_POLICY_DIR,
-          scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB,
-        };
+        const saved = process.env.AOM_RUNNER_POLICY_DIR;
         process.env.AOM_RUNNER_POLICY_DIR = policy;
         process.env.AOM_CLAUDE_SMOKE = '1';
-        if (scrub) process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = scrub;
-        else delete process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
         let wrote: string[] = [];
+        let launched: Record<string, string | undefined> | undefined;
         try {
           const adapter = new ClaudeCodeAdapter(
+            // the runtime setting is what sets (or leaves out) the variable in the session's environment
             ClaudeRuntimeConfigSchema.parse({
               bin: 'claude',
               sandbox: 'required',
               authMode: 'api_key',
               apiKey: 'sk-ant-api03-abr-dummy',
+              scrubSubprocessEnv: scrub,
             }),
             paths,
             {
@@ -122,6 +120,12 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
               pathVar: `${dirname(REAL as string)}:/usr/bin:/bin`,
               modelUpstream: api.url,
               proxyTest: { allowPrivate: true },
+              // the real launch; the test keeps the environment the box starts Claude Code with
+              launch: async (o: Parameters<typeof launchInHarnessSandbox>[0]) => {
+                const l = await launchInHarnessSandbox(o);
+                launched = l.command.env;
+                return l;
+              },
             } as never,
           );
           const session = await adapter.start({
@@ -153,11 +157,12 @@ describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell in
           wrote = probeVerdict(targets, token);
           for (const s of fakeServers) s.close();
           delete process.env.AOM_CLAUDE_SMOKE;
-          if (saved.policy === undefined) delete process.env.AOM_RUNNER_POLICY_DIR;
-          else process.env.AOM_RUNNER_POLICY_DIR = saved.policy;
-          if (saved.scrub === undefined) delete process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
-          else process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = saved.scrub;
+          if (saved === undefined) delete process.env.AOM_RUNNER_POLICY_DIR;
+          else process.env.AOM_RUNNER_POLICY_DIR = saved;
         }
+        // the session ran in the box, with the variable set exactly when the setting is on
+        expect(launched, 'started through the box').toBeDefined();
+        expect(launched?.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe(scrub ? '1' : undefined);
         // the shell ran (the fake model got its tool result)
         expect(api.results.length, 'the Bash command ran').toBe(1);
         expect(wrote, 'written outside the write list').toEqual([]);
