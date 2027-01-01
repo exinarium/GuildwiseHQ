@@ -11,6 +11,7 @@ import {
   waitForOf,
 } from '../../lib/journeys.ts';
 import { Button, Select, TextArea, TextInput } from '../ui.tsx';
+import { MessageSettings } from './MessageSettings.tsx';
 
 type Duration = { amount: number; unit: (typeof DURATION_UNITS)[number] };
 type Timeout = {
@@ -158,6 +159,8 @@ export function StepSettings({
     return (
       <ReadsSubmissionSetting checked={step.readsSubmission === true} disabled={disabled} onStep={onStep} />
     );
+  if (step.kind === 'send_message')
+    return <MessageSettings step={step} disabled={disabled} onStep={onStep} />;
   return null;
 }
 
