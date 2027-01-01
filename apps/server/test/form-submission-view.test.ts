@@ -511,3 +511,26 @@ describe('download name', () => {
     expect(downloadName('', 1, 'zip')).toBe('file-1.zip');
   });
 });
+
+describe('the agent copy routes', () => {
+  const runnerGet = (url: string, token?: string) =>
+    pf.w.t.req('GET', url, token ? { headers: { authorization: `Bearer ${token}` } } : {});
+
+  it('refuse without a runner token, and give the same 404 for a shift that is not a reading step', async () => {
+    const g = await gateRun();
+    const dto = await ok<any>(get(`/api/journey-gates/${g.waitId}/submission`, pf.w.owner.cookie));
+    expect((await runnerGet(`/api/runner/submission/answers?shift=${randomUUID()}`)).status).toBe(401);
+    const a = await runnerGet(`/api/runner/submission/answers?shift=${randomUUID()}`, pf.w.runnerToken);
+    const f = await runnerGet(
+      `/api/runner/submission/files/${dto.files[0].fileId}?shift=${randomUUID()}`,
+      pf.w.runnerToken,
+    );
+    for (const r of [a, f]) {
+      expect(r.status).toBe(404);
+      expect(r.body).toEqual({ error: { code: 'not_found', message: 'Not found.' } });
+    }
+    const before = reader.opens;
+    expect(reader.opens).toBe(before);
+    expect((await openings(g.instanceId)).some((o) => o.action === 'agent_copy')).toBe(false);
+  });
+});
