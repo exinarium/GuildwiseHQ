@@ -1,4 +1,4 @@
-import { formatBytes, type GameUploadSummary } from '@aom/shared';
+import { formatBytes, type GameUploadSummary, type PlanDraftDto } from '@aom/shared';
 import { useDeleteGameUpload, useGameUpload } from '../../api/queries/game-uploads.ts';
 import { Button, ErrorBox, PageSkeleton } from '../../components/ui.tsx';
 import {
@@ -9,13 +9,12 @@ import {
   G_GROUP_WORDS,
   G_LEFT_OUT,
   G_NEEDS_LOOK,
-  G_NEXT,
-  G_NEXT_TITLE,
   G_NOTHING_FOUND,
   G_SAVES,
   G_START_OVER,
   G_SYSTEM_FILES,
 } from './game-words.ts';
+import { UploadStart } from './UploadStart.tsx';
 
 const GROUP_ORDER = ['picture', 'sound', 'script', 'style', 'page', 'data', 'font', 'video'];
 
@@ -31,15 +30,19 @@ export function foundLine(s: GameUploadSummary): string {
 
 const fileName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 
-/** S3: what was found in the files, what needs a look, what was left out, and what comes next. Nothing is created. */
+/** S3: what was found in the files, what needs a look, what was left out, and drafting the plan. Nothing is created. */
 export function GameSummary({
   uploadId,
+  draft,
   onAddMore,
   onStartOver,
+  onDrafted,
 }: {
   uploadId: string;
+  draft: PlanDraftDto | null | undefined;
   onAddMore: () => void;
   onStartOver: () => void;
+  onDrafted: () => void;
 }) {
   const upload = useGameUpload(uploadId);
   const remove = useDeleteGameUpload();
@@ -114,10 +117,7 @@ export function GameSummary({
         </details>
       )}
 
-      <div className="flex flex-col gap-1 rounded-card border border-line p-4" data-testid="game-next">
-        <h2 className="font-semibold text-fg">{G_NEXT_TITLE}</h2>
-        <p className="text-fg">{G_NEXT}</p>
-      </div>
+      <UploadStart uploadId={uploadId} summary={s} draft={draft} onDrafted={onDrafted} />
 
       <div className="flex flex-col gap-2 sm:flex-row">
         <Button variant="secondary" onClick={onAddMore} data-testid="game-add-more">

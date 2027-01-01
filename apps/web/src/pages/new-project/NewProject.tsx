@@ -4,7 +4,7 @@
  */
 import { PLAN_STARTING_POINTS, type PlanDraftDto, type PlanSource, withCeoName } from '@aom/shared';
 import { Check, Circle, FolderLock, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../../api/client.ts';
 import {
@@ -33,6 +33,7 @@ import { GameSummary } from './GameSummary.tsx';
 import { G_TILE, G_TILE_LINE } from './game-words.ts';
 import { PlanView } from './PlanView.tsx';
 import { StarterPick } from './StarterPick.tsx';
+import { UploadPlanView } from './UploadPlanView.tsx';
 import {
   failureWords,
   W_ANSWER_LABEL,
@@ -90,13 +91,29 @@ function PlanFlow() {
         <GameDrop uploadId={uploadId} onUploaded={showUpload} onBack={() => setGameDrop(false)} />
       </Shell>
     );
+  const nextGame = params.get('game');
+  if (uploadId && nextGame !== null && /^\d{1,2}$/.test(nextGame)) {
+    if (draft.isPending) return <PageSkeleton />;
+    return (
+      <Shell>
+        <NextGame
+          draft={draft.data}
+          uploadId={uploadId}
+          game={Number(nextGame)}
+          onDone={() => showUpload(null)}
+        />
+      </Shell>
+    );
+  }
   if (uploadId)
     return (
       <Shell>
         <GameSummary
           uploadId={uploadId}
+          draft={draft.data}
           onAddMore={() => setGameDrop(true)}
           onStartOver={() => showUpload(null)}
+          onDrafted={() => showUpload(null)}
         />
       </Shell>
     );
@@ -139,6 +156,7 @@ function PlanFlow() {
   else if (d.state === 'drafting') body = <Waiting draft={d} />;
   else if (d.state === 'question') body = <Question draft={d} />;
   else if (d.state === 'failed') body = <Failed draft={d} />;
+  else if (d.plan?.upload) body = <UploadPlanView draft={d} />;
   else body = <PlanView draft={d} onRedraft={() => setRedrafting(true)} />;
   return <Shell>{body}</Shell>;
 }
@@ -169,6 +187,29 @@ function Shell({ children }: { children: React.ReactNode }) {
 const computerOf = (d: PlanDraftDto | null | undefined) => d?.computer?.name ?? W_THIS_COMPUTER;
 
 /** Starts a draft from a source, or redrafts the open one; shared by the sentence box, the tiles and the stack list. */
+/** "Next: plan <game>" from the setting-up page: the next game of "one project per game" is sent at once. */
+function NextGame({
+  draft,
+  uploadId,
+  game,
+  onDone,
+}: {
+  draft: PlanDraftDto | null | undefined;
+  uploadId: string;
+  game: number;
+  onDone: () => void;
+}) {
+  const { send, error } = useSendPlanSource(draft, onDone);
+  const sent = useRef(false);
+  useEffect(() => {
+    if (sent.current) return;
+    sent.current = true;
+    void send({ kind: 'upload', uploadId, shape: 'per_game', game });
+  }, [send, uploadId, game]);
+  if (error) return <ErrorBox error={error} onRetry={onDone} />;
+  return <Spinner label={W_DRAFTING} />;
+}
+
 export function useSendPlanSource(draft: PlanDraftDto | null | undefined, onDone: () => void) {
   const start = useStartPlanDraft();
   const redraft = useRedraftPlan();

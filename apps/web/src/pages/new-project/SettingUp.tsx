@@ -1,4 +1,4 @@
-import { BOOTSTRAP_WORDS, type BootstrapJobDto } from '@aom/shared';
+import { BOOTSTRAP_WORDS, type BootstrapJobDto, UPLOAD_SETUP_WORDS } from '@aom/shared';
 import { useParams } from 'react-router';
 import { useBootstrapJob } from '../../api/queries/bootstrap.ts';
 import { BootstrapStepList } from '../../components/bootstrap/BootstrapStepList.tsx';
@@ -50,6 +50,22 @@ export function SettingUpView({ job }: { job?: BootstrapJobDto }) {
         </div>
         <BootstrapStepList job={job} />
       </section>
+      {job?.nextGame && <NextGameLink next={job.nextGame} />}
+    </div>
+  );
+}
+
+/** "One project per game": the next game gets its own plan. */
+function NextGameLink({ next }: { next: NonNullable<BootstrapJobDto['nextGame']> }) {
+  return (
+    <div>
+      <ButtonLink
+        to={`/new?upload=${encodeURIComponent(next.uploadId)}&game=${next.game}`}
+        variant="secondary"
+        data-testid="setup-next-game"
+      >
+        {UPLOAD_SETUP_WORDS.nextGame(next.title)}
+      </ButtonLink>
     </div>
   );
 }
@@ -61,7 +77,7 @@ export function SetupReady({ job }: { job: BootstrapJobDto }) {
       <h1 className="text-xl font-semibold">{BOOTSTRAP_WORDS.runningTitle(job.projectName)}</h1>
       <StarterCopyAddress projectId={job.projectId} projectName={job.projectName} />
       <dl className="grid grid-cols-[8rem_1fr] gap-y-1 text-sm">
-        <dt className="text-muted">Code</dt>
+        <dt className="text-muted">{r?.codeLabel ?? 'Code'}</dt>
         <dd>{r?.code}</dd>
         <dt className="text-muted">Built with</dt>
         <dd>{r?.builtWith}</dd>
@@ -70,11 +86,12 @@ export function SetupReady({ job }: { job: BootstrapJobDto }) {
         <dt className="text-muted">Tools</dt>
         <dd>{r?.toolsInstalled ? `${r.toolsInstalled} installed on ${job.computer}` : '—'}</dd>
       </dl>
-      <div>
+      <div className="flex flex-wrap gap-2">
         <ButtonLink to={r?.boardPath ?? `/p/${job.projectKey}/board`} variant="primary">
           {BOOTSTRAP_WORDS.openProject}
         </ButtonLink>
       </div>
+      {job.nextGame && <NextGameLink next={job.nextGame} />}
     </div>
   );
 }
