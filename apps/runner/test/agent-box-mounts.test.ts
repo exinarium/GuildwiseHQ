@@ -57,7 +57,11 @@ describe('the agent box mounts', () => {
     const head = join(c.admin, 'HEAD');
     expect(kindOf(mounts, c.admin)).toEqual(['bind']);
     expect(kindOf(mounts, head)).toEqual(['ro-bind']);
-    const args = harnessBwrapArgs({ ...plan(c, {}), proxySocket: join(c.root, 'p.sock'), bridgePort: 1 } as never);
+    const args = harnessBwrapArgs({
+      ...plan(c, {}),
+      proxySocket: join(c.root, 'p.sock'),
+      bridgePort: 1,
+    } as never);
     const adminAt = args.findIndex((a, i) => a === '--bind' && args[i + 1] === c.admin);
     const headAt = args.findIndex((a, i) => a === '--ro-bind' && args[i + 1] === head);
     expect(adminAt).toBeGreaterThan(-1);

@@ -118,12 +118,12 @@ import { type WriteScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
 import {
+  type AgentCwdMode,
   backendModelAccess,
   closeScopedConfigDir,
   directModelAccess,
   openScopedConfigDir,
   type ScopedModelAccess,
-  type AgentCwdMode,
   scopedClaudeEnv,
   scopedClaudeSandbox,
 } from './claude-scoped-box.ts';
