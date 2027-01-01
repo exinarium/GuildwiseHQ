@@ -24,7 +24,9 @@ const owner = (method: string, url: string, body?: unknown) =>
 
 beforeAll(async () => {
   w = await createWorld({ env: { AOM_FIRST_RUN_HIRE_CAP: 'false' } });
-  r = await w.connectRunner({ capabilities: [PROJECT_PLAN_CAPABILITY, BOOTSTRAP_CAPABILITY] });
+  r = await w.connectRunner({
+    capabilities: [PROJECT_PLAN_CAPABILITY, BOOTSTRAP_CAPABILITY, 'runs:1', 'runs:2'],
+  });
   await appoint(w);
 });
 afterAll(async () => {
@@ -97,7 +99,6 @@ async function answer(cmd: { commandId: string }, ok: boolean, result: unknown) 
 const job = async (id: string) => (await owner('GET', `/api/bootstrap-jobs/${id}`)).body as BootstrapJobDto;
 const stateOf = (j: BootstrapJobDto, k: string) => j.steps.find((s) => s.key === k)?.state;
 
-
 const ENV_REPORT = (state: string) => ({ state, stacks: [], tools: [], summary: 'checked', logTail: [] });
 const commandsOf = (from: number, name: string) =>
   r.received.slice(from).filter((c: any) => c.type === 'command' && c.command === name) as any[];
@@ -166,7 +167,9 @@ describe('the test copy waits for its environment', () => {
     expect(commandsOf(from, 'run.start')).toHaveLength(0);
     let step = await testcopy(jobId);
     expect(step.state).toBe('running');
-    expect(step.note).toMatch(/^Checking the tools on .+ first\. The test copy starts when they are ready\.$/);
+    expect(step.note).toMatch(
+      /^Checking the tools on .+ first\. The test copy starts when they are ready\.$/,
+    );
 
     // the check needs a yes: the step waits on that exact Desk item, it does not fail
     const itemId = await toolItem(orgId, projectId, wsId);
@@ -188,7 +191,9 @@ describe('the test copy waits for its environment', () => {
     // a yes: the check runs again and becomes the one the step waits for; ready then starts the copy with no click
     await owner('POST', `/api/desk/${itemId}/resolve`, { resolution: 'approved' });
     const second = await envCheck(from, 2);
-    const [row] = await qa(`SELECT env_check_id FROM bootstrap_steps WHERE job_id=$1 AND step='testcopy'`, [jobId]);
+    const [row] = await qa(`SELECT env_check_id FROM bootstrap_steps WHERE job_id=$1 AND step='testcopy'`, [
+      jobId,
+    ]);
     expect(row.env_check_id).toBe(second.payload.requestId);
     expect(commandsOf(from, 'run.start')).toHaveLength(0);
     // a stale answer to the first check is ignored
@@ -204,9 +209,10 @@ describe('the test copy waits for its environment', () => {
     expect(step.needsYou).toBeUndefined();
 
     // the copy fails: the page shows the failing step and its last lines
-    const [{ env_id: envId }] = await qa(`SELECT env_id FROM bootstrap_steps WHERE job_id=$1 AND step='testcopy'`, [
-      jobId,
-    ]);
+    const [{ env_id: envId }] = await qa(
+      `SELECT env_id FROM bootstrap_steps WHERE job_id=$1 AND step='testcopy'`,
+      [jobId],
+    );
     expect(envId).toBeTruthy();
     await qa(`UPDATE run_environments SET state='failed', last_error=$2 WHERE id=$1`, [
       envId,

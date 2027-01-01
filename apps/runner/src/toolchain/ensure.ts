@@ -52,7 +52,7 @@ import {
   playwrightVersionFor,
 } from './playwright.ts';
 import { dotnetUserInstall, rustEnv } from './sources.ts';
-import { DOCKER_BY_INSTALLER, ownNode, pkg, STACKS, TOOLS } from './stacks.ts';
+import { DOCKER_BY_INSTALLER, ownNode, pinParams, pkg, STACKS, TOOLS } from './stacks.ts';
 import type { Check, DepStep, Detection, Params, Platform, Step, ToolSpec } from './types.ts';
 import {
   createUserInstaller,
@@ -154,6 +154,8 @@ export interface EnsureDeps {
    * whose version is fixed in code). Still filtered by `onlyTools`.
    */
   extraTools?: readonly string[];
+  /** The version each extra tool must have (a starter's pins, tool id -> version); see `pinParams`. */
+  extraToolVersions?: Readonly<Record<string, string>>;
   /**
    * tool-pin-lib (B1): the executor of the project's own dependency steps (the deps box: every tool folder read-only, the
    * clone writable, a home of that repository's own). Default: `exec`.
@@ -702,7 +704,7 @@ async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables,
   for (const toolId of deps.extraTools ?? []) {
     const spec = tables.tools[toolId];
     if (!spec || need.has(toolId) || (deps.onlyTools && !deps.onlyTools.includes(toolId))) continue;
-    need.set(toolId, { spec, params: {}, stack: 'extra' });
+    need.set(toolId, { spec, params: pinParams(toolId, deps.extraToolVersions?.[toolId]), stack: 'extra' });
   }
   // A tester role without an E2E suite in these repositories: the browser is wanted, but it never decides Ready (the
   // repository has no Playwright to launch it, and agents are organisation-wide).
@@ -1274,7 +1276,7 @@ async function ensureTool(
   const wanted = spec.minVersion?.(params);
   if (deps.toolManager && resolver) {
     const tm = deps.toolManager;
-    const need = { id: spec.id, missing: true, ...(wanted ? { version: wanted } : {}) };
+    const need = { id: spec.id, label: spec.name, missing: true, ...(wanted ? { version: wanted } : {}) };
     const out = (await tm.manager.ensure([need], tm.ctx))[0];
     if (out?.status === 'held')
       return {
