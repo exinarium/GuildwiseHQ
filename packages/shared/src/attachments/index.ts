@@ -68,6 +68,20 @@ export const ATTACHMENT_KINDS: Record<string, AttachmentKind> = {
   htm: TEXT('text/plain; charset=utf-8'),
 };
 
+/**
+ * The file picker's `accept` for card attachments: exactly ATTACHMENT_KINDS, as extensions and (for pictures and binary
+ * kinds) their MIME types. One list for the server check and every picker, so they cannot drift apart. Text kinds are
+ * served as `text/plain` (html included), so only their extensions are listed; no `/*` wildcards.
+ */
+export const ATTACHMENT_ACCEPT: string = [
+  ...Object.keys(ATTACHMENT_KINDS).map((e) => `.${e}`),
+  ...new Set(
+    Object.values(ATTACHMENT_KINDS)
+      .filter((k) => !k.text || k.image)
+      .map((k) => k.contentType),
+  ),
+].join(',');
+
 /** Named so the refusal can say why. */
 export const EXECUTABLE_EXTENSIONS = new Set([
   'exe',
