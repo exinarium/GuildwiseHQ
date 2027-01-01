@@ -128,6 +128,8 @@ describe.skipIf(!enabled).sequential('the example game goes through the web-game
         writeFileSync(join(out, 'check-output.txt'), check.out);
         if (existsSync(join(project, 'test-results', 'screens')))
           cpSync(join(project, 'test-results', 'screens'), join(out, 'screens'), { recursive: true });
+        if (existsSync(join(project, 'build', 'store-check')))
+          cpSync(join(project, 'build', 'store-check'), join(out, 'store-check'), { recursive: true });
       }
       for (const line of [
         'Lint: passed',
@@ -137,6 +139,7 @@ describe.skipIf(!enabled).sequential('the example game goes through the web-game
         'Native defaults: passed',
         'Browser tests: passed',
         'Android: passed',
+        'Store check: passed',
         'iOS in step: passed',
         'iPhone/iPad build: waiting for a Mac',
       ])
@@ -151,6 +154,9 @@ describe.skipIf(!enabled).sequential('the example game goes through the web-game
       expect(JSON.parse(readFileSync(join(project, 'build', 'ios-status.json'), 'utf8')).status).toBe(
         'waiting-for-mac',
       );
+      const store = join(project, 'build', 'store-check');
+      expect(JSON.parse(readFileSync(join(store, 'findings.json'), 'utf8')).passed).toBe(true);
+      expect(readFileSync(join(store, 'privacy-drafts.md'), 'utf8')).toContain('Data Not Collected');
 
       // the person's files are unchanged in the project and copied as they are into the app, apart from the page
       for (const f of walk(join(fixture, 'game'))) {

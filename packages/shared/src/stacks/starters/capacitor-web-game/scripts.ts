@@ -534,13 +534,14 @@ const bin = (n) => join(root, 'node_modules', '.bin', n);
 const skip = (process.env.CHECK_SKIP || '').split(',').filter(Boolean);
 
 const STEPS = [
-  ['Lint', bin('biome'), ['check', 'shell', 'scripts', 'tests']],
-  ['Unit tests', node, ['--test', 'shell/test/*.test.mjs']],
+  ['Lint', bin('biome'), ['check', 'shell', 'scripts', 'tests', 'store-check/test']],
+  ['Unit tests', node, ['--test', 'shell/test/*.test.mjs', 'store-check/test/*.test.mjs']],
   ['Web build', node, ['scripts/build-web.mjs']],
   ['Defaults', node, ['scripts/check-defaults.mjs']],
   ['Native defaults', node, ['scripts/native-defaults.mjs', '--check']],
   ['Browser tests', bin('playwright'), ['test']],
   ['Android', node, ['scripts/android.mjs', 'debug']],
+  ['Store check', node, ['scripts/store-check.mjs']],
   ['iOS in step', node, ['scripts/ios.mjs', 'sync']],
   ['iPhone/iPad build', node, ['scripts/ios.mjs', 'build']],
 ];

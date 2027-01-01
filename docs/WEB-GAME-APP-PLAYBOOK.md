@@ -58,6 +58,11 @@ No ads, no analytics, no sign-in, no links out, no purchases and no data collect
 (`shell/settings.js`). A task that needs one of these says so explicitly and uses the grown-up question.
 The checks refuse packages for ads, analytics, sign-in, purchases and similar.
 
+The store check (`store-check/README.md`) reads the built app and says in plain words what would stop or endanger it
+in a children's category of the App Store or Google Play. Its rules, with the address and date each store rule was
+read, are in `store-check/rules.json`. The App Store and Google Play decide whether an app is accepted. Passing this
+check is no promise that they will accept this app.
+
 ## 8. Checks to run
 
 - `pnpm run check` runs everything in order and prints one line per step.
@@ -65,6 +70,8 @@ The checks refuse packages for ads, analytics, sign-in, purchases and similar.
 - Web build and defaults: `pnpm run build:web`, `pnpm run check:defaults`.
 - Browser tests at phone and tablet sizes: `pnpm run test:browser`.
 - Android debug build: `pnpm run android:debug` (needs the Android SDK).
+- Store check: `pnpm run check:store` (builds the web part, then writes `build/store-check/`: the report, the findings as
+  JSON and draft answers for the stores' privacy forms).
 - iOS: `pnpm run ios:sync` keeps `ios/` in step; commit it. `pnpm run ios:build`
   says "waiting for a Mac" on a computer without Xcode. That is not a failure and not a pass: the Mac build job builds
   and tests it.
