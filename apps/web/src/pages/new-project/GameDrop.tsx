@@ -144,15 +144,18 @@ export function GameDrop({
           >
             {G_CHOOSE_FILES}
           </Button>
-          <Button
-            variant="secondary"
-            disabled={busy}
-            className="hidden sm:inline-flex"
-            onClick={() => folder.current?.click()}
-            data-testid="game-choose-folder"
-          >
-            {G_CHOOSE_FOLDER}
-          </Button>
+          {/* A phone browser cannot pick folders. The wrapper hides the button:
+              on the button itself "hidden" loses to the inline-flex of Button. */}
+          <div className="hidden sm:flex" data-testid="game-choose-folder-wrap">
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => folder.current?.click()}
+              data-testid="game-choose-folder"
+            >
+              {G_CHOOSE_FOLDER}
+            </Button>
+          </div>
         </div>
       </div>
       <p className="text-sm text-muted sm:hidden" data-testid="game-phone-help">

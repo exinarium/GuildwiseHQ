@@ -112,9 +112,14 @@ describe('I already have it as a web page', () => {
     fireEvent.click(tile);
     const drop = await screen.findByTestId('game-drop');
     expect(within(drop).getByTestId('game-file-input').getAttribute('accept')).toBe(GAME_UPLOAD_ACCEPT);
+    // The folder button is hidden on phones by its wrapper. On the button itself "hidden"
+    // has the same weight as Button's own inline-flex and loses to it in the built CSS.
     const folder = within(drop).getByTestId('game-choose-folder');
-    expect(folder.className).toContain('hidden');
-    expect(folder.className).toContain('sm:inline-flex');
+    const wrap = within(drop).getByTestId('game-choose-folder-wrap');
+    expect(wrap).toContainElement(folder);
+    expect(wrap.className.split(/\s+/)).toEqual(expect.arrayContaining(['hidden', 'sm:flex']));
+    expect(wrap.className.split(/\s+/)).not.toContain('inline-flex');
+    expect(folder.className.split(/\s+/)).not.toContain('hidden');
     expect(within(drop).getByTestId('game-folder-input').hasAttribute('webkitdirectory')).toBe(true);
   });
 
