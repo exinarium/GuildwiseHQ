@@ -342,7 +342,13 @@ export function recordOf(
 
 /** Digests by stat key (an agent cannot reset ctime, so any change means reading the file again). */
 const zipDigests = new Map<string, { key: string; hex: string }>();
-const treeCache = new DigestCache();
+// Made on first use, not while this file loads: tree-hash.ts imports this file back, so loading it first would
+// reach here before DigestCache exists.
+let treeCacheOnce: DigestCache | undefined;
+const treeCache = (): DigestCache => {
+  treeCacheOnce ??= new DigestCache();
+  return treeCacheOnce;
+};
 
 const statKeyOf = (path: string): string => {
   const s = statSync(path, { bigint: true });
@@ -424,7 +430,7 @@ export async function verifyWrapperDist(d: WrapperDist, where: WrapperHome): Pro
   if (!names.includes(home)) return changed(`${home} is missing`);
   if (!names.includes(d.zipName)) return changed(`${d.zipName} is missing`);
   if ((await zipSha(join(h, d.zipName))) !== rec.zipSha256) return changed(`${d.zipName} differs`);
-  const tree = rootTreeHash(join(h, home), { cache: treeCache, budgetBytes: Number.POSITIVE_INFINITY });
+  const tree = rootTreeHash(join(h, home), { cache: treeCache(), budgetBytes: Number.POSITIVE_INFINITY });
   if (tree.kind !== 'ok' || tree.hash !== rec.tree) return changed(`the files in ${home} differ`);
   if (d.repoSum && d.repoSum !== rec.zipSha256)
     return {
@@ -660,7 +666,7 @@ async function placeLocked(
     // the marker last: with it the folder is complete in the wrapper's eyes
     writeFileSync(join(p, `${d.zipName}.ok`), '');
     renameSync(p, h);
-    const tree = rootTreeHash(join(h, top), { cache: treeCache, budgetBytes: Number.POSITIVE_INFINITY });
+    const tree = rootTreeHash(join(h, top), { cache: treeCache(), budgetBytes: Number.POSITIVE_INFINITY });
     if (tree.kind !== 'ok') throw new UserInstallError(`${d.distName}: its files could not be hashed`);
     zipDigests.set(join(h, d.zipName), { key: statKeyOf(join(h, d.zipName)), hex: got });
     const records = readRecords(where.stateDir);

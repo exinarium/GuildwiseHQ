@@ -907,6 +907,23 @@ describe('review B1: the rust toolchain file of a repository is read safely', ()
   }, 90_000);
 });
 
+describe('tree-hash.ts loads on its own', () => {
+  it('loading it first in a fresh process does not trip over the import circle with gradle-wrapper.ts', () => {
+    const script = join(realpathSync(tmp('aom-tpl-load-')), 'load.mts');
+    writeFileSync(
+      script,
+      `const m = await import(${JSON.stringify(join(process.cwd(), 'src', 'box', 'tree-hash.ts'))});\nconsole.log(typeof m.DigestCache);\n`,
+    );
+    // tsx as a loader (no IPC pipe), so the fresh process has nothing but this import
+    const out = execFileSync(process.execPath, ['--import', 'tsx', script], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(out.trim().split('\n').at(-1)).toBe('function');
+  }, 30_000);
+});
+
 describe('review B2: a link may not end at a folder above the tool folder', () => {
   it('<root>/x -> the folder holding the tool folder fails; -> / stays ok', () => {
     const check = (target: (root: string) => string) => {

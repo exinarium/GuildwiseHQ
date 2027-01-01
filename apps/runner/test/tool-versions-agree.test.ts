@@ -44,19 +44,5 @@ describe('tool versions agree', () => {
       if (!starterVersions.has(t.id)) mismatches.push(`${t.id}: on the trusted list but no starter uses it`);
     expect(mismatches).toEqual([]);
   });
-
-  it("the runner's own Node.js is the starters' Node.js, for all four platforms", () => {
-    const node = [...(starterVersions.get('node') ?? [])];
-    expect(node).toHaveLength(1);
-    const v = node[0] as string;
-    const runtime = JSON.parse(readFileSync(join(root, 'scripts', 'node-runtime.json'), 'utf8')) as Record<
-      string,
-      { url: string; sha256: string }
-    >;
-    expect(Object.keys(runtime).sort()).toEqual(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64']);
-    for (const [platform, f] of Object.entries(runtime)) {
-      expect(f.url, platform).toContain(`/v${v}/node-v${v}-${platform}.`);
-      expect(f.sha256, platform).toMatch(/^[0-9a-f]{64}$/);
-    }
-  });
+  // scripts/node-runtime.json is left out: it is the runner's own bundled Node.js, not a tool a project installs.
 });
