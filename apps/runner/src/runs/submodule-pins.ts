@@ -59,7 +59,8 @@ export async function resolveSubmodulePins(args: ResolvePinsArgs): Promise<Map<s
       throw new PinMissingError(
         `${args.cardRepoName} pins ${source.name} at two different commits (${first.path} at ${first.pin}, ${other.path} at ${other.pin}), so the environment cannot choose one`,
       );
-    if (mergeBase === undefined) mergeBase = await mergeBaseOf(args.cardClone, args.cardCommit, args.baseCommit);
+    if (mergeBase === undefined)
+      mergeBase = await mergeBaseOf(args.cardClone, args.cardCommit, args.baseCommit);
     const basePin = mergeBase
       ? ((await gitlinksAt(args.cardClone, mergeBase, [first.path])).get(first.path) ?? null)
       : null;
@@ -78,7 +79,11 @@ export async function resolveSubmodulePins(args: ResolvePinsArgs): Promise<Map<s
 }
 
 /** The merge base of the card's commit and its base branch's commit; null when it cannot be read (the reason is then `pinned`). */
-async function mergeBaseOf(clone: string, cardCommit: string, baseCommit: string | null): Promise<string | null> {
+async function mergeBaseOf(
+  clone: string,
+  cardCommit: string,
+  baseCommit: string | null,
+): Promise<string | null> {
   if (!baseCommit) return null;
   const r = await git(clone, ['merge-base', cardCommit, baseCommit]);
   const sha = r.stdout.trim();

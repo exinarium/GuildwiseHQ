@@ -1,4 +1,9 @@
-import { formatCommandLine, type RunSourceReason, runSourceReasonText, type ShiftEnvironment } from '@aom/shared';
+import {
+  formatCommandLine,
+  type RunSourceReason,
+  runSourceReasonText,
+  type ShiftEnvironment,
+} from '@aom/shared';
 import { targetHosts } from './remote-target.ts';
 
 /** What the runner knows of the environment right now (`RunManager.testEnvironment`). */

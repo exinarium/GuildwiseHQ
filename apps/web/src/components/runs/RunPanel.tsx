@@ -424,9 +424,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
                 <span className="font-mono" title={s.commit ?? undefined}>
                   {short(s.commit)}
                 </span>
-                {s.reason && (
-                  <span data-testid="run-commit-reason"> · {runSourceReasonText(s.reason)}</span>
-                )}
+                {s.reason && <span data-testid="run-commit-reason"> · {runSourceReasonText(s.reason)}</span>}
               </li>
             );
           })}

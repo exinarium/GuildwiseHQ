@@ -8,8 +8,8 @@ import type {
   RunPlan,
   RunPurpose,
   RunService,
-  RunSourceReason,
   RunServiceState,
+  RunSourceReason,
   RunStopProblem,
   RunWaitingFor,
 } from '@aom/shared';

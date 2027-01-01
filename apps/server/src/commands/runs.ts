@@ -25,8 +25,8 @@ import {
   type RunReplayFailedMsg,
   type RunRestartPayload,
   type RunSettingsResponse,
-  type RunSourceReason,
   RunSettingsSchema,
+  type RunSourceReason,
   RunStartAnswerSchema,
   type RunStartPayload,
   type RunStatus,
@@ -151,7 +151,12 @@ async function toDto(
     cardId: r.card_id ?? null,
     cardRef: r.card_ref ?? null,
     sources: (
-      (r.sources ?? []) as Array<{ repoId: string; branch: string; commit?: string | null; reason?: RunSourceReason }>
+      (r.sources ?? []) as Array<{
+        repoId: string;
+        branch: string;
+        commit?: string | null;
+        reason?: RunSourceReason;
+      }>
     ).map((s) => ({
       repoId: s.repoId,
       repoName: names[s.repoId] ?? 'repository',
@@ -1246,7 +1251,12 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
     // The server's `stopping` wins over late reports of a running state.
     const state = stopping && msg.state !== 'stopped' && msg.state !== 'failed' ? 'stopping' : msg.state;
     const sources = (
-      (r.sources ?? []) as Array<{ repoId: string; branch: string; commit: string | null; reason?: RunSourceReason }>
+      (r.sources ?? []) as Array<{
+        repoId: string;
+        branch: string;
+        commit: string | null;
+        reason?: RunSourceReason;
+      }>
     ).map((s) => {
       const reported = msg.sources?.find((x) => x.repoId === s.repoId);
       const reason = reported?.reason ?? s.reason;

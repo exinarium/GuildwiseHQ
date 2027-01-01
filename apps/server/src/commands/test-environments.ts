@@ -15,9 +15,9 @@ import {
   isLiveRunState,
   isSuiteCard,
   type RunnerToServerOf,
-  type RunStartAnswer,
   type RunSourceReason,
   RunSourceSchema,
+  type RunStartAnswer,
   type RunStartPayload,
   RunStopProblemSchema,
   regressionUnitSuites,
@@ -174,7 +174,10 @@ export async function shiftEnvironmentFor(
 }
 
 /** Each repository of an environment by name, the commit it runs at and why (what the tester's note lists). */
-async function environmentSources(db: Queryable, stored: unknown): Promise<NonNullable<ShiftEnvironment['sources']>> {
+async function environmentSources(
+  db: Queryable,
+  stored: unknown,
+): Promise<NonNullable<ShiftEnvironment['sources']>> {
   const parsed = z.array(RunSourceSchema).safeParse(stored ?? []);
   if (!parsed.success || !parsed.data.length) return [];
   const names = new Map(
@@ -717,7 +720,10 @@ async function startTestRunInner(
             ...(postAs ? { postAs } : {}),
           },
         }),
-    cardRepo: { repoId: cardRepo.id, baseBranch: (cardRepo.working_branch ?? project.working_branch) as string },
+    cardRepo: {
+      repoId: cardRepo.id,
+      baseBranch: (cardRepo.working_branch ?? project.working_branch) as string,
+    },
     ...(replay ? { replay: { ...replay, plan: expandEnvId(replay.plan, envId) } } : {}),
   };
   await enqueueRunnerCommand(tx, ws.id, 'run.start', payload);

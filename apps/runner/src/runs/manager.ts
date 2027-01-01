@@ -26,7 +26,6 @@ import {
   RunServiceSchema,
   type RunSetupStep,
   type RunSourceReason,
-  runSourceReasonText,
   type RunStartAnswer,
   type RunStartPayload,
   type RunStatus,
@@ -36,6 +35,7 @@ import {
   runDockerLine,
   runDockerOffText,
   runOrder,
+  runSourceReasonText,
   servicePortVariables,
   signOffFor,
   stopProblemText,
@@ -104,7 +104,6 @@ import {
   scrubEnv,
 } from './sandbox.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
-import { resolveSubmodulePins } from './submodule-pins.ts';
 import {
   type EnvState,
   isLiveEnv,
@@ -113,6 +112,7 @@ import {
   type SourceState,
   type StepState,
 } from './state.ts';
+import { resolveSubmodulePins } from './submodule-pins.ts';
 import { readEnvFile, redactValues, rewriteLoopbackPorts, substitute } from './text.ts';
 
 /**
@@ -592,7 +592,13 @@ export class RunManager {
     for (const s of sources) {
       if (s.repoId === card.repoId) continue;
       const clone = await this.deps.findRepo(s.remoteUrlNormalized);
-      if (clone) others.push({ repoId: s.repoId, name: s.name, remoteUrlNormalized: s.remoteUrlNormalized, clone: clone.localPath });
+      if (clone)
+        others.push({
+          repoId: s.repoId,
+          name: s.name,
+          remoteUrlNormalized: s.remoteUrlNormalized,
+          clone: clone.localPath,
+        });
     }
     const baseCommit = await this.resolveCommit(cardClone.localPath, cardRepo.baseBranch).catch(() => null);
     const pins = await resolveSubmodulePins({
@@ -3127,7 +3133,8 @@ export const STOP_PROBLEM_RECHECK_MS = 30_000;
 const stepProcs = new Map<string, import('node:child_process').ChildProcess>();
 
 /** The source runs at the commit another repository pins (not at its branch). */
-const isPinReason = (r: RunSourceReason | undefined): boolean => r?.kind === 'pinned' || r?.kind === 'pin_changed';
+const isPinReason = (r: RunSourceReason | undefined): boolean =>
+  r?.kind === 'pinned' || r?.kind === 'pin_changed';
 
 const sameReason = (a: RunSourceReason, b: RunSourceReason | undefined): boolean =>
   JSON.stringify(a) === JSON.stringify(b);

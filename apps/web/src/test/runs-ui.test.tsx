@@ -215,7 +215,13 @@ describe('environment panel', () => {
                 repoName: 'core',
                 branch: 'development',
                 commit: '9999999990abcdef',
-                reason: { kind: 'pin_changed', byRepoId: WEB, byRepoName: 'web', path: 'core', basePin: null },
+                reason: {
+                  kind: 'pin_changed',
+                  byRepoId: WEB,
+                  byRepoName: 'web',
+                  path: 'core',
+                  basePin: null,
+                },
               },
             ],
           }) as never

@@ -21,7 +21,11 @@ export async function gitlinks(worktree: string): Promise<Map<string, string>> {
  * The gitlinks of a commit (no checkout, nothing moved): path -> pinned commit for each of `paths` that is a submodule
  * entry there. Empty when the commit cannot be read.
  */
-export async function gitlinksAt(repo: string, commit: string, paths: string[]): Promise<Map<string, string>> {
+export async function gitlinksAt(
+  repo: string,
+  commit: string,
+  paths: string[],
+): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!paths.length) return out;
   const r = await git(repo, ['ls-tree', '-r', '-z', commit, '--', ...paths.map((p) => `:(literal,top)${p}`)]);
