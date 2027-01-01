@@ -89,8 +89,11 @@ function world(o: Opts = {}) {
   };
   sys.uid = () => o.uidNow ?? 612;
   sys.pid = () => 1;
-  sys.killAllOfMine = () => {
-    for (const p of [...procs]) if (p.uid === (o.uidNow ?? 612)) procs.splice(procs.indexOf(p), 1);
+  const killed: number[] = [];
+  sys.killAllOfMine = (pids: number[]) => {
+    killed.push(...pids);
+    for (const p of [...procs])
+      if (pids.includes(p.pid) && p.uid === (o.uidNow ?? 612)) procs.splice(procs.indexOf(p), 1);
   };
   const mark = {
     v: 1,
@@ -111,7 +114,7 @@ function world(o: Opts = {}) {
   mkdirSync(join(f.root, P.home, 'Library'), { recursive: true });
   writeFileSync(join(f.root, P.home, 'leftover.txt'), 'x');
   mkdirSync(join(f.root, P.template, 'Library'), { recursive: true });
-  return { ...f, sys: f.sys as never, put, procs };
+  return { ...f, sys: f.sys as never, put, procs, killed };
 }
 
 const BUILD = (pid: number, comm = '/usr/libexec/CoreSimulatorService'): FakeProc => ({
@@ -178,6 +181,14 @@ describe('the reset and the stop by the broker (T6, T7, T9)', () => {
     expect(out, w.out.join('|')).toMatchObject({ ok: true });
     expect(w.procs.map((p) => p.pid)).toEqual([20]);
     expect(existsSync(join(w.root, P.home, 'leftover.txt'))).toBe(false);
+  });
+  it('kills the exact listed pids and never the broker\'s own pid', () => {
+    const w = world({ procs: [BUILD(1), BUILD(10), BUILD(11), OTHER(20)] });
+    captureReset(w);
+    expect(w.killed.length).toBeGreaterThan(0);
+    expect(w.killed).not.toContain(1);
+    expect(w.killed).not.toContain(20);
+    expect(w.killed.sort()).toEqual([10, 11]);
   });
   it('a process that returns is found again; one that stays makes the reset fail, not lie', () => {
     const w = world({ procs: [BUILD(10)] });

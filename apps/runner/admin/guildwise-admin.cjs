@@ -4377,7 +4377,7 @@ function appleKillMine(sys, slot, mark) {
     left = pids.length;
     if (!left) return 0;
     appleMustMarkBroker(sys, slot, mark);
-    sys.killAllOfMine();
+    sys.killAllOfMine(pids);
   }
   return left;
 }
@@ -4698,10 +4698,14 @@ function isBrokerFile(filename) {
 function brokerSystem() {
   const sys = realSystem();
   sys.pid = () => process.pid;
-  sys.killAllOfMine = () => {
-    try {
-      process.kill(-1, 'SIGKILL');
-    } catch {}
+  // Only the exact pids listed for the build user; never this process itself.
+  sys.killAllOfMine = (pids) => {
+    for (const pid of pids) {
+      if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
   };
   sys.statfs = (p) => fs.statfsSync(p);
   sys.readStdin = (max) => {
