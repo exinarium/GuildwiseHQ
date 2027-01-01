@@ -22,7 +22,7 @@ const PACKAGE_JSON = `${JSON.stringify(
     gameApp: { orientation: 'any' },
     scripts: {
       lint: 'biome check shell scripts tests',
-      'test:unit': 'node --test shell/test/',
+      'test:unit': 'node --test "shell/test/*.test.mjs"',
       'build:web': 'node scripts/build-web.mjs',
       'check:defaults': 'node scripts/check-defaults.mjs',
       'test:browser': 'playwright test',

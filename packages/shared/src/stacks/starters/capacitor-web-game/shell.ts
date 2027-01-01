@@ -21,7 +21,9 @@ const NET = String.raw`(function (root) {
     try {
       var u = new URL(String(url), base);
       if (u.protocol === 'data:' || u.protocol === 'blob:') return true;
-      return u.origin === new URL(base).origin;
+      // compare scheme and host: the app's own scheme (capacitor:) has no web origin
+      var b = new URL(base);
+      return u.protocol === b.protocol && u.host === b.host;
     } catch (e) {
       return false;
     }
@@ -855,15 +857,14 @@ test('a task has four different answers, one of them right, written in words', (
 const TEST_LOAD = String.raw`import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** Runs shell files in a fresh context and returns their parts (and the settings). */
+/** Runs shell files with a fresh object as their window and returns their parts (and the settings). */
 export function load(files) {
-  const ctx = vm.createContext({ URL, Promise, Proxy, Reflect, setTimeout, clearTimeout, console });
-  for (const f of files) vm.runInContext(readFileSync(join(here, '..', f), 'utf8'), ctx, { filename: f });
-  return Object.assign({}, ctx.GameShellParts, { settings: ctx.GameShellSettings });
+  const win = {};
+  for (const f of files) new Function(readFileSync(join(here, '..', f), 'utf8')).call(win);
+  return Object.assign({}, win.GameShellParts, { settings: win.GameShellSettings });
 }
 `;
 

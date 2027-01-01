@@ -403,7 +403,7 @@ const skip = (process.env.CHECK_SKIP || '').split(',').filter(Boolean);
 
 const STEPS = [
   ['Lint', bin('biome'), ['check', 'shell', 'scripts', 'tests']],
-  ['Unit tests', node, ['--test', 'shell/test/']],
+  ['Unit tests', node, ['--test', 'shell/test/*.test.mjs']],
   ['Web build', node, ['scripts/build-web.mjs']],
   ['Defaults', node, ['scripts/check-defaults.mjs']],
   ['Native defaults', node, ['scripts/native-defaults.mjs', '--check']],
