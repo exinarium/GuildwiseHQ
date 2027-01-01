@@ -623,9 +623,16 @@ export function formatToolchainList(entries: ToolchainEntry[], home: string = ho
     .join('\n');
 }
 
+/**
+ * Gradle's shared folder for the agent's shells. Claude Code's subprocess scrub removes GRADLE_USER_HOME from every
+ * Bash call, so the folder also comes as AOM_GRADLE_HOME (cacheEnv) and the agent exports it itself.
+ */
+export const GRADLE_HOME_NOTE =
+  'Before any Gradle command (`./gradlew`, `gradle`) in a shell, run `export GRADLE_USER_HOME="$AOM_GRADLE_HOME"` in that same command. Each Bash call is a new shell; scripts started from it inherit the variable. Without it Gradle does not use the shared Gradle folder, where the Gradle wrapper\'s distribution is already set up, and tries to download it again.';
+
 /** The instruction line for sandboxed agents (appended by the supervisor). */
 export const toolchainNote = (available: string, offNote?: string): string =>
-  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`.`;
+  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`. ${GRADLE_HOME_NOTE}`;
 
 /** `aom toolchain list|add|remove` over the IPC: anyone may list, only the DevOps engineer changes the list. */
 export function toolchainRpc(

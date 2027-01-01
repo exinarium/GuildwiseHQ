@@ -290,7 +290,7 @@ export function androidPluginUse(script: string, catalog: Catalog): { applied: b
 }
 
 /** The Gradle roots: folders of the settings scripts, else of the build scripts (shallow first, bounded). */
-function gradleRoots(repo: RepoView): { roots: string[]; withSettings: boolean } {
+export function gradleRoots(repo: RepoView): { roots: string[]; withSettings: boolean } {
   const settings = repo.files.filter((f) => /(^|\/)settings\.gradle(\.kts)?$/.test(f));
   const pick = (files: string[]) =>
     [...new Set(files.map(folderOf))]

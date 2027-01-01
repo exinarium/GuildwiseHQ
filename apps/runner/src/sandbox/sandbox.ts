@@ -88,7 +88,7 @@ export function cacheEnv(cacheRoot: string): Record<string, string> {
     pnpm_config_store_dir: d('pnpm'),
     YARN_CACHE_FOLDER: d('yarn'),
     PIP_CACHE_DIR: d('pip'),
-    // caches only: the agents' homes are empty, so there is no gradle.properties with credentials to share
+    // caches only: no gradle.properties is handed out with it (ensureSharedCaches removes one)
     GRADLE_USER_HOME: d('gradle'),
     MAVEN_OPTS: `-Dmaven.repo.local=${d('maven')}`,
     GOMODCACHE: d('go-mod'),
@@ -132,6 +132,7 @@ export const CACHE_ENV_KEYS: string[] = [
   ...Object.keys(cacheEnv('/')),
   ...Object.keys(dotnetEnv('/')),
   'NUGET_FALLBACK_PACKAGES',
+  'AOM_GRADLE_HOME',
 ];
 
 /** The user's own NuGet packages folder, when it exists: offered to the agents as a read-only NuGet fallback folder. */
@@ -140,9 +141,32 @@ export function userNugetPackages(realHome: string = homedir()): string | undefi
   return existsSync(dir) ? dir : undefined;
 }
 
-/** Creates the shared cache directories (idempotent). */
-export async function ensureSharedCaches(cacheRoot: string): Promise<void> {
+/** Creates the shared cache directories (idempotent) and removes a `gradle.properties` from the shared Gradle folder. */
+export async function ensureSharedCaches(cacheRoot: string, log?: Logger): Promise<void> {
   await Promise.all(CACHE_KINDS.map((k) => mkdir(sharedCacheDir(cacheRoot, k), { recursive: true })));
+  await removeGradleUserProperties(cacheRoot, log);
+}
+
+/**
+ * The shared Gradle folder is handed out as GRADLE_USER_HOME with caches only. A `gradle.properties` there would apply
+ * to every Gradle build of every agent (JVM options, proxy settings, credentials), and agents can write the folder, so
+ * one found when the folder is handed out is removed (a file, a link or a folder of that name). True when one was removed.
+ */
+export async function removeGradleUserProperties(cacheRoot: string, log?: Logger): Promise<boolean> {
+  const file = join(sharedCacheDir(cacheRoot, 'gradle'), 'gradle.properties');
+  try {
+    await lstat(file);
+  } catch {
+    return false;
+  }
+  try {
+    await rm(file, { recursive: true, force: true });
+    log?.warn(`removed ${file}: the shared Gradle folder holds caches only`);
+    return true;
+  } catch (err) {
+    log?.warn(`could not remove ${file}: ${String(err)}`);
+    return false;
+  }
 }
 
 /** Creates `/tmp/.dotnet` the way .NET does (world-writable) so the sandbox can be told to write there. Linux only. */
@@ -355,9 +379,9 @@ export async function ensureSandbox(
   await mkdir(sb.tmp, { recursive: true, mode: 0o700 });
   await repairBrokenGit(opts.keepScratchGit ? [sb.home, sb.tmp] : [sb.home, sb.scratch, sb.tmp], opts.log);
   if (process.platform !== 'win32') await writeTmpOwner(sb.tmp, paths, agentId);
-  if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot);
-  await ensureDotnetShm();
   const log = opts.log;
+  if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot, log);
+  await ensureDotnetShm();
   await ensurePnpmLockDirs(log ? { log: (m) => log.warn(m) } : {});
   const gitconfig = [
     ...(identity ? ['[user]', `\tname = ${identity.name}`, `\temail = ${identity.email}`] : []),
@@ -398,6 +422,9 @@ export function sandboxEnv(
     GIT_CONFIG_NOSYSTEM: '1',
     CLAUDE_CONFIG_DIR: sb.configDir,
     AOM_SCRATCH: sb.scratch,
+    // GRADLE_USER_HOME under a plain name: Claude Code's subprocess scrub removes GRADLE_USER_HOME (and any JVM option
+    // naming gradle.user.home) from every shell, so the agent's instructions say to export GRADLE_USER_HOME from this.
+    ...(sb.cacheRoot ? { AOM_GRADLE_HOME: sharedCacheDir(sb.cacheRoot, 'gradle') } : {}),
     TMPDIR: sb.tmp,
     TMP: sb.tmp,
     TEMP: sb.tmp,

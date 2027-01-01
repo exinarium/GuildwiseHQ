@@ -566,6 +566,7 @@ import {
   removeOrphanAgentTmps,
   removeStaleCheckTmps,
   sandboxFor,
+  sharedCacheDir,
   sharedCacheRoot,
   sweepAgentTmps,
   wipeAgent,
@@ -629,6 +630,7 @@ import {
   withEnsureLock,
 } from './toolchain/ensure-lock.ts';
 import { type Executor, realExecutor } from './toolchain/exec.ts';
+import type { WrapperHome } from './toolchain/gradle-wrapper.ts';
 import { inspectRepository } from './toolchain/inspect.ts';
 import { toolchainPathDirs, toolchainPathValue } from './toolchain/path-env.ts';
 import { type FetchBody, fetchPinned, sweepQuarantine } from './toolchain/pinned-fetch.ts';
@@ -1691,6 +1693,7 @@ export class Runner {
       devopsOutsideUnasked: (msg) => this.outsideRunsUnasked(msg),
       onDevopsSession: (msg, sessionId, mode) => this.noteOutsideSession(msg, sessionId, mode),
       toolchainEnsure: (msg, tool) => this.toolchainEnsure(msg, tool),
+      gradleWrapper: this.gradleWrapperHome(),
       fetchPinned: (msg, params, shift) => this.fetchPinned(msg, params, shift),
       testServicesUp: (msg, text) => this.testServicesUp(msg, text),
       deployHosts: () => new DeployHosts(this.paths.root).list(),
@@ -4659,6 +4662,7 @@ export class Runner {
         platform: this.platform(),
         findRepo: (n) => this.findRepo(n),
         logFile: join(this.paths.envLogs, `${p.projectId}.log`),
+        gradleWrapper: this.gradleWrapperHome(),
         dotnet: () =>
           selectDotnet({
             ...(this.opts.config.dotnetRoot ? { override: this.opts.config.dotnetRoot } : {}),
@@ -4951,6 +4955,14 @@ export class Runner {
       found = this.catalog.find(match);
     }
     return found;
+  }
+
+  /** The agents' Gradle cache and the runner-owned record of the wrapper distributions set up there. */
+  private gradleWrapperHome(): WrapperHome {
+    return {
+      userHome: sharedCacheDir(sharedCacheRoot(this.paths), 'gradle'),
+      stateDir: join(this.paths.root, 'gradle-wrapper'),
+    };
   }
 
   private async findRepo(normalized: string): Promise<RepoReport | undefined> {

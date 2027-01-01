@@ -1,6 +1,13 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { detectAndroid, platformPackage } from './android.ts';
+import {
+  GRADLE_WRAPPER_TOOL_ID,
+  hasWrapperParams,
+  refusedOf,
+  wrapperParams,
+  wrappersOf,
+} from './gradle-wrapper.ts';
 import { PNPM_VERSION } from './pins.ts';
 import {
   chromiumBuildFor,
@@ -231,8 +238,15 @@ const ANDROID_SDK_TOOLS = [
 const android: StackSpec = {
   id: 'android',
   name: 'Android',
-  detect: detectAndroid,
-  tools: () => ['jdk', ...ANDROID_SDK_TOOLS],
+  detect: (repo) => {
+    const d = detectAndroid(repo);
+    return d && { ...d, params: { ...d.params, ...wrapperParams(repo) } };
+  },
+  tools: (d) => [
+    'jdk',
+    ...(hasWrapperParams(d.params) ? [GRADLE_WRAPPER_TOOL_ID] : []),
+    ...ANDROID_SDK_TOOLS,
+  ],
 };
 
 const NODE_LOCKS: Array<[string, string]> = [
@@ -473,10 +487,19 @@ const gradle: StackSpec = {
       id: 'gradle',
       name: 'Java (Gradle)',
       evidence: f,
-      params: { ...(j ? { javaMajor: j } : {}), ...(rootFile(repo, 'gradlew') ? { wrapper: '1' } : {}) },
+      params: {
+        ...(j ? { javaMajor: j } : {}),
+        ...(rootFile(repo, 'gradlew') ? { wrapper: '1' } : {}),
+        ...wrapperParams(repo),
+      },
     };
   },
-  tools: (d) => ['jdk', ...(d.params.wrapper ? [] : ['gradle'])],
+  // A wrapper brings its own Gradle: the runner sets up the distribution it names instead of the pinned Gradle.
+  tools: (d) => [
+    'jdk',
+    ...(d.params.wrapper ? [] : ['gradle']),
+    ...(hasWrapperParams(d.params) ? [GRADLE_WRAPPER_TOOL_ID] : []),
+  ],
 };
 
 const ruby: StackSpec = {
@@ -994,6 +1017,36 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         userInstall: gradleUserInstall,
         versionPinned: true,
         manual: () => 'Install Gradle (https://gradle.org) or add a wrapper to the repository',
+      },
+      {
+        // GRADLE_WRAPPER_TOOL_ID, written out: gradle-wrapper.ts reaches this table through android.ts -> detect.ts, so
+        // its constant is not yet set while the table is built
+        id: 'gradle-wrapper',
+        name: 'Gradle wrapper distribution',
+        // Never run: the probe verifies the runner's copy against its record instead (ensure.ts), and nothing of the
+        // repository is run. Listed so every tool names what proves it, as the table requires.
+        checks: () => [one('gradle', ['--version'], VER)],
+        recipes: () => ({}),
+        // the resolver is built per machine in pickResolver (it needs the runner's Gradle cache)
+        manual: (p) =>
+          `Nothing to install by hand: run the Development environment check on this computer; the runner puts ${
+            wrappersOf(p)
+              .map((d) => d.distName)
+              .join(', ') || 'the Gradle distribution the wrapper names'
+          } into its Gradle cache`,
+        undetermined: (p) => {
+          const refused = refusedOf(p);
+          return refused.length
+            ? {
+                status: 'failed',
+                detail: refused
+                  .map((r) => r.reason)
+                  .join('; ')
+                  .slice(0, 600),
+                fix: 'Set distributionUrl in gradle/wrapper/gradle-wrapper.properties to https\\://services.gradle.org/distributions/gradle-<version>-bin.zip (or -all.zip) and keep the default distributionBase and zipStoreBase, then check again.',
+              }
+            : null;
+        },
       },
       {
         id: 'ruby',

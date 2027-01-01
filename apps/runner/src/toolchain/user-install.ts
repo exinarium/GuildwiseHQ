@@ -22,6 +22,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { type Executor, realExecutor } from './exec.ts';
+import { placeWrapperDist } from './gradle-wrapper.ts';
 import { type StageLockDeps, StageLockTimeoutError, withStageLock } from './stage-lock.ts';
 import type { Params, Platform } from './types.ts';
 
@@ -102,6 +103,24 @@ export interface Archive {
   keep?: string[];
   /** Link name in `<root>/bin` -> path relative to the install folder. */
   bins?: Record<string, string>;
+  /**
+   * A Gradle wrapper distribution (`gradle-wrapper.ts`): the one exception to "installs nowhere but the toolchains root".
+   * It goes into the agents' Gradle cache in the wrapper's own layout; `placeWrapperDist` checks that target itself.
+   */
+  wrapper?: WrapperTarget;
+}
+
+/** Where a Gradle wrapper distribution goes (checked again against the archive's URL before anything is written). */
+export interface WrapperTarget {
+  /** The agents' GRADLE_USER_HOME. */
+  userHome: string;
+  /** The runner-owned folder of the record and the locks. */
+  stateDir: string;
+  /** The wrapper's folder in the project (messages only). */
+  dir: string;
+  distName: string;
+  hash: string;
+  repoSum?: string;
 }
 
 /** A command run as the runner user after the downloads (`uv python install`, `rustup-init -y`). */
@@ -368,6 +387,7 @@ async function installArchive(
   deps: UserInstallDeps,
   log: (l: string) => void,
 ): Promise<void> {
+  if (a.wrapper) return placeWrapperDist(a, deps, log);
   httpsOnly(a.url);
   if (!/^[\w.+-]+$/.test(a.tool) || !/^[\w.+-]+$/.test(a.version))
     throw new UserInstallError(`bad tool or version name: ${a.tool} ${a.version}`);

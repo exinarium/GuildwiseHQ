@@ -1,5 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +21,7 @@ import { setOwnerSignInDirs } from '../src/devops/home-secrets.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { setTreeWritable } from '../src/review/review-checkout.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
+import { readWrapper, WRAPPER_PROPS } from '../src/toolchain/gradle-wrapper.ts';
 import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
 import { cleanupTmp } from './helpers.ts';
@@ -438,6 +448,93 @@ describe.skipIf(!enabled)(
         }).stdout.trim(),
       ).toBe('');
     }, 480_000);
+  },
+);
+
+/**
+ * A Gradle distribution folder to play the wrapper's distribution: AOM_REAL_GRADLE_HOME, else the `gradle` on PATH.
+ * Without one (and a Java for it) the wrapper test is skipped.
+ */
+const GRADLE_HOME = (() => {
+  if (process.env.AOM_REAL_GRADLE_HOME) return process.env.AOM_REAL_GRADLE_HOME;
+  const w = spawnSync('sh', ['-c', 'command -v gradle'], { encoding: 'utf8' }).stdout.trim();
+  return w ? join(realpathSync(w), '..', '..') : undefined;
+})();
+const gradleOk =
+  !!GRADLE_HOME &&
+  existsSync(join(GRADLE_HOME, 'bin', 'gradle')) &&
+  spawnSync('sh', ['-c', 'command -v java || test -x "$JAVA_HOME/bin/java"']).status === 0;
+
+describe.skipIf(!enabled || !gradleOk)(
+  'real Claude Code sandbox: the Gradle wrapper finds the distribution the runner set up (skipped without gradle)',
+  () => {
+    it('GWP-919: with the scrub on, ./gradlew --offline --version starts from the shared folder with no download', async () => {
+      const gradleHome = realpathSync(GRADLE_HOME as string);
+      const javaEnv: Record<string, string> = process.env.JAVA_HOME
+        ? { JAVA_HOME: process.env.JAVA_HOME }
+        : {};
+      // the project's wrapper, made outside the sandbox by the distribution itself (`gradle wrapper` needs no network)
+      const gen = realpathSync(mkdtempSync(join(tmpdir(), 'gw-')));
+      try {
+        writeFileSync(join(gen, 'settings.gradle'), "rootProject.name = 'probe'\n");
+        const made = spawnSync(
+          join(gradleHome, 'bin', 'gradle'),
+          [
+            '--offline',
+            '--no-daemon',
+            '-q',
+            '-g',
+            join(gen, '.guh'),
+            'wrapper',
+            '--distribution-type',
+            'bin',
+          ],
+          { cwd: gen, encoding: 'utf8', env: { ...process.env, GRADLE_OPTS: '' }, timeout: 180_000 },
+        );
+        expect(made.status, made.stderr).toBe(0);
+        const props = readFileSync(join(gen, WRAPPER_PROPS), 'utf8');
+        const read = readWrapper('', props, true);
+        if (!read || !('dist' in read))
+          throw new Error(`the generated wrapper was refused: ${JSON.stringify(read)}`);
+        const d = read.dist;
+        let probeRoot = '';
+        const r = await runBashAs(
+          'builder',
+          'export GRADLE_USER_HOME="$AOM_GRADLE_HOME"; ./gradlew --offline --version 2>&1; echo "GUH=${GRADLE_USER_HOME:-unset}"',
+          {
+            scrub: true,
+            env: javaEnv,
+            // a linked worktree, like a real card shift: with the scrub on, the shell does not start in a plain clone
+            linkedNode: true,
+            afterSettings: () => {
+              const cwd = join(probeRoot, 'worktrees', 'P-1', 'X-1');
+              mkdirSync(join(cwd, 'gradle', 'wrapper'), { recursive: true });
+              for (const f of [
+                'gradlew',
+                'settings.gradle',
+                WRAPPER_PROPS,
+                'gradle/wrapper/gradle-wrapper.jar',
+              ])
+                cpSync(join(gen, f), join(cwd, f));
+            },
+            before: (root) => {
+              probeRoot = root;
+              // what placeWrapperDist leaves: the unpacked distribution and the .ok marker in the hash folder
+              const hashDir = join(root, 'cache', 'gradle', 'wrapper', 'dists', d.distName, d.hash);
+              mkdirSync(hashDir, { recursive: true });
+              cpSync(gradleHome, join(hashDir, `gradle-${d.version}`), { recursive: true });
+              writeFileSync(join(hashDir, `${d.zipName}.ok`), '');
+            },
+          },
+        );
+        expect(r.output, r.stderr).toContain(`Gradle ${d.version}`);
+        expect(r.output, r.stderr).not.toMatch(/Downloading|services\.gradle\.org/);
+        // the folder came through AOM_GRADLE_HOME (the scrub removes GRADLE_USER_HOME itself)
+        expect(r.output, r.stderr).toContain(`GUH=${join(probeRoot, 'cache', 'gradle')}`);
+      } finally {
+        rmSync(gen, { recursive: true, force: true });
+      }
+    }, 600_000);
   },
 );
 
