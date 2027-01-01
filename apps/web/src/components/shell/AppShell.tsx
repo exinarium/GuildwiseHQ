@@ -21,6 +21,7 @@ import { useOrgTerms } from '../../lib/terms.ts';
 import { useIsDesktop, useIsTabletUp } from '../../lib/useMediaQuery.ts';
 import { useKeyboardOpen, useViewportSync } from '../../lib/viewport.ts';
 import { AgentFacesSync } from '../AgentFacesSync.tsx';
+import { ProjectSetupBanner } from '../bootstrap/ProjectSetup.tsx';
 import { ChatDrawer } from '../ChatDrawer.tsx';
 import { AskCeoButton } from '../ceo/AskCeoButton.tsx';
 import { useConfiguredCeoName } from '../ceo/useCeoName.ts';
@@ -428,6 +429,7 @@ function Shell({ name, live }: { name: string; live: string }) {
                       : 'px-4 py-5 sm:px-6 sm:py-6',
                   )}
                 >
+                  {me.data && <ProjectSetupBanner projects={projects} className="mb-4" />}
                   <Outlet />
                 </div>
               </div>
