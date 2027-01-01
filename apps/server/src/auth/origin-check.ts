@@ -97,6 +97,7 @@ export function checkContentType(req: FastifyRequest, formPostPaths: ReadonlySet
   const path = req.url.split('?')[0] ?? '';
   if (
     /^\/api\/cards\/[^/]+\/attachments$/.test(path) ||
+    /^\/api\/uploads\/[^/]+\/files$/.test(path) ||
     path === '/api/documents/upload' ||
     /^\/api\/platform\/blog\/posts\/[^/]+\/images$/.test(path) ||
     path === '/api/forms/logos' ||

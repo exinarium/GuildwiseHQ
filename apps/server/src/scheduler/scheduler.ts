@@ -9,6 +9,7 @@ import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
 import { sweepFormStarts } from '../commands/form-starts.ts';
 import { sweepFormsOffline } from '../commands/forms-offline.ts';
+import { pruneGameUploads } from '../commands/game-uploads.ts';
 import { fireDueHousekeeping } from '../commands/housekeeping.ts';
 import { fireDueHygiene } from '../commands/hygiene.ts';
 import { sweepIntegrations } from '../commands/integrations.ts';
@@ -159,6 +160,10 @@ export class Scheduler {
       );
       await disableQuietFailingWebhooks(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'quiet webhook switch-off failed'),
+      );
+      // Game uploads no project uses go 14 days after their last file (commands/game-uploads.ts).
+      await pruneGameUploads(this.ctx).catch((err) =>
+        this.ctx.log.error({ err }, 'game upload retention failed'),
       );
       // Failed sign-ins older than 90 days (R2); at most once a day.
       await pruneLoginFailures(this.ctx).catch((err) =>
