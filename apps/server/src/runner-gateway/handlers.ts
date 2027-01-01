@@ -16,6 +16,7 @@ import {
   MAINTENANCE_FEATURE,
   type McpCall,
   normalizeRemoteUrl,
+  ORG_FACTS_CAPABILITY,
   PACK_AUTHORING_CAPABILITY,
   PACKS_CAPABILITY,
   POST_MERGE_PROGRESS_FEATURE,
@@ -254,6 +255,7 @@ import { diskLimitsWire } from './disk-limits.ts';
 import { recordHeldItems } from './held-items.ts';
 import { ledgerRetireRpc, ledgerSearchRpc } from './ledger-rpc.ts';
 import { syncLocalHolds } from './local-holds.ts';
+import { orgFactsWaiting, queueOrgFacts } from './org-facts.ts';
 import type { RunnerConn } from './registry.ts';
 import { issueRotatedToken } from './rotation.ts';
 import {
@@ -1578,6 +1580,15 @@ export class RunnerHandlers {
       );
     // Whatever the previous connection was sent may not have arrived: it is due again on this one.
     await requeueSentCommands(ctx.pool, conn.workstationId);
+    // An `org.facts` that waited while this computer was away may hold older values than the `welcome` that comes first:
+    // it is made again, so what is delivered after `welcome` holds the values of now.
+    if (
+      (msg.capabilities ?? []).includes(ORG_FACTS_CAPABILITY) &&
+      (await orgFactsWaiting(ctx.pool, conn.workstationId))
+    )
+      await queueOrgFacts(ctx, conn.workstationId).catch((err) =>
+        ctx.log.warn({ err }, 'org.facts not refreshed'),
+      );
     await this.matchRepos(conn);
     await recordRepoCatalog(ctx.pool, conn.workstationId, msg.repoCatalog, now);
     await this.recordVaults(conn, msg.vaults);

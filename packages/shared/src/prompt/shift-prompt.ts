@@ -1,5 +1,6 @@
 import { feedMaxItems } from '../cards/fields.ts';
 import type { CheckEvidence } from '../cards/lean-v6.ts';
+import { DEFAULT_CEO_NAME, withCeoName } from '../ceo/ceo-name.ts';
 import { renderCardConsultations } from '../consultations/index.ts';
 import { NO_SIZE_BUDGET, SIZE_UNIT_WORDS } from '../projects/size-verdict.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
@@ -436,7 +437,11 @@ export function guardChecklist(brief: Pick<ShiftBrief, 'role' | 'checks'>): stri
  * dependencies; all prior handoffs; latest review comments; last thread messages; then the job for this shift
  * (docs/ARCHITECTURE.md section 13.2). Pure and deterministic.
  */
-export function renderShiftPrompt(brief: ShiftBrief): string {
+export function renderShiftPrompt(
+  brief: ShiftBrief,
+  /** `ceoName`: the organization's name for its CEO, in the fixed words only (default Ada). */
+  opts: { ceoName?: string } = {},
+): string {
   const { card, shift } = brief;
   const f = card.fields;
   const parts: Array<string | null> = [];
@@ -702,8 +707,8 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   if (brief.ownerNotes && (brief.ownerNotes.notes.length || brief.ownerNotes.omitted))
     parts.push(
       section(
-        'Notes from the owner and Ada',
-        renderOwnerNotes(brief.ownerNotes.notes, brief.ownerNotes.omitted),
+        withCeoName('Notes from the owner and Ada', opts.ceoName ?? DEFAULT_CEO_NAME),
+        renderOwnerNotes(brief.ownerNotes.notes, brief.ownerNotes.omitted, opts.ceoName),
       ),
     );
   const handoffsInFull: string[] = [];

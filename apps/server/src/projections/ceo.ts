@@ -181,6 +181,10 @@ export const ceoProjectors: Record<string, Projector> = {
       e.createdAt,
     ]);
   },
+  CeoRenamed: async (tx, e) => {
+    const p = ev<'CeoRenamed'>(e).payload;
+    await exec(tx, 'UPDATE agents SET name=$2 WHERE id=$1', [p.agentId, p.name]);
+  },
   CeoSettingsChanged: async (tx, e) => {
     const p = ev<'CeoSettingsChanged'>(e).payload;
     await exec(tx, 'UPDATE ceo_settings SET settings=$2, updated_at=$3 WHERE org_id=$1', [

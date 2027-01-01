@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME, withCeoName } from '../ceo/ceo-name.ts';
 import { type DevopsRun, type DevopsScan, type DevopsShift, isDevopsQuestion } from '../devops/index.ts';
 import { DEVOPS_SCAN_OUTCOMES, devopsScanOffered, isDevopsScan } from '../devops/scan.ts';
 import { PLATFORM_DEVOPS_GUARD } from '../platform/devops-guard.ts';
@@ -221,7 +222,7 @@ export function renderDevopsInstructions(
    * `runnerCommand`: this workstation's own runner command (the runner passes `cliHint`); unknown gives the placeholder and
    * help. `notes` (APP-12): the request's card and requested repair go there, the block names them generically.
    */
-  opts: { runnerCommand?: RunnerCommandFor } & ShiftNoteSink = {},
+  opts: { runnerCommand?: RunnerCommandFor; ceoName?: string } & ShiftNoteSink = {},
 ): string {
   const cmd = opts.runnerCommand ?? unknownRunnerHint;
   const split = !!opts.notes;
@@ -293,7 +294,12 @@ export function renderDevopsInstructions(
   );
   out.push(DEVOPS_CLOSE_FILE_FORM);
   if (devops.origin === 'ceo')
-    out.push('Ada (the CEO) asked for this. Your result and your questions go to her first.');
+    out.push(
+      withCeoName(
+        'Ada (the CEO) asked for this. Your result and your questions go to her first.',
+        opts.ceoName ?? DEFAULT_CEO_NAME,
+      ),
+    );
   if (scan) {
     out.push('# Boundaries');
     out.push(renderScanBoundaries(brief.shift.maxShiftMinutes));

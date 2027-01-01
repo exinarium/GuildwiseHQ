@@ -6,6 +6,8 @@ import { caStore, httpsOrigin, MAX_CA_FILE_BYTES, readCaFile, tlsFailure } from 
 import { hasOpenssl, makePki, opensslFacts, type TestPki } from './helpers/private-ca.ts';
 
 const NOW = new Date();
+// Windows has no POSIX modes; there the profile's ACL keeps the store private to the user.
+const posixModes = process.platform !== 'win32';
 
 describe.skipIf(!hasOpenssl)('reading a certificate authority file', () => {
   let pki: TestPki;
@@ -89,9 +91,11 @@ describe.skipIf(!hasOpenssl)('the saved authorities', () => {
     expect(store.get('https://one.example:8443')?.pem).toBe(a.ca.pem);
     expect(store.get('https://other.example')).toBeNull();
     // folder 0700, files 0600: user only
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(statSync(one.file).mode & 0o777).toBe(0o600);
-    expect(statSync(join(dir, 'servers.json')).mode & 0o777).toBe(0o600);
+    if (posixModes) {
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(one.file).mode & 0o777).toBe(0o600);
+      expect(statSync(join(dir, 'servers.json')).mode & 0o777).toBe(0o600);
+    }
     expect(readFileSync(one.file, 'utf8')).not.toContain('PRIVATE');
     store.remove('https://one.example:8443');
     expect(store.get('https://one.example:8443')).toBeNull();

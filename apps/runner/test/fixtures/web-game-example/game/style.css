@@ -1,0 +1,32 @@
+#pond {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #123 url("img/pond.svg") center / cover no-repeat;
+  font: 20px system-ui, sans-serif;
+  color: #fff;
+}
+
+#board {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px;
+}
+
+#sky {
+  position: absolute;
+  inset: 64px 0 0 0;
+}
+
+.star {
+  position: absolute;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border: 0;
+  background: transparent url("img/star.svg") center / contain no-repeat;
+  cursor: pointer;
+}

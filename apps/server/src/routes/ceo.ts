@@ -23,6 +23,7 @@ import {
   PatchCeoTaskRequestSchema,
   PauseCeoRequestSchema,
   QueuedTurnDecisionSchema,
+  RenameCeoRequestSchema,
   ResetCeoPolicyRequestSchema,
   ResolveRepeatRequestSchema,
   SetThreadModelRequestSchema,
@@ -35,6 +36,7 @@ import { requireOrg } from '../auth/guards.ts';
 import { ceoChatState, setThreadModel } from '../ceo/chat-state.ts';
 import {
   pauseCeo,
+  renameCeo,
   resetCeoPolicy,
   resumeCeo,
   undoCeoAction,
@@ -95,6 +97,11 @@ export function ceoRoutes(ctx: Ctx) {
     app.put('/api/ceo/settings', { schema: { body: UpdateCeoSettingsRequestSchema } }, async (req) => {
       const a = await owner(req);
       return { settings: await updateCeoSettings(ctx, a.session.user, a.orgId, req.body), canEdit: true };
+    });
+
+    app.put('/api/ceo/name', { schema: { body: RenameCeoRequestSchema } }, async (req) => {
+      const a = await owner(req);
+      return renameCeo(ctx, a.session.user, a.orgId, req.body.name);
     });
 
     app.get('/api/ceo/policy', async (req) => {

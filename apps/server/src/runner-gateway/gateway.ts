@@ -32,6 +32,7 @@ import { enqueueRunnerCommand } from './commands-queue.ts';
 import { RunnerHandlers } from './handlers.ts';
 import { handleLeaveSocket } from './leave.ts';
 import { lookupRunner } from './lookup.ts';
+import { pushOrgFacts } from './org-facts.ts';
 import type { RunnerConn } from './registry.ts';
 import { platformShiftCap } from './shift-limit.ts';
 import { checkHelloRelease } from './signed-sweep.ts';
@@ -461,6 +462,17 @@ export class RunnerGateway {
         await confirmBranchOnEvent(ctx, e);
         await writeResearchIndex(ctx, e).catch((err) =>
           ctx.log.warn({ err }, 'could not write the research index to PROJECT.md'),
+        );
+        return;
+      // The values of the hello changed (organisation or CEO renamed, CEO replaced, involvement level): every connected
+      // computer of the organisation learns them at once, an away one when it returns.
+      case 'OrganizationRenamed':
+      case 'CeoRenamed':
+      case 'CeoEnabled':
+      case 'CeoDisabled':
+      case 'CeoPolicyChanged':
+        await pushOrgFacts(ctx, (e.event.payload as { orgId: string }).orgId).catch((err) =>
+          ctx.log.warn({ err }, 'org facts not queued'),
         );
         return;
       case 'WorkstationUnlinked': {
