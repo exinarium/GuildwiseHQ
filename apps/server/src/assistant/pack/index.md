@@ -156,5 +156,5 @@ The help topics. A line without a mark is an in-app help article; a line marked 
 - Journeys: One whole process from trigger to outcome: steps made of your workflows, handoffs, waits, approval gates, webhooks and the shared record.
 - Storage connections: Connect your own OneDrive, Google Drive, S3, folder or vault so forms and journeys write client files to your storage, not to Guildwise.
 - Tools: What is installed for your agents, the trusted list and who may install more.
-- Bring in existing code: Start a project from a repository you already have. Atlas reads it on your computer and says what it is built with and which tools it needs.
+- Bring in existing code: Start a project from a repository you already have. The DevOps engineer reads it on your computer and says what it is built with and which…
 </help_topics>

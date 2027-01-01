@@ -1,6 +1,7 @@
-import type { ToolPolicy, ToolRow } from '@aom/shared';
+import { DEVOPS_FALLBACK, devopsNameOr, type ToolPolicy, type ToolRow } from '@aom/shared';
 import { Box } from 'lucide-react';
 import { Link } from 'react-router';
+import { useDevopsNames } from '../api/queries/agents.ts';
 import { useSetToolPolicy, useTools } from '../api/queries/tools.ts';
 import { Badge, ErrorBox, ListSkeleton, PageHeader, Panel, useToast } from '../components/ui.tsx';
 
@@ -37,13 +38,19 @@ const POLICIES: Array<{ id: ToolPolicy; label: string; hint: string; recommended
 const plainName = (t: ToolRow): string =>
   t.toolId === 'playwright-chromium' ? 'browser for tests' : t.label;
 
-/** The failed sentences of np-07; a checksum mismatch says nothing was installed. */
-export function failureWords(t: ToolRow): { title: string; detail: string } | null {
+/**
+ * The failed sentences of np-07; a checksum mismatch says nothing was installed. `devops`: the computer's DevOps
+ * engineer by name, or "the DevOps engineer".
+ */
+export function failureWords(
+  t: ToolRow,
+  devops: string = DEVOPS_FALLBACK,
+): { title: string; detail: string } | null {
   if (!t.failure) return null;
   if (t.failure.code === 'checksum_failed')
     return {
       title: `The ${t.label} download did not match its checksum.`,
-      detail: 'Nothing was installed. Try again; if it happens again, ask Atlas to look.',
+      detail: `Nothing was installed. Try again; if it happens again, ask ${devops} to look.`,
     };
   if (t.failure.code === 'unsupported')
     return {
@@ -59,8 +66,8 @@ export function failureWords(t: ToolRow): { title: string; detail: string } | nu
   };
 }
 
-function ToolLine({ tool }: { tool: ToolRow }) {
-  const failed = tool.state === 'failed' ? failureWords(tool) : null;
+function ToolLine({ tool, devops }: { tool: ToolRow; devops: string }) {
+  const failed = tool.state === 'failed' ? failureWords(tool, devops) : null;
   return (
     <li
       className="flex items-start gap-3 py-2"
@@ -94,6 +101,7 @@ export function SettingsTools() {
   const q = useTools();
   const setPolicy = useSetToolPolicy();
   const toast = useToast();
+  const devopsOn = useDevopsNames();
   const data = q.data;
   const nothing = data && data.computers.every((c) => c.tools.length === 0) && data.waiting.length === 0;
 
@@ -155,7 +163,11 @@ export function SettingsTools() {
               {c.tools.length > 0 && (
                 <ul className="divide-y divide-border">
                   {c.tools.map((t) => (
-                    <ToolLine key={`${t.toolId}@${t.version}`} tool={t} />
+                    <ToolLine
+                      key={`${t.toolId}@${t.version}`}
+                      tool={t}
+                      devops={devopsNameOr(devopsOn(c.workstationId))}
+                    />
                   ))}
                 </ul>
               )}

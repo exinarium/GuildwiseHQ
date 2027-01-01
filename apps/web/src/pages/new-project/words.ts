@@ -45,12 +45,13 @@ export const W_START = 'Start the project';
 export const W_START_HINT = 'About 3 minutes. You can keep using this computer.';
 export const W_ITEMS = (names: string, n: number) => `${names} · ${n} items`;
 export const W_TRUSTED = 'Trusted list';
-export const W_TOOLS_HINT = (computer: string) =>
-  `Installed inside the agents’ private space on ${computer}, not on your own account. Later, when an agent needs something else, Atlas asks you on the Desk.`;
+/** `devops`: the computer's DevOps engineer by name, or "the DevOps engineer" (`devopsNameOr`). */
+export const W_TOOLS_HINT = (computer: string, devops: string) =>
+  `Installed inside the agents’ private space on ${computer}, not on your own account. Later, when an agent needs something else, ${devops} asks you on the Desk.`;
 export const W_RUNS_SUMMARY = (computer: string) =>
   `A test copy on ${computer} now. A live site when you are ready.`;
-export const W_RUNS_DETAIL =
-  'Every card gets its own test copy, so you can click through the change before you approve it. Going live is a separate decision: Atlas will offer two or three places to host it with their costs, when the first version is ready.';
+export const W_RUNS_DETAIL = (devops: string) =>
+  `Every card gets its own test copy, so you can click through the change before you approve it. Going live is a separate decision: ${devops} will offer two or three places to host it with their costs, when the first version is ready.`;
 export const W_REPO_NEW_SUMMARY = (path: string) => `New private repository, ${path}`;
 export const W_REPO_LOCAL_SUMMARY = (computer: string) => `On ${computer} for now`;
 export const W_REPO_EXISTING_SUMMARY = 'An existing repository';

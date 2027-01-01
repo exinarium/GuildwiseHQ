@@ -2,9 +2,10 @@
  * "I already have code" on `/new`: pick a repository, wait while the computer reads it, then open the same plan screen
  * with Built with, Code lives in and the tools filled in from what was found. Failed: the reason, "Try again", "Back".
  */
-import type { PlanDraftDto, RepoInspectionCreate, RepoInspectionDto } from '@aom/shared';
+import { devopsNameOr, type PlanDraftDto, type RepoInspectionCreate, type RepoInspectionDto } from '@aom/shared';
 import { Check, Circle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useDevopsName } from '../../api/queries/agents.ts';
 import { useMe } from '../../api/queries/auth.ts';
 import { useRedraftPlan, useStartPlanDraft } from '../../api/queries/project-plan.ts';
 import {
@@ -71,12 +72,13 @@ function Picker({
   const [address, setAddress] = useState('');
   const computer = computers[0];
   const computerName = computer?.name ?? W_THIS_COMPUTER;
+  const devops = devopsNameOr(useDevopsName(computer?.id));
   const local = repos.data ?? [];
   return (
     <section className="flex flex-col gap-5" data-testid="bring-picker">
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-semibold text-fg">{B.B_PICKER_TITLE}</h1>
-        <p className="text-muted">{B.B_PICKER_LEAD(computerName)}</p>
+        <p className="text-muted">{B.B_PICKER_LEAD(computerName, devops)}</p>
       </div>
       <p className="text-xs font-semibold tracking-wide text-subtle uppercase">{B.B_HAVE}</p>
       {local.length === 0 && (
@@ -152,6 +154,7 @@ function Reading({
   onRetry: () => void;
 }) {
   const q = useInspection(id);
+  const devopsName = useDevopsName(q.data?.workstationId);
   const open = useStartPlanDraft();
   const redraft = useRedraftPlan();
   // Opens the plan once per attempt. A refusal stops here and is shown with "Try again" and "Back";
@@ -185,6 +188,7 @@ function Reading({
     );
   if (!i) return <Spinner />;
   const computer = i.workstationName || W_THIS_COMPUTER;
+  const devops = devopsNameOr(devopsName);
   if (i.state === 'failed')
     return (
       <section
@@ -193,8 +197,8 @@ function Reading({
         data-failure={i.failure ?? 'clone_failed'}
       >
         <AdaAvatar />
-        <h1 className="text-xl font-semibold text-fg">{B.B_FAILED(i.repoName)}</h1>
-        <p className="text-muted">{B.failureLine(i.failure ?? 'clone_failed', computer, i.message)}</p>
+        <h1 className="text-xl font-semibold text-fg">{B.B_FAILED(i.repoName, devops)}</h1>
+        <p className="text-muted">{B.failureLine(i.failure ?? 'clone_failed', computer, i.message, devops)}</p>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={onBack} data-testid="bring-failed-back">
             {B.B_BACK}
@@ -222,7 +226,7 @@ function Reading({
   return (
     <section className="flex flex-col items-center gap-4 pt-10 text-center" data-testid="bring-waiting">
       <AdaAvatar />
-      <h1 className="text-2xl font-semibold text-fg">{B.B_WAITING(i.repoName)}</h1>
+      <h1 className="text-2xl font-semibold text-fg">{B.B_WAITING(i.repoName, devops)}</h1>
       <ol className="flex flex-col gap-2 text-left text-sm">
         {steps.map((s) => (
           <li key={s.text} data-state={s.state} className="flex items-center gap-2">

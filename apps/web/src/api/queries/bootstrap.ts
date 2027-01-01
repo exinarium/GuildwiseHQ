@@ -52,8 +52,19 @@ function useStepAction(jobId: string, action: 'retry' | 'skip') {
 export const useRetryStep = (jobId: string) => useStepAction(jobId, 'retry');
 export const useSkipStep = (jobId: string) => useStepAction(jobId, 'skip');
 
-export function useAskAtlas(jobId: string) {
+/**
+ * "Ask the DevOps engineer to look" on a failed step. The server keeps one open request per step; the job is read
+ * again either way, so the step shows the request (open, then finished) from the job itself.
+ */
+export function useAskDevops(jobId: string) {
+  const qc = useQueryClient();
+  const reload = () => {
+    qc.invalidateQueries({ queryKey: bootstrapKey(jobId) });
+    qc.invalidateQueries({ queryKey: OPEN_BOOTSTRAP_KEY });
+  };
   return useMutation({
-    mutationFn: (step: BootstrapStepKey) => post(`/bootstrap-jobs/${jobId}/steps/${step}/ask-atlas`, {}),
+    mutationFn: (step: BootstrapStepKey) => post(`/bootstrap-jobs/${jobId}/steps/${step}/ask-devops`, {}),
+    onSuccess: reload,
+    onError: reload,
   });
 }

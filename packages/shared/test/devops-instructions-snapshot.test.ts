@@ -62,6 +62,23 @@ const cases: Array<[string, DevopsShift]> = [
   ],
   ['run', { ...base, card: undefined, run: { envId: 'env-1' } as unknown as DevopsShift['run'] }],
   ['hygiene', { ...base, card: undefined, hygiene: { trigger: 'manual', repos: [] } }],
+  [
+    'bootstrap',
+    {
+      ...base,
+      card: undefined,
+      bootstrap: {
+        projectName: 'Website',
+        projectKey: 'WEB',
+        jobId: U.e,
+        step: 'repository',
+        stepTitle: 'Create the repository',
+        attempt: 2,
+        errorCode: 'clone_failed',
+        errorTitle: 'acme/web could not be copied to Desk.',
+      },
+    },
+  ],
 ];
 
 /** A fixed runner command, so the snapshots only change where the instructions name the runner command. */
