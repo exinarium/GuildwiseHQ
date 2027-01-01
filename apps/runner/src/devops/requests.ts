@@ -425,12 +425,14 @@ const DEVOPS_RECHECK_ONLY_VERBS =
   '`aom devops-outside`, `aom devops-done` and `aom devops-approval` are not used here.';
 
 /**
- * APP-12: the limits of a check-only session (`devopsRecheckNote(..., 'only')`), in the instruction block; the facts and the
- * two ways out stay in the note under `# This shift` (`rules: false`).
+ * APP-12: the limits of a check-only session (`devopsRecheckNote(..., 'only')`), worded for that case and the same for every
+ * DevOps request session in a box or outside it (the instruction block); the facts and the two ways out stay in the note
+ * under `# This shift` (`rules: false`).
  */
-export const DEVOPS_RECHECK_ONLY_RULE = `# Only check: the limits of this session
+export const DEVOPS_RECHECK_ONLY_RULE = `# Only check: the limits of a check-only session
 
-${DEVOPS_RECHECK_ONLY_LIMITS}
+When "# This shift" in the first message has the note "Only check: is this request still needed?", this is a check-only
+session. ${DEVOPS_RECHECK_ONLY_LIMITS}
 ${DEVOPS_RECHECK_ONLY_VERBS}`;
 
 /** gate-fixes-1 F3: the answer to `aom devops-outside` in a request that already runs outside the box. */

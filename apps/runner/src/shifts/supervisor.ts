@@ -3510,21 +3510,25 @@ export class ShiftSupervisor {
         ...(msg.devops.attempt ? { attempt: msg.devops.attempt } : {}),
         ...s.recheck,
       };
-      if (s.recheckOnly) {
-        // the limits of a check-only session are rules (block); its facts and ways out are the note
-        note('recheck', devopsRecheckNote(facts, 'only', { rules: false }));
-        texts.instructions += `\n${DEVOPS_RECHECK_ONLY_RULE}\n`;
-      } else if (sr || s.recheck) note('recheck', devopsRecheckNote(facts, 'first'));
+      // the limits of a check-only session are rules (block, below); its facts and ways out are the note
+      if (s.recheckOnly) note('recheck', devopsRecheckNote(facts, 'only', { rules: false }));
+      else if (sr || s.recheck) note('recheck', devopsRecheckNote(facts, 'first'));
     }
+    // the check-only limits are worded for their case and are the same for every DevOps request session in a box or
+    // outside it (whether a request waits for a yes is per request): they stay in the block
+    if (msg.kind === 'devops' && (s.devopsMode === 'box' || s.devopsMode === 'outside'))
+      texts.instructions += `\n${DEVOPS_RECHECK_ONLY_RULE}\n`;
     if (s.devopsMode === 'outside' && s.docker)
       texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
-    if (s.scratchClone && s.conflictFf) {
+    if (s.scratchClone && s.conflictFf)
       note(
         'scratch_clone',
         scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch, { rules: false }),
       );
+    // conflict work (a scratch clone, made only in the box) is per request; its rule is worded for the case and is the
+    // same for every DevOps session in the box
+    if ((msg.kind === 'devops' && s.devopsMode === 'box') || (s.scratchClone && s.conflictFf))
       texts.instructions += `\n${SCRATCH_CLONE_RULE}\n`;
-    }
     await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     if (tc && msg.kind !== 'devops') {
@@ -3534,18 +3538,19 @@ export class ShiftSupervisor {
     const signIn = msg.kind === 'card' ? this.deps.mcpSignInNote?.(msg.mcpServers) : undefined;
     if (signIn) note('mcp_sign_in', signIn);
     // The tester's environment: where the app is, which suites to run, how to reach it from the sandbox.
-    if (hasEnv && testEnv) {
+    const isTester = isTesterShift(msg.kind, msg.agent.roleKey, !!msg.agent.isDevops);
+    if (hasEnv && testEnv)
       note(
         'environment',
         environmentNote(testEnv, testEnv.envId ? this.deps.runs?.testEnvironment(testEnv.envId) : null, {
           rules: false,
         }),
       );
-      texts.instructions += `\n${ENVIRONMENT_RULES}\n`;
-    }
+    // the environment rules are the same for every tester card shift, with or without an environment (the card decides
+    // that): they stay in the block. Another role gets them only with an environment, so no rule is ever lost.
+    if (isTester || (hasEnv && testEnv)) texts.instructions += `\n${ENVIRONMENT_RULES}\n`;
     // The project's local test services (GWP-41): the loopback ports this shift's sandbox may reach, decided here.
     // A tester's every bash bridges the allowed ones (BASH_ENV, GWP-102); the runner first checks that each answers here.
-    const isTester = isTesterShift(msg.kind, msg.agent.roleKey, !!msg.agent.isDevops);
     const testDecisions = await withReachability(
       await this.decideTestServices(msg, adapter, hasEnv ? testEnv : undefined),
       this.deps.probePort,
@@ -3649,8 +3654,9 @@ export class ShiftSupervisor {
         'suite_job',
         suiteJobInstructions(msg.brief.suiteJob, s.suiteResults?.dir ?? null, { rules: false }),
       );
-      texts.instructions += `\n${SUITE_JOB_RULE}\n`;
     }
+    // the rule is worded for the case and is the same for every tester card shift (only a suite card has a job)
+    if (isTester) texts.instructions += `\n${SUITE_JOB_RULE}\n`;
     // Delegation (R3b): only an agent that was granted targets is told about `aom delegate`, and only a Claude Code agent gets
     // native subagents (the same targets, in its own process). The work a child shares with this shift is its working directory.
     s.delegateWork = {

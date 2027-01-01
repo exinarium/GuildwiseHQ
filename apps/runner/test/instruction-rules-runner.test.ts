@@ -1,4 +1,4 @@
-import { CARD_ATTACHMENTS_RULE, renderCardAttachments } from '@aom/shared';
+import { CARD_ATTACHMENTS_RULE, renderCardAttachments, uuidv7 } from '@aom/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BROWSER_RULE, browserNote } from '../src/browser/note.ts';
 import { DEVOPS_RECHECK_ONLY_RULE, devopsRecheckNote } from '../src/devops/requests.ts';
@@ -9,6 +9,8 @@ import { ENVIRONMENT_RULES, environmentNote } from '../src/testing/environment-n
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp } from './helpers.ts';
 import { ScriptedAdapter } from './scripted-adapter.ts';
+import { grantedAuthority } from './test-authority.ts';
+import { makeDevopsStart } from './vault-fixtures.ts';
 
 // APP-12 R4 / AC4: the runner notes that moved to the first message keep their rule sentences in the instruction block;
 // only the values go to `# This shift`.
@@ -190,4 +192,88 @@ describe('the values-only notes leave the rule out and the rule text carries it'
     expect(suiteJobInstructions(job as never, null)).toContain('do not run the suite.');
     expect(SUITE_JOB_RULE).toContain('do not run the suite again');
   });
+
+  it('the rules that every shift of the role gets are worded for their case (true with or without the note)', () => {
+    expect(ENVIRONMENT_RULES).toContain('When this shift has an environment');
+    expect(SUITE_JOB_RULE.startsWith('When the end-to-end suite of this card already ran')).toBe(true);
+    expect(DEVOPS_RECHECK_ONLY_RULE).toContain('this is a check-only\nsession.');
+    expect(SCRATCH_CLONE_RULE).toContain('When this request resolves a conflict in a scratch clone');
+  });
+});
+
+describe('a DevOps request in the box: the check-only and conflict-work rules are in every box block (AC1)', () => {
+  let h: Harness | undefined;
+  afterEach(async () => {
+    await h?.stop();
+    h = undefined;
+  });
+
+  it('a plain request (no re-check, no conflict) gets both rules; no check-only or clone note in the first message', async () => {
+    class BoxScripted extends ScriptedAdapter {
+      boxMissing(): string | null {
+        return null;
+      }
+    }
+    const ORG = '0190a000-0000-7000-8000-000000000001';
+    const agentId = uuidv7();
+    const adapter = new BoxScripted(async (_i, ctl) => {
+      await ctl.post('/v1/report', {
+        report: {
+          kind: 'outcome',
+          outcomeId: 'devops_done',
+          note: 'done',
+          data: { summary: 'done', commands: [] },
+        },
+      });
+    });
+    h = await startHarness(
+      {},
+      {
+        adapters: new Map([['mock', adapter]]),
+        authority: grantedAuthority({ devops: { agents: { [ORG]: agentId } } }),
+      },
+    );
+    const base = makeDevopsStart({ summary: 'look at the logs', agentId }) as { shiftId: string };
+    const msg = { ...base, orgId: ORG };
+    h.server.send('shift.start', msg);
+    await h.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
+    expect(adapter.inputs[0]?.devopsBox).toBe(true);
+    const block = adapter.instructions[0] ?? '';
+    const prompt = adapter.inputs[0]?.prompt ?? '';
+    expect(block).toContain('You work inside the safety box');
+    expect(block).toContain(DEVOPS_RECHECK_ONLY_RULE);
+    expect(block).toContain(SCRATCH_CLONE_RULE);
+    expect(prompt).not.toContain('Only check: is this request still needed?');
+    expect(prompt).not.toContain('Read and look only');
+    expect(prompt).not.toContain('not in a main clone or a card worktree');
+  }, 90_000);
+});
+
+describe('a tester shift without an environment or a suite job still gets their rules (AC1)', () => {
+  let h: Harness | undefined;
+  afterEach(async () => {
+    await h?.stop();
+    h = undefined;
+  });
+
+  it('the environment and suite-job rules are in the block, no environment or suite note in the first message', async () => {
+    const adapter = new ScriptedAdapter(async (_i, ctl) => {
+      await ctl.post('/v1/report', {
+        report: {
+          kind: 'outcome',
+          outcomeId: 'pass',
+          note: 'ok',
+          data: { summary: 'ok', commands: [], outputExcerpt: '' },
+        },
+      });
+    });
+    h = await startHarness({}, { adapters: new Map([['mock', adapter]]), envChecker: async () => null });
+    await h.runShift({ stage: 'test', mode: 'create' });
+    const block = adapter.instructions[0] ?? '';
+    const prompt = adapter.inputs[0]?.prompt ?? '';
+    expect(block).toContain(ENVIRONMENT_RULES);
+    expect(block).toContain(SUITE_JOB_RULE);
+    expect(prompt).not.toContain('## Environment\n');
+    expect(prompt).not.toContain('## The suite has already run');
+  }, 60_000);
 });

@@ -135,8 +135,9 @@ export function suiteJobInstructions(
 }
 
 /**
- * APP-12: the rule of a suite card whose suite already ran as a runner job, the same for every such tester shift (the
- * instruction block); the job's results are in `suiteJobInstructions(..., { rules: false })` under `# This shift`.
+ * APP-12: the rule of a suite card whose suite already ran as a runner job, worded for that case and the same for every
+ * tester card shift (the instruction block); the job's results are in `suiteJobInstructions(..., { rules: false })` under
+ * `# This shift`.
  */
 export const SUITE_JOB_RULE =
-  'The end-to-end suite of this card already ran as a runner job (its results are under "# This shift"): do not run the suite again, also not when its results folder is missing.';
+  'When the end-to-end suite of this card already ran as a runner job (the note "The suite has already run" under "# This shift"): do not run the suite again, also not when its results folder is missing.';

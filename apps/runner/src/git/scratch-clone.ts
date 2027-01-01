@@ -230,11 +230,12 @@ export async function estimateScratchCloneBytes(mainRepo: string, branch: string
 }
 
 /**
- * APP-12: the rules of conflict work in a scratch clone, the same for every such shift (the instruction block); the clone's
- * folder and branch are in `scratchCloneNote(..., { rules: false })` under `# This shift`.
+ * APP-12: the rules of conflict work in a scratch clone, worded for that case and the same for every DevOps session in the
+ * box (the instruction block); the clone's folder and branch are in `scratchCloneNote(..., { rules: false })` under
+ * `# This shift`.
  */
 export const SCRATCH_CLONE_RULE = `# Conflict work: where
 
-Resolve a conflict only in the scratch clone named under "# This shift", not in a main clone or a card worktree. Run git
-there with \`git -C <scratch clone> <command>\`, not \`cd <scratch clone> && git ...\`: a compound \`cd\` plus \`git\` is
-refused on some runners.`;
+When this request resolves a conflict in a scratch clone (named under "# This shift"), resolve it only in that clone,
+not in a main clone or a card worktree. Run git there with \`git -C <scratch clone> <command>\`, not
+\`cd <scratch clone> && git ...\`: a compound \`cd\` plus \`git\` is refused on some runners.`;

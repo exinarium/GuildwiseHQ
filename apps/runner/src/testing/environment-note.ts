@@ -126,13 +126,13 @@ const SECRETS_RULE =
   'Never print, save or commit passwords, tokens or keys you find in the environment; the runner removes known secret values from logs it attaches.';
 
 /**
- * APP-12: the rules of a tester's environment, the same for every tester shift that has one (the instruction block). The
- * facts (where the app runs, its ports, the target's hosts, the test accounts, the suites) are in `environmentNote(...,
- * { rules: false })` under `# This shift`.
+ * APP-12: the rules of a tester's environment, the same for every tester card shift, with or without an environment (the
+ * instruction block). The facts (where the app runs, its ports, the target's hosts, the test accounts, the suites) are in
+ * `environmentNote(..., { rules: false })` under `# This shift`.
  */
 export const ENVIRONMENT_RULES = [
   '## Environment rules',
-  'The environment of this shift (where the app runs, its ports, the suites) is under "# This shift" in the first message.',
+  'When this shift has an environment, its facts (where the app runs, its ports, the suites) are in the "Environment" note under "# This shift" in the first message, and these rules apply to it.',
   `- App on this workstation: run every command that talks to the app as \`aom-env --timeout <minutes> -- <command>\` (for example \`aom-env --timeout 20 -- npx playwright test\`). Inside it \`http://localhost:<port>\` is the app, with the port numbers of the environment note; nothing else on this machine is reachable. A command that outlives the timeout is killed.`,
   `- Deployed target: your shell reaches this target's hosts (named in the environment note) and the package registries, nothing else. ${TARGET_PROXY_LINE}`,
   '- Test accounts of a target (in the dotenv file named by AOM_ENV_SECRETS_FILE; load it in your test config): never print, save or commit them.',
