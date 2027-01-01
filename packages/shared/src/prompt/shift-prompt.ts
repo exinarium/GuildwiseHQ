@@ -202,10 +202,10 @@ export function renderHandoffs(
 const normalizeNote = (s: string): string => s.trim().replace(/\s+/g, ' ');
 
 /**
- * The thread with each handoff told once: a trusted thread message of any kind (`handoff`, `review`, `test`, ...)
- * whose text is a handoff printed in full under "Previous handoffs" becomes a one-line pointer to it. A cut thread copy
- * matches when the note starts with it. Thread copies of a handoff only shortened to one line there stay in full, and
- * an outside (untrusted) message is never replaced.
+ * The thread with each handoff told once: a trusted thread message that records a handoff (`handoff`, `review`,
+ * `test`, ...) whose text is a handoff printed in full under "Previous handoffs" becomes a one-line pointer to it. A cut
+ * thread copy matches when the note starts with it. Thread copies of a handoff only shortened to one line there stay in
+ * full; a person's `comment` and an outside (untrusted) message are never replaced.
  */
 export function threadWithoutShownHandoffs<
   T extends {
@@ -220,7 +220,7 @@ export function threadWithoutShownHandoffs<
   const notes = shownInFull.map(normalizeNote).filter(Boolean);
   if (notes.length === 0) return [...thread];
   return thread.map((m) => {
-    if (m.untrusted) return m;
+    if (m.untrusted || m.kind === 'comment') return m;
     const body = normalizeNote(m.cut ? m.body.replace(/\.\.\.$/, '') : m.body);
     if (!body) return m;
     const shown = notes.some((n) => (m.cut ? n.startsWith(body) : n === body));

@@ -165,15 +165,16 @@ describe('handoffs once: the thread copy of a handoff shown in full is a pointer
     expect(threadWithoutShownHandoffs([cut], [NOTE])[0]).toMatchObject({ shownAbove: true });
   });
 
-  it('keeps a thread message that does not match and an outside message in full', () => {
+  it("keeps a thread message that does not match, an outside message and a person's comment in full", () => {
     const other = { authorName: 'Brian', kind: 'handoff', body: 'Something else.', at: 'x' };
     const otherReview = { authorName: 'Alan', kind: 'review', body: 'Something else.', at: 'x' };
     const outside = { authorName: 'Eve', kind: 'handoff', body: NOTE, at: 'x', untrusted: true };
-    const out = threadWithoutShownHandoffs([other, otherReview, outside], [NOTE]);
+    const comment = { authorName: 'Brian', kind: 'comment', body: NOTE, at: 'x' };
+    const out = threadWithoutShownHandoffs([other, otherReview, outside, comment], [NOTE]);
     expect(out.some((m) => 'shownAbove' in m)).toBe(false);
   });
 
-  it('replaces the thread copy of a review or test handoff shown in full (any trusted kind)', () => {
+  it('replaces the thread copy of a review or test handoff shown in full', () => {
     const review = { authorName: 'Alan', kind: 'review', body: NOTE, at: 'x' };
     const test = { authorName: 'Tess', kind: 'test', body: NOTE, at: 'y' };
     const out = threadWithoutShownHandoffs([review, test], [NOTE]);
