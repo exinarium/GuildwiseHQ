@@ -617,11 +617,6 @@ const shiftPathTag = (shiftId: string): string | null => {
   return t.length >= 8 && t.length <= 64 ? t : null;
 };
 
-/**
- * GWP-725: the read-only checkout of one shift. Never shared: a planning shift still ending and the design shift of the
- * same card overlap, and so do the consult shifts of one consultation. A resumed shift keeps its id, so it gets the same
- * path. A consult shift's checkout is keyed by its consultation, never by a card. Null when the shift id is not usable.
- */
 /** GWP-928: the progress line of a work shift waiting for the first tool-folder check after a start. */
 export const TOOLS_CHECK_LINE = 'Checking the tools on this computer (first start)';
 
@@ -632,6 +627,11 @@ export const TOOLS_CHECK_LINE = 'Checking the tools on this computer (first star
 export const waitsWhileToolsRead = (kind: string): boolean =>
   kind === 'card' || kind === 'devops' || kind === 'release_prep';
 
+/**
+ * GWP-725: the read-only checkout of one shift. Never shared: a planning shift still ending and the design shift of the
+ * same card overlap, and so do the consult shifts of one consultation. A resumed shift keeps its id, so it gets the same
+ * path. A consult shift's checkout is keyed by its consultation, never by a card. Null when the shift id is not usable.
+ */
 export const readOnlyCheckoutPath = (
   paths: Pick<RunnerPaths, 'worktrees' | 'worktreePath'>,
   msg: Pick<ShiftStartMsg, 'shiftId' | 'consultation' | 'brief'>,
