@@ -70,6 +70,7 @@ import {
   type DevopsAuditEntry,
   DIRECT_MODEL_CAPABILITY,
   DISK_GUARD_CAPABILITY,
+  ORG_FACTS_CAPABILITY,
   DISK_GUARD_FEATURE,
   type DiskLimitsWire,
   defaultHost,
@@ -575,7 +576,7 @@ import { isLiveSessionEnv, sweepSessionEnvFiles } from './session/shift-credenti
 import { currentUser, instanceOfUser } from './setup/admin-command.ts';
 import { firstChoiceOpen } from './setup/first-choice.ts';
 import { readInvolvementChoice, recordInvolvementResult } from './setup/involvement-choice.ts';
-import { readAllOffers } from './setup/offers.ts';
+import { applyOrgFacts, readAllOffers } from './setup/offers.ts';
 import {
   applySafetyChange,
   SafetyChangeRefused,
@@ -3870,6 +3871,7 @@ export class Runner {
         REJECT_LIMIT_CAPABILITY,
         SHIFT_LIMIT_REPORT_CAPABILITY,
         DISK_GUARD_CAPABILITY,
+        ORG_FACTS_CAPABILITY,
         HOUSEKEEPING_CAPABILITY,
         HELD_DENY_CAPABILITY,
         QUESTION_CONTINUE_CAPABILITY,
@@ -7345,6 +7347,22 @@ export class Runner {
           this.diskGuard.limitsChanged();
           const l = this.diskLimits();
           done(true, { warnBytes: l.warnBytes, stopBytes: l.stopBytes, source: l.source });
+        }
+      } else if (command === 'org.facts') {
+        // The organisation's names or level changed: refresh the stored offers, so the next shift and the approvals page
+        // use them. Informative only: a higher role or another DevOps helper is refused, rights change only through pairing.
+        const p = CommandPayloadSchemas['org.facts'].parse(payload);
+        try {
+          const r = applyOrgFacts(this.paths.root, p);
+          for (const x of r.refused)
+            this.log.warn(
+              `org.facts: the ${x.field} for organization ${x.orgId} was not applied (${x.reason}); it changes only through pairing`,
+            );
+          if (r.updated.length > 0) this.approvals.publish(true);
+          done(true, { updated: r.updated.length, refused: r.refused.length });
+        } catch (err) {
+          this.log.warn(`org.facts: could not keep the new values: ${String(err)}`);
+          done(false, { error: 'could not keep the new values' });
         }
       } else if (command === 'worktrees.sweep') {
         // The hygiene job's sweep: the result is an answer (ok:true) even when nothing could be swept.

@@ -152,8 +152,10 @@ export function shiftTexts(
   msg: ShiftStartMsg,
   brief: ShiftBrief,
   brokerClones?: readonly BrokerClone[],
+  /** `ceoName`: what the organization calls its CEO (the fixed words of the runner texts; default Ada). */
+  opts: { ceoName?: string } = {},
 ): { instructions: string; prompt: string } {
-  const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones);
+  const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones, opts.ceoName);
   // Sections of the role text this kind of shift never uses (the BA's intake chat in a background shift, the DevOps
   // passages on commands a read-only scan cannot run) stay out.
   return {
@@ -172,11 +174,15 @@ function rawShiftTexts(
   msg: ShiftStartMsg,
   brief: ShiftBrief,
   brokerClones?: readonly BrokerClone[],
+  ceoName?: string,
 ): { instructions: string; prompt: string } {
   const devops = devopsOf(msg);
   if (devops) {
     return {
-      instructions: renderDevopsInstructions(brief, devops, { runnerCommand: cliHint }),
+      instructions: renderDevopsInstructions(brief, devops, {
+        runnerCommand: cliHint,
+        ...(ceoName ? { ceoName } : {}),
+      }),
       prompt: renderDevopsPrompt(devops, brokerClones ? { brokerClones } : {}),
     };
   }
@@ -213,7 +219,7 @@ function rawShiftTexts(
       at >= 0
         ? `${rendered.slice(0, at)}${ENVIRONMENT_HELP_SECTION.trim()}\n\n${rendered.slice(at)}`
         : `${rendered}\n${ENVIRONMENT_HELP_SECTION}`,
-    prompt: renderShiftPrompt(brief),
+    prompt: renderShiftPrompt(brief, ceoName ? { ceoName } : {}),
   };
 }
 

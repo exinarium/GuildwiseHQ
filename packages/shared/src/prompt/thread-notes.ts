@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME, withCeoName } from '../ceo/ceo-name.ts';
 import { oneLineText, renderOrgText, renderUntrusted } from './untrusted.ts';
 
 /** The command that prints the whole card thread, read live from the server. */
@@ -43,16 +44,24 @@ export interface OwnerNoteView {
 }
 
 /** The body of the "Notes from the owner and Ada" section. */
-export function renderOwnerNotes(notes: OwnerNoteView[], omitted: number): string {
+export function renderOwnerNotes(
+  notes: OwnerNoteView[],
+  omitted: number,
+  /** The CEO's name in the fixed words only (never in a note's author or body). */
+  ceoName: string = DEFAULT_CEO_NAME,
+): string {
   const lines = [
-    'These notes from the owner and Ada were posted since this stage last ran. Read and follow them.',
+    withCeoName(
+      'These notes from the owner and Ada were posted since this stage last ran. Read and follow them.',
+      ceoName,
+    ),
   ];
   if (omitted > 0)
     lines.push(`${omitted} older note${omitted === 1 ? ' is' : 's are'} left out here. ${SEE_THREAD_READ}`);
   for (const n of notes) {
     const name = oneLineText(n.authorName, 80);
     lines.push(
-      `- ${name} (${n.role === 'ada' ? 'Ada' : 'owner'}, ${n.at}):\n${renderOrgText(`Note from ${name}`, n.body)}`,
+      `- ${name} (${n.role === 'ada' ? ceoName : 'owner'}, ${n.at}):\n${renderOrgText(`Note from ${name}`, n.body)}`,
     );
     if (n.cut) lines.push(`[This note is cut at the note size limit. ${SEE_THREAD_READ}]`);
   }
