@@ -75,11 +75,52 @@ export const RunServiceStatusSchema = z.object({
 });
 export type RunServiceStatus = z.infer<typeof RunServiceStatusSchema>;
 
+/**
+ * Why a repository of a test environment runs at its commit: the card's own repository runs at the card branch, a
+ * repository that is a submodule of it at the commit the card's commit pins (`pin_changed` when the card moved that pin),
+ * every other repository at its working branch.
+ */
+export const RunSourceReasonSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('card_branch') }),
+  z.object({ kind: z.literal('working_branch'), branch: z.string().min(1).max(250) }),
+  z.object({
+    kind: z.literal('pinned'),
+    byRepoId: z.uuid(),
+    byRepoName: z.string().max(200),
+    path: z.string().max(500),
+  }),
+  z.object({
+    kind: z.literal('pin_changed'),
+    byRepoId: z.uuid(),
+    byRepoName: z.string().max(200),
+    path: z.string().max(500),
+    /** The pin before the card's change (at the merge base); null when it could not be read. */
+    basePin: z.string().max(64).nullable(),
+  }),
+]);
+export type RunSourceReason = z.infer<typeof RunSourceReasonSchema>;
+
+/** The reason in words: one text for the web page, the tester's note and `aom run info`. */
+export function runSourceReasonText(r: RunSourceReason): string {
+  switch (r.kind) {
+    case 'card_branch':
+      return 'card branch';
+    case 'working_branch':
+      return `working branch ${r.branch}`;
+    case 'pinned':
+      return `pinned by ${r.byRepoName} at ${r.path}`;
+    case 'pin_changed':
+      return `pin changed by this card (${r.byRepoName} at ${r.path})`;
+  }
+}
+
 /** A repository of the environment: the branch asked for and the commit it ran at. */
 export const RunSourceSchema = z.object({
   repoId: z.uuid(),
   branch: z.string().min(1).max(250),
   commit: z.string().max(64).nullable().optional(),
+  /** Why it runs at that commit (test environments of a card; absent for manual environments and older rows). */
+  reason: RunSourceReasonSchema.optional(),
 });
 export type RunSource = z.infer<typeof RunSourceSchema>;
 
@@ -279,6 +320,11 @@ export const RunStartPayloadSchema = z.object({
     })
     .optional(),
   /**
+   * A test environment of a card: the card's repository. A repository of the environment that is a submodule of it runs
+   * at the commit the card's commit pins (never its branch); absent (manual runs, older servers): every source at its branch.
+   */
+  cardRepo: z.object({ repoId: z.uuid(), baseBranch: z.string().min(1).max(250) }).optional(),
+  /**
    * A current saved plan (P2): the runner replays it with no model call after it prepared the worktrees. `buildHash` is
    * the hash of the BUILD.md files the plan was made from; when the worktrees' BUILD.md differs the plan is stale.
    * Absent: the DevOps engineer works out how to run (a request is filed with the start).
@@ -342,7 +388,16 @@ export const RunStatusSchema = z.object({
   state: RunEnvStateSchema,
   services: z.array(RunServiceStatusSchema).default([]),
   /** The commit each repository runs at (known once the run worktrees exist). */
-  sources: z.array(z.object({ repoId: z.uuid(), commit: z.string().max(64).nullable() })).optional(),
+  sources: z
+    .array(
+      z.object({
+        repoId: z.uuid(),
+        commit: z.string().max(64).nullable(),
+        /** Why it runs at that commit (absent: a manual environment or an older runner). */
+        reason: RunSourceReasonSchema.optional(),
+      }),
+    )
+    .optional(),
   /** What it is doing right now ("npm ci", "waiting for api"). */
   activity: z.string().max(300).optional(),
   error: z.string().max(4000).optional(),
@@ -402,6 +457,8 @@ export const RunSourceDtoSchema = z.object({
   repoName: z.string(),
   branch: z.string(),
   commit: z.string().nullable(),
+  /** Why it runs at that commit; absent (never null) when unknown. */
+  reason: RunSourceReasonSchema.optional(),
 });
 export type RunSourceDto = z.infer<typeof RunSourceDtoSchema>;
 

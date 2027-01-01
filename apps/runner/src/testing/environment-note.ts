@@ -1,10 +1,15 @@
-import { formatCommandLine, type ShiftEnvironment } from '@aom/shared';
+import {
+  formatCommandLine,
+  type RunSourceReason,
+  runSourceReasonText,
+  type ShiftEnvironment,
+} from '@aom/shared';
 import { targetHosts } from './remote-target.ts';
 
 /** What the runner knows of the environment right now (`RunManager.testEnvironment`). */
 export interface EnvironmentView {
   state: string;
-  sources: Array<{ name: string; branch: string; commit: string | null }>;
+  sources: Array<{ name: string; branch: string; commit: string | null; reason?: RunSourceReason }>;
   services: Array<{
     name: string;
     state: string;
@@ -14,6 +19,9 @@ export interface EnvironmentView {
   /** This environment's own web and API URLs (set in the tester's shell as BASE_URL and API_URL). */
   urls?: { baseUrl: string | null; apiUrl: string | null };
 }
+
+const sourceLine = (name: string, commit: string | null, reason: RunSourceReason): string =>
+  `- ${name}: ${commit?.slice(0, 10) ?? '?'} (${runSourceReasonText(reason)})`;
 
 /**
  * The "Environment" section of a tester's instructions (docs/design/run-and-integration-tests.md 4.4): where the app runs,
@@ -26,9 +34,18 @@ export function environmentNote(env: ShiftEnvironment, view?: EnvironmentView | 
     lines.push(
       "The runner started this card's branch (rebased onto its base branch) on this workstation, and it is running now. It is stopped when you give your verdict.",
     );
+    // Each repository with the commit it runs at and why (a submodule of the card's repository runs at its pin).
     if (view) {
       for (const s of view.sources)
-        lines.push(`- ${s.name}: branch ${s.branch} @ ${s.commit?.slice(0, 10) ?? '?'}`);
+        lines.push(
+          s.reason
+            ? sourceLine(s.name, s.commit, s.reason)
+            : `- ${s.name}: branch ${s.branch} @ ${s.commit?.slice(0, 10) ?? '?'}`,
+        );
+    } else {
+      for (const s of env.sources ?? []) if (s.reason) lines.push(sourceLine(s.name, s.commit, s.reason));
+    }
+    if (view) {
       for (const svc of view.services)
         lines.push(
           `- service ${svc.name} (${svc.state}${svc.health === 'passing' ? ', health ok' : ''}): ${

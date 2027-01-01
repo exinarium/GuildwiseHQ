@@ -351,6 +351,57 @@ describe('provisioning a test environment (local mode)', () => {
     expect(frame.payload.rebaseCard.cardWorktreePath).toMatch(/^\/work\/TOY-/);
   });
 
+  it('names the card repository in run.start (with and without the rebase) and keeps the commit and reason of every repository', async () => {
+    await setSettings();
+    await hireTeam(w);
+    const card = await cardAtTest('Pinned');
+    // reviewed: no rebase, but the runner still needs the card repository to resolve submodule pins
+    expect((await cardRow(card.id)).reviewed_sha).toBeTruthy();
+    await dispatcher().run();
+    const env = await envOf(card.id);
+    const frame = (await r.waitFor(
+      'command',
+      (f) => f.command === 'run.start' && f.payload.envId === env.id,
+    )) as any;
+    expect(frame.payload.rebaseCard).toBeUndefined();
+    expect(frame.payload.cardRepo).toEqual({ repoId: w.repoId, baseBranch: 'main' });
+    // the first reason is what an older runner really does
+    expect(env.sources).toEqual([
+      { repoId: w.repoId, branch: expect.any(String), commit: null, reason: { kind: 'card_branch' } },
+    ]);
+
+    // a newer runner reports the commit and its reason; the server keeps both
+    const reason = { kind: 'pinned', byRepoId: w.repoId, byRepoName: 'cloud', path: 'core' };
+    await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: 'abc1234', reason }] });
+    expect((await envOf(card.id)).sources[0]).toMatchObject({ commit: 'abc1234', reason });
+    const dto = (await call('GET', `/api/runs/${env.id}`)).environment;
+    expect(dto.sources[0]).toMatchObject({ repoId: w.repoId, commit: 'abc1234', reason });
+
+    // an older runner's status (no reason) keeps the reason the server knows
+    await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: 'abc1234' }] });
+    expect((await envOf(card.id)).sources[0].reason).toEqual(reason);
+
+    // the tester's brief lists the same commit and reason
+    await dispatcher().run();
+    const start = await p.next('Tess');
+    expect(start.brief.environment?.sources).toEqual([
+      { name: expect.any(String), commit: 'abc1234', reason },
+    ]);
+
+    // with the rebase, too
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [card.id]);
+    const hand = await cardAtTest('Hand moved pinned');
+    await q(`UPDATE cards SET reviewed_sha=NULL WHERE id=$1`, [hand.id]);
+    await dispatcher().run();
+    const env2 = await envOf(hand.id);
+    const frame2 = (await r.waitFor(
+      'command',
+      (f) => f.command === 'run.start' && f.payload.envId === env2.id,
+    )) as any;
+    expect(frame2.payload.rebaseCard).toMatchObject({ repoId: w.repoId });
+    expect(frame2.payload.cardRepo).toEqual({ repoId: w.repoId, baseBranch: 'main' });
+  });
+
   it('replays a saved plan with no DevOps request', async () => {
     await setSettings();
     await hireTeam(w);

@@ -15,6 +15,8 @@ import {
   isLiveRunState,
   isSuiteCard,
   type RunnerToServerOf,
+  type RunSourceReason,
+  RunSourceSchema,
   type RunStartAnswer,
   type RunStartPayload,
   RunStopProblemSchema,
@@ -33,6 +35,7 @@ import {
   type WorkflowCardView,
   workflowHasIntegrationGuard,
 } from '@aom/shared';
+import { z } from 'zod';
 import { loadWorkflowById, resolveWorkflow, type WorkflowVersionRow } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
@@ -154,13 +157,41 @@ export async function shiftEnvironmentFor(
   if (settings.mode === 'remote') return remoteEnvironment(db, card.project_id, settings);
   const env = await one(
     db,
-    `SELECT e.id FROM run_environments e
+    `SELECT e.id, e.sources FROM run_environments e
       WHERE e.card_id=$1 AND e.purpose='test' AND e.verdict_at IS NULL AND e.state='healthy' AND e.workstation_id=$2
       ORDER BY e.created_at DESC LIMIT 1`,
     [card.id, workstationId],
   );
   if (!env) return undefined;
-  return { mode: 'local', envId: env.id, suites: testerSuites(settings), flakyRetry: settings.flakyRetry };
+  const sources = await environmentSources(db, env.sources);
+  return {
+    mode: 'local',
+    envId: env.id,
+    suites: testerSuites(settings),
+    flakyRetry: settings.flakyRetry,
+    ...(sources.length ? { sources } : {}),
+  };
+}
+
+/** Each repository of an environment by name, the commit it runs at and why (what the tester's note lists). */
+async function environmentSources(
+  db: Queryable,
+  stored: unknown,
+): Promise<NonNullable<ShiftEnvironment['sources']>> {
+  const parsed = z.array(RunSourceSchema).safeParse(stored ?? []);
+  if (!parsed.success || !parsed.data.length) return [];
+  const names = new Map(
+    (
+      await rows(db, 'SELECT id, name FROM project_repos WHERE id = ANY($1::uuid[])', [
+        parsed.data.map((s) => s.repoId),
+      ])
+    ).map((r) => [r.id as string, r.name as string]),
+  );
+  return parsed.data.slice(0, 20).map((s) => ({
+    name: names.get(s.repoId) ?? s.branch,
+    commit: s.commit ?? null,
+    ...(s.reason ? { reason: s.reason } : {}),
+  }));
 }
 
 // --------------------------------------------------------------------------------------- provisioning
@@ -526,7 +557,16 @@ async function startTestRunInner(
     branch: (r.id === cardRepo.id ? cardBranch : (r.working_branch ?? project.working_branch)) as string,
   }));
   const wanted = settings.services;
-  const sourcesJson = sources.map((s) => ({ repoId: s.repo.id, branch: s.branch, commit: null }));
+  // The first reasons are what an older runner really does; a newer one replaces them for a submodule of the card's
+  // repository, which runs at the commit the card's commit pins.
+  const sourcesJson = sources.map((s) => ({
+    repoId: s.repo.id,
+    branch: s.branch,
+    commit: null,
+    reason: (s.repo.id === cardRepo.id
+      ? { kind: 'card_branch' }
+      : { kind: 'working_branch', branch: s.branch }) satisfies RunSourceReason,
+  }));
   const key = branchKey(sources.map((s) => ({ repoId: s.repo.id, branch: s.branch })));
 
   const { replay, planRow } = opts.forceDevops
@@ -680,6 +720,10 @@ async function startTestRunInner(
             ...(postAs ? { postAs } : {}),
           },
         }),
+    cardRepo: {
+      repoId: cardRepo.id,
+      baseBranch: (cardRepo.working_branch ?? project.working_branch) as string,
+    },
     ...(replay ? { replay: { ...replay, plan: expandEnvId(replay.plan, envId) } } : {}),
   };
   await enqueueRunnerCommand(tx, ws.id, 'run.start', payload);

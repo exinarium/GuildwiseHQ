@@ -26,6 +26,7 @@ import {
   type RunRestartPayload,
   type RunSettingsResponse,
   RunSettingsSchema,
+  type RunSourceReason,
   RunStartAnswerSchema,
   type RunStartPayload,
   type RunStatus,
@@ -149,14 +150,21 @@ async function toDto(
     purpose: r.purpose,
     cardId: r.card_id ?? null,
     cardRef: r.card_ref ?? null,
-    sources: ((r.sources ?? []) as Array<{ repoId: string; branch: string; commit?: string | null }>).map(
-      (s) => ({
-        repoId: s.repoId,
-        repoName: names[s.repoId] ?? 'repository',
-        branch: s.branch,
-        commit: s.commit ?? null,
-      }),
-    ),
+    sources: (
+      (r.sources ?? []) as Array<{
+        repoId: string;
+        branch: string;
+        commit?: string | null;
+        reason?: RunSourceReason;
+      }>
+    ).map((s) => ({
+      repoId: s.repoId,
+      repoName: names[s.repoId] ?? 'repository',
+      branch: s.branch,
+      commit: s.commit ?? null,
+      // Absent, never null, when unknown (manual environments, older rows).
+      ...(s.reason ? { reason: s.reason } : {}),
+    })),
     services: r.services ?? [],
     state: r.state,
     servicesStatus: r.services_status ?? [],
@@ -1243,11 +1251,21 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
     // The server's `stopping` wins over late reports of a running state.
     const state = stopping && msg.state !== 'stopped' && msg.state !== 'failed' ? 'stopping' : msg.state;
     const sources = (
-      (r.sources ?? []) as Array<{ repoId: string; branch: string; commit: string | null }>
-    ).map((s) => ({
-      ...s,
-      commit: msg.sources?.find((x) => x.repoId === s.repoId)?.commit ?? s.commit ?? null,
-    }));
+      (r.sources ?? []) as Array<{
+        repoId: string;
+        branch: string;
+        commit: string | null;
+        reason?: RunSourceReason;
+      }>
+    ).map((s) => {
+      const reported = msg.sources?.find((x) => x.repoId === s.repoId);
+      const reason = reported?.reason ?? s.reason;
+      return {
+        ...s,
+        commit: reported?.commit ?? s.commit ?? null,
+        ...(reason ? { reason } : {}),
+      };
+    });
     const terminal = state === 'stopped' || state === 'failed';
     await exec(
       tx,

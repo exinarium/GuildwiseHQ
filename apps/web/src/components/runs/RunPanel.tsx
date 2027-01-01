@@ -6,6 +6,7 @@ import {
   type RunEnvState,
   type RunServiceState,
   runDockerLine,
+  runSourceReasonText,
   stopCauseText,
   stopProblemText,
 } from '@aom/shared';
@@ -408,12 +409,25 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
         )}
 
         <ul className="text-xs text-muted" data-testid="run-commits">
-          {env.sources.map((s) => (
-            <li key={s.repoId}>
-              {s.repoName}: <span className="font-mono">{s.branch}</span> at{' '}
-              <span className="font-mono">{short(s.commit)}</span>
-            </li>
-          ))}
+          {env.sources.map((s) => {
+            // A submodule of the card's repository runs at its pin, not at its branch: the branch is not shown.
+            const pinned = s.reason?.kind === 'pinned' || s.reason?.kind === 'pin_changed';
+            return (
+              <li key={s.repoId}>
+                {s.repoName}:{' '}
+                {pinned ? null : (
+                  <>
+                    <span className="font-mono">{s.branch}</span>{' '}
+                  </>
+                )}
+                at{' '}
+                <span className="font-mono" title={s.commit ?? undefined}>
+                  {short(s.commit)}
+                </span>
+                {s.reason && <span data-testid="run-commit-reason"> · {runSourceReasonText(s.reason)}</span>}
+              </li>
+            );
+          })}
         </ul>
 
         {dockerLine && (
