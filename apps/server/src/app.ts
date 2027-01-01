@@ -8,6 +8,7 @@ import {
   isLoopbackHost,
   RUNNER_SUBPROTOCOL,
   STORAGE_DELETE_CAPABILITY,
+  STORAGE_READ_CAPABILITY,
   type StorageKind,
 } from '@aom/shared';
 import cookie from '@fastify/cookie';
@@ -202,6 +203,7 @@ import { SessionTurns } from './sessions/turns.ts';
 import { SimulationHostImpl } from './simulation/host.ts';
 import { DirectUploads } from './storage-relay/direct.ts';
 import { StorageRelay } from './storage-relay/hub.ts';
+import { StorageReadRelay } from './storage-relay/read.ts';
 import { describeTrustProxy, fastifyTrustProxy, trustProxyWarning } from './trust-proxy.ts';
 import { createVideoDestinationClient, type VideoDestinationClient } from './video/destinations.ts';
 import { videoMediaRoutes } from './video/media-url.ts';
@@ -870,6 +872,30 @@ export async function createApp(config: Config, opts: BuildOptions = {}): Promis
     log: (entry) => ctx.log.info({ storage: entry }, 'storage write'),
     // Connection, kind, submission, a hash of the path, outcome and duration: never the path (it can hold client names).
     logDelete: (entry) => ctx.log.info({ storage: { op: 'delete', ...entry } }, 'storage delete'),
+    now: () => ctx.clock.now().getTime(),
+  });
+  ctx.services.storageRead = new StorageReadRelay({
+    lookup: async (orgId, connectionId) => {
+      const r = await one<{ kind: StorageKind; workstation_id: string }>(
+        ctx.pool,
+        `SELECT kind, workstation_id FROM storage_connections WHERE id=$1 AND org_id=$2 AND status='active'`,
+        [connectionId, orgId],
+      );
+      return r ? { kind: r.kind, workstationId: r.workstation_id } : undefined;
+    },
+    isOnline: (ws) => ctx.services.runners.isOnline(ws),
+    supportsRead: async (ws) => {
+      const r = await one<{ capabilities: string[] }>(
+        ctx.pool,
+        'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
+        [ws],
+      );
+      return !!r?.capabilities?.includes(STORAGE_READ_CAPABILITY);
+    },
+    send: (ws, type, payload) =>
+      ctx.services.runners.send(ws, type as 'storage.read.open', payload as never, ctx.clock.now()),
+    // Connection, purpose, size, outcome and duration only: never a path, a name or content.
+    log: (entry) => ctx.log.info({ storage: { op: 'read', ...entry } }, 'storage read'),
     now: () => ctx.clock.now().getTime(),
   });
   ctx.services.direct = new DirectUploads({
