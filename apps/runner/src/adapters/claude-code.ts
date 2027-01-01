@@ -114,6 +114,7 @@ import {
   pathLimitedEnforcement,
   scopedLauncherFor,
 } from '../sandbox/path-limited.ts';
+import { foldWriteProbe, leakMessage, type WriteProbeResult } from '../sandbox/write-probe.ts';
 import { type WriteScope, writeScopeFor } from '../sandbox/write-scope.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
 import { lookupBin } from './bin-lookup.ts';
@@ -1187,7 +1188,21 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   /** Effective OS-sandbox state of this runtime (see `sandboxState`). */
   sandboxStatus(): SandboxState {
-    return sandboxState(this.cfg, this.host.platform, this.host.pathVar);
+    return foldWriteProbe(
+      sandboxState(this.cfg, this.host.platform, this.host.pathVar),
+      this.writeProbe,
+      this.cfg.sandbox === 'best_effort' && this.cfg.allowUnsandboxed === true,
+    );
+  }
+
+  /** The last write probe result of this runtime's box (`sandbox/write-probe.ts`): a leak folds into `sandboxStatus`. */
+  private writeProbe: WriteProbeResult | undefined;
+
+  recordWriteProbe(r: WriteProbeResult): void {
+    if (r.state === 'leaked') process.stderr.write(`WARN sandbox: ${leakMessage(r)}\n`);
+    else if (r.state === 'failed')
+      process.stderr.write(`WARN sandbox: the write probe could not run: ${r.reason}\n`);
+    this.writeProbe = r;
   }
 
   /**
