@@ -125,6 +125,11 @@ export const cardEvents = [
       overflow: z.boolean(),
       /** The Claude account the shift runs on; absent = main. */
       accountKey: AccountKeySchema.optional(),
+      /**
+       * A stand-in (nobody of the stage's role is on the project): the agent works this shift as that role, with its
+       * instructions and permissions. Absent: the agent's own role.
+       */
+      actingRole: z.string().min(1).max(64).optional(),
       worktree: z
         .object({
           repoId: Id,

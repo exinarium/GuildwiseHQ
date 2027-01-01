@@ -1,4 +1,3 @@
-import { projectHiredRoles } from '../dispatcher/staffing.ts';
 import { randomUUID } from 'node:crypto';
 import {
   type CreateCardRequest,
@@ -28,6 +27,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from '../dispatcher/ba-agent-sql.ts';
+import { projectHiredRoles } from '../dispatcher/staffing.ts';
 import { cardOutsideOf } from '../runner-gateway/brief.ts';
 import { copyBacklogLinksIn } from './backlog.ts';
 import { needsRepoScoping, resolveRepo } from './card-repo.ts';

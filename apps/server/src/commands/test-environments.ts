@@ -1280,7 +1280,9 @@ export async function recordSuiteResult(
     if (!card || card.claim_shift_id !== shift.id)
       return [false, undefined, 'this shift no longer holds the claim on the card'];
     const agent = await one(tx, 'SELECT role_key FROM agents WHERE id=$1', [shift.agent_id]);
-    if (agent?.role_key !== 'tester') return [false, undefined, 'only a tester reports suites'];
+    // A stand-in testing for a missing tester (shifts.acting_role) reports suites as the tester.
+    if (((shift.acting_role as string | null) ?? agent?.role_key) !== 'tester')
+      return [false, undefined, 'only a tester reports suites'];
     const project = (await one(tx, 'SELECT * FROM projects WHERE id=$1', [card.project_id])) as Row;
     const settings = integrationTestsOf(project);
     const unit = unitSuites(settings, card.repo_id ?? null).find(

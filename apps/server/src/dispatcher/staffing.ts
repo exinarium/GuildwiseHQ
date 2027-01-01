@@ -1,17 +1,20 @@
 import {
   designStepPossible,
   getStage,
+  resolveOutcome,
   SKIPPED_WITHOUT,
   skipInactive,
   streamId,
+  type WorkflowCardView,
+  type WorkflowDefinition,
   workabilityNobodyText,
 } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { type Queryable, type Row, rows } from '../db/sql.ts';
-import { closeDeskNotice, upsertDeskNotice } from '../delivery/notices.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { closeDeskNotice, upsertDeskNotice } from '../delivery/notices.ts';
 import { eligibility } from './candidates.ts';
 
 /**
@@ -37,6 +40,47 @@ export async function projectHiredRoles(
     [orgId, projectId],
   );
   return new Set(r.map((x) => x.role_key as string));
+}
+
+/**
+ * The design decision at the move into the design stage, with the project's crew as it is now (never stored): without
+ * an architect a card skips the design; with one hired since a card was filed without one, the card gets the design the
+ * project's default gives it. Returns the designNeeded the move should use, or null to keep the card's own.
+ * Investigation-only cards are never changed.
+ */
+export async function designNeededAtMove(
+  db: Queryable,
+  card: Row,
+  def: WorkflowDefinition,
+  project: Row | null | undefined,
+  view: WorkflowCardView,
+  outcomeId: string,
+): Promise<boolean | null> {
+  if (card.investigation_only === true) return null;
+  const entersDesign = (designNeeded: boolean): boolean => {
+    try {
+      const to = resolveOutcome(def, { ...view, designNeeded }, card.stage, outcomeId).toStage;
+      return getStage(def, to)?.when?.field === 'designNeeded';
+    } catch {
+      return false;
+    }
+  };
+  // Only the move that decides: with the design on, the card would enter the design stage now.
+  if (!entersDesign(true)) return null;
+  const hasArchitect = designStepPossible(await projectHiredRoles(db, card.org_id, card.project_id));
+  if (!hasArchitect) return card.design_needed === true ? false : null;
+  if (card.design_needed === true) return null;
+  // Filed while nobody of the project was an architect (no architect who may work it was on the team then).
+  const filedWithout = await rows(
+    db,
+    `SELECT 1 FROM agents WHERE org_id=$1 AND role_key='architect' AND hired_at <= $3
+        AND (retired_at IS NULL OR retired_at > $3)
+        AND (allowed_project_ids IS NULL OR $2::uuid = ANY (allowed_project_ids)) LIMIT 1`,
+    [card.org_id, card.project_id, card.created_at],
+  );
+  if (filedWithout.length > 0) return null;
+  const wanted = def.defaults?.designNeeded ?? project?.design_step === true;
+  return wanted ? true : null;
 }
 
 const roleClause = (): string =>

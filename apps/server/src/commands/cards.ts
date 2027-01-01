@@ -1,4 +1,3 @@
-import { projectHiredRoles } from '../dispatcher/staffing.ts';
 import { randomUUID } from 'node:crypto';
 import {
   type Actor,
@@ -36,6 +35,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
+import { projectHiredRoles } from '../dispatcher/staffing.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';

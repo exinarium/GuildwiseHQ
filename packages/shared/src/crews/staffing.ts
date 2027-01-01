@@ -1,5 +1,5 @@
 import { getBuiltinRole } from '../roles/builtin.ts';
-import { type WorkflowCardView } from '../workflows/resolve.ts';
+import type { WorkflowCardView } from '../workflows/resolve.ts';
 import type { Stage, WorkflowDefinition } from '../workflows/schema.ts';
 import { simulatePath } from '../workflows/simulate.ts';
 import type { CrewPreset } from './index.ts';
@@ -76,6 +76,20 @@ export function whoTakes(
   builtInDerived: boolean,
 ): Taker | null {
   return claimChain(stage, builtInDerived).find((t) => hired.has(t.role)) ?? null;
+}
+
+/**
+ * The role an agent of role `agentRole` works a claimed step as: the stage role when the agent holds it as a stand-in
+ * (STAND_INS), else null (its own role, or the stage's declared fallback, which keeps working as itself). A tests-only
+ * build (worked by the tester as its own role) never has an acting role.
+ */
+export function actingRoleFor(
+  stage: Pick<Stage, 'claimRole' | 'fallbackRole'>,
+  agentRole: string,
+  testsOnlyBuild = false,
+): string | null {
+  if (testsOnlyBuild) return null;
+  return claimChain(stage, true).find((t) => t.role === agentRole)?.actsAs ?? null;
 }
 
 /** A design step can run: an architect is on the project. */

@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { agentView, candidateCards } from '../src/dispatcher/candidates.ts';
+import { claim } from '../src/dispatcher/claim.ts';
 import { refreshUnstaffedNotices, staffingPass, unstaffedStepKey } from '../src/dispatcher/staffing.ts';
+import { buildBrief } from '../src/runner-gateway/brief.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { resetLean } from './helpers/lean.ts';
@@ -86,20 +88,98 @@ describe('a small crew carries its cards', () => {
 
   it('the builder of a card never reviews or tests it', async () => {
     await solo();
-    // A builder who also reviews: hired as a reviewer under the same agent is impossible, so turn Rex into its builder.
     const card = await w.card({ title: 'Own work' });
-    const rex = (await q(`SELECT id FROM agents WHERE name='Rex'`))[0] as { id: string };
-    await q(
-      `INSERT INTO shifts (id, card_id, agent_id, stage, kind, status, started_at, org_id)
-       SELECT gen_random_uuid(), c.id, $2, 'build', 'card', 'ended', now(), c.org_id FROM cards c WHERE c.id=$1`,
-      [card.id, rex.id],
-    ).catch(() => undefined);
     await q(
       `UPDATE cards SET stage='test', status='queued', claim_id=NULL, test_deploy_state='skipped' WHERE id=$1`,
       [card.id],
     );
-    const built = await q(`SELECT 1 FROM shifts WHERE card_id=$1 AND agent_id=$2`, [card.id, rex.id]);
-    if (built.length) expect(await candidatesOf('Rex')).not.toContain(card.id);
+    expect(await candidatesOf('Rex')).toContain(card.id);
+    // Rex worked the card's build stage: it may no longer test it.
+    await q(
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at)
+       SELECT gen_random_uuid(), a.org_id, a.id, a.workstation_id, $1, 'card', 'build', 'ended', a.runtime, a.model, false, now()
+         FROM agents a WHERE a.name='Rex'`,
+      [card.id],
+    );
+    expect(await candidatesOf('Rex')).not.toContain(card.id);
+  });
+
+  it('a stand-in works the step as the stage role; a declared fallback keeps its own role', async () => {
+    await solo();
+    const card = await w.card({ title: 'Stand-in brief' });
+    await q(
+      `UPDATE cards SET stage='test', status='queued', claim_id=NULL, test_deploy_state='skipped' WHERE id=$1`,
+      [card.id],
+    );
+    const rex = (await q(`SELECT id FROM agents WHERE name='Rex'`))[0] as { id: string };
+    const got = await claim(w.t.app.ctx, { cardId: card.id, agentId: rex.id, expectedStage: 'test' });
+    expect(got).not.toBeNull();
+    const shift = (await q('SELECT * FROM shifts WHERE id=$1', [got!.shiftId]))[0] as Record<string, any>;
+    expect(shift.acting_role).toBe('tester');
+    const brief = await buildBrief(w.t.app.ctx, shift);
+    expect(brief?.role.key).toBe('tester');
+    const said = await q(
+      `SELECT m.body FROM thread_messages m JOIN threads t ON t.id = m.thread_id WHERE t.card_id=$1`,
+      [card.id],
+    );
+    expect(said.map((m) => m.body).join('\n')).toContain('works the test step as the tester');
+    const { actingAgentRow } = await import('../src/runner-gateway/brief.ts');
+    const acting = await actingAgentRow(
+      w.t.app.ctx.pool,
+      shift,
+      (await q(`SELECT * FROM agents WHERE name='Rex'`))[0]!,
+    );
+    expect(acting.permissions).toMatchObject({ browser: true });
+  });
+
+  it('the design is decided at the move into Investigate with the crew as it is then', async () => {
+    await solo();
+    const card = await w.card({ title: 'Designed later' });
+    expect(card).toMatchObject({ designNeeded: false });
+    const { designNeededAtMove } = await import('../src/dispatcher/staffing.ts');
+    const { loadWorkflowById } = await import('../src/catalogue/loader.ts');
+    const { workflowView } = await import('../src/commands/cards.ts');
+    const row = await cardRow(card.id);
+    const wf = (await loadWorkflowById(w.t.app.ctx.pool, row.workflow_version_id))!;
+    const planning = wf.definition.stages.find((s) => s.id === 'planning')!;
+    const done = planning.outcomes.find((o) => o.kind === 'success')!;
+    const at = { ...row, stage: 'planning' };
+    // No architect: the card keeps no design.
+    expect(
+      await designNeededAtMove(
+        w.t.app.ctx.pool,
+        at,
+        wf.definition,
+        { design_step: true },
+        workflowView(at),
+        done.id,
+      ),
+    ).toBeNull();
+    // An architect hired since the card was filed: it gets the design.
+    await q(`UPDATE cards SET created_at = now() - interval '1 hour' WHERE id=$1`, [card.id]);
+    await w.hire('Ari', 'architect', 'senior');
+    const later = { ...(await cardRow(card.id)), stage: 'planning' };
+    expect(
+      await designNeededAtMove(
+        w.t.app.ctx.pool,
+        later,
+        wf.definition,
+        { design_step: true },
+        workflowView(later),
+        done.id,
+      ),
+    ).toBe(true);
+    // Investigation-only cards are never changed.
+    expect(
+      await designNeededAtMove(
+        w.t.app.ctx.pool,
+        { ...later, investigation_only: true },
+        wf.definition,
+        { design_step: true },
+        workflowView(later),
+        done.id,
+      ),
+    ).toBeNull();
   });
 
   it('one Desk notice per project while a card waits for a role nobody has, closed when hired', async () => {

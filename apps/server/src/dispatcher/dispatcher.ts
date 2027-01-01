@@ -1,4 +1,3 @@
-import { staffingPass } from './staffing.ts';
 import { UNLIMITED_SHIFTS } from '@aom/shared';
 import pg from 'pg';
 import { bootstrapPass } from '../bootstrap/pass.ts';
@@ -45,6 +44,7 @@ import { orderGatePass } from './order-gate.ts';
 import { phasePass } from './phases.ts';
 import { blockedQuestionPass, questionPass } from './questions.ts';
 import { regressionLoopPass } from './regression-loop.ts';
+import { staffingPass } from './staffing.ts';
 import { reservedPass } from './waiting-work.ts';
 
 /** Events that make a dispatch pass worthwhile (docs/ARCHITECTURE.md section 9.1). */

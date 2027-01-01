@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  actingRoleFor,
   BUILT_WITH_OPTIONS,
   CREW_PRESETS,
   claimChain,
@@ -165,5 +166,19 @@ describe('plan line', () => {
     expect(line('solo', 'no-code-research')).toBe(
       'Solo builder: no researcher or fact checker, so the BA researches and the reviewer checks the facts.',
     );
+  });
+});
+
+describe('acting role', () => {
+  it('a stand-in works as the stage role; own role and declared fallback keep their own', () => {
+    expect(actingRoleFor({ claimRole: 'tester' }, 'reviewer')).toBe('tester');
+    expect(actingRoleFor({ claimRole: 'planner', fallbackRole: 'architect' }, 'ba')).toBe('planner');
+    expect(actingRoleFor({ claimRole: 'planner', fallbackRole: 'architect' }, 'architect')).toBeNull();
+    expect(actingRoleFor({ claimRole: 'tester' }, 'tester')).toBeNull();
+    expect(actingRoleFor({ claimRole: 'writer' }, 'builder')).toBe('writer');
+  });
+
+  it('a tests-only build has no acting role', () => {
+    expect(actingRoleFor({ claimRole: 'builder' }, 'tester', true)).toBeNull();
   });
 });
