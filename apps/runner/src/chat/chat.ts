@@ -12,6 +12,7 @@ import {
   DEFAULT_DEVOPS_ACCESS,
   DELEGATE_RPC,
   type DevOpsAccess,
+  dedupeStandingOrders,
   type IpcReportRequest,
   type IpcReportResponse,
   type IpcRpcRequest,
@@ -1610,6 +1611,8 @@ export class ChatManager {
     const chatVaults = devops ? [] : chatVaultsOf(msg.context);
     const vaultCtxs = chatVaults.length ? await readVaultContexts(paths.vaults, chatVaults) : [];
     const vaultCtx = mergeVaultContexts(vaultCtxs);
+    // Each standing order once: the vault file copies the ledger, and the ledger copy wins.
+    const orders = dedupeStandingOrders(vaultCtx?.standingOrders ?? [], msg.context.standingOrders ?? []);
     const vaultFolder: ReadableFolder[] = vaultCtxs.map((c) => ({
       name: c.kind === 'org' ? 'organization' : 'project',
       path: c.addDir,
@@ -1659,7 +1662,7 @@ export class ChatManager {
       ) ?? [];
     const instructionsMarkdown = `${signIn ? `${signIn}\n` : ''}${graphNote}${capIndex ? `${capIndex}\n\n` : ''}${note ? `${note}\n\n` : ''}${playbookNote(msg.playbookGrants) ? `${playbookNote(msg.playbookGrants)}\n\n` : ''}${renderChatInstructions(
       msg.agent,
-      msg.context,
+      msg.context.standingOrders ? { ...msg.context, standingOrders: orders.ledger } : msg.context,
       {
         jiraSkill: await this.jiraSkill(msg),
         readFolders: folders,
@@ -1669,7 +1672,7 @@ export class ChatManager {
         ...(chatVaults.length
           ? {
               vault: vaultCtx
-                ? { projectDoc: vaultCtx.projectDoc, standingOrders: vaultCtx.standingOrders }
+                ? { projectDoc: vaultCtx.projectDoc, standingOrders: orders.vault }
                 : { missing: true },
             }
           : {}),
