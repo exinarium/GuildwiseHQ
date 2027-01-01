@@ -148,6 +148,12 @@ describe('review mode', () => {
     const desk = (await q('SELECT * FROM desk_items WHERE id=$1', [m.desk_item_id])) as any[];
     expect(JSON.stringify(desk)).not.toContain(ADDRESS);
     expect(JSON.stringify(desk)).not.toContain('Jane');
+    // the Desk list gives the web the message id it loads the preview from, and nothing of the address or answers
+    const item = (await ok<any>(pf.api('GET', '/api/desk'))).items.find((i: any) => i.id === m.desk_item_id);
+    expect(item.subkind).toBe('journey_message_review');
+    expect(item.data).toEqual({ messageId: m.id, instanceId: r.inst.id, stepId: 'thanks' });
+    expect(JSON.stringify(item)).not.toContain(ADDRESS);
+    expect(JSON.stringify(item)).not.toContain('Jane');
     const p = await ok<any>(pf.api('GET', `/api/journey-messages/${m.id}`));
     expect(p.maskedTo).toBe('j***@e***.com');
     expect(JSON.stringify(p)).not.toContain(ADDRESS);

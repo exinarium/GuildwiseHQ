@@ -294,8 +294,11 @@ const JOURNEY_DESK_SUBKINDS = new Set([
   // Runner offline: the secure link was sent / could not be sent (strings only, never an email address).
   'form_offline_link',
   'form_offline_hold_expired',
+  // A Send a message step in review mode: the message id only; the Desk loads the preview from its own route.
+  'journey_message_review',
 ]);
 const JOURNEY_DATA_KEYS = [
+  'messageId',
   'waitId',
   'instanceId',
   'recordId',

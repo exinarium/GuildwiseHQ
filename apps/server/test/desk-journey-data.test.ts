@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DeskItemDtoSchema } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
-import { toDeskDto } from '../src/queries/desk.ts';
+import { dismissOnlyCloses, toDeskDto } from '../src/queries/desk.ts';
 
 // No database: the desk row is built by hand, as the desk query returns it.
 const row = (subkind: string, data: Record<string, unknown> | null) => ({
@@ -76,6 +76,32 @@ describe('desk DTO of journey items', () => {
       stepId: 's',
       waitKind: 'duration',
     });
+  });
+
+  it('a message review item keeps the message it loads, sends or stops, and passes the response schema', () => {
+    const messageId = randomUUID();
+    const stored = { messageId, instanceId, stepId: 'thank-you', to: 'jane@example.com', text: 'Hello' };
+    const out = dto(row('journey_message_review', stored));
+    expect(out.data).toEqual({ messageId, instanceId, stepId: 'thank-you' });
+    const parsed = DeskItemDtoSchema.safeParse(out);
+    expect(parsed.success ? parsed.data.data : parsed.error).toEqual({
+      messageId,
+      instanceId,
+      stepId: 'thank-you',
+    });
+    expect(JSON.stringify(out)).not.toContain('jane@example.com');
+  });
+
+  it('a message review item needs Send or Stop: Mark all as read does not close it', () => {
+    expect(dismissOnlyCloses(row('journey_message_review', { messageId: randomUUID() }))).toBe(false);
+  });
+
+  it('message limit and unknown notices carry no data and stay dismissable', () => {
+    for (const subkind of ['journey_message_limit', 'journey_message_unknown']) {
+      const r = { ...row(subkind, null), kind: 'alert' };
+      expect(dto(r).data).toBeUndefined();
+      expect(dismissOnlyCloses(r)).toBe(true);
+    }
   });
 
   it('other items still pass on only their own data', () => {
