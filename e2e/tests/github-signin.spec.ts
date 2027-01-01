@@ -2,10 +2,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type APIRequestContext, expect, type Locator, type Page, test } from '@playwright/test';
+import { ghJsonFieldCheckSh } from '../../apps/runner/test/gh-json-fields.ts';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, E2E_DIR, paths, ROOT } from '../support/env.ts';
-import { ghJsonFieldCheckSh } from '../../apps/runner/test/gh-json-fields.ts';
 import { pairRunner, startRunner } from '../support/runner.ts';
 
 // Connect GitHub with no keys: the runner's own gh (here a stand-in that plays GitHub's device approval) signs in from
