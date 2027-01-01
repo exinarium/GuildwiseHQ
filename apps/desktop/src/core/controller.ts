@@ -42,6 +42,16 @@ import {
   safetyViewOf,
   withSafety,
 } from './safety-step.ts';
+import {
+  type CaInfo,
+  type CaRefusal,
+  httpsOrigin,
+  isExpired,
+  readCaFile,
+  type SavedCa,
+  type TlsFailure,
+} from './server-ca.ts';
+import { ServerCaError } from './server-fetch.ts';
 import type { ServiceState } from './service.ts';
 import { type FixMemory, type FixWeb, type SetupView, setupView } from './setup-steps.ts';
 import type { WindowsAdminFix } from './windows-admin.ts';
@@ -77,7 +87,51 @@ export interface ControllerState {
   windows: WinSetupView | null;
   /** Office work only is installing from the Windows problem screens (the waiting line instead of the prompt note). */
   office?: boolean;
+  /** A server whose certificate this computer does not trust: what to say and the choice to make (never a way to skip). */
+  serverCa: ServerCaView | null;
+  /** The certificate authorities saved per server (list fields only, never the certificate itself). */
+  savedCas: SavedCaView[];
 }
+
+export type ServerCaView =
+  | { state: 'untrusted' | 'expired' | 'changed'; server: string; host: string; expiredOn?: string }
+  | {
+      state: 'confirm';
+      server: string;
+      host: string;
+      subject: string;
+      validTo: string;
+      fingerprint256: string;
+    }
+  | { state: 'checking'; server: string; host: string }
+  | {
+      state: 'refused';
+      server: string;
+      host: string;
+      reason: CaRefusal | 'no-match' | 'hostname' | 'unreachable';
+      date?: string;
+    };
+
+export type SavedCaView = Pick<SavedCa, 'origin' | 'subject' | 'validTo' | 'fingerprint256'>;
+
+/** The certificate authority choice, done in the main process (the file dialog, the handshake and the store). */
+export interface ServerCaDriver {
+  /** The file dialog: null when cancelled, 'too-large' for a file over the limit (never read), else its bytes. */
+  pick(): Promise<{ bytes: Uint8Array } | 'too-large' | null>;
+  /** One handshake with the origin, with this authority or (none given) the saved one or the computer's own trust. */
+  probe(origin: string, pem?: string): Promise<'ok' | TlsFailure | 'unreachable'>;
+  list(): SavedCa[];
+  save(origin: string, ca: CaInfo): SavedCa;
+  remove(origin: string): void;
+}
+
+const day = (iso: string): string => iso.slice(0, 10);
+const viewOfSaved = (c: SavedCa): SavedCaView => ({
+  origin: c.origin,
+  subject: c.subject,
+  validTo: c.validTo,
+  fingerprint256: c.fingerprint256,
+});
 
 /** Runs Windows setup (core/windows-flow.ts); its views come back through Controller.showWindows. */
 export interface WindowsSetupDriver {
@@ -153,6 +207,8 @@ export interface ControllerDeps {
   windowsSetup?: WindowsSetupDriver;
   /** Windows: the one UAC prompt for the Windows fix ids (`Guildwise.exe --admin fix …`). */
   windowsAdmin?(ids: WindowsAdminFix[]): Promise<WinAdminOutcome>;
+  /** A server with its own certificate authority: absent in tests and builds that do not offer it. */
+  serverCa?: ServerCaDriver;
 }
 
 /** Windows setup phases after which the app goes back to "Set up". */
@@ -183,6 +239,9 @@ export class Controller {
   /** The download link's server and token, kept here only (never in the state the window gets). */
   private pending: PendingLink | null = null;
   private linkPairing = false;
+  /** The install a certificate question interrupted, and the authority chosen and waiting for a yes (never in the state). */
+  private caRetry: { server: string; code: string | undefined; origin: string } | null = null;
+  private caChosen: CaInfo | null = null;
 
   constructor(private readonly d: ControllerDeps) {
     this.state = {
@@ -201,6 +260,8 @@ export class Controller {
       involvement: INVOLVEMENT_UNKNOWN,
       devopsTooLate: false,
       windows: null,
+      serverCa: null,
+      savedCas: (d.serverCa?.list() ?? []).map(viewOfSaved),
     };
   }
 
@@ -649,6 +710,7 @@ export class Controller {
   async install(server: string, code?: string): Promise<void> {
     const input = code ? normalizePairInput(server, code) : null;
     if (this.state.phase === 'installing') return;
+    if (await this.certificateStops(input?.server ?? server, server, code)) return;
     // Windows: the setup flow (one prompt, one restart, resume), not one elevated installer run
     const win = this.d.os === 'win32' ? this.d.windowsSetup : undefined;
     if (win) {
@@ -664,7 +726,18 @@ export class Controller {
     let prepared: { command: Command; progress: string };
     try {
       prepared = await this.d.prepareInstall({ server, ...(input ? { pairingCode: input.code } : {}) });
-    } catch {
+    } catch (e) {
+      // the certificate changed between the look and the fetch: the same questions as before
+      if (e instanceof ServerCaError) {
+        this.set({ phase: 'not-installed', busy: false, install: null });
+        this.askAboutCertificate(
+          e.kind === 'untrusted' ? 'untrusted' : e.kind === 'ca-expired' ? 'expired' : 'changed',
+          input?.server ?? server,
+          server,
+          code,
+        );
+        return;
+      }
       // no network, a wrong address or a server error: nothing ran, the button stays to try again
       this.set({
         phase: 'not-installed',
@@ -700,6 +773,124 @@ export class Controller {
       // the login item is a convenience: the install itself is done
     }
     await this.refresh();
+  }
+
+  /**
+   * Before anything is fetched or run: looks at the server's certificate (every system; the Windows flow swallows errors
+   * of its own). True when the person has a certificate question to answer first. Other failures keep their messages.
+   */
+  private async certificateStops(target: string, server: string, code: string | undefined): Promise<boolean> {
+    const ca = this.d.serverCa;
+    const origin = httpsOrigin(target);
+    if (!ca || !origin) return false;
+    const saved = ca.list().find((c) => c.origin === origin);
+    if (saved && isExpired(saved, this.clock())) {
+      this.askAboutCertificate('expired', target, server, code, day(saved.validTo));
+      return true;
+    }
+    const r = await ca.probe(origin);
+    if (r !== 'untrusted') return false;
+    this.askAboutCertificate(saved ? 'changed' : 'untrusted', target, server, code);
+    return true;
+  }
+
+  private clock(): Date {
+    return new Date(this.d.now?.() ?? Date.now());
+  }
+
+  private askAboutCertificate(
+    kind: 'untrusted' | 'expired' | 'changed',
+    target: string,
+    server: string,
+    code: string | undefined,
+    expiredOn?: string,
+  ): void {
+    const origin = httpsOrigin(target) ?? target;
+    const saved = this.d.serverCa?.list().find((c) => c.origin === origin);
+    const on = expiredOn ?? (saved ? day(saved.validTo) : undefined);
+    this.caRetry = { server, code, origin };
+    this.caChosen = null;
+    this.set({
+      banner: null,
+      serverCa: {
+        state: kind,
+        server: origin,
+        host: new URL(origin).host,
+        ...(kind === 'expired' && on ? { expiredOn: on } : {}),
+      },
+    });
+  }
+
+  /** "Choose certificate file…": the file dialog, then what the file is, asked about before anything is saved. */
+  async chooseServerCa(): Promise<void> {
+    const ca = this.d.serverCa;
+    const cur = this.state.serverCa;
+    const retry = this.caRetry;
+    if (!ca || !cur || !retry || cur.state === 'confirm' || cur.state === 'checking') return;
+    const picked = await ca.pick();
+    if (!picked) return;
+    const base = { server: cur.server, host: cur.host };
+    if (picked === 'too-large')
+      return this.set({ serverCa: { state: 'refused', ...base, reason: 'too-large' } });
+    const r = readCaFile(picked.bytes, this.clock());
+    if (!r.ok) {
+      this.caChosen = null;
+      return this.set({
+        serverCa: {
+          state: 'refused',
+          ...base,
+          reason: r.reason,
+          ...(r.validTo ? { date: day(r.validTo) } : {}),
+        },
+      });
+    }
+    this.caChosen = r.ca;
+    this.set({
+      serverCa: {
+        state: 'confirm',
+        ...base,
+        subject: r.ca.subject,
+        validTo: day(r.ca.validTo),
+        fingerprint256: r.ca.fingerprint256,
+      },
+    });
+  }
+
+  /** The yes: the server must accept this authority, and only then is it saved; the install carries on. */
+  async confirmServerCa(): Promise<void> {
+    const ca = this.d.serverCa;
+    const cur = this.state.serverCa;
+    const retry = this.caRetry;
+    const chosen = this.caChosen;
+    if (!ca || cur?.state !== 'confirm' || !retry || !chosen) return;
+    const base = { server: cur.server, host: cur.host };
+    this.set({ serverCa: { state: 'checking', ...base } });
+    const r = await ca.probe(retry.origin, chosen.pem).catch(() => 'unreachable' as const);
+    if (r !== 'ok') {
+      this.caChosen = null;
+      const reason = r === 'untrusted' ? 'no-match' : r === 'hostname' ? 'hostname' : 'unreachable';
+      return this.set({ serverCa: { state: 'refused', ...base, reason } });
+    }
+    ca.save(retry.origin, chosen);
+    this.caChosen = null;
+    this.caRetry = null;
+    this.set({ serverCa: null, savedCas: ca.list().map(viewOfSaved) });
+    await this.install(retry.server, retry.code);
+  }
+
+  /** "Cancel": nothing is saved and the server stays untrusted. */
+  cancelServerCa(): void {
+    this.caChosen = null;
+    this.caRetry = null;
+    if (this.state.serverCa) this.set({ serverCa: null });
+  }
+
+  /** Removes the saved authority of one server: it is untrusted again. */
+  removeServerCa(origin: string): void {
+    const ca = this.d.serverCa;
+    if (!ca) return;
+    ca.remove(origin);
+    this.set({ savedCas: ca.list().map(viewOfSaved) });
   }
 
   /** Reads the installer's progress file every second while it runs, and once more when it ends. */

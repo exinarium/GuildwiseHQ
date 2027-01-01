@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { Readable } from 'node:stream';
 import type { DesktopArch } from '@aom/shared';
 import { app } from 'electron';
 import type { Command, OsKind } from '../core/elevate.ts';
+import { type ServerFetch, updateFetch, updateStream } from '../core/server-fetch.ts';
 import { detectLinuxPackage, linuxApply, macApply, windowsApply } from '../core/update/apply.ts';
 import { downloadUpdate, sha256OfFile } from '../core/update/download.ts';
 import { gateInstall, type Run } from '../core/update/gate.ts';
@@ -30,6 +30,8 @@ import {
 export interface UpdateHost {
   os: OsKind;
   server: () => string | null;
+  /** The fetch for the server: a saved certificate authority applies to its own server only. */
+  fetch: ServerFetch;
   run: Run;
   /** A4a's elevation (Linux package install). */
   elevate: (cmd: Command) => Promise<{ ok: boolean; refused?: boolean }>;
@@ -57,12 +59,9 @@ export function startUpdates(host: UpdateHost): { updater: Updater; applyNow: ()
     arch: arch(),
     // Linux: deb or rpm as installed; an app not installed by a package does not update itself
     ...(host.os === 'linux' ? { detectPackage: () => detectLinuxPackage(host.run) } : {}),
-    fetch: (url) => fetch(url, { redirect: 'error' }),
+    fetch: updateFetch(host.fetch),
     download: (url, file, version) =>
-      downloadUpdate(url, file, updatesDir, version, async (u) => {
-        const r = await fetch(u, { redirect: 'error' });
-        return { status: r.status, chunks: r.body ? Readable.fromWeb(r.body as never) : Readable.from([]) };
-      }),
+      downloadUpdate(url, file, updatesDir, version, updateStream(host.fetch)),
     gate: async (path, file) => {
       let target = path;
       if (host.os === 'darwin') {

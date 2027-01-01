@@ -106,6 +106,64 @@ export const linkWords = {
   },
 };
 
+/** A server with its own certificate authority (all undrawn). */
+export const caWords = {
+  untrusted: (host: string): string => `${host} uses a certificate this computer does not trust.`, // undrawn
+  untrustedBody:
+    "If your team runs this server with its own certificate authority, choose that authority's certificate file.", // undrawn
+  choose: 'Choose certificate file…', // undrawn
+  expired: (host: string, date: string): string =>
+    `The certificate authority saved for ${host} expired on ${date}. Choose its new certificate file.`, // undrawn
+  changed: (host: string): string =>
+    `${host} no longer has a certificate from the authority saved for it. Choose the certificate file of its current authority, or ask whoever runs the server.`, // undrawn
+  confirm: (host: string): string => `Trust this certificate authority for ${host} only?`, // undrawn
+  belongsTo: 'Belongs to', // undrawn
+  validUntil: 'Valid until', // undrawn
+  fingerprint: 'Fingerprint (SHA-256)', // undrawn
+  compare: 'Compare the fingerprint with the one whoever runs the server gave you.', // undrawn
+  trust: (host: string): string => `Trust for ${host}`, // undrawn
+  cancel: 'Cancel', // undrawn
+  checking: (host: string): string => `Checking ${host} with this certificate…`, // undrawn
+  refused(
+    reason:
+      | 'too-large'
+      | 'private-key'
+      | 'not-certificate'
+      | 'several'
+      | 'not-ca'
+      | 'expired'
+      | 'no-match'
+      | 'hostname'
+      | 'unreachable',
+    host: string,
+    date = '',
+  ): string {
+    switch (reason) {
+      case 'too-large':
+        return 'The file is larger than 64 KB, too large to be a certificate. Nothing was saved.'; // undrawn
+      case 'private-key':
+        return 'The file holds a private key. Choose the certificate only and keep the key secret. Nothing was saved.'; // undrawn
+      case 'not-certificate':
+        return 'The file is not a certificate. Nothing was saved.'; // undrawn
+      case 'several':
+        return "The file holds more than one certificate. Choose the file with your authority's own certificate. Nothing was saved."; // undrawn
+      case 'not-ca':
+        return "This is a server's certificate, not the certificate of an authority. Nothing was saved."; // undrawn
+      case 'expired':
+        return `This certificate expired on ${date}. Nothing was saved.`; // undrawn
+      case 'no-match':
+        return `${host}'s certificate was not issued by this authority. Nothing was saved.`; // undrawn
+      case 'hostname':
+        return `${host}'s certificate does not name ${host}. Nothing was saved.`; // undrawn
+      case 'unreachable':
+        return `${host} did not answer. Nothing was saved.`; // undrawn
+    }
+  },
+  savedTitle: 'Certificate authorities you trust', // undrawn
+  expiredMark: 'expired', // undrawn
+  remove: 'Remove', // undrawn
+};
+
 /** The six drawn step titles per system (fr-04, fr-11, prototype). */
 export function stepTitle(step: PreflightStepId, os: OsKind, organization?: string): string {
   switch (step) {

@@ -18,6 +18,7 @@ const api = {
   devopsOffer: (answer: unknown) => ipcRenderer.invoke('devops-offer', answer),
   refresh: () => ipcRenderer.invoke('refresh'),
   link: (decision: 'connect' | 'cancel') => ipcRenderer.invoke('link', decision),
+  serverCa: (action: unknown) => ipcRenderer.invoke('server-ca', action),
   windows: (action: string) => ipcRenderer.invoke('windows', action),
   update: (action: 'restart' | 'check' | 'view') => ipcRenderer.invoke('update', action),
   onUpdate(fn: (view: unknown) => void): () => void {

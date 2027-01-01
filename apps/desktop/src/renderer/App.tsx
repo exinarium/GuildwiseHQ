@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 // the web app's logo (mark and name), packed as files by Vite: the window's CSP allows no data: images
 import logoDark from '../../../web/public/brand/logo-dark.svg';
 import logoLight from '../../../web/public/brand/logo-light.svg';
-import type { ControllerState } from '../core/controller.ts';
+import type { ControllerState, SavedCaView, ServerCaView } from '../core/controller.ts';
 import type { OsKind } from '../core/elevate.ts';
 import type { InvolvementStepView } from '../core/involvement-step.ts';
 import type { LinkView } from '../core/link-pairing.ts';
@@ -12,7 +12,15 @@ import type { CheckLine, StepLine } from '../core/setup-steps.ts';
 import { stateWords } from '../core/tray-model.ts';
 import type { UpdateView } from '../core/update/updater.ts';
 import type { WinSetupView } from '../core/windows-flow.ts';
-import { connectedWords, linkWords, passkeyWords, stepTitle, updateWords, WORDS } from '../core/words.ts';
+import {
+  caWords,
+  connectedWords,
+  linkWords,
+  passkeyWords,
+  stepTitle,
+  updateWords,
+  WORDS,
+} from '../core/words.ts';
 import { type InvolvementAnswer, InvolvementChoice } from './InvolvementChoice.tsx';
 import { MaintenanceNote } from './MaintenanceNote.tsx';
 import { SafetyChoice } from './SafetyChoice.tsx';
@@ -34,6 +42,8 @@ export interface Bridge {
   pair(server: string, code: string): Promise<{ ok: boolean; detail: string } | undefined>;
   /** The answer to "Connect this computer to {host}?" for a download link. */
   link(decision: 'connect' | 'cancel'): Promise<void>;
+  /** A server with its own certificate authority: choose the file, say yes or cancel, or remove a saved one. */
+  serverCa?(action: 'choose' | 'confirm' | 'cancel' | { remove: string }): Promise<void>;
   /** The app's own update: restart into a ready one, check now, or read the current view. */
   update?(action: 'restart' | 'check' | 'view'): Promise<UpdateView | undefined>;
   onUpdate?(fn: (v: UpdateView) => void): () => void;
@@ -461,6 +471,106 @@ function WindowsSetup({ view, bridge }: { view: WinSetupView; bridge: Bridge }) 
   );
 }
 
+/** A server whose certificate this computer does not trust: the reason, and the one choice (never a way to skip). */
+export function ServerCaPanel({
+  view,
+  onAction,
+}: {
+  view: ServerCaView;
+  onAction: (a: 'choose' | 'confirm' | 'cancel') => void;
+}) {
+  if (view.state === 'checking')
+    return (
+      <p className="link" data-testid="server-ca-checking">
+        {caWords.checking(view.host)}
+      </p>
+    );
+  if (view.state === 'confirm')
+    return (
+      <div className="link link-confirm" data-testid="server-ca-confirm">
+        <p>
+          <strong>{caWords.confirm(view.host)}</strong>
+        </p>
+        <dl>
+          <dt>{caWords.belongsTo}</dt>
+          <dd>{view.subject}</dd>
+          <dt>{caWords.validUntil}</dt>
+          <dd>{view.validTo}</dd>
+          <dt>{caWords.fingerprint}</dt>
+          <dd>
+            <code>{view.fingerprint256}</code>
+          </dd>
+        </dl>
+        <p className="note">{caWords.compare}</p>
+        <button type="button" className="primary" onClick={() => onAction('confirm')}>
+          {caWords.trust(view.host)}
+        </button>
+        <button type="button" onClick={() => onAction('cancel')}>
+          {caWords.cancel}
+        </button>
+      </div>
+    );
+  let text: string;
+  if (view.state === 'refused') text = caWords.refused(view.reason, view.host, view.date);
+  else if (view.state === 'expired') text = caWords.expired(view.host, view.expiredOn ?? '');
+  else if (view.state === 'changed') text = caWords.changed(view.host);
+  else text = caWords.untrusted(view.host);
+  return (
+    <div className="callout link" role="alert" data-testid={`server-ca-${view.state}`}>
+      <strong>{text}</strong> {view.state === 'untrusted' && caWords.untrustedBody}
+      <div>
+        <button type="button" className="primary" onClick={() => onAction('choose')}>
+          {caWords.choose}
+        </button>
+        <button type="button" onClick={() => onAction('cancel')}>
+          {caWords.cancel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The saved certificate authorities, each with its server, who it belongs to, its end date and fingerprint. */
+export function SavedCas({
+  saved,
+  onRemove,
+  now = new Date(),
+}: {
+  saved: SavedCaView[];
+  onRemove: (origin: string) => void;
+  now?: Date;
+}) {
+  if (saved.length === 0) return null;
+  return (
+    <details data-testid="saved-cas">
+      <summary>{caWords.savedTitle}</summary>
+      <ul>
+        {saved.map((c) => (
+          <li key={c.origin}>
+            <strong>{new URL(c.origin).host}</strong>
+            <dl>
+              <dt>{caWords.belongsTo}</dt>
+              <dd>{c.subject}</dd>
+              <dt>{caWords.validUntil}</dt>
+              <dd>
+                {c.validTo.slice(0, 10)}
+                {new Date(c.validTo) < now ? ` (${caWords.expiredMark})` : ''}
+              </dd>
+              <dt>{caWords.fingerprint}</dt>
+              <dd>
+                <code>{c.fingerprint256}</code>
+              </dd>
+            </dl>
+            <button type="button" onClick={() => onRemove(c.origin)}>
+              {caWords.remove}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function SetupWindow({
   state,
   os,
@@ -474,6 +584,8 @@ export function SetupWindow({
 }) {
   const { view, phase, banner, status } = state;
   const fix = (id: string) => void bridge.fix(id);
+  const savedCas = state.savedCas ?? [];
+  const removeCa = (origin: string) => void bridge.serverCa?.({ remove: origin });
   if (view.connected && status && phase === 'ready') {
     const w = connectedWords(os, status.computerName);
     return (
@@ -481,6 +593,7 @@ export function SetupWindow({
         <h1>{w.title}</h1>
         <p>{w.body}</p>
         {status.organizations.some((o) => o.connected) && <p className="online">{WORDS.online}</p>}
+        <SavedCas saved={savedCas} onRemove={removeCa} />
         <RunnerBar state={state} bridge={bridge} />
       </main>
     );
@@ -537,6 +650,7 @@ export function SetupWindow({
           </ul>
         </details>
       )}
+      {state.serverCa && <ServerCaPanel view={state.serverCa} onAction={(a) => void bridge.serverCa?.(a)} />}
       {phase === 'not-installed' ? (
         <PairPanel
           key={state.link?.server ?? 'default'}
@@ -568,6 +682,7 @@ export function SetupWindow({
           <RunnerBar state={state} bridge={bridge} />
         </>
       )}
+      <SavedCas saved={savedCas} onRemove={removeCa} />
     </main>
   );
 }

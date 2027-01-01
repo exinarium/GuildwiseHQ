@@ -25,7 +25,15 @@ export const PROGRESS_DIR = '/var/run/guildwise-app';
  */
 export function installCommand(
   os: OsKind,
-  o: { script: string; forUser: string; progress: string; pairingCode?: string; server?: string },
+  o: {
+    script: string;
+    forUser: string;
+    progress: string;
+    pairingCode?: string;
+    server?: string;
+    /** The saved certificate authority of this server (Linux and macOS: windows.ps1 has no such option). */
+    caFile?: string;
+  },
 ): Command {
   if (os === 'win32')
     return { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', o.script] };
@@ -39,6 +47,7 @@ export function installCommand(
       '--progress-file',
       o.progress,
       ...(o.server ? ['--server', o.server] : []),
+      ...(o.caFile ? ['--ca-file', o.caFile] : []),
       ...(o.pairingCode ? ['--pairing-code', o.pairingCode] : []),
     ],
   };
