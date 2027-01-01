@@ -281,6 +281,8 @@ describe('GWP-665: tool pins', () => {
     for (const k of BOX_TOOL_PIN_KEYS) {
       const v = env[k] as string;
       if (k === 'BUILDX_CONFIG') expect(v).toBe(join(d, 'cfg', 'home', '.buildx'));
+      else if (k === 'PYTHONPYCACHEPREFIX')
+        expect(v).toBe(join(d, 'cfg', 'home', '.cache', 'python-pycache'));
       else expect(literals.has(v) || v.startsWith(join(roDir, 'tools')), `${k}=${v}`).toBe(true);
     }
     const git = readFileSync(env.GIT_CONFIG_GLOBAL as string, 'utf8');

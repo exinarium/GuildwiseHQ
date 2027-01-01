@@ -135,6 +135,14 @@ export const CACHE_ENV_KEYS: string[] = [
   'AOM_GRADLE_HOME',
 ];
 
+/**
+ * Where Python writes its compiled files: the agent's own home, never next to the imported modules (a pinned tool folder
+ * stays unchanged) and never the shared cache (one agent's compiled code is never loaded by another agent's Python).
+ */
+export function pycacheEnv(home: string): { PYTHONPYCACHEPREFIX: string } {
+  return { PYTHONPYCACHEPREFIX: join(home, '.cache', 'python-pycache') };
+}
+
 /** The user's own NuGet packages folder, when it exists: offered to the agents as a read-only NuGet fallback folder. */
 export function userNugetPackages(realHome: string = homedir()): string | undefined {
   const dir = join(realHome, '.nuget', 'packages');
@@ -411,6 +419,7 @@ export function sandboxEnv(
     ...toolchainEnv,
     ...(sb.cacheRoot ? cacheEnv(sb.cacheRoot) : {}),
     ...dotnetEnv(sb.home),
+    ...pycacheEnv(sb.home),
     ...(identity ? commitEnv(identity) : {}),
     // read-only: packages already restored for the user are found without a download
     ...(nugetFallback ? { NUGET_FALLBACK_PACKAGES: nugetFallback } : {}),

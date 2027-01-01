@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
+import { pycacheEnv } from '../sandbox/sandbox.ts';
 import { stripShellStartupEnv } from './guard-shell.ts';
 
 /**
@@ -40,6 +41,7 @@ export const BOX_TOOL_PIN_KEYS = [
   'XDG_CONFIG_HOME',
   'GH_CONFIG_DIR',
   'PYTHONNOUSERSITE',
+  'PYTHONPYCACHEPREFIX',
   'PIP_CONFIG_FILE',
   'CURL_HOME',
   'WGETRC',
@@ -110,6 +112,8 @@ export function writeBoxToolPins(i: ToolPinInput): Record<string, string> {
     XDG_CONFIG_HOME: i.xdgConfigHome ?? xdg,
     GH_CONFIG_DIR: join(xdg, 'gh'),
     PYTHONNOUSERSITE: '1',
+    // compiled Python files go to the box's own home, never next to the modules of a pinned tool folder
+    ...pycacheEnv(i.boxHome),
     PIP_CONFIG_FILE: '/dev/null',
     CURL_HOME: tools,
     WGETRC: file('wgetrc', ''),
