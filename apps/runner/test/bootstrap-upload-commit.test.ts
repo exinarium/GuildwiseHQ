@@ -156,7 +156,8 @@ describe('putting the files of a game upload in place (first version)', () => {
     const parts = partsOf();
     const upload = await specOf(parts);
     const served = parts.map((p) => ({ ...p, bytes: new Uint8Array(p.bytes) }));
-    (served[2] as { bytes: Uint8Array }).bytes[0] ^= 1;
+    const loose = (served[2] as { bytes: Uint8Array }).bytes;
+    loose[0] = (loose[0] ?? 0) ^ 1;
     const before = objectCount();
     const { d, log } = deps(served);
     const r = await new BootstrapExecutor(d).run(payload(upload));
