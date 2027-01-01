@@ -33,7 +33,11 @@ function notMoved(fullName: string, step: MoveStep, why: string): RepoMoveToHost
     ok: false,
     step,
     code: 'created_not_copied',
-    error: `${fullName} was created on GitHub but the code could not be moved to it: ${why}. Try again.`.slice(0, 500),
+    error:
+      `${fullName} was created on GitHub but the code could not be moved to it: ${why}. Try again.`.slice(
+        0,
+        500,
+      ),
   };
 }
 

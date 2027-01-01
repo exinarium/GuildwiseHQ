@@ -233,10 +233,7 @@ export class RepoCreator {
       noted = true;
       const again = await this.gh(['repo', 'view', p.name, '--json', 'url,sshUrl,nameWithOwner']);
       if (again.exitCode !== 0)
-        return notCopied(
-          p,
-          `its address could not be read: ${String(again.stderr || again.stdout).trim()}`,
-        );
+        return notCopied(p, `its address could not be read: ${String(again.stderr || again.stdout).trim()}`);
       try {
         const made2 = JSON.parse(String(again.stdout)) as {
           url: string;

@@ -141,6 +141,31 @@ describe('bootstrap step executor', () => {
     expect(JSON.stringify(results)).not.toMatch(/ghp_|secret/);
   });
 
+  it('the repository step passes created_not_copied on, and an error without a known code is internal', async () => {
+    const step = (made: { ok: false; error: string; code?: string }) =>
+      new BootstrapExecutor(deps({ createRepo: async () => made })).run(
+        payload({ step: 'repository', repository: { kind: 'github', owner: 'acme', name: 'salon' } }),
+      );
+    expect(
+      await step({ ok: false, error: 'x was created on GitHub but ...', code: 'created_not_copied' }),
+    ).toEqual({
+      ok: false,
+      code: 'created_not_copied',
+      facts: {},
+    });
+    expect(await step({ ok: false, error: 'Unknown JSON field: "databaseId"' })).toEqual({
+      ok: false,
+      code: 'internal',
+      facts: {},
+    });
+    expect(await step({ ok: false, error: 'odd', code: 'something_new' })).toMatchObject({
+      code: 'internal',
+    });
+    expect(await step({ ok: false, error: 'gh repo create failed', code: 'create_refused' })).toMatchObject({
+      code: 'create_refused',
+    });
+  });
+
   it('the repository step creates without a first commit (the job makes its own)', async () => {
     const createRepo = vi.fn(async () => ({ ok: true, remoteUrl: 'https://github.com/acme/salon.git' }));
     const r = await new BootstrapExecutor(deps({ createRepo })).run(

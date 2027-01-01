@@ -16,6 +16,7 @@ import {
 } from '../src/forge/index.ts';
 import type { ForgeEnv, RemoteRepo } from '../src/forge/types.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -27,6 +28,8 @@ class FakeExec implements Executor {
   async run(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult> {
     const line = [cmd, ...args].join(' ');
     this.calls.push({ line, env: opts?.env });
+    const badJson = /(^|\/)gh$/.test(cmd) ? ghJsonFieldError(args) : null;
+    if (badJson) return badJson;
     for (const [re, r] of this.rules) if (re.test(line)) return { exitCode: 0, stdout: '', stderr: '', ...r };
     return { exitCode: 127, stdout: '', stderr: 'not found' };
   }

@@ -96,7 +96,15 @@ describe('gh --json fields of the runner', () => {
     expect(unclassified).toEqual([]);
     // a broken scanner must not pass with nothing found
     expect(gh.length).toBeGreaterThanOrEqual(18);
-    for (const c of ['repo view', 'repo list', 'pr view', 'pr list', 'issue view', 'issue list', 'release view'])
+    for (const c of [
+      'repo view',
+      'repo list',
+      'pr view',
+      'pr list',
+      'issue view',
+      'issue list',
+      'release view',
+    ])
       expect(gh.map((x) => x.command)).toContain(c);
     const bad = gh.flatMap((c) =>
       c.fields

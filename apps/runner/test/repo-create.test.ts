@@ -1,13 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { memoryAccessStore } from '../src/forge/github-access.ts';
@@ -279,7 +271,9 @@ describe('repo.create under the limit "Only repositories Guildwise creates"', ()
     writeFileSync(join(gh.dir, 'fail-view-after-create'), '');
     const first = await make().run(payload());
     expect(first).toMatchObject({ ok: false, code: 'created_not_copied' });
-    expect(first.error).toMatch(/^acme\/newrepo was created on GitHub but could not be copied to this computer: .*view failed/);
+    expect(first.error).toMatch(
+      /^acme\/newrepo was created on GitHub but could not be copied to this computer: .*view failed/,
+    );
     expect(created(store)).toEqual([{ fullName: 'acme/newrepo' }]);
     rmSync(join(gh.dir, 'fail-view-after-create'));
     const again = await make().run(payload());
@@ -295,7 +289,9 @@ describe('repo.create under the limit "Only repositories Guildwise creates"', ()
     mkdirSync(join(root, 'newrepo'));
     const r = await make().run(payload());
     expect(r).toMatchObject({ ok: false, code: 'created_not_copied' });
-    expect(r.error).toMatch(/was created on GitHub but could not be copied to this computer: .*already exists and is not a clone/);
+    expect(r.error).toMatch(
+      /was created on GitHub but could not be copied to this computer: .*already exists and is not a clone/,
+    );
     expect(created(store)).toEqual([{ fullName: 'acme/newrepo', id: 4242 }]);
   });
 

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { ActorScope } from '../src/forge/app-actor.ts';
 import type { AppTokenProbe } from '../src/git/identity.ts';
 import { RepoCreator } from '../src/repo/create.ts';
+import { ghJsonFieldCheckSh } from './gh-json-fields.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -29,9 +30,11 @@ function fakeGh(https = false) {
     bin,
     `#!/bin/sh
 D="${dir}"
+${ghJsonFieldCheckSh()}
 key() { echo "$1" | tr '/' '_'; }
 case "$1 $2" in
   "api user") echo octo ;;
+  "api repos/"*) echo 4242 ;;
   "repo view")
     K=$(key "$3")
     if [ ! -d "$D/$K.git" ]; then echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1; fi

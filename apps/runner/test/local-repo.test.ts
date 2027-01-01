@@ -327,7 +327,9 @@ describe('repo.move_to_host under the limit "Only repositories Guildwise creates
     writeFileSync(join(gh.dir, 'fail-view-after-create'), '');
     const first = await mover.run(body());
     expect(first).toMatchObject({ ok: false, step: 'create', code: 'created_not_copied' });
-    expect(first.error).toMatch(/^octo\/toy was created on GitHub but the code could not be moved to it: .*view failed.*Try again\.$/);
+    expect(first.error).toMatch(
+      /^octo\/toy was created on GitHub but the code could not be moved to it: .*view failed.*Try again\.$/,
+    );
     expect(created(store)).toEqual([{ fullName: 'octo/toy' }]);
     expect(git(clone, 'remote', 'get-url', 'origin')).toBe(made.remoteUrl);
     rmSync(join(gh.dir, 'fail-view-after-create'));
@@ -377,7 +379,18 @@ describe('repo.move_to_host under the limit "Only repositories Guildwise creates
     execFileSync('git', ['init', '--bare', '-q', target]);
     const other = tmp('aom-other-');
     git(other, 'init', '-q', '-b', 'main');
-    git(other, '-c', 'user.name=x', '-c', 'user.email=x@y.co', 'commit', '-q', '--allow-empty', '-m', 'theirs');
+    git(
+      other,
+      '-c',
+      'user.name=x',
+      '-c',
+      'user.email=x@y.co',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'theirs',
+    );
     git(other, 'push', '-q', target, 'main');
     const store = bindCreated();
     const r = await mover.run(body());
