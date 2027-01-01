@@ -43,7 +43,12 @@ overrides:
   # but declares parse5 ^8.0.0. 8.1.1 fixes GHSA-wp8c-jm64-5g84 (low-surrogate DoS, >=7.0.0 <8.1.1).
   'parse5-parser-stream>parse5': '^8.1.1'
   'parse5@>=7 <8.1.1': '^8.1.1'
-  'glob@>=14 <14.0.6': '^14.0.6'
+  # glob has no fix before 15.0.14 (GHSA-c2rc-mfgr-7g6v, GHSA-hp5p-9wvv-f553, GHSA-ph72-6qx5-m2gq,
+  # GHSA-w4g8-mp59-hhc3). @fastify/static and @electron/asar 4 ask for glob 14 only; 15 keeps the functions they call.
+  'glob@>=14 <15.0.14': '^15.0.14'
+  # ws has no fix before 8.23.4 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525:
+  # a peer can stall or exhaust the process); @fastify/websocket asks for ^8.16.0.
+  'ws@>=8 <8.23.4': '^8.23.4'
   # minimatch has no fix before 11.0.25 (GHSA-p9q2-3w37-w9wr, CPU DoS when compiling some patterns).
   'minimatch@>=11 <11.0.25': '^11.0.25'
   # electron-builder 26 asks for semver ~7.7.3; 7.8.6 has the range-parsing ReDoS fix.
@@ -56,7 +61,7 @@ overrides:
   'tar@<8.2.1': '^8.2.1'
   # node-gyp 12 pipes into tar 7's stream API; 13 is the release written for tar 8.
   '@electron/rebuild>node-gyp': '^13.2.0'
-  # glob has no fix before 14.0.6, and asar 3 cannot use glob 14; app-builder-lib loads asar 4 and universal 3 with
+  # asar 3 cannot use glob 15 (it asks for glob 14 and uses its stream API); app-builder-lib loads asar 4 and universal 3 with
   # dynamic import, through the same functions.
   '@electron/asar@<4': '^4.3.4'
   '@electron/universal@<3': '^3.0.6'
@@ -65,8 +70,9 @@ overrides:
   # with the same parse() and build(): the CommonJS callers get it through require(esm) (Node >= 22.12), and the
   # patch below moves @electron/universal's default import to a namespace import.
   'plist@<5.0.1': '^5.2.2'
-  # rimraf 2 (temp, under the unused Squirrel target) only calls glob.hasMagic and glob for magic patterns.
-  'rimraf@<3>glob': '^14.0.6'
+  # rimraf 2 (temp, under the unused Squirrel target) only calls glob.hasMagic and glob for magic patterns; it gets the
+  # fixed glob 15 (see the glob override above).
+  'rimraf@<3>glob': '^15.0.14'
   # npm-run-path 6 (under execa 10) asks for unicorn-magic ^0.3.0, whose exports have only `import` targets: a runner
   # script that tsx loads as CommonJS fails with ERR_PACKAGE_PATH_NOT_EXPORTED. 0.4.1 has the same code with `default` targets.
   'npm-run-path>unicorn-magic': '^0.4.1'
