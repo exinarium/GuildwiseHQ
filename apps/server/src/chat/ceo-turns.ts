@@ -357,6 +357,8 @@ export async function buildChatStart(
       model: ModelChoice;
       info: CeoInflightInfo;
       degraded: boolean;
+      /** Sent without `ceoMode` on purpose (a phone turn): restricted, with no local tools. */
+      restricted: boolean;
     }
 > {
   const { turn, agent, thread } = plan;
@@ -371,6 +373,9 @@ export async function buildChatStart(
   const ownerId = await orgOwnerId(ctx.pool, turn.org_id);
   // Full power belongs to the Owner and stays on his machine: another user's workstation runs the restricted profile.
   const fullPowerHost = ws.user_id === ownerId;
+  // A message typed on the phone is chat only: its turn never carries `ceoMode`, so the runner runs it restricted, never
+  // reports it as degraded and never uses up a turn the owner opened on the computer (its automatic retry keeps the source).
+  const phoneTurn = turn.source === 'phone';
   // The final route before the session plan (GWP-462): with the workstation's switch on, the chat's choice runs only when
   // this workstation can run it, else the switch's backend; a session of another runtime is then never resumed.
   const chosen = turn.model as ModelChoice;
@@ -445,7 +450,7 @@ export async function buildChatStart(
     message: opts.message,
     ...(plan2.sessionId ? { resumeSessionId: plan2.sessionId } : {}),
     context,
-    ...(fullPowerHost ? { ceoMode: turn.mode } : {}),
+    ...(fullPowerHost && !phoneTurn ? { ceoMode: turn.mode } : {}),
     ...(cwd ? { cwd } : {}),
     ...((thread.dirs as string[] | null)?.length ? { addDirs: thread.dirs } : {}),
     ...(turn.queued ? { queuedAt: new Date(turn.queued_at).toISOString() } : {}),
@@ -485,7 +490,8 @@ export async function buildChatStart(
     workstationId: ws.id,
     payload,
     model,
-    degraded: !fullPowerHost,
+    degraded: !fullPowerHost && !phoneTurn,
+    restricted: phoneTurn,
     info: {
       mode: turn.mode,
       model,

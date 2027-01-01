@@ -168,6 +168,12 @@ export interface ChatTerminal {
  * workstation is offline the user is told at once and nothing is queued. Each conversation is saved to its thread,
  * and the chat counts as a `chat` shift (tokens count toward the agent) that never claims a card.
  */
+/** The result of a phone send: the stored message and turn, or why it was not sent. */
+export interface PhoneSendResult {
+  sent?: { messageId: string; turnId: string; queued: boolean };
+  reason?: string;
+}
+
 export class ChatRelay {
   private readonly inflight = new Map<string, Inflight>();
   private readonly byThread = new Map<string, string>();
@@ -254,6 +260,30 @@ export class ChatRelay {
       ...(resendOf ? { resendOf } : {}),
       marks,
     });
+  }
+
+  /**
+   * A message the person typed in the Guildwise app on their phone, into their standing Ada chat. The same checks as a
+   * browser send; the message is marked as from the phone and its turn is chat-only (`source: 'phone'`). Returns the
+   * stored message, or the reason it was not sent.
+   */
+  async sendFromPhone(
+    userId: string,
+    threadId: string,
+    msg: { body: string; clientMsgId: string; phoneKeyId: string },
+  ): Promise<PhoneSendResult> {
+    const out: PhoneSendResult = {};
+    const loaded = await this.loadChatThread(userId, threadId);
+    if ('reason' in loaded) return { reason: loaded.reason };
+    if (loaded.row.role_key !== 'ceo') return { reason: CHAT_ERROR.unknownThread };
+    await this.sendCeo(
+      userId,
+      loaded.row,
+      { threadId, body: msg.body, clientMsgId: msg.clientMsgId },
+      messageMarks(null, msg.body, undefined),
+      { keyId: msg.phoneKeyId, out },
+    );
+    return out;
   }
 
   /** The chat thread of this user, with every right re-checked; or the reason it may not be used. */
@@ -610,32 +640,37 @@ export class ChatRelay {
       pasted?: Array<{ start: number; end: number }> | undefined;
     },
     marks: MessageMarks,
+    phone?: { keyId: string; out: PhoneSendResult },
   ): Promise<void> {
     const { ctx } = this;
+    // A phone send reports its result to the caller; the browser is told on its socket, as always.
+    const fail = (userId: string, threadId: string, reason: string): void => {
+      if (phone) phone.out.reason = reason;
+      else this.fail(userId, threadId, reason);
+    };
     const running = await one(
       ctx.pool,
       `SELECT * FROM ceo_turns WHERE thread_id=$1 AND status='running' LIMIT 1`,
       [msg.threadId],
     );
-    if (this.byThread.has(msg.threadId) || running) return this.fail(userId, msg.threadId, CHAT_ERROR.busy);
+    if (this.byThread.has(msg.threadId) || running) return fail(userId, msg.threadId, CHAT_ERROR.busy);
     const ceo = await loadCeo(ctx.pool, row.org_id);
-    if (!ceo?.enabled || ceo.agentId !== row.id)
-      return this.fail(userId, msg.threadId, CHAT_ERROR.unknownThread);
-    if (row.status !== 'active') return this.fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
+    if (!ceo?.enabled || ceo.agentId !== row.id) return fail(userId, msg.threadId, CHAT_ERROR.unknownThread);
+    if (row.status !== 'active') return fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
     // The CEO's computer was removed: the message waits (it is not refused) and goes out once the CEO has a computer
     // again. A CEO that never had a computer still refuses, as before.
     const removed = (await ceoHome(ctx.pool, row.id as string, ctx.clock.now()))?.state === 'removed';
     const homeId = removed ? null : ((row.workstation_id as string | null) ?? null);
-    if (!removed && !homeId) return this.fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
+    if (!removed && !homeId) return fail(userId, msg.threadId, CHAT_ERROR.workstationOffline);
     if (homeId && !(await workstationServesOrg(ctx.pool, homeId, row.org_id)))
-      return this.fail(userId, msg.threadId, CHAT_ERROR.simulationWorkstation);
+      return fail(userId, msg.threadId, CHAT_ERROR.simulationWorkstation);
     // The model: this message's choice, else the conversation's, else the default. `thread` scope makes the choice stick.
     const threadChoice = msg.modelScope === 'thread' && msg.model ? msg.model : undefined;
     const reports = homeId ? await runtimeReports(ctx.pool, homeId) : [];
     // A model picked in this request must be one the workstation can run (installed, its provider's key or backend there).
     const picked = threadChoice ?? msg.model;
     if (homeId && picked && runtimeProblem(reports, picked))
-      return this.fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
+      return fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
     const resolved = resolveTurnModel(
       row,
       threadChoice ? { ...row, model_override: threadChoice } : row,
@@ -643,7 +678,7 @@ export class ChatRelay {
       msg.modelScope === 'thread' ? undefined : msg.model,
       reports,
     );
-    if (!resolved) return this.fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
+    if (!resolved) return fail(userId, msg.threadId, CHAT_ERROR.unknownModel);
     const online = !!homeId && ctx.services.runners.isOnline(homeId);
     const waiting = await one(
       ctx.pool,
@@ -685,6 +720,7 @@ export class ChatRelay {
               ...(resolved.source === 'message' ? { model: resolved.choice } : {}),
               ...(msg.resendOf ? { resendOf: msg.resendOf } : {}),
               ...marks,
+              ...(phone ? { via: 'phone', phoneKeyId: phone.keyId } : {}),
             },
           },
         },
@@ -704,8 +740,8 @@ export class ChatRelay {
             model: resolved.choice,
             ...(homeId ? { workstationId: homeId } : {}),
             queued,
-            // Only this path (the signed-in owner's browser session) marks a turn as typed by the owner.
-            source: 'web_session',
+            // Only the signed-in owner's browser session marks a turn as typed by the owner; a phone turn is chat-only.
+            source: phone ? 'phone' : 'web_session',
           },
         },
         actor: userActor(userId),
@@ -716,9 +752,11 @@ export class ChatRelay {
       await ctx.store.append(events);
     } catch (err) {
       ctx.log.error({ err }, 'ceo chat.send failed');
-      return this.fail(userId, msg.threadId, CHAT_ERROR.runnerError);
+      return fail(userId, msg.threadId, CHAT_ERROR.runnerError);
     }
+    if (phone) phone.out.sent = { messageId, turnId, queued };
     if (queued) {
+      if (phone) return;
       const ws = homeId
         ? await one(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [homeId])
         : undefined;
@@ -801,7 +839,9 @@ export class ChatRelay {
             : CHAT_ERROR.runnerError,
       );
     // Full power (the server sent ceoMode and the machine owner switched it on): the turn may change the machine itself.
-    const localTools = !plan.degraded && (await workstationFullPower(ctx.pool, plan.workstationId));
+    // A phone turn is sent restricted: it has no local tools, whatever the computer's switch says.
+    const localTools =
+      !plan.degraded && !plan.restricted && (await workstationFullPower(ctx.pool, plan.workstationId));
     const inflight: Inflight = {
       chatId: turn.id,
       threadId: turn.thread_id,
@@ -1140,7 +1180,9 @@ export class ChatRelay {
           queued,
           retryOf: turn.id,
           // the retry answers the same message, so it keeps where that message was typed
-          ...(turn.source === 'web_session' ? { source: 'web_session' as const } : {}),
+          ...(turn.source === 'web_session' || turn.source === 'phone'
+            ? { source: turn.source as 'web_session' | 'phone' }
+            : {}),
         },
       },
       actor: SYSTEM_ACTOR,

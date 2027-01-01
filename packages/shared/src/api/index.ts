@@ -50,6 +50,7 @@ export * from './orgs.ts';
 export * from './outbound.ts';
 export * from './passkeys.ts';
 export * from './phases.ts';
+export * from './phone.ts';
 export * from './platform.ts';
 export * from './platform-settings.ts';
 export * from './project-plan.ts';

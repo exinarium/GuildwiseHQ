@@ -57,7 +57,14 @@ export function ownerTurnOf(call: CeoCall): Row | null {
   const { turn, origin } = call;
   if (call.kind !== 'owner' || !turn) return null;
   if (turn.mode !== 'owner' || turn.status !== 'running') return null;
-  if (origin.fromKey || origin.untrusted || origin.order || origin.acceptedFrom || origin.keyChatOnly)
+  if (
+    origin.fromKey ||
+    origin.untrusted ||
+    origin.order ||
+    origin.acceptedFrom ||
+    origin.keyChatOnly ||
+    origin.phoneChatOnly
+  )
     return null;
   return turn;
 }

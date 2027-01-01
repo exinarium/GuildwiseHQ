@@ -25,6 +25,7 @@ import { randomToken, sha256Hex } from '../crypto.ts';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, gone, notFound, unauthorized } from '../errors.ts';
+import { revokePhoneKeysOf } from '../phone/keys.ts';
 import { answerSettingFor } from '../push/answer-setting.ts';
 import { deviceLabel, kindOf } from '../push/sender.ts';
 import { revokeWatchKeysOf } from '../watch/keys.ts';
@@ -360,4 +361,6 @@ export async function revokeDevicePasskey(db: Queryable, userId: string, passkey
   await exec(db, 'DELETE FROM auth_sessions WHERE user_id=$1 AND passkey_id=$2', [userId, passkeyId]);
   // A watch key issued with this passkey ends with it.
   await revokeWatchKeysOf(db, userId, { passkeyId, passkeyKind: 'sign_in' }, 'passkey_removed', at);
+  // And a phone key made with it.
+  await revokePhoneKeysOf(db, userId, { passkeyId, passkeyKind: 'sign_in' }, 'passkey_removed', at);
 }

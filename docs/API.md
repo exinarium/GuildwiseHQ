@@ -132,6 +132,66 @@ person in one organization.
   (a passkey challenge, `purpose: issue | renew`), `POST /api/devices/watch-keys` (issue, passkey; the secret is
   returned once), `GET …/{id}` (state), `POST …/{id}/renew` (passkey) and `DELETE …/{id}` (no passkey).
 
+## Phone app (`/api/phone/v1`)
+
+The Guildwise app on a person's phone reads that person's Desk and chats with Ada as them, in one organization.
+
+- **The key.** `gwm_` + 32 random bytes, one per phone, person and organization (a person in two organizations pairs
+  once for each). Only its sha256 is stored. It ends after 30 days without a request (`PHONE_KEY_IDLE_MS`), 90 days
+  after it was made (`PHONE_KEY_MAX_AGE_MS`), when it is removed in Settings, when the person or their membership is
+  removed, when their account is locked down or reset, or when the passkey that allowed it is removed. It is never
+  accepted on `/api/v1` or `/api/watch/v1`, and no other key or cookie is accepted on `/api/phone/v1`.
+- **Pairing.** In Settings > Phones and watches the signed-in person confirms with a passkey
+  (`POST /api/devices/phone-keys/options`, then `POST /api/devices/phone-keys/pairings` with the assertion). The answer
+  holds `base`, a one-time `code` (`gwmp_…`, 5 minutes, `PHONE_PAIRING_TTL_MS`) and `qr`:
+  `guildwise://pair?v=1&base=<base, URL-encoded>&code=<code>`. `base` is `AOM_PUBLIC_ORIGIN` as configured and may hold
+  a path (`https://host/guildwise`): a server behind a path prefix must have that path in `AOM_PUBLIC_ORIGIN`. The app
+  builds every URL as `base + "/api/phone/v1/…"`. A newer code ends the person's open one; `GET …/pairings/{id}` answers
+  `waiting`, `paired` (with the phone) or `expired`; `DELETE …/pairings/{id}` cancels it.
+- **Exchange.** `POST /api/phone/v1/pair` (no key) `{ "code", "deviceName", "platform"? }` → 201
+  `{ "key", "keyId", "person", "organization", "expiresAt", "idleDays", "apiPath" }`. This is the only answer that
+  ever holds the key. A code works once; an unknown, used, expired, cancelled or replaced code, or a person who may no
+  longer hold a key, all get the same 401 `pairing_refused`. 10 attempts per address in 10 minutes, then 429.
+- **Authentication.** `Authorization: Bearer gwm_…` on every route below. 401 `unknown_key`, `key_revoked` or
+  `key_expired` (with a sentence in `message`); 429 `too_many` after 5 dead keys from one address; 429 `rate_limited`
+  over 120 requests a minute per key.
+- **Routes.**
+  - `GET /me`: the person, the key's organization (with the person's role), the id and name of their other
+    organizations, the key, whether Ada is available (`reason: owner_only | ada_off` when not), `changesCursor` and
+    the limits.
+  - `GET /desk?cursor=&limit=` (1–100, default 50): the person's open items in this organization in the web Desk's
+    order, with `urgency` (`waitingOnYou`, `pinned`, `blocking`, `affectedCards`), `nextCursor` and `counts`.
+  - `GET /desk/{itemId}`: one item the person may see in the web Desk (open or closed, with `closedAt` and `outcome`).
+    Another person's, another organization's or an unknown item: the same 404 `desk_item_not_found`.
+  - `GET /ada/messages?before=&limit=` (1–100, default 30): the Owner's own standing chat with Ada, oldest first, with
+    `olderCursor`. Only chat messages of the person and of Ada; `fromPhone` marks a message sent from a phone. The
+    organization key's Ada chat is never returned. Not the Owner: 403 `ada_owner_only`.
+  - `POST /ada/messages` `{ "text", "clientMsgId" }` → 202 `{ "message", "queued" }`; the same `clientMsgId` again
+    → 200 with the stored message, no second message. The message is stored and shown in the web chat as "From your
+    phone". **Ada answers a phone message in words and takes no action on it.** Its turn always runs in the restricted mode, also on a computer with full power on, and
+    never uses a turn the owner opened on that computer. 409 `ada_off`, 409 `ada_busy`
+    (an answer is running), 409 `ada_unavailable`, 429 `rate_limited` over 30 messages an hour per key. The
+    messages of these errors name the CEO by the name the organization gave it; the codes stay the same.
+  - `GET /changes?after=<seq>&limit=` (1–200): the person's changes after the cursor:
+    `desk.item_opened` (with `title` and `sealed`), `desk.item_closed`, `desk.item_updated`, `ada.answer`,
+    `ada.message_sent`. Each has `id = "<seq>:<item or message id>"` and `seq`. `nextCursor` is the last seq read; it
+    only moves forward. 410 `replay_window_passed` when the cursor is too old: reload and continue from `/me`'s
+    `changesCursor`.
+  - `GET /changes/stream?after=` (or `Last-Event-ID`): the same changes as server-sent events, `id:` = the seq. It opens with an
+    `: open` comment, then a `: hb` heartbeat every 25 s (`PHONE_STREAM_HEARTBEAT_MS`, never more than 60 s). The stream ends when the key is
+    removed (at once on this server, otherwise within 5 s), expires, the person is removed, or after an hour. At most
+    2 streams per key (429 `too_many_streams`).
+- **Start-up.** `GET /me` (keep `changesCursor`), `GET /desk`, `GET /ada/messages`, then stream from `changesCursor`. A
+  change between the reads arrives again at worst; resuming from the last seq seen misses nothing and repeats nothing.
+- **Sealed items.** An item that needs a passkey, touches a secret or an access grant, cannot be read, or belongs to the
+  organization rather than a project leaves with its title only: `sealed: true`, no `body` and no `options`, and
+  `openInGuildwise.text` says to open it in Guildwise.
+- **Read-only.** Any other `POST`, `PUT`, `PATCH` or `DELETE` under `/api/phone/v1` is 405 `read_only`. The phone
+  cannot answer, approve, dismiss or deploy anything.
+- **Settings.** `GET /api/devices/phone-keys` lists the person's phones (label, organization, `createdAt`,
+  `lastUsedAt`, `expiresAt`, `state`); `DELETE /api/devices/phone-keys/{id}` removes one (no passkey, so a lost phone
+  can be removed from any signed-in device).
+
 ## Backlog changes
 
 | Operation | Body | Success |

@@ -25,6 +25,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
+import { revokePhoneKeysOf } from '../phone/keys.ts';
 import { completeCommand, enqueueRunnerCommand, failCommandFinal } from '../runner-gateway/commands-queue.ts';
 import { heldItemsOf } from '../runner-gateway/held-items.ts';
 import { revokeWatchKeysOf } from '../watch/keys.ts';
@@ -332,6 +333,14 @@ export async function removePasskey(
     });
     // A watch key issued with this approval passkey ends with it.
     await revokeWatchKeysOf(
+      tx,
+      user.id,
+      { passkeyId, passkeyKind: 'approval' },
+      'passkey_removed',
+      ctx.clock.now(),
+    );
+    // And a phone key made with it.
+    await revokePhoneKeysOf(
       tx,
       user.id,
       { passkeyId, passkeyKind: 'approval' },

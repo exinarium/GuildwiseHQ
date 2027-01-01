@@ -123,6 +123,8 @@ export interface CallOrigin {
   fromKey?: boolean | undefined;
   /** That batch only holds `intent: chat` messages: Ada answers and changes nothing. */
   keyChatOnly?: boolean | undefined;
+  /** An owner turn typed in the Guildwise app on the owner's phone: Ada answers and changes nothing. */
+  phoneChatOnly?: boolean | undefined;
   /** An owner-pressed Accept: the policy was the owner's own decision. */
   acceptedFrom?: string | undefined;
 }

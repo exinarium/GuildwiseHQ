@@ -20,6 +20,7 @@ import { sweepDeskPasskeyChallenges } from '../commands/desk-passkey.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { conflict, forbidden, gone, HttpError, notFound } from '../errors.ts';
+import { sweepPhoneKeys } from '../phone/keys.ts';
 import { canAnswerItem, levelOf as deskItemLevel } from '../queries/desk.ts';
 import { sweepWatchKeys } from '../watch/keys.ts';
 import { answerSettingFor } from './answer-setting.ts';
@@ -343,5 +344,6 @@ export async function sweepDeskActionTokens(ctx: Ctx): Promise<number> {
   );
   await sweepDeskPasskeyChallenges(ctx);
   await sweepWatchKeys(ctx);
+  await sweepPhoneKeys(ctx);
   return r.rowCount ?? 0;
 }
