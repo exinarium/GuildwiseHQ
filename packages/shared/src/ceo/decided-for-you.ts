@@ -18,9 +18,9 @@ export const DECIDED_FOR_YOU = {
   handledHeading: 'Handled by the team',
 } as const;
 
-import { DEFAULT_CEO_NAME, withCeoName } from './ceo-name.ts';
+import { CEO_NAME_MAX, DEFAULT_CEO_NAME, withCeoName } from './ceo-name.ts';
 
-export { DEFAULT_CEO_NAME, withCeoName };
+export { CEO_NAME_MAX, DEFAULT_CEO_NAME, withCeoName };
 
 export const DecidedSubjectSchema = z.object({
   kind: z.string(),

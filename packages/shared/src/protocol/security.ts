@@ -148,6 +148,9 @@ export const PlainNameSchema = z
   .string()
   .regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,200}$/u, 'no control characters');
 
+/** The role word of an offer (Owner, Admin, Member): plain text, no control characters. */
+const SetupRoleSchema = z.string().regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,40}$/u);
+
 /**
  * What the server offers for the installer's one screen (`guildwise-runner setup`): the organisations this workstation
  * works for, the role the server says the user has, its DevOps helper here, and the repositories of their projects. The
@@ -159,7 +162,7 @@ export const SetupOffersWireSchema = z.object({
       z.object({
         orgId: z.uuid(),
         orgName: PlainNameSchema,
-        role: z.string().regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,40}$/u),
+        role: SetupRoleSchema,
         devopsAgentId: z.uuid().optional(),
         devopsAgentName: PlainNameSchema.optional(),
         /**
@@ -193,6 +196,27 @@ export const SetupOffersWireSchema = z.object({
     .default([]),
 });
 export type SetupOffersWire = z.infer<typeof SetupOffersWireSchema>;
+
+/** Runner announces in `hello.capabilities`: it applies the `org.facts` command. */
+export const ORG_FACTS_CAPABILITY = 'org-facts:1';
+
+/**
+ * Runner command `org.facts`: the values that also go out at pairing and in `welcome.setupOffers`, pushed when one of
+ * them changes (the organisation or the CEO was renamed, the CEO was replaced, the involvement level changed). Exactly
+ * these values and no others; the runner drops unknown fields and never widens a right because of them.
+ */
+export const OrgFactWireSchema = z.object({
+  orgId: z.uuid(),
+  orgName: PlainNameSchema,
+  role: SetupRoleSchema,
+  devopsAgentId: z.uuid().optional(),
+  devopsAgentName: PlainNameSchema.optional(),
+  involvementLevel: InvolvementLevel.optional().catch(undefined),
+  ceoName: PlainNameSchema.optional().catch(undefined),
+});
+export type OrgFactWire = z.infer<typeof OrgFactWireSchema>;
+export const OrgFactsWireSchema = z.object({ orgs: z.array(OrgFactWireSchema).max(500) });
+export type OrgFactsWire = z.infer<typeof OrgFactsWireSchema>;
 
 /** `hello.local` (additive): how this runner's local commands start, and its approvals page port or why it did not start. */
 export const HelloLocalSchema = z.object({

@@ -5,6 +5,7 @@ import {
   agreementScores,
   type CeoPolicy,
   CeoPolicySchema,
+  CEO_NAME_MAX,
   type CeoSettings,
   CeoSettingsSchema,
   CLASS_LABEL,
@@ -20,6 +21,7 @@ import {
   isOrgManager,
   keepGovernedRows,
   OWNER_RESERVED_LABEL,
+  PlainNameSchema,
   type RecommendationResponse,
   streamId,
 } from '@aom/shared';
@@ -122,6 +124,54 @@ export async function updateCeoSettings(
       { tx },
     );
     return merged;
+  });
+}
+
+/** The owner gives the CEO another name (`agents.name`). Texts written before keep the name they had. */
+export async function renameCeo(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  orgId: string,
+  rawName: string,
+): Promise<{ name: string }> {
+  return withAppendTx(ctx.pool, async (tx) => {
+    await requireOwner(tx, user.id, orgId);
+    const ceo = await loadCeo(tx, orgId);
+    if (!ceo?.enabled || !ceo.agentId) throw conflict('no_ceo', 'there is no CEO');
+    const name = rawName.trim();
+    if (!name) throw badRequest('invalid_name', 'The name cannot be empty.');
+    if (name.length > CEO_NAME_MAX)
+      throw badRequest('invalid_name', `The name can have at most ${CEO_NAME_MAX} characters.`);
+    if (!PlainNameSchema.safeParse(name).success)
+      throw badRequest('invalid_name', 'The name cannot contain control characters.');
+    const cur = await one(tx, 'SELECT name FROM agents WHERE id=$1 FOR UPDATE', [ceo.agentId]);
+    if (!cur) throw conflict('no_ceo', 'there is no CEO');
+    if (cur.name === name) return { name };
+    const taken = await one(
+      tx,
+      'SELECT 1 AS x FROM agents WHERE org_id=$1 AND id<>$2 AND lower(name)=lower($3)',
+      [orgId, ceo.agentId, name],
+    );
+    if (taken)
+      throw conflict(
+        'name_taken',
+        `the name '${name}' is already used in this organization (retired agents keep their names)`,
+      );
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.ceo(orgId),
+          event: {
+            type: 'CeoRenamed',
+            payload: { orgId, agentId: ceo.agentId, name, previousName: String(cur.name), by: user.id },
+          },
+          actor: userActor(user.id),
+          scope: orgScope(orgId),
+        },
+      ],
+      { tx },
+    );
+    return { name };
   });
 }
 
