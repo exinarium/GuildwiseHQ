@@ -17,11 +17,7 @@ import {
   signInBackfill,
 } from '../src/adapters/account-folders.ts';
 import { ALIAS_BLOCK_END, ALIAS_BLOCK_START } from '../src/adapters/claude-account-provision.ts';
-import {
-  ownerSignInDirs,
-  resetOwnerSignInDirs,
-  setOwnerSignInDirs,
-} from '../src/devops/home-secrets.ts';
+import { ownerSignInDirs, resetOwnerSignInDirs, setOwnerSignInDirs } from '../src/devops/home-secrets.ts';
 import {
   readSignInMemory,
   recordSignInFolders,
@@ -241,7 +237,7 @@ describe('back-fill from the runner own records', () => {
     writeFileSync(
       join(home, '.bashrc'),
       [
-        'alias claude-gw-out=\'CLAUDE_CONFIG_DIR=/etc/outside claude\'',
+        "alias claude-gw-out='CLAUDE_CONFIG_DIR=/etc/outside claude'",
         ALIAS_BLOCK_START,
         "alias claude-gw-b='CLAUDE_CONFIG_DIR=~/work/claude-b claude'",
         "alias claude-gw-bad='CLAUDE_CONFIG_DIR=/etc claude'",
@@ -305,7 +301,9 @@ describe('the folders the configuration names', () => {
       paths.config,
       JSON.stringify(
         makeConfig('http://127.0.0.1:1', {
-          runtimes: { 'claude-code': { accounts: [{ key: 'x', source: 'config_dir', configDir: '/srv/claude-x' }] } },
+          runtimes: {
+            'claude-code': { accounts: [{ key: 'x', source: 'config_dir', configDir: '/srv/claude-x' }] },
+          },
         } as never),
       ),
     );
@@ -315,6 +313,8 @@ describe('the folders the configuration names', () => {
       tool: 'claude',
     });
     // no configuration: nothing happens, nothing throws
-    expect(() => rememberConfigFolders({ config: join(root, 'none.json'), secrets: paths.secrets })).not.toThrow();
+    expect(() =>
+      rememberConfigFolders({ config: join(root, 'none.json'), secrets: paths.secrets }),
+    ).not.toThrow();
   });
 });

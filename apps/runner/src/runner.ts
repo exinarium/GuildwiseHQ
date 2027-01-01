@@ -321,12 +321,6 @@ import {
 import { redactCommand } from './devops/guard.ts';
 import { setOwnerSignInDirs } from './devops/home-secrets.ts';
 import {
-  type RememberedFolder,
-  SignInMemory,
-  type SignInTool,
-  signInMemoryFile,
-} from './devops/sign-in-memory.ts';
-import {
   appendHousekeepingAudit,
   Housekeeping,
   localSweepAuditRecord,
@@ -347,6 +341,12 @@ import {
 } from './devops/request-folders.ts';
 import { boxRefusal, type DevopsMode, outsideWay, type RecheckFacts } from './devops/requests.ts';
 import { verifyRights } from './devops/rights.ts';
+import {
+  type RememberedFolder,
+  SignInMemory,
+  type SignInTool,
+  signInMemoryFile,
+} from './devops/sign-in-memory.ts';
 import { markOverrideRequestSent, pendingOverrideRequest } from './direct/backend-cli.ts';
 import { enterOfficeKey } from './direct/office-key.ts';
 import { ProviderStore } from './direct/store.ts';

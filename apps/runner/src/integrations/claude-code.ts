@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import type { IntegrationScope, IntegrationStatus } from '@aom/shared';
 import { MAIN_ACCOUNT } from '@aom/shared';
+import { rememberConfigFolders } from '../adapters/account-folders.ts';
 import {
   ensureClaudeAccount,
   registerAccount,
@@ -8,7 +9,6 @@ import {
   unregisterAccount,
 } from '../adapters/claude-account-provision.ts';
 import { type ClaudeAccount, readProfile } from '../adapters/claude-accounts.ts';
-import { rememberConfigFolders } from '../adapters/account-folders.ts';
 import { withLock } from '../adapters/claude-auth.ts';
 import { removeAccountCopiesLocked } from '../adapters/login-copies.ts';
 import { cliHint } from '../policy/local-command.ts';

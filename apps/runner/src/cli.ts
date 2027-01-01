@@ -16,6 +16,7 @@ import {
 } from '@aom/shared';
 import { Command } from 'commander';
 import { execa } from 'execa';
+import { rememberConfigFolders } from './adapters/account-folders.ts';
 import {
   checkAccountDir,
   ensureClaudeAccount,
@@ -25,7 +26,6 @@ import {
   setAccountSource,
   unregisterAccount,
 } from './adapters/claude-account-provision.ts';
-import { rememberConfigFolders } from './adapters/account-folders.ts';
 import { displayDir, expandHome } from './adapters/claude-accounts.ts';
 import { withLock } from './adapters/claude-auth.ts';
 import { removeAccountCopiesLocked } from './adapters/login-copies.ts';

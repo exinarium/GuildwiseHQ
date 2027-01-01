@@ -68,7 +68,10 @@ function clean(folders: readonly RememberedFolder[]): RememberedFolder[] {
 }
 
 /** Reads the file. Never throws: a bad file gives an empty list and the problem. Bad entries are skipped one by one. */
-export function readSignInMemory(file: string): { folders: RememberedFolder[]; problem?: SignInMemoryProblem } {
+export function readSignInMemory(file: string): {
+  folders: RememberedFolder[];
+  problem?: SignInMemoryProblem;
+} {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
@@ -93,7 +96,10 @@ export function readSignInMemory(file: string): { folders: RememberedFolder[]; p
     if (!validPath(path)) continue;
     folders.push({
       path,
-      tool: typeof tool === 'string' && (TOOLS as readonly string[]).includes(tool) ? (tool as SignInTool) : 'unknown',
+      tool:
+        typeof tool === 'string' && (TOOLS as readonly string[]).includes(tool)
+          ? (tool as SignInTool)
+          : 'unknown',
     });
   }
   return { folders: clean(folders) };
@@ -210,7 +216,10 @@ export class SignInMemory {
     const liveSet = new Set(live.filter(Boolean).map((p) => resolve(p)));
     let open: string[] = [];
     try {
-      open = this.o.openRoots().filter(Boolean).map((p) => resolve(p));
+      open = this.o
+        .openRoots()
+        .filter(Boolean)
+        .map((p) => resolve(p));
     } catch {
       open = [];
     }
@@ -252,7 +261,9 @@ export class SignInMemory {
     const all = this.folders();
     if (all.length > MAX_REMEMBERED && !this.warnedFull) {
       this.warnedFull = true;
-      this.o.log?.('sign-in folder list: the saved list is full; new folders are hidden until the runner restarts');
+      this.o.log?.(
+        'sign-in folder list: the saved list is full; new folders are hidden until the runner restarts',
+      );
     }
     try {
       // a damaged file is not merged back (it reads as empty): the write replaces it
@@ -261,7 +272,9 @@ export class SignInMemory {
     } catch {
       if (!this.warnedWrite) {
         this.warnedWrite = true;
-        this.o.log?.('sign-in folder list: the list could not be saved; the folders stay hidden until the runner restarts');
+        this.o.log?.(
+          'sign-in folder list: the list could not be saved; the folders stay hidden until the runner restarts',
+        );
       }
     }
   }

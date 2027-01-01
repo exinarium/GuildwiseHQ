@@ -19,11 +19,15 @@ import { CODEX_DEF, GEMINI_DEF } from './login-accounts.ts';
 type RuntimesOf = Pick<RunnerConfig, 'runtimes'>;
 
 /** The folder of a Claude account entry: its `configDir` (also for a token entry that still carries one), else the default. */
-export function claudeConfigFolders(accounts: readonly RunnerConfig['runtimes']['claude-code']['accounts'][number][], home: string): RememberedFolder[] {
+export function claudeConfigFolders(
+  accounts: readonly RunnerConfig['runtimes']['claude-code']['accounts'][number][],
+  home: string,
+): RememberedFolder[] {
   const out: RememberedFolder[] = [];
   for (const c of accounts) {
     if (c.configDir) out.push({ path: resolve(expandHome(c.configDir, home)), tool: 'claude' });
-    else if (c.source !== 'token') out.push({ path: resolve(defaultAccountDir(c.key, home)), tool: 'claude' });
+    else if (c.source !== 'token')
+      out.push({ path: resolve(defaultAccountDir(c.key, home)), tool: 'claude' });
   }
   return out;
 }
@@ -40,13 +44,17 @@ export function configSignInFolders(
   out.push({ path: resolve(codexMainFolder(codex, home, env)), tool: 'codex' });
   for (const a of codex?.accounts ?? [])
     out.push({
-      path: resolve(CODEX_DEF.loginFolder(expandHome(a.loginDir ?? `~/${CODEX_DEF.ownedDirName(a.key)}`, home))),
+      path: resolve(
+        CODEX_DEF.loginFolder(expandHome(a.loginDir ?? `~/${CODEX_DEF.ownedDirName(a.key)}`, home)),
+      ),
       tool: 'codex',
     });
   out.push({ path: resolve(geminiMainFolder(gemini, home, env)), tool: 'gemini' });
   for (const a of gemini?.accounts ?? [])
     out.push({
-      path: resolve(GEMINI_DEF.loginFolder(expandHome(a.loginDir ?? `~/${GEMINI_DEF.ownedDirName(a.key)}`, home))),
+      path: resolve(
+        GEMINI_DEF.loginFolder(expandHome(a.loginDir ?? `~/${GEMINI_DEF.ownedDirName(a.key)}`, home)),
+      ),
       tool: 'gemini',
     });
   return out;
@@ -124,14 +132,16 @@ export function signInBackfill(paths: { root: string; agents: string }, home: st
   for (const [tool, file] of STATE_FILES) {
     try {
       const raw = JSON.parse(readFileSync(join(paths.root, file), 'utf8')) as unknown;
-      if (raw && typeof raw === 'object' && !Array.isArray(raw)) for (const k of Object.keys(raw)) add(tool, k);
+      if (raw && typeof raw === 'object' && !Array.isArray(raw))
+        for (const k of Object.keys(raw)) add(tool, k);
     } catch {
       // no state file, or a bad one: nothing to add from it
     }
   }
   for (const agent of listNames(paths.agents))
     for (const name of listNames(join(paths.agents, agent)))
-      for (const [tool, prefix] of COPY_PREFIX) if (name.startsWith(prefix)) add(tool, name.slice(prefix.length));
+      for (const [tool, prefix] of COPY_PREFIX)
+        if (name.startsWith(prefix)) add(tool, name.slice(prefix.length));
   out.push(...aliasBlockFolders(home, paths.root));
   return out;
 }
@@ -147,7 +157,10 @@ export function rememberConfigFolders(
   env: NodeJS.ProcessEnv = process.env,
 ): void {
   try {
-    recordSignInFolders(signInMemoryFile(paths.secrets), configSignInFolders(loadConfig(paths.config), home, env));
+    recordSignInFolders(
+      signInMemoryFile(paths.secrets),
+      configSignInFolders(loadConfig(paths.config), home, env),
+    );
   } catch {
     // no configuration yet: nothing to remember
   }
