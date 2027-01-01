@@ -17,6 +17,7 @@ import {
   seatbeltCommand,
 } from '../src/runs/sandbox.ts';
 import type { StepState } from '../src/runs/state.ts';
+import { ToolchainRegistry } from '../src/toolchain/registry.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -455,6 +456,23 @@ describe('T7: toolchains installed while the runner runs are on the next launch 
     const p = profileOf(second.args);
     expect(p).toContain('(allow process-exec)');
     expect(p).not.toContain(JSON.stringify(bin));
+  });
+
+  it('the registry lists the Guildwise toolchain bin folder on the next resolve once the install made it, same registry', () => {
+    const w = world();
+    const registry = new ToolchainRegistry(
+      join(w.root, 'toolchains.json'),
+      w.root,
+      () => ({ toolchainPaths: [] }),
+      w.home,
+      'darwin',
+      { env: {}, systemRoots: [] },
+    );
+    const bin = join(w.home, '.local', 'share', 'guildwise', 'toolchains', 'bin');
+    expect(registry.resolve().pathDirs).not.toContain(bin);
+    mkdirSync(bin, { recursive: true }); // the install puts node and npm here
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\n', { mode: 0o755 });
+    expect(registry.resolve().pathDirs).toContain(bin);
   });
 });
 
