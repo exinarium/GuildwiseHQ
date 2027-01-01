@@ -155,7 +155,10 @@ export function renderRepairSection(requested?: DevopsShift['repair']): string {
 function requestedRepairText(requested: NonNullable<DevopsShift['repair']>): string {
   return [
     'The requester named the repair below. Check that it fits what you find, then run it with `aom repair` (or say why not); quote every value you pass.',
-    renderOrgText('Requested repair', JSON.stringify({ action: requested.action, params: requested.params }, null, 2)),
+    renderOrgText(
+      'Requested repair',
+      JSON.stringify({ action: requested.action, params: requested.params }, null, 2),
+    ),
   ].join('\n');
 }
 

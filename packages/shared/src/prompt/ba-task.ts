@@ -5,8 +5,8 @@ import { renderMailDraftInstructions, renderMailDraftPrompt } from '../mail/draf
 import type { BaTaskShift } from '../phases/index.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { AOM_NO_PIPES_NOTE, commandForOutcome } from './commands.ts';
-import type { ShiftNoteSink } from './shift-context.ts';
 import { renderReviewInstructions, renderReviewPrompt } from './review-task.ts';
+import type { ShiftNoteSink } from './shift-context.ts';
 import { renderBindingStandingOrders } from './standing-orders.ts';
 
 const TASK_TITLE: Record<

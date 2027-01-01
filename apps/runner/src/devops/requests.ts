@@ -196,7 +196,10 @@ function rawShiftTexts(
   if (ceo) return { instructions: renderCeoInstructions(brief, ceo), prompt: renderCeoPrompt(ceo) };
   const baTask = baTaskOf(msg);
   if (baTask) {
-    return { instructions: renderBaTaskInstructions(brief, baTask, { notes }), prompt: renderBaTaskPrompt(baTask) };
+    return {
+      instructions: renderBaTaskInstructions(brief, baTask, { notes }),
+      prompt: renderBaTaskPrompt(baTask),
+    };
   }
   if (msg.kind === 'release_prep' && msg.releasePrep)
     return {
@@ -358,7 +361,8 @@ export const DEVOPS_BOX_NOTE = devopsBoxNote(null);
  * `cwd` (where the guard checks the `--summary-file`); it never offers `aom devops-outside`.
  */
 /** The scan's working folder, for `# This shift` (APP-12: the path is per shift, the box rules stay in the block). */
-export const scanFolderNote = (cwd: string): string => `Your working folder (the scan's scratch directory): \`${cwd}\`.`;
+export const scanFolderNote = (cwd: string): string =>
+  `Your working folder (the scan's scratch directory): \`${cwd}\`.`;
 
 /** The box rules of a scan; without `cwd` the block points at `# This shift` for the folder (APP-12). */
 export function scanBoxNote(cwd?: string): string {

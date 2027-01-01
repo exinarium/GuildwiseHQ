@@ -1,8 +1,8 @@
 import {
   type AgentRuntimeSpec,
   baseCommitNote,
-  getBuiltinRole,
   firstMessage,
+  getBuiltinRole,
   getBuiltinWorkflow,
   PROTOCOL_VERSION,
   type RoleDefinition,

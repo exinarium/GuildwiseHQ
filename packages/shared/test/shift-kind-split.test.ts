@@ -36,7 +36,10 @@ const briefOf = (n: 1 | 2, over: Partial<ShiftBrief['shift']> = {}): ShiftBrief 
   const b = buildBrief();
   return {
     ...b,
-    agent: n === 1 ? { id: U.b, name: 'Ada', seniority: 'junior' } : { id: U.e, name: 'Grace', seniority: 'senior' },
+    agent:
+      n === 1
+        ? { id: U.b, name: 'Ada', seniority: 'junior' }
+        : { id: U.e, name: 'Grace', seniority: 'senior' },
     shift: { ...b.shift, maxShiftMinutes: n === 1 ? 30 : 45, ...over },
   };
 };
@@ -90,11 +93,10 @@ describe('BA task shifts: one block for every agent of the role', () => {
   });
 
   it('spec card (review of an outside draft)', () => {
-    expectSameBlock(
-      run(1, spec(1, { review: true } as never)),
-      run(2, spec(2, { review: true } as never)),
-      [['TOY-7'], ['TOY-88']],
-    );
+    expectSameBlock(run(1, spec(1, { review: true } as never)), run(2, spec(2, { review: true } as never)), [
+      ['TOY-7'],
+      ['TOY-88'],
+    ]);
   });
 
   it('spec card (repository scoping)', () => {
@@ -134,7 +136,12 @@ describe('BA task shifts: one block for every agent of the role', () => {
   });
 
   it('spec card (current priority and docs values)', () => {
-    const scale = { levels: [{ value: 1, label: 'Low' }, { value: 2, label: 'High' }] };
+    const scale = {
+      levels: [
+        { value: 1, label: 'Low' },
+        { value: 2, label: 'High' },
+      ],
+    };
     const a = run(1, spec(1, { priorityScale: scale, priority: 1, docsNeeded: true } as never));
     const b = run(2, spec(2, { priorityScale: scale, priority: 2, docsNeeded: false } as never));
     expect(a.block).toBe(b.block);
@@ -193,7 +200,10 @@ describe('DevOps shifts: one block per security profile', () => {
     ...over,
   });
   const brief = (n: 1 | 2) =>
-    ({ ...briefOf(n), shift: { ...briefOf(n).shift, kind: 'devops', outcomes: devopsBriefOutcomes() } }) as ShiftBrief;
+    ({
+      ...briefOf(n),
+      shift: { ...briefOf(n).shift, kind: 'devops', outcomes: devopsBriefOutcomes() },
+    }) as ShiftBrief;
   const r = (n: 1 | 2, d: DevopsShift) => split((notes) => renderDevopsInstructions(brief(n), d, { notes }));
 
   it('a request filed for a card: the card ref is a note, the one-card rule stays in the block', () => {
@@ -215,7 +225,10 @@ describe('DevOps shifts: one block per security profile', () => {
         worktreePath: n === 1 ? '/w/WEB-12' : '/w/WEB-90',
         comments: [{ authorName: 'Ada', kind: 'comment', body: 'x', at: TS }],
       }) as DevopsShift['card'];
-    const a = r(1, devops(1, { card: card(1), repair: { action: 'remove-stale-lock', params: { lock: 'index' } } }));
+    const a = r(
+      1,
+      devops(1, { card: card(1), repair: { action: 'remove-stale-lock', params: { lock: 'index' } } }),
+    );
     const b = r(2, devops(2, { card: card(2), repair: { action: 'worktree-reattach', params: {} } }));
     expectSameBlock(a, b, [['"action": "remove-stale-lock"'], ['"action": "worktree-reattach"']]);
     expect(a.block).toContain('# Repair actions');
@@ -265,8 +278,12 @@ describe('CEO and release prep shifts', () => {
       });
     };
     const project = { key: 'GWP', name: 'Platform' };
-    const a = split((notes) => renderReleasePrepInstructions({ name: 'Bea' }, project, rp('timesheets'), { notes }));
-    const b = split((notes) => renderReleasePrepInstructions({ name: 'Cy' }, project, rp('invoices'), { notes }));
+    const a = split((notes) =>
+      renderReleasePrepInstructions({ name: 'Bea' }, project, rp('timesheets'), { notes }),
+    );
+    const b = split((notes) =>
+      renderReleasePrepInstructions({ name: 'Cy' }, project, rp('invoices'), { notes }),
+    );
     expectSameBlock(a, b, [
       ['Bea', 'e2e/video/timesheets.spec.ts'],
       ['Cy', 'e2e/video/invoices.spec.ts'],

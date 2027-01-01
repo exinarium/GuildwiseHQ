@@ -191,7 +191,9 @@ describe('handoffs once: the thread copy of a handoff shown in full is a pointer
     const prompt = renderShiftPrompt(reviewBrief);
     expect(count(prompt, 'Planned the work.')).toBe(1);
     expect(prompt).toContain(NOTE);
-    expect(prompt).toContain('- Alan (review, 2027-01-01T10:00:00.000Z): shown in full under Previous handoffs.');
+    expect(prompt).toContain(
+      '- Alan (review, 2027-01-01T10:00:00.000Z): shown in full under Previous handoffs.',
+    );
   });
 
   it('keeps the thread copy when the handoff is only a one-liner under Previous handoffs', () => {

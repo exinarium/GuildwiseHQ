@@ -316,7 +316,7 @@ export function specCardTaskNote(task: SpecCardTask): string {
   if (task.needsSplit) {
     lines.push(
       '',
-      'The architect\'s proposed split:',
+      "The architect's proposed split:",
       renderNeedsSplitProposal(task.needsSplit.proposal, task.needsSplit.defaultRepo),
       '',
       `Repositories of the children: ${needsSplitRepos(task.needsSplit)}.`,
