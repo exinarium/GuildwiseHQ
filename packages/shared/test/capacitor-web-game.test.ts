@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   CAPACITOR_WEB_GAME_FILES,
@@ -139,6 +141,44 @@ describe('the capacitor-web-game template', () => {
   it('reports the iPhone/iPad build as waiting for a Mac, never as passed', () => {
     expect(text('scripts/ios.mjs')).toContain("status: 'waiting-for-mac'");
     expect(text('scripts/check.mjs')).toContain("status = 'waiting for a Mac'");
+  });
+
+  it('ships a vendored library with its licence at the top of the library folder', () => {
+    expect(text('scripts/build-web.mjs')).toContain(
+      "cpSync(join(dir, licence), join(www, '__vendor', v.package + '@' + v.version, licence));",
+    );
+  });
+
+  it('checks for JDK 21 and the Android platform before the Android build, and names what is missing', async () => {
+    expect(text('scripts/android.mjs').indexOf('look(root)')).toBeLessThan(
+      text('scripts/android.mjs').indexOf("cap(['sync', 'android'])"),
+    );
+    expect(text('README.md')).toContain('JDK 21');
+    expect(text('README.md')).toContain('platforms;android-37.0');
+    const dir = mkdtempSync(join(tmpdir(), 'web-game-android-'));
+    try {
+      writeFileSync(join(dir, 'android-needs.mjs'), text('scripts/android-needs.mjs'));
+      mkdirSync(join(dir, 'android'));
+      writeFileSync(join(dir, 'android', 'variables.gradle'), 'ext {\n    compileSdkVersion = 37\n}\n');
+      const jdk = join(dir, 'jdk');
+      mkdirSync(join(jdk, 'bin'), { recursive: true });
+      writeFileSync(join(jdk, 'bin', 'java'), '#!/bin/sh\necho \'openjdk version "17.0.15" 2025-04-15\' >&2\n');
+      chmodSync(join(jdk, 'bin', 'java'), 0o755);
+      const sdk = join(dir, 'sdk');
+      mkdirSync(join(sdk, 'platforms', 'android-37.2'), { recursive: true });
+      writeFileSync(join(sdk, 'platforms', 'android-37.2', 'package.xml'), '<x/>');
+      const needs = await import(pathToFileURL(join(dir, 'android-needs.mjs')).href);
+      expect(needs.look(dir, { ANDROID_HOME: sdk, JAVA_HOME: jdk })).toEqual([
+        'JDK 17 found, JDK 21 needed: set JAVA_HOME (Capacitor 9 needs JDK 21)',
+        `Android platform missing in ${sdk}: install platforms;android-37.0 with sdkmanager`,
+      ]);
+      writeFileSync(join(jdk, 'bin', 'java'), '#!/bin/sh\necho \'openjdk version "21.0.13" 2026-10-20 LTS\' >&2\n');
+      mkdirSync(join(sdk, 'platforms', 'android-37.0'));
+      writeFileSync(join(sdk, 'platforms', 'android-37.0', 'package.xml'), '<x/>');
+      expect(needs.look(dir, { ANDROID_HOME: sdk, JAVA_HOME: jdk })).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('tests the shell at a phone, a phone on its side and a tablet', () => {

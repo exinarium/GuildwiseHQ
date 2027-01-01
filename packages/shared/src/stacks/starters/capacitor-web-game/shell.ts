@@ -871,6 +871,43 @@ export function load(files) {
 }
 `;
 
+const TEST_ANDROID = String.raw`import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { compileSdk, javaMajor, missing, platformDirs, platformPackage } from '../../scripts/android-needs.mjs';
+
+test('reads the compile SDK the way Capacitor writes it, and with a minor level', () => {
+  const vars = 'ext {\n    minSdkVersion = 24\n    compileSdkVersion = 37\n}';
+  assert.deepEqual(compileSdk(vars), { api: '37', minor: '0' });
+  assert.deepEqual(compileSdk('compileSdk = release(37) { minorApiLevel = 2 }'), { api: '37', minor: '2' });
+  assert.equal(compileSdk('nothing here'), null);
+});
+
+test('names the platform package and the folders it may be in', () => {
+  assert.equal(platformPackage({ api: '37', minor: '0' }), 'platforms;android-37.0');
+  assert.deepEqual(platformDirs({ api: '37', minor: '0' }), ['android-37.0', 'android-37']);
+  assert.deepEqual(platformDirs({ api: '37', minor: '2' }), ['android-37.2']);
+});
+
+test('reads the Java major version', () => {
+  assert.equal(javaMajor('openjdk version "21.0.13" 2026-10-20 LTS'), 21);
+  assert.equal(javaMajor('openjdk version "17.0.15" 2025-04-15'), 17);
+  assert.equal(javaMajor('java version "1.8.0_402"'), 8);
+  assert.equal(javaMajor(''), null);
+});
+
+test('names JDK 21 and the platform when they are missing, and nothing when all is there', () => {
+  const sdk = { api: '37', minor: '0' };
+  assert.deepEqual(missing({ home: '/sdk', java: 21, sdk, hasPlatform: true }), []);
+  const old = missing({ home: '/sdk', java: 17, sdk, hasPlatform: true });
+  assert.equal(old.length, 1);
+  assert.match(old[0], /JDK 17 found, JDK 21 needed/);
+  assert.match(missing({ home: '/sdk', java: null, sdk, hasPlatform: true })[0], /JDK 21 not found/);
+  const plat = missing({ home: '/sdk', java: 21, sdk, hasPlatform: false });
+  assert.deepEqual(plat, ['Android platform missing in /sdk: install platforms;android-37.0 with sdkmanager']);
+  assert.match(missing({ home: '', java: 21, sdk, hasPlatform: false })[0], /ANDROID_HOME/);
+});
+`;
+
 const TEST_BUILD = String.raw`import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CSP, injectHead, replaceVendor } from '../../scripts/build-web.mjs';
@@ -932,6 +969,7 @@ export const SHELL_FILES: Readonly<Record<string, string>> = {
   'shell/test/back.test.mjs': TEST_BACK,
   'shell/test/parent-gate.test.mjs': TEST_GATE,
   'shell/test/build.test.mjs': TEST_BUILD,
+  'shell/test/android.test.mjs': TEST_ANDROID,
 };
 
 /** The shell scripts in the order the page loads them (settings first, shell.js last). */

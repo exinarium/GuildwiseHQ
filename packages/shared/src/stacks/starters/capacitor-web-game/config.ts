@@ -198,6 +198,11 @@ for children: no ads, no analytics, no sign-in, no links out, no purchases and n
 debug build, the iOS sync and the iPhone/iPad step. Without a Mac the last one says "waiting for a Mac"; that is not a
 failure.
 
+The Android build needs what Capacitor 9 needs: JDK 21 (\`JAVA_HOME\`) and the Android SDK (\`ANDROID_HOME\`) with the
+platform that \`android/variables.gradle\` names, \`platforms;android-37.0\`. The Android step checks for both first and
+names the one that is missing. Gradle does not read the \`*_proxy\` variables: behind a proxy, pass it with
+\`JAVA_TOOL_OPTIONS\`.
+
 The app id \`com.example.webgame\` in \`capacitor.config.json\` is a placeholder; the real id is set when the app is
 prepared for the stores.
 `;

@@ -85,7 +85,8 @@ export function build() {
     cpSync(join(dir, v.file), to);
     const licence = readdirSync(dir).find((n) => /^licen[cs]e/i.test(n));
     if (!licence) throw new Error(v.package + ' has no licence file to ship with it');
-    cpSync(join(dir, licence), join(dirname(to), licence));
+    // the licence sits at the top of the library's own folder, where a reviewer looks for it
+    cpSync(join(dir, licence), join(www, '__vendor', v.package + '@' + v.version, licence));
   }
   const scripts = [...LIBS.map((l) => '__shell/lib/' + l[2]), ...SHELL_ORDER.map((s) => '__shell/' + s)];
   for (const f of walk(www)) {
@@ -399,10 +400,74 @@ if (problems.length) {
 console.log(check ? 'native defaults in place' : 'native defaults set (orientation: ' + orientation + ')');
 `;
 
+const ANDROID_NEEDS = String.raw`import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** Capacitor 9 compiles its Android library for Java 21. */
+export const JAVA_MAJOR = 21;
+
+/** The compile SDK in android/variables.gradle: 'compileSdkVersion = 37' or release(37) { minorApiLevel = 2 }. */
+export function compileSdk(text) {
+  const minor =
+    /compileSdk\w*\s*(?:=\s*)?(?:\{\s*version\s*=\s*)?release\(\s*(\d+)\s*\)\s*\{\s*minorApiLevel\s*=\s*(\d+)/.exec(
+      text,
+    );
+  if (minor) return { api: minor[1], minor: minor[2] };
+  const plain = /compileSdk(?:Version)?\s*(?:=\s*)?(\d+)/.exec(text);
+  return plain ? { api: plain[1], minor: '0' } : null;
+}
+
+/** The sdkmanager package that holds that platform, for example platforms;android-37.0. */
+export function platformPackage(sdk) {
+  return 'platforms;android-' + sdk.api + '.' + sdk.minor;
+}
+
+/** The folders sdkmanager may have used for it; the one with a package.xml counts. */
+export function platformDirs(sdk) {
+  return sdk.minor === '0'
+    ? ['android-' + sdk.api + '.0', 'android-' + sdk.api]
+    : ['android-' + sdk.api + '.' + sdk.minor];
+}
+
+/** The major version from 'java -version' output ('1.8.0_x' is 8). */
+export function javaMajor(out) {
+  const m = /version "(\d+)(?:\.(\d+))?/.exec(out || '');
+  if (!m) return null;
+  return m[1] === '1' && m[2] ? Number(m[2]) : Number(m[1]);
+}
+
+/** What is missing for the Android build, each as a line that names it; empty when nothing is. */
+export function missing({ home, java, sdk, hasPlatform }) {
+  const out = [];
+  if (!home) out.push('Android SDK not found: set ANDROID_HOME');
+  const why = ': set JAVA_HOME (Capacitor 9 needs JDK ' + JAVA_MAJOR + ')';
+  if (java === null) out.push('JDK ' + JAVA_MAJOR + ' not found' + why);
+  else if (java < JAVA_MAJOR) out.push('JDK ' + java + ' found, JDK ' + JAVA_MAJOR + ' needed' + why);
+  if (home && sdk && !hasPlatform)
+    out.push('Android platform missing in ' + home + ': install ' + platformPackage(sdk) + ' with sdkmanager');
+  return out;
+}
+
+/** Looks at this computer: the SDK, the JDK and the platform that android/variables.gradle asks for. */
+export function look(root, env = process.env) {
+  const home = env.ANDROID_HOME || env.ANDROID_SDK_ROOT || '';
+  const javaBin = env.JAVA_HOME ? join(env.JAVA_HOME, 'bin', 'java') : 'java';
+  const r = spawnSync(javaBin, ['-version'], { encoding: 'utf8' });
+  const java = r.error ? null : javaMajor((r.stderr || '') + (r.stdout || ''));
+  const vars = join(root, 'android', 'variables.gradle');
+  const sdk = existsSync(vars) ? compileSdk(readFileSync(vars, 'utf8')) : null;
+  const hasPlatform =
+    !!home && !!sdk && platformDirs(sdk).some((d) => existsSync(join(home, 'platforms', d, 'package.xml')));
+  return missing({ home, java, sdk, hasPlatform });
+}
+`;
+
 const ANDROID = String.raw`import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { look } from './android-needs.mjs';
 import { cap } from './cap.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -411,8 +476,9 @@ if (mode !== 'debug') {
   console.error('only the debug build is made here; a signed release is a later step');
   process.exit(2);
 }
-if (!process.env.ANDROID_HOME && !process.env.ANDROID_SDK_ROOT) {
-  console.error('Android SDK not found (ANDROID_HOME)');
+const needs = look(root);
+if (needs.length) {
+  for (const n of needs) console.error(n);
   process.exit(1);
 }
 if (cap(['sync', 'android']) !== 0) process.exit(1);
@@ -510,6 +576,7 @@ export const SCRIPT_FILES: Readonly<Record<string, string>> = {
   'scripts/serve.mjs': SERVE,
   'scripts/cap.mjs': CAP,
   'scripts/native-defaults.mjs': NATIVE_DEFAULTS,
+  'scripts/android-needs.mjs': ANDROID_NEEDS,
   'scripts/android.mjs': ANDROID,
   'scripts/ios.mjs': IOS,
   'scripts/check.mjs': CHECK,
