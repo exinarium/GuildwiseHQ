@@ -51,6 +51,8 @@ export interface StepState {
   skipped?: boolean;
   sandbox?: 'sandboxed' | 'docker' | 'off';
   exitCode?: number | null;
+  /** Why the step's process could not start (no box, a missing program): shown instead of the bare exit code. */
+  startError?: string;
   startedAt: number;
   finishedAt?: number;
   logFile: string;

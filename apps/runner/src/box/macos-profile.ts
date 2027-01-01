@@ -200,8 +200,54 @@ export interface MacScopedProfileInput {
   hiddenReadPatterns?: readonly string[];
   /** The owner's home (`~/Library/LaunchAgents` write deny; `~/.claude`, `~/.claude.json`, the keychains read deny). */
   home: string;
-  proxyPort: number;
+  /** The egress proxy's loopback port (an agent's session). Exactly one of `proxyPort` and `network` is set. */
+  proxyPort?: number;
+  /** A run box's own network (steps, services, checks): in place of the egress proxy. */
+  network?: MacRunNetwork;
+  /** bubblewrap's read-only root: a program may start from any path it may read (the hidden reads excepted). */
+  execAnywhere?: boolean;
   ipcSocket?: string;
+}
+
+/**
+ * The network of a run box (the Seatbelt counterpart of the Linux run sandbox): `host` for steps and services (Linux: the
+ * host network), `loopback` for checks (Linux: `--unshare-net`; Seatbelt has no private network stack, so the loopback is
+ * the computer's own).
+ */
+export interface MacRunNetwork {
+  ip: 'host' | 'loopback';
+  /** Folders a Unix socket may be created and reached in: the box's own writable folders (resolved). */
+  unixSocketDirs: readonly string[];
+  /** Single sockets the box may reach (host only: the DNS resolver). */
+  unixSockets?: readonly string[];
+  /** Container runtime sockets and folders: never bound or reached, whatever the lines before allow (emitted last). */
+  deniedSockets: readonly string[];
+}
+
+/** The macOS DNS resolver socket a run box with the host network reaches. */
+export const MAC_RESOLVER_SOCKET = '/private/var/run/mDNSResponder';
+
+/** Container runtime folders in the owner's home (Docker Desktop, Colima, OrbStack, Rancher Desktop): never reachable. */
+export const MAC_CONTAINER_SOCKET_DIRS: readonly string[] = [
+  '.docker',
+  '.colima',
+  '.orbstack',
+  '.rd',
+  'Library/Containers/com.docker.docker',
+];
+
+/** The network lines of a run box. */
+function macRunNetworkLines(n: MacRunNetwork): string[] {
+  const ip = n.ip === 'host' ? '*:*' : 'localhost:*';
+  return [
+    `(allow network-outbound (remote ip ${lit(ip)}))`,
+    `(allow network-bind network-inbound (local ip ${lit(ip)}))`,
+    ...(n.unixSocketDirs.length
+      ? [`(allow network-bind network-inbound network-outbound ${subpaths(n.unixSocketDirs)})`]
+      : []),
+    ...(n.unixSockets?.length ? [`(allow network-outbound ${literals(n.unixSockets)})`] : []),
+    ...(n.deniedSockets.length ? [`(deny network-bind network-outbound ${subpaths(n.deniedSockets)})`] : []),
+  ];
 }
 
 /**
@@ -219,6 +265,9 @@ export interface MacScopedProfileInput {
  * Pure: unit tested on Linux by its text; Mac QA is required.
  */
 export function macScopedProfile(i: MacScopedProfileInput): string {
+  // fail closed: a profile with no network rule or with two of them is a mistake of the caller
+  if ((i.proxyPort === undefined) === (i.network === undefined))
+    throw new Error('a macOS profile needs exactly one of proxyPort and network');
   const files = new Set(i.fileDests ?? []);
   const shown = [
     ...new Set(i.mounts.filter((m) => m.kind === 'bind' || m.kind === 'ro-bind').map((m) => m.dest)),
@@ -250,7 +299,9 @@ export function macScopedProfile(i: MacScopedProfileInput): string {
     '(version 1)',
     '(deny default)',
     '(allow process-fork)',
-    `(allow process-exec ${subpaths([...MAC_SCOPED_EXEC, ...shown])})`,
+    ...(i.execAnywhere
+      ? ['(allow process-exec)', `(deny process-exec ${hidden.join(' ')})`]
+      : [`(allow process-exec ${subpaths([...MAC_SCOPED_EXEC, ...shown])})`]),
     '(allow sysctl-read)',
     '(allow signal (target same-sandbox))',
     '(allow process-info* (target same-sandbox))',
@@ -264,7 +315,9 @@ export function macScopedProfile(i: MacScopedProfileInput): string {
     `(allow file-write* ${literals(MAC_SCOPED_DEVICES)})`,
     `(deny file-write* (subpath ${lit(`${i.home}/Library/LaunchAgents`)}))`,
     `(allow mach-lookup ${MACH_ALLOW.map((n) => `(global-name ${lit(n)})`).join(' ')})`,
-    `(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`,
+    ...(i.network
+      ? macRunNetworkLines(i.network)
+      : [`(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`]),
     ...(i.ipcSocket ? [`(allow network-outbound (literal ${lit(i.ipcSocket)}))`] : []),
   ];
   return `${lines.join('\n')}\n`;
