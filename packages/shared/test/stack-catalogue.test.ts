@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  type CreateStep,
   commandText,
   EXACT_VERSION,
   fillStep,
@@ -20,12 +21,28 @@ const view = (files: Record<string, string>) => ({
 const pkg = (deps: string[]) =>
   JSON.stringify({ dependencies: Object.fromEntries(deps.map((d) => [d, '1.0.0'])) });
 
+/** The dependency versions of a package.json the create steps write (a pin may be met there). */
+function writtenPackageVersions(steps: readonly CreateStep[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const st of steps) {
+    if (st.kind !== 'write' || st.path !== 'package.json') continue;
+    const j = JSON.parse(st.text) as Record<string, Record<string, string> | undefined>;
+    Object.assign(out, j.dependencies ?? {}, j.devDependencies ?? {});
+  }
+  return out;
+}
+
 const FIXTURES: Record<StarterId, Record<string, string>> = {
   nextjs: { 'package.json': pkg(['next', 'react']), 'next.config.ts': 'export default {}' },
   astro: { 'package.json': pkg(['astro']), 'astro.config.mjs': '' },
   'vite-react': { 'package.json': pkg(['react', 'vite', '@vitejs/plugin-react']) },
   sveltekit: { 'package.json': pkg(['@sveltejs/kit', 'vite', 'svelte']), 'vite.config.ts': '' },
   expo: { 'package.json': pkg(['expo', 'react', 'react-native']), 'app.json': '{}' },
+  'capacitor-web-game': {
+    'package.json': pkg(['@capacitor/core', '@capacitor/android']),
+    'capacitor.config.json': '{}',
+    'game/index.html': '',
+  },
   django: {
     'manage.py': '',
     'pyproject.toml': '[project]\nname = "x"\ndependencies = [\n  "Django==6.1.4",\n]\n',
@@ -42,12 +59,12 @@ const FIXTURES: Record<StarterId, Record<string, string>> = {
 };
 
 describe('stack catalogue', () => {
-  it('has the twelve starters in the required order with unique ids', () => {
+  it('has the thirteen starters in the required order with unique ids', () => {
     expect(STARTERS.map((s) => s.id)).toEqual([...STARTER_IDS]);
-    expect(STARTER_IDS).toHaveLength(12);
-    expect(new Set(STARTERS.map((s) => s.id)).size).toBe(12);
+    expect(STARTER_IDS).toHaveLength(13);
+    expect(new Set(STARTERS.map((s) => s.id)).size).toBe(13);
     expect(STARTER_IDS.join(',')).toBe(
-      'nextjs,astro,vite-react,sveltekit,expo,django,fastapi,rails,laravel,dotnet-webapi,go,empty',
+      'nextjs,astro,vite-react,sveltekit,expo,capacitor-web-game,django,fastapi,rails,laravel,dotnet-webapi,go,empty',
     );
   });
 
@@ -86,13 +103,17 @@ describe('stack catalogue', () => {
     for (const s of STARTERS) {
       const args = s.create.steps.flatMap((x) => (x.kind === 'run' ? x.argv : []));
       for (const a of args) expect(a, `${s.id}: ${a}`).not.toMatch(/@latest|@next|\^|~|>=/);
+      const written = writtenPackageVersions(s.create.steps);
+      for (const v of Object.values(written)) expect(v, s.id).toMatch(EXACT_VERSION);
       for (const p of s.create.pins) {
         const found =
           args.some((a) =>
             [`${p.package}@${p.version}`, `${p.package}==${p.version}`, `${p.package}=${p.version}`].includes(
               a,
             ),
-          ) || args.some((a, i) => a === p.version && args[i - 1] === '-v');
+          ) ||
+          args.some((a, i) => a === p.version && args[i - 1] === '-v') ||
+          written[p.package] === p.version;
         expect(found, `${s.id}: ${p.package} ${p.version} not in the command`).toBe(true);
       }
     }

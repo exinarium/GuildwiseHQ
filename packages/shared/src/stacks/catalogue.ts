@@ -4,6 +4,7 @@
  * runner creates and starts a starter on the user's computer.
  */
 import { z } from 'zod';
+import { CAP_ENV, CAPACITOR_WEB_GAME_PINS, webGameWriteSteps } from './starters/capacitor-web-game/files.ts';
 
 /** Exact versions only: 1.2.3 or 1.2.3.4 (Rails). No ranges, `^`, `~`, `x`, `*`, `latest`, tags. */
 export const EXACT_VERSION = /^\d+\.\d+\.\d+(\.\d+)?$/;
@@ -15,6 +16,7 @@ export const STARTER_IDS = [
   'vite-react',
   'sveltekit',
   'expo',
+  'capacitor-web-game',
   'django',
   'fastapi',
   'rails',
@@ -113,6 +115,7 @@ export const starterSchema = z
 export type Starter = z.infer<typeof starterSchema>;
 
 const NODE = { tool: 'node', name: 'Node.js', version: '22.23.5' } as const;
+const PNPM = { tool: 'node-pnpm', name: 'pnpm', version: '12.30.1' } as const;
 const PY = { tool: 'python', name: 'Python', version: '3.13.9' } as const;
 const UV = { tool: 'python-uv', name: 'uv', version: '0.13.9' } as const;
 const npmCreate = (pkg: string, version: string, rest: string[]): CreateStep => ({
@@ -148,7 +151,7 @@ func main() {
 }
 `;
 
-/** The twelve starters, in the order the picker shows them. Add one by adding an object and its id to STARTER_IDS. */
+/** The thirteen starters, in the order the picker shows them. Add one by adding an object and its id to STARTER_IDS. */
 export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
   {
     id: 'nextjs',
@@ -295,6 +298,39 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
       path: '/status',
       status: 200,
       readyWithinSec: 180,
+    },
+  },
+  {
+    id: 'capacitor-web-game',
+    name: 'Web game as a phone app',
+    tag: 'A game made as a web page, for iPhone, iPad and Android',
+    why: 'Your game stays as you made it and becomes a real app that works without internet, safe for children.',
+    whenNot: 'A game that needs accounts, a server or a fast 3D engine; or an app that is not a game.',
+    parts: ['Your game files, kept as made', 'Capacitor app shell · offline', 'Android and iPhone/iPad projects'],
+    tools: [NODE, PNPM],
+    create: {
+      steps: [
+        ...webGameWriteSteps(),
+        { kind: 'run', cwd: 'project', argv: ['pnpm', 'install'], env: { CI: '1' } },
+        { kind: 'run', cwd: 'project', argv: ['node', 'scripts/build-web.mjs'] },
+        { kind: 'run', cwd: 'project', argv: ['pnpm', 'exec', 'cap', 'add', 'android'], env: { ...CAP_ENV } },
+        { kind: 'run', cwd: 'project', argv: ['pnpm', 'exec', 'cap', 'add', 'ios'], env: { ...CAP_ENV } },
+        { kind: 'run', cwd: 'project', argv: ['node', 'scripts/native-defaults.mjs'] },
+      ],
+      // written as exact versions into package.json (a write step), not in a command
+      pins: CAPACITOR_WEB_GAME_PINS.map((p) => ({ package: p.package, version: p.version })),
+    },
+    identify: {
+      runtime: 'node',
+      allOf: [file('capacitor.config.json'), pkgDep('@capacitor/core'), file('game/index.html')],
+    },
+    start: {
+      kind: 'http',
+      argv: ['node', 'scripts/serve.mjs', '--build', '--port', '{port}'],
+      defaultPort: 4173,
+      path: '/',
+      status: 200,
+      readyWithinSec: 60,
     },
   },
   {

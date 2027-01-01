@@ -4,7 +4,7 @@ import { STARTERS, starterById } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
 import { detectStacks, identifyStarters, viewOf } from '../src/toolchain/detect.ts';
 import type { Executor } from '../src/toolchain/exec.ts';
-import { UV_VERSION } from '../src/toolchain/pins.ts';
+import { PNPM_VERSION, UV_VERSION } from '../src/toolchain/pins.ts';
 import { STACKS, TOOLS } from '../src/toolchain/stacks.ts';
 import {
   createStarter,
@@ -33,6 +33,11 @@ const FIXTURES: Record<string, Record<string, string>> = {
   'vite-react': { 'package.json': pkg(['react', 'vite', '@vitejs/plugin-react']) },
   sveltekit: { 'package.json': pkg(['@sveltejs/kit', 'vite']) },
   expo: { 'package.json': pkg(['expo', 'react-native']), 'app.json': '{}' },
+  'capacitor-web-game': {
+    'package.json': pkg(['@capacitor/core', '@capacitor/android']),
+    'capacitor.config.json': '{}',
+    'game/index.html': '<!doctype html>',
+  },
   django: { 'manage.py': '', 'pyproject.toml': '[project]\nname="x"\ndependencies = ["django==6.1.4"]\n' },
   fastapi: {
     'main.py': '',
@@ -56,6 +61,11 @@ describe('the catalogue and the runner toolchain', () => {
     }
   });
 
+  it('pins the same pnpm as the installer', () => {
+    for (const s of STARTERS)
+      for (const t of s.tools) if (t.tool === 'node-pnpm') expect(t.version, s.id).toBe(PNPM_VERSION);
+  });
+
   it('pins the same uv as the installer', () => {
     for (const s of STARTERS)
       for (const t of s.tools) if (t.tool === 'python-uv') expect(t.version, s.id).toBe(UV_VERSION);
@@ -70,7 +80,75 @@ describe('the catalogue and the runner toolchain', () => {
   });
 });
 
+describe('Android versions of a Capacitor project', () => {
+  const android = (files: Record<string, string>) =>
+    detectStacks(viewOf(put(tmp('aom-cap-android-'), files))).find((d) => d.id === 'android');
+  const APP = "apply plugin: 'com.android.application'\nandroid {\n    compileSdk = rootProject.ext.compileSdkVersion\n";
+
+  it('reads the API level from variables.gradle and the build-tools from the app', () => {
+    const d = android({
+      'android/variables.gradle': 'ext {\n    minSdkVersion = 26\n    compileSdkVersion = 37\n    targetSdkVersion = 37\n}\n',
+      'android/app/build.gradle': `${APP}    buildToolsVersion "37.0.0"\n}\n`,
+    });
+    expect(d?.params).toEqual({ androidApi: '37', buildTools: '37.0.0' });
+    const tools = toolsFor(d!);
+    expect(tools['android-platform']).toContain('platforms;android-37');
+    expect(tools['android-build-tools']).toContain('build-tools;37.0.0');
+  });
+
+  it('reads a minor API level and keeps build-tools at the major version', () => {
+    const d = android({
+      'app/build.gradle.kts':
+        'plugins { id("com.android.application") }\nandroid {\n  compileSdk { version = release(37) { minorApiLevel = 2 } }\n}\n',
+    });
+    expect(d?.params).toEqual({ androidApi: '37.2' });
+    const tools = toolsFor(d!);
+    expect(tools['android-platform']).toContain('platforms;android-37.2');
+    expect(tools['android-build-tools']).toContain('build-tools;37.0.0');
+  });
+
+  it('keeps API 34 when the project names no version', () => {
+    const d = android({ 'app/build.gradle': `${APP}}\n` });
+    expect(d?.params).toEqual({});
+    expect(toolsFor(d!)['android-platform']).toContain('platforms;android-34');
+    expect(toolsFor(d!)['android-build-tools']).toContain('build-tools;34.0.0');
+  });
+});
+
+/** The manual install line of each Android SDK tool for a detected project. */
+function toolsFor(d: { params: Record<string, string> }): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const id of ['android-platform', 'android-build-tools']) out[id] = TOOLS[id]!.manual(d.params, 'linux');
+  return out;
+}
+
 describe('createStarter', () => {
+  it('writes the web-game shell and runs its five commands in the project with telemetry off', async () => {
+    const parent = tmp('aom-starter-webgame-');
+    const calls: { cmd: string; args: string[]; cwd?: string; env?: Record<string, string> }[] = [];
+    const exec: Executor = {
+      run: async (cmd, args, o) => {
+        calls.push({ cmd, args, cwd: o?.cwd, env: o?.env as Record<string, string> | undefined });
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    };
+    const project = await createStarter(starterById('capacitor-web-game'), parent, 'star-pond', exec);
+    for (const f of ['.gitignore', 'game/index.html', 'shell/shell.js', 'docs/PLAYBOOK.md', 'vendor.json'])
+      expect(existsSync(join(project, f)), f).toBe(true);
+    expect(JSON.parse(readFileSync(join(project, 'package.json'), 'utf8')).name).toBe('star-pond');
+    expect(calls.map((c) => [c.cmd, ...c.args].join(' '))).toEqual([
+      'pnpm install',
+      'node scripts/build-web.mjs',
+      'pnpm exec cap add android',
+      'pnpm exec cap add ios',
+      'node scripts/native-defaults.mjs',
+    ]);
+    for (const c of calls) expect(c.cwd).toBe(project);
+    for (const c of calls.filter((x) => x.args.includes('cap')))
+      expect(c.env?.CAP_TELEMETRY_DISABLED).toBe('1');
+    expect(identifyStarters(viewOf(project))).toEqual(['capacitor-web-game']);
+  });
+
   const ok: Executor = { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) };
 
   it('writes the Go server and runs every step in the right folder', async () => {

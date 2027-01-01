@@ -221,8 +221,12 @@ const android: StackSpec = {
     const text = readAll(repo, gradleFiles);
     const isAndroid = /com\.android\.(application|library)|id\(["']com\.android/.test(text);
     if (!isAndroid && !(manifest && gradleFiles.length)) return null;
-    const api = /compileSdk(?:Version)?\s*(?:=\s*)?(\d+)/.exec(text)?.[1];
-    const bt = /buildToolsVersion\s*(?:=\s*)?["']([\d.]+)["']/.exec(text)?.[1];
+    // Capacitor keeps the numbers in variables.gradle (`compileSdkVersion = 37`), read through rootProject.ext
+    const vars = readAll(repo, findFiles(repo, /(^|\/)variables\.gradle$/i));
+    const all = `${text}\n${vars}`;
+    const minor = /compileSdk\s*\{\s*version\s*=\s*release\(\s*(\d+)\s*\)\s*\{\s*minorApiLevel\s*=\s*(\d+)/.exec(all);
+    const api = minor ? `${minor[1]}.${minor[2]}` : /compileSdk(?:Version)?\s*(?:=\s*)?(\d+)/.exec(all)?.[1];
+    const bt = /buildToolsVersion\s*(?:=\s*)?["']([\d.]+)["']/.exec(all)?.[1];
     return {
       id: 'android',
       name: 'Android',
@@ -640,7 +644,8 @@ const sdkHas = (platform: Platform, pkgName: string): Check[] => [
 
 /** The API level the project targets (its own setting, else a current default) and the build-tools that go with it. */
 const androidApi = (p: Params): string => p.androidApi ?? '34';
-const androidBuildTools = (p: Params): string => p.buildTools ?? `${androidApi(p)}.0.0`;
+/** Build-tools follow the major API level: API 37.2 still uses build-tools 37.0.0. */
+const androidBuildTools = (p: Params): string => p.buildTools ?? `${androidApi(p).split('.')[0]}.0.0`;
 
 const ANDROID_TOOLS: ToolSpec[] = [
   {
