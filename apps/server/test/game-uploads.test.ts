@@ -9,6 +9,7 @@ import {
   THREATS,
 } from '../../../packages/shared/test/helpers/game-fixtures.ts';
 import { pruneGameUploads } from '../src/commands/game-uploads.ts';
+import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { createTestApp, ORIGIN, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 
@@ -169,6 +170,17 @@ describe('game uploads', () => {
     });
     expect(del.status).toBe(204);
     expect(await qa('SELECT 1 FROM game_upload_parts WHERE upload_id=$1', [id])).toHaveLength(0);
+  });
+
+  it('keeps an upload and its parts over a projection rebuild', async () => {
+    const id = await newUpload();
+    await send(id, 'index.html', EXAMPLE_GAME[0]?.bytes as Uint8Array);
+    const before = await qa('SELECT n, path, sha256, data FROM game_upload_parts WHERE upload_id=$1', [id]);
+    await rebuildProjections(t.app.ctx.pool, t.app.ctx.store, t.clock.now());
+    expect(await qa('SELECT 1 FROM game_uploads WHERE id=$1', [id])).toHaveLength(1);
+    expect(await qa('SELECT n, path, sha256, data FROM game_upload_parts WHERE upload_id=$1', [id])).toEqual(
+      before,
+    );
   });
 
   it('keeps at most five unused uploads per person', async () => {
