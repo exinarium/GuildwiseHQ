@@ -139,4 +139,22 @@ describe('warmTree with bounded concurrency', () => {
     pins.status(root);
     expect(pins.progress().entries).toBeGreaterThan(afterWarm.entries);
   });
+
+  it('one progress across every root checked one after the other (each DevOps tool folder is its own root)', async () => {
+    const policyDir = tmp('aom-warm-roots-');
+    ensurePolicyKey(policyDir);
+    const roots = [folder(), folder(), folder()];
+    const pins = new TreePins(policyDir, () => {}, { racyMs: 0, memoryCache: true });
+    const seen: ReadProgress[] = [];
+    for (const r of roots) {
+      await pins.warm(r);
+      pins.status(r);
+      seen.push(pins.progress());
+    }
+    // the counter never starts again at a new root: it only grows, root after root
+    expect(seen[1]?.entries).toBeGreaterThan(seen[0]?.entries ?? 0);
+    expect(seen[2]?.entries).toBeGreaterThan(seen[1]?.entries ?? 0);
+    expect(seen[2]?.bytes).toBeGreaterThan(seen[1]?.bytes ?? 0);
+    expect(seen[1]?.bytes).toBeGreaterThan(seen[0]?.bytes ?? 0);
+  });
 });

@@ -375,6 +375,30 @@ timers.current.add(t);
 
   > folder: N files, X GB. first start: A s (c=1) → B s (c=8). second start: C s → D s. machine: host, cpus, load.
 
+#### Measured (2027-01-01)
+
+The script measures one root, and leaves the `devops` subfolder out, as the tool folder's own pin does. The first
+check at a start reads both: the tool folder and each `devops/<tool>/<version>`, which is its own root, one after the
+other. So the script was run once on the tool folder and once with the `devops` folder as its argument.
+
+Machine: devbox, 16 cores. Run as the runner user, commit 455384b89, with the tool folder mounted read-only and its
+files already in the page cache.
+
+| Folder | Entries | Size | First start, c=1 | First start, c=8 | Second start, c=1 | Second start, c=8 | Load |
+|---|---|---|---|---|---|---|---|
+| Tool folder without `devops` | 7,080 | 877 MB | 2.8 s | 1.2 s | 0.3 s | 0.3 s | 12 to 27 |
+| `devops` subfolder | 118,555 | 6.15 GB | 50.3 s | 20.8 s | 6.5 s | 5.3 s | 14 to 25 |
+| Together (first start) | | | 53 s | 22 s | | | |
+
+- `du --apparent-size` gives 6.5 GB, and there are 87,043 files.
+- Every verdict was `ok`, and the second start gave the same verdict.
+- Eight readers are about 2.4 times as fast as one. A second start with the kept results is fast.
+- At a load of 40 to 70, or with a cold disk, the first check still takes longer than 60 s, so waiting while it makes
+  progress is still needed.
+- The progress counter (`TreePins.readProgress`) is one counter for every root of the process. It keeps growing from
+  one root to the next, so the idle limit does not end the wait between two roots. `tree-hash-warm.test.ts` tests
+  this ("one progress across every root").
+
 ## Acceptance criteria mapping
 
 | Criterion | Design |
