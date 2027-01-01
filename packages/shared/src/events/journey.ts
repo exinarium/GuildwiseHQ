@@ -68,7 +68,9 @@ export const journeyEvents = [
       visit: Visit,
       stepId: z.string().min(1),
       /** `workflow`: a card will be started; otherwise a placeholder that waits for 'Continue'. */
-      kind: z.enum(['workflow', 'wait', 'gate', 'webhook_call', 'pr_review']).default('workflow'),
+      kind: z
+        .enum(['workflow', 'wait', 'gate', 'webhook_call', 'pr_review', 'send_message'])
+        .default('workflow'),
       fromVisit: Visit.optional(),
       handoffId: z.string().optional(),
     }),
@@ -95,6 +97,8 @@ export const journeyEvents = [
         'invalid_mapping',
         'visit_limit',
         'not_published',
+        'mail_not_configured',
+        'no_reply_address',
       ]),
       detail: z.string().max(1000),
       deskItemId: Id.optional(),

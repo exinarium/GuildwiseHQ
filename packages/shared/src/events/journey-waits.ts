@@ -3,6 +3,8 @@ import { HookMappingSchema } from '../journeys/steps-wait.ts';
 import { defineEvent, Id } from './define.ts';
 
 const Visit = z.number().int().min(1);
+const MessageMode = z.enum(['review', 'automatic']);
+const MessageHoldReason = z.enum(['journey_hour', 'org_day', 'server_hour']);
 const WaitKind = z.enum(['duration', 'date', 'form', 'webhook', 'gate', 'manual']);
 
 export const FORM_SUBMISSION_OPEN_ACTIONS = ['list', 'view', 'download', 'agent_copy'] as const;
@@ -219,6 +221,77 @@ export const journeyWaitEvents = [
       fieldId: z.string().max(60).optional(),
       action: z.enum(FORM_SUBMISSION_OPEN_ACTIONS),
       outcome: z.enum(FORM_SUBMISSION_OPEN_OUTCOMES),
+    }),
+  ),
+  // Send a message steps. Ids, codes and the masked address only: never the address, an answer or the text.
+  defineEvent(
+    'JourneyMessageCreated',
+    z.object({
+      messageId: Id,
+      instanceId: Id,
+      journeyId: Id,
+      visit: Visit,
+      stepId: z.string().min(1),
+      mode: MessageMode,
+      idemKey: z.string().min(1).max(200),
+      status: z.enum(['review', 'queued', 'failed']),
+      maskedTo: z.string().max(80).optional(),
+      failReason: z.enum(['no_address', 'missing_answer']).optional(),
+      deskItemId: Id.optional(),
+    }),
+  ),
+  defineEvent('JourneyMessageApproved', z.object({ messageId: Id, by: Id })),
+  defineEvent(
+    'JourneyMessageStopped',
+    z.object({
+      messageId: Id,
+      by: Id.optional(),
+      reason: z.enum(['person', 'run_cancelled', 'run_moved']).default('person'),
+    }),
+  ),
+  defineEvent(
+    'JourneyMessageHeld',
+    z.object({ messageId: Id, reason: MessageHoldReason, until: z.string() }),
+  ),
+  defineEvent(
+    'JourneyMessageClaimed',
+    z.object({ messageId: Id, try: z.number().int().min(1), at: z.string() }),
+  ),
+  defineEvent(
+    'JourneyMessageRetry',
+    z.object({
+      messageId: Id,
+      try: z.number().int().min(1),
+      nextAttemptAt: z.string(),
+      smtpCode: z.number().int().optional(),
+    }),
+  ),
+  defineEvent(
+    'JourneyMessageSent',
+    z.object({
+      messageId: Id,
+      instanceId: Id,
+      visit: Visit,
+      stepId: z.string().min(1),
+      mode: MessageMode,
+      result: z.enum(['accepted', 'refused', 'unknown']),
+      smtpCode: z.number().int().optional(),
+      smtpStatus: z.string().max(20).optional(),
+      maskedTo: z.string().max(80).optional(),
+      approvedBy: Id.optional(),
+    }),
+  ),
+  defineEvent(
+    'JourneyMessageFailed',
+    z.object({
+      messageId: Id,
+      reason: z.enum([
+        'run_limit',
+        'no_address',
+        'missing_answer',
+        'mail_not_configured',
+        'no_reply_address',
+      ]),
     }),
   ),
 ] as const;

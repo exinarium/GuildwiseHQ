@@ -154,6 +154,16 @@ export const orgEvents = [
   /** An Owner or Admin set the organization's DEFAULT VIEW (Software or Business). Presentation only: nothing else changes. */
   defineEvent('OrgModeSet', z.object({ orgId: Id, mode: OrgModeSchema, previous: OrgModeSchema, by: Id })),
   /**
+   * The organization's own reply address for messages journeys send to people outside. It counts only after someone
+   * opened the confirmation link mailed to it. It is the firm's business address, not data of a person outside.
+   */
+  defineEvent(
+    'OrgReplyAddressRequested',
+    z.object({ orgId: Id, address: z.string().min(3).max(254), by: Id }),
+  ),
+  defineEvent('OrgReplyAddressVerified', z.object({ orgId: Id, address: z.string().min(3).max(254) })),
+  defineEvent('OrgReplyAddressCleared', z.object({ orgId: Id, by: Id })),
+  /**
    * The Owner switched the organization-level consent "Share diagnostic data with Guildwise" on or off
    * (docs/design/ceo-blog-topics.md section 11). `consentVersion` is the version of the consent text that was shown.
    */

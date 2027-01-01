@@ -132,7 +132,7 @@ export function checkAppDraft(raw: unknown, facts: AppDraftFacts, userTexts: str
 
   const steps: JourneyStep[] = journey.steps;
   for (const s of steps) {
-    if (s.kind === 'pr_review')
+    if (s.kind === 'pr_review' || s.kind === 'send_message')
       return { ok: false, reason: `Step "${s.label}" is a kind the draft cannot use.` };
     if (s.kind === 'wait') {
       if (s.waitFor && REFUSED_WAITS.has(s.waitFor.kind))

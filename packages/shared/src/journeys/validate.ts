@@ -19,6 +19,10 @@ export interface ValidateOptions {
   playbookKeys?: ReadonlySet<string> | readonly string[];
   /** Published form ids. Omitted: not checked. */
   publishedFormIds?: ReadonlySet<string> | readonly string[];
+  /** Send a message steps: can the server send, and is the reply address verified? Omitted: not checked. */
+  outboundMail?: { ready: boolean; replyAddress: boolean };
+  /** Fields of the forms send steps name. Omitted: not checked. */
+  formFields?: Readonly<Record<string, ReadonlyArray<{ id: string; type: string }>>>;
 }
 
 const RECORD_FIELDS = new Set(['type', 'status', 'visits']);
