@@ -288,6 +288,16 @@ describe('dispatch ids on the runner (R3c)', () => {
 describe('the capability index in a card shift', () => {
   it('lists the capabilities a role names, with name and description, and how to load them', async () => {
     h = await startHarness();
+    // the index depends on the agent's skills: a per-shift note that opens the first message
+    const adapter = h.runner.chat.deps.adapters.get('mock') as unknown as {
+      start(i: { prompt?: string }): Promise<unknown>;
+    };
+    const prompts: string[] = [];
+    const start = adapter.start.bind(adapter);
+    adapter.start = async (i) => {
+      prompts.push(i.prompt ?? '');
+      return start(i);
+    };
     const builder = BUILTIN_ROLES.find((r) => r.key === 'builder');
     if (!builder) throw new Error('role');
     const agentId = '019e3f6a-7b1c-7a2d-8c3e-0123456789b1';
@@ -310,9 +320,12 @@ describe('the capability index in a card shift', () => {
       },
     });
     const md = readFileSync(join(h.dataDir, 'agents', agentId, 'claude', 'CLAUDE.md'), 'utf8');
-    expect(md).toContain('# Capabilities');
-    expect(md).toContain('`playbook:prd`');
-    expect(md).toContain('aom skill show');
-    expect(md).toContain('`not-in-the-registry`: not found in the registry');
+    expect(md).not.toContain('# Capabilities');
+    expect(md).not.toContain('`playbook:prd`');
+    const first = prompts[0] ?? '';
+    expect(first).toContain('# Capabilities');
+    expect(first).toContain('`playbook:prd`');
+    expect(first).toContain('aom skill show');
+    expect(first).toContain('`not-in-the-registry`: not found in the registry');
   });
 });
