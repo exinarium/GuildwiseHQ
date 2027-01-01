@@ -245,7 +245,8 @@ export function phoneRoutes(ctx: Ctx) {
           if (!(await phoneKeyStillGood(ctx, key.id)) || Date.now() - started > PHONE_STREAM_MAX_MS) close();
         };
         reply.raw.on('close', close);
-        await pump();
+        // The timers exist before the first pump, so a close() during it (client gone, key removed, pump error)
+        // clears them too.
         timers.push(
           setInterval(() => void pump(), 1000),
           setInterval(() => {
@@ -254,6 +255,7 @@ export function phoneRoutes(ctx: Ctx) {
           setInterval(() => void recheck().catch(close), PHONE_STREAM_RECHECK_MS),
         );
         for (const t of timers) t.unref();
+        await pump();
         reply
           .header('content-type', 'text/event-stream; charset=utf-8')
           .header('cache-control', 'no-store, no-transform')

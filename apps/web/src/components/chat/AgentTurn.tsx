@@ -1,5 +1,5 @@
 import { type DeskTurnData, withCeoName } from '@aom/shared';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type ChatSegment, groupSegments, liveStatus, segmentsText } from '../../lib/chatSegments.ts';
 import { useCeoName } from '../ceo/useCeoName.ts';
@@ -131,10 +131,13 @@ export function UserBubble({
   notAnswered,
   testId = 'chat-message',
   anchorId,
+  fromPhone,
 }: {
   body: string;
   at?: string;
   queued?: boolean;
+  /** Sent from the Guildwise app on the person's phone (`data.via = 'phone'`): shown always. */
+  fromPhone?: boolean;
   /** Ada gave up on this message (a key's chat): shown always, not only on hover. */
   failed?: boolean;
   /** The reply to this message was cut off and not retried (or the retry failed too): shown always, with "Send again". */
@@ -193,6 +196,12 @@ export function UserBubble({
           className="text-right text-[11px] text-muted [overflow-wrap:anywhere]"
         >
           {notAnswered.reason}
+        </span>
+      )}
+      {fromPhone && (
+        <span data-testid="chat-from-phone" className="flex items-center gap-1 text-[11px] text-muted">
+          <Smartphone aria-hidden="true" className="size-3" />
+          From your phone
         </span>
       )}
       <span className="flex items-center gap-1.5 text-[11px] text-subtle md:opacity-0 md:transition-opacity md:group-hover:opacity-100">
