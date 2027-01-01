@@ -97,7 +97,10 @@ export const builtInDerivedSql = `EXISTS (SELECT 1 FROM workflow_versions sv WHE
 export function standInSql(roleKey: string): string {
   const whens = Object.entries(STAND_INS).map(([stageRole, chain]) => {
     const alts = chain.map((role, i) => {
-      const earlier = chain.slice(0, i).map((r) => ` AND NOT ${roleHiredSql(lit(r))}`).join('');
+      const earlier = chain
+        .slice(0, i)
+        .map((r) => ` AND NOT ${roleHiredSql(lit(r))}`)
+        .join('');
       return `(${roleKey} = ${lit(role)}${earlier})`;
     });
     return `WHEN ${lit(stageRole)} THEN (${alts.join(' OR ')})`;

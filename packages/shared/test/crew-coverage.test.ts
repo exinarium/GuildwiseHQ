@@ -64,10 +64,26 @@ describe('claim chain', () => {
   const full = crewRoles('full');
 
   it('Solo: the BA plans, the reviewer tests as the tester, the builder writes docs', () => {
-    expect(whoTakes(stage('planning'), solo, true)).toEqual({ role: 'ba', via: 'stand_in', actsAs: 'planner' });
-    expect(whoTakes(stage('test'), solo, true)).toEqual({ role: 'reviewer', via: 'stand_in', actsAs: 'tester' });
-    expect(whoTakes(stage('docs'), solo, true)).toEqual({ role: 'builder', via: 'stand_in', actsAs: 'writer' });
-    expect(whoTakes(stage('pre_review'), solo, true)).toEqual({ role: 'reviewer', via: 'fallback', actsAs: null });
+    expect(whoTakes(stage('planning'), solo, true)).toEqual({
+      role: 'ba',
+      via: 'stand_in',
+      actsAs: 'planner',
+    });
+    expect(whoTakes(stage('test'), solo, true)).toEqual({
+      role: 'reviewer',
+      via: 'stand_in',
+      actsAs: 'tester',
+    });
+    expect(whoTakes(stage('docs'), solo, true)).toEqual({
+      role: 'builder',
+      via: 'stand_in',
+      actsAs: 'writer',
+    });
+    expect(whoTakes(stage('pre_review'), solo, true)).toEqual({
+      role: 'reviewer',
+      via: 'fallback',
+      actsAs: null,
+    });
     expect(whoTakes(stage('qa_steps'), solo, true)).toEqual({ role: 'ba', via: 'fallback', actsAs: null });
   });
 

@@ -25,7 +25,11 @@ export const UNSTAFFED_STEP_SUBKIND = 'unstaffed_step';
 export const unstaffedStepKey = (projectId: string): string => `unstaffed_step:${projectId}`;
 
 /** The roles of the active agents that may work the project (org-wide agents count for every project). */
-export async function projectHiredRoles(db: Queryable, orgId: string, projectId: string): Promise<Set<string>> {
+export async function projectHiredRoles(
+  db: Queryable,
+  orgId: string,
+  projectId: string,
+): Promise<Set<string>> {
   const r = await rows(
     db,
     `SELECT DISTINCT role_key FROM agents WHERE org_id=$1 AND status='active'
@@ -35,19 +39,20 @@ export async function projectHiredRoles(db: Queryable, orgId: string, projectId:
   return new Set(r.map((x) => x.role_key as string));
 }
 
-const roleClause = eligibility({
-  id: 'a.id',
-  orgId: 'a.org_id',
-  allowedProjects: 'a.allowed_project_ids',
-  roleKey: 'a.role_key',
-  senior: 'true',
-  workstationId: 'a.workstation_id',
-  capabilities: 'ARRAY[]::text[]',
-  riskTiers: 'ARRAY[]::text[]',
-}).role;
+const roleClause = (): string =>
+  eligibility({
+    id: 'a.id',
+    orgId: 'a.org_id',
+    allowedProjects: 'a.allowed_project_ids',
+    roleKey: 'a.role_key',
+    senior: 'true',
+    workstationId: 'a.workstation_id',
+    capabilities: 'ARRAY[]::text[]',
+    riskTiers: 'ARRAY[]::text[]',
+  }).role;
 
 /** Queued cards at an agent stage that no active agent of the project may take by role (own, fallback or stand-in). */
-const UNSTAFFED_SQL = `
+const unstaffedSql = (): string => `
 SELECT c.id, c.ref, c.org_id, c.project_id, p.key AS project_key, c.stage, st.claim_role,
        (CASE WHEN st.claim_role = 'builder' AND c.investigation->>'testsOnly' = 'true' THEN 'tester' ELSE st.claim_role END) AS role
   FROM cards c
@@ -56,7 +61,7 @@ SELECT c.id, c.ref, c.org_id, c.project_id, p.key AS project_key, c.stage, st.cl
  WHERE c.status = 'queued' AND c.claim_id IS NULL AND st.kind = 'agent'
    AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.org_id = c.org_id AND a.status = 'active'
                     AND (a.allowed_project_ids IS NULL OR c.project_id = ANY (a.allowed_project_ids))
-                    AND ${roleClause})
+                    AND ${roleClause()})
  ORDER BY c.project_id, c.queued_at NULLS LAST, c.created_at`;
 
 /** Design stages (`when` a field of SKIPPED_WITHOUT) of cards queued in a project that has nobody of the stage role. */
@@ -152,7 +157,7 @@ const orList = (xs: readonly string[]): string =>
  * roles (no counts), so it stays the same while the same roles wait: no repeat items. Closed when no card waits.
  */
 export async function refreshUnstaffedNotices(ctx: Ctx): Promise<void> {
-  const waiting = await rows(ctx.pool, UNSTAFFED_SQL);
+  const waiting = await rows(ctx.pool, unstaffedSql());
   const byProject = new Map<string, Row[]>();
   for (const w of waiting) {
     const list = byProject.get(w.project_id) ?? [];
@@ -163,7 +168,8 @@ export async function refreshUnstaffedNotices(ctx: Ctx): Promise<void> {
     const first = cards[0] as Row;
     const roleKeys = [...new Set(cards.map((c) => c.role as string))].sort();
     const names: string[] = [];
-    for (const k of roleKeys) names.push(((await loadRole(ctx.pool, first.org_id, k))?.definition.name ?? k).toLowerCase());
+    for (const k of roleKeys)
+      names.push(((await loadRole(ctx.pool, first.org_id, k))?.definition.name ?? k).toLowerCase());
     const hireRole = roleKeys[0] as string;
     const hireUrl = `/agents?hire=${encodeURIComponent(hireRole)}&projectId=${projectId}`;
     await upsertDeskNotice(ctx, {

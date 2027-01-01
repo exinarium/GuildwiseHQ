@@ -51,7 +51,10 @@ export interface Taker {
 }
 
 /** The stage's claim role, its declared fallback, then its stand-ins (built-in-derived workflows only), deduplicated. */
-export function claimChain(stage: Pick<Stage, 'claimRole' | 'fallbackRole'>, builtInDerived: boolean): Taker[] {
+export function claimChain(
+  stage: Pick<Stage, 'claimRole' | 'fallbackRole'>,
+  builtInDerived: boolean,
+): Taker[] {
   const own = stage.claimRole;
   if (!own) return [];
   const chain: Taker[] = [{ role: own, via: 'own', actsAs: null }];
@@ -205,7 +208,10 @@ const andList = (xs: readonly string[]): string =>
  * One line for the plan screen: what the crew leaves out or covers with a stand-in on workflow `def`, or null when the
  * crew needs nothing beyond the workflow's declared fallbacks.
  */
-export function crewCoverageLine(crew: Pick<CrewPreset, 'name' | 'slots'>, def: WorkflowDefinition): string | null {
+export function crewCoverageLine(
+  crew: Pick<CrewPreset, 'name' | 'slots'>,
+  def: WorkflowDefinition,
+): string | null {
   const hired = new Set(crew.slots.map((s) => s.roleKey as string));
   const cov = crewCoverage(def, hired);
   if (cov.standIns.length === 0 && cov.skipped.length === 0) return null;
@@ -215,8 +221,12 @@ export function crewCoverageLine(crew: Pick<CrewPreset, 'name' | 'slots'>, def: 
     if (!missing.includes(w)) missing.push(w);
   };
   for (const s of cov.skipped) add(s.role);
-  for (const s of cov.standIns) add(s.declaredFallback && !hired.has(s.declaredFallback) ? s.declaredFallback : s.stageRole);
-  const actions = cov.standIns.map((s) => `${takerWord(s.takerRole)} ${STAND_IN_DOES[s.stageRole] ?? `does the ${roleWord(s.stageRole)} step`}`);
+  for (const s of cov.standIns)
+    add(s.declaredFallback && !hired.has(s.declaredFallback) ? s.declaredFallback : s.stageRole);
+  const actions = cov.standIns.map(
+    (s) =>
+      `${takerWord(s.takerRole)} ${STAND_IN_DOES[s.stageRole] ?? `does the ${roleWord(s.stageRole)} step`}`,
+  );
   const parts: string[] = [];
   if (cov.skipped.length > 0) parts.push('no design step');
   if (actions.length > 0) parts.push(andList(actions));

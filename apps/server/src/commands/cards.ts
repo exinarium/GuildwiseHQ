@@ -1,3 +1,4 @@
+import { projectHiredRoles } from '../dispatcher/staffing.ts';
 import { randomUUID } from 'node:crypto';
 import {
   type Actor,
@@ -224,6 +225,8 @@ export function architectFlags(
   def: WorkflowDefinition,
   project: Row,
   req: { designNeeded?: boolean; investigationOnly?: boolean },
+  /** Nobody on the project is an architect: no design (investigation-only cards still wait for one). */
+  hasArchitect = true,
 ): { designNeeded: boolean; investigationOnly: boolean } {
   const hasStage = workflowHasDesignStage(def);
   const investigationOnly = req.investigationOnly ?? false;
@@ -242,6 +245,7 @@ export function architectFlags(
   }
   if (req.designNeeded === true && !hasStage)
     throw badRequest('design_not_supported', `workflow '${def.key}' has no Investigate & design stage`);
+  if (!hasArchitect) return { designNeeded: false, investigationOnly: false };
   return {
     designNeeded: hasStage
       ? (req.designNeeded ?? def.defaults?.designNeeded ?? project.design_step === true)
@@ -328,7 +332,8 @@ export async function createCardIn(
       ?.next_card_number,
   );
   const cardId = randomUUID();
-  const { designNeeded, investigationOnly } = architectFlags(def, project, req);
+  const hasArchitect = (await projectHiredRoles(tx, project.org_id, project.id)).has('architect');
+  const { designNeeded, investigationOnly } = architectFlags(def, project, req, hasArchitect);
   const view: CardView = {
     title: req.title,
     cardType: req.cardType,

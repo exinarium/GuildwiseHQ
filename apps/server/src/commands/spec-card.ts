@@ -1,3 +1,4 @@
+import { projectHiredRoles } from '../dispatcher/staffing.ts';
 import { randomUUID } from 'node:crypto';
 import {
   type CreateCardRequest,
@@ -428,10 +429,15 @@ async function planSplit(
         : undefined;
     let flags: { designNeeded: boolean; investigationOnly: boolean };
     try {
-      flags = architectFlags(def, project, {
-        ...(designNeeded !== undefined ? { designNeeded } : {}),
-        ...(investigationOnly !== undefined ? { investigationOnly } : {}),
-      });
+      flags = architectFlags(
+        def,
+        project,
+        {
+          ...(designNeeded !== undefined ? { designNeeded } : {}),
+          ...(investigationOnly !== undefined ? { investigationOnly } : {}),
+        },
+        (await projectHiredRoles(tx, project.org_id, project.id)).has('architect'),
+      );
     } catch (err) {
       problems.push(`${at}: ${err instanceof Error ? err.message : String(err)}`);
       continue;
