@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunLogs } from '../components/runs/RunLogs.tsx';
 import { RunList, RunPanel, stoppingText, untilText } from '../components/runs/RunPanel.tsx';
-import { groupRuns } from '../components/runs/runGroups.ts';
 import { RunSettingsTechnical } from '../components/runs/RunSettingsTechnical.tsx';
+import { groupRuns } from '../components/runs/runGroups.ts';
 import { ToastProvider } from '../components/ui.tsx';
 import { keysForEvent } from '../ws/invalidate.ts';
 import { LiveSocket } from '../ws/socket.ts';
@@ -199,7 +199,10 @@ describe('environment panel', () => {
     expect(line).not.toHaveTextContent(/<|`|setup --/);
     const links = within(line).getAllByRole('link');
     expect(links).toHaveLength(1);
-    expect(screen.getByTestId('run-docker-action')).toHaveAttribute('href', '/p/TOY/environments#run-technical');
+    expect(screen.getByTestId('run-docker-action')).toHaveAttribute(
+      'href',
+      '/p/TOY/environments#run-technical',
+    );
   });
 
   it('a run the runner refused for lack of Docker on the computer links to the computer page', () => {
@@ -228,7 +231,9 @@ describe('environment panel', () => {
   it('a run with Docker allowed shows a muted line without an action', () => {
     wrap(
       <RunPanel
-        env={env({ docker: { allowed: true, off: [] }, dockerUse: [{ kind: 'service', name: 'db' }] }) as never}
+        env={
+          env({ docker: { allowed: true, off: [] }, dockerUse: [{ kind: 'service', name: 'db' }] }) as never
+        }
       />,
     );
     expect(screen.getByTestId('run-docker')).toHaveTextContent('Docker: the service "db" runs with Docker');
@@ -990,8 +995,8 @@ describe('repeated tries of the same thing', () => {
     wrap(<RunList envs={eight() as never} />);
     await userEvent.click(screen.getByTestId('run-dismiss'));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/runs/dismiss')).toBe(true));
-    const call = calls.find((c) => c.url === '/api/runs/dismiss');
-    expect([...call?.body.ids].sort()).toEqual(Array.from({ length: 8 }, (_, i) => ID(101 + i)).sort());
+    const ids = (calls.find((c) => c.url === '/api/runs/dismiss')?.body.ids ?? []) as string[];
+    expect([...ids].sort()).toEqual(Array.from({ length: 8 }, (_, i) => ID(101 + i)).sort());
   });
 
   it('a live run of the same branch is its own entry with the ended tries under it, and is never dismissed', async () => {

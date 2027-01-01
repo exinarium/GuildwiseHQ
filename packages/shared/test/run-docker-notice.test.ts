@@ -63,7 +63,9 @@ describe('runDockerNotice', () => {
         computer: 'uat-box',
       }),
     ).toBeNull();
-    expect(runDockerNotice({ docker: { allowed: true, off: [] }, use: [], refused: null, computer: 'x' })).toBeNull();
+    expect(
+      runDockerNotice({ docker: { allowed: true, off: [] }, use: [], refused: null, computer: 'x' }),
+    ).toBeNull();
   });
 
   it('names the service and points at the project switch when the project has Docker off', () => {
@@ -97,7 +99,9 @@ describe('runDockerNotice', () => {
       refused: { kind: 'step', name: 'Start the database' },
       computer: 'uat-box',
     });
-    expect(n?.text).toBe('The step "Start the database" needs Docker, but Docker is switched off on uat-box.');
+    expect(n?.text).toBe(
+      'The step "Start the database" needs Docker, but Docker is switched off on uat-box.',
+    );
     expect(n?.action?.kind).toBe('computer');
   });
 

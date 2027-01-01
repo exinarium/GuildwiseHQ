@@ -276,7 +276,11 @@ export async function dismissRun(
  * "Dismiss" for a group of tries: every id must be an ended environment the user may manage, else nothing is dismissed.
  * Only the ids sent are touched.
  */
-export async function dismissRuns(ctx: Ctx, user: AuthSession['user'], ids: string[]): Promise<{ ids: string[] }> {
+export async function dismissRuns(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  ids: string[],
+): Promise<{ ids: string[] }> {
   const unique = [...new Set(ids)];
   await withAppendTx(ctx.pool, async (tx) => {
     for (const id of unique) {
@@ -1514,12 +1518,11 @@ export async function applyRunPlanSaved(
     ],
     { tx },
   );
-  await exec(tx, 'UPDATE run_environments SET plan_id=$2, plan_version=$3, docker_use=$4::jsonb WHERE id=$1', [
-    r.id,
-    planId,
-    version,
-    JSON.stringify(planDockerParts(plan.data)),
-  ]);
+  await exec(
+    tx,
+    'UPDATE run_environments SET plan_id=$2, plan_version=$3, docker_use=$4::jsonb WHERE id=$1',
+    [r.id, planId, version, JSON.stringify(planDockerParts(plan.data))],
+  );
 }
 
 /** `command.result` of `run.start`: a refusal ends the environment as failed. */
