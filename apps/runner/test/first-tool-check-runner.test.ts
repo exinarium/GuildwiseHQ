@@ -104,9 +104,11 @@ describe.skipIf(process.platform !== 'linux')('the first tool-folder check gates
     w.release();
     await ended(ids);
     expect(w.adapter.inputs[0]?.env.PATH ?? '').not.toContain(join(w.tc, 'bin'));
-    const md = w.adapter.instructions[0] as string;
+    // why the toolchains are off is a per-shift note: it opens the first message
+    const md = w.adapter.inputs[0]?.prompt ?? '';
     expect(md).toContain("a tool folder changed outside Guildwise's own installs");
     expect(md).not.toContain('first tool-folder check');
+    expect(w.adapter.instructions[0]).not.toContain('a tool folder changed outside');
   }, 90_000);
 
   it('a check that never finishes: released at the limit, toolchains off, the note says it timed out', async () => {
@@ -125,7 +127,8 @@ describe.skipIf(process.platform !== 'linux')('the first tool-folder check gates
     await ended(ids);
     expect(Date.now() - t0).toBeLessThan(15_000);
     expect(w.adapter.inputs[0]?.env.PATH ?? '').not.toContain(join(w.tc, 'bin'));
-    expect(w.adapter.instructions[0]).toContain('first tool-folder check timed out after');
+    expect(w.adapter.inputs[0]?.prompt).toContain('first tool-folder check timed out after');
+    expect(w.adapter.instructions[0]).not.toContain('first tool-folder check');
   }, 90_000);
 
   it('a check that fails: released at once, the note names the failure', async () => {
@@ -139,7 +142,8 @@ describe.skipIf(process.platform !== 'linux')('the first tool-folder check gates
     h?.runner.supervisor.resumePersisted();
     await ended(ids);
     expect(w.adapter.inputs[0]?.env.PATH ?? '').not.toContain(join(w.tc, 'bin'));
-    expect(w.adapter.instructions[0]).toContain('first tool-folder check failed: disk gone');
+    expect(w.adapter.inputs[0]?.prompt).toContain('first tool-folder check failed: disk gone');
+    expect(w.adapter.instructions[0]).not.toContain('first tool-folder check');
   }, 90_000);
 
   it('after the first check, a later re-check does not hold a session', async () => {

@@ -200,8 +200,11 @@ describe('a tester shift against a deployed target', () => {
     expect(fileBody).toBe('TEST_USER_PASSWORD="s3cret-pass-word"\n');
     // exactly the target's hosts, hostname level, on top of the runner's own list
     expect(input?.extraAllowedDomains).toEqual(['staging.example.test', 'api.staging.example.test']);
-    // the instructions tell the tester how things work here, without a value in them
-    const note = input?.instructionsMarkdown ?? '';
+    // the target note tells the tester how things work here, without a value in them; it is per shift, so it opens
+    // the first message
+    const note = input?.prompt ?? '';
+    expect(input?.instructionsMarkdown ?? '').not.toContain('deployed target "staging"');
+    expect(input?.instructionsMarkdown ?? '').not.toContain('s3cret-pass-word');
     expect(note).toContain('deployed target "staging"');
     expect(note).toContain('AOM_ENV_SECRETS_FILE');
     expect(note).toContain('TEST_USER_PASSWORD, MISSING_ONE');

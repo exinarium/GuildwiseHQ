@@ -414,34 +414,43 @@ describe('supervisor: a tester shift', () => {
     });
     h = await startHarness({}, { adapters: new Map([['mock', adapter]]), envChecker: async () => null });
     await h.runShift({ stage, mode: 'create', ...(testServices ? { startExtra: { testServices } } : {}) });
-    return { env: adapter.inputs[0]?.env ?? {}, instructions: adapter.instructions[0] ?? '' };
+    return {
+      env: adapter.inputs[0]?.env ?? {},
+      instructions: adapter.instructions[0] ?? '',
+      prompt: adapter.inputs[0]?.prompt ?? '',
+    };
   };
 
   it('gets the E2E scratch and nested runner tmp root inside its TMPDIR, with the dirs created', async () => {
-    const { env, instructions } = await shift('test');
+    const { env, instructions, prompt } = await shift('test');
     const tmpDir = env.TMPDIR as string;
     expect(env.AOM_E2E_DIR).toBe(join(tmpDir, 'e2e'));
     expect(env.AOM_AGENT_TMP_ROOT).toBe(join(tmpDir, 'e2e', 'agent-tmp'));
     expect(env.PLAYWRIGHT_HTML_OUTPUT_DIR).toBe(join(tmpDir, 'e2e', 'playwright-report'));
     // no service was opened (none declared): no BASH_ENV
     expect(env.BASH_ENV).toBeUndefined();
-    expect(instructions).toContain('## E2E scratch');
-    expect(instructions).toContain(TEST_SERVICES_SETTING);
+    // the scratch and services notes are per shift (they name this shift's folders): they open the first message
+    expect(prompt).toContain('## E2E scratch');
+    expect(prompt).toContain(TEST_SERVICES_SETTING);
+    expect(instructions).not.toContain('## E2E scratch');
   });
 
   it('a refused declared service names the port and the setting (mock runtime: nothing opened, no BASH_ENV)', async () => {
-    const { env, instructions } = await shift('test', [HOSTED]);
+    const { env, instructions, prompt } = await shift('test', [HOSTED]);
     expect(env.BASH_ENV).toBeUndefined();
     expect(env.AOM_TEST_SERVICES).toBeUndefined();
-    expect(instructions).toContain('hosted-build (127.0.0.1:4710)');
-    expect(instructions).toContain(`The project Owner changes this in ${TEST_SERVICES_SETTING}.`);
+    expect(prompt).toContain('hosted-build (127.0.0.1:4710)');
+    expect(prompt).toContain(`The project Owner changes this in ${TEST_SERVICES_SETTING}.`);
+    expect(instructions).not.toContain('hosted-build (127.0.0.1:4710)');
   });
 
   it('a build shift gets none of it', async () => {
-    const { env, instructions } = await shift('build');
+    const { env, instructions, prompt } = await shift('build');
     for (const k of ['BASH_ENV', 'AOM_E2E_DIR', 'AOM_AGENT_TMP_ROOT', 'PLAYWRIGHT_HTML_OUTPUT_DIR'])
       expect(env[k]).toBeUndefined();
-    expect(instructions).not.toContain('## E2E scratch');
-    expect(instructions).not.toContain('## Local test services');
+    for (const text of [instructions, prompt]) {
+      expect(text).not.toContain('## E2E scratch');
+      expect(text).not.toContain('## Local test services');
+    }
   });
 });
