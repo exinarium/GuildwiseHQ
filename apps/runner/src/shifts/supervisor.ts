@@ -490,10 +490,13 @@ import { defaultEnvChecker, type EnvChecker, needsTestEnvironment } from '../tes
 import { environmentNote } from '../testing/environment-note.ts';
 import { probeTargetUrl, targetHosts } from '../testing/remote-target.ts';
 import { testerRpc } from '../testing/tester-env.ts';
+import { viewOf } from '../toolchain/detect.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
+import { recheckWrappers, type WrapperHome } from '../toolchain/gradle-wrapper.ts';
 import { type FetchBody, fetchNote, mayFetchPinned } from '../toolchain/pinned-fetch.ts';
 import { PLAYWRIGHT_BROWSERS_DIR, playwrightBrowsersPath } from '../toolchain/playwright.ts';
 import {
+  PREPARE_BUDGET_MS,
   type PrepResult,
   type PrepStep,
   prepareWorktree,
@@ -806,6 +809,13 @@ export interface SupervisorDeps {
    * request's project, under the local `toolInstall` tick (answered by the runner).
    */
   toolchainEnsure?: (msg: ShiftStartMsg, tool: string) => Promise<IpcRpcResponse>;
+  /**
+   * The agents' Gradle cache and the runner's record of the wrapper distributions set up there: at every shift start the
+   * checkout's wrappers are verified again, and a changed copy the runner set up before is fetched again. Absent: no check.
+   */
+  gradleWrapper?: WrapperHome;
+  /** Test hook: the shift-start wrapper check (default: `recheckWrappers`). */
+  recheckWrappers?: typeof recheckWrappers;
   /**
    * `aom fetch-pinned`: the runner downloads and checks one pinned upstream file outside the shift's sandbox. `outDirs` are the
    * folders `--out` may write below. Absent: the verb is not available.
@@ -1309,6 +1319,8 @@ interface ActiveShift {
   prepAbort?: AbortController;
   /** What preparing the new card worktree did (reported with `shift.started`, told to the agent). */
   worktreePrep?: PrepResult;
+  /** What the shift-start Gradle wrapper check found that the agent must know (a distribution not set up, refused). */
+  gradleWrapperNote?: string;
   /** What filling the card worktree's submodules did (one `submodules` step; part of `worktreePrep`). */
   submodulesStep?: PrepStep;
   /** Check results by head, check and command: a second handoff at the same head does not run them again. */
@@ -3224,6 +3236,10 @@ export class ShiftSupervisor {
     else if (s.submodulesStep)
       s.worktreePrep = { ok: s.submodulesStep.status !== 'failed', steps: [s.submodulesStep] };
 
+    // Every shift with a worktree, resumed ones too, for every runtime: the Gradle wrapper distributions the runner set
+    // up are verified again before the agent starts (an agent can write the Gradle cache), and fetched again if changed.
+    if (s.worktree) await this.recheckGradleWrappers(s);
+
     // A tester's shift: the worktree's built outputs (dist folders the E2E specs run) match its current sources before the
     // agent starts; a failed build is a preparation problem, never a test result.
     if (
@@ -3314,6 +3330,7 @@ export class ShiftSupervisor {
     if (playbookNote(msg.playbookGrants)) texts.instructions += `\n${playbookNote(msg.playbookGrants)}\n`;
     const prepText = prepNote(s.worktreePrep);
     if (prepText) texts.instructions += `\n${prepText}\n`;
+    if (s.gradleWrapperNote) texts.instructions += `\n${s.gradleWrapperNote}\n`;
     // The skills this agent's role grants, for a runtime with native skills (Claude Code, Codex): written into its private folder.
     const grantedSkills =
       this.deps.capabilities?.grantedSkills(
@@ -4490,6 +4507,46 @@ export class ShiftSupervisor {
     }
     s.submodulesStep = submodulesStepOf(fills, ms);
     this.flushProgress(s);
+  }
+
+  /**
+   * The shift-start Gradle wrapper check (never throws, at most `PREPARE_BUDGET_MS`): the checkout's wrapper
+   * distributions verified again; one the runner set up before and an agent changed is fetched again; anything else the
+   * agent must know goes into its instructions. Runs in the runner before the session, so it is the same for every runtime.
+   */
+  private async recheckGradleWrappers(s: ActiveShift): Promise<void> {
+    const where = this.deps.gradleWrapper;
+    const wt = s.worktree;
+    if (!where || !wt) return;
+    const rel = s.msg.kind === 'card' ? (s.msg.brief.project.projectPath ?? '.') : '.';
+    const dir = resolve(wt.path, rel);
+    const projectDir = dir === wt.path || dir.startsWith(`${wt.path}/`) ? dir : wt.path;
+    const check = this.deps.recheckWrappers ?? recheckWrappers;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const note = await Promise.race([
+        check(viewOf(projectDir, process.platform as Platform), where, (l) =>
+          this.log.info(`shift ${s.msg.shiftId}: ${l}`),
+        ),
+        new Promise<string>((done) => {
+          timer = setTimeout(
+            () =>
+              done(
+                'The Gradle wrapper check did not finish in time; `./gradlew` may not start in this shift.',
+              ),
+            PREPARE_BUDGET_MS,
+          );
+        }),
+      ]);
+      if (note) {
+        s.gradleWrapperNote = note;
+        this.addProgress(s, 'status', note.split('\n')[0]?.slice(0, 300) ?? note);
+      }
+    } catch (err) {
+      this.log.warn(`shift ${s.msg.shiftId}: the Gradle wrapper check failed: ${String(err)}`);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /** Prepares the card worktree this shift just added (never throws; a failure is recorded and told to the agent). */

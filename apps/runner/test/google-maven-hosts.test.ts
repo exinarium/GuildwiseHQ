@@ -58,3 +58,34 @@ describe("Android builds reach Google's Maven, for shell roles only", () => {
     expect(readBox).toEqual(['api.example']);
   });
 });
+
+describe('Gradle wrapper distributions are fetched by the runner, not through a host list', () => {
+  it('the library-server list is exactly as before and the shell list is the same list', () => {
+    expect([...REGISTRY_DOMAINS]).toEqual([
+      'registry.npmjs.org',
+      '*.npmjs.org',
+      'registry.yarnpkg.com',
+      'pypi.org',
+      'files.pythonhosted.org',
+      'crates.io',
+      'static.crates.io',
+      'index.crates.io',
+      'proxy.golang.org',
+      'sum.golang.org',
+      'rubygems.org',
+      'index.rubygems.org',
+      'repo.maven.apache.org',
+      'repo1.maven.org',
+      'api.nuget.org',
+      '*.nuget.org',
+      'plugins.gradle.org',
+      'services.gradle.org',
+      'dl.google.com',
+      'maven.google.com',
+      'github.com',
+      'codeload.github.com',
+      'objects.githubusercontent.com',
+    ]);
+    expect(SHELL_DOMAINS).toBe(REGISTRY_DOMAINS);
+  });
+});

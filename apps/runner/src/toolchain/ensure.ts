@@ -33,6 +33,13 @@ import {
   shortPath,
 } from './dotnet.ts';
 import type { Executor } from './exec.ts';
+import {
+  GRADLE_WRAPPER_TOOL_ID,
+  gradleWrapperUserInstall,
+  mergeWrapperList,
+  probeWrappers,
+  type WrapperHome,
+} from './gradle-wrapper.ts';
 import { type DetectedManager, detectManagers, noManagerAdvice } from './managers.ts';
 import {
   chromiumBuildFor,
@@ -111,6 +118,11 @@ export interface EnsureDeps {
    * is installed into it.
    */
   dotnet?: () => DotnetSelection;
+  /**
+   * The agents' Gradle cache and the runner-owned record of the wrapper distributions set up there (`gradle-wrapper.ts`).
+   * Absent: a wrapper's distribution is reported as not set up and is not fetched.
+   */
+  gradleWrapper?: WrapperHome;
   /**
    * R18-S: the repository may run its install scripts (policy.json `installScripts`, by normalized remote URL). Absent or
    * false: only the script-free install modes run (`policy/installs.ts`); every other install is refused.
@@ -1064,6 +1076,9 @@ function mergeParams(a: Params, b: Params): Params {
     const cur = out[k];
     if (k === 'tfmMajors' && cur !== undefined)
       out[k] = [...new Set(`${cur},${v}`.split(','))].sort((a, b) => Number(a) - Number(b)).join(',');
+    // every wrapper of every repository is set up (or its refusal shown), never only one of them
+    else if ((k === 'gradleWrappers' || k === 'gradleWrapperRefused') && cur !== undefined)
+      out[k] = mergeWrapperList(cur, v);
     else if (cur === undefined) out[k] = v;
     else if (/^\d+(\.\d+)*$/.test(cur) && /^\d+(\.\d+)*$/.test(v) && !versionAtLeast(cur, v)) out[k] = v;
   }
@@ -1088,6 +1103,8 @@ async function probe(
       ? { ok: true, version: d.version, output: '', detail: `via ${d.socket}` }
       : { ok: false, output: d.cause };
   }
+  // the runner's own copy, verified against its record (no network, nothing of the repository run)
+  if (spec.id === GRADLE_WRAPPER_TOOL_ID) return probeWrappers(params, deps.gradleWrapper);
   if (spec.id === 'dotnet-sdk' && deps.dotnet) {
     const { sel, gap } = dotnetPlan(params, deps);
     const top = sel.chosen?.sdks.at(-1);
@@ -1210,7 +1227,11 @@ async function ensureTool(
   // Whatever DevOps installs for the agents has to be registered, or the sandbox cannot see it. Not Guildwise's own Node.js
   // (card 21): nobody installs that by hand.
   const manual =
-    manualBase && !spec.docker && !strictNode && spec.id !== PLAYWRIGHT_TOOL_ID
+    manualBase &&
+    !spec.docker &&
+    !strictNode &&
+    spec.id !== PLAYWRIGHT_TOOL_ID &&
+    spec.id !== GRADLE_WRAPPER_TOOL_ID
       ? `${manualBase}. Then register it for the agents: aom toolchain add <name> --bin <its bin folder> (a user-space install is best; .NET under ~/.dotnet is found automatically).`.slice(
           0,
           900,
@@ -1417,6 +1438,13 @@ function pickResolver(
   const manualBase = spec.manual?.(params, deps.platform);
   const before = { output: beforeOutput };
   let resolver: UserInstallResolver | undefined = spec.userInstall;
+  if (spec.id === GRADLE_WRAPPER_TOOL_ID) {
+    if (!deps.gradleWrapper)
+      return {
+        report: { ...base, status: 'failed', detail: 'not set up: this check has no runner Gradle cache' },
+      };
+    resolver = gradleWrapperUserInstall(deps.gradleWrapper);
+  }
   if (spec.id === 'dotnet-sdk' && deps.dotnet && deps.platform !== 'win32') {
     // tool-pin-lib Decision 3: into the root the agents use when it is the Guildwise tool folder's own; any other root
     // (`~/.dotnet`, a system root) is read-only to Guildwise, so the SDKs the project needs go into `<root>/dotnet`, which
