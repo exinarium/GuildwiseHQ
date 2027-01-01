@@ -81,11 +81,21 @@ describe('unpairing retires the DevOps engineers of the workstation', () => {
 
   it('is atomic: a failure while retiring leaves the workstation paired and the agents active', async () => {
     const box = await pairWorkstation(w.t, w.owner, 'Atomic box');
-    const spy = vi.spyOn(w.t.app.ctx.store, 'append').mockRejectedValueOnce(new Error('boom'));
-    const r = await w.t.req('POST', `/api/workstations/${box.workstationId}/unlink`, {
-      cookie: w.owner.cookie,
+    // Only the unlink's own WorkstationUnlinked append fails; appends of background work pass through to the real store.
+    const store = w.t.app.ctx.store;
+    const real = store.append.bind(store);
+    let planted = 0;
+    const spy = vi.spyOn(store, 'append').mockImplementation((inputs, opts) => {
+      if (!inputs.some((i) => i.event.type === 'WorkstationUnlinked')) return real(inputs, opts);
+      planted++;
+      return Promise.reject(new Error('boom'));
     });
-    spy.mockRestore();
+    const r = await w.t
+      .req('POST', `/api/workstations/${box.workstationId}/unlink`, {
+        cookie: w.owner.cookie,
+      })
+      .finally(() => spy.mockRestore());
+    expect(planted).toBeGreaterThan(0);
     expect(r.status).toBeGreaterThanOrEqual(500);
     expect((await q('SELECT status FROM workstations WHERE id=$1', [box.workstationId]))[0].status).toBe(
       'active',

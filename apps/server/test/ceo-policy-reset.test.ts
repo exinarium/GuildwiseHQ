@@ -121,9 +121,17 @@ describe('resetting the CEO policy', () => {
   it('is atomic: a failure while appending leaves the policy and its delegations unchanged', async () => {
     const before = await stored();
     expect(before.policy.delegated).not.toContain('working_branch');
-    const spy = vi.spyOn(w.t.app.ctx.store, 'append').mockRejectedValueOnce(new Error('boom'));
-    const res = await owner('POST', '/api/ceo/policy/reset');
-    spy.mockRestore();
+    // Only the reset's own CeoPolicyChanged append fails; appends of background work pass through to the real store.
+    const store = w.t.app.ctx.store;
+    const real = store.append.bind(store);
+    let planted = 0;
+    const spy = vi.spyOn(store, 'append').mockImplementation((inputs, opts) => {
+      if (!inputs.some((i) => i.event.type === 'CeoPolicyChanged')) return real(inputs, opts);
+      planted++;
+      return Promise.reject(new Error('boom'));
+    });
+    const res = await owner('POST', '/api/ceo/policy/reset').finally(() => spy.mockRestore());
+    expect(planted).toBeGreaterThan(0);
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(await stored()).toEqual(before);
   });
