@@ -2,6 +2,7 @@
 import {
   CAPACITOR_WEB_GAME_PINS,
   WEB_GAME_MIN_RELEASE_AGE_MINUTES,
+  WEB_GAME_NODE_VERSION,
   WEB_GAME_PNPM_VERSION,
 } from './pins.ts';
 
@@ -19,6 +20,7 @@ const PACKAGE_JSON = `${JSON.stringify(
     version: '0.1.0',
     type: 'module',
     packageManager: `pnpm@${WEB_GAME_PNPM_VERSION}`,
+    engines: { node: `>=${WEB_GAME_NODE_VERSION}` },
     gameApp: { orientation: 'any' },
     scripts: {
       lint: 'biome check shell scripts tests',
@@ -183,6 +185,7 @@ prepared for the stores.
 
 export const CONFIG_FILES: Readonly<Record<string, string>> = {
   '.gitignore': GITIGNORE,
+  '.nvmrc': `${WEB_GAME_NODE_VERSION}\n`,
   'package.json': PACKAGE_JSON,
   'pnpm-workspace.yaml': WORKSPACE,
   'capacitor.config.json': CAPACITOR_CONFIG,

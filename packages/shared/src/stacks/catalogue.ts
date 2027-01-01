@@ -4,7 +4,7 @@
  * runner creates and starts a starter on the user's computer.
  */
 import { z } from 'zod';
-import { CAP_ENV, CAPACITOR_WEB_GAME_PINS, webGameWriteSteps } from './starters/capacitor-web-game/files.ts';
+import { CAP_ENV, CAPACITOR_WEB_GAME_PINS, WEB_GAME_NODE_VERSION, webGameWriteSteps } from './starters/capacitor-web-game/files.ts';
 
 /** Exact versions only: 1.2.3 or 1.2.3.4 (Rails). No ranges, `^`, `~`, `x`, `*`, `latest`, tags. */
 export const EXACT_VERSION = /^\d+\.\d+\.\d+(\.\d+)?$/;
@@ -116,6 +116,8 @@ export type Starter = z.infer<typeof starterSchema>;
 
 const NODE = { tool: 'node', name: 'Node.js', version: '22.23.5' } as const;
 const PNPM = { tool: 'node-pnpm', name: 'pnpm', version: '12.30.1' } as const;
+/** The Capacitor 9 CLI needs Node.js 24; only the web-game starter uses it. */
+const NODE_24 = { tool: 'node', name: 'Node.js', version: WEB_GAME_NODE_VERSION } as const;
 const PY = { tool: 'python', name: 'Python', version: '3.13.9' } as const;
 const UV = { tool: 'python-uv', name: 'uv', version: '0.13.9' } as const;
 const npmCreate = (pkg: string, version: string, rest: string[]): CreateStep => ({
@@ -307,7 +309,7 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
     why: 'Your game stays as you made it and becomes a real app that works without internet, safe for children.',
     whenNot: 'A game that needs accounts, a server or a fast 3D engine; or an app that is not a game.',
     parts: ['Your game files, kept as made', 'Capacitor app shell · offline', 'Android and iPhone/iPad projects'],
-    tools: [NODE, PNPM],
+    tools: [NODE_24, PNPM],
     create: {
       steps: [
         ...webGameWriteSteps(),

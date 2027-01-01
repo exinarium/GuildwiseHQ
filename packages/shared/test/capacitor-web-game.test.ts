@@ -11,6 +11,8 @@ import {
   starterById,
   WEB_GAME_CSP,
   WEB_GAME_MIN_RELEASE_AGE_MINUTES,
+  WEB_GAME_NODE_PUBLISHED,
+  WEB_GAME_NODE_VERSION,
   WEB_GAME_PINS_CHECKED,
 } from '../src/index.ts';
 
@@ -63,6 +65,16 @@ describe('the capacitor-web-game template', () => {
     const checked = Date.parse(WEB_GAME_PINS_CHECKED);
     for (const p of CAPACITOR_WEB_GAME_PINS)
       expect(checked - Date.parse(p.publishedAt), p.package).toBeGreaterThanOrEqual(86_400_000);
+  });
+
+  it('pins its own Node.js 24 for the Capacitor CLI, and leaves the other starters on their Node.js', () => {
+    expect(WEB_GAME_NODE_VERSION).toBe('24.23.0');
+    expect(WEB_GAME_NODE_VERSION).toMatch(EXACT_VERSION);
+    expect(Date.parse(WEB_GAME_PINS_CHECKED) - Date.parse(WEB_GAME_NODE_PUBLISHED)).toBeGreaterThanOrEqual(86_400_000);
+    expect(text('.nvmrc')).toBe('24.23.0\n');
+    expect(JSON.parse(text('package.json')).engines).toEqual({ node: '>=24.23.0' });
+    expect(starter.tools.find((t) => t.tool === 'node')?.version).toBe('24.23.0');
+    expect(starterById('vite-react').tools.find((t) => t.tool === 'node')?.version).toBe('22.23.5');
   });
 
   it('has no ads, analytics, sign-in, purchases or links-out package', () => {
