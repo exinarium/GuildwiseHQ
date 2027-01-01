@@ -1563,7 +1563,7 @@ export function publicFormRoutes(
               linkId: (row.link_id as string | null) ?? null,
               sessionNonce: (row.session_nonce as string | null) ?? null,
               at: ctx.clock.now(),
-            });
+            }, { ctx, answers: body.data.answers as Record<string, unknown> });
             if (queued)
               afterCommit(tx, () => {
                 void processFormStart(ctx, sid).catch((err) =>

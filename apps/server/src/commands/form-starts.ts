@@ -6,9 +6,12 @@ import {
   type FormStartHoldCause,
   type FormStartTargetInput,
   getJourneyStep,
+  isPlainMailbox,
+  type JourneySendMessageStep,
   streamId,
 } from '@aom/shared';
 import { orgRoleOf, type Who } from '../auth/org-context.ts';
+import { decryptFor, encryptFor } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import { resolveWorkflow } from '../catalogue/loader.ts';
@@ -19,6 +22,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { closeDeskNotice, upsertDeskNotice } from '../delivery/notices.ts';
 import { badRequest, conflict, forbidden, HttpError, notFound } from '../errors.ts';
 import { enterServerStepIn } from '../journeys/enter.ts';
+import { JOURNEY_CONTACT_PURPOSE } from '../journeys/messages.ts';
 import { createCardIn } from './cards.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { loadDefinition } from './journey-runtime.ts';
@@ -264,6 +268,8 @@ export async function queueFormStartIn(
     sessionNonce: string | null;
     at: Date;
   },
+  /** The submission's answers: the e-mail field and picked answers of the journey's Send a message steps are kept, encrypted. */
+  contact?: { ctx: Ctx; answers: Record<string, unknown> },
 ): Promise<boolean> {
   let nonce: string | null = s.sessionNonce;
   if (s.linkId) {
@@ -284,8 +290,8 @@ export async function queueFormStartIn(
   if (!t) return false;
   const n = await tx.query(
     `INSERT INTO form_starts (submission_id, org_id, form_id, form_version, origin_key, kind, journey_id, project_id,
-       workflow_key, card_type, set_by, status, submitted_at, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12,$12,$12) ON CONFLICT DO NOTHING`,
+       workflow_key, card_type, set_by, status, submitted_at, created_at, updated_at, contact_enc)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12,$12,$12,$13) ON CONFLICT DO NOTHING`,
     [
       s.submissionId,
       s.orgId,
@@ -299,9 +305,78 @@ export async function queueFormStartIn(
       t.card_type,
       t.set_by,
       s.at,
+      contact && t.kind === 'journey' && t.journey_id
+        ? await captureContact(contact.ctx, tx, t.journey_id, s.formId, s.submissionId, contact.answers)
+        : null,
     ],
   );
   return (n.rowCount ?? 0) > 0;
+}
+
+/**
+ * The only writer of `journey_run_contacts`: the contact kept with the submission moves to the run it started, encrypted
+ * again with the instance id, in the transaction that creates the run. A contact that does not open is dropped.
+ */
+async function moveContactToRun(ctx: Ctx, tx: Tx, s: Row, instanceId: string, now: Date): Promise<void> {
+  if (!s.contact_enc) return;
+  let plain: string;
+  try {
+    plain = await decryptFor(ctx, FORM_START_CONTACT_PURPOSE, s.submission_id, s.contact_enc);
+  } catch {
+    return;
+  }
+  await tx.query(
+    `INSERT INTO journey_run_contacts (instance_id, org_id, form_id, submission_id, data_enc, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (instance_id) DO NOTHING`,
+    [
+      instanceId,
+      s.org_id,
+      s.form_id,
+      s.submission_id,
+      await encryptFor(ctx, JOURNEY_CONTACT_PURPOSE, instanceId, plain),
+      now,
+    ],
+  );
+}
+
+/** Purpose of the contact kept on a form start until its run starts (the submission id is the associated data). */
+export const FORM_START_CONTACT_PURPOSE = 'form-start-contact';
+
+/**
+ * The encrypted contact for the journey's Send a message steps that name this form: the address of their e-mail field
+ * (only a plain mailbox) and the answers they picked. null when no step needs it. Never throws: a failure here must not
+ * fail the visitor's submission (the step later stops with "no address").
+ */
+export async function captureContact(
+  ctx: Ctx,
+  tx: Tx,
+  journeyId: string,
+  formId: string,
+  submissionId: string,
+  answers: Record<string, unknown>,
+): Promise<string | null> {
+  try {
+    const j = await one(tx, 'SELECT current_version FROM journeys WHERE id=$1', [journeyId]);
+    if (!j) return null;
+    const def = await loadDefinition(tx, journeyId, Number(j.current_version));
+    const steps = def.steps.filter(
+      (x): x is JourneySendMessageStep => x.kind === 'send_message' && x.formId === formId,
+    );
+    if (!steps.length) return null;
+    const emailField = steps.find((x) => x.emailField)?.emailField ?? null;
+    const raw = emailField ? answers[emailField] : undefined;
+    const picked: Record<string, string> = {};
+    for (const f of new Set(steps.flatMap((x) => x.fields))) {
+      const v = answers[f];
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') picked[f] = String(v).slice(0, 1000);
+      else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) picked[f] = v.join(', ').slice(0, 1000);
+    }
+    const blob = { formId, email: isPlainMailbox(raw) ? raw.trim() : null, answers: picked };
+    return await encryptFor(ctx, FORM_START_CONTACT_PURPOSE, submissionId, JSON.stringify(blob));
+  } catch (err) {
+    ctx.log.warn({ err: { name: (err as Error)?.name }, formStart: { submissionId } }, 'form start contact not kept');
+    return null;
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ processor
@@ -437,9 +512,10 @@ export async function processFormStart(ctx: Ctx, submissionId: string): Promise<
         // Before the first step is entered: enterWaitStep looks the start submission up by instance.
         await tx.query(
           `UPDATE form_starts SET status='started', hold_cause=NULL, seq=$2, instance_id=$3, record_id=$4, started_at=$5,
-             updated_at=$5 WHERE submission_id=$1`,
+             updated_at=$5, contact_enc=NULL WHERE submission_id=$1`,
           [submissionId, seq, started.id, started.recordId, now],
         );
+        await moveContactToRun(ctx, tx, s, started.id, now);
         const d = def as NonNullable<typeof def>;
         const first = getJourneyStep(d, d.firstStepId);
         if (first?.kind === 'wait' && first.waitFor?.kind === 'form' && first.waitFor.formId === s.form_id)
@@ -552,7 +628,7 @@ export async function startHeldFormStarts(ctx: Ctx, who: Who, formId: string): P
 export async function discardHeldFormStarts(ctx: Ctx, who: Who, formId: string): Promise<FormStartDto> {
   await assertMayManage(ctx.pool, who, formId);
   await ctx.pool.query(
-    `UPDATE form_starts SET status='discarded', updated_at=$2 WHERE form_id=$1 AND status='held'`,
+    `UPDATE form_starts SET status='discarded', updated_at=$2, contact_enc=NULL WHERE form_id=$1 AND status='held'`,
     [formId, ctx.clock.now()],
   );
   await closeEmptyNotices(ctx, formId, who.userId);
