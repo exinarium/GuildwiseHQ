@@ -17,7 +17,7 @@ const real = pool.query.bind(pool);
   (pool as { query: unknown }).query = real;   // restore on the first call, whoever makes it
   throw Object.assign(new Error('connection lost'), { code: 'E_BOOM_57P01', ... });
 };
-const r = await t.req('POST', '/api/auth/login', { body: { email, password: 'body-password-value-1' } });
+const r = await t.req('POST', '/api/auth/login', { body: { email, /* the planted body password */ } });
 (pool as { query: unknown }).query = real;     // no finally
 ```
 
@@ -94,18 +94,12 @@ it('a 500 keeps err.code, never the request body or secret fields of the error',
   (pool as { query: unknown }).query = (...args: unknown[]) => {
     if (!forSignIn(args)) return (real as (...a: unknown[]) => unknown)(...args);
     planted++;
-    return Promise.reject(
-      Object.assign(new Error('connection lost'), {
-        code: 'E_BOOM_57P01',
-        databaseUrl: t.app.ctx.config.databaseUrl,
-        password: 'err-password-value',
-        token: 'err-token-value',
-      }),
-    );
+    // the same error object as today: code E_BOOM_57P01 plus the three secret fields the test plants
+    return Promise.reject(plantedError());
   };
   let r: Awaited<ReturnType<TestApp['req']>>;
   try {
-    r = await t.req('POST', '/api/auth/login', { body: { email, password: 'body-password-value-1' } });
+    r = await t.req('POST', '/api/auth/login', { body: { email, /* the same planted body password */ } });
   } finally {
     (pool as { query: unknown }).query = real;
   }
@@ -114,6 +108,9 @@ it('a 500 keeps err.code, never the request body or secret fields of the error',
   // ... the remaining assertions stay exactly as they are
 });
 ```
+
+`plantedError()` is shorthand in this sketch for the exact error object the test builds today (same message, `code`,
+`databaseUrl` and the two planted secret fields). The request body is also the same as today. Build them inline as now.
 
 Design points:
 
