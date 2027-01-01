@@ -35,6 +35,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [3.5 Hire your first agents (2 minutes)](#35-hire-your-first-agents-2-minutes)
   - [3.6 Create your first project (1 minute)](#36-create-your-first-project-1-minute)
   - [3.6a Bring in existing code](#36a-bring-in-existing-code)
+  - [3.6b Start from a game you made as a web page](#36b-start-from-a-game-you-made-as-a-web-page)
   - [3.7 Create your first card (2 minutes)](#37-create-your-first-card-2-minutes)
   - [3.8 Watch it happen](#38-watch-it-happen)
 - [4. For Owners and Admins](#4-for-owners-and-admins)
