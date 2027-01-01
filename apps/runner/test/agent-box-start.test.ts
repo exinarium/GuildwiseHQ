@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILTIN_ROLES, BUSINESS_ROLES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
@@ -50,14 +50,16 @@ describe('agentBoxMode: which Claude Code sessions run in the runner box', () =>
   });
 });
 
-async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
+async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean; agentBox?: false }) {
   const t = realpathSync(homeTemp('abs-'));
   const binDir = join(t, 'bin');
   mkdirSync(binDir, { recursive: true });
   const bin = join(binDir, 'claude');
+  // each session's own settings file (`--settings`), copied while it runs: the session removes it when it ends
+  const flagsFile = join(t, 'flags.jsonl');
   writeFileSync(
     bin,
-    `#!${process.execPath}\nif (process.argv[2] === '--version') { console.log('2.1.400 (Claude Code)'); process.exit(0); }\nconsole.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 's1', usage: { input_tokens: 1, output_tokens: 1 } }));\n`,
+    `#!${process.execPath}\nif (process.argv[2] === '--version') { console.log('2.1.400 (Claude Code)'); process.exit(0); }\nconst fs = process.getBuiltinModule('node:fs');\nconst i = process.argv.indexOf('--settings');\nif (i > 0) fs.appendFileSync(${JSON.stringify(flagsFile)}, JSON.stringify(JSON.parse(fs.readFileSync(process.argv[i + 1], 'utf8'))) + '\\n');\nconsole.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 's1', usage: { input_tokens: 1, output_tokens: 1 } }));\n`,
   );
   chmodSync(bin, 0o755);
   // the sandbox check finds bubblewrap and socat on this PATH: the runtime reads as enforced
@@ -80,6 +82,7 @@ async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
     paths,
     {
       platform: 'linux',
+      ...(o.agentBox === false ? { agentBox: false as const } : {}),
       pathVar: `${binDir}:/usr/bin:/bin`,
       scopedBin: () => ({ path: bin, real: bin }),
       scopedProbe: () =>
@@ -155,7 +158,21 @@ async function world(o: { sandbox: 'required' | 'off'; probeOk?: boolean }) {
       delete process.env.AOM_CLAUDE_SMOKE;
     }
   };
-  return { cwd, launches, start, startChat };
+  /** The `--settings` file of the last session that ran. */
+  const lastFlags = (): FlagSettings => {
+    const lines = readFileSync(flagsFile, 'utf8').split('\n').filter(Boolean);
+    return JSON.parse(lines.at(-1) as string) as FlagSettings;
+  };
+  return { cwd, launches, start, startChat, lastFlags };
+}
+
+type FlagSettings = { permissions: Record<string, unknown>; sandbox?: unknown };
+
+/** Claude Code's own sandbox is off in the box, and only its file tools are fenced: a shell `cd x && git` runs. */
+function expectFileToolFence(s: FlagSettings): void {
+  expect(s.sandbox).toBeUndefined();
+  expect(s.permissions.blockFileToolReadsOutsideWorkingDirectories).toBe(true);
+  expect(s.permissions).not.toHaveProperty('blockReadsOutsideWorkingDirectories');
 }
 
 describe('Claude Code sessions in the runner box (Linux)', () => {
@@ -237,6 +254,45 @@ describe('Claude Code sessions in the runner box (Linux)', () => {
   it('sandbox "off" keeps today\'s launch path', async () => {
     const w = await world({ sandbox: 'off' });
     await w.start('builder');
+    expect(w.launches).toHaveLength(0);
+  });
+
+  it("a boxed shift and a boxed chat fence only the file tools in their --settings file, Claude Code's sandbox off", async () => {
+    const w = await world({ sandbox: 'required' });
+    await w.start('builder');
+    expect(w.launches).toHaveLength(1);
+    expectFileToolFence(w.lastFlags());
+    await w.start('reviewer');
+    expect((w.launches.at(-1) as HarnessLaunch).sandbox.readOnlyCwd).toBe(true);
+    expectFileToolFence(w.lastFlags());
+    await w.startChat('builder', true);
+    expect((w.launches.at(-1) as HarnessLaunch).sandbox.readOnlyCwd).toBe(false);
+    expectFileToolFence(w.lastFlags());
+    await w.startChat('builder', false);
+    expectFileToolFence(w.lastFlags());
+    expect(w.launches).toHaveLength(4);
+  });
+
+  it('a path-limited session in the box fences only the file tools as well', async () => {
+    const w = await world({ sandbox: 'required' });
+    await w.start('architect');
+    const l = w.launches.at(-1) as HarnessLaunch;
+    expect(l.sandbox.writeScope).toBeDefined();
+    expectFileToolFence(w.lastFlags());
+  });
+
+  it('a session on its own launch path keeps the read block for the shell and Claude Code sandbox', async () => {
+    const w = await world({ sandbox: 'required', agentBox: false });
+    await w.start('builder');
+    const shift = w.lastFlags();
+    expect(shift.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+    expect(shift.permissions).not.toHaveProperty('blockFileToolReadsOutsideWorkingDirectories');
+    expect(shift.sandbox).toBeDefined();
+    await w.startChat('builder', true);
+    const chat = w.lastFlags();
+    expect(chat.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+    expect(chat.permissions).not.toHaveProperty('blockFileToolReadsOutsideWorkingDirectories');
+    expect(chat.sandbox).toBeDefined();
     expect(w.launches).toHaveLength(0);
   });
 });
