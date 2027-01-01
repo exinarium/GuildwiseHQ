@@ -259,6 +259,7 @@ describe('the login route renews through the runner', () => {
         observe: {
           response: (status) => {
             seen.push(status);
+            return undefined;
           },
         },
       },
