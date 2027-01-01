@@ -14,12 +14,7 @@ import type { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
-import {
-  SPLIT_FIRST_MESSAGE,
-  SPLIT_INSTRUCTIONS,
-  SPLIT_NOTES,
-  SPLIT_VALUES,
-} from './shift-split-fixture.ts';
+import { SPLIT_FIRST_MESSAGE, SPLIT_INSTRUCTIONS, SPLIT_NOTES, SPLIT_VALUES } from './shift-split-fixture.ts';
 
 cleanupTmp();
 

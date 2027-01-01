@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ClaudeStreamParser } from '../src/adapters/claude-stream-parser.ts';
 import type { RuntimeEvent } from '../src/adapters/types.ts';
+import { firstCallLine } from '../src/shifts/supervisor.ts';
 
 function parse(name: string): { events: RuntimeEvent[]; parser: ClaudeStreamParser } {
   const parser = new ClaudeStreamParser();
@@ -118,6 +119,55 @@ describe('claude stream parser', () => {
       cacheWriteTokens: 20,
       model: 'claude-opus-4-5',
     });
+  });
+
+  it('keeps the first call of the session: its cache read, cache creation and uncached input', () => {
+    const p = new ClaudeStreamParser();
+    const line = (o: unknown) => p.parseLine(JSON.stringify(o));
+    expect(p.firstCallUsage()).toBeUndefined();
+    line({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-4-5' });
+    // streamed partials of the first message: the latest numbers count
+    line({
+      type: 'assistant',
+      message: { id: 'm1', content: [], usage: { input_tokens: 3, output_tokens: 1 } },
+    });
+    line({
+      type: 'assistant',
+      message: {
+        id: 'm1',
+        content: [],
+        usage: {
+          input_tokens: 3,
+          output_tokens: 9,
+          cache_read_input_tokens: 22425,
+          cache_creation_input_tokens: 512,
+        },
+      },
+    });
+    // a sub-agent's call and later calls do not change it
+    line({
+      type: 'assistant',
+      parent_tool_use_id: 'tu1',
+      message: { id: 'x1', content: [], usage: { input_tokens: 99, output_tokens: 1 } },
+    });
+    line({
+      type: 'assistant',
+      message: {
+        id: 'm2',
+        content: [],
+        usage: { input_tokens: 7, output_tokens: 2, cache_read_input_tokens: 30000 },
+      },
+    });
+    expect(p.firstCallUsage()).toEqual({
+      inputTokens: 3,
+      outputTokens: 9,
+      cacheReadTokens: 22425,
+      cacheWriteTokens: 512,
+    });
+    expect(firstCallLine(p.firstCallUsage())).toBe(
+      'first call: cache read 22425, cache creation 512, input 3',
+    );
+    expect(firstCallLine(undefined)).toBeNull();
   });
 
   it('takes the model and the cost from the result: the model with the most tokens wins', () => {

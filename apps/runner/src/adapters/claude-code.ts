@@ -2367,6 +2367,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         authFailure: () => mr.ledger.authFailed,
         usageLimit: () => mr.ledger.usageLimit(),
         contextTokens: () => parser.contextTokens(),
+        firstCallUsage: () => parser.firstCallUsage(),
         logFile: input.logFile,
         exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
         onExit: async () => {
@@ -2617,6 +2618,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       authFailure: () => mr.ledger.authFailed,
       usageLimit: () => mr.ledger.usageLimit(),
       contextTokens: () => parser.contextTokens(),
+      firstCallUsage: () => parser.firstCallUsage(),
       logFile: input.logFile,
       exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
       onExit: async () => {
@@ -2817,6 +2819,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
               ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
               : parser.usage(),
           contextTokens: () => parser.contextTokens(),
+          firstCallUsage: () => parser.firstCallUsage(),
           nativeSubagentUsage: () =>
             input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
           logFile: input.logFile,
@@ -2973,6 +2976,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
             : parser.usage(),
         contextTokens: () => parser.contextTokens(),
+        firstCallUsage: () => parser.firstCallUsage(),
         logFile: input.logFile,
         exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
         ...hooks,
@@ -3425,6 +3429,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       authFailure: () => mr.ledger.authFailed,
       usageLimit: () => mr.ledger.usageLimit(),
       contextTokens: () => parser.contextTokens(),
+      firstCallUsage: () => parser.firstCallUsage(),
       logFile: input.logFile,
       exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
     };

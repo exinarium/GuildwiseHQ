@@ -54,11 +54,7 @@ import { binHome } from './bin-home.ts';
 import { cleanupTmp, makeConfig, readJsonLines, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg } from './seal-helpers.ts';
-import {
-  expectSplitDelivered,
-  SPLIT_FIRST_MESSAGE,
-  SPLIT_INSTRUCTIONS,
-} from './shift-split-fixture.ts';
+import { expectSplitDelivered, SPLIT_FIRST_MESSAGE, SPLIT_INSTRUCTIONS } from './shift-split-fixture.ts';
 
 cleanupTmp();
 

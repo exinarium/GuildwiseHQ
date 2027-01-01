@@ -470,7 +470,13 @@ async function world(
     ...over,
   });
   const start = async (
-    over: { agent?: object; kind?: string; skills?: string[]; instructionsMarkdown?: string; prompt?: string } = {},
+    over: {
+      agent?: object;
+      kind?: string;
+      skills?: string[];
+      instructionsMarkdown?: string;
+      prompt?: string;
+    } = {},
   ) => {
     const s = await adapter.start({
       shiftId: 's1',

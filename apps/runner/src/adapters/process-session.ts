@@ -21,6 +21,8 @@ export interface ProcessSpec {
   usage: () => Usage;
   /** The session's context size right now (see `RuntimeSession.contextTokens`). */
   contextTokens?: () => number;
+  /** The usage of the session's first model call (see `RuntimeSession.firstCallUsage`). */
+  firstCallUsage?: () => Usage | undefined;
   /** Native subagents the session ran, read after it ended (Claude Code). */
   nativeSubagentUsage?: () => NativeSubagentUsage[];
   /** Also pass the runner's own environment to the child (default). Agent sessions with an allow-listed `env` set false. */
@@ -256,6 +258,7 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
     lastActivityAt: () => lastActivity,
     usage: spec.usage,
     ...(spec.contextTokens ? { contextTokens: spec.contextTokens } : {}),
+    ...(spec.firstCallUsage ? { firstCallUsage: spec.firstCallUsage } : {}),
     ...(spec.nativeSubagentUsage ? { nativeSubagentUsage: spec.nativeSubagentUsage } : {}),
   };
 }

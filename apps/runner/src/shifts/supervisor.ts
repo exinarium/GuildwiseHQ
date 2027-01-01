@@ -111,6 +111,7 @@ import {
   type TranscriptRef,
   takesShiftSlot,
   UNLIMITED_SHIFTS,
+  type Usage,
   unfinishedOnly,
   updateBranchCommandNote,
   uuidv7,
@@ -1464,6 +1465,15 @@ const QA_STEPS_STAGE = 'qa_steps';
 const REPORT_TEXT_MAX = 200_000;
 
 const ACCEPTED_MESSAGE = 'Recorded. Finish now; do not make further changes.';
+
+/**
+ * The runner log line with the first model call's cache numbers of a session: how much of its start (instruction block,
+ * tools, first message) came from the prompt cache. Null when the runtime did not measure it.
+ */
+export function firstCallLine(u: Usage | undefined): string | null {
+  if (!u) return null;
+  return `first call: cache read ${u.cacheReadTokens}, cache creation ${u.cacheWriteTokens}, input ${u.inputTokens}`;
+}
 
 /**
  * The vaults a shift reads (read-only). Card, question, BA task and CEO shifts read every vault the server named
@@ -4335,6 +4345,8 @@ export class ShiftSupervisor {
     else if (exit.code !== 0) outcome = 'crashed';
     else outcome = 'no_report';
 
+    const firstCall = firstCallLine(s.session.firstCallUsage?.());
+    if (firstCall) this.log.info(`shift ${msg.shiftId}: ${firstCall}`);
     const contextTokens = s.session.contextTokens?.() ?? 0;
     if (s.runtimeSessionId && contextTokens > 0)
       this.sessions.updateContext(s.runtimeSessionId, contextTokens);

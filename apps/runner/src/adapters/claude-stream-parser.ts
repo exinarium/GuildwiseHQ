@@ -96,6 +96,9 @@ export class ClaudeStreamParser {
   private readonly perMessage = new Map<string, Usage>();
   /** The latest assistant message's usage: what the session's context holds right now (see `contextTokens`). */
   private lastCall: Usage | undefined;
+  /** The first assistant message's usage: how much of the session's start came from the prompt cache. */
+  private firstCall: Usage | undefined;
+  private firstCallId: string | undefined;
   private lastModel: string | undefined;
   private errorSubtype: string | undefined;
   sessionId: string | undefined;
@@ -145,6 +148,14 @@ export class ClaudeStreamParser {
   contextTokens(): number {
     const u = this.lastCall;
     return u ? u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens : 0;
+  }
+
+  /**
+   * The first model call of the session (its own, not a sub-agent's): uncached input, cache read and cache creation
+   * tokens. Undefined until the first assistant message with usage.
+   */
+  firstCallUsage(): Usage | undefined {
+    return this.firstCall ? { ...this.firstCall } : undefined;
   }
 
   private summed(): Usage {
@@ -215,7 +226,12 @@ export class ClaudeStreamParser {
         const u = usageFromClaude(msg.message.usage);
         this.perMessage.set(msg.message.id, u);
         // a sub-agent's calls carry `parent_tool_use_id`: they do not grow this session's own context
-        if (msg.parent_tool_use_id == null && !isZero(u)) this.lastCall = u;
+        if (msg.parent_tool_use_id == null && !isZero(u)) {
+          this.lastCall = u;
+          // a message id repeated (streamed partials) keeps its latest numbers
+          this.firstCallId ??= msg.message.id;
+          if (this.firstCallId === msg.message.id) this.firstCall = u;
+        }
       }
     }
     if (msg.type === 'assistant' && isObj(msg.message) && Array.isArray(msg.message.content)) {
