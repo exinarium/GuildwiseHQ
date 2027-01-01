@@ -42,16 +42,16 @@ import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
+import type { ProbeDirs, probeAgentBoxWrites } from '../sandbox/agent-box-probe.ts';
+import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import {
   harnessWriteScope,
   type PathLimitedEnforcement,
   pathLimitedEnforcement,
   withWriteScope,
 } from '../sandbox/path-limited.ts';
-import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
-import type { probeAgentBoxWrites, ProbeDirs } from '../sandbox/agent-box-probe.ts';
-import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import { runtimeWriteCheck } from '../sandbox/runtime-write-check.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
@@ -1282,7 +1282,11 @@ export class GeminiAdapter implements RuntimeAdapter {
   readonly writeCheck: BoxWriteCheck | undefined;
 
   /** The box of a session, built by the same builder as a real start, around the write check's command. */
-  private probeBox(dirs: ProbeDirs, readOnlyCwd: boolean, cmd?: HarnessLaunch['cmd']): Promise<LaunchedHarness> {
+  private probeBox(
+    dirs: ProbeDirs,
+    readOnlyCwd: boolean,
+    cmd?: HarnessLaunch['cmd'],
+  ): Promise<LaunchedHarness> {
     const sandbox = this.probeBoxSpec(dirs, readOnlyCwd);
     return (this.host.launch ?? launchInHarnessSandbox)({
       cliHosts: [],
@@ -1296,9 +1300,15 @@ export class GeminiAdapter implements RuntimeAdapter {
   /** The box spec of the write check: the session builder with the probe's folders (every bound folder made first). */
   probeBoxSpec(dirs: ProbeDirs, readOnlyCwd: boolean): HarnessLaunch['sandbox'] {
     const ghome = join(dirs.configDir, 'gemini');
-    for (const d of [ghome, dotGemini(ghome), join(ghome, AOM_SESSIONS_DIR)]) mkdirSync(d, { recursive: true });
+    for (const d of [ghome, dotGemini(ghome), join(ghome, AOM_SESSIONS_DIR)])
+      mkdirSync(d, { recursive: true });
     return this.launchSpec(
-      { cwd: dirs.cwd, sandbox: { ...dirs } as SandboxInfo, env: {}, toolchainReadDirs: [toolchainsRoot(this.realHome())] },
+      {
+        cwd: dirs.cwd,
+        sandbox: { ...dirs } as SandboxInfo,
+        env: {},
+        toolchainReadDirs: [toolchainsRoot(this.realHome())],
+      },
       readOnlyCwd,
       false,
       ghome,

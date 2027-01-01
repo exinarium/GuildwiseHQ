@@ -41,9 +41,12 @@ export class WriteCheckQueue {
     return p;
   }
 
-  /** Called after a check whose result changed a status. */
-  onChange(fn: () => void): void {
+  /** Called after a check whose result changed a status; returns the unsubscribe. */
+  onChange(fn: () => void): () => void {
     this.listeners.push(fn);
+    return () => {
+      this.listeners = this.listeners.filter((l) => l !== fn);
+    };
   }
 
   changed(): void {
@@ -134,11 +137,7 @@ export class BoxWriteCheck {
     const root = this.o.root;
     if (!root) return;
     if (this.pending && this.version === version) return;
-    if (
-      !retry &&
-      this.version === version &&
-      (this.result?.state !== 'failed' || this.now() < this.retryAt)
-    )
+    if (!retry && this.version === version && (this.result?.state !== 'failed' || this.now() < this.retryAt))
       return;
     const cache = new WriteProbeCache(root);
     const key = this.key(version);

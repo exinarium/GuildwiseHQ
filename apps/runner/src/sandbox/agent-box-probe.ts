@@ -3,7 +3,11 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execa } from 'execa';
 import { type AgentCwdMode, scopedClaudeSandbox } from '../adapters/claude-scoped-box.ts';
-import { type HarnessLaunch, type LaunchedHarness, launchInHarnessSandbox } from '../adapters/harness-session.ts';
+import {
+  type HarnessLaunch,
+  type LaunchedHarness,
+  launchInHarnessSandbox,
+} from '../adapters/harness-session.ts';
 import { type ProbeTarget, runWriteProbe, type WriteProbeResult } from './write-probe.ts';
 
 /**
@@ -22,7 +26,11 @@ export interface ProbeDirs {
 }
 
 /** Builds and starts the box of one session configuration around `cmd` (the probe script in /bin/sh). */
-export type ProbeBox = (dirs: ProbeDirs, mode: AgentCwdMode, cmd: HarnessLaunch['cmd']) => Promise<LaunchedHarness>;
+export type ProbeBox = (
+  dirs: ProbeDirs,
+  mode: AgentCwdMode,
+  cmd: HarnessLaunch['cmd'],
+) => Promise<LaunchedHarness>;
 
 export interface AgentBoxProbeInput {
   /** A folder of the runner's own where the probe's sessions get their folders (removed afterwards). */
@@ -48,7 +56,7 @@ const MODES: { name: string; mode: AgentCwdMode }[] = [
 
 const READ_ONLY_CWD = 'the working folder of a session that may not edit';
 
-async function defaultExec(c: LaunchedHarness['command'], cwd: string): Promise<void> {
+export async function defaultExec(c: LaunchedHarness['command'], cwd: string): Promise<void> {
   const r = await execa(c.bin, c.args, {
     cwd,
     env: c.env,

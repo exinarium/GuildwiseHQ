@@ -53,6 +53,8 @@ import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
+import type { ProbeDirs, probeAgentBoxWrites } from '../sandbox/agent-box-probe.ts';
+import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import { type EgressRoute, RouteCredentialError } from '../sandbox/egress-proxy.ts';
 import { guardShellPaths, realShellPath } from '../sandbox/harness-sandbox.ts';
 import { withProxyEnv } from '../sandbox/java-proxy.ts';
@@ -64,10 +66,8 @@ import {
   scopedLauncherFor,
   withWriteScope,
 } from '../sandbox/path-limited.ts';
-import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
-import type { probeAgentBoxWrites, ProbeDirs } from '../sandbox/agent-box-probe.ts';
-import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import { runtimeWriteCheck } from '../sandbox/runtime-write-check.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
 import { selfCommand } from '../shims.ts';
@@ -1085,7 +1085,11 @@ export class CodexAdapter implements RuntimeAdapter {
   readonly writeCheck: BoxWriteCheck | undefined;
 
   /** The box of a session, built by the same builder as a real start, around the write check's command. */
-  private probeBox(dirs: ProbeDirs, readOnlyCwd: boolean, cmd: HarnessLaunch['cmd']): Promise<LaunchedHarness> {
+  private probeBox(
+    dirs: ProbeDirs,
+    readOnlyCwd: boolean,
+    cmd: HarnessLaunch['cmd'],
+  ): Promise<LaunchedHarness> {
     return (this.host.launch ?? launchInHarnessSandbox)({
       cliHosts: [],
       noShellHosts: true,

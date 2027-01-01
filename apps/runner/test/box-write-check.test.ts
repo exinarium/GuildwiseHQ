@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BoxWriteCheck, WRITE_CHECK_RETRY_MS, WriteCheckQueue } from '../src/sandbox/box-write-check.ts';
-import { devopsLeakMessage, probeKey, WriteProbeCache, type WriteProbeResult } from '../src/sandbox/write-probe.ts';
+import {
+  devopsLeakMessage,
+  probeKey,
+  WriteProbeCache,
+  type WriteProbeResult,
+} from '../src/sandbox/write-probe.ts';
 import { RUNNER_VERSION } from '../src/version.ts';
 
 const AT = '2027-01-02T00:00:00.000Z';
@@ -186,13 +191,15 @@ describe('WriteCheckQueue', () => {
   it('runs one check at a time, in order, and a failing one does not stop the next', async () => {
     const q = new WriteCheckQueue();
     const events: string[] = [];
-    const job = (n: string, fail = false) => async () => {
-      events.push(`start ${n}`);
-      await new Promise((r) => setTimeout(r, 5));
-      events.push(`end ${n}`);
-      if (fail) throw new Error('x');
-      return n;
-    };
+    const job =
+      (n: string, fail = false) =>
+      async () => {
+        events.push(`start ${n}`);
+        await new Promise((r) => setTimeout(r, 5));
+        events.push(`end ${n}`);
+        if (fail) throw new Error('x');
+        return n;
+      };
     const a = q.run(job('a', true));
     const b = q.run(job('b'));
     const c = q.run(job('c'));

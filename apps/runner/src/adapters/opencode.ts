@@ -72,6 +72,8 @@ import type { ProviderConfig, ProviderStore } from '../direct/store.ts';
 import { holdWriters } from '../git/pushable-tips.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { policyDir as localPolicyDir } from '../policy/store.ts';
+import type { ProbeDirs, probeAgentBoxWrites } from '../sandbox/agent-box-probe.ts';
+import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import type { EgressRoute } from '../sandbox/egress-proxy.ts';
 import {
   GUARD_REAL_SHELL_IN_BOX,
@@ -85,10 +87,8 @@ import {
   pathLimitedEnforcement,
   withWriteScope,
 } from '../sandbox/path-limited.ts';
-import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
-import type { probeAgentBoxWrites, ProbeDirs } from '../sandbox/agent-box-probe.ts';
-import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import { runtimeWriteCheck } from '../sandbox/runtime-write-check.ts';
+import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { selfCommand } from '../shims.ts';
 import { accountHome, toolchainsRoot } from '../toolchain/user-install.ts';
@@ -729,7 +729,11 @@ export class OpencodeAdapter implements RuntimeAdapter {
   readonly writeCheck: BoxWriteCheck | undefined;
 
   /** The box of a session, built by the same builder as a real start, around the write check's command. */
-  private probeBox(dirs: ProbeDirs, readOnlyCwd: boolean, cmd: HarnessLaunch['cmd']): Promise<LaunchedHarness> {
+  private probeBox(
+    dirs: ProbeDirs,
+    readOnlyCwd: boolean,
+    cmd: HarnessLaunch['cmd'],
+  ): Promise<LaunchedHarness> {
     return (this.host.launch ?? launchInHarnessSandbox)({
       cliHosts: [],
       noShellHosts: true,
@@ -742,14 +746,20 @@ export class OpencodeAdapter implements RuntimeAdapter {
   /** The box spec of the write check: the opencode home and a session folder prepared as a start prepares them. */
   probeBoxSpec(dirs: ProbeDirs, readOnlyCwd: boolean): HarnessLaunch['sandbox'] {
     const ohome = join(dirs.configDir, 'opencode');
-    for (const d of ['data', 'state'].map((x) => join(ohome, x))) mkdirSync(d, { recursive: true, mode: 0o700 });
+    for (const d of ['data', 'state'].map((x) => join(ohome, x)))
+      mkdirSync(d, { recursive: true, mode: 0o700 });
     prepareOpencodeHome(ohome, dirs.home);
     const own = openSessionDir(join(ohome, AOM_SESSIONS_DIR), 'write-check');
     const session = opencodeSessionDirs(own.dir);
     mkdirSync(session.confDir, { recursive: true, mode: 0o700 });
     mkdirSync(session.cacheHome, { recursive: true, mode: 0o700 });
     return this.boxSpec(
-      { cwd: dirs.cwd, sandbox: { ...dirs } as ShiftStartInput['sandbox'], env: {}, toolchainReadDirs: [toolchainsRoot(this.realHome())] },
+      {
+        cwd: dirs.cwd,
+        sandbox: { ...dirs } as ShiftStartInput['sandbox'],
+        env: {},
+        toolchainReadDirs: [toolchainsRoot(this.realHome())],
+      },
       { readOnlyCwd, mayCommit: false },
       ohome,
       own.dir,
@@ -1030,7 +1040,10 @@ export class OpencodeAdapter implements RuntimeAdapter {
    * the session's own files, the read-only tool folders and installs.
    */
   private boxSpec(
-    input: Pick<ShiftStartInput, 'cwd' | 'sandbox' | 'env' | 'readDirs' | 'toolchainReadDirs' | 'scopedVaults'> & {
+    input: Pick<
+      ShiftStartInput,
+      'cwd' | 'sandbox' | 'env' | 'readDirs' | 'toolchainReadDirs' | 'scopedVaults'
+    > & {
       addDirs?: string[];
     },
     opts: { readOnlyCwd: boolean; mayCommit: boolean; writeScope?: WriteScope },
