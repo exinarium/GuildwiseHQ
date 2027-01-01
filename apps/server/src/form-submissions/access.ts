@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type FormDefinition, type StorageReference, submissionFileIdInput } from '@aom/shared';
+import { loadDefinition } from '../commands/journey-runtime.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { mayDecideGate } from '../journeys/approvers.ts';
 
@@ -136,3 +137,48 @@ export async function gateSubmission(
 }
 
 export const isDenied = (x: SubmissionContext | SubmissionDenied): x is SubmissionDenied => 'denied' in x;
+
+export interface ShiftSubmissionContext
+  extends Pick<SubmissionContext, 'inst' | 'submission' | 'files' | 'answersRef'> {
+  shift: Row;
+  stepId: string;
+}
+
+/**
+ * The submission a shift's agent may copy: an active shift of this workstation, working the step card of a journey run,
+ * whose step has `readsSubmission` on, in a run a form submission started. Anything else is null (the same 404).
+ */
+export async function shiftSubmission(
+  db: Queryable,
+  workstationId: string,
+  shiftId: string,
+): Promise<ShiftSubmissionContext | null> {
+  const shift = await one(
+    db,
+    `SELECT * FROM shifts WHERE id=$1 AND workstation_id=$2 AND status <> 'ended'`,
+    [shiftId, workstationId],
+  );
+  if (!shift?.card_id) return null;
+  const run = await one(db, 'SELECT instance_id, step_id FROM journey_step_runs WHERE card_id=$1', [
+    shift.card_id,
+  ]);
+  if (!run) return null;
+  const inst = await one(db, 'SELECT * FROM journey_instances WHERE id=$1', [run.instance_id]);
+  if (!inst) return null;
+  const def = await loadDefinition(db, inst.journey_id as string, inst.journey_version as number).catch(
+    () => null,
+  );
+  const step = def?.steps.find((s) => s.id === run.step_id);
+  if (!step || step.kind !== 'workflow' || step.readsSubmission !== true) return null;
+  const start = await startSubmissionOf(db, inst);
+  if (!start || start.expired) return null;
+  const d = await describeSubmission(db, start.submission);
+  return {
+    shift,
+    stepId: run.step_id as string,
+    inst,
+    submission: start.submission,
+    files: d.files,
+    answersRef: d.answersRef,
+  };
+}

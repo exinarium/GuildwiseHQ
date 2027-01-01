@@ -19,9 +19,17 @@ import { projectScope, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { HttpError, notFound } from '../errors.ts';
+import { runnerOf } from '../routes/card-attachments.ts';
 import { typed } from '../routes/util.ts';
 import type { StorageReadOpen } from '../storage-relay/read.ts';
-import { gateSubmission, isDenied, isProjectOwner, type SubmissionContext } from './access.ts';
+import {
+  gateSubmission,
+  isDenied,
+  isProjectOwner,
+  type ShiftSubmissionContext,
+  type SubmissionContext,
+  shiftSubmission,
+} from './access.ts';
 
 /** The largest answers JSON read back (it holds text answers only; files are separate). */
 export const ANSWERS_DOC_MAX_BYTES = 1024 * 1024;
@@ -448,6 +456,77 @@ export function formSubmissionRoutes(ctx: Ctx) {
           ref.contentType,
           downloadName(file.label, file.index + 1, file.ext),
         );
+        return reply;
+      },
+    );
+
+    // ---- the agent copy (4.6): the runner of the shift asks, with its own token; the same 404 for anything else.
+    const Shift = z.object({ shift: z.uuid() });
+    const shiftAccess = async (req: Parameters<typeof runnerOf>[1], shiftId: string) => {
+      const { workstationId } = await runnerOf(ctx, req);
+      const s = await shiftSubmission(ctx.pool, workstationId, shiftId);
+      if (!s) throw NOT_FOUND();
+      return s;
+    };
+    const agentOf = (s: ShiftSubmissionContext) => ({
+      kind: 'agent' as const,
+      id: s.shift.agent_id as string,
+    });
+
+    app.get('/api/runner/submission/answers', { schema: { querystring: Shift } }, async (req, reply) => {
+      const s = await shiftAccess(req, req.query.shift);
+      reply.header('cache-control', 'no-store, private');
+      const answers = await readAnswers(ctx, s, 'agent_copy');
+      await recordOpening(ctx, s.inst, agentOf(s), {
+        submissionId: s.submission.id as string,
+        shiftId: s.shift.id as string,
+        stepId: s.stepId,
+        action: 'agent_copy',
+        outcome: answers.state === 'ok' ? 'ok' : answers.reason === 'runner_offline' ? 'offline' : 'failed',
+      });
+      return {
+        answers: answers.state === 'ok' ? { state: 'ok', items: answers.items } : answers,
+        files: s.files.map((f) => ({
+          fileId: f.fileId,
+          fieldId: f.fieldId,
+          label: f.label,
+          ext: f.ext,
+          name: answers.state === 'ok' ? (answers.names.get(f.index) ?? null) : null,
+          contentType: f.reference.contentType,
+          size: f.reference.size,
+          scan: f.reference.scan === 'clean' ? 'clean' : 'not_scanned',
+        })),
+      };
+    });
+
+    app.get(
+      '/api/runner/submission/files/:fileId',
+      { schema: { params: z.object({ fileId: z.string().max(64) }), querystring: Shift } },
+      async (req, reply) => {
+        const s = await shiftAccess(req, req.query.shift);
+        const file = s.files.find((f) => f.fileId === req.params.fileId);
+        if (!file) throw NOT_FOUND();
+        const record = (outcome: FormSubmissionOpenOutcome) =>
+          recordOpening(ctx, s.inst, agentOf(s), {
+            submissionId: s.submission.id as string,
+            shiftId: s.shift.id as string,
+            stepId: s.stepId,
+            fileId: file.fileId,
+            fieldId: file.fieldId,
+            action: 'agent_copy',
+            outcome,
+          });
+        // the runner scans the copy when its scanner is on: an infected or unscannable file is never copied
+        const open = await openSubmissionFile(ctx, s.inst.org_id as string, file.reference, 'agent_copy');
+        if (!open.ok) {
+          const f = readFailure(open.error.code);
+          await record(f.outcome);
+          throw new HttpError(f.status, f.code, f.message);
+        }
+        await record('ok');
+        reply.header('x-content-sha256', open.meta.sha256);
+        reply.header('x-scan', open.meta.scan);
+        sendFile(reply, open.body, open.meta.size, 'download', file.reference.contentType, 'file');
         return reply;
       },
     );
