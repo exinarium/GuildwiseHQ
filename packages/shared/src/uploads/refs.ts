@@ -52,11 +52,22 @@ export function engineOf(pathOrUrl: string): string | null {
   );
 }
 
-type Found = { refs: string[]; external: GameExternal[] };
+/** At most this many distinct references and internet addresses are kept per file: the summary shows a few anyway. */
+export const MAX_REFS_PER_FILE = 1000;
+
+type Found = { refs: string[]; external: GameExternal[]; seen: Set<string> };
+
+const newFound = (): Found => ({ refs: [], external: [], seen: new Set() });
+const foundOf = ({ refs, external }: Found) => ({ refs, external });
 
 function add(found: Found, dir: readonly string[], raw: string, kind: GameExternalKind): void {
   const ref = raw.trim();
   if (!ref || IGNORED.test(ref)) return;
+  // each reference once per file (and kind), and no more than the cap: work and storage stay bounded
+  const key = `${kind} ${ref}`;
+  if (found.seen.has(key)) return;
+  if (found.refs.length + found.external.length >= MAX_REFS_PER_FILE) return;
+  found.seen.add(key);
   if (/^(https?:)?\/\//i.test(ref)) {
     const url = ref.startsWith('//') ? `https:${ref}` : ref;
     const host = (/^https?:\/\/([^/?#:]{1,253})/i.exec(url)?.[1] ?? '').toLowerCase();
@@ -81,22 +92,23 @@ function add(found: Found, dir: readonly string[], raw: string, kind: GameExtern
   found.refs.push(resolveRef(dir, clean) ?? clean);
 }
 
-// Each pattern's bounded runs stop at the character that begins its next possible match (`<` for a tag, `(` for
-// `url(`), so a failed try never scans past the next start and a whole file is read in linear time.
+// Each pattern's bounded runs stop at the character that begins its next possible match (`<` for a tag, `(` or
+// the same quote for `url(`), so a failed try never scans past the next start and a whole file is read in linear time.
 const TAG = /<(script|link|img|audio|video|source|a|object|iframe|embed)\b([^<>]{0,4000})>/gi;
 const ATTR =
   /(?:^|\s)(src|href|poster|data)\s{0,20}=\s{0,20}(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^\s"'>]{1,2000}))/gi;
-const URL_FN = /url\(\s{0,20}(?:"([^"(]{0,2000})"|'([^'(]{0,2000})'|([^()"'\s]{0,2000}))\s{0,20}\)/gi;
+// A quoted value may hold `(` (`url("image (1).png")`): its run stops at the closing quote, and a run of one quote
+// kind ends at the next start that uses the same quote, so the total work stays linear.
+const URL_FN = /url\(\s{0,20}(?:"([^"\n]{0,2000})"|'([^'\n]{0,2000})'|([^()"'\s]{0,2000}))\s{0,20}\)/gi;
 const SAVES = /\b(localStorage|indexedDB)\b/;
 
-function tagKind(tag: string, attrs: string, value: string): GameExternalKind {
+/** The kind of what a tag loads; `stylesheet` is whether a `<link>` says rel=stylesheet, worked out once per tag. */
+function tagKind(tag: string, stylesheet: boolean, value: string): GameExternalKind {
   switch (tag) {
     case 'script':
       return 'script';
     case 'link':
-      return /rel\s*=\s*["']?[^"'>]{0,100}stylesheet/i.test(attrs) || /\.css$/i.test(fileNameOf(value))
-        ? 'style'
-        : 'image';
+      return stylesheet || /\.css$/i.test(fileNameOf(value)) ? 'style' : 'image';
     case 'img':
       return 'image';
     case 'a':
@@ -116,20 +128,24 @@ function scanUrls(found: Found, text: string, dir: readonly string[]): void {
 export function scanHtml(
   text: string,
   dir: readonly string[],
-): Found & { page: { title: string | null; viewport: boolean; canvas: boolean }; saves: boolean } {
-  const found: Found = { refs: [], external: [] };
+): Omit<Found, 'seen'> & {
+  page: { title: string | null; viewport: boolean; canvas: boolean };
+  saves: boolean;
+} {
+  const found = newFound();
   for (const t of text.matchAll(TAG)) {
     const tag = (t[1] ?? '').toLowerCase();
     const attrs = t[2] ?? '';
+    const stylesheet = tag === 'link' && /rel\s{0,20}=\s{0,20}["']?[^"'<>]{0,100}stylesheet/i.test(attrs);
     for (const a of attrs.matchAll(ATTR)) {
       const v = a[2] ?? a[3] ?? a[4] ?? '';
-      add(found, dir, v, tagKind(tag, attrs, v));
+      add(found, dir, v, tagKind(tag, stylesheet, v));
     }
   }
   scanUrls(found, text, dir);
   const title = /<title[^<>]{0,200}>([^<]{0,500})<\/title>/i.exec(text)?.[1]?.trim() || null;
   return {
-    ...found,
+    ...foundOf(found),
     page: {
       title,
       viewport: /<meta\b[^<>]{0,500}name\s{0,20}=\s{0,20}["']?viewport/i.test(text),
@@ -139,12 +155,12 @@ export function scanHtml(
   };
 }
 
-export function scanCss(text: string, dir: readonly string[]): Found {
-  const found: Found = { refs: [], external: [] };
+export function scanCss(text: string, dir: readonly string[]): Omit<Found, 'seen'> {
+  const found = newFound();
   scanUrls(found, text, dir);
   for (const m of text.matchAll(/@import\s{1,20}(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi))
     add(found, dir, m[1] ?? m[2] ?? '', 'style');
-  return found;
+  return foundOf(found);
 }
 
 const ASSET_LITERAL =
@@ -153,8 +169,8 @@ const ASSET_LITERAL =
 export function scanJs(
   text: string,
   dir: readonly string[],
-): Found & { looseRefs: string[]; saves: boolean } {
-  const found: Found = { refs: [], external: [] };
+): Omit<Found, 'seen'> & { looseRefs: string[]; saves: boolean } {
+  const found = newFound();
   const explicit = new Set<string>();
   // `import "x"` and `... from "x"` as two patterns: no run of names before `from` to scan back and forth over.
   for (const m of text.matchAll(
@@ -172,7 +188,8 @@ export function scanJs(
   for (const m of text.matchAll(ASSET_LITERAL)) {
     const v = m[1] ?? '';
     if (explicit.has(v) || v.startsWith('/')) continue;
+    if (looseRefs.size >= MAX_REFS_PER_FILE) break;
     looseRefs.add(v);
   }
-  return { ...found, looseRefs: [...looseRefs], saves: SAVES.test(text) };
+  return { ...foundOf(found), looseRefs: [...looseRefs], saves: SAVES.test(text) };
 }

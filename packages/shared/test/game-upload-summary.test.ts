@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ATTACHMENT_ACCEPT, ATTACHMENT_KINDS } from '../src/attachments/index.ts';
-import { summarizeGameScans } from '../src/uploads/index.ts';
+import {
+  type GamePartScan,
+  type GameScannedFile,
+  MAX_SUMMARY_ITEMS,
+  summarizeGameScans,
+} from '../src/uploads/index.ts';
 import { readGameUpload, scanGamePart } from '../src/uploads/read.ts';
 import { BROKEN_GAME, EXAMPLE_GAME, gameZip, PNG } from './helpers/game-fixtures.ts';
 
@@ -116,5 +121,77 @@ describe('card attachment picker list', () => {
     const mimes = new Set(Object.values(ATTACHMENT_KINDS).map((k) => k.contentType));
     for (const a of accept.filter((x) => !x.startsWith('.'))) expect(mimes.has(a)).toBe(true);
     expect(accept).toContain('image/jpeg');
+  });
+});
+
+describe('a summary of very many references', () => {
+  const file = (
+    path: string,
+    refs: string[],
+    external: GameScannedFile['external'] = [],
+  ): GameScannedFile => ({
+    path,
+    group: 'page',
+    size: 1,
+    sha256: 'x',
+    refs,
+    external,
+    saves: false,
+  });
+  const scan = (files: GameScannedFile[]): GamePartScan => ({
+    kind: 'zip',
+    files,
+    leftOut: [],
+    bytes: 1,
+    expandedBytes: 1,
+  });
+
+  it('names the first missing files and internet addresses and counts the rest, in linear time', () => {
+    // 200 pages of 1000 distinct missing pictures and 1000 distinct internet pictures each
+    const files = Array.from({ length: 200 }, (_, p) =>
+      file(
+        `p${p}/index.html`,
+        Array.from({ length: 1000 }, (_, i) => `p${p}/${i}.png`),
+        Array.from({ length: 1000 }, (_, i) => ({
+          url: `https://h${p}.example.com/${i}.png`,
+          host: `h${p}.example.com`,
+          kind: 'image' as const,
+          library: null,
+        })),
+      ),
+    );
+    const start = performance.now();
+    const result = summarizeGameScans([scan(files)], { maxFiles: 1000 });
+    expect(performance.now() - start).toBeLessThan(2000);
+    if (!result.ok) throw new Error(result.reason);
+    const s = result.summary;
+    expect(s.missing).toHaveLength(MAX_SUMMARY_ITEMS);
+    expect(s.external).toHaveLength(MAX_SUMMARY_ITEMS);
+    const more = s.notices.filter((n) => n.code === 'more').map((n) => n.sentence);
+    expect(more).toEqual([
+      `${200_000 - MAX_SUMMARY_ITEMS} more files are used by the game but were not in your files.`,
+      `The game loads ${200_000 - MAX_SUMMARY_ITEMS} more things from the internet.`,
+    ]);
+    expect(s.notices.filter((n) => n.code === 'missing')).toHaveLength(MAX_SUMMARY_ITEMS);
+  });
+
+  it('says a repeated sentence once, keeping the first', () => {
+    const external = ['a', 'b', 'c'].map((x) => ({
+      url: `https://site.example.com/${x}`,
+      host: 'site.example.com',
+      kind: 'link' as const,
+      library: null,
+    }));
+    const result = summarizeGameScans([scan([file('index.html', [], external)])]);
+    expect(result.ok && result.summary.notices.map((n) => n.code)).toEqual(['external_link']);
+    expect(result.ok && result.summary.external).toHaveLength(3);
+  });
+
+  it('counts one more missing file in the singular', () => {
+    const refs = Array.from({ length: MAX_SUMMARY_ITEMS + 1 }, (_, i) => `${i}.png`);
+    const result = summarizeGameScans([scan([file('index.html', refs)])]);
+    expect(result.ok && result.summary.notices.at(-1)?.sentence).toBe(
+      '1 more file is used by the game but was not in your files.',
+    );
   });
 });

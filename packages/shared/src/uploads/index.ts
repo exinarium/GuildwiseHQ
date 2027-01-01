@@ -557,6 +557,7 @@ export const GAME_NOTICE_CODES = [
   'external_link',
   'no_page',
   'no_start_page',
+  'more',
 ] as const;
 export type GameNoticeCode = (typeof GAME_NOTICE_CODES)[number];
 
@@ -632,6 +633,8 @@ export const gameLibraryName = (library: string): string => LIBRARY_NAMES[librar
 
 const MAX_URL = 200;
 const MAX_TITLE = 80;
+/** Missing files and internet addresses named in the summary; the rest are counted in one sentence. */
+export const MAX_SUMMARY_ITEMS = 50;
 
 type Kept = GameScannedFile;
 
@@ -713,7 +716,7 @@ export function summarizeGameScans(
   const addMissing = (path: string, from: string) => {
     if (seenMissing.has(path)) return;
     seenMissing.add(path);
-    missing.push({ path, from });
+    if (missing.length < MAX_SUMMARY_ITEMS) missing.push({ path, from });
   };
   for (const f of kept) {
     for (const r of f.refs) if (!paths.has(r)) addMissing(r, f.path);
@@ -734,7 +737,7 @@ export function summarizeGameScans(
       const url = x.url.slice(0, MAX_URL);
       if (seenUrl.has(url)) continue;
       seenUrl.add(url);
-      external.push({ ...x, url, from: f.path });
+      if (external.length < MAX_SUMMARY_ITEMS) external.push({ ...x, url, from: f.path });
     }
 
   const byGroup: Record<string, number> = {};
@@ -771,6 +774,21 @@ export function summarizeGameScans(
         sentence: `Loads ${KIND_WORDS[x.kind]} from ${x.host} on the internet; an app for children should not.`,
       });
   }
+  const moreMissing = seenMissing.size - missing.length;
+  if (moreMissing > 0)
+    notices.push({
+      code: 'more',
+      sentence: `${moreMissing} more ${moreMissing === 1 ? 'file is' : 'files are'} used by the game but ${moreMissing === 1 ? 'was' : 'were'} not in your files.`,
+    });
+  const moreExternal = seenUrl.size - external.length;
+  if (moreExternal > 0)
+    notices.push({
+      code: 'more',
+      sentence: `The game loads ${moreExternal} more ${moreExternal === 1 ? 'thing' : 'things'} from the internet.`,
+    });
+  // two links to the same website read the same: say it once
+  const sentences = new Set<string>();
+  const shownNotices = notices.filter((n) => !sentences.has(n.sentence) && sentences.add(n.sentence));
 
   return {
     ok: true,
@@ -788,8 +806,7 @@ export function summarizeGameScans(
         sentence: gameRefusalSentence(l.reason, { path: l.path, ext: gameExtension(l.path) }),
         system: l.reason === 'system',
       })),
-      // two links to the same website read the same: say it once
-      notices: notices.filter((n, i) => notices.findIndex((x) => x.sentence === n.sentence) === i),
+      notices: shownNotices,
     },
   };
 }
