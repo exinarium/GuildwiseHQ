@@ -24,6 +24,7 @@ import {
   roleSectionsToDrop,
   type ServerToRunnerOf,
   type ShiftBrief,
+  type ShiftNote,
 } from '@aom/shared';
 import type { DevopsGuardInput } from '../adapters/types.ts';
 import { cliHint } from '../policy/local-command.ts';
@@ -152,8 +153,9 @@ export function shiftTexts(
   msg: ShiftStartMsg,
   brief: ShiftBrief,
   brokerClones?: readonly BrokerClone[],
-): { instructions: string; prompt: string } {
-  const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones);
+): { instructions: string; prompt: string; notes: ShiftNote[] } {
+  const notes: ShiftNote[] = [];
+  const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones, notes);
   // Sections of the role text this kind of shift never uses (the BA's intake chat in a background shift, the DevOps
   // passages on commands a read-only scan cannot run) stay out.
   return {
@@ -165,18 +167,21 @@ export function shiftTexts(
       }),
     ),
     prompt,
+    notes,
   };
 }
 
+/** `notes` (APP-12): the renderers that can put their per-shift values into `# This shift` push them here. */
 function rawShiftTexts(
   msg: ShiftStartMsg,
   brief: ShiftBrief,
-  brokerClones?: readonly BrokerClone[],
+  brokerClones: readonly BrokerClone[] | undefined,
+  notes: ShiftNote[],
 ): { instructions: string; prompt: string } {
   const devops = devopsOf(msg);
   if (devops) {
     return {
-      instructions: renderDevopsInstructions(brief, devops, { runnerCommand: cliHint }),
+      instructions: renderDevopsInstructions(brief, devops, { runnerCommand: cliHint, notes }),
       prompt: renderDevopsPrompt(devops, brokerClones ? { brokerClones } : {}),
     };
   }
@@ -184,11 +189,11 @@ function rawShiftTexts(
   if (ceo) return { instructions: renderCeoInstructions(brief, ceo), prompt: renderCeoPrompt(ceo) };
   const baTask = baTaskOf(msg);
   if (baTask) {
-    return { instructions: renderBaTaskInstructions(brief, baTask), prompt: renderBaTaskPrompt(baTask) };
+    return { instructions: renderBaTaskInstructions(brief, baTask, { notes }), prompt: renderBaTaskPrompt(baTask) };
   }
   if (msg.kind === 'release_prep' && msg.releasePrep)
     return {
-      instructions: renderReleasePrepInstructions(brief.agent, brief.project, msg.releasePrep),
+      instructions: renderReleasePrepInstructions(brief.agent, brief.project, msg.releasePrep, { notes }),
       prompt: renderReleasePrepPrompt(msg.releasePrep),
     };
   // A consultation (GWP-614): advice only, on a read-only copy; each part of the question keeps its trust marking.
@@ -345,10 +350,14 @@ export const DEVOPS_BOX_NOTE = devopsBoxNote(null);
  * GWP-563: the note of a read-only scan in the runner's inner box (opencode). Its scratch directory is the request folder
  * `cwd` (where the guard checks the `--summary-file`); it never offers `aom devops-outside`.
  */
-export function scanBoxNote(cwd: string): string {
+/** The scan's working folder, for `# This shift` (APP-12: the path is per shift, the box rules stay in the block). */
+export const scanFolderNote = (cwd: string): string => `Your working folder (the scan's scratch directory): \`${cwd}\`.`;
+
+/** The box rules of a scan; without `cwd` the block points at `# This shift` for the folder (APP-12). */
+export function scanBoxNote(cwd?: string): string {
   return `# This scan runs in the safety box
 
-This scan runs in the runner's safety box. Your scratch directory is your working folder \`${cwd}\`: write the proposal file
+This scan runs in the runner's safety box. Your scratch directory is your working folder${cwd === undefined ? ' (its path is under "# This shift" in the first message)' : ` \`${cwd}\``}: write the proposal file
 and any \`--summary-file\` there. The project's checkouts are read-only. There is no web, no Docker and no push. Everything
 else is read-only.`;
 }

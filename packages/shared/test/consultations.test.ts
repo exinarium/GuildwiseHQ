@@ -230,6 +230,8 @@ describe('untrusted parts', () => {
 describe('read-only verbs and capacity', () => {
   it('allows only the consult verbs and read-only lookups', () => {
     for (const m of CONSULT_RPC) expect(isConsultRpc(m)).toBe(true);
+    // `aom shift context` (the shift's own notes) is read-only and served by the runner in a consultation too
+    expect(isConsultRpc('shift.context')).toBe(true);
     for (const m of [
       'ledger.retire',
       'doc.file.begin',

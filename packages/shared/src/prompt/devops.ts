@@ -5,6 +5,7 @@ import type { ShiftBrief } from '../protocol/runner.ts';
 import { formatCommandLine } from '../runs/plan.ts';
 import { type RunnerCommandFor, unknownRunnerHint } from '../security/runner-command.ts';
 import { commandForOutcome } from './commands.ts';
+import type { ShiftNoteSink } from './shift-context.ts';
 import { renderBindingStandingOrders } from './standing-orders.ts';
 import {
   DEVOPS_CARD_BOUNDARY,
@@ -145,17 +146,35 @@ export function renderRepairSection(requested?: DevopsShift['repair']): string {
     '- `aom repair undo --id <id>`: put back exactly what a repair changed (refused when the state changed since).',
     'Add `--dry-run` to see what an action would do. Never repair a card worktree or move a card branch with git yourself; use these.',
   ];
-  if (requested) {
-    // the requester's words: data in a fenced block, never a ready-made command line
-    lines.push(
-      'The requester named the repair below. Check that it fits what you find, then run it with `aom repair` (or say why not); quote every value you pass.',
-      renderOrgText(
-        'Requested repair',
-        JSON.stringify({ action: requested.action, params: requested.params }, null, 2),
-      ),
+  if (requested) lines.push(requestedRepairText(requested));
+  return lines.join('\n');
+}
+
+/** The repair the requester named: data in a fenced block, never a ready-made command line. */
+function requestedRepairText(requested: NonNullable<DevopsShift['repair']>): string {
+  return [
+    'The requester named the repair below. Check that it fits what you find, then run it with `aom repair` (or say why not); quote every value you pass.',
+    renderOrgText('Requested repair', JSON.stringify({ action: requested.action, params: requested.params }, null, 2)),
+  ].join('\n');
+}
+
+/**
+ * The per-request values of a DevOps shift, for `# This shift` (APP-12): the card the request was filed for (its ref and
+ * the client's work reference) and the repair the requester named. The rules that use them stay in the block.
+ */
+export function devopsRequestNote(devops: DevopsShift): string {
+  const parts: string[] = [];
+  if (devops.card && !isDevopsScan(devops)) {
+    const clientRef = clientWorkRef(devops.card);
+    parts.push(
+      [
+        `This request was filed for card ${devops.card.ref}: it is the one card the card commands read and update (\`aom card update ${devops.card.ref} ...\`).`,
+        ...(clientRef ? [workRefLine(clientRef, devops.card.ref)] : []),
+      ].join('\n'),
     );
   }
-  return lines.join('\n');
+  if (devops.repair && !isDevopsScan(devops)) parts.push(requestedRepairText(devops.repair));
+  return parts.join('\n\n');
 }
 
 const accessLines = (a: DevopsShift['access']): string[] => [
@@ -198,10 +217,18 @@ function renderScanBoundaries(maxShiftMinutes: number): string {
 export function renderDevopsInstructions(
   brief: ShiftBrief,
   devops: DevopsShift,
-  /** `runnerCommand`: this workstation's own runner command (the runner passes `cliHint`); unknown gives the placeholder and help. */
-  opts: { runnerCommand?: RunnerCommandFor } = {},
+  /**
+   * `runnerCommand`: this workstation's own runner command (the runner passes `cliHint`); unknown gives the placeholder and
+   * help. `notes` (APP-12): the request's card and requested repair go there, the block names them generically.
+   */
+  opts: { runnerCommand?: RunnerCommandFor } & ShiftNoteSink = {},
 ): string {
   const cmd = opts.runnerCommand ?? unknownRunnerHint;
+  const split = !!opts.notes;
+  if (opts.notes) {
+    const text = devopsRequestNote(devops);
+    if (text) opts.notes.push({ key: 'task', text });
+  }
   const out: string[] = [];
   out.push('# Who you are');
   out.push(
@@ -243,7 +270,12 @@ export function renderDevopsInstructions(
     );
   }
   if (devops.platformGuard) out.push(renderPlatformGuard());
-  if (!scan && (devops.card?.worktreePath || devops.repair)) out.push(renderRepairSection(devops.repair));
+  if (!scan && (devops.card?.worktreePath || devops.repair))
+    out.push(
+      split
+        ? `${renderRepairSection()}${devops.repair ? '\nThe requester named a repair: it is under "# This shift" in the first message.' : ''}`
+        : renderRepairSection(devops.repair),
+    );
   if (!scan) out.push(DEVOPS_RECHECK_RULE);
   const outcomes = scan
     ? brief.shift.outcomes.filter((o) => DEVOPS_SCAN_OUTCOMES.includes(o.id))
@@ -268,16 +300,19 @@ export function renderDevopsInstructions(
     return `${out.join('\n\n')}\n`;
   }
   if (devops.card) {
-    const clientRef = clientWorkRef(devops.card);
+    const clientRef = split ? null : clientWorkRef(devops.card);
+    const ref = split ? '<REF>' : devops.card.ref;
     out.push('# The card of this request');
     out.push(
       [
-        `This request was filed for card ${devops.card.ref}. You can read and update that one card (no other card):`,
+        split
+          ? 'This request was filed for the card named under "# This shift" in the first message. You can read and update that one card (no other card):'
+          : `This request was filed for card ${devops.card.ref}. You can read and update that one card (no other card):`,
         ...(clientRef ? [workRefLine(clientRef, devops.card.ref)] : []),
         '- `aom card show` prints the card with its fields and latest comments.',
         '- `aom card comment --note "<text>"` comments on it (what you found or changed, for the card\'s people and agents).',
         '- `aom card update ' +
-          devops.card.ref +
+          ref +
           ' --json \'{"fields":{"<name>":"<value>"}}\'` sets the card fields your task needs (a field set to null is removed). Only fields: title, stage and status stay as they are.',
         'Report the outcome of the request with `aom devops-done` as usual; use the card commands for what the card needs to know.',
       ].join('\n'),

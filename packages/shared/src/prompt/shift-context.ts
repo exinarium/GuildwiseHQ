@@ -9,6 +9,7 @@ import { CONTINUE_COMMAND_LINE, STILL_BLOCKED, STILL_BLOCKED_WITH_CONTINUE } fro
 
 export type ShiftNoteKey =
   | 'identity'
+  | 'task'
   | 'report'
   | 'time_limit'
   | 'base_commit'
@@ -36,9 +37,18 @@ export interface ShiftNote {
   text: string;
 }
 
+/**
+ * Options of a renderer that can keep its per-shift values out of the instruction block: given `notes`, the renderer
+ * writes a fixed sentence that points at `# This shift` and pushes the values there; without it, the text is as before.
+ */
+export interface ShiftNoteSink {
+  notes?: ShiftNote[] | undefined;
+}
+
 /** The order of the notes in `# This shift`: who and what first, then where, then the rest. */
 export const SHIFT_NOTE_ORDER: readonly ShiftNoteKey[] = [
   'identity',
+  'task',
   'report',
   'time_limit',
   'base_commit',

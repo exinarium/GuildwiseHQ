@@ -2,14 +2,16 @@ import {
   type AgentRuntimeSpec,
   baseCommitNote,
   getBuiltinRole,
+  firstMessage,
   getBuiltinWorkflow,
-  identityLast,
   PROTOCOL_VERSION,
   type RoleDefinition,
   type ServerToRunnerOf,
   type ShiftBrief,
   ShiftBriefSchema,
+  type ShiftNote,
   ShiftStartSchema,
+  splitShiftInstructions,
 } from '@aom/shared';
 import { isReadOnlyWorktreeRole, READ_ONLY_WORKTREE_NOTE } from '../../adapters/claude-policy.ts';
 import { shiftTexts } from '../../devops/requests.ts';
@@ -230,16 +232,22 @@ export function cardReviewAgent(o: {
 }
 
 /**
- * The instructions and the prompt of the card Review shift, in the supervisor's order: `shiftTexts`, the base commit
- * note, the read-only worktree note of a no-edit role, and the identity last.
+ * The instructions and the prompt of the card Review shift, in the supervisor's order: `shiftTexts`, split into the
+ * role's fixed block and the per-shift notes, the read-only worktree note of a no-edit role in the block, and the notes
+ * (identity, outcomes, time limit, base commit) as `# This shift` at the start of the first message.
  */
 export function cardReviewTexts(
   msg: ShiftStartMsg,
   baseSha: string,
 ): { instructions: string; prompt: string } {
   const texts = shiftTexts(msg, msg.brief);
-  texts.instructions += `\n${baseCommitNote(baseSha, BENCH_CARD_PROJECT.workingBranch)}\n`;
-  if (isReadOnlyWorktreeRole(msg.agent.permissions)) texts.instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;
-  texts.instructions = identityLast(texts.instructions);
-  return texts;
+  const split = splitShiftInstructions(texts.instructions, texts.prompt);
+  const notes: ShiftNote[] = [
+    ...split.notes,
+    ...texts.notes,
+    { key: 'base_commit', text: baseCommitNote(baseSha, BENCH_CARD_PROJECT.workingBranch) },
+  ];
+  let instructions = split.instructions;
+  if (isReadOnlyWorktreeRole(msg.agent.permissions)) instructions += `\n${READ_ONLY_WORKTREE_NOTE}\n`;
+  return { instructions, prompt: firstMessage(notes, texts.prompt) };
 }

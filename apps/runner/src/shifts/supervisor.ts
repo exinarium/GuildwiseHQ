@@ -314,6 +314,7 @@ import {
   type RecheckFacts,
   SCAN_RPC_ALLOWED,
   scanBoxNote,
+  scanFolderNote,
   scanRpcRefusal,
   shiftTexts,
 } from '../devops/requests.ts';
@@ -3314,7 +3315,7 @@ export class ShiftSupervisor {
     // same for every agent of the role and its prompt cache serves the next session. Rules stay in the block.
     const split = splitShiftInstructions(texts.instructions, texts.prompt);
     texts.instructions = split.instructions;
-    const notes: ShiftNote[] = [...split.notes];
+    const notes: ShiftNote[] = [...split.notes, ...texts.notes];
     const note = (key: ShiftNote['key'], text: string) => {
       notes.push({ key, text });
     };
@@ -3478,7 +3479,10 @@ export class ShiftSupervisor {
     // quiet-approvals R1: the box's own rules and the way out, from the runner (never from the server's text)
     if (s.devopsMode === 'box') texts.instructions += `\n${devopsBoxNote(this.outerProblemOf(s.msg))}\n`;
     // GWP-563: a scan in the inner box gets its own note (its scratch is the request folder), never the box note's way out
-    else if (this.scanInBox(msg)) texts.instructions += `\n${scanBoxNote(cwd)}\n`;
+    else if (this.scanInBox(msg)) {
+      texts.instructions += `\n${scanBoxNote()}\n`;
+      note('folders', scanFolderNote(cwd));
+    }
     // the maintenance permission's verbs, only when it is on for this organization at shift start (off: as today)
     if (msg.kind === 'devops' && msg.orgId && (s.devopsMode === 'box' || s.devopsMode === 'outside')) {
       const section = this.deps.maintenance?.noteSection?.(msg.orgId);

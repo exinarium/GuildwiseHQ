@@ -110,7 +110,8 @@ describe('card review brief and texts', () => {
     expect(t.texts.prompt).toContain(t.card.title);
     for (const c of t.card.criteria) expect(t.texts.prompt).toContain(c);
     expect(t.texts.prompt).toContain('tests 4, pass 4, fail 0');
-    expect(t.texts.instructions).toContain('b'.repeat(40));
+    expect(t.texts.prompt).toContain('b'.repeat(40));
+    expect(t.texts.instructions).not.toContain('b'.repeat(40));
   });
 });
 
