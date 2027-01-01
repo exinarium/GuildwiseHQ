@@ -168,6 +168,7 @@ const config = defineConfig({
     { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
     // The CEO's configured name in server refusals, only for members; the setup checklist says "Add a computer".
     { name: 'ceo-name-refusals', testMatch: 'ceo-name-refusals.spec.ts', dependencies: ['auth'] },
+    { name: 'ceo-rename', testMatch: 'ceo-rename.spec.ts', dependencies: ['auth'] },
     // architect and phases stay on intake: global checks in research/test-loop/devops count cards, and phases heads the reporter->tour chain.
     { name: 'architect', testMatch: 'architect.spec.ts', dependencies: ['intake'] },
     { name: 'doc-filing', testMatch: 'doc-filing.spec.ts', dependencies: ['auth'] },

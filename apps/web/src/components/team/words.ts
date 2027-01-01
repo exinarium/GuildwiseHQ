@@ -82,3 +82,12 @@ export const ANY_PROJECT = 'Any project';
 export const MORE_ROLES = 'More roles';
 export const LOADING_TEAM = 'Loading the team';
 export const NO_PROJECT_PICK = 'Pick at least one project, or allow any project';
+
+// ── rename the CEO (owner only) ─────────────────────────────────────────────────────────────────────
+export const RENAME = 'Rename';
+export const renameTitle = (name: string) => `Rename ${name}`;
+export const RENAME_TEXT =
+  'New messages and texts use the new name. What was written before keeps the name it had.';
+export const RENAME_LABEL = 'New name';
+export const RENAME_SAVE = 'Save';
+export const RENAME_CANCEL = 'Cancel';

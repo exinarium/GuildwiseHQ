@@ -76,6 +76,8 @@ export const canDescribeApp = (
 ): boolean => isOrgManager(a) && a.projectRole === 'owner';
 export const canAddPeople = isOrgManager;
 export const canRenameOrg = isOrgManager;
+/** Only an owner renames the CEO. */
+export const canRenameCeo = isOrgOwner;
 /** Switching the organization between Developer and Business mode. */
 export const canSetOrgMode = isOrgManager;
 export const canInviteOrgMember = (a: Pick<OrgActor, 'orgRole'>, role: 'admin' | 'member'): boolean =>

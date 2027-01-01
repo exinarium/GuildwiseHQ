@@ -234,6 +234,7 @@ import {
   ApprovalPasskeyPayloadSchema,
   ApprovalsHeldPayloadSchema,
   HelloLocalSchema,
+  OrgFactsWireSchema,
   PasskeyOfferPayloadSchema,
   PasskeyWithdrawPayloadSchema,
   ReleaseArtefactPreparedPayloadSchema,
@@ -1925,6 +1926,8 @@ export const RunnerCommandNameSchema = z.enum([
   'shifts.limit',
   /** The owner changed the disk limits (`disk-guard:1`): apply them at once. */
   'disk.limits',
+  /** The hello values of the organisations changed (`org-facts:1`): refresh the stored names and level. Informative only. */
+  'org.facts',
   'runner.pin',
   'runner.update.check',
   /** Run the preflight checks now and send a `preflight.report` ("Check again" on Settings). */
@@ -2116,6 +2119,8 @@ export const CommandPayloadSchemas = {
   }),
   /** The owner's disk limits in bytes (null: not chosen); see `DiskLimitsWireSchema`. */
   'disk.limits': DiskLimitsWireSchema,
+  /** The names and level of the organisations this computer serves; see `OrgFactsWireSchema`. */
+  'org.facts': OrgFactsWireSchema,
   /**
    * Safe mode (platform team): run exactly this runner version (an older one too: a rollback), or null to follow the
    * latest release again. The same value rides on `welcome.runnerPin`; a runner without the `runner-pin:1` capability

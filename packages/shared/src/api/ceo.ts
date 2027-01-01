@@ -38,6 +38,10 @@ export type ResetCeoPolicyRequest = z.infer<typeof ResetCeoPolicyRequestSchema>;
 
 export { UpdateCeoSettingsRequestSchema };
 
+/** Loose on purpose: the server gives the plain-language error (empty, too long, control characters), not a schema 400. */
+export const RenameCeoRequestSchema = z.object({ name: z.string().max(200) });
+export type RenameCeoRequest = z.infer<typeof RenameCeoRequestSchema>;
+
 export const MoveCeoRequestSchema = z.object({
   workstationId: z.uuid(),
   acknowledgeUnsandboxed: z.boolean().optional(),

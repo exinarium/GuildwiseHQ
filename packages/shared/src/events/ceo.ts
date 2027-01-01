@@ -108,6 +108,11 @@ export const ceoEvents = [
       confirmedInvolvement: z.array(z.string().max(80)).optional(),
     }),
   ),
+  /** The owner gave the CEO another name (`agents.name`); texts written before keep the name they had. */
+  defineEvent(
+    'CeoRenamed',
+    z.object({ orgId: Id, agentId: Id, name: z.string().min(1).max(60), previousName: z.string(), by: Id }),
+  ),
   defineEvent('CeoSettingsChanged', z.object({ orgId: Id, settings: CeoSettingsSchema, by: Id })),
   /** Graduate (training off), extend or restart the training period. */
   defineEvent(

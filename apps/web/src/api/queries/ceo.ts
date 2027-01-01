@@ -93,6 +93,9 @@ function useCeoMutation<V, R>(fn: (v: V) => Promise<R>, extra: string[] = []) {
 
 export const usePauseCeo = () =>
   useCeoMutation((v: { reason?: string }) => post('/ceo/pause', v), ['org-chart']);
+/** The owner gives the CEO another name; `me` is refreshed by `useCeoMutation`, so every place that shows it follows at once. */
+export const useRenameCeo = () =>
+  useCeoMutation((v: { name: string }) => put<{ name: string }>('/ceo/name', v), ['hr', 'org-chart']);
 export const useResumeCeo = () => useCeoMutation(() => post('/ceo/resume', {}), ['org-chart']);
 export const useMoveCeo = () =>
   useCeoMutation((v: { workstationId: string; acknowledgeUnsandboxed?: boolean }) =>

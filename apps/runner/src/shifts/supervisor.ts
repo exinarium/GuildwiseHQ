@@ -484,6 +484,7 @@ import { redact, redactSecrets } from '../secrets/redact.ts';
 import type { TargetSecrets } from '../secrets/targets.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 import { copySessionTranscript, SessionRegistry } from '../sessions/registry.ts';
+import { readAllOffers } from '../setup/offers.ts';
 import { e2eAreasSection } from '../testing/e2e-areas.ts';
 import { defaultEnvChecker, type EnvChecker, needsTestEnvironment } from '../testing/environment.ts';
 import { environmentNote } from '../testing/environment-note.ts';
@@ -3290,7 +3291,11 @@ export class ShiftSupervisor {
             this.deps.dockerUnavailable?.(),
           );
     }
-    const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg));
+    // what the organization calls its CEO, read fresh from the stored offers: a rename that arrived as `org.facts` is used from this shift on
+    const ceoName = msg.orgId
+      ? readAllOffers([this.deps.paths.root]).orgs.find((o) => o.orgId === msg.orgId)?.ceoName
+      : undefined;
+    const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg), ceoName ? { ceoName } : {});
     // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
     if (msg.kind === 'card' && s.worktree && s.baseSha)
       texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
