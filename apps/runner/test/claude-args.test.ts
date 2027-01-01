@@ -220,7 +220,13 @@ describe('claude command builder (ARCHITECTURE section 12.2)', () => {
       ...(excludeDynamicSections !== undefined ? { excludeDynamicSections } : {}),
     });
     const chatInput = (resume?: string) =>
-      ({ ...input(), chatId: 'c1', message: 'hello', readOnly: false, ...(resume ? { resumeSessionId: resume } : {}) }) as never;
+      ({
+        ...input(),
+        chatId: 'c1',
+        message: 'hello',
+        readOnly: false,
+        ...(resume ? { resumeSessionId: resume } : {}),
+      }) as never;
     const cfg = () => ClaudeRuntimeConfigSchema.parse({});
 
     it('reads the option from the help text', () => {
@@ -258,9 +264,9 @@ describe('claude command builder (ARCHITECTURE section 12.2)', () => {
     });
 
     it('a resumed session and a session without an instructions file behave as today', () => {
-      expect(
-        buildClaudeCommand(input({ resumeSessionId: 's1' }), cfg(), files(true)).args,
-      ).not.toContain(EXCLUDE_DYNAMIC_SECTIONS_FLAG);
+      expect(buildClaudeCommand(input({ resumeSessionId: 's1' }), cfg(), files(true)).args).not.toContain(
+        EXCLUDE_DYNAMIC_SECTIONS_FLAG,
+      );
       expect(buildClaudeChatCommand(chatInput('s1'), cfg(), files(true)).args).not.toContain(
         EXCLUDE_DYNAMIC_SECTIONS_FLAG,
       );

@@ -602,6 +602,29 @@ export function dynamicSectionArgs(
 /** The session's own instructions file of a per-session folder. */
 export const INSTRUCTIONS_FILE = 'instructions.md';
 
+/** The session's `# This shift` notes (the per-shift part of the first message), next to its instructions file. */
+export const SHIFT_CONTEXT_FILE = 'shift-context.md';
+
+/**
+ * After Claude Code compacts a long conversation, the first message (and with it the per-shift notes) may be left out of
+ * the summary. A SessionStart hook with matcher `compact` prints the session's `shift-context.md` back into the context
+ * (the stdout of a SessionStart hook is added to it). Plain shell, no node start; a missing file prints nothing.
+ */
+export function addCompactReplay(settings: ClaudeSettings, file: string): void {
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  settings.hooks = {
+    ...(settings.hooks ?? { PreToolUse: [] }),
+    PreToolUse: settings.hooks?.PreToolUse ?? [],
+    SessionStart: [
+      ...(settings.hooks?.SessionStart ?? []),
+      {
+        matcher: 'compact',
+        hooks: [{ type: 'command' as const, command: `cat ${quote(file)} 2>/dev/null; exit 0`, timeout: 5 }],
+      },
+    ],
+  };
+}
+
 /**
  * First Claude Code version that accepts `--system-prompt-snapshot`. Claude Code's CHANGELOG.md lists it under 2.1.267
  * ("Added `--system-prompt-snapshot off` to render the system prompt fresh on every request ...",
@@ -1414,7 +1437,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   /** Does the probed CLI know EXCLUDE_DYNAMIC_SECTIONS_FLAG? (false until `capabilities()` asked it) */
   private get excludeDynamicSections(): boolean {
-    return this.cliVersion !== undefined && this.excludeDynamicByCli.get(`${this.cfg.bin}@${this.cliVersion}`) === true;
+    return (
+      this.cliVersion !== undefined &&
+      this.excludeDynamicByCli.get(`${this.cfg.bin}@${this.cliVersion}`) === true
+    );
   }
 
   /** Asks `claude --help` once per binary and version; a failed probe counts as "not known" (start as before). */
@@ -1544,6 +1570,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // deny rules below are the second line for names we can list.)
     const command = `${hookPrefix(dir, input.env)}AOM_SKILL_GUARD=${quote(file)} ${[...selfCommand('aom'), 'skill-guard'].map(quote).join(' ')} || exit 2`;
     settings.hooks = {
+      ...(settings.hooks ?? {}),
       PreToolUse: [
         ...(settings.hooks?.PreToolUse ?? []),
         { matcher: 'Skill', hooks: [{ type: 'command' as const, command, timeout: 10 }] },
@@ -1611,6 +1638,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const deadline = `[ -d ${quote(liveDir)} ] || exit 2; [ -n "$(ls -A ${quote(liveDir)} 2>/dev/null)" ] || exit 0; ${pre}AOM_SUBAGENT_GUARD=${quote(guardFile)} ${aom('subagent-deadline')} || exit 2`;
     const done = `${pre}AOM_SUBAGENT_GUARD=${quote(guardFile)} ${aom('subagent-done')} || exit 0`;
     settings.hooks = {
+      ...(settings.hooks ?? {}),
       PreToolUse: [
         ...(settings.hooks?.PreToolUse ?? []),
         { matcher: 'Agent|Task', hooks: [{ type: 'command' as const, command, timeout: 10 }] },
@@ -2710,6 +2738,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       });
       input = this.prepareSubagents(dir, own.dir, input, settings);
       if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
+      // the per-shift notes of the first message come back after a compaction
+      if (input.shiftContextMarkdown) {
+        const contextFile = join(own.dir, SHIFT_CONTEXT_FILE);
+        writeFileAtomic(contextFile, input.shiftContextMarkdown);
+        addCompactReplay(settings, contextFile);
+      }
       // the typed browser tool: one allow rule and one runner server; grants, deny rules and the sandbox stay as they are
       const browserTool =
         input.browserMcp && !input.agent.isDevops ? browserMcpServerEntry(dir, input.env) : undefined;

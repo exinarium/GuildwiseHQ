@@ -44,6 +44,7 @@ import {
   type E2eChangeClaim,
   type E2eChangeEntry,
   E2eChangeInputSchema,
+  firstMessage,
   type GuardViolation,
   HANDOFF_BUDGET_CAP_DEFAULT_MIN,
   HANDOFF_CALL_WAIT_MS,
@@ -57,7 +58,6 @@ import {
   type IpcReportResponse,
   type IpcRpcRequest,
   type IpcRpcResponse,
-  identityLast,
   isConsultRpc,
   isDelegateServerRpc,
   isDevopsQuestion,
@@ -80,6 +80,7 @@ import {
   PREP_TASK_KINDS,
   type PublishRequest,
   postAsFor,
+  READING_RULES_HEADING,
   REPAIR_RPC,
   REPAIR_STATUS_RPC,
   type ReadableFolder,
@@ -88,13 +89,17 @@ import {
   type RepoReport,
   type ResumeState,
   RUNTIME_GUARANTEES,
+  readableFolderList,
+  readableFolderRules,
   renderCardAttachments,
-  renderReadableFolders,
+  renderShiftContext,
   type ServerToRunnerOf,
+  SHIFT_CONTEXT_RPC,
   SHIFT_LIMIT_SOURCE_LABEL,
   type ShiftBrief,
   type ShiftCapacity,
   type ShiftLimitSource,
+  type ShiftNote,
   type ShiftRejectLimit,
   type ShiftReport,
   ShiftReportSchema,
@@ -102,6 +107,7 @@ import {
   scanReportForSecrets,
   signOffFor,
   splitBackendModel,
+  splitShiftInstructions,
   type TranscriptRef,
   takesShiftSlot,
   UNLIMITED_SHIFTS,
@@ -502,8 +508,9 @@ import {
 import {
   agentPath,
   describeToolchains,
+  TOOLCHAIN_INSTALL_RULE,
   type ToolchainRegistry,
-  toolchainNote,
+  toolchainListNote,
   toolchainRpc,
 } from '../toolchain/registry.ts';
 import type { Platform } from '../toolchain/types.ts';
@@ -1298,6 +1305,8 @@ interface ActiveShift {
   suiteResults?: SuiteResultsCopy | null;
   /** The adapter serves the typed browser tool in this shift (a browser shift with the tool available, switched on). */
   browserMcp?: boolean;
+  /** The `# This shift` notes of the first message (printed again after a compaction and by `aom shift context`). */
+  shiftContext?: string;
   /** The hash of the last refusal posted on the card this shift (the same refusal is posted once). */
   lastRefusalHash?: string;
   /** The dependencies were prepared (or found prepared) before this shift's handoff checks. */
@@ -3291,12 +3300,23 @@ export class ShiftSupervisor {
           );
     }
     const texts = shiftTexts(msg, s.brief, await this.brokerClonesOf(msg));
-    // gate-fixes-4 F2: the card's base as origin's sha (runner text, after the shared prefix)
+    // APP-12: what differs per shift goes into the first user message (`# This shift`), so the instruction block is the
+    // same for every agent of the role and its prompt cache serves the next session. Rules stay in the block.
+    const split = splitShiftInstructions(texts.instructions, texts.prompt);
+    texts.instructions = split.instructions;
+    const notes: ShiftNote[] = [...split.notes];
+    const note = (key: ShiftNote['key'], text: string) => {
+      notes.push({ key, text });
+    };
+    // gate-fixes-4 F2: the card's base as origin's sha
     if (msg.kind === 'card' && s.worktree && s.baseSha)
-      texts.instructions += `\n${baseCommitNote(s.baseSha, s.worktree.baseBranch)}\n`;
+      note('base_commit', baseCommitNote(s.baseSha, s.worktree.baseBranch));
     for (const st of s.startSettle ?? [])
       if (st.keptAt)
-        texts.instructions += `\nThe Guildwise app ${st.operation ? `aborted a half-finished ${st.operation}` : "restored another branch's files"} left in this worktree; the worktree as it was is kept at \`${st.keptAt}\` (\`git diff HEAD ${st.keptAt}\` shows it).\n`;
+        note(
+          'kept_worktree',
+          `The Guildwise app ${st.operation ? `aborted a half-finished ${st.operation}` : "restored another branch's files"} left in this worktree; the worktree as it was is kept at \`${st.keptAt}\` (\`git diff HEAD ${st.keptAt}\` shows it).`,
+        );
     // The skills, playbooks and personas the role lists, as a name-and-description index (`aom skill show <key>` loads one).
     // The project's own skills and subagents (`.agents/skills`, `.claude/skills`, `.claude/agents` of its checkout) join the
     // registry for this project; what changed since the last look is reported so the registry page lists it.
@@ -3309,10 +3329,11 @@ export class ShiftSupervisor {
       this.deps.capabilities?.instructionsIndex(msg.agent.skills, registryProject, msg.orgId, {
         agentId: msg.agent.agentId,
       }) ?? '';
-    if (capIndex) texts.instructions += `\n${capIndex}\n`;
-    if (playbookNote(msg.playbookGrants)) texts.instructions += `\n${playbookNote(msg.playbookGrants)}\n`;
+    if (capIndex) note('capabilities', capIndex);
+    const playbooks = playbookNote(msg.playbookGrants);
+    if (playbooks) note('playbooks', playbooks);
     const prepText = prepNote(s.worktreePrep);
-    if (prepText) texts.instructions += `\n${prepText}\n`;
+    if (prepText) note('worktree_prep', prepText);
     // The skills this agent's role grants, for a runtime with native skills (Claude Code, Codex): written into its private folder.
     const grantedSkills =
       this.deps.capabilities?.grantedSkills(
@@ -3381,15 +3402,21 @@ export class ShiftSupervisor {
         : registeredFolders,
       folderRepos,
     );
-    if (msg.kind === 'card')
-      texts.instructions += `\n${renderReadableFolders(mergeReadFolders(readFolders, vaultReadFolder), { workingDir: cwd })}\n`;
-    else if (
-      (msg.kind === 'ba_task' || ceoProfile.kind === 'read_box') &&
-      registeredFolders.length + vaultReadFolder.length > 0
-    )
-      texts.instructions += `\n${renderReadableFolders(mergeReadFolders(registeredFolders, vaultReadFolder), { workingDir: cwd })}\n`;
-    else if (vaultReadFolder.length > 0)
-      texts.instructions += `\n${renderReadableFolders(vaultReadFolder, { workingDir: cwd })}\n`;
+    // the folder list is per shift; the reading rules are the same for the role (the vault rule: whenever the server
+    // named vaults for the shift, not whether a clone was found here)
+    const shownFolders =
+      msg.kind === 'card'
+        ? mergeReadFolders(readFolders, vaultReadFolder)
+        : (msg.kind === 'ba_task' || ceoProfile.kind === 'read_box') &&
+            registeredFolders.length + vaultReadFolder.length > 0
+          ? mergeReadFolders(registeredFolders, vaultReadFolder)
+          : vaultReadFolder.length > 0
+            ? vaultReadFolder
+            : null;
+    if (shownFolders) {
+      note('folders', readableFolderList(shownFolders, { workingDir: cwd }));
+      texts.instructions += `\n${READING_RULES_HEADING}\n\n${readableFolderRules({ vault: shiftVaultsOf(msg).length > 0 || vaultReadFolder.length > 0 })}\n`;
+    }
     // GWP-625: the harness runtimes' read box has a shell that runs only aom, so the server's `git show` hint does not hold
     const boxNote = ceoProfile.kind === 'read_box' ? readBoxNote(msg.agent.runtime) : null;
     if (boxNote) texts.instructions += `\n${boxNote}\n`;
@@ -3407,8 +3434,7 @@ export class ShiftSupervisor {
         items: wanted.map((attachment) => ({ attachment })),
       }).catch((err) => ({ files: [], errors: [String(err)] }));
       for (const e of synced.errors) this.log.warn(`card attachment not copied: ${e}`);
-      if (synced.files.length > 0)
-        texts.instructions += `\n${renderCardAttachments(attachDir, synced.files)}\n`;
+      if (synced.files.length > 0) note('attachments', renderCardAttachments(attachDir, synced.files));
       mkdirSync(attachDir, { recursive: true });
     }
     // The project's code graph: a short, fenced "Graph context" for the card's own words (the holdout arm gets none).
@@ -3418,7 +3444,7 @@ export class ShiftSupervisor {
         .graph?.()
         ?.briefSection(msg.graph, { title: card.title, fields: card.fields });
       if (section) {
-        texts.instructions += `\n${section}\n`;
+        note('graph', section);
         if (s.counter) s.counter.briefBytes = Buffer.byteLength(section);
       }
     }
@@ -3433,7 +3459,7 @@ export class ShiftSupervisor {
       });
       if (note) texts.prompt += `\n${note}\n`;
     }
-    if (offered && s.worktree) texts.instructions += `\n${updateBranchCommandNote(s.worktree.baseBranch)}\n`;
+    if (offered && s.worktree) note('update_branch', updateBranchCommandNote(s.worktree.baseBranch));
     // lean team: the tester runs the E2E specs of the areas the card touches, not the whole suite.
     if (msg.kind === 'card' && msg.brief.e2e) {
       const areas = await e2eAreasSection(msg.brief, s.worktree?.path ?? null).catch(() => undefined);
@@ -3456,22 +3482,27 @@ export class ShiftSupervisor {
         ...(msg.devops.attempt ? { attempt: msg.devops.attempt } : {}),
         ...s.recheck,
       };
-      if (s.recheckOnly) texts.instructions += `\n${devopsRecheckNote(facts, 'only')}\n`;
-      else if (sr || s.recheck) texts.instructions += `\n${devopsRecheckNote(facts, 'first')}\n`;
+      if (s.recheckOnly) note('recheck', devopsRecheckNote(facts, 'only'));
+      else if (sr || s.recheck) note('recheck', devopsRecheckNote(facts, 'first'));
     }
     if (s.devopsMode === 'outside' && s.docker)
       texts.instructions += `\n${devopsOutsideNote(s.docker.state === 'gate' ? 'yes' : s.docker.state === 'switch' ? 'switch' : s.docker.reason, this.outerToolchainWrite(msg)?.dir)}\n`;
     if (s.scratchClone && s.conflictFf)
-      texts.instructions += `\n${scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch)}\n`;
+      note('scratch_clone', scratchCloneNote(s.scratchClone.dir, s.conflictFf.target.branch));
     await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
-    if (tc && msg.kind !== 'devops')
-      texts.instructions += `\n${toolchainNote(describeToolchains(tc.entries), tc.offNote)}\n`;
+    if (tc && msg.kind !== 'devops') {
+      note('toolchains', toolchainListNote(describeToolchains(tc.entries), tc.offNote));
+      texts.instructions += `\n${TOOLCHAIN_INSTALL_RULE}\n`;
+    }
     const signIn = msg.kind === 'card' ? this.deps.mcpSignInNote?.(msg.mcpServers) : undefined;
-    if (signIn) texts.instructions += `\n${signIn}\n`;
+    if (signIn) note('mcp_sign_in', signIn);
     // The tester's environment: where the app is, which suites to run, how to reach it from the sandbox.
     if (hasEnv && testEnv)
-      texts.instructions += `\n${environmentNote(testEnv, testEnv.envId ? this.deps.runs?.testEnvironment(testEnv.envId) : null)}\n`;
+      note(
+        'environment',
+        environmentNote(testEnv, testEnv.envId ? this.deps.runs?.testEnvironment(testEnv.envId) : null),
+      );
     // The project's local test services (GWP-41): the loopback ports this shift's sandbox may reach, decided here.
     // A tester's every bash bridges the allowed ones (BASH_ENV, GWP-102); the runner first checks that each answers here.
     const isTester = isTesterShift(msg.kind, msg.agent.roleKey, !!msg.agent.isDevops);
@@ -3483,7 +3514,7 @@ export class ShiftSupervisor {
     const testNote =
       testServicesNote(testDecisions, { autoBridged }) ||
       (isTester && msg.agent.permissions.allowedTools.includes('shell') ? noTestServicesNote() : '');
-    if (testNote) texts.instructions += `\n${testNote}\n`;
+    if (testNote) note('test_services', testNote);
     for (const d of testDecisions)
       if (d.state === 'refused') this.addProgress(s, 'status', refusedProgress(d));
       else if (d.answering === false) this.addProgress(s, 'status', notAnsweringLine(d));
@@ -3507,7 +3538,7 @@ export class ShiftSupervisor {
     if (testerEnv.AOM_E2E_DIR && testerEnv.AOM_AGENT_TMP_ROOT && testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR) {
       mkdirSync(testerEnv.AOM_AGENT_TMP_ROOT, { recursive: true, mode: 0o700 });
       mkdirSync(testerEnv.PLAYWRIGHT_HTML_OUTPUT_DIR, { recursive: true });
-      texts.instructions += `\n${testerScratchNote(testerEnv.AOM_E2E_DIR)}\n`;
+      note('tester_scratch', testerScratchNote(testerEnv.AOM_E2E_DIR));
     }
     // A browser role's card shift is always told about the browser: the runner's tool and the in-shell browser, or why not.
     if (browserShift(msg)) {
@@ -3562,13 +3593,13 @@ export class ShiftSupervisor {
         this.deps.adapters.get(msg.agent.runtime),
         this.deps.browserMcpWanted,
       );
-      texts.instructions += `\n${browserNote({ tool, shell, typed: s.browserMcp })}\n`;
+      note('browser', browserNote({ tool, shell, typed: s.browserMcp }));
       if (!tool.available) this.addProgress(s, 'status', noBrowserProgress(tool.reason));
     }
     // A suite card whose suite already ran as a runner job: the tester reads the results and never reruns the suite.
     if (isTester && msg.brief.suiteJob) {
       s.suiteResults = copySuiteResults(this.deps.paths.root, msg.brief.suiteJob, sandbox.tmp);
-      texts.instructions += `\n${suiteJobInstructions(msg.brief.suiteJob, s.suiteResults?.dir ?? null)}\n`;
+      note('suite_job', suiteJobInstructions(msg.brief.suiteJob, s.suiteResults?.dir ?? null));
     }
     // Delegation (R3b): only an agent that was granted targets is told about `aom delegate`, and only a Claude Code agent gets
     // native subagents (the same targets, in its own process). The work a child shares with this shift is its working directory.
@@ -3588,12 +3619,13 @@ export class ShiftSupervisor {
         ? await this.delegates.nativeSubagents(this.delegateCaller(s))
         : []
       : [];
-    const note = this.mayDelegate(msg)
+    const delegation = this.mayDelegate(msg)
       ? delegateNote(msg.delegation, this.delegates.nativeNames(msg.shiftId))
       : '';
-    if (note) texts.instructions += `\n${note}\n`;
-    // the agent's name and seniority close the file: everything before is shared by every agent of the role and project
-    texts.instructions = identityLast(texts.instructions);
+    if (delegation) texts.instructions += `\n${delegation}\n`;
+    // the per-shift notes open the first message; the same text is printed again after a compaction and by `aom shift context`
+    s.shiftContext = renderShiftContext(notes);
+    texts.prompt = firstMessage(notes, texts.prompt);
     await adapter.writeInstructions(sandbox, texts.instructions);
     s.credential?.revoke();
     const cred = issueShiftCredential(
@@ -3766,6 +3798,7 @@ export class ShiftSupervisor {
         ...(scopeGlobs ? { writeScopeGlobs: scopeGlobs } : {}),
         prompt: texts.prompt,
         instructionsMarkdown: texts.instructions,
+        ...(s.shiftContext ? { shiftContextMarkdown: s.shiftContext } : {}),
         kind: msg.kind,
         ...(msg.orgId ? { orgId: msg.orgId } : {}),
         ...(shortShift ? { promptCacheTtl: '5m' as const } : {}),
@@ -5102,6 +5135,10 @@ export class ShiftSupervisor {
             req.method,
             req.params ?? {},
           );
+        // `aom shift context`: the shift's own `# This shift` notes, read-only, answered here for every kind of shift
+        // (box, scan and consult too): the text was already given to this session in its first message
+        if (req.method === SHIFT_CONTEXT_RPC)
+          return { ok: true, result: { text: s.shiftContext ?? '' } } as IpcRpcResponse;
         // GWP-597: `aom repair` is answered by the runner itself (also in the box and in a scan: the service lets a scan
         // reach only `list` and dry-runs, and refuses every caller that is not a DevOps shift)
         if (req.method === REPAIR_RPC) return this.repairRpc(s, req.params);

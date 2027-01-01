@@ -559,6 +559,11 @@ export interface ClaudeSettings {
       matcher: string;
       hooks: Array<{ type: 'command'; command: string; timeout: number }>;
     }>;
+    /** After a compaction (matcher `compact`): the shift's `# This shift` notes are printed back into the context. */
+    SessionStart?: Array<{
+      matcher: string;
+      hooks: Array<{ type: 'command'; command: string; timeout: number }>;
+    }>;
   };
   includeCoAuthoredBy: false;
   /** Claude Code's newer switch: no "Co-Authored-By" trailer and no "Generated with" line in commits and pull requests. */

@@ -11,6 +11,7 @@ export * from './preview.ts';
 export * from './question.ts';
 export * from './readable.ts';
 export * from './review-task.ts';
+export * from './shift-context.ts';
 export * from './shift-prompt.ts';
 export * from './standing-orders.ts';
 export * from './thread-notes.ts';

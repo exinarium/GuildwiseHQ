@@ -299,6 +299,8 @@ export const RpcMethodSchema = z.enum([
   'platform.triage',
   'thread.post',
   'thread.read',
+  /** `aom shift context`: the shift's own "This shift" notes, answered by the runner. */
+  'shift.context',
   'devops.request',
   /** A card shift's package install in its worktree, run by the DevOps side of the runner (`aom devops install`, owner 2026-11-21). */
   'devops.install',

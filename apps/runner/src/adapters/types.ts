@@ -132,6 +132,8 @@ export interface ShiftStartInput {
   prompt: string;
   /** Rendered role + standing orders + PROJECT.md + aom contract. */
   instructionsMarkdown: string;
+  /** The `# This shift` notes that open the prompt (re-delivered after a compaction where the runtime can). */
+  shiftContextMarkdown?: string;
   /** Worktree path or agent scratch dir. */
   cwd: string;
   /**

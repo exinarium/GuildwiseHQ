@@ -2,6 +2,10 @@ import { handlesNote, packAgentSection } from '../capabilities/pack-team.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { AOM_NO_PIPES_NOTE, commandForOutcome, QUESTION_CHOICES_NOTE, QUESTION_COMMAND } from './commands.ts';
 
+/** The "Other commands" line that names the command printing the per-shift notes again (after a compaction too). */
+export const SHIFT_CONTEXT_COMMAND_LINE =
+  '`aom shift context`: print the "This shift" notes again (who you are, stage, time limit, base commit, folders, attachments).';
+
 /** How an agent runs a test its sandbox cannot run (`aom test run`), instead of asking somebody to run it. */
 export const AGENT_TEST_RUN_INSTRUCTION =
   "A test your sandbox cannot run (it needs a nested sandbox, Unix sockets, a database, a real agent program, or anything else the sandbox blocks): commit it, then run it on your committed card branch with `aom test run <test file>...`. The runner merges your branch onto the newest working branch and runs the files in the sealed test box; the result and the log go on the card as proof. Never ask the owner, the manager or DevOps to run a test for you, and never hand off with 'the owner must run this test' for a file this command can run; if the command refuses a file, say so with its reason.";
@@ -18,7 +22,7 @@ const BOUNDARIES = [
 ].join('\n');
 
 /** The "still blocked" sentence of "How to report" (the shift cannot end with `aom continue`). */
-const STILL_BLOCKED =
+export const STILL_BLOCKED =
   'If you are still blocked, commit what you have and run the question command (or the handoff command if the work is done) with a note that says what is finished, what is uncommitted and which command you could not run.';
 
 /** The same sentence where the server takes `aom continue` (a build stage, `shift.continueAllowed`). */
@@ -109,6 +113,7 @@ export function renderInstructions(brief: ShiftBrief): string {
       '',
       'Other commands:',
       '- `aom card [--json]`: print this card and brief again.',
+      `- ${SHIFT_CONTEXT_COMMAND_LINE}`,
       '- `aom thread read`: the whole card thread, read live from the server (notes posted after this shift started too).',
       '- `aom ledger search "<query>"`: search decisions and standing orders. Do this before asking a question.',
       `- ${AOM_NO_PIPES_NOTE}`,

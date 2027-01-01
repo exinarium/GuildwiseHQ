@@ -57,6 +57,7 @@ import {
   renderShiftPrompt,
   renderThreadMessage,
   SCAN_CLI_FLAGS,
+  SHIFT_CONTEXT_RPC,
   type ShiftBrief,
   type ShiftReport,
   TEST_FAIL_OUTPUT_MAX,
@@ -478,6 +479,7 @@ export const AOM_LOOSE_WORDS: Readonly<Record<string, LooseWords>> = {
   'card attach': 1,
   'card attachments': 1,
   'thread read': 0,
+  'shift context': 0,
   'bug triage': 0,
   'ledger search': 'free', // the query
   'ledger retire': 1,
@@ -2914,6 +2916,15 @@ const VERBS: Record<string, Verb> = {
       );
     return 0;
   },
+  // `aom shift context`: the "This shift" notes of the first message again (stage, time limit, base commit, folders).
+  shift: async (ctx, p) => {
+    if (p.positionals[0] !== 'context') throw new UsageError('usage: aom shift context');
+    const r = (await rpc(ctx, SHIFT_CONTEXT_RPC)) as { text?: string };
+    ctx.io.out(
+      r.text ? (r.text.endsWith('\n') ? r.text : `${r.text}\n`) : 'This shift has no per-shift notes.\n',
+    );
+    return 0;
+  },
   // `aom thread read [--json]`: the card thread, read live from the server (newest messages, bodies in full).
   thread: async (ctx, p) => {
     if (p.positionals[0] !== 'read') throw new UsageError('usage: aom thread read [--json]');
@@ -4593,6 +4604,7 @@ export const USAGE = `usage: aom <verb> [options]
   git status [<provider>] | git connect <provider> [--host <h>]   DevOps: check or start this workstation's git host login (a browser login prints a URL and code for the user; a token is never typed by the agent)
   intake map --project <KEY> | intake unmapped --note "<why>"   BA intake: map the ticket, or ask the manager
   thread read [--json]   the whole card thread, read live from the server (newest 200 messages)
+  shift context          the "This shift" notes of the first message again (after a compaction too)
   card show | card comment --note "<t>" | card update <REF> --json '{"fields":{...}}'   DevOps request filed for a card: read, comment on and update the fields of that one card (no other card)
   card create --json '<json>' | --file <draft.json|-> | card update <REF> --json '<json>' | --file <patch.json> | card specify <REF>   BA intake: draft cards
   outbound draft --kind <comment|resolution|decision> --body "<text>"   BA: draft the update for the card's ticket (the manager approves it)
