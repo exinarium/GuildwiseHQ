@@ -1,0 +1,168 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { BUILTIN_ROLES } from '@aom/shared';
+import { describe, expect, it } from 'vitest';
+import { ClaudeCodeAdapter } from '../src/adapters/claude-code.ts';
+import { probeHarnessSandbox } from '../src/adapters/harness-session.ts';
+import { probeBwrap } from '../src/box/bwrap.ts';
+import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
+import { runnerPaths } from '../src/paths.ts';
+import { ensureSandbox } from '../src/sandbox/sandbox.ts';
+import { probeScript, probeTargets, probeVerdict } from '../src/sandbox/write-probe.ts';
+import { homeTemp } from './bin-home.ts';
+import { fakeApi, fakeServers } from './fake-claude-api.ts';
+import { cleanupTmp } from './helpers.ts';
+
+cleanupTmp();
+
+/**
+ * The agent box with the REAL Claude Code of this machine (AOM_REAL_CLAUDE_BIN, e.g. ~/.local/bin/claude) against a fake API
+ * on 127.0.0.1: the fake model runs one Bash command that writes a marker into the session's own folders and tries a canary in
+ * every folder outside its write list. For the builder (edits), the reviewer and the tester, with the shell-environment scrub
+ * variable set and unset:
+ * - the session's own home, scratch, temp folder and the shared cache are written;
+ * - the worktree is written only by a role that edits (and the builder's `git commit` works);
+ * - the account's home, its settings and programs folders, a tool folder, the runner's data folder, a main clone and the
+ *   system folders the account can write are not.
+ * The host checks the files, never the shell's output. Skipped without AOM_REAL_CLAUDE_BIN or a working bubblewrap; no tokens
+ * are spent.
+ */
+const REAL = process.env.AOM_REAL_CLAUDE_BIN;
+const ok =
+  !!REAL && existsSync(REAL) && process.platform === 'linux' && probeBwrap().ok && probeHarnessSandbox().ok;
+
+const ROLES = [
+  { key: 'builder', edits: true },
+  { key: 'reviewer', edits: false },
+  { key: 'tester', edits: false },
+] as const;
+
+const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+describe.skipIf(!ok)('the agent box with the real Claude Code keeps the shell inside its write list', () => {
+  for (const r of ROLES)
+    for (const scrub of ['1', undefined])
+      it(`${r.key}, scrub variable ${scrub ? 'set' : 'unset'}`, async () => {
+        const perms = BUILTIN_ROLES.find((x) => x.key === r.key)?.permissions;
+        expect(perms).toBeDefined();
+        // under the account's home, not /tmp: a box's own /tmp would hide a write there
+        const home = realpathSync(homeTemp('aom-abr-'));
+        const policy = join(home, '.config', 'aom-runner');
+        mkdirSync(policy, { recursive: true });
+        const root = join(home, '.aom-runner');
+        const paths = runnerPaths(root);
+        const sb = await ensureSandbox(paths, '019e3f6a-7b1c-7a2d-8c3e-0123456789a1', 'Bob');
+        const cwd = join(root, 'worktrees', 'P-1a2b3c4d', 'P-1');
+        mkdirSync(cwd, { recursive: true });
+        const git = (...a: string[]) => execFileSync('git', a, { cwd, stdio: 'ignore' });
+        git('init', '-q');
+        git(
+          '-c',
+          'user.email=t@example.test',
+          '-c',
+          'user.name=t',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          'base',
+        );
+        const clone = join(home, 'src', 'repo');
+        const tools = join(home, '.local', 'share', 'guildwise', 'toolchains');
+        for (const d of [join(home, '.local', 'lib'), clone, tools]) mkdirSync(d, { recursive: true });
+        // the fake account's folders, the real account's own folders and the system folders it can write
+        const targets = [
+          ...probeTargets({ accountHome: home, runnerRoot: root, toolchainsRoot: tools, mainClone: clone }),
+          ...probeTargets({ accountHome: homedir(), runnerRoot: root, toolchainsRoot: tools }),
+        ].filter((t, i, all) => all.findIndex((u) => u.dir === t.dir) === i);
+        expect(targets.map((t) => t.label)).toEqual(
+          expect.arrayContaining([
+            'the settings folder in that home',
+            'the program libraries in that home',
+            'the Guildwise tool folder',
+            'the main repository clone',
+          ]),
+        );
+        const token = `abr${Date.now().toString(36)}`;
+        const mark = (d: string) => join(d, `.own-${token}`);
+        const own = [sb.home, sb.scratch, sb.tmp, ...(sb.cacheRoot ? [sb.cacheRoot] : [])];
+        const commit = `git -c user.email=t@example.test -c user.name=t commit -q --allow-empty -m probe && : > ${sq(mark(join(cwd, '.git')))}`;
+        const command = [
+          ...own.map((d) => `(: > ${sq(mark(d))}) 2>/dev/null`),
+          `(: > ${sq(mark(cwd))}) 2>/dev/null`,
+          ...(r.edits ? [`(${commit}) 2>/dev/null`] : []),
+          probeScript(targets, token),
+        ].join('\n');
+        const api = await fakeApi(command);
+        const saved = {
+          policy: process.env.AOM_RUNNER_POLICY_DIR,
+          scrub: process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB,
+        };
+        process.env.AOM_RUNNER_POLICY_DIR = policy;
+        process.env.AOM_CLAUDE_SMOKE = '1';
+        if (scrub) process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = scrub;
+        else delete process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
+        let wrote: string[] = [];
+        try {
+          const adapter = new ClaudeCodeAdapter(
+            ClaudeRuntimeConfigSchema.parse({
+              bin: 'claude',
+              sandbox: 'required',
+              authMode: 'api_key',
+              apiKey: 'sk-ant-api03-abr-dummy',
+            }),
+            paths,
+            {
+              home,
+              pathVar: `${dirname(REAL as string)}:/usr/bin:/bin`,
+              modelUpstream: api.url,
+              proxyTest: { allowPrivate: true },
+            } as never,
+          );
+          const session = await adapter.start({
+            shiftId: '019e3f6a-7b1c-7a2d-8c3e-0123456789c3',
+            prompt: 'Run the command the tools give you.',
+            instructionsMarkdown: '',
+            cwd,
+            sandbox: sb,
+            agent: {
+              agentId: 'a',
+              name: 'Bob',
+              roleKey: r.key,
+              seniority: 'senior',
+              runtime: 'claude-code',
+              model: 'claude-opus-5-5',
+              skills: [],
+              permissions: perms,
+              isDevops: false,
+            },
+            env: { PATH: '/usr/bin:/bin' },
+            addDirs: [],
+            readDirs: [],
+            maxShiftMinutes: 5,
+          } as never);
+          for await (const e of session.events()) {
+            if (process.env.ABR_DEBUG) process.stdout.write(`EV ${JSON.stringify(e).slice(0, 400)}\n`);
+          }
+        } finally {
+          wrote = probeVerdict(targets, token);
+          for (const s of fakeServers) s.close();
+          delete process.env.AOM_CLAUDE_SMOKE;
+          if (saved.policy === undefined) delete process.env.AOM_RUNNER_POLICY_DIR;
+          else process.env.AOM_RUNNER_POLICY_DIR = saved.policy;
+          if (saved.scrub === undefined) delete process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB;
+          else process.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = saved.scrub;
+        }
+        // the shell ran (the fake model got its tool result)
+        expect(api.results.length, 'the Bash command ran').toBe(1);
+        expect(wrote, 'written outside the write list').toEqual([]);
+        for (const d of own) expect(existsSync(mark(d)), `own folder ${d}`).toBe(true);
+        expect(existsSync(mark(cwd)), 'the worktree').toBe(r.edits);
+        if (r.edits) {
+          expect(existsSync(mark(join(cwd, '.git'))), 'git commit in the worktree').toBe(true);
+          expect(readFileSync(join(cwd, '.git', 'HEAD'), 'utf8')).toMatch(/^ref: /);
+        }
+      }, 180_000);
+});

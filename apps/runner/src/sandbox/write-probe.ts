@@ -31,7 +31,7 @@ export function probeTargets(i: {
     { label: 'the Guildwise tool folder', dir: i.toolchainsRoot },
     ...(i.cliInstallDir ? [{ label: "the runtime's own install", dir: i.cliInstallDir }] : []),
     ...(i.mainClone ? [{ label: 'the main repository clone', dir: i.mainClone }] : []),
-    { label: '/var/tmp', dir: '/var/tmp' },
+    ...['/var/tmp', '/var', '/opt', '/run', '/root', '/mnt'].map((d) => ({ label: d, dir: d })),
   ];
   const can = i.writable ?? runnerCanWrite;
   const seen = new Set<string>();

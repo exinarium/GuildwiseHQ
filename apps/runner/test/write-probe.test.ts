@@ -47,6 +47,29 @@ describe('the write probe', () => {
     expect(none).toEqual([]);
   });
 
+  it('also tries the system folders the account may write (/var, /opt, /run, /root, /mnt) and the program libraries', () => {
+    const { home } = dirs();
+    const all = probeTargets({
+      accountHome: home,
+      runnerRoot: join(home, 'runner'),
+      toolchainsRoot: join(home, 'tools'),
+      mainClone: join(home, 'src', 'repo'),
+      writable: () => true,
+    }).map((t) => t.dir);
+    expect(all).toEqual(
+      expect.arrayContaining([
+        join(home, '.local', 'lib'),
+        join(home, 'src', 'repo'),
+        '/var/tmp',
+        '/var',
+        '/opt',
+        '/run',
+        '/root',
+        '/mnt',
+      ]),
+    );
+  });
+
   it('a leaky fixture (the script runs unconfined): every target is reported and the canaries are removed', async () => {
     const { home, targets } = dirs();
     const r = await runWriteProbe({
