@@ -255,6 +255,7 @@ import {
   stampBackendUsage,
   writeVertexKey,
 } from './claude-backend.ts';
+import { LoginKeeper, realTimer } from './claude-login-keeper.ts';
 import {
   agentEnv,
   buildCeoReadBoxSettings,
@@ -277,6 +278,7 @@ import {
   type SandboxState,
   sandboxMissing,
   sandboxState,
+  serverToolsFor,
   shadowedWrites,
   splitOwnRepository,
   toolchainReadPaths,
@@ -911,6 +913,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       /** Test hook: the clock and the zone used to read and show reset times. */
       now?: () => Date;
       zone?: string;
+      /** Test hook: the login keeper's timer (default: an unref'd `setTimeout`). */
+      setTimer?: (ms: number, fn: () => void) => () => void;
       /** The credential in force (secrets/claude.json over config.json); read at every session start. */
       credentials?: () => Pick<ClaudeConfig, 'authMode' | 'oauthToken' | 'apiKey'> | undefined;
       /** The Claude accounts of this workstation (main + additional); without it only `main` exists. */
@@ -976,6 +980,23 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   readonly registry: ClaudeAccountRegistry;
   /** By agent config dir: where the login copied in at prepare came from (for the account check of its harvest). */
   private readonly loginOrigins = new Map<string, LoginOrigin>();
+  /** Renews a shared login while a boxed session that uses it runs (the boxed CLI cannot renew it itself). */
+  readonly loginKeeper = new LoginKeeper({
+    now: () => this.nowDate().getTime(),
+    expiresAt: (key) => {
+      const src = this.registry.get(key)?.canonicalFile();
+      return src && existsSync(src) ? loginExpiresAt(readCredentials(src)) : 0;
+    },
+    renew: (key) => this.renewUnderLock(key),
+    setTimer: (ms, fn) => (this.host.setTimer ?? realTimer)(ms, fn),
+    windowMs: REFRESH_WINDOW_MS,
+  });
+
+  /** Holds the account's shared login fresh for a boxed session; the returned function releases it. */
+  private holdLogin(cred: ModelCredential | null, accountKey?: string): () => void {
+    if (cred?.kind !== 'login') return () => undefined;
+    return this.loginKeeper.hold(this.account(accountKey).key);
+  }
 
   /** The account a session runs on (`main` when none is named); throws for a key this workstation does not know. */
   private account(key: string | undefined): ClaudeAccount {
@@ -1937,7 +1958,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const file = account.main
       ? join(this.realHome(), '.claude', '.credentials.json')
       : account.canonicalFile();
-    return file && existsSync(file) ? { kind: 'login', credentialsFile: file } : null;
+    if (!file || !existsSync(file)) return null;
+    const key = account.key;
+    return account.usesSharedLogin()
+      ? { kind: 'login', credentialsFile: file, renew: () => this.loginKeeper.renewNow(key) }
+      : { kind: 'login', credentialsFile: file };
   }
 
   /** GWP-566: throws when a DevOps release prep cannot get the outer box narrowed for it (never runs it elsewhere). */
@@ -2273,6 +2298,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const dk = docker;
       // gate-fixes-2 S13: a folder the box binds writable that lies in a git clone makes this session a writer there
       const releaseWriters = await holdWriters(opened.filter((f) => f.writable !== false).map((f) => f.real));
+      let releaseLogin = () => {};
       const session = spawnSession({
         otherBranchesFenced: true,
         bin: l.command.bin,
@@ -2302,6 +2328,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
               `WARN DevOps box (${level}): egress refused for ${denied.slice(0, 20).join(', ')}\n`,
             );
           // the per-session bearer dies with the proxy (revoked at the session's end)
+          releaseLogin();
           await l.cleanup();
           bk?.cleanup();
           await releaseWriters();
@@ -2309,6 +2336,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           await dk?.close();
         },
       });
+      // the runner keeps a shared login fresh while the box runs (released in onExit)
+      releaseLogin = this.holdLogin(cred, input.account);
       // the session owns Docker and the launch from here (closed in onExit)
       docker = undefined;
       launch = undefined;
@@ -2526,6 +2555,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       keepPath: level === 'outer' ? [join(root, 'devops-tools')] : [],
     });
     const parser = new ClaudeStreamParser();
+    let releaseLogin = () => {};
     const session = spawnSession({
       bin: launch.command.bin,
       args: launch.command.args,
@@ -2544,6 +2574,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         rmSync(launchDir, { recursive: true, force: true });
         rmSync(roDir, { recursive: true, force: true });
         rmSync(join(configDir, 'settings.json'), { force: true });
+        releaseLogin();
         await launch.cleanup();
         bk?.cleanup();
         if (docker) {
@@ -2552,6 +2583,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         }
       },
     });
+    // the runner keeps a shared login fresh while the box runs (released in onExit)
+    releaseLogin = this.holdLogin(cred, input.account);
     return guard ? Object.assign(session, { guardConfig: guard.cfg }) : session;
   }
 
@@ -2709,7 +2742,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ownSession = () => parser.sessionId;
       const hooks = bk ? {} : this.sessionHooks(dir, parser, account, !scope);
       if (scope) {
-        return await this.spawnScoped(input, { cmd, dir, ownDir: own.dir, scope, bk, parser, hooks, end });
+        return await this.spawnScoped(input, {
+          cmd,
+          dir,
+          ownDir: own.dir,
+          scope,
+          bk,
+          parser,
+          hooks,
+          end,
+          serverTools: serverToolsFor(settings),
+        });
       }
       // The sandbox's mount points never reach the main clone (shield), and what does is swept when the clone's last session ends.
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
@@ -2775,6 +2818,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       end: () => void;
       /** A chat in the box: no test services; a read-only mention's shell runs only `aom` and never commits. */
       chat?: { aomOnlyShell: boolean };
+      /** The server tools the model route admits (`serverToolsFor` the session's settings). */
+      serverTools: 'none' | 'web_search';
     },
   ): Promise<RuntimeSession> {
     const { cmd, bk, parser, hooks } = s;
@@ -2790,6 +2835,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const bin = this.host.scopedBin?.() ?? this.boxedBin();
     // the model access for a given bridge port (macOS: the port is known only once the bridge listens; the same stand-in)
     let accessFor: (port: number) => ScopedModelAccess;
+    // the shared login is kept fresh by the runner while the session runs (held once the launch stands)
+    let holdLogin = (): (() => void) => () => {};
     if (bk) {
       const nonce = randomBytes(24).toString('base64url');
       accessFor = (port) =>
@@ -2800,9 +2847,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         throw new Error(
           `runtime_role_refused: ${pathLimitedEditRefusal('no Claude credential the Guildwise app can carry to the model was found here')}`,
         );
-      const mr = this.modelRoute('none');
+      const mr = this.modelRoute(s.serverTools, 'boxAudit' in input ? this.auditOf(input) : undefined);
       const plan = modelProxyPlan(cred, mr.upstream, mr.opts);
       accessFor = (port) => directModelAccess(plan, port);
+      holdLogin = () => this.holdLogin(cred, input.account);
     }
     const access = accessFor(BRIDGE_PORT);
     const policy = this.policy(input, input.cwd, false);
@@ -2872,6 +2920,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         });
     // a start that fails after the launch (the log folder, the process arguments) releases the launch's proxy and temp folder
     // here; the callers' catch releases the rest (own settings, lease, scoped config dir, the backend key)
+    const releaseLogin = holdLogin();
     try {
       const session = spawnSession({
         otherBranchesFenced: true,
@@ -2894,6 +2943,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           try {
             await hooks.onExit?.(r);
           } finally {
+            releaseLogin();
             await launch.cleanup();
             bk?.cleanup();
             s.end();
@@ -2903,6 +2953,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       // the scope the box was started with: a merge of main mid-shift that conflicts outside it is undone
       return Object.assign(session, { writeScope: s.scope });
     } catch (err) {
+      releaseLogin();
       await launch.cleanup();
       throw err;
     }
@@ -3183,6 +3234,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             hooks,
             end,
             chat: { aomOnlyShell: input.work !== true },
+            serverTools: serverToolsFor(chatSettings),
           },
         );
       // Every chat or review on a linked worktree plants like a shift does (read-only ones too): shielded, and swept at the end.
@@ -3356,7 +3408,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         allowedHosts: [],
         cmd: { bin: bin.real, args: cmd.args, env: cmd.env },
       });
-      return spawnSession({
+      let releaseMacLogin = () => {};
+      const macSession = spawnSession({
         bin: launch.command.bin,
         args: launch.command.args,
         cwd: sb.cwd,
@@ -3365,10 +3418,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
         ...common,
         onExit: async () => {
+          releaseMacLogin();
           rmSync(join(configDir, 'settings.json'), { force: true });
           await launch.cleanup();
         },
       });
+      // the runner keeps a shared login fresh while the box runs (released in onExit)
+      releaseMacLogin = this.holdLogin(cred, input.account);
+      return macSession;
     }
     const env = boxedModelEnv(cmd.env, plan, BRIDGE_PORT, undefined, {});
     const launch = await (this.host.launch ?? launchInHarnessSandbox)({
@@ -3380,7 +3437,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       cmd: { bin: bin.real, args: cmd.args, env },
     });
     try {
-      return spawnSession({
+      let releaseLogin = () => {};
+      const session = spawnSession({
         bin: launch.command.bin,
         args: launch.command.args,
         cwd: sb.cwd,
@@ -3389,10 +3447,14 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(cmd.stdin !== undefined ? { input: cmd.stdin } : {}),
         ...common,
         onExit: async () => {
+          releaseLogin();
           rmSync(join(configDir, 'settings.json'), { force: true });
           await launch.cleanup();
         },
       });
+      // the runner keeps a shared login fresh while the box runs (released in onExit)
+      releaseLogin = this.holdLogin(cred, input.account);
+      return session;
     } catch (err) {
       await launch.cleanup();
       throw err;
@@ -3692,6 +3754,17 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const account = this.registry.get(accountKey);
     if (realClaudeBlocked() || !account || !account.usesSharedLogin()) return 'ok';
     if (account.auth.state !== 'ok') return 'expired';
+    return this.renewUnderLock(accountKey);
+  }
+
+  /**
+   * The locked renewal `checkLogin` and the login keeper share: reads the access token's expiry from the sign-in file and,
+   * only when it is within `REFRESH_WINDOW_MS` (or past), probes once under the account's lock, re-checked inside it
+   * (another session may have renewed it meanwhile).
+   */
+  async renewUnderLock(accountKey: string = MAIN_ACCOUNT): Promise<'ok' | 'expired' | 'unknown'> {
+    const account = this.registry.get(accountKey);
+    if (realClaudeBlocked() || !account || !account.usesSharedLogin()) return 'ok';
     const src = account.canonicalFile();
     if (!src || !existsSync(src)) return 'ok';
     const now = () => this.nowDate().getTime();

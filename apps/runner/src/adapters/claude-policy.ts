@@ -529,6 +529,15 @@ export function editRule(cwd: string, glob: string): string {
   return `Edit(${ruleAbs(join(cwd, g))})`;
 }
 
+/**
+ * The server tools a boxed session's model route admits: `web_search` only where the session's own settings allow
+ * WebSearch and do not deny it, so the route and the CLI agree.
+ */
+export function serverToolsFor(settings: Pick<ClaudeSettings, 'permissions'>): 'none' | 'web_search' {
+  const p = settings.permissions;
+  return p.allow.includes('WebSearch') && !p.deny.includes('WebSearch') ? 'web_search' : 'none';
+}
+
 export interface ClaudeSettings {
   permissions: {
     allow: string[];
