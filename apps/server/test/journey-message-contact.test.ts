@@ -85,7 +85,7 @@ describe('the contact of a run started by a form', () => {
     expect(raw).not.toContain(ADDRESS);
     expect(raw).not.toContain(MARKER);
     const plain = JSON.parse(await decryptFor(ctx(), JOURNEY_CONTACT_PURPOSE, run.id, rows[0].data_enc));
-    expect(plain).toEqual({ formId, email: ADDRESS, answers: { full_name: MARKER } });
+    expect(plain).toEqual({ formId, emails: { email_addr: ADDRESS }, answers: { full_name: MARKER } });
     // the copy does not open for another run, nor with the form start purpose
     await expect(decryptFor(ctx(), JOURNEY_CONTACT_PURPOSE, sid, rows[0].data_enc)).rejects.toThrow();
     await expect(decryptFor(ctx(), FORM_START_CONTACT_PURPOSE, run.id, rows[0].data_enc)).rejects.toThrow();

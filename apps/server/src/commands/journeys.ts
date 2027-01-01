@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type CreateJourneyBody,
   type FormDefinition,
+  FormDefinitionSchema,
   getJourneyStep,
   getJourneyTemplate,
   type JourneyDefinition,
@@ -53,11 +54,43 @@ export async function validationFor(
   return validateJourney(def, {
     enabledWorkflowKeys: new Set(enabled),
     publishedFormIds: new Set(forms.map((f) => f.form_id as string)),
+    formFields: await messageFormFields(db, project.org_id, def),
     outboundMail: {
       ready: mail.ready,
       replyAddress: !!(org?.reply_address && org.reply_address_verified_at),
     },
   });
+}
+
+/**
+ * The fields (id and type) of the published version of each form a Send a message step names, so the check knows the
+ * e-mail field to send to is one and the picked answers are short answers. A form that is not published is left out
+ * (its step already gets the form_not_published warning).
+ */
+async function messageFormFields(
+  db: Queryable,
+  orgId: string,
+  def: JourneyDefinition,
+): Promise<Record<string, Array<{ id: string; type: string }>>> {
+  const ids = [
+    ...new Set(def.steps.flatMap((s) => (s.kind === 'send_message' && s.formId ? [s.formId] : []))),
+  ];
+  if (!ids.length) return {};
+  const found = await rows(
+    db,
+    `SELECT p.form_id, v.definition
+       FROM form_publications p
+       JOIN form_versions v ON v.form_id = p.form_id AND v.org_id = p.org_id AND v.version = p.version
+      WHERE p.org_id=$1 AND p.status='published' AND p.form_id = ANY($2::uuid[])`,
+    [orgId, ids],
+  );
+  const out: Record<string, Array<{ id: string; type: string }>> = {};
+  for (const r of found) {
+    const parsed = FormDefinitionSchema.safeParse(r.definition);
+    if (parsed.success)
+      out[r.form_id as string] = parsed.data.fields.map((f) => ({ id: f.id, type: f.type }));
+  }
+  return out;
 }
 
 export function assertAuthor(project: Row): void {

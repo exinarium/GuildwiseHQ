@@ -23,7 +23,10 @@ export function MessageSettings({
   const form = useForm(step.formId ?? undefined);
   const fields = form.data?.definition.fields ?? [];
   const emailFields = fields.filter((f) => f.type === 'email');
-  const answerFields = fields.filter((f) => f.type !== 'email' && f.type !== 'file');
+  // short answers only, as the journey check allows (a long text or a file cannot go into a message)
+  const answerFields = fields.filter(
+    (f) => f.type !== 'email' && f.type !== 'file' && f.type !== 'long_text',
+  );
   const picked = new Set(step.fields);
   const textProblems = messageTextProblems(step);
   const linkProblem = step.link ? httpsLinkProblem(step.link.url) : null;

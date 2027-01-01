@@ -344,8 +344,8 @@ async function moveContactToRun(ctx: Ctx, tx: Tx, s: Row, instanceId: string, no
 export const FORM_START_CONTACT_PURPOSE = 'form-start-contact';
 
 /**
- * The encrypted contact for the journey's Send a message steps that name this form: the address of their e-mail field
- * (only a plain mailbox) and the answers they picked. null when no step needs it. Never throws: a failure here must not
+ * The encrypted contact for the journey's Send a message steps that name this form: the address of each e-mail field
+ * they use, by field id (only a plain mailbox), and the answers they picked. null when no step needs it. Never throws: a failure here must not
  * fail the visitor's submission (the step later stops with "no address").
  */
 export async function captureContact(
@@ -364,8 +364,12 @@ export async function captureContact(
       (x): x is JourneySendMessageStep => x.kind === 'send_message' && x.formId === formId,
     );
     if (!steps.length) return null;
-    const emailField = steps.find((x) => x.emailField)?.emailField ?? null;
-    const raw = emailField ? answers[emailField] : undefined;
+    // each step sends to its own e-mail field: keep every picked field's address, by field id
+    const emails: Record<string, string> = {};
+    for (const f of new Set(steps.map((x) => x.emailField).filter((x): x is string => !!x))) {
+      const raw = answers[f];
+      if (isPlainMailbox(raw)) emails[f] = raw.trim();
+    }
     const picked: Record<string, string> = {};
     for (const f of new Set(steps.flatMap((x) => x.fields))) {
       const v = answers[f];
@@ -374,7 +378,7 @@ export async function captureContact(
       else if (Array.isArray(v) && v.every((x) => typeof x === 'string'))
         picked[f] = v.join(', ').slice(0, 1000);
     }
-    const blob = { formId, email: isPlainMailbox(raw) ? raw.trim() : null, answers: picked };
+    const blob = { formId, emails, answers: picked };
     return await encryptFor(ctx, FORM_START_CONTACT_PURPOSE, submissionId, JSON.stringify(blob));
   } catch (err) {
     ctx.log.warn(

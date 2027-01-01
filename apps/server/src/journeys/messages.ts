@@ -32,10 +32,13 @@ import { deskQuestion, resolveDeskEvent } from './desk.ts';
 /** Purpose of the run's contact (the instance id is the associated data: a copy on another run does not open). */
 export const JOURNEY_CONTACT_PURPOSE = 'journey-contact';
 
-/** The decrypted contact of a run: the form it came from, the address (or null) and the picked answers. */
+/**
+ * The decrypted contact of a run: the form it came from, the address of each e-mail field a step uses (by field id)
+ * and the picked answers.
+ */
 export interface JourneyContact {
   formId: string;
-  email: string | null;
+  emails: Record<string, string>;
   answers: Record<string, string>;
 }
 
@@ -54,26 +57,26 @@ export async function readJourneyContact(
   try {
     const v = JSON.parse(
       await decryptFor(ctx, JOURNEY_CONTACT_PURPOSE, instanceId, row.data_enc),
-    ) as JourneyContact;
-    return {
-      formId: v.formId,
-      email: isPlainMailbox(v.email) ? v.email.trim() : null,
-      answers: v.answers ?? {},
-    };
+    ) as Partial<JourneyContact>;
+    const emails: Record<string, string> = {};
+    for (const [f, a] of Object.entries(v.emails ?? {})) if (isPlainMailbox(a)) emails[f] = a.trim();
+    return { formId: String(v.formId), emails, answers: v.answers ?? {} };
   } catch {
     return null;
   }
 }
 
-/** The step's address from the run's contact, or why there is none. */
+/** The address of the step's own e-mail field from the run's contact, or why there is none. */
 export function recipientOf(
   step: JourneySendMessageStep,
   contact: JourneyContact | null,
 ): { ok: true; to: string } | { ok: false; reason: 'no_address' | 'missing_answer' } {
-  if (!contact || !contact.email || !step.formId || contact.formId !== step.formId)
+  if (!contact || !step.formId || !step.emailField || contact.formId !== step.formId)
     return { ok: false, reason: 'no_address' };
+  const to = Object.hasOwn(contact.emails, step.emailField) ? contact.emails[step.emailField] : undefined;
+  if (!to) return { ok: false, reason: 'no_address' };
   for (const f of step.fields) if (!(f in contact.answers)) return { ok: false, reason: 'missing_answer' };
-  return { ok: true, to: contact.email };
+  return { ok: true, to };
 }
 
 /** Preconditions a person can fix (the step is refused and tried again after the notice is acknowledged). */

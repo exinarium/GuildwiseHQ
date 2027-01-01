@@ -1,3 +1,4 @@
+import { newFormField } from '@aom/shared';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { classifyMailError, sendOne, settleStaleSending } from '../src/journeys/messages.ts';
 import { journeyTick } from '../src/journeys/tick.ts';
@@ -46,19 +47,26 @@ const settled = (sid: string) =>
     'form start',
   );
 
-async function run(answers: Record<string, string>, extra: Record<string, unknown> = {}) {
-  const { formId, publicId } = await pf.published(pf.definition('Application'));
+/** The test form with "notes" as a short answer (a long text cannot go into a message) and a second e-mail field. */
+const applicationForm = () => {
+  const d = pf.definition('Application');
+  d.fields = d.fields.map((f) => (f.id === 'notes' ? newFormField('short_text', 'notes', 'Notes') : f));
+  d.fields.push(newFormField('email', 'work_email', 'Work email'));
+  return d;
+};
+
+async function run(
+  answers: Record<string, string>,
+  extra: Record<string, unknown> = {},
+  steps?: (formId: string) => { steps: unknown[]; handoffs: unknown[] },
+) {
+  const { formId, publicId } = await pf.published(applicationForm());
+  const shape = steps?.(formId) ?? { steps: [sendStep(formId, extra)], handoffs: [] };
   const j = (
     await ok<any>(
       pf.api('POST', '/api/journeys', {
         projectId: pf.w.projectId,
-        definition: {
-          name: 'Intake',
-          recordType: 'client',
-          firstStepId: 'thanks',
-          steps: [sendStep(formId, extra)],
-          handoffs: [],
-        },
+        definition: { name: 'Intake', recordType: 'client', firstStepId: 'thanks', ...shape },
       }),
       201,
     )
@@ -312,11 +320,83 @@ describe('privacy', () => {
   });
 });
 
+describe('the address of each step', () => {
+  it('two steps on one form with different e-mail fields each write to their own field', async () => {
+    const r = await run(
+      { full_name: 'Jane', notes: 'x', work_email: 'jane.work@firm-b.example' },
+      {},
+      (formId) => ({
+        steps: [
+          sendStep(formId, { mode: 'automatic' }),
+          sendStep(formId, { id: 'work', label: 'Work', mode: 'automatic', emailField: 'work_email' }),
+        ],
+        handoffs: [{ id: 'h1', from: 'thanks', to: 'work' }],
+      }),
+    );
+    await until(
+      async () => {
+        await journeyTick(ctx());
+        return transport.sent.length >= 2;
+      },
+      5000,
+      'both messages',
+    );
+    expect(transport.sent).toHaveLength(2);
+    expect(header(transport.sent[0]!.raw, 'To')).toEqual([`To: ${ADDRESS}`]);
+    expect(header(transport.sent[1]!.raw, 'To')).toEqual(['To: jane.work@firm-b.example']);
+    const masked = (
+      (await q('SELECT step_id, masked_to FROM journey_messages WHERE instance_id=$1 ORDER BY created_at', [
+        r.inst.id,
+      ])) as any[]
+    ).map((m) => [m.step_id, m.masked_to]);
+    expect(masked).toEqual([
+      ['thanks', 'j***@e***.com'],
+      ['work', 'j***@f***.example'],
+    ]);
+  });
+
+  it('a step whose e-mail field was left empty sends nothing, even when another e-mail field has an address', async () => {
+    const r = await run({ full_name: 'Jane', notes: 'x' }, { mode: 'automatic', emailField: 'work_email' });
+    expect(transport.sent).toHaveLength(0);
+    const m = await r.msg();
+    expect(m.status).toBe('failed');
+    expect(m.fail_reason).toBe('no_address');
+  });
+});
+
 describe('go-live gates', () => {
   const codes = async (journeyId: string) =>
     ((await ok<any>(pf.api('GET', `/api/journeys/${journeyId}`))).validation.errors as any[]).map(
       (e) => e.code,
     );
+
+  it('a saved step must send to an e-mail field of the published form and pick short answers only', async () => {
+    const { formId } = await pf.published(pf.definition('Application'));
+    const create = async (extra: Record<string, unknown>) =>
+      (
+        await ok<any>(
+          pf.api('POST', '/api/journeys', {
+            projectId: pf.w.projectId,
+            definition: {
+              name: 'Intake',
+              recordType: 'client',
+              firstStepId: 'thanks',
+              steps: [sendStep(formId, extra)],
+              handoffs: [],
+            },
+          }),
+          201,
+        )
+      ).id as string;
+    const textAsAddress = await create({ emailField: 'full_name', fields: ['full_name'], body: 'Hi' });
+    expect(await codes(textAsAddress)).toContain('email_field_invalid');
+    const longAnswer = await create({});
+    const c = await codes(longAnswer);
+    expect(c).toContain('field_invalid');
+    expect(c).not.toContain('email_field_invalid');
+    const good = await create({ fields: ['full_name'], body: 'Hi {answer.full_name}' });
+    expect(await codes(good)).toEqual([]);
+  });
 
   it('needs outbound mail and a confirmed reply address, and the designer says why', async () => {
     const r = await run({ full_name: 'Jane', notes: 'x' });

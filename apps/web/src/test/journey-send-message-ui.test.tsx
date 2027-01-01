@@ -18,6 +18,7 @@ vi.mock('../api/queries/forms.ts', () => ({
               { id: 'full_name', type: 'short_text', label: 'Full name' },
               { id: 'email_addr', type: 'email', label: 'E-mail' },
               { id: 'cv', type: 'file', label: 'CV' },
+              { id: 'motivation', type: 'long_text', label: 'Motivation' },
             ],
           },
         }
@@ -60,9 +61,10 @@ describe('Send a message step in the designer', () => {
     // no box to type a recipient: the only text boxes are subject, text and the link
     expect(screen.queryByRole('textbox', { name: /recipient|e-mail|send to/i })).toBeNull();
     expect(screen.getAllByRole('textbox').map((b) => b.getAttribute('aria-label') ?? b.id)).toHaveLength(4);
-    // the file and e-mail fields are not offered as answers for the text
+    // the file, long text and e-mail fields are not offered as answers for the text
     expect(screen.getByTestId('message-answers')).toHaveTextContent('Full name');
     expect(screen.getByTestId('message-answers')).not.toHaveTextContent('CV');
+    expect(screen.getByTestId('message-answers')).not.toHaveTextContent('Motivation');
     await userEvent.click(screen.getByLabelText(/Full name/));
     expect(patches.at(-1)).toEqual({ fields: ['full_name'] });
     expect(screen.getByLabelText('Read it first, then send (recommended)')).toBeChecked();
