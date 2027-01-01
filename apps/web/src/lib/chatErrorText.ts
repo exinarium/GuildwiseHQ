@@ -22,6 +22,7 @@ export const CHAT_ERROR_CODES = [
   'order_not_authorized',
   'full_power_off',
   'local_turn_required',
+  'ceo_computer_removed',
 ] as const;
 
 /** Human text for the `chat.error` reasons the server sends (docs/ARCHITECTURE.md section 14). */
@@ -34,6 +35,8 @@ export function chatErrorText(
   switch (reason) {
     case 'workstation_offline':
       return OFFLINE_TEXT;
+    case 'ceo_computer_removed':
+      return `The computer ${ceoName} ran on was removed, so this message was not answered. Choose a computer for ${ceoName} on ${ceoName}'s page, or add one, then send it again.`;
     case 'simulation_workstation':
       return 'This is a simulation organization: this agent is not on its simulated computer, and real computers do not answer here. Hire the agent again on the simulated computer.';
     case 'busy':

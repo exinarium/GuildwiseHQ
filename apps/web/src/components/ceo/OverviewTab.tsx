@@ -5,7 +5,7 @@ import { formatDateTime } from '../../lib/time.ts';
 import { AgentAvatar } from '../Face.tsx';
 import { Badge, Button, Callout, ErrorBox, Panel } from '../ui.tsx';
 import { useWorkstationCli } from '../workstations/RunnerCommand.tsx';
-import { fullPowerText } from './CeoChatExtras.tsx';
+import { CeoHomeNotice, fullPowerText } from './CeoChatExtras.tsx';
 
 const STATE: Record<CeoStatusDto['state'], { label: string; tone: 'green' | 'amber' | 'red' | 'neutral' }> = {
   none: { label: 'Being set up', tone: 'neutral' },
@@ -61,6 +61,9 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
     s.spend.orgMonthMicros > 0 ? Math.round((s.spend.monthMicros / s.spend.orgMonthMicros) * 100) : 0;
   const undoRate = s.undone7d.decided > 0 ? s.undone7d.undone / s.undone7d.decided : 0;
   const paused = s.state === 'paused';
+  // a removed computer (or none at all) is never called offline
+  const removed = s.home?.state === 'removed';
+  const noComputer = s.state === 'offline' && (removed || s.home?.state === 'none');
 
   return (
     <div className="flex flex-col gap-4">
@@ -79,13 +82,14 @@ export function OverviewTab({ status: s, owner }: { status: CeoStatusDto; owner:
             </p>
             <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
               <Badge tone={st.tone} data-testid="ceo-state">
-                {st.label}
+                {noComputer ? 'No computer' : st.label}
               </Badge>
               <span>
-                on {a.workstationName ?? 'no computer'} · {a.runtime} · {a.model}
+                on {removed ? 'no computer' : (a.workstationName ?? 'no computer')} · {a.runtime} · {a.model}
               </span>
             </p>
-            {s.state === 'offline' && s.offlineReason && (
+            {removed && <CeoHomeNotice home={s.home} ceoName={a.name} />}
+            {s.state === 'offline' && !removed && s.offlineReason && (
               <p className="mt-1 text-sm text-danger" data-testid="ceo-offline-reason">
                 {s.offlineReason}
               </p>

@@ -3,6 +3,7 @@ import { CompensationResultSchema } from '../ceo/compensation.ts';
 import { CeoPermissionDecision, type CeoTurnMode, type RepeatSuggestion } from '../ceo/turns.ts';
 import { ModelChoiceSchema } from '../models/choices.ts';
 import type { ReportedProvider } from '../models/direct.ts';
+import type { CeoHomeDto } from './ceo.ts';
 
 /**
  * The CEO as the owner's front door (docs/design/ceo-front-door.md, step 1): the CEO chat as a full session, the model
@@ -24,6 +25,8 @@ export interface CeoChatStateDto {
   threadId: string;
   agentName: string;
   workstation: { id: string; name: string; online: boolean } | null;
+  /** Where the CEO lives (removed: its computer was unlinked); absent from an older server. */
+  home?: CeoHomeDto;
   fullPower: { state: CeoFullPowerState; workstationName: string | null };
   /** The conversation's model: the default, the thread override, and the runtimes the workstation reports (for the menu). */
   model: {

@@ -18,7 +18,7 @@ import {
   type WorkstationUnlinkedBy,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
-import { ceoBindEvents } from '../ceo/provision.ts';
+import { ceoBindEvents, ceoHomeLostEvents } from '../ceo/provision.ts';
 import type { Ctx } from '../context.ts';
 import { generatePairingCode, normalizePairingCode, randomToken, sha256Hex } from '../crypto.ts';
 import { exec, one, rows } from '../db/sql.ts';
@@ -622,6 +622,8 @@ export async function unlinkWorkstationIn(
     );
     // The places this computer deployed keep pointing at it for the record; they are marked so the Owner chooses another one.
     events.push(...(await computerRemovedEvents(tx, { workstationId: id, now: ctx.clock.now() })));
+    // A CEO whose home this was moves to the Owner's only other serving computer, else it has no home (said as removed).
+    events.push(...(await ceoHomeLostEvents(tx, ctx, id, actor)));
     await ctx.store.append(events, { tx });
     // every request of the workstation failed above: its switch items close through the one leave rule
     await settleSwitchItemsOn(

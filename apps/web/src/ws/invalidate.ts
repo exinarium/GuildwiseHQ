@@ -102,7 +102,18 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
     case 'shift':
       return [['card'], ['agents'], ['board'], ['hr'], ['metrics'], ['workstations'], ['home']];
     case 'agent':
-      return [['agents'], ['board'], ['card'], ['hr'], ['roles'], ['home'], ['setup-checklist']];
+      return [
+        ['agents'],
+        ['board'],
+        ['card'],
+        ['hr'],
+        ['roles'],
+        ['home'],
+        ['setup-checklist'],
+        // a move or a removed computer: the stranded computers (Move all agents) and the CEO's home
+        ['agent-homes'],
+        ['ceo'],
+      ];
     case 'role':
     case 'workflow':
     case 'departments':
@@ -122,6 +133,10 @@ export function keysForEvent(event: Pick<VisibleEvent, 'type' | 'streamId' | 'pr
         // pairing, connect, AI and code sign-ins: the setup hub's steps
         ['setup-checklist'],
         ['home'],
+        // a removed computer that still holds agents shows "Move all agents from this computer" right away
+        ['agent-homes'],
+        ['move-targets'],
+        ['ceo'],
       ];
     case 'form':
       // FormPublished / FormClientLink* / FormSubmitted stream as form-<formId>

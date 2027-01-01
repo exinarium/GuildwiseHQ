@@ -466,6 +466,22 @@ export class RunnerGateway {
       case 'WorkstationUnlinked': {
         const p = (e.event as EventOf<'WorkstationUnlinked'>).payload;
         ctx.services.runners.close(p.workstationId, WS_CLOSE.forbidden, UNPAIRED_CLOSE_REASON);
+        // A CEO turn that ran on the removed computer can never finish there: it ends now (retried once on the CEO's new
+        // home, or not answered when it already acted), so the conversation is not busy for ever.
+        const ceos = await rows<{ agent_id: string }>(
+          ctx.pool,
+          `SELECT DISTINCT c.agent_id FROM ceo_turns t JOIN ceo_settings c ON c.org_id = t.org_id
+            WHERE t.workstation_id = $1 AND t.status = 'running' AND c.agent_id IS NOT NULL`,
+          [p.workstationId],
+        );
+        if (ceos.length === 0) return;
+        await ctx.services.chat
+          .reconcileCeoTurns(p.workstationId, [], e.createdAt, { removed: true })
+          .catch((err) => ctx.log.error({ err }, 'could not end the CEO turns of a removed computer'));
+        for (const c of ceos)
+          void ctx.services.chat
+            .releaseCeoQueue(c.agent_id)
+            .catch((err) => ctx.log.error({ err }, 'ceo queue release failed'));
         return;
       }
       case 'WorkstationOrgServingSet': {
@@ -477,9 +493,18 @@ export class RunnerGateway {
       }
       case 'AgentHired':
       case 'AgentRehomed': {
-        const p = e.event.payload as { workstationId?: string | null; fromWorkstationId?: string | null };
+        const p = e.event.payload as {
+          agentId: string;
+          workstationId?: string | null;
+          fromWorkstationId?: string | null;
+        };
         for (const id of new Set([p.workstationId, p.fromWorkstationId].filter((x): x is string => !!x)))
           void this.handlers.resyncLocalSteps(id);
+        // A CEO's waiting messages follow its new home: they start there now when it is online (else on its hello).
+        if (e.event.type === 'AgentRehomed' && p.workstationId)
+          void ctx.services.chat
+            .releaseCeoQueue(p.agentId)
+            .catch((err) => ctx.log.error({ err }, 'ceo queue release failed'));
         return;
       }
       case 'ClaimReleased': {

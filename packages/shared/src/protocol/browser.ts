@@ -14,6 +14,8 @@ export const RESYNC_THRESHOLD = 500;
 /** `chat.error.reason` values the server sends. */
 export const CHAT_ERROR = {
   workstationOffline: 'workstation_offline',
+  /** The CEO's computer was removed (unlinked or retired): it has no computer until the Owner chooses or adds one. */
+  ceoComputerRemoved: 'ceo_computer_removed',
   simulationWorkstation: 'simulation_workstation',
   unknownThread: 'unknown_thread',
   busy: 'busy',
@@ -121,6 +123,8 @@ export const BrowserChatQueuedSchema = z.object({
   threadId: z.uuid(),
   clientMsgId: z.string().optional(),
   workstationName: z.string().optional(),
+  /** The CEO's computer was removed: the message waits until the CEO has a computer again. */
+  removed: z.boolean().optional(),
 });
 export const BrowserChatErrorSchema = z.object({
   type: z.literal('chat.error'),

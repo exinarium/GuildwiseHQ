@@ -222,6 +222,8 @@ const config = defineConfig({
     { name: 'deploy-move', testMatch: 'deploy-move.spec.ts', dependencies: ['auth'] },
     // Retiring a workstation with agent handover: its own Owner (paired mock workstations, no runner process), an Admin and a Member.
     { name: 'workstation-retire', testMatch: 'workstation-retire.spec.ts', dependencies: ['auth'] },
+    // The CEO leaves a removed computer: unlink, write to Ada, pair again; the waiting message is answered on the new computer.
+    { name: 'ceo-home-removed', testMatch: 'ceo-home-removed.spec.ts', dependencies: ['auth'] },
     { name: 'workstation-leave', testMatch: 'workstation-leave.spec.ts', dependencies: ['auth'] },
     { name: 'workstation-disk-guard', testMatch: 'workstation-disk-guard.spec.ts', dependencies: ['auth'] },
     {

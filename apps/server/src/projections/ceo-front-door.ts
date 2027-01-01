@@ -7,6 +7,18 @@ const j = (v: unknown) => JSON.stringify(v);
 
 /** The CEO as the owner's front door, step 1: turns, permission questions, the job log, corrections and order authority. */
 export const ceoFrontDoorProjectors: Record<string, Projector> = {
+  // A CEO's waiting messages follow its home: they start on the new home, in order (nothing is sent again). Only the
+  // computer changes; the order, the author and the rest of each turn stay.
+  AgentRehomed: async (tx, e) => {
+    const p = ev<'AgentRehomed'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ceo_turns t SET workstation_id = $2::uuid FROM ceo_settings c
+        WHERE c.agent_id = $1 AND t.org_id = c.org_id AND t.status = 'queued'
+          AND t.workstation_id IS DISTINCT FROM $2::uuid`,
+      [p.agentId, p.workstationId],
+    );
+  },
   CeoTurnQueued: async (tx, e) => {
     const p = ev<'CeoTurnQueued'>(e).payload;
     await exec(

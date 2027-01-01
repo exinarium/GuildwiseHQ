@@ -230,7 +230,7 @@ async function ceoShiftSince(ctx: Ctx, orgId: string, since: Date): Promise<bool
 async function offlineNotice(
   ctx: Ctx,
   ceo: CeoState,
-  block: { reason: string; unreachable: boolean } | null,
+  block: { reason: string; unreachable: boolean; noHome?: boolean } | null,
   now: Date,
 ): Promise<void> {
   const waiting = await one<{ at: Date }>(
@@ -262,10 +262,16 @@ async function offlineNotice(
   const name = await ceoName(ctx.pool, ceo.orgId);
   await notifyOwner(ctx, ceo.orgId, {
     kind: 'urgent',
-    title: block.unreachable ? `${name} is offline` : `${name} is not running: ${block.reason}`.slice(0, 200),
-    text: block.unreachable
-      ? `Something urgent is waiting for ${name}, who cannot work right now (${block.reason}). Items still reach your desk unchanged. Bring the computer back online, or sign in again if the login expired.`
-      : `Something urgent has been waiting for ${name} for over 30 minutes and no shift was started: ${block.reason}. Items still reach your desk unchanged.`,
+    title: block.noHome
+      ? `${name} has no computer`
+      : block.unreachable
+        ? `${name} is offline`
+        : `${name} is not running: ${block.reason}`.slice(0, 200),
+    text: block.noHome
+      ? `Something urgent is waiting for ${name}, who has no computer to work on (${block.reason}). Items still reach your desk unchanged. Choose a computer for ${name} on ${name}'s page, or add one.`
+      : block.unreachable
+        ? `Something urgent is waiting for ${name}, who cannot work right now (${block.reason}). Items still reach your desk unchanged. Bring the computer back online, or sign in again if the login expired.`
+        : `Something urgent has been waiting for ${name} for over 30 minutes and no shift was started: ${block.reason}. Items still reach your desk unchanged.`,
     subject: 'offline',
   });
 }
@@ -452,7 +458,11 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
       ? await ceoGate(ctx.pool, orgId, ceo.policy.limits.maxWakesPerHour, failures, now)
       : null;
     const block = !reach.ok
-      ? { reason: reach.reason ?? 'unreachable', unreachable: true }
+      ? {
+          reason: reach.reason ?? 'unreachable',
+          unreachable: true,
+          noHome: reach.code === 'removed' || reach.code === 'no_home',
+        }
       : gate && gate.code !== 'running'
         ? { reason: gate.text, unreachable: false }
         : null;
