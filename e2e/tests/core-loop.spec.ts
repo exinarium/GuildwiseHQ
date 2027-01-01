@@ -353,16 +353,19 @@ test('AC8: firing a builder holding a card releases it and another builder claim
     (r) => r.length === 1,
   );
   // Wait for the observable precondition (the first shift is really running, hanging) instead of racing it.
-  await waitFor(
+  const running = await waitFor(
     'the first shift is running',
     () =>
-      q<{ status: string }>(
-        `SELECT s.status FROM shifts s JOIN cards c ON c.id=s.card_id WHERE c.ref=$1 AND s.agent_id=$2 AND s.ended_at IS NULL`,
+      q<{ id: string; status: string }>(
+        `SELECT s.id, s.status FROM shifts s JOIN cards c ON c.id=s.card_id WHERE c.ref=$1 AND s.agent_id=$2 AND s.ended_at IS NULL`,
         [ref, first[0]?.claimed_by_agent_id],
       ),
     (r) => r.some((x) => x.status === 'running'),
     60_000,
   );
+  // The stand-in counts its attempt after the shift is running; fire only once it is demonstrably hanging, so the
+  // next builder gets attempt 2 ('ok') and not the first attempt again.
+  await waitHanging(running.find((x) => x.status === 'running')?.id ?? '');
   await page.goto('/agents');
   await page.getByRole('button', { name: `Fire ${first[0]?.name}` }).click();
   await expect(page.getByTestId('fire-releases')).toContainText(ref);
@@ -388,6 +391,16 @@ test('AC8: firing a builder holding a card releases it and another builder claim
     ),
   ).toBeTruthy();
   await assertExclusiveClaims([ref]);
+  // The second builder must finish the build (attempt 2 is 'ok'). If it hangs, the first attempt was never counted
+  // and no free builder is left for the next test: fail here, not later.
+  await waitFor(
+    `${ref}: the second builder finished the build (it would hang if the first attempt was not counted)`,
+    () => q<{ stage: string }>('SELECT stage FROM cards WHERE ref=$1', [ref]),
+    (r) => r[0]?.stage === 'review' || r[0]?.stage === 'test',
+    60_000,
+  );
+  const count = readFileSync(`${paths.runnerData}/mock-state/${ref}.build.count`, 'utf8').trim();
+  expect(count, 'both build attempts of the stand-in were counted').toBe('2');
 });
 
 test("AC9: a second user sees none of the first user's projects, cards or agents (UI and API)", async ({
