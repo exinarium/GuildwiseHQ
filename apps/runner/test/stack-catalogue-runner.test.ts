@@ -13,6 +13,7 @@ import {
   stopStarter,
   waitReady,
 } from '../src/toolchain/starter-run.ts';
+import type { Detection } from '../src/toolchain/types.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -118,10 +119,10 @@ describe('Android versions of a Capacitor project', () => {
 });
 
 /** The manual install line of each Android SDK tool for a detected project. */
-function toolsFor(d: { params: Record<string, string> }): Record<string, string> {
+function toolsFor(d: Detection): Record<string, string> {
   const out: Record<string, string> = {};
   for (const id of ['android-platform', 'android-build-tools'])
-    out[id] = TOOLS[id]!.manual(d.params, 'linux');
+    out[id] = TOOLS[id]?.manual?.(d.params, 'linux') ?? '';
   return out;
 }
 
