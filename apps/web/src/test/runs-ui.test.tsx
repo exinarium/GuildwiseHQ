@@ -159,6 +159,79 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-expiry')).toHaveTextContent(/in 7 h 2\d min|in 7 h 30 min/);
   });
 
+  it('shows the commit and why it was chosen for every repository of a test environment', () => {
+    const CORE = '22222222-2222-4222-8222-222222222222';
+    const TOOLS = '33333333-3333-4333-8333-333333333333';
+    wrap(
+      <RunPanel
+        env={
+          env({
+            purpose: 'test',
+            sources: [
+              {
+                repoId: WEB,
+                repoName: 'web',
+                branch: 'feature/login',
+                commit: 'abcdef0123456789',
+                reason: { kind: 'card_branch' },
+              },
+              {
+                repoId: CORE,
+                repoName: 'core',
+                branch: 'development',
+                commit: '1234567890abcdef1234567890abcdef12345678',
+                reason: { kind: 'pinned', byRepoId: WEB, byRepoName: 'web', path: 'core' },
+              },
+              {
+                repoId: TOOLS,
+                repoName: 'tools',
+                branch: 'main',
+                commit: 'fedcba9876543210',
+                reason: { kind: 'working_branch', branch: 'main' },
+              },
+            ],
+          }) as never
+        }
+      />,
+    );
+    const commits = screen.getByTestId('run-commits');
+    expect(commits).toHaveTextContent('web: feature/login at abcdef01 · card branch');
+    expect(commits).toHaveTextContent('core: at 12345678 · pinned by web at core');
+    expect(commits).not.toHaveTextContent('core: development');
+    expect(commits).toHaveTextContent('tools: main at fedcba98 · working branch main');
+    expect(screen.getByTitle('1234567890abcdef1234567890abcdef12345678')).toHaveTextContent('12345678');
+    expect(screen.getAllByTestId('run-commit-reason')).toHaveLength(3);
+  });
+
+  it('shows a pin the card changed', () => {
+    const CORE = '22222222-2222-4222-8222-222222222222';
+    wrap(
+      <RunPanel
+        env={
+          env({
+            sources: [
+              {
+                repoId: CORE,
+                repoName: 'core',
+                branch: 'development',
+                commit: '9999999990abcdef',
+                reason: { kind: 'pin_changed', byRepoId: WEB, byRepoName: 'web', path: 'core', basePin: null },
+              },
+            ],
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-commits')).toHaveTextContent(
+      'core: at 99999999 · pin changed by this card (web at core)',
+    );
+  });
+
+  it('shows no reason for a manual environment', () => {
+    wrap(<RunPanel env={env() as never} />);
+    expect(screen.queryByTestId('run-commit-reason')).toBeNull();
+  });
+
   it('the Docker line says allowed, or not allowed with the switch that is off and where to change it', () => {
     const line = (docker: unknown) => {
       const { unmount } = wrap(<RunPanel env={env({ docker }) as never} />);

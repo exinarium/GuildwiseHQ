@@ -8,6 +8,7 @@ import type {
   RunPlan,
   RunPurpose,
   RunService,
+  RunSourceReason,
   RunServiceState,
   RunStopProblem,
   RunWaitingFor,
@@ -69,6 +70,8 @@ export interface SourceState {
   commit: string | null;
   /** Initialising the submodules of the run worktree failed: the end of the message. */
   submoduleWarning?: string;
+  /** Why it runs at `commit` (test environments of a card; absent for manual environments). */
+  reason?: RunSourceReason;
 }
 
 export interface EnvState {
@@ -79,6 +82,11 @@ export interface EnvState {
   purpose: RunPurpose;
   requestId: string | null;
   sources: SourceState[];
+  /**
+   * A test environment of a card: the card's repository. A repository that is a submodule of it runs at the commit the
+   * card's commit pins, also after "Update & restart". Absent: manual environments and older starts.
+   */
+  cardRepo?: { repoId: string; baseBranch: string };
   wanted: string[];
   portRange: { from: number; to: number };
   ttlAt: string;

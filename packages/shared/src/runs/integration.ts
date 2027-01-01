@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isSafeRelativeDir } from './plan.ts';
 import { PostMergeImageSchema } from './post-merge-images.ts';
+import { RunSourceReasonSchema } from './types.ts';
 
 /**
  * Integration and E2E tests by the tester (docs/design/run-and-integration-tests.md section 4, backlog #59). The project
@@ -344,6 +345,17 @@ export const ShiftEnvironmentSchema = z.object({
   envId: z.uuid().optional(),
   suites: z.array(IntegrationSuiteSchema).default([]),
   flakyRetry: z.number().int().min(0).max(3).default(DEFAULT_FLAKY_RETRY),
+  /** Local: each repository of the environment, the commit it runs at and why (absent: not known yet). */
+  sources: z
+    .array(
+      z.object({
+        name: z.string(),
+        commit: z.string().max(64).nullable(),
+        reason: RunSourceReasonSchema.optional(),
+      }),
+    )
+    .max(20)
+    .optional(),
   /** Remote: the deploy target under test. */
   target: z
     .object({

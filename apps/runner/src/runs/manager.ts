@@ -25,6 +25,8 @@ import {
   type RunService,
   RunServiceSchema,
   type RunSetupStep,
+  type RunSourceReason,
+  runSourceReasonText,
   type RunStartAnswer,
   type RunStartPayload,
   type RunStatus,
@@ -102,6 +104,7 @@ import {
   scrubEnv,
 } from './sandbox.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
+import { resolveSubmodulePins } from './submodule-pins.ts';
 import {
   type EnvState,
   isLiveEnv,
@@ -477,6 +480,7 @@ export class RunManager {
       allowDocker: docker.allowed,
       dockerOff: docker.off,
       ...(p.buildGuides?.length ? { buildGuides: p.buildGuides } : {}),
+      ...(p.cardRepo ? { cardRepo: p.cardRepo } : {}),
       state: 'preparing',
       activity: 'creating the worktrees',
       reportedFinal: false,
@@ -526,13 +530,19 @@ export class RunManager {
     );
     mkdirSync(base, { recursive: true });
     if (p.rebaseCard) await this.rebaseCardBranch(env, p.rebaseCard);
+    // A test environment of a card: the commits of the card's repository and of its submodules are chosen before any
+    // worktree is cut, so a pin that cannot be found starts nothing (never a run at another commit).
+    const chosen = p.cardRepo ? await this.cardCommits(p.sources, p.cardRepo) : null;
     const used = new Set<string>();
     for (const s of p.sources) {
       const repo = await this.deps.findRepo(s.remoteUrlNormalized);
       if (!repo)
         throw new Error(`there is no local clone of ${s.name} (${s.remoteUrlNormalized}) on this computer`);
-      const commit = await this.resolveCommit(repo.localPath, s.branch);
+      const picked = chosen?.get(s.repoId);
+      const commit = picked?.commit ?? (await this.resolveCommit(repo.localPath, s.branch));
       if (!commit) throw new Error(`branch "${s.branch}" does not exist in the local clone of ${s.name}`);
+      const reason: RunSourceReason | undefined =
+        picked?.reason ?? (p.cardRepo ? { kind: 'working_branch', branch: s.branch } : undefined);
       let dir = slug(s.name);
       for (let i = 2; used.has(dir); i++) dir = `${slug(s.name)}-${i}`;
       used.add(dir);
@@ -555,9 +565,47 @@ export class RunManager {
         clonePath: repo.localPath,
         commit,
         ...(submoduleWarning ? { submoduleWarning } : {}),
+        ...(reason ? { reason } : {}),
       });
       this.save(env);
     }
+  }
+
+  /**
+   * The commit of the card's repository (its branch, resolved once) and of every repository of the environment that is
+   * a submodule of it at that commit (the pin, `resolveSubmodulePins`), with their reasons. Repositories that are not
+   * submodules are not in the map (they run at their branch). Throws when a pin is missing from its clone.
+   */
+  private async cardCommits(
+    sources: ReadonlyArray<{ repoId: string; name: string; remoteUrlNormalized: string; branch: string }>,
+    cardRepo: { repoId: string; baseBranch: string },
+  ): Promise<Map<string, { commit: string; reason: RunSourceReason }>> {
+    const out = new Map<string, { commit: string; reason: RunSourceReason }>();
+    const card = sources.find((s) => s.repoId === cardRepo.repoId);
+    if (!card) return out;
+    const cardClone = await this.deps.findRepo(card.remoteUrlNormalized);
+    if (!cardClone) return out; // the loop names the missing clone
+    const commit = await this.resolveCommit(cardClone.localPath, card.branch);
+    if (!commit) return out; // the loop names the missing branch
+    out.set(card.repoId, { commit, reason: { kind: 'card_branch' } });
+    const others: Array<{ repoId: string; name: string; remoteUrlNormalized: string; clone: string }> = [];
+    for (const s of sources) {
+      if (s.repoId === card.repoId) continue;
+      const clone = await this.deps.findRepo(s.remoteUrlNormalized);
+      if (clone) others.push({ repoId: s.repoId, name: s.name, remoteUrlNormalized: s.remoteUrlNormalized, clone: clone.localPath });
+    }
+    const baseCommit = await this.resolveCommit(cardClone.localPath, cardRepo.baseBranch).catch(() => null);
+    const pins = await resolveSubmodulePins({
+      cardClone: cardClone.localPath,
+      cardRepoId: card.repoId,
+      cardRepoName: card.name,
+      cardCommit: commit,
+      baseCommit,
+      sources: others,
+      ...(this.deps.gitAuth ? { auth: this.deps.gitAuth } : {}),
+    });
+    for (const [repoId, pin] of pins) out.set(repoId, pin);
+    return out;
   }
 
   /**
@@ -1139,18 +1187,33 @@ export class RunManager {
       return { ok: false, error: `the environment is ${env.state}` };
     }
     // Update: look first, change nothing until it is known to be a fast-forward.
-    const updates: Array<{ src: SourceState; to: string }> = [];
+    const updates: Array<{ src: SourceState; to: string; reason?: RunSourceReason }> = [];
     if (p.update) {
+      // A test environment of a card: a submodule of the card's repository moves to the pin of the card's new head,
+      // not to its branch head (a pin that is missing refuses the update).
+      let chosen: Map<string, { commit: string; reason: RunSourceReason }> | null = null;
+      if (env.cardRepo) {
+        try {
+          chosen = await this.cardCommits(env.sources, env.cardRepo);
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      }
       for (const src of env.sources) {
         const repo = await this.deps.findRepo(src.remoteUrlNormalized);
         if (!repo) return { ok: false, error: `there is no local clone of ${src.name} any more` };
-        const to = await this.resolveCommit(repo.localPath, src.branch);
+        const picked = chosen?.get(src.repoId);
+        const reason: RunSourceReason | undefined =
+          picked?.reason ?? (env.cardRepo ? { kind: 'working_branch', branch: src.branch } : undefined);
+        const to = picked?.commit ?? (await this.resolveCommit(repo.localPath, src.branch));
         if (!to)
           return {
             ok: false,
             error: `branch "${src.branch}" does not exist in the local clone of ${src.name}`,
           };
-        if (src.commit && to !== src.commit) {
+        // A pin can move back: no fast-forward check for a source that runs (or ran) at a pin.
+        const atPin = isPinReason(reason) || isPinReason(src.reason);
+        if (src.commit && to !== src.commit && !atPin) {
           const anc = await git(src.path, ['merge-base', '--is-ancestor', src.commit, to]);
           if (anc.exitCode !== 0)
             return {
@@ -1158,7 +1221,8 @@ export class RunManager {
               error: `branch "${src.branch}" of ${src.name} was rewritten (it is not a fast-forward of ${src.commit.slice(0, 10)}): use Restart, or stop it and start the branch again`,
             };
         }
-        if (to !== src.commit) updates.push({ src, to });
+        if (to !== src.commit || (reason && !sameReason(reason, src.reason)))
+          updates.push({ src, to, ...(reason ? { reason } : {}) });
       }
     }
     this.restarting.add(env.envId);
@@ -1175,23 +1239,31 @@ export class RunManager {
     env.state = 'starting';
     env.ttlAt = p.ttlAt;
     env.readyAt = undefined;
-    env.activity = updates.length ? 'updating and restarting' : 'restarting';
+    env.activity = updates.some((u) => u.to !== u.src.commit) ? 'updating and restarting' : 'restarting';
     this.save(env);
     this.report(env, true);
     void this.doRestart(env, updates).finally(() => this.restarting.delete(env.envId));
     return { ok: true };
   }
 
-  private async doRestart(env: EnvState, updates: Array<{ src: SourceState; to: string }>): Promise<void> {
+  private async doRestart(
+    env: EnvState,
+    updates: Array<{ src: SourceState; to: string; reason?: RunSourceReason }>,
+  ): Promise<void> {
     try {
       await this.dismantle(env);
       const changed = new Map<string, string[]>();
       for (const u of updates) {
+        if (u.reason) u.src.reason = u.reason;
+        if (u.to === u.src.commit) {
+          this.save(env);
+          continue;
+        }
         const from = u.src.commit;
         const co = await git(u.src.path, ['checkout', '--detach', u.to]);
         if (co.exitCode !== 0)
           throw new Error(
-            `could not move the worktree of ${u.src.name} to the branch head: ${co.stderr.trim().slice(0, 300)}`,
+            `could not move the worktree of ${u.src.name} to ${isPinReason(u.reason) ? 'its pinned commit' : 'the branch head'}: ${co.stderr.trim().slice(0, 300)}`,
           );
         const diff = from ? await git(u.src.path, ['diff', '--name-only', from, u.to]) : null;
         changed.set(
@@ -1231,7 +1303,11 @@ export class RunManager {
         ...(s.pid ? { pid: s.pid } : {}),
         sandbox: s.sandbox ?? 'off',
       })),
-      sources: env.sources.map((s) => ({ repoId: s.repoId, commit: s.commit })),
+      sources: env.sources.map((s) => ({
+        repoId: s.repoId,
+        commit: s.commit,
+        ...(s.reason ? { reason: s.reason } : {}),
+      })),
       ...(env.activity ? { activity: env.activity.slice(0, 300) } : {}),
       ...(env.error ? { error: env.error.slice(0, 4000) } : {}),
       ...(env.endReason && !isLiveEnv(env) ? { endReason: env.endReason } : {}),
@@ -1399,7 +1475,7 @@ export class RunManager {
       'Repositories (detached run worktrees, no branch; your own commands may read and build there):',
       ...env.sources.map(
         (s) =>
-          `- ${s.name} (--repo ${s.name}): ${s.path}  branch ${s.branch} @ ${s.commit?.slice(0, 10) ?? '?'}${s.projectPath ? `  project folder ${s.projectPath}` : ''}${s.clonePath ? `  (the user's own checkout: ${s.clonePath})` : ''}${s.submoduleWarning ? `  WARNING: the submodules could not be initialised: ${s.submoduleWarning}` : ''}`,
+          `- ${s.name} (--repo ${s.name}): ${s.path}  branch ${s.branch} @ ${s.commit?.slice(0, 10) ?? '?'}${s.reason ? `  (${runSourceReasonText(s.reason)})` : ''}${s.projectPath ? `  project folder ${s.projectPath}` : ''}${s.clonePath ? `  (the user's own checkout: ${s.clonePath})` : ''}${s.submoduleWarning ? `  WARNING: the submodules could not be initialised: ${s.submoduleWarning}` : ''}`,
       ),
     ];
     if (env.wanted.length) lines.push(`Services wanted: ${env.wanted.join(', ')}`);
@@ -2844,7 +2920,13 @@ export class RunManager {
     state: string;
     purpose: string;
     expiresAt: string;
-    sources: Array<{ repoId: string; name: string; branch: string; commit: string | null }>;
+    sources: Array<{
+      repoId: string;
+      name: string;
+      branch: string;
+      commit: string | null;
+      reason?: RunSourceReason;
+    }>;
     services: Array<{
       name: string;
       state: string;
@@ -2866,6 +2948,7 @@ export class RunManager {
         name: s.name,
         branch: s.branch,
         commit: s.commit,
+        ...(s.reason ? { reason: s.reason } : {}),
       })),
       services: env.services.map((s) => ({
         name: s.def.name,
@@ -3042,6 +3125,12 @@ export const STOP_PROBLEM_RECHECK_MS = 30_000;
 
 /** Running setup steps (process handles are not part of the saved state). */
 const stepProcs = new Map<string, import('node:child_process').ChildProcess>();
+
+/** The source runs at the commit another repository pins (not at its branch). */
+const isPinReason = (r: RunSourceReason | undefined): boolean => r?.kind === 'pinned' || r?.kind === 'pin_changed';
+
+const sameReason = (a: RunSourceReason, b: RunSourceReason | undefined): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The commit a run starts from for `branch`: the local branch, else origin's tip read with ls-remote from the runner's
