@@ -53,7 +53,11 @@ export const BootstrapJobDtoSchema = z.object({
       builtWith: z.string(),
       code: z.string(),
       toolsInstalled: z.number().int(),
+      /** Set for a game from an upload: the ready page says "Your game" instead of "Code". */
+      codeLabel: z.string().optional(),
     })
     .optional(),
+  /** "One project per game": the next game of the upload that has no project yet. */
+  nextGame: z.object({ uploadId: z.uuid(), game: z.number().int(), title: z.string() }).optional(),
 });
 export type BootstrapJobDto = z.infer<typeof BootstrapJobDtoSchema>;

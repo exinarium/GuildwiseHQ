@@ -30,7 +30,7 @@ import { orgToolPolicy, runnerHasToolManager } from '../commands/tools.ts';
 import { deliver, environmentRequestEvents } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { ensureCopyAddressIn } from '../copy-address/addresses.ts';
-import { one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { afterCommit, type Tx, withAppendTx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
@@ -159,7 +159,12 @@ async function payloadFor(ctx: Ctx, tx: Tx, job: Row, step: StepRow): Promise<Bo
     repoName: repoNameOf(spec),
   };
   if (step.key === 'starter' || step.key === 'commit')
-    return { ...base, ...(spec.starter.id ? { starter: { id: spec.starter.id } } : {}) };
+    return {
+      ...base,
+      ...(spec.starter.id ? { starter: { id: spec.starter.id } } : {}),
+      // the files of a game from an upload and their digests go only with the step that puts them in place
+      ...(step.key === 'starter' && spec.upload ? { upload: spec.upload } : {}),
+    };
   if (step.key === 'tools') {
     const repo = await one(
       tx,
@@ -435,6 +440,8 @@ export async function applyBootstrapStepResult(
       );
       return true;
     }
+    if (key === 'starter' && r.facts.sha && specOf(job).upload)
+      await exec(tx, 'UPDATE game_upload_projects SET commit_sha=$2 WHERE job_id=$1', [jobId, r.facts.sha]);
     if (key === 'repository') {
       const spec = specOf(job);
       if (spec.repository.kind === 'github' || spec.repository.kind === 'local') {
