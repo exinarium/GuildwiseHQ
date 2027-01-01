@@ -17,6 +17,12 @@ export const BootstrapStepDtoSchema = z.object({
   lastError: z.object({ code: BootstrapErrorCodeSchema, at: z.string() }).optional(),
   canRetry: z.boolean(),
   canSkip: z.boolean(),
+  /** The step failed, the computer has a DevOps engineer and no DevOps request for this step is open. */
+  canAskDevops: z.boolean().optional(),
+  /** The latest DevOps request for this step: open, or finished (done) or stopped (failed, cancelled) after the latest failure. */
+  devopsHelp: z
+    .object({ requestId: z.uuid(), state: z.enum(['open', 'finished', 'stopped']), text: z.string() })
+    .optional(),
   skipLabel: z.string().optional(),
   note: z.string().optional(),
   needsYou: z
@@ -42,6 +48,8 @@ export const BootstrapJobDtoSchema = z.object({
   finishedAt: z.string().optional(),
   doneCount: z.number().int(),
   computer: z.string(),
+  /** The organization's active DevOps engineer on the job's computer; null: none (the ask button is not shown). */
+  devopsName: z.string().nullable().optional(),
   steps: z.array(BootstrapStepDtoSchema),
   ready: z
     .object({

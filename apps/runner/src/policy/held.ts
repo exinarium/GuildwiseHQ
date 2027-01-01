@@ -248,6 +248,8 @@ export const JOB_KEY_FIELDS = {
     'run',
     'scan',
     'scanKind',
+    // GWP-933: the failed Start the project step a bootstrap request looks at; a yes for one step never covers another
+    'bootstrap',
     'history',
     // p3 card 4: in the key only as a uuid (a CEO request), and then the CEO's wording is out (jobProjection)
     'jobRef',
