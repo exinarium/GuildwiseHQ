@@ -193,9 +193,21 @@ function readMessage(message: string): { want: string; answers: string[]; point:
   return { want, answers, point };
 }
 
+/** The scripted answer for a game brought as a web page. */
+export const MOCK_UPLOAD_PLAN = {
+  kind: 'upload_plan',
+  name: 'My Game',
+  key: 'GAME',
+  crew: { preset: 'product', reason: 'A small team turns the game into an app and keeps it working.' },
+  firstCards: [
+    { title: 'Put the game in an app shell', description: 'Make the game run as an app on iPhone, iPad and Android.' },
+  ],
+} as const;
+
 /** The scripted answer to a planning message. */
 export function mockPlanReply(message: string): string {
   const say = (a: unknown) => `Here is the plan.\n${PLAN_JSON_MARKER}\n${JSON.stringify(a)}`;
+  if (message.includes('# The game files (counted by code)')) return say(MOCK_UPLOAD_PLAN);
   if (message.includes('[mock:bad-plan]'))
     return say({ kind: 'plan', name: 'Half a plan', builtWith: { pick: { id: 'nextjs' } } });
   const { want, answers, point } = readMessage(message);

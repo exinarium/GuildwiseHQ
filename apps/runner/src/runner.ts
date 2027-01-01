@@ -20,6 +20,7 @@ import {
   ApprovalPasskeyPayloadSchema,
   BOARD_VERBS_CAPABILITY,
   BOOTSTRAP_CAPABILITY,
+  BOOTSTRAP_UPLOAD_CAPABILITY,
   type BrokenRepoReport,
   blockedSwitch,
   CAPABILITY_REGISTRY_FEATURE,
@@ -128,6 +129,7 @@ import {
   PREFLIGHT_REQUEST_CAPABILITY,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROJECT_PLAN_CAPABILITY,
+  PROJECT_PLAN_UPLOAD_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
   PROVIDER_KEYS_BOUND_CAPABILITY,
   PROVIDER_KEYS_CAPABILITY,
@@ -2008,6 +2010,7 @@ export class Runner {
         return this.repos.find((r) => r.localPath.endsWith(`/${name}`))?.localPath;
       },
       identify: (folder) => identifyStarters(viewOf(folder)),
+      downloadGameUploadPart: (uploadId, n, jobId) => this.serverHttp.gameUploadPart(uploadId, n, jobId),
       log: (m) => this.log.info(m),
     });
     this.repoInspector = new RepoInspector({
@@ -3887,6 +3890,7 @@ export class Runner {
         COMMIT_STATUS_CAPABILITY,
         PR_REVIEW_CAPABILITY,
         PROJECT_PLAN_CAPABILITY,
+        PROJECT_PLAN_UPLOAD_CAPABILITY,
         APP_DRAFT_CAPABILITY,
         PR_REVIEW_PAIR_CAPABILITY,
         PR_REVIEW_FOLLOWUP_CAPABILITY,
@@ -3898,6 +3902,7 @@ export class Runner {
         RELEASE_SHIP_CAPABILITY,
         LOCAL_REPO_CAPABILITY,
         BOOTSTRAP_CAPABILITY,
+        BOOTSTRAP_UPLOAD_CAPABILITY,
         COPY_ADDRESS_CAPABILITY,
         RELEASE_REF_CLEANUP_CAPABILITY,
         // The runner runs the project's confirmed checks (lint, format, typecheck) at `aom handoff`
