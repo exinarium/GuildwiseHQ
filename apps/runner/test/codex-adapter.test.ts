@@ -54,6 +54,11 @@ import { binHome } from './bin-home.ts';
 import { cleanupTmp, makeConfig, readJsonLines, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg } from './seal-helpers.ts';
+import {
+  expectSplitDelivered,
+  SPLIT_FIRST_MESSAGE,
+  SPLIT_INSTRUCTIONS,
+} from './shift-split-fixture.ts';
 
 cleanupTmp();
 
@@ -438,6 +443,17 @@ describe('codex adapter: a shift on a fake codex binary', () => {
     });
     expect(events.at(-2)).toEqual({ kind: 'final', text: 'all done' });
     expect(events.at(-1)).toEqual({ kind: 'exit', code: 0 });
+  });
+
+  it('gets the whole split shift: the fixed block as AGENTS.md, the per-shift notes first in the prompt', async () => {
+    const r = rig();
+    await drain(
+      await r.adapter.start(
+        shiftInput(r, { instructionsMarkdown: SPLIT_INSTRUCTIONS, prompt: SPLIT_FIRST_MESSAGE }),
+      ),
+    );
+    const c = r.fake.calls()[0] as Recorded;
+    expectSplitDelivered(c.agentsMd ?? '', c.stdin);
   });
 
   it('resumes a thread with `resume <id> -` and replaces the skills of an earlier shift', async () => {

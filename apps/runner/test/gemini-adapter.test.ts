@@ -70,6 +70,7 @@ import {
 import { cleanupTmp, makeConfig, readJsonLines, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
+import { expectSplitDelivered, SPLIT_FIRST_MESSAGE, SPLIT_INSTRUCTIONS } from './shift-split-fixture.ts';
 
 cleanupTmp();
 
@@ -702,6 +703,16 @@ describe('the Gemini adapter (fake binary)', () => {
     } finally {
       binOwner.check = true;
     }
+  });
+
+  it('gets the whole split shift: the fixed block as GEMINI.md, the per-shift notes first in the prompt', async () => {
+    const w = await world({
+      login: j({ access_token: 'ya29.a', refresh_token: 'r', expiry_date: 1_900_000_000_000 }),
+      mode: { lines: REAL_LINES },
+    });
+    await w.start({ instructionsMarkdown: SPLIT_INSTRUCTIONS, prompt: SPLIT_FIRST_MESSAGE });
+    const c = w.fake.calls()[0];
+    expectSplitDelivered(c.geminiMd ?? '', c.stdin);
   });
 
   it('runs a shift: stdin prompt, private home with settings, policy, instructions and skills; the owner’s login is copied', async () => {

@@ -52,6 +52,7 @@ import { configDirsOf, reachableConfigDirsOf, writableIn } from './helpers/openc
 import { cleanupTmp, makeConfig, readJsonLines, tmp } from './helpers.ts';
 import { expectScopedWrites } from './scoped-box-check.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
+import { expectSplitDelivered, SPLIT_FIRST_MESSAGE, SPLIT_INSTRUCTIONS } from './shift-split-fixture.ts';
 
 // the binary lookup checks owners up to `/`: in a sandbox that leaves root unmapped, read the overflow owner as root
 vi.mock('node:fs', async (importOriginal) =>
@@ -469,11 +470,11 @@ async function world(
     ...over,
   });
   const start = async (
-    over: { agent?: object; kind?: string; skills?: string[]; instructionsMarkdown?: string } = {},
+    over: { agent?: object; kind?: string; skills?: string[]; instructionsMarkdown?: string; prompt?: string } = {},
   ) => {
     const s = await adapter.start({
       shiftId: 's1',
-      prompt: 'do the card',
+      prompt: over.prompt ?? 'do the card',
       instructionsMarkdown: over.instructionsMarkdown ?? '',
       cwd,
       sandbox: sb,
@@ -519,6 +520,13 @@ describe('the opencode adapter (fake binary)', () => {
     expect(buildAdapters(RunnerConfigSchema.parse(cfg), runnerPaths(join(t, 'data'))).has('opencode')).toBe(
       process.platform === 'linux',
     );
+  });
+
+  it('gets the whole split shift: the fixed block as AGENTS.md, the per-shift notes first in the prompt', async () => {
+    const w = await world([{ id: 'openai', key: 'sk-oai-REAL', org: true }]);
+    await w.start({ instructionsMarkdown: SPLIT_INSTRUCTIONS, prompt: SPLIT_FIRST_MESSAGE });
+    const c = w.fake.calls()[0];
+    expectSplitDelivered(c.agentsMd ?? '', c.stdin);
   });
 
   it('runs a shift: stdin prompt, inline config with routes and stand-in keys, private folders, instructions and skills', async () => {
