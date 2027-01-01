@@ -359,16 +359,17 @@ describe('chat: project context', () => {
 
 describe('card shift: reference repositories', () => {
   type Spy = {
-    start(i: { readDirs?: string[] }): Promise<unknown>;
+    start(i: { readDirs?: string[]; prompt?: string }): Promise<unknown>;
     writeInstructions(s: unknown, md: string): Promise<void>;
   };
   const spy = (hh: Harness) => {
     const adapter = hh.runner.chat.deps.adapters.get('mock') as unknown as Spy;
-    const seen: { readDirs?: string[]; instructions?: string } = {};
+    const seen: { readDirs?: string[]; instructions?: string; prompt?: string } = {};
     const start = adapter.start.bind(adapter);
     const write = adapter.writeInstructions.bind(adapter);
     adapter.start = async (i) => {
       seen.readDirs = i.readDirs;
+      seen.prompt = i.prompt;
       return start(i);
     };
     adapter.writeInstructions = async (s, md) => {
@@ -395,10 +396,14 @@ describe('card shift: reference repositories', () => {
       60_000,
     );
     expect(seen.readDirs).toHaveLength(1);
-    expect(seen.instructions).toContain('# Folders you can read');
-    expect(seen.instructions).toContain('reference repository "toy", read-only');
+    // the list is per shift (first message), the reading rules stay in the instruction block
+    expect(seen.prompt).toContain('# Folders you can read');
+    expect(seen.prompt).toContain('reference repository "toy", read-only');
+    expect(seen.instructions).not.toContain('# Folders you can read');
+    expect(seen.instructions).not.toContain('reference repository "toy"');
     expect(seen.instructions).toContain('Project settings > Reference repositories');
     expect(seen.instructions).not.toContain('absent');
+    expect(seen.prompt).not.toContain('absent');
   });
 
   it('a shift without reference repositories still says what it can read', async () => {
@@ -406,7 +411,8 @@ describe('card shift: reference repositories', () => {
     const seen = spy(h);
     await h.runShift({});
     expect(seen.readDirs).toEqual([]);
-    expect(seen.instructions).toContain('No other repository is open for reading');
+    expect(seen.prompt).toContain('No other repository is open for reading');
+    expect(seen.instructions).not.toContain('No other repository is open for reading');
   });
 });
 
@@ -511,7 +517,7 @@ describe('workstation repositories (any clone under a repoRoot)', () => {
     const { repo, notes } = root();
     h = await startHarness({}, {}, repo);
     const adapter = h.runner.chat.deps.adapters.get('mock') as unknown as {
-      start(i: { readDirs?: string[] }): Promise<unknown>;
+      start(i: { readDirs?: string[]; prompt?: string }): Promise<unknown>;
     };
     const seen: string[] = [];
     const start = adapter.start.bind(adapter);

@@ -54,10 +54,12 @@ describe('T5: the agent gets origin base as a sha', () => {
     });
     const { ended } = await h!.runShift({ stage: 'build' });
     expect(ended.outcome).toBe('reported');
-    const md = adapter.instructions[0] as string;
+    // the base commit is a per-shift note: it opens the first message, never the instruction block
+    const md = adapter.inputs[0]?.prompt as string;
     const o = originMain(h!);
     expect(noteOf(md)).toBe(o);
     expect(md).toContain(`git diff ${o}...HEAD`);
+    expect(adapter.instructions[0]).not.toContain(o);
     expect(
       c.info.some((l) =>
         new RegExp(`TOY-1 shift .*: head ${o.slice(0, 7)} at start, base ${o.slice(0, 7)}$`).test(l),
@@ -80,7 +82,7 @@ describe('T5: the agent gets origin base as a sha', () => {
     ]);
     sh(h!.repo.clone, 'git', ['update-ref', '-m', 'fetch: fast-forward', 'refs/remotes/origin/main', forged]);
     await h!.runShift({ stage: 'build' });
-    const md = adapter.instructions[0] as string;
+    const md = adapter.inputs[0]?.prompt as string;
     expect(noteOf(md)).toBe(real);
     expect(md).not.toContain(forged);
   });
@@ -108,7 +110,7 @@ describe('T5: the agent gets origin base as a sha', () => {
     );
     h!.runner.supervisor.resumePersisted();
     await h!.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 30_000);
-    expect(noteOf(adapter.instructions.at(-1) as string)).toBe(first);
+    expect(noteOf(adapter.inputs.at(-1)?.prompt as string)).toBe(first);
   });
 });
 

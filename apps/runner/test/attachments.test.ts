@@ -644,11 +644,13 @@ describe('in a BA chat and in card shifts', () => {
     expect(seen.png?.equals(PNG)).toBe(true);
     if (process.platform !== 'win32') expect((seen.mode as number) & 0o222).toBe(0);
     expect(existsSync(join(dir, 'screen.png'))).toBe(false); // cleaned after the shift
-    // outside the worktree, readable by the agent's file tools, and in the instructions
+    // outside the worktree, readable by the agent's file tools, and listed in the first message (a per-shift note)
     expect(dir.startsWith(input?.cwd as string)).toBe(false);
     expect(seen.dirs).toEqual([dir]); // the claude adapter adds it as a read folder
-    expect(input?.instructionsMarkdown).toContain('# Attachments of this card');
-    expect(input?.instructionsMarkdown).toContain(join(dir, 'SlideOutHistory.svg'));
+    expect(input?.prompt).toContain('# Attachments of this card');
+    expect(input?.prompt).toContain(join(dir, 'SlideOutHistory.svg'));
+    expect(input?.instructionsMarkdown).not.toContain('# Attachments of this card');
+    expect(input?.instructionsMarkdown).not.toContain(join(dir, 'SlideOutHistory.svg'));
     // asked for as this shift
     expect(asked).toContain(`/api/runner/attachments/${id1}?shift=${shiftId}`);
   });

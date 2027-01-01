@@ -78,8 +78,11 @@ describe('card shift: organization vault and project vault', () => {
     const dirs = (seen.readDirs as string[]).filter((d) => /vault-(org|prj)$/.test(d));
     expect(dirs.map((d) => d.split('/').pop()).sort()).toEqual(['vault-org', 'vault-prj']);
     for (const d of dirs) expect(seen.addDirs).not.toContain(d);
-    expect(seen.instructionsMarkdown).toContain('Folders you can read');
-    for (const d of dirs) expect(seen.instructionsMarkdown).toContain(d);
+    // the folder list is a per-shift note in the first message; the vault rules stay in the instruction block
+    expect(seen.prompt).toContain('Folders you can read');
+    for (const d of dirs) expect(seen.prompt).toContain(d);
+    for (const d of dirs) expect(seen.instructionsMarkdown).not.toContain(d);
+    expect(seen.instructionsMarkdown).toContain('The knowledge vault is read-only for you');
     expect(seen.instructionsMarkdown).toContain('Rules of vault-org');
     expect(seen.instructionsMarkdown).toContain('Rules of vault-prj');
     expect(seen.instructionsMarkdown).toContain('Organization vault standing orders');
