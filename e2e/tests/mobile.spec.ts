@@ -203,8 +203,10 @@ test('create a card from the intake form (New card) on a phone', async () => {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   expect(await noHorizontalScroll(page)).toBe(true);
   await page.getByLabel(/^Title/).fill('Phone-made card');
-  const accept = await page.getByTestId('new-card-file-input').getAttribute('accept');
-  expect(accept).toContain('image/*');
+  // the picker offers exactly the kinds the server takes; photos from the camera stay possible (image/jpeg, image/png)
+  const accept = (await page.getByTestId('new-card-file-input').getAttribute('accept')) ?? '';
+  expect(accept.split(',')).toEqual(expect.arrayContaining(['image/jpeg', 'image/png']));
+  expect(accept).not.toMatch(/audio\/|video\//);
   await page.getByRole('button', { name: 'Save draft' }).tap();
   await expect
     .poll(async () => (await q<any>(`SELECT 1 FROM cards WHERE title='Phone-made card'`)).length)

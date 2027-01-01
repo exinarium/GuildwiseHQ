@@ -165,6 +165,8 @@ const config = defineConfig({
     { name: 'project-plan', testMatch: 'project-plan.spec.ts', dependencies: ['ceo-chat'] },
     // Bring in existing code (2.0 B6): its own user and paired mock runner with three sample clones under its own repo root.
     { name: 'bring-in-existing-code', testMatch: 'bring-in-existing-code.spec.ts', dependencies: ['auth'] },
+    // "I already have it as a web page" (APP-4 S2/S3): its own owner and a same-organization Admin; no runner needed.
+    { name: 'game-upload', testMatch: 'game-upload.spec.ts', dependencies: ['auth'] },
     { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
     // The CEO's configured name in server refusals, only for members; the setup checklist says "Add a computer".
     { name: 'ceo-name-refusals', testMatch: 'ceo-name-refusals.spec.ts', dependencies: ['auth'] },
