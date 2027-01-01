@@ -1,8 +1,8 @@
 import type { Ctx } from '../context.ts';
 import { rows } from '../db/sql.ts';
 import { enterServerStep } from './enter.ts';
+import { sendDueMessages, settleStaleSending, sweepJourneyContacts } from './messages.ts';
 import { settleJourneyReviewSteps } from './pr-review-step.ts';
-import { sendDueMessages, settleStaleSending } from './messages.ts';
 import { fireDueWaits, resolveFormWait } from './waits.ts';
 import { callDue } from './webhook-calls.ts';
 
@@ -50,5 +50,6 @@ export async function journeyTick(ctx: Ctx, only?: { projectId: string }): Promi
   await attempt('stale messages', () => settleStaleSending(ctx, pid));
   await attempt('due messages', () => sendDueMessages(ctx, pid));
   await attempt('review steps', () => settleJourneyReviewSteps(ctx, pid));
+  if (!pid) await attempt('stored contacts', () => sweepJourneyContacts(ctx));
   return n;
 }

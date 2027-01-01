@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { decryptFor } from '../src/auth/secrets.ts';
 import { FORM_START_CONTACT_PURPOSE } from '../src/commands/form-starts.ts';
-import { JOURNEY_CONTACT_PURPOSE } from '../src/journeys/messages.ts';
+import { JOURNEY_CONTACT_PURPOSE, sweepJourneyContacts } from '../src/journeys/messages.ts';
 import { q } from './helpers/db.ts';
 import { PNG, usePublicFormsWorld } from './helpers/public-forms.ts';
 import { ok, until } from './helpers/world.ts';
@@ -96,6 +96,41 @@ describe('the contact of a run started by a form', () => {
     expect(await q('SELECT 1 FROM journey_run_contacts WHERE instance_id=$1', [run.id])).toHaveLength(1);
     await ok(pf.api('POST', `/api/journey-instances/${run.id}/cancel`, {}));
     expect(await q('SELECT 1 FROM journey_run_contacts WHERE instance_id=$1', [run.id])).toHaveLength(0);
+  });
+
+  it('the sweep removes the contact of a long-stuck run, of an ended or missing run, and stale form start copies', async () => {
+    const stuck = (await startedRun(true)).run;
+    const fresh = (await startedRun(true)).run;
+    const ended = (await startedRun(true)).run;
+    const days = ctx().config.journeyMail.contactStuckDays;
+    const old = new Date(ctx().clock.now().getTime() - (days + 1) * 86_400_000);
+    await q(`UPDATE journey_instances SET status='stuck', updated_at=$2 WHERE id=$1`, [stuck.id, old]);
+    await q(`UPDATE journey_instances SET status='stuck', updated_at=now() WHERE id=$1`, [fresh.id]);
+    // a projector that missed the end (belt and braces) and an orphan of an instance that is gone
+    await q(`UPDATE journey_instances SET status='completed' WHERE id=$1`, [ended.id]);
+    const orphan = '00000000-0000-4000-8000-000000000abc';
+    const sample = (await q('SELECT * FROM journey_run_contacts WHERE instance_id=$1', [fresh.id]))[0] as any;
+    await q(
+      `INSERT INTO journey_run_contacts (instance_id, org_id, form_id, submission_id, data_enc, created_at)
+       VALUES ($1,$2,$3,$4,$5,now())`,
+      [orphan, sample.org_id, sample.form_id, sample.submission_id, sample.data_enc],
+    );
+    // a form start copy left on a started row, and one held for too long
+    const held = await q(
+      `UPDATE form_starts SET contact_enc='x', status='held', created_at=$1
+        WHERE submission_id=(SELECT submission_id FROM journey_run_contacts WHERE instance_id=$2) RETURNING submission_id`,
+      [old, stuck.id],
+    );
+    expect(held).toHaveLength(1);
+    expect(await sweepJourneyContacts(ctx())).toBeGreaterThanOrEqual(4);
+    const left = ((await q('SELECT instance_id FROM journey_run_contacts')) as any[]).map(
+      (r) => r.instance_id,
+    );
+    expect(left).toContain(fresh.id);
+    for (const gone of [stuck.id, ended.id, orphan]) expect(left).not.toContain(gone);
+    expect(await q('SELECT 1 FROM form_starts WHERE contact_enc IS NOT NULL')).toHaveLength(0);
+    // a second sweep has nothing to do
+    expect(await sweepJourneyContacts(ctx())).toBe(0);
   });
 
   it('is not kept for a journey without a Send a message step for this form', async () => {

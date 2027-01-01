@@ -11,12 +11,12 @@ import {
 import { assertNotOperatorId } from '../auth/operator.ts';
 import { orgRoleOf, type Who } from '../auth/org-context.ts';
 import { decryptFor } from '../auth/secrets.ts';
-import { conflict, notFound } from '../errors.ts';
 import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import { advanceIn, ev, loadDefinition, lockInstance, Refused } from '../commands/journey-runtime.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
+import { conflict, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import {
   JourneyMessageRenderError,
@@ -163,13 +163,18 @@ export async function renderFor(
   ctx: Ctx,
   db: Tx,
   msg: Row,
-): Promise<{ ok: true; r: RenderedJourneyMessage } | { ok: false; reason: 'no_address' | 'missing_answer' | 'no_reply_address' | 'mail_not_configured' }> {
+): Promise<
+  | { ok: true; r: RenderedJourneyMessage }
+  | { ok: false; reason: 'no_address' | 'missing_answer' | 'no_reply_address' | 'mail_not_configured' }
+> {
   const inst = (await one(db, 'SELECT * FROM journey_instances WHERE id=$1', [msg.instance_id])) as Row;
   const def = await loadDefinition(db, inst.journey_id, inst.journey_version);
   const step = def.steps.find((s) => s.id === msg.step_id) as JourneySendMessageStep | undefined;
-  const org = await one(db, 'SELECT name, reply_address, reply_address_verified_at FROM organizations WHERE id=$1', [
-    inst.org_id,
-  ]);
+  const org = await one(
+    db,
+    'SELECT name, reply_address, reply_address_verified_at FROM organizations WHERE id=$1',
+    [inst.org_id],
+  );
   const from = senderOf(ctx.config.mailFrom);
   if (!ctx.config.journeyMail.ready || !from) return { ok: false, reason: 'mail_not_configured' };
   if (!org?.reply_address || !org.reply_address_verified_at) return { ok: false, reason: 'no_reply_address' };
@@ -198,7 +203,12 @@ export async function renderFor(
 }
 
 /** A notice on the Desk for the project of the run (limit reached, a send that may have gone out). */
-function notice(inst: Row, subkind: 'journeyMessageLimit' | 'journeyMessageUnknown', title: string, body: string): AppendInput {
+function notice(
+  inst: Row,
+  subkind: 'journeyMessageLimit' | 'journeyMessageUnknown',
+  title: string,
+  body: string,
+): AppendInput {
   const deskItemId = randomUUID();
   return {
     streamId: streamId.desk(deskItemId),
@@ -241,20 +251,38 @@ async function limitReached(
   const l = ctx.config.journeyMail;
   const count = async (sql: string, args: unknown[]): Promise<number> =>
     Number((await one(tx, sql, args))?.n ?? 0);
-  if ((await count('SELECT count(*) AS n FROM journey_messages WHERE instance_id=$1 AND claimed_at IS NOT NULL', [msg.instance_id])) >= l.perRun)
+  if (
+    (await count(
+      'SELECT count(*) AS n FROM journey_messages WHERE instance_id=$1 AND claimed_at IS NOT NULL',
+      [msg.instance_id],
+    )) >= l.perRun
+  )
     return { limit: 'run', scope: msg.instance_id, from: new Date(0), until: null };
   const hour = windowStart(now, HOUR);
   if (
-    (await count('SELECT count(*) AS n FROM journey_messages WHERE journey_id=$1 AND claimed_at >= $2', [msg.journey_id, hour])) >=
-    l.perJourneyHour
+    (await count('SELECT count(*) AS n FROM journey_messages WHERE journey_id=$1 AND claimed_at >= $2', [
+      msg.journey_id,
+      hour,
+    ])) >= l.perJourneyHour
   )
-    return { limit: 'journey_hour', scope: msg.journey_id, from: hour, until: new Date(hour.getTime() + HOUR) };
+    return {
+      limit: 'journey_hour',
+      scope: msg.journey_id,
+      from: hour,
+      until: new Date(hour.getTime() + HOUR),
+    };
   const day = windowStart(now, DAY);
-  if ((await count('SELECT count(*) AS n FROM journey_messages WHERE org_id=$1 AND claimed_at >= $2', [msg.org_id, day])) >= l.perOrgDay)
+  if (
+    (await count('SELECT count(*) AS n FROM journey_messages WHERE org_id=$1 AND claimed_at >= $2', [
+      msg.org_id,
+      day,
+    ])) >= l.perOrgDay
+  )
     return { limit: 'org_day', scope: msg.org_id, from: day, until: new Date(day.getTime() + DAY) };
   if (
     l.serverPerHour > 0 &&
-    (await count('SELECT count(*) AS n FROM journey_messages WHERE claimed_at >= $1', [hour])) >= l.serverPerHour
+    (await count('SELECT count(*) AS n FROM journey_messages WHERE claimed_at >= $1', [hour])) >=
+      l.serverPerHour
   )
     return { limit: 'server_hour', scope: 'server', from: hour, until: new Date(hour.getTime() + HOUR) };
   return null;
@@ -302,9 +330,19 @@ const FAIL_TEXT: Record<string, string> = {
 };
 
 /** Fails a message that cannot go (no retry fixes it) and moves its step along `failed` when it still waits there. */
-async function failMessage(ctx: Ctx, tx: Tx, inst: Row, msg: Row, reason: keyof typeof FAIL_TEXT, extra: AppendInput[] = []) {
+async function failMessage(
+  ctx: Ctx,
+  tx: Tx,
+  inst: Row,
+  msg: Row,
+  reason: keyof typeof FAIL_TEXT,
+  extra: AppendInput[] = [],
+) {
   await ctx.store.append(
-    [ev(inst, { type: 'JourneyMessageFailed', payload: { messageId: msg.id, reason: reason as never } }), ...extra],
+    [
+      ev(inst, { type: 'JourneyMessageFailed', payload: { messageId: msg.id, reason: reason as never } }),
+      ...extra,
+    ],
     { tx },
   );
   const run = await stepRun(tx, inst.id, msg.visit);
@@ -365,7 +403,12 @@ async function claim(ctx: Ctx, messageId: string): Promise<Claimed | null> {
     }
     const tries = Number(msg.tries) + 1;
     await ctx.store.append(
-      [ev(inst, { type: 'JourneyMessageClaimed', payload: { messageId: msg.id, try: tries, at: now.toISOString() } })],
+      [
+        ev(inst, {
+          type: 'JourneyMessageClaimed',
+          payload: { messageId: msg.id, try: tries, at: now.toISOString() },
+        }),
+      ],
       { tx },
     );
     return { msg, mail: r.r.mail, maskedTo: maskAddress(r.r.mail.to), tries };
@@ -392,19 +435,25 @@ export function classifyMailError(err: unknown, tries: number): Outcome {
     (c === 'EENVELOPE' && code !== undefined && code >= 400 && code < 500);
   if (code !== undefined && code >= 500 && (c === 'EENVELOPE' || c === 'EMESSAGE'))
     return { kind: 'refused', ...smtp };
-  if (beforeHandover) return tries < MESSAGE_MAX_TRIES ? { kind: 'retry', ...smtp } : { kind: 'refused', ...smtp };
+  if (beforeHandover)
+    return tries < MESSAGE_MAX_TRIES ? { kind: 'retry', ...smtp } : { kind: 'refused', ...smtp };
   return { kind: 'unknown', ...smtp };
 }
 
 /** Tx 2: the relay's answer on the message and the step moves on. Nothing happens when it is no longer `sending`. */
 async function recordResult(ctx: Ctx, c: Claimed, out: Outcome): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
-    const msg = await one(tx, `SELECT * FROM journey_messages WHERE id=$1 AND status='sending' FOR UPDATE`, [c.msg.id]);
+    const msg = await one(tx, `SELECT * FROM journey_messages WHERE id=$1 AND status='sending' FOR UPDATE`, [
+      c.msg.id,
+    ]);
     if (!msg) return;
-    const inst = (await one(tx, 'SELECT * FROM journey_instances WHERE id=$1 FOR UPDATE', [msg.instance_id])) as Row;
+    const inst = (await one(tx, 'SELECT * FROM journey_instances WHERE id=$1 FOR UPDATE', [
+      msg.instance_id,
+    ])) as Row;
     if (out.kind === 'retry') {
       const next = new Date(
-        ctx.clock.now().getTime() + (MESSAGE_RETRY_MS[Math.min(c.tries, MESSAGE_RETRY_MS.length) - 1] as number),
+        ctx.clock.now().getTime() +
+          (MESSAGE_RETRY_MS[Math.min(c.tries, MESSAGE_RETRY_MS.length) - 1] as number),
       );
       await ctx.store.append(
         [
@@ -520,6 +569,32 @@ export async function sendDueMessages(ctx: Ctx, projectId: string | null = null)
   return n;
 }
 
+/**
+ * Deletes stored contacts that should be gone: of a run that ended or no longer exists (belt and braces: the end
+ * projectors already delete it), of a run stuck for longer than `AOM_JOURNEY_CONTACT_STUCK_DAYS`, and the copy on a
+ * form start that is no longer waiting or was held for longer than that. Returns how many it removed.
+ */
+export async function sweepJourneyContacts(ctx: Ctx): Promise<number> {
+  const cutoff = new Date(ctx.clock.now().getTime() - ctx.config.journeyMail.contactStuckDays * 86_400_000);
+  const runs = await rows(
+    ctx.pool,
+    `DELETE FROM journey_run_contacts c
+      WHERE NOT EXISTS (SELECT 1 FROM journey_instances i WHERE i.id = c.instance_id)
+         OR EXISTS (SELECT 1 FROM journey_instances i WHERE i.id = c.instance_id
+                     AND (i.status IN ('completed','cancelled') OR (i.status = 'stuck' AND i.updated_at < $1)))
+      RETURNING c.instance_id`,
+    [cutoff],
+  );
+  const starts = await rows(
+    ctx.pool,
+    `UPDATE form_starts SET contact_enc = NULL
+      WHERE contact_enc IS NOT NULL AND (status IN ('started','discarded') OR (status = 'held' AND created_at < $1))
+      RETURNING submission_id`,
+    [cutoff],
+  );
+  return runs.length + starts.length;
+}
+
 /** Claims a restart cut off: `unknown`, one notice, the step moves on `failed`. Never a second send. */
 export async function settleStaleSending(ctx: Ctx, projectId: string | null = null): Promise<number> {
   const cutoff = new Date(ctx.clock.now().getTime() - STALE_SENDING_MS);
@@ -538,7 +613,9 @@ export async function settleStaleSending(ctx: Ctx, projectId: string | null = nu
         [s.id, cutoff],
       );
       if (!msg) return;
-      const inst = (await one(tx, 'SELECT * FROM journey_instances WHERE id=$1 FOR UPDATE', [msg.instance_id])) as Row;
+      const inst = (await one(tx, 'SELECT * FROM journey_instances WHERE id=$1 FOR UPDATE', [
+        msg.instance_id,
+      ])) as Row;
       await settleIn(ctx, tx, inst, msg, { kind: 'unknown' }, msg.masked_to, [
         notice(
           inst,
@@ -562,8 +639,11 @@ export async function stopMessagesIn(tx: Tx, ctx: Ctx, inst: Row): Promise<void>
   if (!open.length) return;
   const events: AppendInput[] = [];
   for (const m of open) {
-    events.push(ev(inst, { type: 'JourneyMessageStopped', payload: { messageId: m.id, reason: 'run_cancelled' } }));
-    if (m.desk_item_id) events.push(resolveDeskEvent(inst, m.desk_item_id, 'dismissed', 'The journey run was cancelled.'));
+    events.push(
+      ev(inst, { type: 'JourneyMessageStopped', payload: { messageId: m.id, reason: 'run_cancelled' } }),
+    );
+    if (m.desk_item_id)
+      events.push(resolveDeskEvent(inst, m.desk_item_id, 'dismissed', 'The journey run was cancelled.'));
   }
   await ctx.store.append(events, { tx });
 }
@@ -582,10 +662,11 @@ async function mayReview(db: Tx, userId: string, inst: Row, msg: Row): Promise<b
 }
 
 async function messageFor(db: Tx, who: Who, id: string, lock = false): Promise<{ msg: Row; inst: Row }> {
-  const msg = await one(db, `SELECT * FROM journey_messages WHERE id=$1 AND org_id=$2${lock ? ' FOR UPDATE' : ''}`, [
-    id,
-    who.orgId,
-  ]);
+  const msg = await one(
+    db,
+    `SELECT * FROM journey_messages WHERE id=$1 AND org_id=$2${lock ? ' FOR UPDATE' : ''}`,
+    [id, who.orgId],
+  );
   if (!msg) throw notFound();
   const inst = (await one(db, 'SELECT * FROM journey_instances WHERE id=$1', [msg.instance_id])) as Row;
   if (!(await mayReview(db, who.userId, inst, msg))) throw notFound();
@@ -608,7 +689,11 @@ export async function getJourneyMessage(ctx: Ctx, who: Who, id: string) {
     const { msg, inst } = await messageFor(tx, who, id);
     const def = await loadDefinition(tx, inst.journey_id, inst.journey_version);
     const step = def.steps.find((s) => s.id === msg.step_id);
-    const base = { ...stateOf(msg), stepLabel: step?.label ?? msg.step_id, canDecide: msg.status === 'review' };
+    const base = {
+      ...stateOf(msg),
+      stepLabel: step?.label ?? msg.step_id,
+      canDecide: msg.status === 'review',
+    };
     if (msg.status !== 'review') return { ...base, preview: null };
     const r = await renderFor(ctx, tx, msg);
     if (!r.ok) return { ...base, canDecide: false, preview: null, problem: r.reason };
@@ -638,7 +723,10 @@ export async function sendReviewedMessage(ctx: Ctx, who: Who, id: string, conten
     const r = await renderFor(ctx, tx, msg);
     if (!r.ok) throw conflict('message_not_sendable', FAIL_TEXT[r.reason] ?? 'The message cannot be sent.');
     if (r.r.hash !== contentHash)
-      throw conflict('message_changed', 'The message changed since you read it. Read it again before you send it.');
+      throw conflict(
+        'message_changed',
+        'The message changed since you read it. Read it again before you send it.',
+      );
     const events: AppendInput[] = [
       ev(inst, { type: 'JourneyMessageApproved', payload: { messageId: msg.id, by: who.userId } }),
     ];
@@ -659,9 +747,14 @@ export async function stopReviewedMessage(ctx: Ctx, who: Who, id: string) {
     await assertNotOperatorId(tx, who.userId);
     const { msg } = await messageFor(tx, who, id, true);
     if (!['review', 'queued', 'held'].includes(msg.status)) return stateOf(msg);
-    const inst = (await one(tx, 'SELECT * FROM journey_instances WHERE id=$1 FOR UPDATE', [msg.instance_id])) as Row;
+    const inst = (await one(tx, 'SELECT * FROM journey_instances WHERE id=$1 FOR UPDATE', [
+      msg.instance_id,
+    ])) as Row;
     const events: AppendInput[] = [
-      ev(inst, { type: 'JourneyMessageStopped', payload: { messageId: msg.id, by: who.userId, reason: 'person' } }),
+      ev(inst, {
+        type: 'JourneyMessageStopped',
+        payload: { messageId: msg.id, by: who.userId, reason: 'person' },
+      }),
     ];
     if (msg.desk_item_id)
       events.push(resolveDeskEvent(inst, msg.desk_item_id, 'rejected', 'Message not sent.', who.userId));
