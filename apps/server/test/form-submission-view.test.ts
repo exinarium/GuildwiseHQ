@@ -18,6 +18,10 @@ import { ok, until } from './helpers/world.ts';
 const pf = usePublicFormsWorld({
   AOM_FORMS_IP_SUBMITS_PER_HOUR: '1000',
   AOM_FORMS_IP_SUBMIT_BURST: '1000',
+  AOM_FORMS_IP_PER_MIN: '10000',
+  AOM_FORMS_IP_BURST: '10000',
+  AOM_FORMS_FORM_SUBMITS_PER_MIN: '10000',
+  AOM_FORMS_FORM_SUBMIT_BURST: '10000',
   AOM_FORMS_STARTS_PER_FORM_PER_HOUR: '1000',
   AOM_SUBMISSION_VIEW_PER_USER_PER_MIN: '1000',
 });
@@ -532,5 +536,56 @@ describe('the agent copy routes', () => {
     const before = reader.opens;
     expect(reader.opens).toBe(before);
     expect((await openings(g.instanceId)).some((o) => o.action === 'agent_copy')).toBe(false);
+  });
+});
+
+describe('a journey that needs the virus check', () => {
+  it('warns while the storage computer has no scanner on, and not without the requirement', async () => {
+    await setup();
+    const { formId } = await pf.published(pf.definition('Scan form'));
+    const make = async (requires?: unknown) =>
+      (
+        await ok<any>(
+          pf.api('POST', '/api/journeys', {
+            projectId: pf.w.projectId,
+            definition: {
+              name: 'Scan',
+              recordType: 'client',
+              firstStepId: 'apply',
+              ...(requires ? { requires } : {}),
+              steps: [
+                {
+                  kind: 'wait',
+                  id: 'apply',
+                  label: 'apply',
+                  waitFor: { kind: 'form', formId, purpose: 'answers', send: { via: 'desk' } },
+                  duration: { amount: 2, unit: 'days' },
+                  onTimeout: { action: 'escalate' },
+                },
+              ],
+              handoffs: [],
+            },
+          }),
+          201,
+        )
+      ).id as string;
+    const plain = await make();
+    const needs = await make({ uploadScan: true });
+    expect((await ok<any>(pf.api('GET', `/api/journeys/${plain}`))).warnings).toEqual([]);
+    const j = await ok<any>(pf.api('GET', `/api/journeys/${needs}`));
+    expect(j.definition.requires).toEqual({ uploadScan: true });
+    expect(j.warnings).toEqual([{ code: 'upload_scan_off', formId, connectionId: pf.connectionId }]);
+    await q(
+      `INSERT INTO storage_connection_health (connection_id, state, checked_at, scan_state) VALUES ($1,'connected',now(),'on')
+       ON CONFLICT (connection_id) DO UPDATE SET scan_state='on'`,
+      [pf.connectionId],
+    );
+    try {
+      expect((await ok<any>(pf.api('GET', `/api/journeys/${needs}`))).warnings).toEqual([]);
+    } finally {
+      await q(`UPDATE storage_connection_health SET scan_state=NULL WHERE connection_id=$1`, [
+        pf.connectionId,
+      ]);
+    }
   });
 });
