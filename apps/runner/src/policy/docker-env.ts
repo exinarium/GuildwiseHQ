@@ -66,6 +66,27 @@ export function daemonSocket(
   return null;
 }
 
+/** Why DevOps has no Docker here, in plain words; null when it has. */
+export const DOCKER_CEILING_OFF_REASON =
+  'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
+/** The computer was set up without Docker on purpose: never worded as a missing daemon. */
+export const DOCKER_SET_UP_WITHOUT_REASON = 'this computer was set up without Docker (Docker mode "none")';
+export const DOCKER_NO_DAEMON_REASON = 'no Docker daemon was found on this computer';
+
+/**
+ * Why Docker cannot be used on this computer: the ceiling is off, the computer was set up without Docker (mode "none"),
+ * or a mode that expects a daemon names no socket. Null when a daemon socket is known.
+ */
+export function dockerUnavailableFor(
+  policy: Pick<Policy, 'docker'> & Partial<Pick<Policy, 'dockerHost'>> & { ceiling: { docker: boolean } },
+  uid: number | null,
+): string | null {
+  if (!policy.ceiling.docker) return DOCKER_CEILING_OFF_REASON;
+  if (policy.docker === 'none') return DOCKER_SET_UP_WITHOUT_REASON;
+  if (!daemonSocket(policy, uid)) return DOCKER_NO_DAEMON_REASON;
+  return null;
+}
+
 /** What `pingDockerDaemon` found: the daemon's version, or the cause of the failure in plain words. */
 export type DockerPing = { ok: true; version: string; socket: string } | { ok: false; cause: string };
 

@@ -11,7 +11,7 @@ import {
   writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import {
   ENV_LIMIT_CODE,
   envPortVariables,
@@ -24,7 +24,9 @@ import {
   RUN_WORKTREE_KEEP_HOURS,
   type RunDeclaredService,
   type RunDockerAccess,
+  isDockerCommand,
   type RunDockerOff,
+  type RunDockerPart,
   type RunEndReason,
   type RunExtendPayload,
   type RunHealth,
@@ -261,13 +263,10 @@ function linkUserSecrets(realHome: string, home: string): void {
 export const stepFailure = (s: Pick<StepState, 'startError' | 'exitCode'>): string =>
   s.startError ? `could not start: ${s.startError}` : `exit ${s.exitCode ?? '?'}`;
 
-const DOCKER_CMDS = new Set(['docker', 'docker-compose', 'podman', 'podman-compose']);
 /** The user-bus variables `systemd-run --user` needs and a sandboxed service must not inherit. */
 const SCOPE_ONLY_ENV = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
 const sandboxNote = (k: 'sandboxed' | 'docker' | 'off'): string =>
   k === 'sandboxed' ? '' : k === 'docker' ? ' (outside the private space: Docker)' : ' (no private space)';
-const isDockerCommand = (cmd: string[]): boolean =>
-  DOCKER_CMDS.has(basename(cmd[0] ?? '')) || (cmd[1] === 'compose' && basename(cmd[0] ?? '') === 'docker');
 
 /** The environment's Docker decision as reported; undefined for an environment saved by an older runner (reason unknown). */
 function dockerOf(env: EnvState): RunDockerAccess | undefined {
@@ -1052,7 +1051,7 @@ export class RunManager {
           step.finishedAt = Date.now();
           continue;
         }
-        this.checkDocker(env, st.cmd, false);
+        this.checkDocker(env, st.cmd, false, { kind: 'step', name: st.label ?? st.name });
         const cwd = this.cwdIn(src, st.cwd);
         env.activity = `running ${st.name}`;
         this.save(env);
@@ -1276,6 +1275,7 @@ export class RunManager {
       ...(env.rebaseConflictFiles ? { rebaseConflictFiles: env.rebaseConflictFiles.slice(0, 200) } : {}),
       ...(env.rebaseError ? { rebaseError: env.rebaseError } : {}),
       ...(dockerOf(env) ? { docker: dockerOf(env) } : {}),
+      ...(env.dockerRefused ? { dockerRefused: env.dockerRefused } : {}),
       ...(env.stopProblem ? { stopProblem: env.stopProblem } : {}),
       ...(env.state === 'queued' && env.waitingFor ? { waitingFor: env.waitingFor } : {}),
     };
@@ -1493,10 +1493,15 @@ export class RunManager {
     return hit;
   }
 
-  private checkDocker(env: EnvState, cmd: string[], flagged: boolean): void {
+  private checkDocker(env: EnvState, cmd: string[], flagged: boolean, part: RunDockerPart): void {
     if ((isDockerCommand(cmd) || flagged) && !env.allowDocker) {
       // an environment saved by an older runner has no reason: name both places
       const off: readonly RunDockerOff[] = env.dockerOff?.length ? env.dockerOff : ['project', 'ceiling'];
+      // the first refusal is what the run panel names (the part that needs Docker)
+      if (!env.dockerRefused) {
+        env.dockerRefused = { kind: part.kind, name: part.name.trim().slice(0, 120) || part.kind };
+        this.save(env);
+      }
       throw new Error(
         `this command uses Docker, which is not allowed here: ${runDockerOffText(off, cliHint)}. End with \`aom run fail --reason\` if it cannot run without it`,
       );
@@ -1959,7 +1964,7 @@ export class RunManager {
           error: `step "${p.name}" is still running; \`aom run step --name "${p.name}" --wait\` waits for it`,
         };
       const src = this.repoOf(env, p.repo);
-      this.checkDocker(env, p.cmd, false);
+      this.checkDocker(env, p.cmd, false, { kind: 'step', name: p.name });
       this.checkEnv(p.env);
       const cwd = this.cwdIn(src, p.cwd);
       const idx = step ? env.steps.indexOf(step) : env.steps.length;
@@ -2392,7 +2397,7 @@ export class RunManager {
     waitMs: number,
   ): Promise<{ svc?: ServiceState; error?: string }> {
     const src = this.repoOf(env, def.repoId);
-    this.checkDocker(env, def.cmd, def.docker);
+    this.checkDocker(env, def.cmd, def.docker, { kind: 'service', name: def.label ?? def.name });
     this.checkEnv(def.env);
     this.cwdIn(src, def.cwd);
     if (def.envFile) readEnvFile(def.envFile, this.forbiddenRoots(env)); // fails early with the reason
