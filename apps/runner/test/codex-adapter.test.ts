@@ -1752,6 +1752,23 @@ describe('codex in the runner harness sandbox: the adapter', () => {
     expect(harnessCliEnv(full).BASH_ENV).toBe('/h/bashenv.sh');
   });
 
+  it('GWP-922: Codex’s shell gets the JVM form of the proxy (JDK_JAVA_OPTIONS), also in an aom-only session', async () => {
+    const policyOf = (l: HarnessLaunch) =>
+      l.cmd.args.find((x) => x.startsWith('shell_environment_policy')) ?? '';
+    const r = harnessRig();
+    await drain(await r.adapter.start(shiftInput(r)));
+    await drain(await r.adapter.startChat(chatInput(r)));
+    expect(r.launches).toHaveLength(2);
+    for (const l of r.launches) {
+      const policy = policyOf(l);
+      expect(policy).toContain('JDK_JAVA_OPTIONS');
+      expect(policy).toContain('-Dhttps.proxyHost=127.0.0.1');
+      expect(policy).toContain('-Djdk.http.auth.tunneling.disabledSchemes=');
+      expect(policy).toContain('-Dhttp.nonProxyHosts=localhost|127.*|[::1]|0.0.0.0|[::0]');
+      expect(policy).not.toMatch(/proxyPassword|proxyUser/);
+    }
+  });
+
   it('GWP-444: runs a CEO shift in the harness box with the aom-only shim, in its scratch, no extra host', async () => {
     const r = harnessRig();
     await drain(

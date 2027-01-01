@@ -23,7 +23,8 @@ import {
 } from '../devops/home-secrets.ts';
 import { protectedGitPaths } from '../git/harden.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
-import { harnessMounts, type Mount, proxyEnv } from '../sandbox/harness-sandbox.ts';
+import { harnessMounts, type Mount } from '../sandbox/harness-sandbox.ts';
+import { withProxyEnv } from '../sandbox/java-proxy.ts';
 import { isModelApiHost } from './launch.ts';
 import { type MacProfileInput, macDevopsProfile, macScopedProfile } from './macos-profile.ts';
 
@@ -43,7 +44,7 @@ export function macBoxMissing(exists: (p: string) => boolean = existsSync): stri
   return exists(SANDBOX_EXEC) ? null : 'sandbox-exec is missing (macOS only)';
 }
 
-/** `sandbox-exec -f <profile> <bin> <args>`, with the proxy variables. */
+/** `sandbox-exec -f <profile> <bin> <args>`, with the proxy variables (also the JVM form). */
 export function macBoxCommand(
   profileFile: string,
   cmd: { bin: string; args: string[]; env: Record<string, string> },
@@ -52,7 +53,7 @@ export function macBoxCommand(
   return {
     bin: SANDBOX_EXEC,
     args: ['-f', profileFile, cmd.bin, ...cmd.args],
-    env: { ...cmd.env, ...proxyEnv(port) },
+    env: withProxyEnv(cmd.env, port),
   };
 }
 
