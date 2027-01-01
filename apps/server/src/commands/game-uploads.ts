@@ -17,6 +17,7 @@ import {
   GameUploadSummarySchema,
   gameRefusalSentence,
   type OrgRole,
+  safeGameName,
   summarizeGameScans,
 } from '@aom/shared';
 import { scanGamePart } from '@aom/shared/uploads/read';
@@ -132,7 +133,7 @@ export async function addGameUploadFile(
         partPath(rawPath, scan),
         bytes.byteLength,
         createHashHex(bytes),
-        JSON.stringify(scan),
+        storedJson(scan),
         scan.files.length > 0 ? bytes : null,
         now,
       ],
@@ -140,7 +141,7 @@ export async function addGameUploadFile(
     const row = await one(
       tx,
       'UPDATE game_uploads SET summary=$2, bytes=bytes+$3, updated_at=$4 WHERE id=$1 RETURNING *',
-      [uploadId, JSON.stringify(s.summary), bytes.byteLength, now],
+      [uploadId, storedJson(s.summary), bytes.byteLength, now],
     );
     return dto(tx, row as Record<string, any>);
   });
@@ -149,8 +150,24 @@ export async function addGameUploadFile(
 /** The stored name of a part: the checked path of its file, else the name as sent cut short (a string, never a path). */
 function partPath(rawPath: string, scan: GamePartScan): string {
   if (scan.kind === 'file' && scan.files[0]) return scan.files[0].path;
-  return [...rawPath].slice(0, 240).join('');
+  return [...safeGameName(rawPath)].slice(0, 240).join('');
 }
+
+/**
+ * JSON for a jsonb column: names, titles and references come from the upload, and jsonb refuses NUL and unpaired
+ * surrogates, so those become U+FFFD in every string (other characters are kept as they are).
+ */
+function storedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    typeof v === 'string'
+      ? v
+          .replaceAll(NUL, '�')
+          .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '�')
+      : v,
+  );
+}
+
+const NUL = String.fromCharCode(0);
 
 const createHashHex = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 

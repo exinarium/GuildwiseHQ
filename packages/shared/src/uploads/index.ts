@@ -346,6 +346,7 @@ export type GamePathCheck =
 export function checkGamePath(raw: string, limits: GameUploadLimits = GAME_UPLOAD_LIMITS): GamePathCheck {
   if (/^[/~]/.test(raw) || raw.startsWith('\\\\') || /^[A-Za-z]:/.test(raw))
     return { ok: false, code: 'path_absolute' };
+  if (hasUnpairedSurrogate(raw)) return { ok: false, code: 'path_bad_characters' };
   for (const ch of raw) {
     const c = ch.codePointAt(0) ?? 0;
     if (ch === '\\' || c < 0x20 || c === 0x7f) return { ok: false, code: 'path_bad_characters' };
@@ -368,10 +369,35 @@ export type GamePathClass =
   | { ok: true; path: string; folder: true }
   | { ok: false; code: GameRefusal; path: string; ext: string };
 
+/**
+ * A refused name made safe to show and to store: control characters (NUL included) and unpaired surrogates become
+ * U+FFFD, as neither text nor JSON in the database can hold them.
+ */
+export function safeGameName(raw: string): string {
+  let out = '';
+  for (const ch of raw) {
+    // a string iterator yields a pair as one character and an unpaired surrogate on its own
+    const c = ch.codePointAt(0) ?? 0;
+    out += c < 0x20 || c === 0x7f || (c >= 0xd800 && c <= 0xdfff) ? '�' : ch;
+  }
+  return out;
+}
+
+const hasUnpairedSurrogate = (s: string): boolean => {
+  for (const ch of s) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 0xd800 && c <= 0xdfff) return true;
+  }
+  return false;
+};
+
 /** Name checks, then the `.git`, system and hidden rules, then the type by extension (3.4). No bytes needed. */
 export function classifyGamePath(raw: string, limits: GameUploadLimits = GAME_UPLOAD_LIMITS): GamePathClass {
   const p = checkGamePath(raw, limits);
-  if (!p.ok) return { ok: false, code: p.code, path: raw, ext: gameExtension(raw) };
+  if (!p.ok) {
+    const shown = safeGameName(raw);
+    return { ok: false, code: p.code, path: shown, ext: gameExtension(shown) };
+  }
   const ext = gameExtension(p.path);
   if (p.segments.some((s) => s.toLowerCase() === '.git'))
     return { ok: false, code: 'git_folder', path: p.path, ext };

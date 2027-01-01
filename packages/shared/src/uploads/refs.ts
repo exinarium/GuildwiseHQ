@@ -81,10 +81,12 @@ function add(found: Found, dir: readonly string[], raw: string, kind: GameExtern
   found.refs.push(resolveRef(dir, clean) ?? clean);
 }
 
-const TAG = /<(script|link|img|audio|video|source|a|object|iframe|embed)\b([^>]{0,4000})>/gi;
+// Each pattern's bounded runs stop at the character that begins its next possible match (`<` for a tag, `(` for
+// `url(`), so a failed try never scans past the next start and a whole file is read in linear time.
+const TAG = /<(script|link|img|audio|video|source|a|object|iframe|embed)\b([^<>]{0,4000})>/gi;
 const ATTR =
-  /(?:^|\s)(src|href|poster|data)\s*=\s*(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^\s"'>]{1,2000}))/gi;
-const URL_FN = /url\(\s*(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^)"'\s]{0,2000}))\s*\)/gi;
+  /(?:^|\s)(src|href|poster|data)\s{0,20}=\s{0,20}(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^\s"'>]{1,2000}))/gi;
+const URL_FN = /url\(\s{0,20}(?:"([^"(]{0,2000})"|'([^'(]{0,2000})'|([^()"'\s]{0,2000}))\s{0,20}\)/gi;
 const SAVES = /\b(localStorage|indexedDB)\b/;
 
 function tagKind(tag: string, attrs: string, value: string): GameExternalKind {
@@ -125,12 +127,12 @@ export function scanHtml(
     }
   }
   scanUrls(found, text, dir);
-  const title = /<title[^>]{0,200}>([^<]{0,500})<\/title>/i.exec(text)?.[1]?.trim() || null;
+  const title = /<title[^<>]{0,200}>([^<]{0,500})<\/title>/i.exec(text)?.[1]?.trim() || null;
   return {
     ...found,
     page: {
       title,
-      viewport: /<meta\b[^>]{0,500}name\s*=\s*["']?viewport/i.test(text),
+      viewport: /<meta\b[^<>]{0,500}name\s{0,20}=\s{0,20}["']?viewport/i.test(text),
       canvas: /<canvas\b/i.test(text),
     },
     saves: SAVES.test(text),
@@ -140,7 +142,7 @@ export function scanHtml(
 export function scanCss(text: string, dir: readonly string[]): Found {
   const found: Found = { refs: [], external: [] };
   scanUrls(found, text, dir);
-  for (const m of text.matchAll(/@import\s+(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi))
+  for (const m of text.matchAll(/@import\s{1,20}(?:"([^"]{0,2000})"|'([^']{0,2000})')/gi))
     add(found, dir, m[1] ?? m[2] ?? '', 'style');
   return found;
 }
@@ -154,11 +156,13 @@ export function scanJs(
 ): Found & { looseRefs: string[]; saves: boolean } {
   const found: Found = { refs: [], external: [] };
   const explicit = new Set<string>();
+  // `import "x"` and `... from "x"` as two patterns: no run of names before `from` to scan back and forth over.
   for (const m of text.matchAll(
-    /\bimport\s{0,20}(?:[\w*{}\s,]{0,500}from\s{0,20})?["']([^"'\n]{1,2000})["']/g,
+    /\bimport\s{0,20}["']([^"'\n]{1,2000})["']|(?<=[\w$}*][ \t\r\n]{0,20})\bfrom\s{0,20}["']([^"'\n]{1,2000})["']/g,
   )) {
-    explicit.add(m[1] ?? '');
-    add(found, dir, m[1] ?? '', 'script');
+    const v = m[1] ?? m[2] ?? '';
+    explicit.add(v);
+    add(found, dir, v, 'script');
   }
   for (const m of text.matchAll(/\bfetch\(\s{0,20}["'`]([^"'`\n]{1,2000})["'`]/g)) {
     explicit.add(m[1] ?? '');

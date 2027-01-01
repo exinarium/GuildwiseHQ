@@ -186,13 +186,19 @@ function centralDirectory(b: Uint8Array, limits: GameUploadLimits): { entries: E
 }
 
 /** Two entries whose data share bytes (the overlapping-entry zip bomb), or data that runs into the directory. */
-function overlaps(entries: Entry[], cdOffset: number): boolean {
+function overlaps(b: Uint8Array, entries: Entry[], cdOffset: number): boolean {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const sorted = [...entries].sort((a, b) => a.offset - b.offset);
   for (let i = 0; i < sorted.length; i++) {
     const a = sorted[i] as Entry;
     const next = sorted[i + 1]?.offset ?? cdOffset;
     if (sorted[i + 1] && a.offset === next) return true;
-    if (a.offset + 30 + a.nameLength + a.compressedSize > next) return true;
+    // The data starts after the local header's own name and extra field, which may differ from the directory's.
+    const header =
+      a.offset + 30 <= b.byteLength
+        ? 30 + v.getUint16(a.offset + 26, true) + v.getUint16(a.offset + 28, true)
+        : 30 + a.nameLength;
+    if (a.offset + header + a.compressedSize > next) return true;
   }
   return false;
 }
@@ -250,7 +256,7 @@ function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
     }
     accepted.push({ entry: e, path: c.path });
   }
-  if (overlaps(cd.entries, cd.cdOffset)) return { ok: false, reason: 'zip_overlap' };
+  if (overlaps(b, cd.entries, cd.cdOffset)) return { ok: false, reason: 'zip_overlap' };
 
   // Pass 2: unpack the accepted entries one by one, capped.
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -269,33 +275,24 @@ function readZip(b: Uint8Array, limits: GameUploadLimits): GamePartResult {
         : cap === limits.maxFileBytes && limits.maxFileBytes <= ratioCap
           ? 'entry_too_large'
           : 'entry_ratio';
+    if (e.method === 0 && e.compressedSize !== e.size) return { ok: false, reason: 'zip_size_lie' };
+    // An entry that says it is too large is left out (or ends the upload) without unpacking a byte of it.
+    if (e.size > cap) {
+      const r = capReason();
+      if (r === 'expanded_too_large') return { ok: false, reason: r };
+      scan.leftOut.push({ path, reason: r as GameFileRefusal });
+      continue;
+    }
     let data: Uint8Array;
-    if (e.method === 0) {
-      if (e.compressedSize !== e.size) return { ok: false, reason: 'zip_size_lie' };
-      data = packed;
-      if (data.byteLength > cap) {
-        const r = capReason();
-        if (r === 'expanded_too_large') return { ok: false, reason: r };
-        scan.leftOut.push({ path, reason: r as GameFileRefusal });
-        continue;
-      }
-    } else {
+    if (e.method === 0) data = packed;
+    else {
+      // Unpacking stops one byte past the size the entry states: more is a lie, found at the cost of that size only.
       try {
-        data = inflateRawSync(packed, { maxOutputLength: cap + 1 });
+        data = inflateRawSync(packed, { maxOutputLength: e.size + 1 });
       } catch (err) {
-        if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE' || err instanceof RangeError) {
-          const r = capReason();
-          if (r === 'expanded_too_large') return { ok: false, reason: r };
-          scan.leftOut.push({ path, reason: r as GameFileRefusal });
-          continue;
-        }
+        if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE' || err instanceof RangeError)
+          return { ok: false, reason: 'zip_size_lie' };
         return { ok: false, reason: 'zip_unreadable' };
-      }
-      if (data.byteLength > cap) {
-        const r = capReason();
-        if (r === 'expanded_too_large') return { ok: false, reason: r };
-        scan.leftOut.push({ path, reason: r as GameFileRefusal });
-        continue;
       }
     }
     if (data.byteLength !== e.size) return { ok: false, reason: 'zip_size_lie' };

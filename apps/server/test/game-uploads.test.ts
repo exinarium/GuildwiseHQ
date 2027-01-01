@@ -8,6 +8,7 @@ import {
   isPartRefusal,
   THREATS,
 } from '../../../packages/shared/test/helpers/game-fixtures.ts';
+import { makeZip } from '../../../packages/shared/test/helpers/zip.ts';
 import { pruneGameUploads } from '../src/commands/game-uploads.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { createTestApp, ORIGIN, type TestApp, uniqueEmail } from './helpers/app.ts';
@@ -118,6 +119,30 @@ describe('game uploads', () => {
     ]);
     const [part] = await qa('SELECT data FROM game_upload_parts WHERE upload_id=$1', [id]);
     expect(part.data).toBeNull();
+  });
+
+  it('leaves out a name with a NUL in it with its sentence, as a loose file and inside a zip', async () => {
+    const id = await newUpload();
+    const loose = await send(id, 'a\u0000.html', new TextEncoder().encode('<p>x</p>'));
+    expect(loose.statusCode, loose.body).toBe(200);
+    const zip = makeZip([
+      { name: 'index.html', data: '<title>x</title>' },
+      { name: 'b\u0000.png', data: 'x' },
+    ]);
+    const r = await send(id, 'game.zip', zip);
+    expect(r.statusCode, r.body).toBe(200);
+    expect(r.json().summary.leftOut).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'a�.html',
+          reason: 'path_bad_characters',
+          sentence: GAME_REFUSALS.path_bad_characters.sentence({ path: 'a�.html', ext: 'html' }),
+        }),
+        expect.objectContaining({ path: 'b�.png', reason: 'path_bad_characters' }),
+      ]),
+    );
+    const parts = await qa('SELECT path FROM game_upload_parts WHERE upload_id=$1 ORDER BY n', [id]);
+    expect(parts.map((p) => p.path)).toEqual(['a�.html', 'game.zip']);
   });
 
   it('answers 404 to anyone but the uploader, an Admin of the same organization included', async () => {

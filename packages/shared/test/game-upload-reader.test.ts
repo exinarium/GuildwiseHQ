@@ -13,8 +13,10 @@ import {
   type GameRefusal,
   gameExtension,
   gameRefusalSentence,
+  safeGameName,
 } from '../src/uploads/index.ts';
 import { readGameUpload, scanGamePart } from '../src/uploads/read.ts';
+import { scanCss, scanHtml, scanJs } from '../src/uploads/refs.ts';
 import {
   DISK_MARKER,
   EXAMPLE_GAME,
@@ -209,5 +211,97 @@ describe('names and contents', () => {
     const start = performance.now();
     await readGameUpload([{ path: 'index.html', bytes: new TextEncoder().encode(page) }]);
     expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  // Each text repeats the start of a pattern with no end, the shape that makes a pattern scan back and forth.
+  const MB = 1024 * 1024;
+  it.each([
+    ['page of unclosed tags', () => scanHtml('<a'.repeat(2 * MB), [])],
+    ['page of unclosed titles', () => scanHtml('<title'.repeat(MB / 2), [])],
+    ['page of unclosed meta tags', () => scanHtml('<meta name'.repeat(MB / 4), [])],
+    ['style sheet of nested url(', () => scanCss('url('.repeat(MB), [])],
+    ['style sheet of url( and spaces', () => scanCss(`url(${' '.repeat(4 * MB)}x`, [])],
+    ['style sheet of unclosed imports', () => scanCss('@import '.repeat(MB / 2), [])],
+    ['script of bare imports', () => scanJs('import '.repeat(MB / 2), [])],
+    ['script of names before from', () => scanJs(`import ${'a, '.repeat(MB)}`, [])],
+    ['script of unclosed fetches', () => scanJs('fetch("'.repeat(MB / 2), [])],
+  ])('scans a %s of several MB in linear time', (_name, scan) => {
+    const start = performance.now();
+    scan();
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it('still finds the usual references', () => {
+    expect(scanHtml('<img alt="cow" src="img/cow.png"><title>Farm</title>', []).refs).toEqual([
+      'img/cow.png',
+    ]);
+    expect(scanCss('body{background:url( "bg.png" )} @import "more.css";', []).refs).toEqual([
+      'bg.png',
+      'more.css',
+    ]);
+    expect(
+      scanJs('import "./a.js";\nimport { b, c } from "./b.js";\nexport * from \'./c.js\';', []).refs,
+    ).toEqual(['a.js', 'b.js', 'c.js']);
+  });
+});
+
+describe('control characters in names', () => {
+  it('refuses a NUL or an unpaired surrogate in a name', () => {
+    expect(checkGamePath('a\u0000.html')).toEqual({ ok: false, code: 'path_bad_characters' });
+    expect(checkGamePath('a\ud800.html')).toEqual({ ok: false, code: 'path_bad_characters' });
+  });
+
+  it('shows and keeps a refused name with U+FFFD in place of those characters', async () => {
+    expect(safeGameName('a\u0000b\u001f\u007f\ud800.html')).toBe('a�b���.html');
+    expect(safeGameName('ok 🐮 name.png')).toBe('ok 🐮 name.png');
+    const loose = await scanGamePart({ path: 'a\u0000.html', bytes: new TextEncoder().encode('<p>x</p>') });
+    expect(loose.ok && loose.scan.leftOut).toEqual([{ path: 'a�.html', reason: 'path_bad_characters' }]);
+    const zip = makeZip([
+      { name: 'index.html', data: '<title>x</title>' },
+      { name: 'b\u0000.png', data: 'x' },
+    ]);
+    const zipped = await readGameUpload([{ path: 'game.zip', bytes: zip }]);
+    expect(zipped.summary?.leftOut).toEqual([
+      expect.objectContaining({
+        path: 'b�.png',
+        reason: 'path_bad_characters',
+        sentence: gameRefusalSentence('path_bad_characters', { path: 'b�.png', ext: 'png' }),
+      }),
+    ]);
+    expect(JSON.stringify(zipped.summary)).not.toContain('\\u0000');
+  });
+});
+
+describe('zip bombs', () => {
+  it('stops unpacking at the stated size: a bomb that says it is small is a size lie', async () => {
+    const bomb = makeZip([{ name: 'bomb.txt', data: new Uint8Array(8 * 1024 * 1024), declaredSize: 10 }]);
+    expect(await scanGamePart({ path: 'game.zip', bytes: bomb })).toEqual({
+      ok: false,
+      reason: 'zip_size_lie',
+    });
+  });
+
+  it('leaves out an entry that says it is too large without unpacking it', async () => {
+    // a size over every cap with data that would not even unpack: only the stated size is looked at
+    const zip = makeZip([
+      { name: 'index.html', data: '<title>x</title>' },
+      { name: 'big.txt', data: 'x', declaredSize: 0xfffffff0 },
+    ]);
+    const r = await scanGamePart({ path: 'game.zip', bytes: zip });
+    expect(r.ok && r.scan.leftOut.map((l) => l.path)).toEqual(['big.txt']);
+    expect(r.ok && r.scan.expandedBytes).toBe('<title>x</title>'.length);
+  });
+
+  it('counts the local extra field when it checks for overlapping entries', async () => {
+    const zip = makeZip([
+      { name: 'a.txt', data: 'aaaa', method: 0 },
+      { name: 'b.txt', data: 'bbbb', method: 0 },
+    ]);
+    // the first local header claims an extra field that runs into the second entry
+    new DataView(zip.buffer, zip.byteOffset).setUint16(28, 8, true);
+    expect(await scanGamePart({ path: 'game.zip', bytes: zip })).toEqual({
+      ok: false,
+      reason: 'zip_overlap',
+    });
   });
 });
