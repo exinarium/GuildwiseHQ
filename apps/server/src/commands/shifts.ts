@@ -77,7 +77,6 @@ import { baFinalizeEvents } from './ba-finalize.ts';
 import { applyBaTaskReport, endBaTaskShift } from './ba-tasks.ts';
 import { checkBriefNote } from './brief-check.ts';
 import { cancelCardIn, cardView, workflowView } from './cards.ts';
-import { rejectGameFilesForCard } from './game-files.ts';
 import { markAccountOut } from './claude-accounts.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
@@ -108,6 +107,7 @@ import { runtimeRefusalOf } from './devops-refusal.ts';
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
+import { rejectGameFilesForCard } from './game-files.ts';
 import {
   handoffRefusalEvents,
   passedAfterOverloadNote,
@@ -2121,7 +2121,9 @@ export async function applyShiftRejected(
   // The runner could not bring a person's game files in: the version is not added, with its plain reason, and the
   // card that was to bring them in is stopped (the person adds the files again).
   const filesRejected =
-    msg.reason === 'internal' ? await rejectGameFilesForCard(tx, card.id, msg.detail ?? '', ctx.clock.now()) : null;
+    msg.reason === 'internal'
+      ? await rejectGameFilesForCard(tx, card.id, msg.detail ?? '', ctx.clock.now())
+      : null;
   if (filesRejected) {
     const fresh = await one(tx, 'SELECT * FROM cards WHERE id=$1', [card.id]);
     if (fresh && filesRejected.userId && !['done', 'cancelled'].includes(fresh.status)) {

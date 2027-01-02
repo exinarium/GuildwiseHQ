@@ -10,8 +10,8 @@ import {
   compareGameFiles,
   compareToken,
   comparisonView,
-  GameFilesChangesSchema,
   type GameFileAddKind,
+  GameFilesChangesSchema,
   type GameFilesCompare,
   type GameFilesConfirmResult,
   type GameFilesDto,
@@ -42,9 +42,11 @@ type User = AuthSession['user'];
 export type GameFilesOrg = { id: string; role: OrgRole | null };
 
 export const GAME_FILES_GONE_MESSAGE = 'Your game files are no longer here. Add them again.';
-export const GAME_FILES_CHANGED_MESSAGE = 'Your game changed since this list was made. Look at the list again.';
+export const GAME_FILES_CHANGED_MESSAGE =
+  'Your game changed since this list was made. Look at the list again.';
 export const GAME_FILES_BUSY_MESSAGE = 'Your last files are still being added.';
-export const GAME_FILES_NOTHING_MESSAGE = 'Nothing new: these are the same files as last time. Nothing was sent.';
+export const GAME_FILES_NOTHING_MESSAGE =
+  'Nothing new: these are the same files as last time. Nothing was sent.';
 export const GAME_FILES_UPLOAD_CHANGED_MESSAGE = 'Your files changed on the way. Add them again.';
 
 /** Runner rejection details for the upload step: `game_files:<code>`. */
@@ -60,10 +62,16 @@ const Manifest = z.array(LineFileSchema);
 
 /** Version 1 of the line, written where the first commit of a project made from an upload is recorded. */
 export async function recordFirstGameFiles(tx: Queryable, job: Row, sha: string, now: Date): Promise<void> {
-  const spec = job.spec as { upload?: { uploadId: string; files: { path: string; size: number; sha256: string }[] } };
+  const spec = job.spec as {
+    upload?: { uploadId: string; files: { path: string; size: number; sha256: string }[] };
+  };
   const u = spec?.upload;
   if (!u || !job.project_id) return;
-  const manifest: LineFile[] = u.files.map((f) => ({ path: `game/${f.path}`, sha256: f.sha256, size: f.size }));
+  const manifest: LineFile[] = u.files.map((f) => ({
+    path: `game/${f.path}`,
+    sha256: f.sha256,
+    size: f.size,
+  }));
   await exec(
     tx,
     `INSERT INTO game_file_versions (id, org_id, project_id, n, kind, upload_id, user_id, job_id, file_count, manifest,
@@ -138,7 +146,12 @@ function toDto(r: VersionRow & { by_name?: string | null; card_ref?: string | nu
  * started other projects). Cheap and idempotent.
  */
 export async function settleGameFileVersions(db: Queryable, now: Date, projectId?: string): Promise<number> {
-  const open = await rows<{ id: string; upload_id: string | null; status: string | null; landed_at: Date | null }>(
+  const open = await rows<{
+    id: string;
+    upload_id: string | null;
+    status: string | null;
+    landed_at: Date | null;
+  }>(
     db,
     `SELECT v.id, v.upload_id, c.status, c.landed_at FROM game_file_versions v LEFT JOIN cards c ON c.id = v.card_id
       WHERE v.state = 'adding' AND v.card_id IS NOT NULL ${projectId ? 'AND v.project_id = $1' : ''}`,
@@ -238,7 +251,11 @@ async function baseVersion(db: Queryable, projectId: string, forUpdate = false):
   return base;
 }
 
-function compute(kind: GameFileAddKind, base: VersionRow, up: { id: string; updatedAt: string; summary: GameUploadSummary }) {
+function compute(
+  kind: GameFileAddKind,
+  base: VersionRow,
+  up: { id: string; updatedAt: string; summary: GameUploadSummary },
+) {
   const manifest = Manifest.parse(base.manifest);
   const incoming = linePathsFor(kind, up.summary, linePrefixOf(manifest));
   const c = compareGameFiles(kind, manifest, incoming);
@@ -284,7 +301,10 @@ const KIND_WORDS: Record<GameFileAddKind, string> = {
 };
 
 /** The card's text: counts only, never a file name or file text. */
-export function gameFilesCardFields(kind: GameFileAddKind, counts: { added: number; changed: number; removed: number }) {
+export function gameFilesCardFields(
+  kind: GameFileAddKind,
+  counts: { added: number; changed: number; removed: number },
+) {
   return {
     context: `The person added ${KIND_WORDS[kind]}: ${counts.added} new, ${counts.changed} changed, ${counts.removed} taken out. The runner merges their files (under game/) into this card branch before the first build shift; the list of paths is in the attachment game-files-changes.md.`,
     requirements:
@@ -298,13 +318,23 @@ export function gameFilesCardFields(kind: GameFileAddKind, counts: { added: numb
   };
 }
 
-function changeList(kind: GameFileAddKind, put: { path: string; change: string }[], remove: string[]): string {
+function changeList(
+  kind: GameFileAddKind,
+  put: { path: string; change: string }[],
+  remove: string[],
+): string {
   const list = (title: string, xs: string[]) =>
     `## ${title} (${xs.length})\n\n${xs.length ? xs.map((x) => `- \`${x.replaceAll('`', "'")}\``).join('\n') : '(none)'}\n`;
   return [
     `# Game files: ${KIND_WORDS[kind]}\n`,
-    list('New', put.filter((f) => f.change === 'new').map((f) => f.path)),
-    list('Changed', put.filter((f) => f.change === 'changed').map((f) => f.path)),
+    list(
+      'New',
+      put.filter((f) => f.change === 'new').map((f) => f.path),
+    ),
+    list(
+      'Changed',
+      put.filter((f) => f.change === 'changed').map((f) => f.path),
+    ),
     ...(kind === 'replace' ? [list('Taken out', remove)] : []),
   ].join('\n');
 }
@@ -354,7 +384,8 @@ export async function confirmProjectGameFiles(
     const sent = new Set(body.removed);
     if (token !== body.token || sent.size !== shownRemove.size || [...sent].some((x) => !shownRemove.has(x)))
       throw conflict('list_changed', GAME_FILES_CHANGED_MESSAGE);
-    if (c.put.length === 0 && c.remove.length === 0) throw conflict('nothing_new', GAME_FILES_NOTHING_MESSAGE);
+    if (c.put.length === 0 && c.remove.length === 0)
+      throw conflict('nothing_new', GAME_FILES_NOTHING_MESSAGE);
 
     // The early wall: every part a new file comes from still holds the bytes it was checked with.
     const stored = await rows<{ n: number; path: string; size: number; sha256: string; scan: unknown }>(
@@ -451,10 +482,16 @@ export async function confirmProjectGameFiles(
     );
     const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [made.cardId]);
     if (card)
-      await addAttachmentIn(ctx, tx, card, { kind: 'user', userId: user.id }, {
-        name: 'game-files-changes.md',
-        bytes: Buffer.from(changeList(body.kind, c.put, c.remove), 'utf8'),
-      });
+      await addAttachmentIn(
+        ctx,
+        tx,
+        card,
+        { kind: 'user', userId: user.id },
+        {
+          name: 'game-files-changes.md',
+          bytes: Buffer.from(changeList(body.kind, c.put, c.remove), 'utf8'),
+        },
+      );
     await exec(tx, 'UPDATE game_file_versions SET card_id=$2 WHERE id=$1', [versionId, made.cardId]);
     const row = await one<VersionRow & { by_name: string | null; card_ref: string | null }>(
       tx,
@@ -501,7 +538,7 @@ export async function readGameFilesPartForShift(
     'SELECT card_id, upload_id, state, changes FROM game_file_versions WHERE id=$1',
     [versionId],
   );
-  if (!v || v.state !== 'adding' || !v.card_id) throw missing();
+  if (v?.state !== 'adding' || !v.card_id) throw missing();
   const shift = await one<{ card_id: string | null; workstation_id: string | null }>(
     db,
     'SELECT card_id, workstation_id FROM shifts WHERE id=$1',

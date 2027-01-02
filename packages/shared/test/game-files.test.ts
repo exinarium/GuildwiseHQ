@@ -32,7 +32,9 @@ describe('linePrefixOf', () => {
 describe('linePathsFor', () => {
   it('replace drops the upload top folder and puts the line top folder in front', () => {
     const got = linePathsFor('replace', { root: 'farm-v2', files: [sf('farm-v2/index.html', 'a')] }, 'farm');
-    expect(got).toEqual([{ path: 'game/farm/index.html', from: 'farm-v2/index.html', sha256: h('a'), size: 10 }]);
+    expect(got).toEqual([
+      { path: 'game/farm/index.html', from: 'farm-v2/index.html', sha256: h('a'), size: 10 },
+    ]);
   });
   it('replace with no line top folder and no upload top folder keeps the path under game/', () => {
     const got = linePathsFor('replace', { root: null, files: [sf('index.html', 'a')] }, '');
@@ -73,7 +75,11 @@ describe('compareGameFiles', () => {
   });
 
   it('add: two new files and one existing path give 2 new and 1 changed and never remove', () => {
-    const incoming = [lf('game/farm/cow.png', 'e'), lf('game/farm/moo.mp3', 'f'), lf('game/farm/sound.mp3', 'g')];
+    const incoming = [
+      lf('game/farm/cow.png', 'e'),
+      lf('game/farm/moo.mp3', 'f'),
+      lf('game/farm/sound.mp3', 'g'),
+    ];
     const c = compareGameFiles('add', first, incoming);
     expect(c.put.filter((f) => f.change === 'new')).toHaveLength(2);
     expect(c.put.filter((f) => f.change === 'changed').map((f) => f.path)).toEqual(['game/farm/sound.mp3']);
@@ -116,9 +122,11 @@ describe('compareGameFiles', () => {
 
 describe('nextManifest', () => {
   it('drops the removed files and puts the new and changed ones', () => {
-    const next = nextManifest(first, [lf('game/farm/game.js', 'd'), lf('game/farm/level2.png', 'e')], [
-      'game/farm/sound.mp3',
-    ]);
+    const next = nextManifest(
+      first,
+      [lf('game/farm/game.js', 'd'), lf('game/farm/level2.png', 'e')],
+      ['game/farm/sound.mp3'],
+    );
     expect(next).toEqual([
       lf('game/farm/game.js', 'd'),
       lf('game/farm/index.html', 'a'),

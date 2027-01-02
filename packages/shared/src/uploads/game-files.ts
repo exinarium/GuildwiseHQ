@@ -91,7 +91,14 @@ export type GameFilesConfirmResult = z.infer<typeof GameFilesConfirmResultSchema
 /** What the runner is asked to put in the line (stored on the version as `changes`, sent in the shift start). */
 export const GameFilesChangesSchema = z.strictObject({
   parts: z
-    .array(z.strictObject({ n: z.number().int().min(1), path: z.string(), size: z.number().int().min(0), sha256: SHA }))
+    .array(
+      z.strictObject({
+        n: z.number().int().min(1),
+        path: z.string(),
+        size: z.number().int().min(0),
+        sha256: SHA,
+      }),
+    )
     .max(2000),
   put: z
     .array(
@@ -192,7 +199,9 @@ export function nextManifest(
   put: readonly LineFile[],
   remove: readonly string[],
 ): LineFile[] {
-  const out = new Map(manifest.map((f) => [lineKey(f.path), { path: f.path, sha256: f.sha256, size: f.size }]));
+  const out = new Map(
+    manifest.map((f) => [lineKey(f.path), { path: f.path, sha256: f.sha256, size: f.size }]),
+  );
   for (const p of remove) out.delete(lineKey(p));
   for (const f of put) out.set(lineKey(f.path), { path: f.path, sha256: f.sha256, size: f.size });
   return [...out.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -227,7 +236,9 @@ export function comparisonView(
     kind,
     baseVersion,
     added: c.put.filter((f) => f.change === 'new').map((f) => ({ path: shownPath(f.path), size: f.size })),
-    changed: c.put.filter((f) => f.change === 'changed').map((f) => ({ path: shownPath(f.path), size: f.size })),
+    changed: c.put
+      .filter((f) => f.change === 'changed')
+      .map((f) => ({ path: shownPath(f.path), size: f.size })),
     removed: kind === 'replace' ? c.remove.map((p) => ({ path: shownPath(p) })) : [],
     unchanged: c.unchanged,
     nothing: c.put.length === 0 && c.remove.length === 0,
