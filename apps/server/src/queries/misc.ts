@@ -6,6 +6,7 @@ import {
   DISK_GUARD_CAPABILITY,
   detectForgeKind,
   effectiveSignOff,
+  isOrgManager,
   isOrgOperational,
   knownFailuresOf,
   LEGACY_CODE_V6_KEY,
@@ -230,12 +231,49 @@ export async function listProjects(
       )
     ).map((c) => [c.project_id as string, { open: c.open as number, blocked: c.blocked as number }]),
   );
+  const setups = await setupsFor(ctx, userId, r);
   return r.map((p) => ({
     ...toProjectDto(p, p.my_role),
     budget: budgets.get(p.id) as BudgetDto,
     cardCounts: counts.get(p.id) ?? { open: 0, blocked: 0 },
     ...(limits.has(p.id) ? { usageLimit: limits.get(p.id) } : {}),
+    ...(setups.has(p.id) ? { setup: setups.get(p.id) } : {}),
   }));
+}
+
+/**
+ * The setup job of each project row that is not done, in one query. The job id and whether it needs the person only for
+ * whoever may continue it (the rule of the bootstrap routes: its starter, or the organization's Owner and Admins);
+ * everyone else learns only that the project is being set up.
+ */
+export async function setupsFor(
+  ctx: Ctx,
+  userId: string,
+  projects: Row[],
+): Promise<Map<string, NonNullable<ProjectDto['setup']>>> {
+  const out = new Map<string, NonNullable<ProjectDto['setup']>>();
+  if (!projects.length) return out;
+  const jobs = await rows(
+    ctx.pool,
+    `SELECT j.id, j.project_id, j.org_id, j.started_by, j.state,
+            EXISTS (SELECT 1 FROM bootstrap_steps s
+                     WHERE s.job_id = j.id AND s.state = 'running' AND COALESCE(s.waiting_on_desk, 0) > 0) AS desk_wait
+       FROM bootstrap_jobs j
+      WHERE j.project_id = ANY($1::uuid[]) AND j.state <> 'done'`,
+    [projects.map((p) => p.id)],
+  );
+  const manager = new Map<string, boolean>();
+  for (const j of jobs) {
+    const orgId = j.org_id as string;
+    if (!manager.has(orgId))
+      manager.set(orgId, isOrgManager({ orgRole: await orgRoleOf(ctx.pool, userId, orgId) }));
+    const may = j.started_by === userId || manager.get(orgId) === true;
+    out.set(
+      j.project_id as string,
+      may ? { jobId: j.id as string, needsYou: j.state === 'failed' || j.desk_wait === true } : {},
+    );
+  }
+  return out;
 }
 
 /** The budget block (state, amounts for org members, the reset time) of each project row, one query per organization. */

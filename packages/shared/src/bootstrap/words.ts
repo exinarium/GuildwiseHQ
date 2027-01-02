@@ -43,6 +43,11 @@ export const BOOTSTRAP_WORDS = {
   runningTitle: (name: string) => `${name} is running`,
   openProject: 'Open the project',
   emptyStarter: 'Nothing to create: the repository starts empty.',
+  /** A project whose setup job is not done (the project pages, the projects list and the new-project offer). */
+  settingUp: 'Setting up',
+  setupNeedsYou: 'Setup needs you',
+  continueSetup: 'Continue the setup',
+  continueSetupTitle: (name: string) => `${name} is still being set up`,
 } as const;
 
 export function stepTitle(

@@ -3,8 +3,10 @@ import {
   BootstrapJobDtoSchema,
   type BootstrapJobState,
   type BootstrapStepKey,
+  type ProjectDto,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { z } from 'zod';
 import { get, post } from '../client.ts';
 
@@ -28,12 +30,49 @@ export function useBootstrapJob(jobId: string) {
 }
 
 /** The organization's jobs that are not done: Home shows the progress of each. */
-export function useOpenBootstrapJobs() {
+export function useOpenBootstrapJobs(opts?: { enabled?: boolean }) {
   return useQuery({
     queryKey: OPEN_BOOTSTRAP_KEY,
     queryFn: () => get('/bootstrap-jobs', z.array(BootstrapJobDtoSchema)),
     refetchInterval: 5_000,
+    enabled: opts?.enabled ?? true,
   });
+}
+
+/** A project whose setup job is not done, as the viewer may see it (see `ProjectDto.setup`). */
+export type ProjectSetup =
+  | { canContinue: false }
+  | { canContinue: true; jobId: string; needsYou: boolean; job?: BootstrapJobDto };
+
+/**
+ * The open setup of each of `projects` (null: none). The projects list says which projects have one; the open jobs
+ * (asked only when the viewer may continue one of them) add the live step detail and drop a job that is done since the
+ * list was read, at once, and then refresh both once.
+ */
+export function useProjectSetups(projects: readonly ProjectDto[]): (p: ProjectDto) => ProjectSetup | null {
+  const qc = useQueryClient();
+  const mine = projects.some((p) => p.setup?.jobId);
+  const open = useOpenBootstrapJobs({ enabled: mine });
+  const byProject = new Map((open.data ?? []).map((j) => [j.projectId, j]));
+  const stale = mine && open.isSuccess && projects.some((p) => p.setup?.jobId && !byProject.has(p.id));
+  useEffect(() => {
+    if (!stale) return;
+    qc.invalidateQueries({ queryKey: ['projects'] });
+    qc.invalidateQueries({ queryKey: OPEN_BOOTSTRAP_KEY });
+  }, [stale, qc]);
+  return (p) => {
+    const s = p.setup;
+    if (!s) return null;
+    if (!s.jobId) return { canContinue: false };
+    const job = byProject.get(p.id);
+    if (mine && open.isSuccess && !job) return null;
+    return {
+      canContinue: true,
+      jobId: s.jobId,
+      needsYou: job ? job.state === 'failed' || job.steps.some((st) => !!st.needsYou) : !!s.needsYou,
+      ...(job ? { job } : {}),
+    };
+  };
 }
 
 function useStepAction(jobId: string, action: 'retry' | 'skip') {
