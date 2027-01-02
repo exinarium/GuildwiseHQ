@@ -68,12 +68,14 @@ export async function budgetBlock(
  * own roles).
  */
 export async function staffingGap(env: ActionEnv, roleKey: string, projectId: string): Promise<boolean> {
-  const p = await one<{ workflow_key: string | null }>(
+  const p = await one<{ workflow_key: string | null; approved_crew: ApprovedCrew | null }>(
     env.ctx.pool,
-    `SELECT workflow_key FROM projects WHERE id=$1 AND org_id=$2 AND status='active'`,
+    `SELECT workflow_key, approved_crew FROM projects WHERE id=$1 AND org_id=$2 AND status='active'`,
     [projectId, env.orgId],
   );
   if (!p) return false;
+  // The owner's count wins: a role the owner set to 0 on the plan is not a gap.
+  if (approvedCount(p.approved_crew, roleKey) === 0) return false;
   const wf = getBuiltinWorkflow(p.workflow_key ?? 'code');
   if (!wf) return false;
   // docs on: the writer counts as needed (a project that never wants docs simply never cites a writer gap)
@@ -87,13 +89,52 @@ export async function staffingGap(env: ActionEnv, roleKey: string, projectId: st
   return Number(have?.n ?? 0) === 0;
 }
 
-/** The hire cites `gap:<role>` and the role is a staffing gap on every project of the hire. */
+/** `projects.approved_crew`, projected from `ProjectCrewApproved`. */
+export interface ApprovedCrew {
+  roles: Array<{ roleKey: string; count: number }>;
+  reusedAgentIds?: string[];
+  hiredAgentIds?: string[];
+}
+
+/** The owner's approved count of a role; null when the project has no recorded crew or the role is not in it. */
+export function approvedCount(crew: ApprovedCrew | null | undefined, roleKey: string): number | null {
+  const r = crew?.roles?.find((x) => x.roleKey === roleKey);
+  return r ? r.count : null;
+}
+
+/**
+ * How many people of `roleKey` the project still misses from the crew the owner approved: the approved count minus the
+ * active agents of the role who may work it (0 when no crew is recorded or it is complete).
+ */
+export async function planCrewShortfall(env: ActionEnv, roleKey: string, projectId: string): Promise<number> {
+  const p = await one<{ approved_crew: ApprovedCrew | null }>(
+    env.ctx.pool,
+    `SELECT approved_crew FROM projects WHERE id=$1 AND org_id=$2 AND status='active'`,
+    [projectId, env.orgId],
+  );
+  const want = approvedCount(p?.approved_crew, roleKey);
+  if (!want) return 0;
+  const have = await one<{ n: string }>(
+    env.ctx.pool,
+    `SELECT count(*)::text AS n FROM agents WHERE org_id=$1 AND role_key=$2 AND status='active'
+        AND (allowed_project_ids IS NULL OR $3::uuid = ANY(allowed_project_ids))`,
+    [env.orgId, roleKey, projectId],
+  );
+  return Math.max(0, want - Number(have?.n ?? 0));
+}
+
+/**
+ * The hire cites `gap:<role>` and on every project of the hire the role is a staffing gap, or the project still misses a
+ * person of the role from the crew the owner approved (a member retired, a setup hire failed).
+ */
 export async function hireFillsGap(
   env: ActionEnv,
   hire: { roleKey: string; projectIds: readonly string[] },
 ): Promise<boolean> {
   if (!env.evidence.includes(`gap:${hire.roleKey}`) || hire.projectIds.length === 0) return false;
-  for (const pid of hire.projectIds) if (!(await staffingGap(env, hire.roleKey, pid))) return false;
+  for (const pid of hire.projectIds)
+    if (!(await staffingGap(env, hire.roleKey, pid)) && (await planCrewShortfall(env, hire.roleKey, pid)) < 1)
+      return false;
   return true;
 }
 

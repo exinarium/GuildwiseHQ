@@ -67,7 +67,7 @@ describe('gap evidence', () => {
 
     const got = result(await hire('tester', 'Tia', ['gap:tester']));
     expect(got.status, JSON.stringify(got)).toBe('executed');
-    expect(got.message).toContain('nobody on the project had one');
+    expect(got.message).toContain('needs a tester the project did not have');
     const row = (await q(`SELECT evidence, result FROM ceo_actions WHERE id=$1`, [got.actionId]))[0]!;
     expect(JSON.stringify(row.evidence)).toContain('gap:tester');
     expect(row.result).toMatchObject({ planCrew: true, evidence: 'gap:tester' });

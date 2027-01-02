@@ -7,7 +7,7 @@ import type { Tx } from '../db/tx.ts';
 import { HttpError } from '../errors.ts';
 import { assertWithinLimit } from '../orgs/limits.ts';
 import { agentScope, hireAgentIn, nextFreeName } from './agents.ts';
-import { userActor } from './common.ts';
+import { projectScope, userActor } from './common.ts';
 
 /**
  * Who staffs each role of a new project: people already in the organization first (those who work on every project,
@@ -186,6 +186,27 @@ export async function staffProjectIn(
       hiredAgentIds.push(id);
     }
   }
+  // What the owner approved: later hires that only complete this crew stay outside the CEO's own hire limits.
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.project(req.projectId),
+        event: {
+          type: 'ProjectCrewApproved',
+          payload: {
+            projectId: req.projectId,
+            roles: req.roles.map((r) => ({ roleKey: r.roleKey, count: r.count })),
+            reusedAgentIds,
+            hiredAgentIds,
+            by: user.id,
+          },
+        },
+        actor: userActor(user.id),
+        scope: projectScope(org.id, req.projectId),
+      },
+    ],
+    { tx },
+  );
   return {
     workstationId: req.workstationId,
     agentIds: [...reusedAgentIds, ...hiredAgentIds],

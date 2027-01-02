@@ -854,6 +854,23 @@ export const projectEvents = [
   defineEvent('ProjectPaused', z.object({ projectId: Id, by: Id, reason: z.string().max(500).optional() })),
   /** An Owner or Admin lifted the manual pause: queued work continues where it left off. */
   defineEvent('ProjectResumed', z.object({ projectId: Id, by: Id })),
+  /**
+   * The setup staffed the project with the crew the owner approved on the plan: the count per role, who joined from the
+   * team and who was hired. Projected into `projects.approved_crew`. Hires that only complete this crew later do not
+   * count against the CEO's daily and total hire limits.
+   */
+  defineEvent(
+    'ProjectCrewApproved',
+    z.object({
+      projectId: Id,
+      roles: z.array(
+        z.object({ roleKey: z.string().min(1).max(40), count: z.number().int().min(0).max(20) }),
+      ),
+      reusedAgentIds: z.array(Id),
+      hiredAgentIds: z.array(Id),
+      by: Id,
+    }),
+  ),
   /** A member brought an archived project back. Closed cards stay closed and schedules stay disabled. */
   defineEvent('ProjectRestored', z.object({ projectId: Id, restoredBy: Id.optional() })),
   /**

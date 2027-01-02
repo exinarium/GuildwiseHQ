@@ -87,7 +87,9 @@ export async function userComputers(
 
 /** The shift limit in force on a connected computer; null when it is offline or has no limit. */
 export function computerShiftLimit(ctx: Ctx, workstationId: string): number | null {
-  const conn = ctx.services.runners.isOnline(workstationId) ? ctx.services.runners.get(workstationId) : undefined;
+  const conn = ctx.services.runners.isOnline(workstationId)
+    ? ctx.services.runners.get(workstationId)
+    : undefined;
   const n = conn?.maxShifts;
   return n === undefined || n === null || n >= UNLIMITED_SHIFTS ? null : n;
 }

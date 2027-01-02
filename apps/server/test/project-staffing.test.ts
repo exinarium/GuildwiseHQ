@@ -81,6 +81,15 @@ describe('staffing a new project', () => {
       reviewer: 2,
       tester: 1,
     });
+    // the approved crew is recorded on the project, and the setup wrote no CEO action (the limits stay untouched)
+    const approved = (await q(`SELECT approved_crew FROM projects WHERE id=$1`, [newProject]))[0]!
+      .approved_crew as { roles: unknown; reusedAgentIds: string[]; hiredAgentIds: string[] };
+    expect(approved.roles).toEqual(roles);
+    expect(approved.reusedAgentIds.sort()).toEqual([...out.reusedAgentIds].sort());
+    expect(approved.hiredAgentIds.sort()).toEqual([...out.hiredAgentIds].sort());
+    expect(
+      Number((await q(`SELECT count(*)::int AS n FROM ceo_actions WHERE org_id=$1`, [w.owner.id]))[0]!.n),
+    ).toBe(0);
   });
 
   it('does not reuse a person who is busy half of the time or more', async () => {

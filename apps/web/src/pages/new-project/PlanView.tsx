@@ -431,7 +431,10 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             )}
           </Section>
           <p className="text-xs text-subtle">{W.W_CARDS_HINT(analyst)}</p>
-          <AiPlanCard seats={seats} team={{ size: planTeamSize(local), computer, runnerSlots: planComputer?.maxShifts ?? null }} />
+          <AiPlanCard
+            seats={seats}
+            team={{ size: planTeamSize(local), computer, runnerSlots: planComputer?.maxShifts ?? null }}
+          />
           {start.error && <ErrorBox error={start.error} />}
           <Button
             variant="primary"

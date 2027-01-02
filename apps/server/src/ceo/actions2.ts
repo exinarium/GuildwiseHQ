@@ -615,7 +615,7 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
     const planCrew = pr.data?.planCrew === true;
     return {
       message: planCrew
-        ? `${h.name} is hired (${p.seniority} ${p.role}): a step of the workflow needs a ${p.role} and nobody on the project had one.`
+        ? `${h.name} is hired (${p.seniority} ${p.role}): the workflow or the crew approved on the plan needs a ${p.role} the project did not have.`
         : `${h.name} is hired (${p.seniority} ${p.role}).`,
       result: {
         agentId: h.id,
