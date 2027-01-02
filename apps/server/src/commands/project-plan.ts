@@ -35,6 +35,7 @@ import {
   specFromPlan,
   stepsNotApplicable,
   streamId,
+  UNLIMITED_SHIFTS,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { advanceBootstrap } from '../bootstrap/engine.ts';
@@ -82,6 +83,13 @@ export async function userComputers(
       ORDER BY w.last_seen_at DESC NULLS LAST, w.paired_at DESC`,
     [userId, orgId],
   );
+}
+
+/** The shift limit in force on a connected computer; null when it is offline or has no limit. */
+export function computerShiftLimit(ctx: Ctx, workstationId: string): number | null {
+  const conn = ctx.services.runners.isOnline(workstationId) ? ctx.services.runners.get(workstationId) : undefined;
+  const n = conn?.maxShifts;
+  return n === undefined || n === null || n >= UNLIMITED_SHIFTS ? null : n;
 }
 
 async function loadOpen(db: Queryable, userId: string, orgId: string, lock = false): Promise<Row | null> {
@@ -297,8 +305,8 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<PlanDraftDto> {
     question: (d.question as string | null) ?? null,
     plan: (d.plan as ProjectPlan | null) ?? null,
     failure: (d.failure as PlanFailure | null) ?? null,
-    computer: w ? { id: w.id, name: w.name } : null,
-    computers,
+    computer: w ? { id: w.id, name: w.name, maxShifts: computerShiftLimit(ctx, w.id) } : null,
+    computers: computers.map((c) => ({ ...c, maxShifts: computerShiftLimit(ctx, c.id) })),
     repoOwner: null,
     offlineSince: d.failure === 'offline' && w ? iso(w.last_seen_at) : null,
     projectId: (d.project_id as string | null) ?? null,

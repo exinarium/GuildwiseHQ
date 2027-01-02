@@ -91,10 +91,9 @@ const planWorkstationId = (plan: ProjectPlan, draft: PlanDraftDto): string | und
 export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft: () => void }) {
   const ceoName = useCeoName();
   const plan = draft.plan as ProjectPlan;
-  const computer =
-    draft.computers.find((c) => c.id === plan.runsOn.workstationId)?.name ??
-    draft.computer?.name ??
-    W.W_THIS_COMPUTER;
+  const planComputer =
+    draft.computers.find((c) => c.id === plan.runsOn.workstationId) ?? draft.computer ?? null;
+  const computer = planComputer?.name ?? W.W_THIS_COMPUTER;
   const devopsName = useDevopsName(planWorkstationId(plan, draft));
   const devops = devopsNameOr(devopsName);
   const seats = useAiSeats();
@@ -432,7 +431,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             )}
           </Section>
           <p className="text-xs text-subtle">{W.W_CARDS_HINT(analyst)}</p>
-          <AiPlanCard seats={seats} team={{ size: planTeamSize(local), computer }} />
+          <AiPlanCard seats={seats} team={{ size: planTeamSize(local), computer, runnerSlots: planComputer?.maxShifts ?? null }} />
           {start.error && <ErrorBox error={start.error} />}
           <Button
             variant="primary"

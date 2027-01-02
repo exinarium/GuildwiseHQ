@@ -512,6 +512,21 @@ describe('new project: seat warning on the plan screen', () => {
     planStillUsable();
   });
 
+  it('counts the computer shift limit when it is lower than the seats', async () => {
+    capacity = { seats: 9, label: 'Claude' };
+    withCrew('solo');
+    current = {
+      ...(current as PlanDraftDto),
+      computer: { id: WS, name: 'Sam’s PC', maxShifts: 2 },
+      computers: [{ id: WS, name: 'Sam’s PC', maxShifts: 2 }],
+    };
+    mount();
+    expect(await screen.findByTestId('plan-crew-capacity')).toHaveTextContent(
+      '2 people can work at the same time on Sam’s PC and your AI plan.',
+    );
+    expect(screen.getByTestId('plan-crew-turns')).toHaveTextContent('Your team has 3 people');
+  });
+
   it('shows no take-turns line for a team within the seats', async () => {
     capacity = { seats: 3, label: 'Claude' };
     withCrew('solo');

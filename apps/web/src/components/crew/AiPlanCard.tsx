@@ -54,14 +54,15 @@ export function AiPlanCard({
           </Link>
         </p>
       )}
-      {seats.state === 'unknown' && !(cap && cap.atOnce !== null) && (
+      {seats.state === 'unknown' && (
         <div className="mt-1" data-testid="ai-plan-unknown">
           <p className="font-medium text-fg">{SEATS_UNKNOWN_VALUE}</p>
           <p className="text-muted">{SEATS_UNKNOWN_TEXT}</p>
           <ChoosePlanLink />
         </div>
       )}
-      {team && cap && cap.atOnce !== null && seats.state !== 'none' && seats.state !== 'waiting' && (
+      {/* Only with known seats: the computer's limit alone does not say what the AI plan carries. */}
+      {team && cap && cap.atOnce !== null && seats.state === 'known' && (
         <div className="mt-1" data-testid="ai-plan-known">
           <p className="font-medium text-fg" data-testid="plan-crew-capacity">
             {CAN_WORK_AT_ONCE(cap.atOnce, team.computer)}
