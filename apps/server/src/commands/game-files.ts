@@ -144,8 +144,8 @@ function toDto(r: VersionRow & { by_name?: string | null; card_ref?: string | nu
 }
 
 /**
- * Records what became of versions that are being added: their card landed (added), finished without landing
- * or was stopped (not added). The upload of a settled later version goes; version 1's upload is kept (it may have
+ * Records what became of versions that are being added: their card landed with the upload commit (added), finished
+ * without landing or without that commit, or was stopped (not added). The upload of a settled later version goes; version 1's upload is kept (it may have
  * started other projects). Cheap and idempotent.
  */
 export async function settleGameFileVersions(db: Queryable, now: Date, projectId?: string): Promise<number> {
@@ -154,9 +154,11 @@ export async function settleGameFileVersions(db: Queryable, now: Date, projectId
     upload_id: string | null;
     status: string | null;
     landed_at: Date | null;
+    commit_sha: string | null;
   }>(
     db,
-    `SELECT v.id, v.upload_id, c.status, c.landed_at FROM game_file_versions v LEFT JOIN cards c ON c.id = v.card_id
+    `SELECT v.id, v.upload_id, v.commit_sha, c.status, c.landed_at FROM game_file_versions v
+      LEFT JOIN cards c ON c.id = v.card_id
       WHERE v.state = 'adding' AND v.card_id IS NOT NULL ${projectId ? 'AND v.project_id = $1' : ''}`,
     projectId ? [projectId] : [],
   );
@@ -164,7 +166,8 @@ export async function settleGameFileVersions(db: Queryable, now: Date, projectId
   for (const v of open) {
     const to =
       v.status === 'done'
-        ? v.landed_at
+        ? // landed without the upload commit (the upload step never ran): nothing came in
+          v.landed_at && v.commit_sha
           ? { state: 'added', reason: null }
           : { state: 'not_added', reason: 'failed' }
         : v.status === 'cancelled' || v.status === null
@@ -431,6 +434,12 @@ export async function confirmProjectGameFiles(
       remove: c.remove,
     });
     const versionId = randomUUID();
+    // the next number follows every version, also those not added; the parent stays the newest added one
+    const next = await one<{ n: number }>(
+      tx,
+      'SELECT max(n)::int + 1 AS n FROM game_file_versions WHERE project_id=$1',
+      [projectId],
+    );
     await exec(
       tx,
       `INSERT INTO game_file_versions (id, org_id, project_id, n, kind, upload_id, user_id, file_count, changes,
@@ -440,7 +449,7 @@ export async function confirmProjectGameFiles(
         versionId,
         org.id,
         projectId,
-        base.n + 1,
+        next?.n ?? base.n + 1,
         body.kind,
         up.id,
         user.id,
@@ -560,9 +569,12 @@ export async function readGameFilesPartForShift(
   return part.data;
 }
 
+/** The base of a version numbered `param`: an added version before it whose commit is known (the newest one wins). */
+const baseBefore = (param: string) => `n < ${param} AND state = 'added' AND commit_sha IS NOT NULL`;
+
 /**
  * `ShiftStart.prepare.gameFiles` for a build shift of a card that brings in a version being added. The parent is the
- * commit of the version before it. Absent: no such version, or the parent is not known yet.
+ * commit of the newest added version before it. Absent: no such version, or the parent is not known yet.
  */
 export async function gameFilesPrepareFor(
   db: Queryable,
@@ -594,8 +606,8 @@ export async function gameFilesPrepareFor(
     (
       await one<{ commit_sha: string | null }>(
         db,
-        'SELECT commit_sha FROM game_file_versions WHERE project_id=$1 AND n=$2',
-        [v.project_id, v.n - 1],
+        `SELECT commit_sha FROM game_file_versions WHERE project_id=$1 AND ${baseBefore('$2')} ORDER BY n DESC LIMIT 1`,
+        [v.project_id, v.n],
       )
     )?.commit_sha ??
     null;
@@ -637,9 +649,11 @@ export async function recordGameFilesStarted(
   if (!v.parent_sha)
     await exec(
       db,
-      `UPDATE game_file_versions v SET parent_sha = p.commit_sha FROM game_file_versions p
-        WHERE v.id=$1 AND v.parent_sha IS NULL AND p.project_id=$2 AND p.n=$3 AND p.commit_sha IS NOT NULL`,
-      [v.id, v.project_id, v.n - 1],
+      `UPDATE game_file_versions v SET parent_sha = p.commit_sha
+         FROM (SELECT commit_sha FROM game_file_versions WHERE project_id=$2 AND ${baseBefore('$3')}
+                ORDER BY n DESC LIMIT 1) p
+        WHERE v.id=$1 AND v.parent_sha IS NULL`,
+      [v.id, v.project_id, v.n],
     );
   return changed > 0;
 }

@@ -311,6 +311,10 @@ describe('settling and the runner', () => {
     const c = await compare(id, 'add');
     const ok = await confirm(id, 'add', c.body.token, []);
     await qa(`UPDATE cards SET status='done', landed_at=now() WHERE id=$1`, [ok.body.card.id]);
+    await qa(`UPDATE game_file_versions SET commit_sha=$2 WHERE card_id=$1`, [
+      ok.body.card.id,
+      'b'.repeat(40),
+    ]);
     expect(await settleGameFileVersions(w.t.app.ctx.pool, new Date())).toBe(1);
     const [v1, v2] = await versions();
     expect(v2.state).toBe('added');
@@ -324,6 +328,59 @@ describe('settling and the runner', () => {
     await qa(`UPDATE cards SET status='cancelled' WHERE id=$1`, [ok3.body.card.id]);
     await settleGameFileVersions(w.t.app.ctx.pool, new Date());
     expect((await versions())[2]).toMatchObject({ state: 'not_added', reason: 'stopped' });
+  });
+
+  it('a landed card whose upload commit never came is not added, and the next upload still parents on version 1', async () => {
+    await firstVersion(FIRST);
+    const pool = w.t.app.ctx.pool;
+    const id = await upload([{ path: 'cow.png', bytes: PNG }]);
+    const ok = await confirm(id, 'add', (await compare(id, 'add')).body.token, []);
+    await qa(`UPDATE cards SET status='done', landed_at=now() WHERE id=$1`, [ok.body.card.id]);
+    await settleGameFileVersions(pool, new Date());
+    expect((await versions())[1]).toMatchObject({ state: 'not_added', reason: 'failed', commit_sha: null });
+
+    const id3 = await upload([{ path: 'pig.png', bytes: PNG }]);
+    const c3 = await compare(id3, 'add');
+    expect(c3.status, JSON.stringify(c3.body)).toBe(200);
+    const ok3 = await confirm(id3, 'add', c3.body.token, []);
+    expect(ok3.status, JSON.stringify(ok3.body)).toBe(201);
+    expect(ok3.body.version.n).toBe(3);
+    expect((await versions())[2].parent_sha).toBe(FIRST_SHA);
+    expect((await gameFilesPrepareFor(pool, ok3.body.card.id, 'build'))?.parentSha).toBe(FIRST_SHA);
+  });
+
+  it('after a stopped upload the person can add again: the next one is number 3 on top of version 1', async () => {
+    await firstVersion(FIRST);
+    const pool = w.t.app.ctx.pool;
+    const id = await upload([{ path: 'cow.png', bytes: PNG }]);
+    const ok = await confirm(id, 'add', (await compare(id, 'add')).body.token, []);
+    expect(ok.status).toBe(201);
+    await qa(`UPDATE cards SET status='cancelled' WHERE id=$1`, [ok.body.card.id]);
+    await settleGameFileVersions(pool, new Date());
+    expect((await versions())[1]).toMatchObject({ n: 2, state: 'not_added', reason: 'stopped' });
+
+    const id3 = await upload([{ path: 'pig.png', bytes: PNG }]);
+    const c3 = await compare(id3, 'add');
+    expect(c3.status, JSON.stringify(c3.body)).toBe(200);
+    const ok3 = await confirm(id3, 'add', c3.body.token, []);
+    expect(ok3.status, JSON.stringify(ok3.body)).toBe(201);
+    expect(ok3.body.version).toMatchObject({ n: 3, state: 'adding' });
+    const v3 = (await versions())[2];
+    expect(v3.parent_sha).toBe(FIRST_SHA);
+
+    // a parent not known at confirm falls back to the newest added version, never to the stopped one
+    await qa(`UPDATE game_file_versions SET parent_sha=NULL WHERE id=$1`, [v3.id]);
+    await qa(`UPDATE game_file_versions SET commit_sha=$2 WHERE project_id=$1 AND n=2`, [
+      w.projectId,
+      'd'.repeat(40),
+    ]);
+    expect((await gameFilesPrepareFor(pool, ok3.body.card.id, 'build'))?.parentSha).toBe(FIRST_SHA);
+    await recordGameFilesStarted(pool, ok3.body.card.id, {
+      versionId: v3.id,
+      result: 'merged',
+      commitSha: 'e'.repeat(40),
+    });
+    expect((await versions())[2]).toMatchObject({ parent_sha: FIRST_SHA, commit_sha: 'e'.repeat(40) });
   });
 
   it('a runner rejection with a game-files code marks the version not added with its reason', async () => {
