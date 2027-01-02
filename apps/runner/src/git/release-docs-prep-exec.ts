@@ -211,7 +211,7 @@ export function sandboxedDocsPrepExec(deps: DocsPrepSandboxDeps): DocsPrepExecFa
         );
       if (platform !== 'linux')
         throw refused(
-          `needs the Guildwise app's private space to run ${cmd}, which runs on Linux (and WSL2) only for now; this computer runs ${platform}`,
+          `needs the private space (Linux bubblewrap) to run ${cmd}; this computer runs ${platform}`,
         );
       if (!(await deps.launcher.sandboxAvailable()))
         throw refused(

@@ -203,8 +203,6 @@ export interface RunManagerDeps {
   /** The runner's sandbox setting for the claude-code runtime. Absent: no service sandbox (tests). */
   sandboxMode?(): { mode: SandboxMode; allowUnsandboxed: boolean };
   launcher?: ServiceLauncher;
-  /** Test hook: the OS the refusal texts are written for (default `process.platform`). */
-  platform?: NodeJS.Platform;
   /** The real home directory (its credential folders are unreadable for services). */
   realHome?: string;
   /** The runner's `repoRoots`: build guides are looked for in the folders above a clone, up to the root that holds it. */
