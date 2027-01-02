@@ -545,6 +545,26 @@ export async function hireChecks(
   return gap ? { gap } : {};
 }
 
+/**
+ * The numbers of the `add_to_role` recommendation the hire cites for its role (waiting time, busy share, room), so the
+ * hire message always quotes them; undefined when the hire cites none.
+ */
+async function growthNumbers(env: ActionEnv, roleKey: string): Promise<string | undefined> {
+  const ids = env.evidence
+    .filter((e) => e.startsWith('hr:add_to_role:'))
+    .map((e) => e.slice(3))
+    .filter((id) => id.endsWith(`:${roleKey}`));
+  if (ids.length === 0) return undefined;
+  const { computeRecommendations } = await import('../hr/recommendations.ts');
+  const rec = (await computeRecommendations(env.ctx, env.orgId)).find((r) => ids.includes(r.id));
+  if (!rec) return undefined;
+  const numbers = rec.evidence.metrics.map((m) => `${m.label} ${m.value}`).join('; ');
+  const turns = /take turns/.test(rec.summary)
+    ? ` ${rec.summary.slice(rec.summary.indexOf('With one more'))}`
+    : '';
+  return `${numbers}.${turns}`;
+}
+
 async function hireOne(
   env: ActionEnv,
   input: z.infer<typeof HireP>,
@@ -607,16 +627,24 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
     return {
       ...base,
       limitReached: c.limit,
-      data: { ws, ids: ps.map((x) => x.id), planCrew: c.gap === true },
+      data: {
+        ws,
+        ids: ps.map((x) => x.id),
+        planCrew: c.gap === true,
+        growth: await growthNumbers(env, p.role),
+      },
     };
   },
   async execute(env, p, pr) {
     const h = await hireOne(env, p, pr.data?.ws as Row, pr.data?.ids as string[]);
     const planCrew = pr.data?.planCrew === true;
+    const growth = pr.data?.growth as string | undefined;
     return {
       message: planCrew
         ? `${h.name} is hired (${p.seniority} ${p.role}): the workflow or the crew approved on the plan needs a ${p.role} the project did not have.`
-        : `${h.name} is hired (${p.seniority} ${p.role}).`,
+        : growth
+          ? `${h.name} is hired (${p.seniority} ${p.role}) for ${p.projects.join(', ')}: ${growth}`
+          : `${h.name} is hired (${p.seniority} ${p.role}).`,
       result: {
         agentId: h.id,
         name: h.name,

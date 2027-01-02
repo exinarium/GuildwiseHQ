@@ -1,4 +1,4 @@
-import { SAME_REVIEWER_NOTE } from '@aom/shared';
+import { OTHER_REVIEWER_WAIT, SAME_REVIEWER_NOTE } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -77,6 +77,21 @@ describe('pre-review and final review go to different people', () => {
       await p.runAt(pre, verdict('approve'), {}, SHA1);
       expect((await cardRow(card.id)).stage).toBe('review');
       await pause(fin, false);
+      if (i === 1) {
+        // the other reviewer is busy: the card says it waits for them, not for the pre-reviewer who is free
+        const other = (await q(`SELECT id FROM agents WHERE name=$1`, [fin]))[0]!.id as string;
+        const busyCard = await w.card({ title: 'Keeps the other reviewer busy', specify: false });
+        await q(`UPDATE cards SET claim_id=gen_random_uuid(), claimed_by_agent_id=$2 WHERE id=$1`, [
+          busyCard.id,
+          other,
+        ]);
+        const wk = (await w.t.req('GET', `/api/cards/${card.id}`, { cookie: w.owner.cookie })).body
+          ?.workability;
+        expect(wk?.reason, JSON.stringify(wk)).toBe(OTHER_REVIEWER_WAIT);
+        await q(`UPDATE cards SET claim_id=NULL, claimed_by_agent_id=NULL, status='done' WHERE id=$1`, [
+          busyCard.id,
+        ]);
+      }
       await p.runAt(fin, verdict('approve'), {}, SHA1);
       expect(await worker(card.id, 'pre_review')).toBe(pre);
       expect(await worker(card.id, 'review')).toBe(fin);

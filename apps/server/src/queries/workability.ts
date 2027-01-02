@@ -1,5 +1,5 @@
 import type { HeldFor, Workability } from '@aom/shared';
-import { getStage, heldForText, workabilityNobodyText } from '@aom/shared';
+import { getStage, heldForText, OTHER_REVIEWER_WAIT, workabilityNobodyText } from '@aom/shared';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import type { Ctx } from '../context.ts';
 import { type Row, rows } from '../db/sql.ts';
@@ -396,6 +396,9 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     // owner allows. Said at once (a held card is not a short queue), and the card stays queued.
     const full = await endpointLimitReason(c, online);
     if (full) return waiting(full);
+    // 6c. The pre-reviewer could take it but is kept off the final review while the other reviewers are busy.
+    if (reviewFree.length > free.length && online.every((a) => a.busy))
+      return { ok: false, level: 'waiting', reason: OTHER_REVIEWER_WAIT };
     // 7. Busy (reported only after a while: a short queue is normal).
     if (
       online.every((a) => a.busy) &&

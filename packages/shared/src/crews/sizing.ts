@@ -227,6 +227,10 @@ export const CAN_WORK_AT_ONCE = (n: number, computer: string): string =>
 export const TAKE_TURNS = (team: number): string =>
   `Your team has ${team} people, so they take turns. It is slower, not more expensive.`;
 
+/** Workability line when the pre-reviewer is kept off the final review while the other reviewers are busy. */
+export const OTHER_REVIEWER_WAIT =
+  'Waits for the other reviewer: the pre-reviewer does not do the final review.';
+
 /** Card note when one reviewer does both the pre-review and the final review. */
 export const SAME_REVIEWER_NOTE =
   'Pre-review and review done by the same person: only one reviewer on the team.';

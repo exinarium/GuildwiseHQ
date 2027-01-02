@@ -22,6 +22,7 @@ const KIND_LABEL: Record<Recommendation['kind'], string> = {
   fire_idle: 'Fire or reassign',
   fire_quality: 'Fire or reassign',
   reviewer_strict: 'Reviewer',
+  add_to_role: 'Add a person',
 };
 
 const APPLY_LABEL: Record<Recommendation['action']['type'], string> = {

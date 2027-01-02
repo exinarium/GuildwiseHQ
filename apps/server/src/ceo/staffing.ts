@@ -157,7 +157,9 @@ export async function hireEvidenceMissing(
     if (kind === 'hr') {
       const { computeRecommendations } = await import('../hr/recommendations.ts');
       const recs = await computeRecommendations(env.ctx, env.orgId);
-      if (recs.some((r) => r.id === id)) return false;
+      // A recommendation id has colons itself (`add_to_role:<project>:<role>`): everything after `hr:`.
+      const recId = raw.slice('hr:'.length);
+      if (recs.some((r) => r.id === recId || r.id === id)) return false;
     }
     if (kind === 'desk' && /^[0-9a-f-]{36}$/i.test(id)) {
       if (
