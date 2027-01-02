@@ -3,6 +3,8 @@
  * nothing needs a model: "Built with" and the tools come from the catalogue entry, the rest are fixed defaults the user
  * can change on the plan screen.
  */
+
+import { proposeCrew } from '../crews/index.ts';
 import {
   freeKey,
   keyFromName,
@@ -12,7 +14,6 @@ import {
   ProjectPlanSchema,
   repoSlug,
 } from './plan.ts';
-import { proposeCrew } from '../crews/index.ts';
 import {
   BUILT_WITH_OPTIONS,
   builtWithOption,

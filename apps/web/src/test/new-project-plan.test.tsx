@@ -296,7 +296,8 @@ describe('new project: the plan (np-02 to np-05)', () => {
     expect(screen.getByTestId('plan-summary-runs')).toHaveTextContent(
       'A test copy on Sam’s PC now. A live site when you are ready.',
     );
-    expect(screen.getByTestId('plan-summary-team')).toHaveTextContent('Product crew');
+    // the proposal for the code workflow with two first cards: 7 roles, two builders
+    expect(screen.getByTestId('plan-summary-team')).toHaveTextContent('8 people and');
     expect(screen.getByText('Tools to install on Sam’s PC')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start the project' })).toBeInTheDocument();
     expect(screen.getByText('About 3 minutes. You can keep using this computer.')).toBeInTheDocument();
@@ -490,29 +491,33 @@ describe('new project: Start the project', () => {
 describe('new project: seat warning on the plan screen', () => {
   const withCrew = (preset: 'full' | 'product' | 'solo') => {
     const p = bookingPlan();
-    current = draft({ plan: { ...p, crew: { ...p.crew, preset } } });
+    // a plan from before the counts: the preset is the template for the counts per role
+    current = draft({ plan: { ...p, crew: { preset, reason: p.crew.reason } } });
   };
   const planStillUsable = () => {
     expect(screen.getByTestId('plan-view')).toBeInTheDocument();
     expect(screen.getByTestId('plan-start')).toBeEnabled();
   };
 
-  it('warns when the crew wants more than the plan runs at once', async () => {
+  it('says the team takes turns when it is bigger than the plan runs at once', async () => {
     capacity = { seats: 3, label: 'Claude' };
     withCrew('full');
     mount();
-    expect(await screen.findByText(/This crew wants 5\./)).toBeInTheDocument();
-    expect(screen.getByText('3 agents at once')).toBeInTheDocument();
+    expect(await screen.findByTestId('plan-crew-capacity')).toHaveTextContent(
+      '3 people can work at the same time on Sam’s PC and your AI plan.',
+    );
+    expect(screen.getByTestId('plan-crew-turns')).toHaveTextContent(
+      'Your team has 7 people, so they take turns. It is slower, not more expensive.',
+    );
     planStillUsable();
   });
 
-  it('shows no warning for a crew within the seats', async () => {
+  it('shows no take-turns line for a team within the seats', async () => {
     capacity = { seats: 3, label: 'Claude' };
     withCrew('solo');
     mount();
-    expect(await screen.findByTestId('ai-plan-known')).toBeInTheDocument();
-    expect(screen.queryByText(/This crew wants/)).toBeNull();
-    expect(screen.getByText(/Fits your Claude plan/)).toBeInTheDocument();
+    expect(await screen.findByTestId('plan-crew-capacity')).toHaveTextContent('3 people can work at the same time');
+    expect(screen.queryByTestId('plan-crew-turns')).toBeNull();
   });
 
   it('shows no warning for a crew equal to the seats', async () => {
@@ -551,17 +556,33 @@ describe('new project: seat warning on the plan screen', () => {
     planStillUsable();
   });
 
-  it('shows and hides the warning as the crew changes, without saving', async () => {
+  it('shows and hides the take-turns line as a role count changes, without saving', async () => {
     capacity = { seats: 3, label: 'Claude' };
-    withCrew('product');
+    withCrew('solo');
     mount();
-    await screen.findByTestId('ai-plan-known');
+    await screen.findByTestId('plan-crew-capacity');
     await userEvent.click(screen.getByTestId('plan-toggle-team'));
-    await userEvent.click(screen.getByTestId('crew-option-full'));
-    expect(await screen.findByText(/This crew wants 5\./)).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId('crew-option-product'));
-    await waitFor(() => expect(screen.queryByText(/This crew wants/)).toBeNull());
+    expect(screen.getByTestId('plan-role-count-builder')).toHaveTextContent('1');
+    await userEvent.click(screen.getByTestId('plan-role-more-builder'));
+    expect(screen.getByTestId('plan-role-count-builder')).toHaveTextContent('2');
+    expect(await screen.findByTestId('plan-crew-turns')).toHaveTextContent('Your team has 4 people');
+    await userEvent.click(screen.getByTestId('plan-role-less-builder'));
+    await waitFor(() => expect(screen.queryByTestId('plan-crew-turns')).toBeNull());
     expect(calls('PUT', '/api/project-plan')).toHaveLength(0);
+  });
+
+  it('lists each role with its count and reason, and warns below the minimum', async () => {
+    capacity = { seats: 9, label: 'Claude' };
+    withCrew('solo');
+    mount();
+    await screen.findByTestId('plan-view');
+    await userEvent.click(screen.getByTestId('plan-toggle-team'));
+    expect(screen.getByTestId('plan-crew-roles')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-role-reviewer')).toHaveTextContent('Reviews each change after the pre-review');
+    // the Solo template has no tester or pre-reviewer: fewer than the code workflow needs
+    expect(screen.getByTestId('plan-crew-below-min')).toHaveTextContent('Fewer than this workflow needs');
+    await userEvent.click(screen.getByTestId('plan-crew-docs'));
+    expect(screen.getByTestId('plan-role-writer')).toHaveTextContent('Writes the docs');
   });
 });
 

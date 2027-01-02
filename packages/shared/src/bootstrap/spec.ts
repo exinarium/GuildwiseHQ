@@ -23,7 +23,9 @@ export const BootstrapSpecSchema = z.strictObject({
   crewId: CrewIdSchema,
   /** People per role the owner approved on the plan; setup staffs exactly these (reused first). Absent: a job from before the counts. */
   crewRoles: z
-    .array(z.strictObject({ roleKey: z.string().regex(/^[a-z_]{2,40}$/), count: z.number().int().min(1).max(5) }))
+    .array(
+      z.strictObject({ roleKey: z.string().regex(/^[a-z_]{2,40}$/), count: z.number().int().min(1).max(5) }),
+    )
     .max(20)
     .optional(),
   firstCards: z

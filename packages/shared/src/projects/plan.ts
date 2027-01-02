@@ -6,15 +6,15 @@
  */
 import { z } from 'zod';
 import {
-  type CrewRole,
   CrewIdSchema,
+  type CrewRole,
   PLAN_MAX_PER_ROLE,
   presetRoles,
   proposeCrew,
   raiseToProposal,
 } from '../crews/index.ts';
-import { getBuiltinRole } from '../roles/builtin.ts';
 import { scanReportForSecrets } from '../investigation/index.ts';
+import { getBuiltinRole } from '../roles/builtin.ts';
 import { remoteUrlError } from '../safe.ts';
 import {
   builtWithOption,
@@ -233,7 +233,8 @@ export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
   if (!planCrewPreset(p.crew.preset)) issue(['crew', 'preset'], 'unknown crew');
   const roleKeys = (p.crew.roles ?? []).map((r) => r.roleKey);
   roleKeys.forEach((k, i) => {
-    if (!getBuiltinRole(k) || k === 'devops' || k === 'ceo') issue(['crew', 'roles', i, 'roleKey'], 'unknown role');
+    if (!getBuiltinRole(k) || k === 'devops' || k === 'ceo')
+      issue(['crew', 'roles', i, 'roleKey'], 'unknown role');
   });
   if (new Set(roleKeys).size !== roleKeys.length) issue(['crew', 'roles'], 'each role once');
   if (planTexts(p).some(planTextHasSecret)) issue([], 'Remove the password or key from the text.');
@@ -319,7 +320,9 @@ function sizedCrew<C extends { preset: string; reason: string; roles?: CrewRole[
   const wf = workflowForPlan(builtWithId);
   const preset = planCrewPreset(crew.preset);
   const ada = crew.roles ?? (preset ? presetRoles(preset) : undefined);
-  const roles = wf ? raiseToProposal(ada, proposeCrew({ workflow: wf, docs, parallelFirstCards: firstCards })) : (ada ?? []);
+  const roles = wf
+    ? raiseToProposal(ada, proposeCrew({ workflow: wf, docs, parallelFirstCards: firstCards }))
+    : (ada ?? []);
   return { ...crew, roles, docs };
 }
 

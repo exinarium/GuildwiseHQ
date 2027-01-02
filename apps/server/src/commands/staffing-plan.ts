@@ -32,7 +32,11 @@ export const seniorityFor = (roleKey: string): 'junior' | 'senior' =>
 
 const BOARD_NAMES: Readonly<Record<string, string[]>> = (() => {
   const out: Record<string, string[]> = {};
-  for (const s of crewPreset('full').slots) (out[s.roleKey] ??= []).push(s.name);
+  for (const s of crewPreset('full').slots) {
+    const names = out[s.roleKey] ?? [];
+    names.push(s.name);
+    out[s.roleKey] = names;
+  }
   return out;
 })();
 
@@ -69,7 +73,9 @@ export async function planStaffing(
     [orgId, now, since, BUSY_WINDOW_DAYS, projectId],
   );
   const taken = new Set(
-    (await rows<{ n: string }>(db, 'SELECT lower(name) AS n FROM agents WHERE org_id=$1', [orgId])).map((r) => r.n),
+    (await rows<{ n: string }>(db, 'SELECT lower(name) AS n FROM agents WHERE org_id=$1', [orgId])).map(
+      (r) => r.n,
+    ),
   );
   const out: RoleStaffing[] = [];
   for (const role of roles) {
@@ -122,7 +128,9 @@ export async function staffProjectIn(
       reusedAgentIds.push(p.agentId);
       if (p.everywhere) continue;
       const a = (
-        await rows(tx, 'SELECT id, org_id, allowed_project_ids FROM agents WHERE id=$1 FOR UPDATE', [p.agentId])
+        await rows(tx, 'SELECT id, org_id, allowed_project_ids FROM agents WHERE id=$1 FOR UPDATE', [
+          p.agentId,
+        ])
       )[0];
       if (!a) continue;
       const list = [...new Set([...((a.allowed_project_ids as string[] | null) ?? []), req.projectId])];
@@ -130,7 +138,10 @@ export async function staffProjectIn(
         [
           {
             streamId: streamId.agent(p.agentId),
-            event: { type: 'AgentAllowedSet', payload: { agentId: p.agentId, projectIds: list, by: user.id } },
+            event: {
+              type: 'AgentAllowedSet',
+              payload: { agentId: p.agentId, projectIds: list, by: user.id },
+            },
             actor: userActor(user.id),
             scope: agentScope(a),
           },
@@ -160,11 +171,16 @@ export async function staffProjectIn(
         );
       } catch (e) {
         if (e instanceof HttpError)
-          throw new HttpError(e.status, e.code, `The team was not hired. ${name} (${role.roleKey}): ${e.message}`, {
-            roleKey: role.roleKey,
-            name,
-            ...(e.details && typeof e.details === 'object' ? (e.details as object) : {}),
-          });
+          throw new HttpError(
+            e.status,
+            e.code,
+            `The team was not hired. ${name} (${role.roleKey}): ${e.message}`,
+            {
+              roleKey: role.roleKey,
+              name,
+              ...(e.details && typeof e.details === 'object' ? (e.details as object) : {}),
+            },
+          );
         throw e;
       }
       hiredAgentIds.push(id);

@@ -9,6 +9,19 @@ export type PlanDraftState = z.infer<typeof PlanDraftStateSchema>;
 
 export const PlanComputerSchema = z.object({ id: z.uuid(), name: z.string() });
 
+/** Who staffs each role of the plan: people already in the organization, and the names of the new hires. */
+export const PlanStaffingSchema = z.object({
+  roles: z.array(
+    z.object({
+      roleKey: z.string(),
+      count: z.number().int(),
+      reuse: z.array(z.object({ agentId: z.uuid(), name: z.string(), everywhere: z.boolean() })),
+      hire: z.array(z.string()),
+    }),
+  ),
+});
+export type PlanStaffing = z.infer<typeof PlanStaffingSchema>;
+
 export const PlanDraftDtoSchema = z.object({
   id: z.uuid(),
   version: z.number().int(),
@@ -27,6 +40,8 @@ export const PlanDraftDtoSchema = z.object({
   offlineSince: z.string().nullable(),
   projectId: z.uuid().nullable(),
   updatedAt: z.string(),
+  /** While the plan is ready: who staffs each role. */
+  staffing: PlanStaffingSchema.nullable().optional(),
 });
 export type PlanDraftDto = z.infer<typeof PlanDraftDtoSchema>;
 

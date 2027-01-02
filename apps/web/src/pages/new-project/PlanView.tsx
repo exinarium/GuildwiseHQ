@@ -32,7 +32,8 @@ import { useProjects } from '../../api/queries/projects.ts';
 import { ContinueSetupOffer } from '../../components/bootstrap/ProjectSetup.tsx';
 import { useCeoName } from '../../components/ceo/useCeoName.ts';
 import { AiPlanCard } from '../../components/crew/AiPlanCard.tsx';
-import { CrewPicker, crewSummary } from '../../components/crew/CrewPicker.tsx';
+import { planTeamSize, RoleCounts } from '../../components/crew/RoleCounts.tsx';
+import { CREW_COUNT_SUMMARY } from '../../components/crew/words.ts';
 import { Button, ErrorBox, TextArea, TextInput } from '../../components/ui.tsx';
 import * as B from './bring-in-words.ts';
 import { checkPlan, type PlanErrors } from './check.ts';
@@ -74,7 +75,7 @@ export function sectionSummaries(
           ? B.B_NOT_RECOGNISED(devops)
           : plan.builtWith.chosen,
     code,
-    team: crew ? crewSummary(crew, crewOver, devops) : plan.crew.preset,
+    team: CREW_COUNT_SUMMARY(planTeamSize(plan), devops),
     tools: tools.length
       ? W.W_ITEMS(tools.map((t) => t.name.split(' ')[0]).join(', '), tools.length)
       : W.W_NOTHING_TO_INSTALL,
@@ -309,14 +310,11 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
           </Section>
 
           <Section {...sectionProps('team')} title={W.W_TEAM}>
-            <CrewPicker
-              value={local.crew.preset as CrewId}
-              onChange={(id) => setLocal((p) => ({ ...p, crew: { ...p.crew, preset: id } }))}
-              seats={seats}
-              computerName={computer}
-              devopsName={devopsName}
+            <RoleCounts
+              plan={local}
+              staffing={draft.staffing}
+              onChange={(crew) => setLocal((p) => ({ ...p, crew }))}
             />
-            <CrewCoverage plan={local} />
           </Section>
 
           <Section {...sectionProps('tools')} title={W.W_TOOLS(computer)}>
@@ -434,7 +432,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             )}
           </Section>
           <p className="text-xs text-subtle">{W.W_CARDS_HINT(analyst)}</p>
-          {crew && <AiPlanCard crew={crew} seats={seats} />}
+          <AiPlanCard seats={seats} team={{ size: planTeamSize(local), computer }} />
           {start.error && <ErrorBox error={start.error} />}
           <Button
             variant="primary"

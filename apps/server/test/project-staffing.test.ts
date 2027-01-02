@@ -49,11 +49,17 @@ describe('staffing a new project', () => {
 
     const before = Number((await q(`SELECT count(*)::int AS n FROM agents`))[0]!.n);
     const out = await withAppendTx(w.t.app.ctx.pool, async (tx) =>
-      staffProjectIn(w.t.app.ctx, tx, await user(), { id: w.owner.id }, {
-        projectId: newProject,
-        workstationId: w.workstationId,
-        roles,
-      }),
+      staffProjectIn(
+        w.t.app.ctx,
+        tx,
+        await user(),
+        { id: w.owner.id },
+        {
+          projectId: newProject,
+          workstationId: w.workstationId,
+          roles,
+        },
+      ),
     );
     expect(out.hiredAgentIds).toHaveLength(2);
     expect(out.reusedAgentIds).toHaveLength(2);
@@ -70,21 +76,36 @@ describe('staffing a new project', () => {
           AND role_key IN ('ba','reviewer','tester') GROUP BY role_key`,
       [newProject],
     )) as { role_key: string; n: number }[];
-    expect(Object.fromEntries(onNew.map((r) => [r.role_key, r.n]))).toEqual({ ba: 1, reviewer: 2, tester: 1 });
+    expect(Object.fromEntries(onNew.map((r) => [r.role_key, r.n]))).toEqual({
+      ba: 1,
+      reviewer: 2,
+      tester: 1,
+    });
   });
 
   it('does not reuse a person who is busy half of the time or more', async () => {
     await w.hire('Busy', 'builder', 'junior');
     await onlyOn('Busy', [w.projectId]);
     const busy = await agent('Busy');
-    const preview0 = await planStaffing(w.t.app.ctx.pool, w.owner.id, [{ roleKey: 'builder', count: 1 }], w.t.clock.now());
+    const preview0 = await planStaffing(
+      w.t.app.ctx.pool,
+      w.owner.id,
+      [{ roleKey: 'builder', count: 1 }],
+      w.t.clock.now(),
+    );
     expect(preview0[0]!.reuse.map((p) => p.name)).toEqual(['Busy']);
     // nine of the last fourteen days in one long shift
     const now = w.t.clock.now();
     await q(
       `INSERT INTO shifts (id, org_id, agent_id, workstation_id, kind, status, runtime, model, started_at, ended_at)
        VALUES (gen_random_uuid(),$1,$2,$3,'chat','ended','mock','mock',$4,$5)`,
-      [w.owner.id, busy.id, w.workstationId, new Date(now.getTime() - 10 * 86_400_000), new Date(now.getTime() - 86_400_000)],
+      [
+        w.owner.id,
+        busy.id,
+        w.workstationId,
+        new Date(now.getTime() - 10 * 86_400_000),
+        new Date(now.getTime() - 86_400_000),
+      ],
     );
     const busyNow = await planStaffing(w.t.app.ctx.pool, w.owner.id, [{ roleKey: 'builder', count: 1 }], now);
     expect(busyNow[0]!.reuse).toEqual([]);

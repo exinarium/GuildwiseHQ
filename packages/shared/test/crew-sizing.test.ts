@@ -15,7 +15,8 @@ import { BUSINESS_PREPARE_ROLE } from '../src/workflows/business.ts';
 
 const code = workflowForPlan(null)!;
 const keys = (rs: { roleKey: string }[]) => rs.map((r) => r.roleKey);
-const count = (rs: { roleKey: string; count: number }[], k: string) => rs.find((r) => r.roleKey === k)?.count ?? 0;
+const count = (rs: { roleKey: string; count: number }[], k: string) =>
+  rs.find((r) => r.roleKey === k)?.count ?? 0;
 
 describe('crewMinimum and proposeCrew for every workflow in the catalogue', () => {
   for (const o of BUILT_WITH_OPTIONS) {
@@ -42,7 +43,15 @@ describe('crewMinimum and proposeCrew for every workflow in the catalogue', () =
 describe('the standard code workflow', () => {
   it('has a planner, a pre-reviewer, a separate reviewer and a tester; no writer with docs off', () => {
     const min = crewMinimum({ workflow: code, docs: false });
-    expect(keys(min)).toEqual(['ba', 'planner', 'architect', 'builder', 'pre_reviewer', 'reviewer', 'tester']);
+    expect(keys(min)).toEqual([
+      'ba',
+      'planner',
+      'architect',
+      'builder',
+      'pre_reviewer',
+      'reviewer',
+      'tester',
+    ]);
   });
 
   it('adds a writer only when docs are on', () => {
@@ -57,9 +66,13 @@ describe('the standard code workflow', () => {
     expect(count(one, 'builder')).toBe(1);
     expect(one.find((r) => r.roleKey === 'builder')!.reason).toBe('Builds one card at a time.');
     expect(count(two, 'builder')).toBe(2);
-    expect(two.find((r) => r.roleKey === 'builder')!.reason).toBe('Your 2 first cards can be built side by side.');
+    expect(two.find((r) => r.roleKey === 'builder')!.reason).toBe(
+      'Your 2 first cards can be built side by side.',
+    );
     expect(count(five, 'builder')).toBe(2);
-    expect(five.find((r) => r.roleKey === 'builder')!.reason).toBe('Your 5 first cards can be built side by side.');
+    expect(five.find((r) => r.roleKey === 'builder')!.reason).toBe(
+      'Your 5 first cards can be built side by side.',
+    );
   });
 });
 
@@ -100,7 +113,11 @@ describe('raiseToProposal', () => {
       ],
       proposal,
     );
-    expect(out.find((r) => r.roleKey === 'reviewer')).toEqual({ roleKey: 'reviewer', count: 5, reason: 'Many changes.' });
+    expect(out.find((r) => r.roleKey === 'reviewer')).toEqual({
+      roleKey: 'reviewer',
+      count: 5,
+      reason: 'Many changes.',
+    });
     expect(keys(out)).not.toContain('not_a_role');
     expect(keys(out)).not.toContain('devops');
   });
@@ -121,7 +138,11 @@ describe('presetRoles', () => {
 
 describe('crewCapacity and its words', () => {
   it('fits when the team is within the seats and the computer', () => {
-    expect(crewCapacity(3, { state: 'known', seats: 5, label: 'x' }, 4)).toEqual({ state: 'fits', atOnce: 4, team: 3 });
+    expect(crewCapacity(3, { state: 'known', seats: 5, label: 'x' }, 4)).toEqual({
+      state: 'fits',
+      atOnce: 4,
+      team: 3,
+    });
   });
   it('takes turns when the team is bigger', () => {
     expect(crewCapacity(8, { state: 'known', seats: 5, label: 'x' }, null)).toEqual({
@@ -129,7 +150,9 @@ describe('crewCapacity and its words', () => {
       atOnce: 5,
       team: 8,
     });
-    expect(TAKE_TURNS(8)).toBe('Your team has 8 people, so they take turns. It is slower, not more expensive.');
+    expect(TAKE_TURNS(8)).toBe(
+      'Your team has 8 people, so they take turns. It is slower, not more expensive.',
+    );
   });
   it('is unknown when neither limit is known', () => {
     expect(crewCapacity(8, { state: 'unknown' }, null).state).toBe('unknown');
@@ -138,6 +161,8 @@ describe('crewCapacity and its words', () => {
     expect(crewCapacity(3, { state: 'unknown' }, 2)).toEqual({ state: 'turns', atOnce: 2, team: 3 });
   });
   it('says how many can work at once in plain words', () => {
-    expect(CAN_WORK_AT_ONCE(3, 'Studio PC')).toBe('3 people can work at the same time on Studio PC and your AI plan.');
+    expect(CAN_WORK_AT_ONCE(3, 'Studio PC')).toBe(
+      '3 people can work at the same time on Studio PC and your AI plan.',
+    );
   });
 });

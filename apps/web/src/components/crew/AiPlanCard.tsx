@@ -1,4 +1,11 @@
-import { type AiSeats, type CrewPreset, seatCheck } from '@aom/shared';
+import {
+  type AiSeats,
+  CAN_WORK_AT_ONCE,
+  type CrewPreset,
+  crewCapacity,
+  seatCheck,
+  TAKE_TURNS,
+} from '@aom/shared';
 import { Link } from 'react-router';
 import { ChoosePlanLink } from '../ai-capacity/AccountCapacity.tsx';
 import { Skeleton } from '../ui.tsx';
@@ -14,9 +21,22 @@ import {
   SEATS_UNKNOWN_VALUE,
 } from './words.ts';
 
-/** The "Your AI plan" card (boards np-04, np-09): how many agents the plan runs at once, and whether the crew fits. */
-export function AiPlanCard({ crew, seats }: { crew: CrewPreset; seats: AiSeats }) {
-  const check = seatCheck(crew, seats);
+/**
+ * The "Your AI plan" card (boards np-04, np-09): how many agents the plan runs at once, and whether the crew fits. With
+ * `team` (the plan screen's counts per role) it says how many of the team can work at the same time, and that they take
+ * turns when the team is bigger.
+ */
+export function AiPlanCard({
+  crew,
+  seats,
+  team,
+}: {
+  crew?: CrewPreset;
+  seats: AiSeats;
+  team?: { size: number; computer: string; runnerSlots?: number | null };
+}) {
+  const check = crew ? seatCheck(crew, seats) : 'unknown';
+  const cap = team ? crewCapacity(team.size, seats, team.runnerSlots ?? null) : null;
   return (
     <section
       aria-label={AI_PLAN_TITLE}
@@ -34,14 +54,26 @@ export function AiPlanCard({ crew, seats }: { crew: CrewPreset; seats: AiSeats }
           </Link>
         </p>
       )}
-      {seats.state === 'unknown' && (
+      {seats.state === 'unknown' && !(cap && cap.atOnce !== null) && (
         <div className="mt-1" data-testid="ai-plan-unknown">
           <p className="font-medium text-fg">{SEATS_UNKNOWN_VALUE}</p>
           <p className="text-muted">{SEATS_UNKNOWN_TEXT}</p>
           <ChoosePlanLink />
         </div>
       )}
-      {seats.state === 'known' && (
+      {team && cap && cap.atOnce !== null && seats.state !== 'none' && seats.state !== 'waiting' && (
+        <div className="mt-1" data-testid="ai-plan-known">
+          <p className="font-medium text-fg" data-testid="plan-crew-capacity">
+            {CAN_WORK_AT_ONCE(cap.atOnce, team.computer)}
+          </p>
+          {cap.state === 'turns' && (
+            <p className="text-muted" data-testid="plan-crew-turns">
+              {TAKE_TURNS(team.size)}
+            </p>
+          )}
+        </div>
+      )}
+      {!team && crew && seats.state === 'known' && (
         <div className="mt-1" data-testid="ai-plan-known">
           <p className="font-medium text-fg">{AGENTS_AT_ONCE(Math.min(crew.seatNeed, seats.seats))}</p>
           <p className="text-muted">

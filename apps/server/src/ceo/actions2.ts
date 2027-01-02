@@ -604,7 +604,11 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
       p.model,
     );
     if (c.refuse) return { ...base, refuse: c.refuse };
-    return { ...base, limitReached: c.limit, data: { ws, ids: ps.map((x) => x.id), planCrew: c.gap === true } };
+    return {
+      ...base,
+      limitReached: c.limit,
+      data: { ws, ids: ps.map((x) => x.id), planCrew: c.gap === true },
+    };
   },
   async execute(env, p, pr) {
     const h = await hireOne(env, p, pr.data?.ws as Row, pr.data?.ids as string[]);
@@ -613,7 +617,11 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
       message: planCrew
         ? `${h.name} is hired (${p.seniority} ${p.role}): a step of the workflow needs a ${p.role} and nobody on the project had one.`
         : `${h.name} is hired (${p.seniority} ${p.role}).`,
-      result: { agentId: h.id, name: h.name, ...(planCrew ? { planCrew: true, evidence: `gap:${p.role}` } : {}) },
+      result: {
+        agentId: h.id,
+        name: h.name,
+        ...(planCrew ? { planCrew: true, evidence: `gap:${p.role}` } : {}),
+      },
       inverse: {
         kind: 'inverse',
         action: 'unhire',

@@ -228,4 +228,5 @@ export const TAKE_TURNS = (team: number): string =>
   `Your team has ${team} people, so they take turns. It is slower, not more expensive.`;
 
 /** Card note when one reviewer does both the pre-review and the final review. */
-export const SAME_REVIEWER_NOTE = 'Pre-review and review done by the same person: only one reviewer on the team.';
+export const SAME_REVIEWER_NOTE =
+  'Pre-review and review done by the same person: only one reviewer on the team.';

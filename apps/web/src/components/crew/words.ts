@@ -39,3 +39,12 @@ export const SEATS_UNKNOWN_TEXT =
 export const FITS_AI_PLAN = 'Fits your AI plan. No extra AI charge from Guildwise.';
 export const UNSANDBOXED_ACK = (computer: string) =>
   `I understand these agents run without a private space on ${computer}`;
+
+// ── plan screen: people per role ──────────────────────────────────────────────────────────────────────
+export const DOCS_SWITCH = 'Docs: a writer keeps the docs up to date';
+export const BELOW_MINIMUM = 'Fewer than this workflow needs: ';
+export const REUSED_ON_TEAM = (name: string) => `${name} (already on your team)`;
+export const REUSED_EVERYWHERE = (name: string) => `${name} (works on every project)`;
+export const ROLE_NEW = (names: readonly string[]) => `new: ${names.join(', ')}`;
+export const CREW_COUNT_SUMMARY = (team: number, devops: string) =>
+  `${team} ${team === 1 ? 'person' : 'people'} and ${devops}`;

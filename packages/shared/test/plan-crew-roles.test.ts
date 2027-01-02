@@ -4,15 +4,21 @@ import {
   completePlan,
   crewMinimum,
   type PlanFacts,
+  ProjectPlanSchema,
   planCrewRoles,
   planFromStarter,
-  ProjectPlanSchema,
   sizePlanCrew,
   workflowForPlan,
 } from '../src/index.ts';
 
 const WS = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d01';
-const facts: PlanFacts = { workstationId: WS, computerName: 'Studio', repoOwner: 'acme', takenKeys: [], seats: 3 };
+const facts: PlanFacts = {
+  workstationId: WS,
+  computerName: 'Studio',
+  repoOwner: 'acme',
+  takenKeys: [],
+  seats: 3,
+};
 
 const booking: AdaPlanProposal = {
   kind: 'plan',
@@ -107,7 +113,8 @@ describe('plan rules for the roles', () => {
 
   it('refuses an unknown role, DevOps, a repeated role and a count above 5', () => {
     const p = complete(booking);
-    const withRoles = (roles: unknown) => ProjectPlanSchema.safeParse({ ...p, crew: { ...p.crew, roles } }).success;
+    const withRoles = (roles: unknown) =>
+      ProjectPlanSchema.safeParse({ ...p, crew: { ...p.crew, roles } }).success;
     expect(withRoles([{ roleKey: 'wizard', count: 1, reason: 'x' }])).toBe(false);
     expect(withRoles([{ roleKey: 'devops', count: 1, reason: 'x' }])).toBe(false);
     expect(
@@ -121,7 +128,9 @@ describe('plan rules for the roles', () => {
 
   it('planCrewRoles falls back to the preset counts for an old plan', () => {
     const p = complete(booking);
-    expect(planCrewRoles({ crew: { preset: 'full', reason: 'x' } }).find((r) => r.roleKey === 'builder')!.count).toBe(2);
+    expect(
+      planCrewRoles({ crew: { preset: 'full', reason: 'x' } }).find((r) => r.roleKey === 'builder')!.count,
+    ).toBe(2);
     expect(planCrewRoles(p)).toBe(p.crew.roles);
   });
 });

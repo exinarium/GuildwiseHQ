@@ -25,12 +25,13 @@ import {
   type ProjectPlanPayload,
   ProjectPlanRunResultSchema,
   ProjectPlanSchema,
+  planCrewRoles,
   planFromInspection,
   planFromStarter,
   planTextHasSecret,
   RepoInspectResultSchema,
-  sizePlanCrew,
   STEP_WHERE,
+  sizePlanCrew,
   specFromPlan,
   stepsNotApplicable,
   streamId,
@@ -46,6 +47,7 @@ import { ceoName } from '../push/ceo-name.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { orgScope, userActor } from './common.ts';
+import { planStaffing } from './staffing-plan.ts';
 
 type User = AuthSession['user'];
 export type PlanOrg = { id: string; role: OrgRole | null };
@@ -266,6 +268,25 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<PlanDraftDto> {
         [ws],
       )
     : null;
+  const plan = (d.plan as ProjectPlan | null) ?? null;
+  const staffing =
+    plan && d.state === 'ready'
+      ? {
+          roles: (
+            await planStaffing(
+              db,
+              d.org_id as string,
+              planCrewRoles(plan).filter((r) => r.count > 0),
+              ctx.clock.now(),
+            )
+          ).map((r) => ({
+            roleKey: r.roleKey,
+            count: r.count,
+            reuse: r.reuse.map((p) => ({ agentId: p.agentId, name: p.name, everywhere: p.everywhere })),
+            hire: r.hire,
+          })),
+        }
+      : null;
   return {
     id: d.id as string,
     version: d.version as number,
@@ -282,6 +303,7 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<PlanDraftDto> {
     offlineSince: d.failure === 'offline' && w ? iso(w.last_seen_at) : null,
     projectId: (d.project_id as string | null) ?? null,
     updatedAt: iso(d.updated_at as Date) ?? new Date(0).toISOString(),
+    staffing,
   };
 }
 

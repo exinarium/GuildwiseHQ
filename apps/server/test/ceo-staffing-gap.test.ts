@@ -44,7 +44,13 @@ const hire = (role: string, name: string, evidence: string[], key = name) =>
     r,
     shiftId,
     'hire',
-    { role, seniority: role === 'reviewer' ? 'senior' : 'junior', workstation: 'Desk', projects: 'TOY', name },
+    {
+      role,
+      seniority: role === 'reviewer' ? 'senior' : 'junior',
+      workstation: 'Desk',
+      projects: 'TOY',
+      name,
+    },
     { evidence, key },
   );
 const setLimits = async (limits: Record<string, number>) => {
