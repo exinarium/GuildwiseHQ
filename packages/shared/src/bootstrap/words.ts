@@ -1,6 +1,7 @@
 import { DEVOPS_FALLBACK, sentenceStart } from '../crews/devops-name.ts';
 import { STARTERS } from '../stacks/catalogue.ts';
 import { commandText } from '../stacks/command.ts';
+import { stepsNotApplicable } from './derive.ts';
 import type { BootstrapErrorCode, BootstrapFacts } from './errors.ts';
 import type { BootstrapSpec } from './spec.ts';
 import type { BootstrapStepKey } from './steps.ts';
@@ -64,6 +65,49 @@ export const BOOTSTRAP_WORDS = {
   setupNeedsYou: 'Setup needs you',
   continueSetup: 'Continue the setup',
   continueSetupTitle: (name: string) => `${name} is still being set up`,
+  /** Questions answered on the setup page itself. */
+  questionTool: (label: string, version: string, computer: string) =>
+    `Install ${label}${version ? ` ${version}` : ''} on ${computer}?`,
+  whyTool: (starter: string, label: string) =>
+    `The ${starter} starter needs ${label} to make and run your app.`,
+  whyToolSetup: (label: string) => `The setup needs ${label} to make and run your app.`,
+  questionEnvironment: (project: string, computer: string) => `Prepare ${project} on ${computer}?`,
+  whyEnvironment: 'Installs what the project needs (its dependencies) so the test copy can start.',
+  laterEnvironment:
+    'Asked on this page when the test copy starts (step 6), right after the first version is saved.',
+  onComputer: (computer: string) => `On ${computer}`,
+  onComputerOnly: (computer: string) =>
+    `Only ${computer} can answer this. On ${computer}, open the Guildwise app, choose Approvals and press Approve. Or run this there:`,
+  setupPendingOnComputer: (computer: string) =>
+    `Finish the first questions in the Guildwise app on ${computer}. This step goes on by itself afterwards.`,
+  progressInstalling: (label: string, computer: string) => `Installing ${label} on ${computer}...`,
+  progressWaitingComputer: (computer: string) => `Waiting for ${computer} to answer...`,
+  refusedToolOptional: (label: string) =>
+    `Without ${label} the test copy will not start. Agents ask for it again on the Desk when they need it.`,
+  refusedToolRequired: (label: string, starter: string) =>
+    `Without ${label} the ${starter} starter cannot be made, so the setup stops here. Press Ask again to answer it here later.`,
+  refusedEnvironment: (computer: string) =>
+    `Without a prepared environment there is no test copy, and this project's cards wait on ${computer}. You can prepare it later under the project's Development environment.`,
+  upFrontTitle: 'Before we start',
+  upFrontLead: (n: number, computer: string) =>
+    `This setup needs ${n === 1 ? 'one thing' : `${n} things`} on ${computer}. Approve them now and it runs to the end by itself.`,
+  approveAll: (n: number) => `Approve all (${n})`,
+  approve: 'Approve',
+  approveWithPasskey: 'Approve with passkey',
+  notNow: 'Not now',
+  back: 'Back',
+  askAgain: 'Ask again',
+  backToSetup: 'Back to the setup',
+  questionAnnounce: (title: string) => `Question: ${title}`,
+  passkeyMore: (n: number) => `${n} more need your passkey.`,
+  withoutTool: (label: string) => `Without ${label}`,
+  missingTestCopy: 'the test copy',
+  readyWithout: (list: readonly string[]) => `Ready without: ${list.join(', ')}.`,
+  cannotAnswer: (computer: string) => `Only the person whose computer it is can answer this, on ${computer}.`,
+  lineApproved: 'Approved',
+  lineRefused: 'Not now',
+  lineNotNeeded: 'Not needed',
+  lineAsking: 'Asked in a moment',
 } as const;
 
 export function stepTitle(
@@ -135,6 +179,23 @@ const TOOL_PLAIN: Record<string, string> = { 'playwright-browser': 'browser for 
 const plain = (spec: BootstrapSpec, id?: string) =>
   id ? (TOOL_PLAIN[id] ?? spec.tools.find((t) => t.id === id)?.label ?? id) : 'tool';
 
+/** The starter's name as the setup page shows it ("Next.js"). */
+export const starterName = (spec: BootstrapSpec): string =>
+  STARTERS.find((s) => s.id === spec.starter.id)?.name ?? spec.builtWith.name;
+
+/**
+ * The starter a Not now to one of the plan's tools stops (its tools are needed to make it), or undefined when the setup
+ * goes on without the tool.
+ */
+export const toolsNeededBy = (spec: BootstrapSpec): string | undefined =>
+  stepsNotApplicable(spec).includes('starter') ? undefined : starterName(spec);
+
+/** What a Not now to a tool means: the setup stops when the starter needs it, else only the test copy is left out. */
+export const refusedToolText = (label: string, neededBy?: string): string =>
+  neededBy
+    ? BOOTSTRAP_WORDS.refusedToolRequired(label, neededBy)
+    : BOOTSTRAP_WORDS.refusedToolOptional(label);
+
 /** A tool's display name as the plan shows it ("Node.js", never "node"). */
 export const toolName = (spec: BootstrapSpec, id?: string): string =>
   id ? (spec.tools.find((t) => t.id === id)?.label ?? TOOL_PLAIN[id] ?? id) : 'tool';
@@ -188,11 +249,15 @@ export function failureText(
         title: `The ${tool} is not on your trusted list.`,
         body: 'Change the trusted list under Settings, then try again.',
       };
-    case 'tools_declined':
+    case 'tools_declined': {
+      const neededBy = toolsNeededBy(spec);
       return {
         title: `The ${tool} was declined.`,
-        body: 'Skip it for now, or try again and say yes on the Desk.',
+        body: neededBy
+          ? refusedToolText(facts.toolId ? tool : 'it', neededBy)
+          : 'Skip it for now, or try again and say yes on the Desk.',
       };
+    }
     case 'tool_install_failed':
       return {
         title: `The ${tool} was not installed.`,

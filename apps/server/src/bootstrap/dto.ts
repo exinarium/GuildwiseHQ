@@ -11,9 +11,11 @@ import {
   EnvironmentReportSchema,
   failureText,
   jobStateOf,
+  nextStepOf,
   stepSubtitle,
   stepTitle,
   toolName,
+  toolsNeededBy,
 } from '@aom/shared';
 import { devopsAgentOn } from '../commands/devops.ts';
 import type { Ctx } from '../context.ts';
@@ -21,9 +23,18 @@ import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { devopsHelpOf, latestBootstrapRequests } from './devops-help.ts';
 import { loadSteps, repoNameOf, specOf } from './engine.ts';
 import { envCheckHoldOf } from './env-gate.ts';
+import { jobToolItems, setupQuestionsOf, upFrontLines } from './questions.ts';
 
-/** The job as the web app reads it. Every sentence comes from the shared words file. */
-export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<BootstrapJobDto> {
+/**
+ * The job as the web app reads it. Every sentence comes from the shared words file. With `viewerId` (the job's own read)
+ * it also carries the Desk items the setup waits on, as that person sees them, and the "Before we start" lines.
+ */
+export async function jobDto(
+  ctx: Ctx,
+  db: Queryable,
+  job: Row,
+  opts: { viewerId?: string } = {},
+): Promise<BootstrapJobDto> {
   const spec = specOf(job);
   const stepRows = await rows(db, 'SELECT * FROM bootstrap_steps WHERE job_id=$1 ORDER BY position', [
     job.id,
@@ -52,6 +63,18 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
   const devops = devopsNameOr(devopsName);
   const asked = await latestBootstrapRequests(db, job.id as string);
   const copy = await testCopyDetails(db, job, parsed);
+  const questions =
+    opts.viewerId && job.state === 'running'
+      ? await setupQuestionsOf(db, job.id as string, opts.viewerId, ctx.services.runners)
+      : [];
+  const current = nextStepOf(parsed);
+  const toolItems = await jobToolItems(db, job);
+  const labelOf = (data: unknown): string => {
+    const d = (data ?? {}) as { toolId?: unknown; toolLabel?: unknown };
+    return typeof d.toolLabel === 'string'
+      ? d.toolLabel
+      : toolName(spec, typeof d.toolId === 'string' ? d.toolId : undefined);
+  };
   const steps: BootstrapStepDto[] = BOOTSTRAP_STEPS.map((key, i) => {
     const r = stepRows[i] as Row;
     const p = parsed[i]!;
@@ -78,8 +101,30 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
       notApplicable,
       canRetry: canRetry({ state }),
       canSkip: canSkip({ key, state }),
+      questionIds: current?.key === key ? questions.map((q) => q.id) : [],
       updatedAt: iso(r.updated_at as Date) ?? '',
     };
+    if (facts.declined) {
+      const ids = facts.declinedToolIds ?? [];
+      dto.without = [
+        ...ids.map((t) => toolName(spec, t)),
+        ...(key === 'testcopy' ? [BOOTSTRAP_WORDS.missingTestCopy] : []),
+      ];
+    }
+    if (state === 'running' && !dto.questionIds?.length && r.started_at) {
+      // a yes to a tool since this step's turn began (the step is sent again after the yes, so not its own start), and
+      // nothing left to answer: it is being installed
+      const started = stepTurnBegan(stepRows.slice(0, i), job);
+      const yes = toolItems.find(
+        (i) =>
+          i.status !== 'open' &&
+          i.answer_option === 'approved' &&
+          i.answered_at &&
+          new Date(i.answered_at as Date).getTime() >= started,
+      );
+      if (yes && !toolItems.some((i) => i.status === 'open'))
+        dto.progress = BOOTSTRAP_WORDS.progressInstalling(labelOf(yes.data), computer);
+    }
     const help = devopsHelpOf(asked.get(key), (r.error_at as Date | null) ?? null, devops);
     if (help) dto.devopsHelp = help;
     dto.canAskDevops = state === 'failed' && devopsName !== null && help?.state !== 'open';
@@ -139,6 +184,22 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
     devopsName,
     steps,
   };
+  const neededBy = toolsNeededBy(spec);
+  if (neededBy) dtoJob.toolsNeededBy = neededBy;
+  if (opts.viewerId) {
+    dtoJob.questions = questions;
+    const lines = await upFrontLines(
+      db,
+      job,
+      spec,
+      parsed,
+      questions,
+      computer,
+      dtoJob.projectName,
+      neededBy,
+    );
+    if (lines.length) dtoJob.upFront = { lines };
+  }
   if (job.finished_at) dtoJob.finishedAt = iso(job.finished_at as Date) ?? '';
   if (state === 'done') {
     const env = parsed.find((s) => s.key === 'testcopy')?.envId;
@@ -159,6 +220,8 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
             : `On ${computer}`),
       toolsInstalled: parsed.find((s) => s.key === 'tools')?.facts.toolsDone ?? 0,
     };
+    const missing = [...new Set(steps.flatMap((s) => s.without ?? []))];
+    if (missing.length) dtoJob.ready.missing = missing;
   }
   return dtoJob;
 }
@@ -222,6 +285,14 @@ async function testCopyDetails(
   return out;
 }
 
+/** When a step's turn began: the last step before it finished, else when the job started (epoch ms). */
+function stepTurnBegan(before: readonly Row[], job: Row): number {
+  const times = before
+    .map((s) => (s.finished_at ? new Date(s.finished_at as Date).getTime() : 0))
+    .filter((t) => t > 0);
+  return Math.max(new Date(job.created_at as Date).getTime(), ...times);
+}
+
 /**
  * What the computer reported as needing access (each tool with its detail and fix), for a test copy that failed
  * `env_needs_access`: the person sees what is missing, not a bare failure.
@@ -249,7 +320,11 @@ export function splitOutput(text: string): { reason: string; lines: string[] } {
   return { reason, lines };
 }
 
-export async function loadJobDto(ctx: Ctx, jobId: string): Promise<BootstrapJobDto | null> {
+export async function loadJobDto(
+  ctx: Ctx,
+  jobId: string,
+  opts: { viewerId?: string } = {},
+): Promise<BootstrapJobDto | null> {
   const job = await one(ctx.pool, 'SELECT * FROM bootstrap_jobs WHERE id=$1', [jobId]);
-  return job ? jobDto(ctx, ctx.pool, job) : null;
+  return job ? jobDto(ctx, ctx.pool, job, opts) : null;
 }

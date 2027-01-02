@@ -454,7 +454,11 @@ describe('Setting up: live', () => {
       ),
     ];
     let n = 0;
-    fetchMock.mockImplementation(async () => json(reads[Math.min(n++, reads.length - 1)]));
+    // only the job reads follow the list; the page-open mark (PUT/DELETE) answers empty
+    const isRead = (init?: RequestInit) => !init?.method || init.method === 'GET';
+    fetchMock.mockImplementation(async (_u: unknown, init?: RequestInit) =>
+      isRead(init) ? json(reads[Math.min(n++, reads.length - 1)]) : new Response(null, { status: 204 }),
+    );
     routed();
     await waitFor(() =>
       expect(screen.getByTestId('bootstrap-step-tools')).toHaveAttribute('data-state', 'running'),
@@ -471,9 +475,10 @@ describe('Setting up: live', () => {
     );
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(await screen.findByTestId('setup-ready')).toBeInTheDocument();
-    const calls = fetchMock.mock.calls.length;
+    const readCount = () => fetchMock.mock.calls.filter(([, init]) => isRead(init as RequestInit)).length;
+    const calls = readCount();
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(fetchMock.mock.calls.length).toBe(calls);
+    expect(readCount()).toBe(calls);
   });
 
   it('stops asking once the page is left', async () => {

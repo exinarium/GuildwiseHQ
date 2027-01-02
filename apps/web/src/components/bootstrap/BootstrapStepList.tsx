@@ -11,6 +11,15 @@ import { Check, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useAskDevops, useRetryStep, useSkipStep } from '../../api/queries/bootstrap.ts';
 import { Button, ButtonLink, cx, ErrorBox } from '../ui.tsx';
+import { SetupQuestion, setupQuestionHeadingId, setupQuestionWords } from './SetupQuestion.tsx';
+
+/** Focus may move to a new question only when the person is not typing or in a dialog. */
+const mayMoveFocus = (): boolean => {
+  const a = document.activeElement;
+  if (!a || a === document.body) return true;
+  if (a.closest('[role="dialog"],[role="alertdialog"]')) return false;
+  return !['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName);
+};
 
 /** The five drawn looks of a line: empty (no data yet), waiting, running, failed and done (skipped is drawn as done). */
 export type StepLook = 'empty' | 'waiting' | 'running' | 'failed' | 'done';
@@ -79,7 +88,13 @@ function Marker({ look, muted }: { look: StepLook; muted: boolean }) {
  * The eight lines of np-06 and np-07 in job order: one row per step, with the failed row's callout and its
  * buttons below it. Without a job (still loading) every row is drawn empty.
  */
-export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
+export function BootstrapStepList({
+  job,
+  answeredAbove,
+}: {
+  job?: BootstrapJobDto;
+  answeredAbove?: ReadonlySet<string>;
+}) {
   const jobId = job?.id ?? '';
   const retry = useRetryStep(jobId);
   const skip = useSkipStep(jobId);
@@ -87,16 +102,28 @@ export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
   const devops = devopsNameOr(job?.devopsName);
   const [announcement, setAnnouncement] = useState('');
   const seen = useRef<Map<BootstrapStepKey, BootstrapStepState> | null>(null);
+  const seenQuestions = useRef<Set<string>>(new Set());
   const busy = retry.isPending || skip.isPending;
+  // the questions of this job the person can answer here; one that "Before we start" shows is answered there
+  const questions = new Map(
+    (job?.questions ?? []).filter((q) => !answeredAbove?.has(q.id)).map((q) => [q.id, q] as const),
+  );
 
   useEffect(() => {
     if (!job) return;
     const next = new Map(job.steps.map((s) => [s.key, s.state] as const));
-    if (seen.current) {
-      const said = stepChanges(seen.current, job.steps);
-      if (said) setAnnouncement(said);
-    }
+    let said = seen.current ? stepChanges(seen.current, job.steps) : '';
     seen.current = next;
+    // a new question: read it out and put the focus on it, wherever it shows (its row, or "Before we start")
+    const shown = job.steps.flatMap((s) => s.questionIds ?? []);
+    const fresh = (job.questions ?? []).find((q) => shown.includes(q.id) && !seenQuestions.current.has(q.id));
+    seenQuestions.current = new Set(shown);
+    if (fresh) {
+      const title = setupQuestionWords(fresh, job).title;
+      said = [said, BOOTSTRAP_WORDS.questionAnnounce(title)].filter(Boolean).join('. ');
+      if (mayMoveFocus()) document.getElementById(setupQuestionHeadingId(fresh.id))?.focus();
+    }
+    if (said) setAnnouncement(said);
   }, [job]);
 
   const rows = BOOTSTRAP_STEPS.map((key) => ({ key, step: job?.steps.find((s) => s.key === key) }));
@@ -130,7 +157,30 @@ export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
                     <p className={cx('text-sm text-muted', s.mono && 'font-mono')}>{s.subtitle}</p>
                   )}
                   {s.note && <p className="text-sm text-muted">{s.note}</p>}
-                  {s.needsYou?.kind === 'desk' && s.needsYou.deskItemId ? (
+                  {(s.questionIds ?? []).map((id) => {
+                    const q = questions.get(id);
+                    return q && job ? <SetupQuestion key={id} item={q} job={job} stepKey={s.key} /> : null;
+                  })}
+                  {s.progress && (
+                    <p
+                      className="mt-1 flex items-center gap-2 text-sm"
+                      role="status"
+                      data-testid={`bootstrap-progress-${s.key}`}
+                    >
+                      <span
+                        aria-hidden
+                        className="block size-3 shrink-0 animate-spin rounded-full border-2 border-line border-t-brand motion-reduce:animate-none"
+                      />
+                      {s.progress}
+                    </p>
+                  )}
+                  {s.without && s.without.length > 0 && (
+                    <p className="text-sm text-muted" data-testid={`bootstrap-without-${s.key}`}>
+                      {s.without.map((w) => BOOTSTRAP_WORDS.withoutTool(w)).join(', ')}
+                    </p>
+                  )}
+                  {(s.questionIds ?? []).some((id) => questions.has(id) || answeredAbove?.has(id)) ? null : s
+                      .needsYou?.kind === 'desk' && s.needsYou.deskItemId ? (
                     <div
                       className="mt-1 flex flex-wrap items-center gap-2"
                       data-testid={`bootstrap-waiting-${s.key}`}
@@ -184,7 +234,7 @@ export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
                               )}
                             </>
                           )}
-                          {s.error.deskItemId && (
+                          {s.error.deskItemId && !questions.has(s.error.deskItemId) && (
                             <ButtonLink
                               to={`/desk/${s.error.deskItemId}`}
                               variant="secondary"
@@ -197,6 +247,9 @@ export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
                           )}
                         </div>
                       </div>
+                      {s.error.deskItemId && job && questions.get(s.error.deskItemId) && (
+                        <SetupQuestion item={questions.get(s.error.deskItemId)!} job={job} stepKey={s.key} />
+                      )}
                       <div className="mt-3 flex flex-wrap gap-2">
                         {s.canRetry && (
                           <Button
@@ -206,7 +259,10 @@ export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
                             onClick={() => retry.mutate(s.key)}
                             data-testid={`bootstrap-retry-${s.key}`}
                           >
-                            <RefreshCw size={14} aria-hidden /> {BOOTSTRAP_WORDS.tryAgain}
+                            <RefreshCw size={14} aria-hidden />{' '}
+                            {s.error.code === 'tools_declined'
+                              ? BOOTSTRAP_WORDS.askAgain
+                              : BOOTSTRAP_WORDS.tryAgain}
                           </Button>
                         )}
                         {s.canSkip && (

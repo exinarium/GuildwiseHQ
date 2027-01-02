@@ -277,27 +277,53 @@ describe('the test copy waits for its environment', () => {
     expect(commandsOf(beforeRetry, 'run.start')).toHaveLength(0);
   });
 
-  it('a no on the Desk fails the step with the declined text, and Try again asks again', async () => {
+  it('shows the Desk item on the job, and a no in its place skips the test copy and names what is missing', async () => {
     const { jobId, projectId, wsId, orgId, from } = await upToCommit('WAITB');
     const check = await envCheck(from);
     const itemId = await toolItem(orgId, projectId, wsId);
     await answer(check, true, ENV_REPORT('needs_access'));
     expect((await testcopy(jobId)).needsYou).toMatchObject({ deskItemId: itemId });
+    // the same Desk item, on the job and in the step it waits in, and on the Desk with the way back to the setup
+    let j = await job(jobId);
+    expect(j.questions?.map((x) => x.id)).toEqual([itemId]);
+    expect((await testcopy(jobId)).questionIds).toEqual([itemId]);
+    expect(j.steps.filter((s) => s.key !== 'testcopy').every((s) => !s.questionIds?.length)).toBe(true);
+    const desk = (await owner('GET', '/api/desk?status=open')).body.items.find((i: any) => i.id === itemId);
+    expect(desk?.setupJobId).toBe(jobId);
+    // "Before we start" names the environment line
+    expect(j.upFront?.lines.find((l) => l.key === 'environment')?.state).toBe('asking');
+
+    // the page is open: the question raises no Home attention; after it closes the count is back
+    const before = (await owner('GET', '/api/desk?status=open')).body.counts.open as number;
+    expect((await owner('PUT', `/api/bootstrap-jobs/${jobId}/page-open`)).status).toBe(204);
+    const [mark] = await qa('SELECT expires_at FROM bootstrap_page_open WHERE job_id=$1', [jobId]);
+    expect(mark).toBeTruthy();
+    expect((await owner('DELETE', `/api/bootstrap-jobs/${jobId}/page-open`)).status).toBe(204);
+    expect((await owner('GET', '/api/desk?status=open')).body.counts.open).toBe(before);
+
     await owner('POST', `/api/desk/${itemId}/resolve`, { resolution: 'rejected' });
-    const step = await testcopy(jobId);
-    const j = await job(jobId);
-    expect(step.state).toBe('failed');
-    expect(step.error?.code).toBe('env_tool_declined');
-    expect(step.error?.title).toBe(`You said no to installing Node.js 22.23.5 on ${j.computer}.`);
-    expect(step.error?.body).toBe(
-      'The test copy needs it. Try again to be asked again, or skip and start the test copy later.',
+    const [{ n }] = await qa(
+      `SELECT count(*)::int AS n FROM events WHERE type='DeskItemResolved' AND payload->>'deskItemId' = $1`,
+      [itemId],
     );
-    expect(step.canSkip).toBe(true);
+    expect(n).toBe(1);
+    await until(async () => (await testcopy(jobId)).state === 'skipped', 5000, 'testcopy skipped');
+    j = await job(jobId);
+    expect(j.questions ?? []).toEqual([]);
+    const step = await testcopy(jobId);
+    expect(step.without).toEqual(['Node.js', 'the test copy']);
     expect(commandsOf(from, 'run.start')).toHaveLength(0);
-    const beforeRetry = r.received.length;
-    expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/testcopy/retry`)).status).toBe(200);
-    await envCheck(beforeRetry);
-    expect(commandsOf(beforeRetry, 'run.start')).toHaveLength(0);
+  });
+
+  it('a refused environment approval skips the test copy instead of starting it', async () => {
+    const { jobId, from } = await upToCommit('WAITE');
+    const check = await envCheck(from);
+    r.send('command.result', { commandId: check.commandId, ok: false, error: HELD_DENIED_REASON });
+    await r.barrier();
+    await until(async () => (await testcopy(jobId)).state === 'skipped', 5000, 'testcopy skipped');
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+    const j = await job(jobId);
+    expect(j.upFront?.lines.find((l) => l.key === 'environment')?.state).toBe('refused');
   });
 
   it('a failed check fails the step as not ready', async () => {
@@ -461,17 +487,15 @@ describe('a grouped hold of the environment check waits for a person, however lo
     await until(async () => commandsOf(from, 'run.start').length === 1, 5000, 'run.start');
   });
 
-  it('a no on the computer fails the copy as declined, and never starts it', async () => {
+  it('a no on the computer skips the copy, and never starts it', async () => {
     const { jobId, wsId, orgId, from } = await upToCommit('WAITH');
     const check = await envCheck(from);
     await holdCheck(wsId, orgId, check);
     await closeHold(check, 'denied_from_desk');
     await answerError(check, HELD_DENIED_REASON);
     const step = await testcopy(jobId);
-    const j = await job(jobId);
-    expect(step.state).toBe('failed');
-    expect(step.error?.code).toBe('env_tool_declined');
-    expect(step.error?.title).toBe(`You said no to preparing the test copy on ${j.computer}.`);
+    expect(step.state).toBe('skipped');
+    expect(step.without).toEqual(['the test copy']);
     expect(commandsOf(from, 'run.start')).toHaveLength(0);
   });
 
@@ -543,15 +567,14 @@ describe('a grouped hold of the environment check waits for a person, however lo
     await until(async () => commandsOf(from, 'run.start').length === 1, 5000, 'run.start');
   });
 
-  it('a no on a grouped hold fails the copy as declined, and never starts it', async () => {
+  it('a no on a grouped hold skips the copy, and never starts it', async () => {
     const { jobId, from } = await upToCommit('WAITL');
     const check = await envCheck(from);
     await holdCheckInGroup(check);
     await closeGroup();
     await answerError(check, HELD_DENIED_REASON);
     const step = await testcopy(jobId);
-    expect(step.state).toBe('failed');
-    expect(step.error?.code).toBe('env_tool_declined');
+    expect(step.state).toBe('skipped');
     expect(commandsOf(from, 'run.start')).toHaveLength(0);
   });
 

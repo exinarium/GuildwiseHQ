@@ -70,5 +70,9 @@ export const BootstrapFactsSchema = z.strictObject({
   waitingOnDesk: z.number().int().min(0).max(100).optional(),
   notApplicable: z.boolean().optional(),
   existing: z.boolean().optional(),
+  /** The step was skipped because the person said Not now to one of its questions. */
+  declined: z.boolean().optional(),
+  /** The tools the person said Not now to (a declined skip). */
+  declinedToolIds: z.array(z.string().max(60)).max(20).optional(),
 });
 export type BootstrapFacts = z.infer<typeof BootstrapFactsSchema>;

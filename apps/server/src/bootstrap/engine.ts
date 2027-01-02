@@ -20,6 +20,7 @@ import {
   STEP_WHERE,
   type StartRunRequest,
   streamId,
+  toolsNeededBy,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { baIntakeIn } from '../commands/ba-intake.ts';
@@ -119,18 +120,27 @@ export async function toolDeskOf(
   projectId: string,
   workstationId: string,
   since: Date | string | null,
-): Promise<{ open: number; declined: boolean }> {
+): Promise<{ open: number; declined: boolean; declinedToolIds: string[] }> {
   const r = await one(
     db,
     `SELECT count(*) FILTER (WHERE status='open')::int AS open,
             count(*) FILTER (WHERE status <> 'open' AND answer_option IS DISTINCT FROM 'approved'
-                               AND ($3::timestamptz IS NULL OR answered_at >= $3::timestamptz))::int AS declined
+                               AND ($3::timestamptz IS NULL OR answered_at >= $3::timestamptz))::int AS declined,
+            COALESCE(array_agg(DISTINCT data->>'toolId') FILTER (WHERE status <> 'open' AND answer_option IS DISTINCT FROM 'approved'
+                               AND ($3::timestamptz IS NULL OR answered_at >= $3::timestamptz) AND data->>'toolId' IS NOT NULL), '{}') AS declined_ids
        FROM desk_items
       WHERE kind='tool' AND project_id=$1 AND data->>'workstationId' = $2`,
     [projectId, workstationId, since],
   );
-  return { open: (r?.open as number) ?? 0, declined: ((r?.declined as number) ?? 0) > 0 };
+  return {
+    open: (r?.open as number) ?? 0,
+    declined: ((r?.declined as number) ?? 0) > 0,
+    declinedToolIds: ((r?.declined_ids as string[] | null) ?? []).slice(0, 20),
+  };
 }
+
+/** The plan makes a starter: its tools are needed to make it, so a Not now to one stops the setup (same rule as the page). */
+export const toolRequiredByStarter = (spec: BootstrapSpec): boolean => toolsNeededBy(spec) !== undefined;
 
 /** Adds the repository row of a job once; a redelivered answer finds it and adds nothing. */
 async function ensureRepoRow(
@@ -404,7 +414,9 @@ export async function bootstrapEnvChecked(
       },
     );
   if (opts.denied) {
-    await fail(opts.denied === 'expired' ? 'env_approval_expired' : 'env_tool_declined', {});
+    // a no skips the test copy and the setup goes on; an answer that ran out of its time is a failure to try again
+    if (opts.denied === 'expired') await fail('env_approval_expired', {});
+    else await ctx.store.append(testCopyDeclinedEvents(job, []), { tx });
     return job.id as string;
   }
   if (report.state === 'ready') {
@@ -450,7 +462,9 @@ export async function bootstrapEnvChecked(
     }
     const declined = await lastDeclinedTool(tx, projectId, workstationId, await stepStartedAt(tx, job));
     if (declined) {
-      await fail('env_tool_declined', declined);
+      await ctx.store.append(testCopyDeclinedEvents(job, declined.toolId ? [declined.toolId] : []), {
+        tx,
+      });
       return job.id as string;
     }
     // Nothing to approve on the Desk. The tool question may still be on its way (the check and the question travel
@@ -506,8 +520,23 @@ const toolFacts = (data: unknown): BootstrapFacts => {
 };
 
 /**
- * A no on the Desk (or on the computer) to the tool a setup test copy waits for fails that step with the declined text.
- * A yes needs nothing here: the check that follows it becomes the one the step waits for.
+ * A Not now to what the setup's test copy needs (a tool, or preparing the environment): the test copy is skipped with
+ * the reason, so the setup goes on to Ready and names what is missing. The one place that decides it.
+ */
+export function testCopyDeclinedEvents(job: Row, toolIds: readonly string[]): AppendInput[] {
+  return [
+    ev(job, 'BootstrapStepSkipped', {
+      step: 'testcopy',
+      by: job.started_by as string,
+      reason: 'declined',
+      ...(toolIds.length ? { toolIds: toolIds.map((t) => t.slice(0, 60)).slice(0, 20) } : {}),
+    }),
+  ];
+}
+
+/**
+ * A no on the Desk (or on the computer) to the tool a setup test copy waits for skips that step (see
+ * `testCopyDeclinedEvents`). A yes needs nothing here: the check that follows it becomes the one the step waits for.
  */
 export async function testCopyToolDeclinedIn(ctx: Ctx, tx: Tx, item: Row): Promise<void> {
   const d = (item.data ?? {}) as { workstationId?: string };
@@ -523,17 +552,9 @@ export async function testCopyToolDeclinedIn(ctx: Ctx, tx: Tx, item: Row): Promi
     const job = await one(tx, 'SELECT * FROM bootstrap_jobs WHERE id=$1 FOR UPDATE', [w.id]);
     const step = job ? (await loadSteps(tx, job.id as string)).find((s) => s.key === 'testcopy') : undefined;
     if (!job || !step || step.state !== 'running') continue;
-    await ctx.store.append(
-      [
-        ev(job, 'BootstrapStepFailed', {
-          step: step.key,
-          attempt: step.attempt,
-          code: 'env_tool_declined',
-          facts: toolFacts(item.data),
-        }),
-      ],
-      { tx },
-    );
+    const toolId = toolFacts(item.data).toolId;
+    await ctx.store.append(testCopyDeclinedEvents(job, toolId ? [toolId] : []), { tx });
+    afterCommit(tx, () => ctx.services.dispatcher.trigger());
   }
 }
 

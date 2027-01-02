@@ -33,6 +33,7 @@ import {
   type WaitingOnYou,
   WORKING_BRANCH_SUBKIND,
 } from '@aom/shared';
+import { setupJobOfItems, setupPageOpenSql } from '../bootstrap/question-sql.ts';
 import { passkeyApprovalOf } from '../commands/desk-passkey.ts';
 import { gapListKey, gapListOf } from '../commands/finalize.ts';
 import { holdDtosByDeskItem, openHoldCount, toolHoldDtosByRequest } from '../commands/workstation-holds.ts';
@@ -68,7 +69,7 @@ SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.stage AS card_stage, c.s
        (SELECT json_build_object('nudgedAt', f.last_nudge_at, 'nudgeCount', f.nudge_count)
           FROM desk_follow_ups f WHERE f.desk_item_id = d.id AND f.nudge_count > 0) AS follow_up,
        (SELECT s.until FROM desk_snoozes s WHERE s.desk_item_id = d.id AND s.user_id = $1::uuid) AS my_snoozed_until,
-       ${DESK_WAITING_SQL} AS attention_waiting,
+       (${DESK_WAITING_SQL} AND NOT ${setupPageOpenSql('$1', 'now()')}) AS attention_waiting,
        ${ORG_TIMEZONE_SQL} AS org_timezone
   FROM desk_items d
   LEFT JOIN cards c ON c.id = d.card_id
@@ -119,7 +120,8 @@ export const deskOpenListedSql = (nowParam: string) =>
  * person.
  */
 export const deskOpenCountedSql = (nowParam: string) =>
-  `(${deskOpenListedSql(nowParam)} AND COALESCE(d.subkind, '') <> '${CEO_DECISION_SUBKIND}' AND ${DESK_WAITING_SQL})`;
+  `(${deskOpenListedSql(nowParam)} AND COALESCE(d.subkind, '') <> '${CEO_DECISION_SUBKIND}' AND ${DESK_WAITING_SQL}
+    AND NOT ${setupPageOpenSql('$1', `${nowParam}::timestamptz`)})`;
 
 /**
  * Per board card, the open Desk items that wait on `userId` and hold that card. Same filter as the badge (DESK_VISIBLE
@@ -826,6 +828,7 @@ export async function listDesk(
     );
   if (holds) await attachHolds(db, holds.runners, userId, items);
   await attachCiFixCards(db, items);
+  await attachSetupJobs(db, items);
   if (opts.snoozed)
     return { items, counts: { open: 0, blocking: 0, urgent: 0, snoozed: items.length, waiting: 0, fyi: 0 } };
   const snoozedCount =
@@ -1145,7 +1148,18 @@ export async function getDeskDto(
   );
   if (runners) await attachHolds(db, runners, userId, [dto]);
   await attachCiFixCards(db, [dto]);
+  await attachSetupJobs(db, [dto]);
   return withDecision(dto, r);
+}
+
+/** "Back to the setup": the open items a running project setup waits on get that setup's job. */
+async function attachSetupJobs(db: Queryable, items: DeskItemDto[]): Promise<void> {
+  const open = items.filter((i) => i.status === 'open').map((i) => i.id);
+  const jobs = await setupJobOfItems(db, open);
+  for (const i of items) {
+    const job = jobs.get(i.id);
+    if (job) i.setupJobId = job;
+  }
 }
 
 /** Raw row (with card columns) for command-side authorization. */

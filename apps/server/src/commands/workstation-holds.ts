@@ -10,6 +10,7 @@ import {
   type WorkstationHoldDto,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
+import { setupPageOpenSql } from '../bootstrap/question-sql.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -445,7 +446,8 @@ export async function openHoldCount(db: Queryable, userId: string, now: Date): P
   const r = await one<{ n: string }>(
     db,
     `SELECT count(*)::text AS n FROM workstation_holds h JOIN workstations w ON w.id = h.workstation_id
-      WHERE h.closed_at IS NULL AND h.expires_at > $2 AND h.user_id = $1 AND w.status='active'`,
+      WHERE h.closed_at IS NULL AND h.expires_at > $2 AND h.user_id = $1 AND w.status='active'
+        AND NOT EXISTS (SELECT 1 FROM desk_items d WHERE d.id = h.desk_item_id AND ${setupPageOpenSql('$1', '$2::timestamptz')})`,
     [userId, now],
   );
   return Number(r?.n ?? 0);

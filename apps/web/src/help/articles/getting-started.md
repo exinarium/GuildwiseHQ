@@ -72,6 +72,16 @@ Each step opens the screen that completes it. You never tick anything yourself: 
 
 When the four are done the page says **You are set up.** and offers **Go to Home**. Until then, **Home** shows a **Finish setting up** card with your progress and **Continue**, and the bottom of the sidebar shows **Setup not finished**; both lead back to the setup page. They disappear once the four steps are done (the optional phone and watch does not count).
 
+### Questions while a project is set up {#project-setup-questions}
+
+After **Start the project**, the project's own setup page shows its eight steps. When a step needs your yes, for example to install Node.js on your computer or to prepare the test copy there, the question appears in that step's row: what is asked, why the step needs it, on which computer, and **Approve** and **Not now**. You answer it right there; you do not need to go to the Desk.
+
+- **Before we start** lists, at the top, everything the plan already knows it will need (the tools of the starter and preparing the environment), one line each. **Approve all** answers the lines that only need a click; each line can still get its own **Not now**. A line that needs your passkey keeps its own **Approve with passkey**, and after **Approve all** the focus moves to it, so you go through them one after another. Preparing the environment is asked when the test copy starts (step 6).
+- **Passkey and the computer itself**: an answer that needs your passkey opens the same passkey sheet as on the Desk. An answer that can only be given on the computer says exactly what to open there; the row moves on by itself once you answered it there.
+- **After a yes** the setup goes on by itself: the row says what is happening (for example "Installing Node.js on Pieter's Mac...") and then the next step starts. **Try again** is only for a step that really failed.
+- **Not now** first says what will not work without it. Where the project can do without it, the setup carries on and ends in **Ready**, naming what is missing; where it cannot, it says what you can still do and offers **Ask again**.
+- It is the same item as on the Desk, so answering in one place closes it in the other. While the setup page is open, these questions do not also ring on your phone or count on **Home**. If you leave the page, they wait on the Desk as usual, each with **Back to the setup**.
+
 ## The sidebar {#the-sidebar}
 
 The left side of the app holds the main menu. From the top:

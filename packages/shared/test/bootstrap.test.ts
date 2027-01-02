@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AdaPlanProposal,
   BOOTSTRAP_STEPS,
+  BOOTSTRAP_WORDS,
   BootstrapFactsSchema,
   BootstrapSpecSchema,
   BootstrapStepResultSchema,
@@ -12,11 +13,14 @@ import {
   jobStateOf,
   nextStepOf,
   type PlanFacts,
+  refusedToolText,
   runPlanForStarter,
   STARTERS,
   specFromPlan,
+  starterName,
   stepSubtitle,
   stepsNotApplicable,
+  toolsNeededBy,
 } from '../src/index.ts';
 
 const WS = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d01';
@@ -199,6 +203,24 @@ describe('words', () => {
     });
     expect(failureText('download_failed', { toolId: 'playwright-browser' }, s, 'Studio').body).toBe(
       'The download stopped. Nothing is broken; the other tools are installed.',
+    );
+  });
+  it('a Not now to a tool the starter needs says the setup stops there; without a starter only the test copy goes', () => {
+    const name = starterName(s);
+    expect(toolsNeededBy(s)).toBe(name);
+    expect(refusedToolText('Node.js', name)).toBe(BOOTSTRAP_WORDS.refusedToolRequired('Node.js', name));
+    expect(refusedToolText('Node.js', undefined)).toBe(BOOTSTRAP_WORDS.refusedToolOptional('Node.js'));
+    expect(failureText('tools_declined', { toolId: 'playwright-browser' }, s, 'Studio')).toEqual({
+      title: 'The browser for tests was declined.',
+      body: BOOTSTRAP_WORDS.refusedToolRequired('browser for tests', name),
+    });
+    const existing = {
+      ...s,
+      repository: { kind: 'existing' as const, remote: 'https://github.com/a/b', name: 'a/b' },
+    };
+    expect(toolsNeededBy(existing)).toBeUndefined();
+    expect(failureText('tools_declined', {}, existing, 'Studio').body).toBe(
+      'Skip it for now, or try again and say yes on the Desk.',
     );
   });
   it('a no on the test copy hold names the copy when no tool is named, and the tool when one is', () => {

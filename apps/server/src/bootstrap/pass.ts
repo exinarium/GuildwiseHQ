@@ -5,7 +5,15 @@ import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
 import { afterCommit, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { advanceBootstrap, bootstrapEnvChecked, loadSteps, toolDeskOf } from './engine.ts';
+import {
+  advanceBootstrap,
+  bootstrapEnvChecked,
+  loadSteps,
+  specOf,
+  testCopyDeclinedEvents,
+  toolDeskOf,
+  toolRequiredByStarter,
+} from './engine.ts';
 import { envCheckHoldOf } from './env-gate.ts';
 
 /**
@@ -50,8 +58,31 @@ async function settle(ctx: Ctx, jobId: string): Promise<void> {
         (row?.started_at as Date | null) ?? null,
       );
       if (desk.open > 0) return;
+      if (desk.declined && step.key === 'tools' && !toolRequiredByStarter(specOf(job))) {
+        // a tool the plan can do without: the setup goes on without it, and without the test copy that needs it
+        const toolIds = desk.declinedToolIds.map((t) => t.slice(0, 60));
+        await ctx.store.append(
+          [
+            ev('BootstrapStepSkipped', {
+              by: job.started_by as string,
+              reason: 'declined',
+              ...(toolIds.length ? { toolIds } : {}),
+            }),
+          ],
+          { tx },
+        );
+        const copy = (await loadSteps(tx, jobId)).find((s) => s.key === 'testcopy');
+        if (copy && copy.state !== 'done' && copy.state !== 'skipped')
+          await ctx.store.append(testCopyDeclinedEvents(job, toolIds), { tx });
+        return;
+      }
       if (desk.declined) {
-        await ctx.store.append([ev('BootstrapStepFailed', { code: 'tools_declined', facts: {} })], { tx });
+        // the callout names the refused tool and what a Not now to it stops
+        const toolId = desk.declinedToolIds[0]?.slice(0, 60);
+        await ctx.store.append(
+          [ev('BootstrapStepFailed', { code: 'tools_declined', facts: toolId ? { toolId } : {} })],
+          { tx },
+        );
         return;
       }
       await ctx.store.append(
@@ -85,15 +116,7 @@ async function settle(ctx: Ctx, jobId: string): Promise<void> {
         if (!item || item.status === 'open') return;
         if (item.answer_option !== 'approved') {
           await ctx.store.append(
-            [
-              ev('BootstrapStepFailed', {
-                code: 'env_tool_declined',
-                facts: {
-                  ...(step.waitingFor.toolId ? { toolId: step.waitingFor.toolId } : {}),
-                  ...(step.waitingFor.toolVersion ? { toolVersion: step.waitingFor.toolVersion } : {}),
-                },
-              }),
-            ],
+            testCopyDeclinedEvents(job, step.waitingFor.toolId ? [step.waitingFor.toolId] : []),
             { tx },
           );
           return;

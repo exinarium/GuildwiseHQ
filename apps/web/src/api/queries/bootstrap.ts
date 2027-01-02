@@ -8,7 +8,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
-import { get, post } from '../client.ts';
+import { getActiveOrgId } from '../../lib/activeOrg.ts';
+import { del, get, post, put } from '../client.ts';
 
 export const bootstrapKey = (id: string) => ['bootstrap-job', id] as const;
 export const OPEN_BOOTSTRAP_KEY = ['bootstrap-jobs', 'open'] as const;
@@ -106,4 +107,48 @@ export function useAskDevops(jobId: string) {
     onSuccess: reload,
     onError: reload,
   });
+}
+
+/** How often the open setup page tells the server it is still open (the mark runs out after 45 s without one). */
+export const SETUP_PAGE_HEARTBEAT_MS = 15_000;
+
+/** The page-open mark ends even when the tab closes: a request the browser still sends while the page goes away. */
+function closeMarkOnLeave(jobId: string): void {
+  const org = getActiveOrgId();
+  void fetch(`/api/bootstrap-jobs/${jobId}/page-open`, {
+    method: 'DELETE',
+    credentials: 'include',
+    keepalive: true,
+    headers: org ? { 'x-aom-org': org } : {},
+  }).catch(() => undefined);
+}
+
+/**
+ * While the setup page of `jobId` is shown and the job runs, its questions are answered here: the server keeps them
+ * quiet on Home and in pushes for this person. The mark is renewed every 15 s while the page is visible and removed
+ * when the page is hidden, left or the job is done; it also runs out by itself, so it never outlives the page.
+ */
+export function useSetupPageOpen(jobId: string, active: boolean) {
+  useEffect(() => {
+    if (!jobId || !active) return;
+    const open = () => {
+      if (document.visibilityState === 'visible')
+        void put(`/bootstrap-jobs/${jobId}/page-open`, {}).catch(() => undefined);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') open();
+      else closeMarkOnLeave(jobId);
+    };
+    const onHide = () => closeMarkOnLeave(jobId);
+    open();
+    const timer = setInterval(open, SETUP_PAGE_HEARTBEAT_MS);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onHide);
+      void del(`/bootstrap-jobs/${jobId}/page-open`).catch(() => undefined);
+    };
+  }, [jobId, active]);
 }
