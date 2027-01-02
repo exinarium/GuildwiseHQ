@@ -22,6 +22,13 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { loadCommitAs } from './commit-as.ts';
 import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { addRepoIn } from './projects.ts';
+import {
+  addFailureReason,
+  logAddFailure,
+  type MadeRepo,
+  repoCreateFailedAlert,
+  repoCreateFailedEvent,
+} from './repo-create.ts';
 import { deliver } from './workstation-setup.ts';
 
 /**
@@ -163,6 +170,75 @@ export async function retryLocalRepoIn(ctx: Ctx, tx: Tx, user: { id: string }, r
   return ws.id as string;
 }
 
+/** Adds a repository the computer made (or already had) to the project, bound to that computer. */
+export async function completeLocalRepoIn(
+  ctx: Ctx,
+  tx: Tx,
+  req: Row,
+  workstationId: string,
+  made: MadeRepo,
+): Promise<void> {
+  const repoId = await addRepoIn(
+    ctx,
+    tx,
+    { id: req.project_id, org_id: req.org_id },
+    { name: req.name, remoteUrl: made.remoteUrl, workingBranch: req.working_branch || 'main' } as never,
+    userActor(req.requested_by_user_id),
+    { localWorkstationId: workstationId },
+  );
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.repo(req.id),
+        event: {
+          type: 'RepoCreateCompleted',
+          payload: {
+            requestId: req.id,
+            remoteUrl: made.remoteUrl,
+            ...(made.localPath ? { localPath: made.localPath } : {}),
+            projectRepoId: repoId,
+            existing: !!made.existing,
+          },
+        },
+        actor: SYSTEM_ACTOR,
+        scope: projectScope(req.org_id, req.project_id),
+      },
+    ],
+    { tx },
+  );
+}
+
+/**
+ * Retry of a local request whose repository the computer already made but that could not be added to the project:
+ * the server adds it now and sends nothing to the computer. The computer must still be the caller's active one that
+ * keeps code, because the repository is bound to it.
+ */
+export async function addMadeLocalRepoIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: { id: string },
+  req: Row,
+  made: MadeRepo,
+): Promise<null> {
+  const ws = await localComputer(tx, user.id, req.workstation_id);
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.repo(req.id),
+        event: {
+          type: 'RepoCreateRetried',
+          payload: { requestId: req.id, by: user.id, workstationId: ws.id },
+        },
+        actor: userActor(user.id),
+        scope: projectScope(req.org_id, req.project_id),
+      },
+    ],
+    { tx },
+  );
+  await completeLocalRepoIn(ctx, tx, req, ws.id as string, made);
+  return null;
+}
+
 /** The runner's answer to `repo.create_local`: the repository joins the project, bound to that computer. */
 export async function applyLocalRepoCreateResult(
   ctx: Ctx,
@@ -174,7 +250,6 @@ export async function applyLocalRepoCreateResult(
 ): Promise<void> {
   const parsed = RepoCreateResultSchema.safeParse(result);
   const r = parsed.success ? parsed.data : { ok: false as const };
-  let failure = r.error ?? error ?? 'the repository could not be created on this computer';
   await withAppendTx(ctx.pool, async (tx) => {
     const req = await one(
       tx,
@@ -183,79 +258,47 @@ export async function applyLocalRepoCreateResult(
       [requestId],
     );
     if (!req || req.status !== 'approved' || req.workstation_id !== workstationId) return;
-    const scope = projectScope(req.org_id, req.project_id);
+    const alertId = randomUUID();
     if (ok && r.ok && r.remoteUrl) {
+      // The computer made the repository. A failure to add it undoes only the add; the failure is still recorded in
+      // this transaction, and Retry adds the same repository without asking the computer again.
+      const made: MadeRepo = { remoteUrl: r.remoteUrl, localPath: r.localPath, existing: !!r.existing };
+      await tx.query('SAVEPOINT local_repo_add');
       try {
-        const repoId = await addRepoIn(
-          ctx,
-          tx,
-          { id: req.project_id, org_id: req.org_id },
-          { name: req.name, remoteUrl: r.remoteUrl, workingBranch: req.working_branch || 'main' } as never,
-          userActor(req.requested_by_user_id),
-          { localWorkstationId: workstationId },
-        );
+        await completeLocalRepoIn(ctx, tx, req, workstationId, made);
+        await tx.query('RELEASE SAVEPOINT local_repo_add');
+        return;
+      } catch (err) {
+        await tx.query('ROLLBACK TO SAVEPOINT local_repo_add');
+        logAddFailure(ctx, req.id, err);
+        const why = addFailureReason(err);
         await ctx.store.append(
           [
-            {
-              streamId: streamId.repo(req.id),
-              event: {
-                type: 'RepoCreateCompleted',
-                payload: {
-                  requestId: req.id,
-                  remoteUrl: r.remoteUrl,
-                  ...(r.localPath ? { localPath: r.localPath } : {}),
-                  projectRepoId: repoId,
-                  existing: !!r.existing,
-                },
-              },
-              actor: SYSTEM_ACTOR,
-              scope,
-            },
+            repoCreateFailedAlert(req, alertId, {
+              title: `${req.name} exists, but Guildwise could not add it to the project`,
+              body: `${req.name} exists on your computer${r.localPath ? ` (${r.localPath})` : ''}, but Guildwise could not add it to project ${req.project_key}: ${why}.\n\nRetry is safe: it adds the existing repository to the project and does not make a second repository. If it happens again, dismiss this and ask the DevOps engineer to look.`,
+            }),
+            repoCreateFailedEvent(
+              req,
+              alertId,
+              `${req.name} exists but could not be added to the project: ${why}`,
+              made,
+            ),
           ],
           { tx },
         );
         return;
-      } catch (err) {
-        failure = `the repository was created but could not be added to the project: ${err instanceof Error ? err.message : String(err)}`;
       }
     }
-    // Failed: the existing "Could not create repository" alert, with Retry (the same request runs again).
-    const alertId = randomUUID();
+    // Nothing was made: the "Could not create repository" alert, with Retry (the same request runs again).
+    const failure = r.error ?? error ?? 'the repository could not be created on this computer';
     await ctx.store.append(
       [
-        {
-          streamId: streamId.desk(alertId),
-          event: {
-            type: 'DeskItemCreated',
-            payload: {
-              deskItemId: alertId,
-              kind: 'alert',
-              subkind: 'repo_create_failed',
-              title: `Could not create repository ${req.name}`,
-              body: `${failure}\n\nNothing was added to project ${req.project_key}. Retry here and the same request runs again on your computer.`,
-              options: [
-                { id: 'retry', label: 'Retry' },
-                { id: 'dismiss', label: 'Dismiss' },
-              ],
-              blocking: false,
-              pinned: false,
-              projectId: req.project_id,
-              affectedCardIds: [],
-              askedBy: { kind: 'system' },
-            },
-          },
-          actor: SYSTEM_ACTOR,
-          scope,
-        },
-        {
-          streamId: streamId.repo(req.id),
-          event: {
-            type: 'RepoCreateFailed',
-            payload: { requestId: req.id, error: failure.slice(0, 4000), alertDeskItemId: alertId },
-          },
-          actor: SYSTEM_ACTOR,
-          scope,
-        },
+        repoCreateFailedAlert(req, alertId, {
+          title: `Could not create repository ${req.name}`,
+          body: `${failure}\n\nNothing was added to project ${req.project_key}. Retry here and the same request runs again on your computer.`,
+        }),
+        repoCreateFailedEvent(req, alertId, failure),
       ],
       { tx },
     );
