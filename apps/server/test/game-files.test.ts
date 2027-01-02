@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PNG as png } from '../../../packages/shared/test/helpers/game-fixtures.ts';
-import { rejectGameFilesForCard, settleGameFileVersions } from '../src/commands/game-files.ts';
+import {
+  gameFilesPrepareFor,
+  recordGameFilesStarted,
+  rejectGameFilesForCard,
+  settleGameFileVersions,
+} from '../src/commands/game-files.ts';
 import { ORIGIN } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { createWorld, type World } from './helpers/world.ts';
@@ -367,5 +372,57 @@ describe('settling and the runner', () => {
       await qa(`UPDATE game_file_versions SET state='added' WHERE id=$1`, [v.id]);
       expect((await get(shiftId)).statusCode).toBe(404);
     }
+  });
+
+  it('a build shift of the card gets the upload step; the reported commit is kept once and parents the next upload', async () => {
+    await firstVersion(FIRST);
+    const id = await upload([
+      { path: 'farm/index.html', bytes: INDEX },
+      { path: 'farm/game.js', bytes: enc('let cows = 2;') },
+    ]);
+    const c = await compare(id, 'replace');
+    const ok = await confirm(id, 'replace', c.body.token, ['farm/sound.mp3']);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const pool = w.t.app.ctx.pool;
+    expect(await gameFilesPrepareFor(pool, ok.body.card.id, 'review')).toBeUndefined();
+    const p = await gameFilesPrepareFor(pool, ok.body.card.id, 'build');
+    expect(p).toMatchObject({
+      n: 2,
+      kind: 'replace',
+      parentSha: FIRST_SHA,
+      remove: ['game/farm/sound.mp3'],
+      put: [{ path: 'game/farm/game.js', from: 'farm/game.js' }],
+    });
+    expect(p?.commitSha).toBeUndefined();
+    expect(p?.parts.length).toBeGreaterThan(0);
+    const v = (await versions())[1];
+    const commit = 'b'.repeat(40);
+    expect(
+      await recordGameFilesStarted(pool, ok.body.card.id, {
+        versionId: v.id,
+        result: 'merging',
+        commitSha: commit,
+      }),
+    ).toBe(true);
+    // first write wins; another card cannot write it
+    expect(
+      await recordGameFilesStarted(pool, ok.body.card.id, {
+        versionId: v.id,
+        result: 'merged',
+        commitSha: 'c'.repeat(40),
+      }),
+    ).toBe(false);
+    expect(
+      await recordGameFilesStarted(pool, randomUUID(), {
+        versionId: v.id,
+        result: 'merged',
+        commitSha: commit,
+      }),
+    ).toBe(false);
+    expect((await versions())[1].commit_sha).toBe(commit);
+    expect((await gameFilesPrepareFor(pool, ok.body.card.id, 'build'))?.commitSha).toBe(commit);
+    // a version whose card is done is no longer brought in
+    await qa(`UPDATE game_file_versions SET state='added' WHERE id=$1`, [v.id]);
+    expect(await gameFilesPrepareFor(pool, ok.body.card.id, 'build')).toBeUndefined();
   });
 });

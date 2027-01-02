@@ -744,6 +744,20 @@ your game again.
 There is no preview of the game in this version: a game page inside Guildwise could still reach the internet in some
 browsers.
 
+#### Add files to your game later
+
+A project started from your game files shows a **Game files** part on its project page: every upload, newest first,
+with when it was made, who made it, what kind it was and how many files it had, and whether it is being added, added or
+could not be added. **Add files** (Owner and Admin) asks what you are adding:
+
+- **A newer version of the whole game**: all the files of the game. Files that are not in it any more are taken out.
+- **Extra pictures and sounds**: only new or changed files. Nothing is taken out.
+
+After you pick a folder or a .zip (the same limits as the first upload), you see what is new, what changed and (for a
+newer version) what will be taken out. Nothing is sent until you press **Send to the team**; **Cancel** changes nothing.
+The same files as last time show "Nothing new" and nothing is sent. The team's own work on the game is kept: your files
+are added on top of your last upload and brought into their work by a card.
+
 ### 3.7 Create your first card (2 minutes)
 
 1. Open the project's board and click **New card**.
