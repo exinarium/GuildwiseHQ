@@ -44,6 +44,26 @@ export interface MacProfileInput {
    * files and code folders, as `roOverlays` on Linux). Denied after the write allow (the last rule wins).
    */
   denyWrite?: { files: readonly string[]; dirs: readonly string[] };
+  /**
+   * The developer tools folder (`/Library/Developer/CommandLineTools`, else the folder `xcode-select -p` names): readable and
+   * startable, so git works in the box (`/usr/bin/git` only hands over to it).
+   */
+  developerDir?: string;
+}
+
+/** The metadata reads the DevOps profile always grants (the root's own entries are read in full). */
+const MAC_ALWAYS_METADATA: readonly string[] = ['/', '/private', '/var', '/tmp'];
+
+/**
+ * Every folder above the given paths (not `/` and the folders the profile already lists), and `/etc`: node and git `lstat`
+ * each parent of a path they open. Literal only: nothing in these folders is listed or read. In the order found, no duplicates.
+ */
+export function macParentFolders(paths: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const d of paths)
+    for (let p = d.slice(0, d.lastIndexOf('/')); p.length > 0; p = p.slice(0, p.lastIndexOf('/'))) out.add(p);
+  out.add('/etc');
+  return [...out].filter((p) => !MAC_ALWAYS_METADATA.includes(p)).sort();
 }
 
 /** GWP-584: the git sign-ins in the owner's home, never readable from a release prep's box (Seatbelt: the last rule wins). */
@@ -124,17 +144,23 @@ export function macDevopsProfile(i: MacProfileInput): string {
     ...(i.level === 'outer' && !i.releasePrep && i.gitCredentials !== false
       ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`]
       : []),
+    ...(i.developerDir ? [i.developerDir] : []),
   ];
   const lines = [
     '(version 1)',
     '(deny default)',
     '(allow process-fork)',
     '(allow process-exec (subpath "/usr") (subpath "/bin") (subpath "/sbin"))',
-    ...i.readPaths.map((p) => `(allow process-exec (subpath ${lit(p)}))`),
+    ...[...i.readPaths, ...(i.developerDir ? [i.developerDir] : [])].map(
+      (p) => `(allow process-exec (subpath ${lit(p)}))`,
+    ),
     '(allow sysctl-read)',
     '(allow signal (target same-sandbox))',
     `(allow file-read* ${read.map((p) => `(subpath ${lit(p)})`).join(' ')})`,
+    // no program starts without reading the root folder itself
+    '(allow file-read* (literal "/"))',
     '(allow file-read-metadata (literal "/") (literal "/private") (literal "/var") (literal "/tmp"))',
+    `(allow file-read-metadata ${literals(macParentFolders([...read, ...i.writePaths]))})`,
     `(allow file-write* ${i.writePaths.map((p) => `(subpath ${lit(p)})`).join(' ')} (literal "/dev/null") (literal "/dev/tty"))`,
     `(deny file-write* (subpath ${lit(`${i.home}/Library/LaunchAgents`)}))`,
     // GWP-584: the worktree's git pointer is read-only (also a `.git` folder made after an unlink), after the write allow

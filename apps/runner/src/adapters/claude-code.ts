@@ -79,6 +79,7 @@ import {
   launchMacScopedBox,
   macBoxMissing,
   macCeoReadBoxReads,
+  macDevopsBoxMissing,
   macGitPointers,
   macHiddenReads,
   probeMacScopedBox,
@@ -942,7 +943,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       seatbeltProbe?: () => { ok: boolean; reason: string };
       /** Test hook: the Seatbelt launch of a path-limited session on macOS (default: `launchMacScopedBox`). */
       macLaunch?: typeof launchMacScopedBox;
-      /** Test hook: why the macOS Seatbelt box cannot start here (default: `macBoxMissing()`, the real sandbox-exec). Never passed by registry.ts. */
+      /** Test hook: why the macOS Seatbelt box cannot start here (default: `macBoxMissing()`, then a real start of the DevOps box, `probeMacDevopsBox`). Never passed by registry.ts. */
       macBoxMissing?: () => string | null;
       /**
        * Test hook (GWP-522): the fetch a boxed Vertex route mints its access token with, and a token endpoint other than Google's
@@ -1082,8 +1083,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   boxMissing(agent?: BoxAgent): string | null {
     // macOS: the boxes are Seatbelt profiles applied by the runner (S5)
     const platform = this.platform();
-    if (platform === 'darwin')
-      return (this.host.macBoxMissing ?? macBoxMissing)() ?? this.boxModelMissing(agent);
+    if (platform === 'darwin') return this.macDevopsBoxMissing() ?? this.boxModelMissing(agent);
     const missing = sandboxMissing(platform, this.host.pathVar);
     if (missing) return missing;
     const bw = probeBwrap();
@@ -2344,6 +2344,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return boxAuditOf(input);
   }
 
+  /**
+   * Why the DevOps Seatbelt box cannot start here, or null: `sandbox-exec` must exist, and a real start of both levels must
+   * run a program and keep its writes inside (`probeMacDevopsBox`, cached), so a Mac that cannot start the box never begins
+   * a shift. The test hook replaces both.
+   */
+  private macDevopsBoxMissing(): string | null {
+    if (this.host.macBoxMissing) return this.host.macBoxMissing();
+    return macBoxMissing() ?? macDevopsBoxMissing();
+  }
+
   /** quiet-approvals S5: the same session on macOS, in the Seatbelt profile of its level (unit-tested; Mac QA required). */
   private async startMacBoxedSession(
     input: ShiftStartInput,
@@ -2354,7 +2364,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     /** GWP-584: a DevOps release prep: its worktree and the clone it reads (outer level only). */
     prep?: { worktree: string; clone: string },
   ): Promise<RuntimeSession> {
-    const missing = (this.host.macBoxMissing ?? macBoxMissing)();
+    const missing = this.macDevopsBoxMissing();
     if (missing)
       throw startFailure(
         START_FAILURE.privateSpace,

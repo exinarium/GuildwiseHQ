@@ -75,6 +75,45 @@ export interface MacLaunch {
   cleanup(): Promise<void>;
 }
 
+/** Apple's Command Line Tools: the developer tools folder the DevOps box prefers. */
+export const MAC_CLT_DIR = '/Library/Developer/CommandLineTools';
+
+/**
+ * The developer tools folder git and the compilers come from on this Mac: the Command Line Tools when installed, else the
+ * folder `xcode-select -p` names (Xcode), else none. `exists` and `xcodeSelect` are test hooks.
+ */
+export function macDeveloperDir(
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = existsSync,
+  xcodeSelect: () => string = () => {
+    const r = spawnSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', timeout: 10_000 });
+    return r.status === 0 ? `${r.stdout ?? ''}`.trim() : '';
+  },
+): string | undefined {
+  if (platform !== 'darwin') return undefined;
+  if (exists(join(MAC_CLT_DIR, 'usr', 'bin'))) return MAC_CLT_DIR;
+  const dir = xcodeSelect();
+  return dir.startsWith('/') && exists(dir) ? realOrSelf(dir) : undefined;
+}
+
+/** The box env with the developer tools first: `DEVELOPER_DIR` and `<dir>/usr/bin` leading the PATH. */
+export function withDeveloperDir(
+  env: Record<string, string>,
+  dir: string | undefined,
+): Record<string, string> {
+  if (!dir) return env;
+  const bin = join(dir, 'usr', 'bin');
+  return {
+    ...env,
+    DEVELOPER_DIR: dir,
+    // no PATH given: the system default after the tools (as a shell without PATH would search)
+    PATH: [
+      bin,
+      ...(env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter((e) => e && e !== bin),
+    ].join(':'),
+  };
+}
+
 /** Starts the proxy and the bridge, writes the profile and wraps the command. */
 export async function launchMacBox(o: {
   profile: Omit<MacProfileInput, 'proxyPort'>;
@@ -82,6 +121,7 @@ export async function launchMacBox(o: {
   allowedHosts: string[];
   cmd: { bin: string; args: string[]; env: Record<string, string> };
 }): Promise<MacLaunch> {
+  const developerDir = o.profile.developerDir ?? macDeveloperDir();
   const dir = mkdtempSync(join(tmpdir(), 'aom-mac-'));
   chmodSync(dir, 0o700);
   const proxy: EgressProxy = await startEgressProxy({
@@ -98,11 +138,17 @@ export async function launchMacBox(o: {
   const hiddenReadPatterns = o.profile.hiddenReadPatterns ?? macHiddenReadPatterns(o.profile.home);
   writeFileSync(
     file,
-    macDevopsProfile({ ...o.profile, hiddenReads, hiddenReadPatterns, proxyPort: bridge.port }),
+    macDevopsProfile({
+      ...o.profile,
+      hiddenReads,
+      hiddenReadPatterns,
+      proxyPort: bridge.port,
+      ...(developerDir ? { developerDir } : {}),
+    }),
     { mode: 0o600 },
   );
   return {
-    command: macBoxCommand(file, o.cmd, bridge.port),
+    command: macBoxCommand(file, { ...o.cmd, env: withDeveloperDir(o.cmd.env, developerDir) }, bridge.port),
     port: bridge.port,
     cleanup: async () => {
       await bridge.close().catch(() => undefined);
@@ -370,6 +416,86 @@ export function probeMacScopedBox(
 /** Test hook: forget the cached Seatbelt probe. */
 export function resetMacScopedProbe(): void {
   scopedProbeCache = undefined;
+  devopsProbeCache = undefined;
+}
+
+let devopsProbeCache: { at: number; result: { ok: boolean; reason: string } } | undefined;
+
+/** The command the DevOps probe starts in each level: a program, a write inside the box, a refused write next to it. */
+export const MAC_DEVOPS_PROBE_SCRIPT = '/bin/ls / >/dev/null && touch w/x && ! touch ro/y 2>/dev/null';
+
+/**
+ * Can the DevOps Seatbelt box start programs here, and does it hold? Starts `sandbox-exec` once per level (inner, outer) with
+ * a profile from `macDevopsProfile` and folders below a temporary root (as a request folder lies below the runner root):
+ * `/bin/ls` must run, a write in the writable folder must work, a write in the read-only one must fail. Cached ten minutes;
+ * `run`, `exists` and `developerDir` are test hooks (with `run`, nothing is cached).
+ */
+export function probeMacDevopsBox(
+  platform: NodeJS.Platform = process.platform,
+  now: () => number = Date.now,
+  run?: (bin: string, args: string[], cwd: string) => { status: number | null; stderr: string },
+  exists?: (p: string) => boolean,
+  developerDir: () => string | undefined = () => macDeveloperDir(platform),
+): { ok: boolean; reason: string } {
+  if (platform !== 'darwin') return { ok: false, reason: 'the Seatbelt box runs on macOS only' };
+  const missing = macBoxMissing(exists);
+  if (missing) return { ok: false, reason: missing };
+  const t = now();
+  if (!run && devopsProbeCache && t - devopsProbeCache.at < SCOPED_PROBE_TTL_MS)
+    return devopsProbeCache.result;
+  let result: { ok: boolean; reason: string } = {
+    ok: true,
+    reason: 'DevOps Seatbelt box (sandbox-exec) starts programs and keeps writes inside',
+  };
+  const dir = realOrSelf(mkdtempSync(join(tmpdir(), 'aom-dprobe-')));
+  try {
+    const cwd = join(dir, 'root', 'req');
+    for (const d of ['root/req/w', 'root/req/ro', 'home']) mkdirSync(join(dir, d), { recursive: true });
+    const dev = developerDir();
+    for (const level of ['inner', 'outer'] as const) {
+      const file = join(dir, `${level}.sb`);
+      writeFileSync(
+        file,
+        macDevopsProfile({
+          level,
+          home: join(dir, 'home'),
+          readPaths: [join(cwd, 'ro')],
+          writePaths: [join(cwd, 'w')],
+          proxyPort: 1,
+          ...(dev ? { developerDir: dev } : {}),
+        }),
+        { mode: 0o600 },
+      );
+      const args = ['-f', file, '/bin/sh', '-c', MAC_DEVOPS_PROBE_SCRIPT];
+      const r = run
+        ? run(SANDBOX_EXEC, args, cwd)
+        : (() => {
+            const x = spawnSync(SANDBOX_EXEC, args, { encoding: 'utf8', timeout: 20_000, cwd });
+            return { status: x.status, stderr: `${x.stderr ?? ''}` };
+          })();
+      if (r.status === 0) continue;
+      const text = r.stderr.trim().split('\n')[0]?.slice(0, 200) ?? '';
+      result = {
+        ok: false,
+        reason: text
+          ? `the DevOps Seatbelt box (${level}) cannot start a program: ${text}`
+          : `the DevOps Seatbelt box (${level}) does not start programs or keep writes inside (exit ${r.status})`,
+      };
+      break;
+    }
+  } catch (err) {
+    result = { ok: false, reason: `the DevOps Seatbelt box cannot start: ${(err as Error).message}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  if (!run) devopsProbeCache = { at: t, result };
+  return result;
+}
+
+/** Why the DevOps Seatbelt box cannot start here (a real start of both levels, cached), or null. */
+export function macDevopsBoxMissing(): string | null {
+  const r = probeMacDevopsBox('darwin');
+  return r.ok ? null : r.reason;
 }
 
 /**
