@@ -221,7 +221,9 @@ describe('same item, same route, same rights', () => {
     expect((await job(jobId)).questions?.map((x) => x.id)).toContain(passkey);
 
     // the owner answers the routine one: closed on the Desk and on the job, one answer event
-    expect((await owner('POST', `/api/desk/${routine}/resolve`, { resolution: 'approved' })).status).toBe(200);
+    expect((await owner('POST', `/api/desk/${routine}/resolve`, { resolution: 'approved' })).status).toBe(
+      200,
+    );
     expect(await deskItem(w.owner, routine)).toBeUndefined();
     expect((await job(jobId)).questions?.map((x) => x.id)).not.toContain(routine);
     const [{ n }] = await qa(
@@ -274,7 +276,11 @@ describe('after a yes the setup goes on by itself', () => {
       remoteUrl: 'https://github.com/acme/qrsme',
     });
     const itemId = await toolRequest(projectId, orgId);
-    await answer(await stepCommand(from, 'tools'), true, { ok: true, held: true, facts: { waitingOnDesk: 1 } });
+    await answer(await stepCommand(from, 'tools'), true, {
+      ok: true,
+      held: true,
+      facts: { waitingOnDesk: 1 },
+    });
     await bootstrapPass(ctx());
     let tools = await stepOf(jobId, 'tools');
     expect(tools.state).toBe('running');
@@ -337,7 +343,8 @@ async function projectCommand(from: number, projectId: string): Promise<string> 
   return commandId;
 }
 const itemOfHold = async (holdId: string) =>
-  (await qa('SELECT desk_item_id FROM workstation_holds WHERE hold_id=$1', [holdId]))[0]?.desk_item_id as string;
+  (await qa('SELECT desk_item_id FROM workstation_holds WHERE hold_id=$1', [holdId]))[0]
+    ?.desk_item_id as string;
 
 describe('quiet while the setup page is open', () => {
   it('no push and no Home count for its questions while open; the held push comes once it closes', async () => {
@@ -364,7 +371,9 @@ describe('quiet while the setup page is open', () => {
     const quiet = await itemOfHold('qquit-quiet');
     expect(await pushedFor('qquit-quiet')).toEqual([]);
     expect(await openCount()).toBe(whileOpen);
-    const [held] = await qa('SELECT job_id, user_id FROM bootstrap_push_quieted WHERE desk_item_id=$1', [quiet]);
+    const [held] = await qa('SELECT job_id, user_id FROM bootstrap_push_quieted WHERE desk_item_id=$1', [
+      quiet,
+    ]);
     expect(held).toEqual({ job_id: jobId, user_id: w.owner.id });
 
     // a hold that is not this setup's (no project): it still pushes and counts

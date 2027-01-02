@@ -22,12 +22,22 @@ export function approveAllTargets(
     .filter((q): q is DeskItemDto => !!q && setupAnswerKind(q) === 'routine');
 }
 
-/** Open questions that still need a passkey or the computer: Approve all leaves them to their own line. */
-export function personalLines(lines: readonly SetupNeedLine[], questions: readonly DeskItemDto[]): number {
-  return lines.filter((l) => {
+/**
+ * Open questions that still need a passkey or the computer, in list order: Approve all leaves each to its own line,
+ * whose own Approve opens the passkey sheet (or says what to open on the computer).
+ */
+export function personalQuestionIds(
+  lines: readonly SetupNeedLine[],
+  questions: readonly DeskItemDto[],
+): string[] {
+  return lines.flatMap((l) => {
     const q = l.state === 'question' ? questions.find((x) => x.id === l.deskItemId) : undefined;
-    return !!q && setupAnswerKind(q) !== 'routine';
-  }).length;
+    return q && setupAnswerKind(q) !== 'routine' ? [q.id] : [];
+  });
+}
+
+export function personalLines(lines: readonly SetupNeedLine[], questions: readonly DeskItemDto[]): number {
+  return personalQuestionIds(lines, questions).length;
 }
 
 /** Whether "Before we start" is shown: while a line still waits for the person or the setup. */
@@ -71,13 +81,17 @@ export function SetupNeedsList({ job }: { job: BootstrapJobDto }) {
   const questions = job.questions ?? [];
   if (!needsListShown(job)) return null;
   const targets = approveAllTargets(lines, questions);
-  const personal = personalLines(lines, questions);
+  const personalIds = personalQuestionIds(lines, questions);
+  const personal = personalIds.length;
   const approveAll = async () => {
     setRunning(true);
     setError(null);
     try {
       // one request per line, in order: the same answer as pressing each line's Approve
       for (const q of targets) await resolve.mutateAsync({ id: q.id, body: { resolution: 'approved' } });
+      // then the passkey lines, one after another: the first one gets the focus, with its own Approve right below
+      const next = personalIds[0];
+      if (next) document.getElementById(setupQuestionHeadingId(next))?.focus();
     } catch (e) {
       setError(e);
     } finally {

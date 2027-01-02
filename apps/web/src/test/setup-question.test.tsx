@@ -234,6 +234,30 @@ describe('Before we start', () => {
     expect(needsListItemIds(j)).toEqual(new Set([ITEM]));
   });
 
+  it('after Approve all, the passkey line comes next: it gets the focus and keeps its own answer right there', async () => {
+    const routine = toolItem();
+    const PASSKEY = '0b6f7a52-3d7e-4f0f-9a57-6b1f3e2a9c22';
+    const passkey = toolItem({ id: PASSKEY, title: 'Install Go' }, { needsPasskey: true, toolLabel: 'Go' });
+    const base = lines(routine).lines[0]!;
+    const j = job(routine, {
+      questions: [routine, passkey],
+      upFront: {
+        lines: [base, { ...base, key: 'tool:go', label: 'Go 1.25', deskItemId: PASSKEY }],
+      },
+    });
+    mount(<SetupNeedsList job={j} />);
+    expect(screen.getByTestId('setup-needs-approve-all').textContent).toBe(BOOTSTRAP_WORDS.approveAll(1));
+    expect(screen.getByText(BOOTSTRAP_WORDS.passkeyMore(1))).toBeTruthy();
+    const goLine = screen.getByTestId('setup-need-tool:go');
+    // its own line says where it is answered, with its own Not now
+    expect(within(goLine).getByTestId('setup-question-on-computer')).toBeTruthy();
+    expect(within(goLine).getByTestId('setup-question-not-now')).toBeTruthy();
+    await userEvent.click(screen.getByTestId('setup-needs-approve-all'));
+    await waitFor(() => expect(document.activeElement?.id).toBe(`setup-question-${PASSKEY}`));
+    const resolved = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.endsWith('/resolve'));
+    expect(resolved).toEqual([`/api/desk/${ITEM}/resolve`]);
+  });
+
   it('Approve all never answers a passkey or computer-only line by itself', () => {
     const passkey = toolItem({}, { needsPasskey: true });
     expect(setupAnswerKind(passkey)).toBe('computer');
