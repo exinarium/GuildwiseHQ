@@ -157,7 +157,11 @@ test.beforeAll(async ({ browser }) => {
         required: true,
         allowedTypes: ['.pdf'],
         maxSizeBytes: 5 * 1024 * 1024,
-        destination: { connectionId: storageId, folder: 'Forms/{form}/{submission}', name: '{field}-{original}' },
+        destination: {
+          connectionId: storageId,
+          folder: 'Forms/{form}/{submission}',
+          name: '{field}-{original}',
+        },
       },
     ],
   };
@@ -274,7 +278,9 @@ test('a visitor sends the form with a PDF; the approver sees the answers and the
   expect(file.headers()['content-security-policy']).toContain('sandbox');
 
   // the openings are in the history: ids only, no answer text
-  const rows = (await q('SELECT * FROM form_submission_openings WHERE instance_id=$1', [instanceId])) as any[];
+  const rows = (await q('SELECT * FROM form_submission_openings WHERE instance_id=$1', [
+    instanceId,
+  ])) as any[];
   expect(rows.some((r) => r.outcome === 'ok')).toBe(true);
   expect(JSON.stringify(rows)).not.toContain(MARKER);
   expect(JSON.stringify(rows)).not.toContain('candidate.pdf');
