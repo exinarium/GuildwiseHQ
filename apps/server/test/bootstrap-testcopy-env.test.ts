@@ -9,6 +9,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { splitOutput } from '../src/bootstrap/dto.ts';
 import { bootstrapPass } from '../src/bootstrap/pass.ts';
+import { hygieneReportEvents } from '../src/commands/hygiene.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -277,6 +278,85 @@ describe('the test copy waits for its environment', () => {
     const { jobId, from } = await upToCommit('WAITD');
     await answer(await envCheck(from), true, ENV_REPORT('needs_access'));
     expect((await testcopy(jobId)).error?.code).toBe('env_not_ready');
+  });
+});
+
+describe('a missing working branch while the setup saves its first version', () => {
+  it('is no finding before the commit step is done, and is reported as before after it', async () => {
+    const from = r.received.length;
+    const { jobId, projectId } = await startJob('HYGBR');
+    await answer(await stepCommand(from, 'repository'), true, {
+      ok: true,
+      facts: {},
+      remoteUrl: 'https://github.com/acme/hygbr',
+    });
+    const [{ workstation_id: wsId, org_id: orgId }] = await qa(
+      'SELECT workstation_id, org_id FROM bootstrap_jobs WHERE id=$1',
+      [jobId],
+    );
+    const [{ id: repoId }] = await qa('SELECT id FROM project_repos WHERE project_id=$1', [projectId]);
+    const [commit] = await qa(`SELECT state FROM bootstrap_steps WHERE job_id=$1 AND step='commit'`, [jobId]);
+    expect(commit.state).not.toMatch(/^(done|skipped)$/);
+
+    const spec = {
+      trigger: 'manual' as const,
+      repos: [
+        {
+          repoId,
+          projectId,
+          projectKey: 'HYGBR',
+          projectName: 'Salon bookings',
+          name: 'hygbr',
+          localPath: '/tmp/hygbr',
+          remoteUrl: 'https://github.com/acme/hygbr',
+          workingBranch: 'main',
+          branchSource: 'repo' as const,
+          branchPrefix: 'aom/',
+          finishedBranches: [],
+          finishedCards: [],
+        },
+      ],
+    };
+    const report = {
+      repos: [
+        {
+          repoId,
+          actions: [],
+          problem: { kind: 'branch_missing' as const, detail: 'main is not on origin' },
+          branches: [],
+          uncommitted: [],
+          pushed: false,
+          removedBranches: [],
+          cleaned: [],
+        },
+      ],
+    };
+    const ctx = w.t.app.ctx;
+    const reportOnce = async () => {
+      const events = await hygieneReportEvents(
+        ctx,
+        ctx.pool as never,
+        { id: null, org_id: orgId, workstation_id: wsId, origin: null, hygiene: spec as never },
+        null,
+        report as never,
+      );
+      await ctx.store.append(events);
+      return events;
+    };
+    const findings = () =>
+      qa(`SELECT kind FROM hygiene_findings WHERE subject=$1 AND status='open'`, [repoId]);
+
+    // the commit step is still pending: stored with no problem, no finding (no problem signal, no DevOps request)
+    const held = await reportOnce();
+    expect(held.map((e) => e.event.type)).toEqual(['HygieneRepoReported']);
+    expect((held[0]!.event as any).payload.repos[0].problem).toBeNull();
+    expect(await findings()).toEqual([]);
+
+    // the commit step is done: a really missing working branch is reported as before
+    await qa(`UPDATE bootstrap_steps SET state='done' WHERE job_id=$1 AND step='commit'`, [jobId]);
+    const after = await reportOnce();
+    expect((after[0]!.event as any).payload.repos[0].problem).toMatchObject({ kind: 'branch_missing' });
+    expect(await findings()).toEqual([{ kind: 'branch_missing' }]);
   });
 });
 

@@ -126,6 +126,15 @@ describe('tool Desk items', () => {
     expect(res.status).toBe(409);
   });
 
+  it('shows no size when the download size is unknown (0 bytes)', async () => {
+    r.send('tool.request', request({ toolId: 'java', label: 'Java 21', version: '21.0.9', sizeBytes: 0 }));
+    await until(async () => (await deskTools()).length === 4, 3000, 'fourth item');
+    const item = (await deskTools())[3];
+    expect(item?.title).toBe(`Install Java 21 on ${item?.data.workstationName}`);
+    expect(item?.body).toContain('From the trusted list.');
+    expect(item?.body).not.toMatch(/MB|KB|bytes/);
+  });
+
   it('refuses a request that names a project of another organization', async () => {
     const before = (await deskTools()).length;
     r.send('tool.request', request({ orgId: randomUUID(), toolId: 'ruby' }));
