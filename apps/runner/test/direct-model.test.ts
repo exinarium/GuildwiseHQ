@@ -14,6 +14,7 @@ import type { RunnerKeys } from '../src/secrets/keys.ts';
 import { redact, unregisterSecret } from '../src/secrets/redact.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
+import { SPLIT_FIRST_MESSAGE, SPLIT_INSTRUCTIONS, SPLIT_NOTES, SPLIT_VALUES } from './shift-split-fixture.ts';
 
 cleanupTmp();
 
@@ -238,6 +239,44 @@ describe('direct-model adapter: prompt caching', () => {
     const prompt = model.doStreamCalls[1]?.prompt ?? [];
     expect(prompt[0]?.role).toBe('system');
     expect(prompt[prompt.length - 1]?.role).toBe('user');
+  });
+});
+
+describe('direct-model adapter: a split shift (fixed block, per-shift notes in the first message)', () => {
+  it('sends the fixed block as the system text and every note first in the user message; the cache key stays', async () => {
+    const model = new MockLanguageModelV4({ doStream: [textStep('One'), textStep('Two')] });
+    const r = await rig(model);
+    const base = r.input() as unknown as Record<string, unknown>;
+    const shift = (prompt: string) =>
+      ({
+        shiftId: 'sh-split',
+        kind: 'card',
+        prompt,
+        instructionsMarkdown: SPLIT_INSTRUCTIONS,
+        cwd: base.cwd,
+        sandbox: base.sandbox,
+        agent: { ...(base.agent as object), roleKey: 'writer' },
+        env: base.env,
+        addDirs: [],
+        maxShiftMinutes: 5,
+      }) as never;
+    await collect(await r.adapter.start(shift(SPLIT_FIRST_MESSAGE)));
+    // another agent of the role on another card: other notes, the same block
+    await collect(await r.adapter.start(shift('# This shift\n\nYou are Bo.\n\nWork card XYZ-2 now')));
+    const sent = model.doStreamCalls[0]?.prompt ?? [];
+    expect(sent[0]?.role).toBe('system');
+    const system = JSON.stringify(sent[0]?.content);
+    const user = JSON.stringify(sent.find((m) => m.role === 'user')?.content);
+    const text = (v: string) => JSON.stringify(v).slice(1, -1);
+    expect(system).toContain(text(SPLIT_INSTRUCTIONS.trim()));
+    for (const v of SPLIT_VALUES) expect(system).not.toContain(text(v));
+    expect(user).toContain(text(SPLIT_FIRST_MESSAGE));
+    for (const n of SPLIT_NOTES) expect(user).toContain(text(n.text));
+    const key = (i: number) =>
+      (model.doStreamCalls[i]?.providerOptions as { openai?: { promptCacheKey?: string } } | undefined)
+        ?.openai?.promptCacheKey;
+    expect(key(0)).toMatch(/^aom-[0-9a-f]{24}$/);
+    expect(key(1)).toBe(key(0));
   });
 });
 

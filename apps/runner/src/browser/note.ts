@@ -28,7 +28,10 @@ export function browserNote(o: {
   tool: BrowserToolState;
   shell: ShellBrowserState;
   typed?: boolean;
+  /** APP-12: false leaves the `playwright install` rule out (it is BROWSER_RULE, in the instruction block). */
+  rules?: boolean;
 }): string {
+  const rules = o.rules !== false;
   const lines = ['## Browser'];
   if (o.tool.available) {
     lines.push(
@@ -46,15 +49,22 @@ export function browserNote(o: {
     );
   if (o.shell.available)
     lines.push(
-      `Chromium for \`playwright test\` in your shell comes from the shared browser cache in \`$PLAYWRIGHT_BROWSERS_PATH\` (${o.shell.browsersPath}), installed by the Development environment check. Do not run \`playwright install\` and do not change the variable.`,
+      `Chromium for \`playwright test\` in your shell comes from the shared browser cache in \`$PLAYWRIGHT_BROWSERS_PATH\` (${o.shell.browsersPath}), installed by the Development environment check.${rules ? ' Do not run `playwright install` and do not change the variable.' : ''}`,
       'If the browser cannot start because system libraries are missing, the machine owner has the exact install command on the Development environment page: record the browser E2E as not run, say why, and do not ask DevOps.',
     );
   else
     lines.push(
-      `Browser suites cannot run from your shell in this shift: ${o.shell.reason}. Record them as not run with that reason and do not run \`playwright install\`.`,
+      `Browser suites cannot run from your shell in this shift: ${o.shell.reason}. Record them as not run with that reason${rules ? ' and do not run `playwright install`' : ''}.`,
     );
   return lines.join('\n');
 }
+
+/**
+ * APP-12: the browser rule of a browser role, the same for every shift (the instruction block); whether the tool and the
+ * shell browser are there, and why not, is the note under `# This shift`.
+ */
+export const BROWSER_RULE =
+  'Do not run `playwright install` and do not change `$PLAYWRIGHT_BROWSERS_PATH`: Chromium for your shell comes only from the shared browser cache (see "## Browser" under "# This shift").';
 
 /** The progress line when the browser tool is not available (the card thread shows it at shift start). */
 export const noBrowserProgress = (reason: string): string => `No runner browser for this shift: ${reason}.`;

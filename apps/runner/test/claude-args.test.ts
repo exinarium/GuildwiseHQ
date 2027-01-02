@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildClaudeChatCommand,
   buildClaudeCommand,
+  dynamicSectionArgs,
+  EXCLUDE_DYNAMIC_SECTIONS_FLAG,
+  helpListsExcludeDynamic,
   instructionArgs,
   SYSTEM_PROMPT_SNAPSHOT_MIN_VERSION,
   sessionEnv,
@@ -205,6 +208,72 @@ describe('claude command builder (ARCHITECTURE section 12.2)', () => {
         '/own/instructions.md',
       ]);
       expect(quiet).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('--exclude-dynamic-system-prompt-sections only where the installed CLI lists it', () => {
+    const files = (excludeDynamicSections?: boolean) => ({
+      launchSettings: '/own/settings.json',
+      mcpFile: '/own/mcp.json',
+      instructionsFile: '/own/instructions.md',
+      cliVersion: '2.1.358',
+      ...(excludeDynamicSections !== undefined ? { excludeDynamicSections } : {}),
+    });
+    const chatInput = (resume?: string) =>
+      ({
+        ...input(),
+        chatId: 'c1',
+        message: 'hello',
+        readOnly: false,
+        ...(resume ? { resumeSessionId: resume } : {}),
+      }) as never;
+    const cfg = () => ClaudeRuntimeConfigSchema.parse({});
+
+    it('reads the option from the help text', () => {
+      expect(EXCLUDE_DYNAMIC_SECTIONS_FLAG).toBe('--exclude-dynamic-system-prompt-sections');
+      expect(
+        helpListsExcludeDynamic(
+          'Options:\n  --exclude-dynamic-system-prompt-sections  Move per-machine sections into the first message\n',
+        ),
+      ).toBe(true);
+      expect(helpListsExcludeDynamic('Options:\n  --append-system-prompt-file <file>\n')).toBe(false);
+      expect(helpListsExcludeDynamic('')).toBe(false);
+    });
+
+    it('a CLI that knows it: new shift and chat sessions get it once, after the instructions file', () => {
+      for (const args of [
+        buildClaudeCommand(input(), cfg(), files(true)).args,
+        buildClaudeChatCommand(chatInput(), cfg(), files(true)).args,
+      ]) {
+        expect(args.filter((a) => a === EXCLUDE_DYNAMIC_SECTIONS_FLAG)).toHaveLength(1);
+        expect(args.indexOf(EXCLUDE_DYNAMIC_SECTIONS_FLAG)).toBeGreaterThan(
+          args.indexOf('--append-system-prompt-file'),
+        );
+      }
+    });
+
+    it('an older CLI (not listed, or not probed) starts exactly as before', () => {
+      for (const flag of [false, undefined]) {
+        const shift = buildClaudeCommand(input(), cfg(), files(flag)).args;
+        expect(shift).not.toContain(EXCLUDE_DYNAMIC_SECTIONS_FLAG);
+        expect(shift).toEqual(buildClaudeCommand(input(), cfg(), files()).args);
+        expect(buildClaudeChatCommand(chatInput(), cfg(), files(flag)).args).not.toContain(
+          EXCLUDE_DYNAMIC_SECTIONS_FLAG,
+        );
+      }
+    });
+
+    it('a resumed session and a session without an instructions file behave as today', () => {
+      expect(buildClaudeCommand(input({ resumeSessionId: 's1' }), cfg(), files(true)).args).not.toContain(
+        EXCLUDE_DYNAMIC_SECTIONS_FLAG,
+      );
+      expect(buildClaudeChatCommand(chatInput('s1'), cfg(), files(true)).args).not.toContain(
+        EXCLUDE_DYNAMIC_SECTIONS_FLAG,
+      );
+      expect(dynamicSectionArgs({ excludeDynamicSections: true }, false)).toEqual([]);
+      expect(dynamicSectionArgs({ instructionsFile: '/f', excludeDynamicSections: true }, false)).toEqual([
+        EXCLUDE_DYNAMIC_SECTIONS_FLAG,
+      ]);
     });
   });
 

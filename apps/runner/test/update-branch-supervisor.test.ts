@@ -107,7 +107,8 @@ describe('the card branch is brought up to date before a build shift', () => {
     expect(prompt).toContain('## Branch brought up to date');
     expect(prompt).toContain(`from commit \`${before.slice(0, 7)}\` to commit \`${head.slice(0, 7)}\``);
     // the base commit is the tip the branch really contains
-    expect(baseNote(adapter.instructions[1] as string)).toBe(tip);
+    expect(baseNote(prompt)).toBe(tip);
+    expect(adapter.instructions[1]).not.toContain(tip);
     const started = h!.server.received.find(
       (m) => m.type === 'shift.started' && (m as { shiftId?: string }).shiftId === shiftId,
     ) as Record<string, any> | undefined;

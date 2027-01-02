@@ -623,9 +623,17 @@ export function formatToolchainList(entries: ToolchainEntry[], home: string = ho
     .join('\n');
 }
 
-/** The instruction line for sandboxed agents (appended by the supervisor). */
+/** The rule for sandboxed agents on a missing tool: the same for every shift, so it stays in the instruction block. */
+export const TOOLCHAIN_INSTALL_RULE =
+  'If a tool is missing, do not install it yourself: ask DevOps (`aom devops`) to install it and register it with `aom toolchain add`.';
+
+/** The per-shift list of toolchains (a `# This shift` note); `toolchainNote` is the list and the rule in one line. */
+export const toolchainListNote = (available: string, offNote?: string): string =>
+  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''}`;
+
+/** The instruction line for sandboxed agents: the list and the rule together. */
 export const toolchainNote = (available: string, offNote?: string): string =>
-  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`.`;
+  `${toolchainListNote(available, offNote)} ${TOOLCHAIN_INSTALL_RULE}`;
 
 /** `aom toolchain list|add|remove` over the IPC: anyone may list, only the DevOps engineer changes the list. */
 export function toolchainRpc(

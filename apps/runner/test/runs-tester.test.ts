@@ -446,9 +446,13 @@ describe('a tester working in a test environment', () => {
     expect(seen.envId).toBe(envId);
     expect(seen.forwards).toContain(`${port}=`);
     expect(seen.http).toContain('app:/hello');
-    const note = adapter.inputs[0]?.instructionsMarkdown ?? '';
+    // the environment (ports, URLs, suites) is a per-shift note: it opens the first message; the rule on how to reach the
+    // app (aom-env) is the same for every tester shift and stays in the instruction block (ENVIRONMENT_RULES)
+    const note = adapter.inputs[0]?.prompt ?? '';
+    const block = adapter.inputs[0]?.instructionsMarkdown ?? '';
+    expect(block).not.toContain(`http://localhost:${port}/`);
+    expect(block).toContain('aom-env --timeout');
     expect(note).toContain('## Environment');
-    expect(note).toContain('aom-env --timeout');
     expect(note).toContain(`http://localhost:${port}/`);
     expect(note).toContain('api (integration');
     expect(seen.info.json.result.message).toContain('aom-env');

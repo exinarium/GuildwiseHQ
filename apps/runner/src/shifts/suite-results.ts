@@ -112,7 +112,12 @@ export function suiteJobNoteBlock(job: BriefSuiteJob): string {
 }
 
 /** The instructions of a suite card's tester whose suite already ran as a job. */
-export function suiteJobInstructions(job: BriefSuiteJob, resultsDir: string | null): string {
+export function suiteJobInstructions(
+  job: BriefSuiteJob,
+  resultsDir: string | null,
+  opts: { rules?: boolean } = {},
+): string {
+  const rules = opts.rules !== false;
   const batches = job.batches.map((b) => `batch ${b.seq} ${b.status}`).join('; ') || 'no batches';
   const notRun = job.notRun.map((n) => `${n.what}: ${n.reason}`).join('; ') || 'none';
   const excluded = job.excluded?.length
@@ -123,8 +128,16 @@ export function suiteJobInstructions(job: BriefSuiteJob, resultsDir: string | nu
     `The runner has already run the end-to-end suite on commit ${job.commit ?? 'unknown'} in a test copy outside your sandbox (job ${job.jobId.slice(0, 8)}): ${countsLine(job.counts)}; verdict ${job.verdict}. Per batch: ${batches}. Not run: ${notRun}.`,
     resultsDir
       ? `The results are in $AOM_SUITE_RESULTS (${resultsDir}): summary.json and tests.json (suite, project, file, title, status, duration, message, log tail).`
-      : 'The results folder is not on this workstation: tell the owner with aom test fail and say so; do not run the suite.',
+      : `The results folder is not on this workstation: tell the owner with aom test fail and say so${rules ? '; do not run the suite' : ''}.`,
     ...(excluded ? [excluded] : []),
-    'Do not run the suite again. Read the failures, group them into distinct product bugs and report once with aom test fail: one "Bug:" section per bug with its "Test: <file> > <title>" lines, and "Not filed: <file> > <title>: <reason>" lines for causes in the test itself. Use aom test pass only when the job passed.',
+    `${rules ? 'Do not run the suite again. ' : ''}Read the failures, group them into distinct product bugs and report once with aom test fail: one "Bug:" section per bug with its "Test: <file> > <title>" lines, and "Not filed: <file> > <title>: <reason>" lines for causes in the test itself. Use aom test pass only when the job passed.`,
   ].join('\n');
 }
+
+/**
+ * APP-12: the rule of a suite card whose suite already ran as a runner job, worded for that case and the same for every
+ * tester card shift (the instruction block); the job's results are in `suiteJobInstructions(..., { rules: false })` under
+ * `# This shift`.
+ */
+export const SUITE_JOB_RULE =
+  'When the end-to-end suite of this card already ran as a runner job (the note "The suite has already run" under "# This shift"): do not run the suite again, also not when its results folder is missing.';

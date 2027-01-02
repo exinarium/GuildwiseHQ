@@ -570,10 +570,77 @@ export interface ClaudeCommandFiles {
   instructionsFile?: string;
   /** The CLI version `capabilities()` detected; decides `--system-prompt-snapshot`. */
   cliVersion?: string;
+  /** The installed CLI lists `--exclude-dynamic-system-prompt-sections` in its `--help` (`capabilities()` asks once). */
+  excludeDynamicSections?: boolean;
+}
+
+/**
+ * Claude Code option that moves its own per-session sections (working directory, environment, memory paths, git status)
+ * out of the system prompt into the first user message. Without it those sections sit in front of the appended
+ * instructions in the same cached segment, so two shifts in different folders never share the cached instructions.
+ */
+export const EXCLUDE_DYNAMIC_SECTIONS_FLAG = '--exclude-dynamic-system-prompt-sections';
+
+/** Does this `claude --help` output list the option? An older CLI must start as before (it fails on an unknown option). */
+export function helpListsExcludeDynamic(help: string): boolean {
+  return help.includes(EXCLUDE_DYNAMIC_SECTIONS_FLAG);
+}
+
+/**
+ * The option for a new session only (a resumed session keeps the system prompt it started with), and only when the
+ * installed CLI knows it.
+ */
+export function dynamicSectionArgs(
+  opts: Pick<ClaudeCommandFiles, 'instructionsFile' | 'excludeDynamicSections'>,
+  resumed: boolean,
+): string[] {
+  return opts.instructionsFile && opts.excludeDynamicSections === true && !resumed
+    ? [EXCLUDE_DYNAMIC_SECTIONS_FLAG]
+    : [];
 }
 
 /** The session's own instructions file of a per-session folder. */
 export const INSTRUCTIONS_FILE = 'instructions.md';
+
+/** The session's `# This shift` notes (the per-shift part of the first message), next to its instructions file. */
+export const SHIFT_CONTEXT_FILE = 'shift-context.md';
+
+/**
+ * After Claude Code compacts a long conversation, the first message (and with it the per-shift notes) may be left out of
+ * the summary. A SessionStart hook with matcher `compact` prints the session's `shift-context.md` back into the context
+ * (the stdout of a SessionStart hook is added to it). Plain shell, no node start; a missing file prints nothing.
+ */
+export function addCompactReplay(settings: ClaudeSettings, file: string): void {
+  const quote = (w: string) => `'${w.replace(/'/g, `'\\''`)}'`;
+  settings.hooks = {
+    ...(settings.hooks ?? { PreToolUse: [] }),
+    PreToolUse: settings.hooks?.PreToolUse ?? [],
+    SessionStart: [
+      ...(settings.hooks?.SessionStart ?? []),
+      {
+        matcher: 'compact',
+        hooks: [{ type: 'command' as const, command: `cat ${quote(file)} 2>/dev/null; exit 0`, timeout: 5 }],
+      },
+    ],
+  };
+}
+
+/**
+ * A boxed session (DevOps box, Mac box, CEO read box): the `# This shift` notes go into the box's own config folder, which
+ * the box binds at the same path, and the same `compact` hook prints them back. Returns the settings to write.
+ */
+export function withBoxCompactReplay(
+  settings: ClaudeSettings,
+  configDir: string,
+  shiftContextMarkdown: string | undefined,
+): ClaudeSettings {
+  if (!shiftContextMarkdown) return settings;
+  const file = join(configDir, SHIFT_CONTEXT_FILE);
+  writeFileAtomic(file, shiftContextMarkdown);
+  const out: ClaudeSettings = { ...settings };
+  addCompactReplay(out, file);
+  return out;
+}
 
 /**
  * First Claude Code version that accepts `--system-prompt-snapshot`. Claude Code's CHANGELOG.md lists it under 2.1.267
@@ -659,6 +726,7 @@ export function buildClaudeCommand(
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
     ...instructionArgs(opts.instructionsFile, opts.cliVersion),
+    ...dynamicSectionArgs(opts, input.resumeSessionId !== undefined),
     '--strict-mcp-config',
     '--mcp-config',
     opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
@@ -730,6 +798,7 @@ export function buildClaudeChatCommand(
     'user',
     ...(opts.launchSettings ? ['--settings', opts.launchSettings] : []),
     ...instructionArgs(opts.instructionsFile, opts.cliVersion),
+    ...dynamicSectionArgs(opts, input.resumeSessionId !== undefined),
     '--strict-mcp-config',
     '--mcp-config',
     opts.mcpFile ?? join(input.sandbox.configDir, 'mcp.json'),
@@ -1380,6 +1449,30 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   private warnedTruncated = false;
   /** The version the last `capabilities()` probe parsed (undefined: not probed or the probe failed). */
   private cliVersion: string | undefined;
+  /** `--help` lists EXCLUDE_DYNAMIC_SECTIONS_FLAG, asked once per binary and version (`<bin>@<version>` → answer). */
+  private readonly excludeDynamicByCli = new Map<string, boolean>();
+
+  /** Does the probed CLI know EXCLUDE_DYNAMIC_SECTIONS_FLAG? (false until `capabilities()` asked it) */
+  private get excludeDynamicSections(): boolean {
+    return (
+      this.cliVersion !== undefined &&
+      this.excludeDynamicByCli.get(`${this.cfg.bin}@${this.cliVersion}`) === true
+    );
+  }
+
+  /** Asks `claude --help` once per binary and version; a failed probe counts as "not known" (start as before). */
+  private async probeExcludeDynamic(version: string): Promise<void> {
+    const key = `${this.cfg.bin}@${version}`;
+    if (this.excludeDynamicByCli.has(key)) return;
+    let known = false;
+    try {
+      const r = await execa(this.cfg.bin, ['--help'], { reject: false, timeout: 10_000, stdin: 'ignore' });
+      known = r.exitCode === 0 && helpListsExcludeDynamic(String(r.stdout));
+    } catch {
+      known = false;
+    }
+    this.excludeDynamicByCli.set(key, known);
+  }
 
   /** The accounts as reported in hello / runtimes.report: at most `MAX_REPORTED_ACCOUNTS` (main first), so validation never fails. */
   private accountInfos(): ClaudeAccountInfo[] {
@@ -1439,6 +1532,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         return { runtime: this.id, version: 'unknown', available: false, capabilities: [], ...sandbox };
       }
       this.cliVersion = m[0];
+      await this.probeExcludeDynamic(m[0]);
       // The permission/sandbox settings used below need 2.1.257 (blockReadsOutsideWorkingDirectories).
       let ok = claudeVersionSupported(m[0], this.cfg.sandbox);
       // `unavailable`: required and missing, or best_effort without the allowUnsandboxed acknowledgement.
@@ -1493,6 +1587,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     // deny rules below are the second line for names we can list.)
     const command = `${hookPrefix(dir, input.env)}AOM_SKILL_GUARD=${quote(file)} ${[...selfCommand('aom'), 'skill-guard'].map(quote).join(' ')} || exit 2`;
     settings.hooks = {
+      ...(settings.hooks ?? {}),
       PreToolUse: [
         ...(settings.hooks?.PreToolUse ?? []),
         { matcher: 'Skill', hooks: [{ type: 'command' as const, command, timeout: 10 }] },
@@ -1560,6 +1655,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const deadline = `[ -d ${quote(liveDir)} ] || exit 2; [ -n "$(ls -A ${quote(liveDir)} 2>/dev/null)" ] || exit 0; ${pre}AOM_SUBAGENT_GUARD=${quote(guardFile)} ${aom('subagent-deadline')} || exit 2`;
     const done = `${pre}AOM_SUBAGENT_GUARD=${quote(guardFile)} ${aom('subagent-done')} || exit 0`;
     settings.hooks = {
+      ...(settings.hooks ?? {}),
       PreToolUse: [
         ...(settings.hooks?.PreToolUse ?? []),
         { matcher: 'Agent|Task', hooks: [{ type: 'command' as const, command, timeout: 10 }] },
@@ -2209,9 +2305,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       };
       const boxPlan = boxSandbox(planInput);
       const bound = new Set(boundDirsOf(boxPlan));
-      const settings = withBoxWorkDirs(
-        rb.settings,
-        boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+      const settings = withBoxCompactReplay(
+        withBoxWorkDirs(
+          rb.settings,
+          boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+        ),
+        configDir,
+        input.shiftContextMarkdown,
       );
       writeBoxSettings(configDir, settings);
       // GWP-665: the runner's files (settings.json, mcp.json, CLAUDE.md) and the code folders (shell snapshots, skills,
@@ -2288,6 +2388,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         authFailure: () => mr.ledger.authFailed,
         usageLimit: () => mr.ledger.usageLimit(),
         contextTokens: () => parser.contextTokens(),
+        firstCallUsage: () => parser.firstCallUsage(),
         logFile: input.logFile,
         exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
         onExit: async () => {
@@ -2456,7 +2557,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const sb = boxSandbox(planInput);
     writeBoxSettings(
       configDir,
-      withBoxWorkDirs(rb.settings, boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)),
+      withBoxCompactReplay(
+        withBoxWorkDirs(rb.settings, boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)),
+        configDir,
+        input.shiftContextMarkdown,
+      ),
     );
     // GWP-665: as the Linux overlays, by a Seatbelt write deny (path-based: a recreated name matches again)
     const sealed = claudeBoxRoOverlays(configDir).map((o) => o.dest);
@@ -2538,6 +2643,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       authFailure: () => mr.ledger.authFailed,
       usageLimit: () => mr.ledger.usageLimit(),
       contextTokens: () => parser.contextTokens(),
+      firstCallUsage: () => parser.firstCallUsage(),
       logFile: input.logFile,
       exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
       onExit: async () => {
@@ -2659,6 +2765,12 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       });
       input = this.prepareSubagents(dir, own.dir, input, settings);
       if (this.cfg.scrubSubprocessEnv && !input.agent.isDevops) addInstallRedirect(settings);
+      // the per-shift notes of the first message come back after a compaction
+      if (input.shiftContextMarkdown) {
+        const contextFile = join(own.dir, SHIFT_CONTEXT_FILE);
+        writeFileAtomic(contextFile, input.shiftContextMarkdown);
+        addCompactReplay(settings, contextFile);
+      }
       // the typed browser tool: one allow rule and one runner server; grants, deny rules and the sandbox stay as they are
       const browserTool =
         input.browserMcp && !input.agent.isDevops ? browserMcpServerEntry(dir, input.env) : undefined;
@@ -2702,6 +2814,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           mcpFile: join(own.dir, 'mcp.json'),
           ...(instructionsFile ? { instructionsFile } : {}),
           ...(this.cliVersion ? { cliVersion: this.cliVersion } : {}),
+          ...(this.excludeDynamicSections ? { excludeDynamicSections: true } : {}),
         },
       );
       if (bk) Object.assign(cmd.env, bk.env);
@@ -2731,6 +2844,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
               ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
               : parser.usage(),
           contextTokens: () => parser.contextTokens(),
+          firstCallUsage: () => parser.firstCallUsage(),
           nativeSubagentUsage: () =>
             input.subagents?.length ? readNativeSubagentUsage(dir, parser.sessionId) : [],
           logFile: input.logFile,
@@ -2887,6 +3001,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
             ? stampBackendUsage(parser.usage(), { backend: bk.backend, model: bk.model, source: bk.source })
             : parser.usage(),
         contextTokens: () => parser.contextTokens(),
+        firstCallUsage: () => parser.firstCallUsage(),
         logFile: input.logFile,
         exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
         ...hooks,
@@ -3163,6 +3278,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           mcpFile: join(own.dir, 'mcp.json'),
           ...(instructionsFile ? { instructionsFile } : {}),
           ...(this.cliVersion ? { cliVersion: this.cliVersion } : {}),
+          ...(this.excludeDynamicSections ? { excludeDynamicSections: true } : {}),
         },
       );
       if (bk) Object.assign(cmd.env, bk.env);
@@ -3310,11 +3426,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const bound = new Set(darwin ? [] : boundDirsOf(sb));
     writeBoxSettings(
       configDir,
-      withBoxWorkDirs(
-        settings,
-        darwin
-          ? boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)
-          : boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+      withBoxCompactReplay(
+        withBoxWorkDirs(
+          settings,
+          darwin
+            ? boxWorkDirs(planInput, existsSync, MAC_SYSTEM_READ)
+            : boxWorkDirs(planInput, (p) => bound.has(p), systemRoBinds()),
+        ),
+        configDir,
+        input.shiftContextMarkdown,
       ),
     );
     // no web search, no extra host: the model route and the IPC socket only
@@ -3338,6 +3458,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       authFailure: () => mr.ledger.authFailed,
       usageLimit: () => mr.ledger.usageLimit(),
       contextTokens: () => parser.contextTokens(),
+      firstCallUsage: () => parser.firstCallUsage(),
       logFile: input.logFile,
       exitError: () => (parser.resultError ? `claude result: ${parser.resultError}` : undefined),
     };

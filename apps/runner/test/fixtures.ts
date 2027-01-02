@@ -58,6 +58,8 @@ export interface ShiftOptions {
   fields?: Record<string, unknown>;
   /** Files attached to the card (the brief carries their metadata). */
   attachments?: NonNullable<ShiftBrief['card']['attachments']>;
+  /** The form submission the card's journey step may read (the brief carries its file metadata only). */
+  formSubmission?: NonNullable<ShiftBrief['card']['formSubmission']>;
   /** Merged into the brief (e.g. `investigation`, a card with `investigationOnly`). */
   briefExtra?: Partial<ShiftBrief>;
   /** Replaces the brief's outcomes (e.g. the architect's `report` outcome). */
@@ -136,6 +138,7 @@ export function makeShiftStart(o: ShiftOptions): Record<string, unknown> {
       docsNeeded: false,
       dependencies: [],
       ...(o.attachments ? { attachments: o.attachments } : {}),
+      ...(o.formSubmission ? { formSubmission: o.formSubmission } : {}),
     },
     project: {
       id: projectIdFor(key),

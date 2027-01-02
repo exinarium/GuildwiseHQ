@@ -145,7 +145,14 @@ export function renderE2eChanges(brief: ShiftBrief): string {
   return lines.join('\n\n');
 }
 
-export function renderHandoffs(handoffs: Handoff[], opts: { full?: number; budget?: number } = {}): string {
+export function renderHandoffs(
+  handoffs: Handoff[],
+  opts: {
+    full?: number;
+    budget?: number /** Filled with the notes printed in full. */;
+    shownInFull?: string[];
+  } = {},
+): string {
   if (handoffs.length === 0) return '';
   const full = Math.max(1, opts.full ?? HANDOFFS_FULL);
   const budget = opts.budget ?? HANDOFFS_BUDGET;
@@ -176,12 +183,55 @@ export function renderHandoffs(handoffs: Handoff[], opts: { full?: number; budge
     fullFrom.v += 1;
     out = build();
   }
+  let latestCut = false;
   if (out.length > budget) {
     const over = out.length - budget;
     const latest = handoffs[handoffs.length - 1] as Handoff;
-    out = build(Math.max(500, latest.note.trim().length - over - TRUNCATED.length - 1));
+    const max = Math.max(500, latest.note.trim().length - over - TRUNCATED.length - 1);
+    latestCut = latest.note.trim().length > max;
+    out = build(max);
   }
+  opts.shownInFull?.push(
+    ...handoffs
+      .slice(fullFrom.v)
+      .filter((_, i, fulls) => !(latestCut && i === fulls.length - 1))
+      .map((h) => h.note),
+  );
   return out;
+}
+
+const normalizeNote = (s: string): string => s.trim().replace(/\s+/g, ' ');
+
+/**
+ * The thread with each handoff told once: a trusted thread message that records a handoff (`handoff`, `review`,
+ * `test`, ...) whose text is a handoff printed in full under "Previous handoffs" becomes a one-line pointer to it. A cut
+ * thread copy matches when the note starts with it. Thread copies of a handoff only shortened to one line there stay in
+ * full; a person's `comment` and an outside (untrusted) message are never replaced.
+ */
+export function threadWithoutShownHandoffs<
+  T extends {
+    authorName: string;
+    kind: string;
+    body: string;
+    at: string;
+    cut?: boolean | undefined;
+    untrusted?: boolean | undefined;
+  },
+>(thread: readonly T[], shownInFull: readonly string[]): Array<T & { shownAbove?: true }> {
+  const notes = shownInFull.map(normalizeNote).filter(Boolean);
+  if (notes.length === 0) return [...thread];
+  return thread.map((m) => {
+    if (m.untrusted || m.kind === 'comment') return m;
+    const body = normalizeNote(m.cut ? m.body.replace(/\.\.\.$/, '') : m.body);
+    if (!body) return m;
+    const shown = notes.some((n) => (m.cut ? n.startsWith(body) : n === body));
+    return shown ? { ...m, shownAbove: true as const } : m;
+  });
+}
+
+/** The one line that stands for a thread handoff printed in full under "Previous handoffs". */
+export function shownHandoffLine(m: { authorName: string; kind: string; at: string }): string {
+  return `- ${oneLineText(m.authorName, 80)} (${oneLineText(m.kind, 40)}, ${m.at}): shown in full under Previous handoffs.`;
 }
 
 /** Feed cards (M5): topic, description, window, preferred sites, maximum number of items, seen-list, candidates and taste rules. */
@@ -661,7 +711,8 @@ export function renderShiftPrompt(
         renderOwnerNotes(brief.ownerNotes.notes, brief.ownerNotes.omitted, opts.ceoName),
       ),
     );
-  parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs)));
+  const handoffsInFull: string[] = [];
+  parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs, { shownInFull: handoffsInFull })));
   if (brief.reviewRisk) parts.push(section("Reviewer's risk analysis", renderReviewRisk(brief)));
   if (brief.e2eChanges?.length)
     parts.push(
@@ -695,9 +746,13 @@ export function renderShiftPrompt(
       brief.threadTotal === undefined
         ? null
         : threadMoreLine(brief.threadTotal, brief.thread.length + (brief.ownerNotes?.notes.length ?? 0));
+    // Each handoff once: the thread copy of a handoff shown in full above is a pointer to it.
+    const thread = threadWithoutShownHandoffs(brief.thread, handoffsInFull);
     const lines = [
-      brief.thread.map(renderThreadMessage).join('\n'),
-      ...(brief.thread.some((m) => m.cut) ? [`Some messages above are cut. ${SEE_THREAD_READ}`] : []),
+      thread.map((m) => (m.shownAbove ? shownHandoffLine(m) : renderThreadMessage(m))).join('\n'),
+      ...(thread.some((m) => m.cut && !m.shownAbove)
+        ? [`Some messages above are cut. ${SEE_THREAD_READ}`]
+        : []),
       ...(more ? [more] : []),
     ].filter((l) => l !== '');
     parts.push(section('Recent thread', lines.join('\n')));

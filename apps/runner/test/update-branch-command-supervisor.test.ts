@@ -112,9 +112,10 @@ describe('aom git update-branch in a build shift', () => {
     // development's spec change came in by the update: not counted as the builder's
     expect(seen.report.json.error ?? '').not.toContain('builder_edited_e2e');
     expect(ended.outcome).toBe('reported');
-    // the instructions name the command
-    expect(adapter.instructions[1]).toContain('## Bringing the branch up to date');
-    expect(adapter.instructions[1]).toMatch(/instead of `git rebase` or `git merge`/);
+    // the update-branch note is per shift: it opens the first message and names the command
+    expect(adapter.inputs[1]?.prompt).toContain('## Bringing the branch up to date');
+    expect(adapter.inputs[1]?.prompt).toMatch(/instead of `git rebase` or `git merge`/);
+    expect(adapter.instructions[1]).not.toContain('## Bringing the branch up to date');
   }, 180_000);
 
   it('already up to date: says so and makes no commit', async () => {

@@ -131,6 +131,8 @@ export const CONSULT_RPC = [
   'ledger.search',
   'graph.query',
   'graph.explain',
+  /** `aom shift context`: the shift's own per-shift notes, read-only, answered by the runner (APP-12). */
+  'shift.context',
   /** The runner records a refusal it made itself (a denied tool, a guard finding). */
   'consult.refusal',
 ] as const;

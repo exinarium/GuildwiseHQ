@@ -132,6 +132,8 @@ export interface ShiftStartInput {
   prompt: string;
   /** Rendered role + standing orders + PROJECT.md + aom contract. */
   instructionsMarkdown: string;
+  /** The `# This shift` notes that open the prompt (re-delivered after a compaction where the runtime can). */
+  shiftContextMarkdown?: string;
   /** Worktree path or agent scratch dir. */
   cwd: string;
   /**
@@ -310,6 +312,8 @@ export interface RuntimeSession {
   usage(): Usage;
   /** The size of the session's context right now (last call's input + cache read + cache write); absent: not measured. */
   contextTokens?(): number;
+  /** The usage of the session's first model call (uncached input, cache read, cache creation); absent: not measured. */
+  firstCallUsage?(): Usage | undefined;
   /** Kills the commands the agent is running (its tool process trees) and lets the agent go on. Returns how many processes. */
   killTools?(): Promise<number>;
   /** When the runtime last wrote anything (epoch ms); the idle watchdog reads it. */

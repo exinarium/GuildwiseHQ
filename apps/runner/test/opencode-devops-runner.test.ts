@@ -428,9 +428,13 @@ describe('GWP-563: a read-only DevOps scan on opencode runs in the inner box', (
       .of('devops.audit')
       .flatMap((m) => m.entries as Array<Record<string, unknown>>);
     expect(audits.some((e) => e.rule === 'untrusted:scan' && e.command === 'ls -la')).toBe(true);
-    // the scan note, never the box note's way out
+    // the scan note, never the box note's way out; the request folder is per shift, under "# This shift" in the first
+    // message, and not in the instruction block
     expect(env.adapter.instructions[0]).toContain('This scan runs in the safety box');
-    expect(env.adapter.instructions[0]).toContain(input.cwd);
+    const shift = input.prompt.indexOf('# This shift');
+    expect(shift).toBeGreaterThanOrEqual(0);
+    expect(input.prompt.slice(shift)).toContain(input.cwd);
+    expect(env.adapter.instructions[0]).not.toContain(input.cwd);
     expect(env.adapter.instructions[0]).not.toContain(OUTSIDE_HINT);
     expect(env.adapter.instructions[0]).not.toContain('You work inside the safety box');
     noHolds(env);

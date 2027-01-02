@@ -528,10 +528,12 @@ describe('supervisor', () => {
 
   it('prepares a card worktree it just added; a failed preparation still starts the shift and the agent is told', async () => {
     let instructions = '';
+    let prompt = '';
     const calls: string[] = [];
     await start(
       async (i) => {
         instructions = i.instructionsMarkdown;
+        prompt = i.prompt;
       },
       {},
       {
@@ -554,7 +556,9 @@ describe('supervisor', () => {
       ok: false,
       steps: [{ name: 'pnpm install', status: 'failed', detail: 'exit 1: registry unreachable', ms: 1200 }],
     });
-    expect(instructions).toMatch(/Not prepared:\n- pnpm install: exit 1: registry unreachable/);
+    // the preparation result is a per-shift note: it opens the first message
+    expect(prompt).toMatch(/Not prepared:\n- pnpm install: exit 1: registry unreachable/);
+    expect(instructions).not.toContain('registry unreachable');
     const progress = h!.server.of('shift.progress').flatMap((m) => m.items.map((x: any) => x.text));
     expect(progress.some((t: string) => /not fully prepared/.test(t))).toBe(true);
     // the next shift reuses the worktree: nothing is prepared again
@@ -632,11 +636,13 @@ describe('supervisor', () => {
 
   it("fills a card worktree's submodules after the accept, fresh or reopened; a failure is told and the shift still starts", async () => {
     let instructions = '';
+    let prompt = '';
     const fills: string[] = [];
     const prepGot: unknown[] = [];
     await start(
       async (i) => {
         instructions = i.instructionsMarkdown;
+        prompt = i.prompt;
       },
       {},
       {
@@ -675,7 +681,8 @@ describe('supervisor', () => {
     expect(prepGot).toEqual([expect.objectContaining(step)]);
     const started = h!.server.of('shift.started').find((m) => m.shiftId === shiftId);
     expect(started?.worktreePrep?.steps).toEqual([expect.objectContaining(step)]);
-    expect(instructions).toMatch(/submodules: core: could not connect/);
+    expect(prompt).toMatch(/submodules: core: could not connect/);
+    expect(instructions).not.toMatch(/submodules: core: could not connect/);
     const progress = h!.server.of('shift.progress').flatMap((m) => m.items.map((x: any) => x.text));
     expect(progress).toContain('filling the submodules');
     expect(progress).toContain(

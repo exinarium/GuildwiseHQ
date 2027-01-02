@@ -24,6 +24,7 @@ import {
   roleSectionsToDrop,
   type ServerToRunnerOf,
   type ShiftBrief,
+  type ShiftNote,
 } from '@aom/shared';
 import type { DevopsGuardInput } from '../adapters/types.ts';
 import { cliHint } from '../policy/local-command.ts';
@@ -154,8 +155,9 @@ export function shiftTexts(
   brokerClones?: readonly BrokerClone[],
   /** `ceoName`: what the organization calls its CEO (the fixed words of the runner texts; default Ada). */
   opts: { ceoName?: string } = {},
-): { instructions: string; prompt: string } {
-  const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones, opts.ceoName);
+): { instructions: string; prompt: string; notes: ShiftNote[] } {
+  const notes: ShiftNote[] = [];
+  const { instructions, prompt } = rawShiftTexts(msg, brief, brokerClones, notes, opts.ceoName);
   // Sections of the role text this kind of shift never uses (the BA's intake chat in a background shift, the DevOps
   // passages on commands a read-only scan cannot run) stay out.
   return {
@@ -167,13 +169,16 @@ export function shiftTexts(
       }),
     ),
     prompt,
+    notes,
   };
 }
 
+/** `notes` (APP-12): the renderers that can put their per-shift values into `# This shift` push them here. */
 function rawShiftTexts(
   msg: ShiftStartMsg,
   brief: ShiftBrief,
-  brokerClones?: readonly BrokerClone[],
+  brokerClones: readonly BrokerClone[] | undefined,
+  notes: ShiftNote[],
   ceoName?: string,
 ): { instructions: string; prompt: string } {
   const devops = devopsOf(msg);
@@ -181,6 +186,7 @@ function rawShiftTexts(
     return {
       instructions: renderDevopsInstructions(brief, devops, {
         runnerCommand: cliHint,
+        notes,
         ...(ceoName ? { ceoName } : {}),
       }),
       prompt: renderDevopsPrompt(devops, brokerClones ? { brokerClones } : {}),
@@ -190,11 +196,14 @@ function rawShiftTexts(
   if (ceo) return { instructions: renderCeoInstructions(brief, ceo), prompt: renderCeoPrompt(ceo) };
   const baTask = baTaskOf(msg);
   if (baTask) {
-    return { instructions: renderBaTaskInstructions(brief, baTask), prompt: renderBaTaskPrompt(baTask) };
+    return {
+      instructions: renderBaTaskInstructions(brief, baTask, { notes }),
+      prompt: renderBaTaskPrompt(baTask),
+    };
   }
   if (msg.kind === 'release_prep' && msg.releasePrep)
     return {
-      instructions: renderReleasePrepInstructions(brief.agent, brief.project, msg.releasePrep),
+      instructions: renderReleasePrepInstructions(brief.agent, brief.project, msg.releasePrep, { notes }),
       prompt: renderReleasePrepPrompt(msg.releasePrep),
     };
   // A consultation (GWP-614): advice only, on a read-only copy; each part of the question keeps its trust marking.
@@ -351,10 +360,15 @@ export const DEVOPS_BOX_NOTE = devopsBoxNote(null);
  * GWP-563: the note of a read-only scan in the runner's inner box (opencode). Its scratch directory is the request folder
  * `cwd` (where the guard checks the `--summary-file`); it never offers `aom devops-outside`.
  */
-export function scanBoxNote(cwd: string): string {
+/** The scan's working folder, for `# This shift` (APP-12: the path is per shift, the box rules stay in the block). */
+export const scanFolderNote = (cwd: string): string =>
+  `Your working folder (the scan's scratch directory): \`${cwd}\`.`;
+
+/** The box rules of a scan; without `cwd` the block points at `# This shift` for the folder (APP-12). */
+export function scanBoxNote(cwd?: string): string {
   return `# This scan runs in the safety box
 
-This scan runs in the runner's safety box. Your scratch directory is your working folder \`${cwd}\`: write the proposal file
+This scan runs in the runner's safety box. Your scratch directory is your working folder${cwd === undefined ? ' (its path is under "# This shift" in the first message)' : ` \`${cwd}\``}: write the proposal file
 and any \`--summary-file\` there. The project's checkouts are read-only. There is no web, no Docker and no push. Everything
 else is read-only.`;
 }
@@ -378,7 +392,11 @@ const isoOrNothing = (v: string | undefined): string | undefined => {
  * that starts by checking whether the request is still needed) or of one that waits for a yes (`only`: it does nothing
  * but check). Only enum words, numbers and timestamps of the facts are interpolated.
  */
-export function devopsRecheckNote(f: RecheckFacts, mode: 'first' | 'only'): string {
+export function devopsRecheckNote(
+  f: RecheckFacts,
+  mode: 'first' | 'only',
+  opts: { rules?: boolean } = {},
+): string {
   const asked = isoOrNothing(f.askedAt);
   const held = isoOrNothing(f.heldSince);
   const why: string[] = [];
@@ -392,15 +410,32 @@ export function devopsRecheckNote(f: RecheckFacts, mode: 'first' | 'only'): stri
     return `# Only check: is this request still needed?
 
 ${facts || "This request waits for the owner's yes on this computer."}
-This session does not do the request. Read and look only: do not install, start, stop or change anything, and write only in your scratch folder. Read the request thread and the card comments (a person may have said it is fixed) and look at the current state with read-only commands.
+${opts.rules === false ? '' : `${DEVOPS_RECHECK_ONLY_LIMITS} `}Read the request thread and the card comments (a person may have said it is fixed) and look at the current state with read-only commands.
 - If it is no longer needed: \`aom devops-not-needed --checked "<one line: what you checked and found>"\` (the request is closed, its hold is dropped, nothing it asks for runs).
-- If it is still needed, or you cannot tell from here (for example it needs Docker to look): \`aom devops-still-needed --checked "<one line>"\` (it keeps waiting for the yes).
-\`aom devops-outside\`, \`aom devops-done\` and \`aom devops-approval\` are not used here.`;
+- If it is still needed, or you cannot tell from here (for example it needs Docker to look): \`aom devops-still-needed --checked "<one line>"\` (it keeps waiting for the yes).${opts.rules === false ? '' : `\n${DEVOPS_RECHECK_ONLY_VERBS}`}`;
   return `# First: is this request still needed?
 
 ${facts}
 Before you change anything, read the request thread and the card comments (a person may have said it is fixed) and look at the current state with read-only commands. If it is no longer needed, run nothing the request asks for and close it with \`aom devops-not-needed --checked "<one line: what you checked and found>"\`. If it is still needed, or you cannot tell, carry on as usual.`;
 }
+
+const DEVOPS_RECHECK_ONLY_LIMITS =
+  'This session does not do the request. Read and look only: do not install, start, stop or change anything, and write only in your scratch folder.';
+const DEVOPS_RECHECK_ONLY_VERBS =
+  '`aom devops-outside`, `aom devops-done` and `aom devops-approval` are not used here.';
+
+/**
+ * APP-12: the limits of a check-only session (`devopsRecheckNote(..., 'only')`), the same for every DevOps request session
+ * in a box or outside it (the instruction block). Every sentence names the check-only case, because a normal request
+ * session reads the same block and is told to report with `aom devops-done`. The facts and the two ways out stay in the
+ * note under `# This shift` (`rules: false`); the note's default text (LIMITS and VERBS) is unchanged.
+ */
+export const DEVOPS_RECHECK_ONLY_RULE = `# Only check: the limits of a check-only session
+
+A session whose "# This shift" (in the first message) has the note "Only check: is this request still needed?" is a
+check-only session. A check-only session does not do the request: in it, read and look only (do not install, start,
+stop or change anything, and write only in your scratch folder), and \`aom devops-outside\`, \`aom devops-done\` and
+\`aom devops-approval\` are not used in it.`;
 
 /** gate-fixes-1 F3: the answer to `aom devops-outside` in a request that already runs outside the box. */
 export const DEVOPS_ALREADY_OUTSIDE =
