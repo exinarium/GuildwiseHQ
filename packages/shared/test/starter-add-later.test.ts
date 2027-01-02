@@ -15,7 +15,10 @@ import {
 describe('the addLater field of a starter', () => {
   it('only capacitor-web-game may be added to an existing repository', () => {
     expect(STARTERS.filter((s) => s.addLater).map((s) => s.id)).toEqual(['capacitor-web-game']);
-    expect(starterById('capacitor-web-game').addLater).toEqual({ personal: ['game'], keepExisting: ['README.md'] });
+    expect(starterById('capacitor-web-game').addLater).toEqual({
+      personal: ['game'],
+      keepExisting: ['README.md'],
+    });
   });
 
   it('every keepExisting entry is the path of a write step', () => {
@@ -29,13 +32,16 @@ describe('the addLater field of a starter', () => {
     const empty = starterById('empty');
     expect(starterSchema.safeParse({ ...empty, addLater: { personal: ['game'] } }).success).toBe(false);
     const web = starterById('capacitor-web-game');
-    expect(starterSchema.safeParse({ ...web, addLater: { personal: ['game'], keepExisting: ['nope.md'] } }).success).toBe(
-      false,
-    );
+    expect(
+      starterSchema.safeParse({ ...web, addLater: { personal: ['game'], keepExisting: ['nope.md'] } })
+        .success,
+    ).toBe(false);
     expect(starterSchema.safeParse({ ...web, addLater: { personal: ['game/x'] } }).success).toBe(false);
     expect(starterSchema.safeParse({ ...web, addLater: { personal: ['..'] } }).success).toBe(false);
     expect(starterSchema.safeParse({ ...web, addLater: { personal: [] } }).success).toBe(false);
-    expect(starterSchema.safeParse({ ...web, addLater: { personal: ['game'], extra: 1 } }).success).toBe(false);
+    expect(starterSchema.safeParse({ ...web, addLater: { personal: ['game'], extra: 1 } }).success).toBe(
+      false,
+    );
   });
 
   it('addableStarter names the starter and why it is refused', () => {
@@ -75,7 +81,10 @@ describe('the first card of a project from an uploaded web game', () => {
     const own = { title: 'turn the game into an app', description: 'mine' };
     expect(withWebGameFirstCard([other, own])).toEqual([own, other]);
     expect(withWebGameFirstCard([own, other])).toEqual([own, other]);
-    const full = Array.from({ length: PLAN_MAX_FIRST_CARDS }, (_, i) => ({ title: `c${i}`, description: '' }));
+    const full = Array.from({ length: PLAN_MAX_FIRST_CARDS }, (_, i) => ({
+      title: `c${i}`,
+      description: '',
+    }));
     const out = withWebGameFirstCard(full);
     expect(out).toHaveLength(PLAN_MAX_FIRST_CARDS);
     expect(out[0]).toEqual(WEB_GAME_FIRST_CARD);

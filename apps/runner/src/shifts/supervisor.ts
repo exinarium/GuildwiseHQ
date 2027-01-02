@@ -275,7 +275,6 @@ import {
 } from '../devops/guard.ts';
 import { type HygieneDeps, runHygiene } from '../devops/hygiene.ts';
 import { installScriptsOffFor, withInstallScriptsOff } from '../devops/install-env.ts';
-import { STARTER_ADD_RPC, STARTER_NAME } from '../toolchain/starter-add.ts';
 import {
   type DetachedCache,
   describeCacheRemovals,
@@ -525,6 +524,7 @@ import {
   toolchainListNote,
   toolchainRpc,
 } from '../toolchain/registry.ts';
+import { STARTER_ADD_RPC, STARTER_NAME } from '../toolchain/starter-add.ts';
 import type { Platform } from '../toolchain/types.ts';
 import { accountHome } from '../toolchain/user-install.ts';
 import { ensureWorktreeBuild } from '../toolchain/worktree-build.ts';
@@ -6700,7 +6700,10 @@ export class ShiftSupervisor {
       msg.worktree.mode === 'readonly' ||
       !msg.agent.permissions.allowedTools.includes('edit')
     )
-      return { ok: false, error: '`aom starter add` is for the builder of a card, in its worktree' } as IpcRpcResponse;
+      return {
+        ok: false,
+        error: '`aom starter add` is for the builder of a card, in its worktree',
+      } as IpcRpcResponse;
     const p = (params ?? {}) as Record<string, unknown>;
     const keys = Object.keys(p);
     if (keys.length !== 1 || keys[0] !== 'starter' || typeof p.starter !== 'string')
@@ -6719,7 +6722,10 @@ export class ShiftSupervisor {
       return { ok: false, error: '`aom starter add` is not available on this computer' } as IpcRpcResponse;
     const dir = s.worktree.path;
     if (this.starterAdds.has(dir))
-      return { ok: false, error: 'a starter is being added to this worktree already; wait for it' } as IpcRpcResponse;
+      return {
+        ok: false,
+        error: 'a starter is being added to this worktree already; wait for it',
+      } as IpcRpcResponse;
     this.starterAdds.add(dir);
     try {
       const res = await this.deps.addStarter({
@@ -6734,7 +6740,9 @@ export class ShiftSupervisor {
         try {
           await this.submit(s, { kind: 'comment', note });
         } catch (err) {
-          this.log.warn(`could not post the starter note: ${err instanceof Error ? err.message : String(err)}`);
+          this.log.warn(
+            `could not post the starter note: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
       }
       return res;

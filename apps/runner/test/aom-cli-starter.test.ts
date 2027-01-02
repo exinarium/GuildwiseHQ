@@ -32,14 +32,22 @@ async function setup(answer: unknown) {
 
 describe('aom starter add', () => {
   it('sends only the starter name and prints the answer with its exit code', async () => {
-    const { run, rpcs, out } = await setup({ status: 'added', exitCode: 0, message: 'capacitor-web-game was added' });
+    const { run, rpcs, out } = await setup({
+      status: 'added',
+      exitCode: 0,
+      message: 'capacitor-web-game was added',
+    });
     expect(await run('starter', 'add', 'capacitor-web-game')).toBe(0);
     expect(rpcs).toEqual([{ method: 'starter.add', params: { starter: 'capacitor-web-game' } }]);
     expect(out.join('')).toContain('capacitor-web-game was added');
   });
 
   it('returns 1 for a refused, conflicting or failed run', async () => {
-    const { run, out } = await setup({ status: 'conflict', exitCode: 1, message: 'files in the way:\n  package.json' });
+    const { run, out } = await setup({
+      status: 'conflict',
+      exitCode: 1,
+      message: 'files in the way:\n  package.json',
+    });
     expect(await run('starter', 'add', 'capacitor-web-game')).toBe(1);
     expect(out.join('')).toContain('package.json');
   });

@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { type BootstrapStepPayload, type Starter, STARTERS } from '@aom/shared';
+import { type BootstrapStepPayload, STARTERS, type Starter } from '@aom/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type BootstrapDeps, BootstrapExecutor } from '../src/bootstrap/index.ts';
 import {
@@ -97,7 +97,8 @@ function snapshot(dir: string) {
       if (st.isDirectory()) {
         files[`${r}/`] = 'dir';
         walk(p, r);
-      } else files[r] = st.isSymbolicLink() ? 'link' : createHash('sha256').update(readFileSync(p)).digest('hex');
+      } else
+        files[r] = st.isSymbolicLink() ? 'link' : createHash('sha256').update(readFileSync(p)).digest('hex');
     }
   };
   walk(dir, '');
@@ -137,9 +138,9 @@ describe('addStarterToRepo', () => {
     expect(d.create).toHaveBeenCalledOnce();
     expect(r.kept).toEqual(['README.md']);
     expect(r.added).toContain('android/gradle/wrapper/gradle-wrapper.jar');
-    expect(r.added.some((p) => p.startsWith('game/') || p.startsWith('node_modules/') || p.startsWith('www/'))).toBe(
-      false,
-    );
+    expect(
+      r.added.some((p) => p.startsWith('game/') || p.startsWith('node_modules/') || p.startsWith('www/')),
+    ).toBe(false);
     expect(readFileSync(join(repo, 'game/index.html'), 'utf8')).toBe('<script src="game.js"></script>');
     expect(readFileSync(join(repo, 'README.md'), 'utf8')).toBe('The game files as uploaded.\n');
     expect(readFileSync(join(repo, 'android/gradle/wrapper/gradle-wrapper.jar'))).toEqual(JAR);
@@ -153,9 +154,9 @@ describe('addStarterToRepo', () => {
     expect(msg).toContain('Starter: capacitor-web-game');
     expect(sh(repo, 'log', '-1', '--format=%an <%ae>').trim()).toBe('Pat <pat@example.com>');
     expect(sh(repo, 'ls-tree', 'HEAD', 'android/gradlew')).toMatch(/^100755 /);
-    expect(sh(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', oldHead, 'HEAD').trim().split('\n').sort()).toEqual(
-      r.added,
-    );
+    expect(
+      sh(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', oldHead, 'HEAD').trim().split('\n').sort(),
+    ).toEqual(r.added);
     expect(sh(repo, 'status', '--porcelain', '--untracked-files=all')).toBe('');
     expect(gameHashes(repo)).toEqual(before);
     expect(before.size).toBe(4);
@@ -272,7 +273,9 @@ describe('addStarterToRepo', () => {
     const d = makeDeps();
     const a = await addStarterToRepo('nextjs', repo, 'farm-game', d);
     expect(a).toMatchObject({ status: 'refused', reason: 'not_allowed' });
-    expect(a.status === 'refused' && a.message).toContain("'nextjs' cannot be added to an existing repository");
+    expect(a.status === 'refused' && a.message).toContain(
+      "'nextjs' cannot be added to an existing repository",
+    );
     const b = await addStarterToRepo('nope', repo, 'farm-game', d);
     expect(b.status === 'refused' && b.message).toBe("'nope' is not a starter in the stack catalogue");
     expect(d.create).not.toHaveBeenCalled();
@@ -330,7 +333,9 @@ describe('addStarterToRepo', () => {
       repoName: 'farm-game',
     };
     const ex = new BootstrapExecutor(bootDeps);
-    expect((await ex.run({ ...base, step: 'starter', starter: { id: ID } } as BootstrapStepPayload)).ok).toBe(true);
+    expect((await ex.run({ ...base, step: 'starter', starter: { id: ID } } as BootstrapStepPayload)).ok).toBe(
+      true,
+    );
     expect((await ex.run({ ...base, step: 'commit' } as BootstrapStepPayload)).ok).toBe(true);
     const tree = (dir: string) =>
       sh(dir, 'ls-tree', '-r', 'HEAD')

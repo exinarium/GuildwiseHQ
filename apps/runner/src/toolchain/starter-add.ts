@@ -122,7 +122,12 @@ const underPersonal = (p: string, personal: readonly string[]): boolean =>
 type Verdict = 'add' | 'identical' | 'kept' | 'conflict';
 
 /** What adding `rel` (with these bytes) does to the repository. */
-function verdict(repo: string, rel: string, bytes: Uint8Array | null, keepExisting: readonly string[]): Verdict {
+function verdict(
+  repo: string,
+  rel: string,
+  bytes: Uint8Array | null,
+  keepExisting: readonly string[],
+): Verdict {
   const parts = rel.split('/');
   let cur = repo;
   for (const seg of parts.slice(0, -1)) {
@@ -139,7 +144,12 @@ function verdict(repo: string, rel: string, bytes: Uint8Array | null, keepExisti
 }
 
 /** The commit message: made by code only; names the starter, lists what was added by group. */
-export function starterCommitMessage(id: string, added: readonly string[], kept: readonly string[], personal: readonly string[]): string {
+export function starterCommitMessage(
+  id: string,
+  added: readonly string[],
+  kept: readonly string[],
+  personal: readonly string[],
+): string {
   const groups = new Map<string, number>();
   const top: string[] = [];
   for (const p of [...added].sort()) {
@@ -171,7 +181,9 @@ export function starterCommitMessage(id: string, added: readonly string[], kept:
 }
 
 function conflictMessage(id: string, paths: readonly string[], ignored: ReadonlySet<string>): string {
-  const shown = paths.slice(0, 200).map((p) => `  ${p}${ignored.has(p) ? ' (your .gitignore ignores it)' : ''}`);
+  const shown = paths
+    .slice(0, 200)
+    .map((p) => `  ${p}${ignored.has(p) ? ' (your .gitignore ignores it)' : ''}`);
   const more = paths.length > 200 ? [`  … and ${paths.length - 200} more`] : [];
   return [
     `${id} was not added: ${paths.length} of its files are already in the repository with other content. Nothing was changed.`,
@@ -255,20 +267,27 @@ export async function addStarterToRepo(
       deps.log?.(`creating ${starter.id} in a staging folder`);
       project = await deps.create(starter, stage, name);
     } catch (e) {
-      return { status: 'failed', message: `${starter.id} could not be created; nothing was changed.\n${(e as Error).message}` };
+      return {
+        status: 'failed',
+        message: `${starter.id} could not be created; nothing was changed.\n${(e as Error).message}`,
+      };
     }
 
     // 7. the files a new project would commit
     if (!lstatOrNull(join(project, '.git'))) await git(project, ['init', '-q']);
     const listed = await git(project, ['ls-files', '-z', '--others', '--exclude-standard']);
-    if (listed.exitCode !== 0) return { status: 'failed', message: `listing the starter files failed: ${listed.stderr}` };
+    if (listed.exitCode !== 0)
+      return { status: 'failed', message: `listing the starter files failed: ${listed.stderr}` };
     const files = nulList(listed.stdout)
       .filter((p) => !underPersonal(p, personal))
       .sort();
     for (const p of files) {
       const st = lstatOrNull(join(project, p));
       if (!st?.isFile())
-        return { status: 'failed', message: `${starter.id}: ${p} is not a regular file; nothing was changed.` };
+        return {
+          status: 'failed',
+          message: `${starter.id}: ${p} is not a regular file; nothing was changed.`,
+        };
     }
 
     // 8. conflict check
@@ -288,7 +307,9 @@ export async function addStarterToRepo(
     }
     const ignored = new Set<string>();
     if (add.length) {
-      const ci = await git(repo, ['check-ignore', '--no-index', '-z', '--stdin'], { input: `${add.join('\0')}\0` });
+      const ci = await git(repo, ['check-ignore', '--no-index', '-z', '--stdin'], {
+        input: `${add.join('\0')}\0`,
+      });
       for (const p of nulList(ci.stdout)) ignored.add(p);
     }
     conflicts.push(...ignored);
@@ -331,7 +352,8 @@ export async function addStarterToRepo(
       });
       if (added.exitCode !== 0) throw new Error(`git add failed: ${added.stderr}`);
       const cached = await git(repo, ['diff', '--cached', '--name-only', '-z']);
-      if (!sameList(nulList(cached.stdout), add)) throw new Error('the staged files are not the starter files');
+      if (!sameList(nulList(cached.stdout), add))
+        throw new Error('the staged files are not the starter files');
       const untouched = await git(repo, ['diff', '--cached', '--quiet', '--', ...personal, ...keepExisting]);
       if (untouched.exitCode !== 0) throw new Error(`${personal.join(', ')} or a kept file would change`);
       if (!sameMap(before, fingerprint(repo, personal))) throw new Error(`${personal.join(', ')} changed`);
@@ -351,7 +373,8 @@ export async function addStarterToRepo(
       const diff = oldHead
         ? await git(repo, ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', oldHead, sha])
         : await git(repo, ['ls-tree', '-r', '--name-only', '-z', sha]);
-      if (!sameList(nulList(diff.stdout), add)) throw new Error('the commit holds other files than the starter files');
+      if (!sameList(nulList(diff.stdout), add))
+        throw new Error('the commit holds other files than the starter files');
       if (!sameMap(before, fingerprint(repo, personal))) throw new Error(`${personal.join(', ')} changed`);
       return { status: 'added', sha, added: add, kept, identical };
     } catch (e) {
@@ -431,7 +454,9 @@ export function starterAddAnswer(
     message = [
       `${id} was added in commit ${res.sha.slice(0, 12)}: ${res.added.length} files.`,
       ...(res.kept.length ? [`Kept as they were: ${res.kept.join(', ')}.`] : []),
-      ...(res.identical.length ? [`Already there with the same content: ${res.identical.length} files.`] : []),
+      ...(res.identical.length
+        ? [`Already there with the same content: ${res.identical.length} files.`]
+        : []),
       'Nothing under game/ was changed. Follow docs/PLAYBOOK.md next.',
       'If the Android or iOS tools were not prepared for this shift, ask with `aom devops "<request>"`.',
       ...(installHint ? [installHint] : []),

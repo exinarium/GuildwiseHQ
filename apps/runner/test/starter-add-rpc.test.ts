@@ -10,9 +10,12 @@ import { cleanupTmp, tmp } from './helpers.ts';
 cleanupTmp();
 
 type Cache = Map<string, { evidence: CheckEvidence; log: string }>;
-const filled = (): Cache => new Map([['k', { evidence: { name: 'lint' } as unknown as CheckEvidence, log: '/l' }]]);
+const filled = (): Cache =>
+  new Map([['k', { evidence: { name: 'lint' } as unknown as CheckEvidence, log: '/l' }]]);
 
-function shift(over: { roleKey?: string; mode?: string; tools?: string[]; worktree?: boolean; kind?: string } = {}) {
+function shift(
+  over: { roleKey?: string; mode?: string; tools?: string[]; worktree?: boolean; kind?: string } = {},
+) {
   return {
     msg: {
       shiftId: 's-a',
@@ -31,7 +34,9 @@ function shift(over: { roleKey?: string; mode?: string; tools?: string[]; worktr
   };
 }
 
-function setup(answer: unknown = { ok: true, result: { status: 'added', exitCode: 0, message: 'm', note: 'n' } }) {
+function setup(
+  answer: unknown = { ok: true, result: { status: 'added', exitCode: 0, message: 'm', note: 'n' } },
+) {
   const paths = runnerPaths(tmp());
   mkdirSync(paths.logs, { recursive: true });
   const addStarter = vi.fn(async () => answer);
@@ -42,7 +47,9 @@ function setup(answer: unknown = { ok: true, result: { status: 'added', exitCode
   const call = (s: unknown, params: Record<string, unknown>) => {
     active.set('s-a', s);
     return (
-      sup as unknown as { starterAddRpc(s: unknown, p: Record<string, unknown>): Promise<Record<string, unknown>> }
+      sup as unknown as {
+        starterAddRpc(s: unknown, p: Record<string, unknown>): Promise<Record<string, unknown>>;
+      }
     ).starterAddRpc(s, params);
   };
   return { addStarter, submit, call };
@@ -88,7 +95,10 @@ describe('ShiftSupervisor starter.add', () => {
     [{ starter: 3 }],
   ])('refuses parameters other than the one starter name: %j', async (params) => {
     const { addStarter, call } = setup();
-    expect(await call(shift(), params)).toMatchObject({ ok: false, error: 'aom starter add takes only the starter name' });
+    expect(await call(shift(), params)).toMatchObject({
+      ok: false,
+      error: 'aom starter add takes only the starter name',
+    });
     expect(addStarter).not.toHaveBeenCalled();
   });
 
@@ -112,7 +122,13 @@ describe('starter add helpers', () => {
   });
 
   it('answers exit 0 for added and present, 1 otherwise, with a card note for added, present and conflict', () => {
-    const added = starterAddAnswer('x', { status: 'added', sha: 'a'.repeat(40), added: ['p'], kept: [], identical: [] });
+    const added = starterAddAnswer('x', {
+      status: 'added',
+      sha: 'a'.repeat(40),
+      added: ['p'],
+      kept: [],
+      identical: [],
+    });
     expect(added.result).toMatchObject({ exitCode: 0, note: expect.stringContaining('a'.repeat(40)) });
     expect(starterAddAnswer('x', { status: 'present', sha: null }).result.exitCode).toBe(0);
     const c = starterAddAnswer('x', { status: 'conflict', paths: ['a'], message: 'm' }).result;
@@ -123,8 +139,11 @@ describe('starter add helpers', () => {
       message: 'f',
     });
     expect(
-      starterAddAnswer('x', { status: 'added', sha: 'b', added: [], kept: [], identical: [] }, 'run aom devops install pnpm')
-        .result.message,
+      starterAddAnswer(
+        'x',
+        { status: 'added', sha: 'b', added: [], kept: [], identical: [] },
+        'run aom devops install pnpm',
+      ).result.message,
     ).toContain('aom devops install pnpm');
   });
 });

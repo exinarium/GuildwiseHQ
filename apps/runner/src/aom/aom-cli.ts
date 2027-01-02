@@ -2832,13 +2832,19 @@ const VERBS: Record<string, Verb> = {
   starter: async (ctx, p) => {
     const usage = 'usage: aom starter add <starter>   (for example: aom starter add capacitor-web-game)';
     if (p.positionals[0] !== 'add') throw new UsageError(usage);
-    if (p.flags.size) throw new UsageError(`aom starter add takes only the starter name, no options. ${usage}`);
+    if (p.flags.size)
+      throw new UsageError(`aom starter add takes only the starter name, no options. ${usage}`);
     const name = p.positionals[1];
     if (!name) throw new UsageError(usage);
     noLooseWords(p, 'starter add', 2);
     if (/[/\\.:]/.test(name) || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(name))
-      throw new UsageError(`"${name.slice(0, 60)}" is not a starter name: give only the name, such as capacitor-web-game`);
-    const r = (await rpc(ctx, 'starter.add', { starter: name })) as { message?: string; exitCode?: number } | null;
+      throw new UsageError(
+        `"${name.slice(0, 60)}" is not a starter name: give only the name, such as capacitor-web-game`,
+      );
+    const r = (await rpc(ctx, 'starter.add', { starter: name })) as {
+      message?: string;
+      exitCode?: number;
+    } | null;
     const message = r?.message ?? JSON.stringify(r);
     ctx.io.out(message.endsWith('\n') ? message : `${message}\n`);
     return r?.exitCode ?? 0;

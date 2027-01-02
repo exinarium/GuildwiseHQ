@@ -316,8 +316,8 @@ import { runDeployProbe } from './delivery/probe.ts';
 import { DeliveryService } from './delivery/service.ts';
 import { expireKeptContainers, teardownRequest } from './devops/containers.ts';
 import {
-  installCacheRoot,
   type DependencyChange,
+  installCacheRoot,
   runDependencyChange,
   sweepInstallCaches,
   type ToolGate,
@@ -4486,7 +4486,13 @@ export class Runner {
    * install runs as for `aom devops install pnpm`; its failure only adds a hint.
    */
   private async addStarterTo(
-    r: { shiftId: string; dir: string; repo: string; starterId: string; identity: { name: string; email: string } },
+    r: {
+      shiftId: string;
+      dir: string;
+      repo: string;
+      starterId: string;
+      identity: { name: string; email: string };
+    },
     brewDirs: readonly string[] | undefined,
   ): Promise<IpcRpcResponse> {
     const res = await addStarterToRepo(r.starterId, r.dir, starterProjectName(r.repo), {
@@ -4499,9 +4505,16 @@ export class Runner {
     let installHint: string | undefined;
     if (res.status === 'added') {
       const inst = await this.dependencyChange(
-        { shiftId: r.shiftId, dir: r.dir, repo: r.repo, change: { tool: 'pnpm', action: 'install', packages: [], dev: false } },
+        {
+          shiftId: r.shiftId,
+          dir: r.dir,
+          repo: r.repo,
+          change: { tool: 'pnpm', action: 'install', packages: [], dev: false },
+        },
         brewDirs,
-      ).catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }) as IpcRpcResponse);
+      ).catch(
+        (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }) as IpcRpcResponse,
+      );
       if (!inst.ok) installHint = 'The packages are not installed yet: run `aom devops install pnpm`.';
     }
     return starterAddAnswer(r.starterId, res, installHint);
