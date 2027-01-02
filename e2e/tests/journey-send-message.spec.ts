@@ -289,10 +289,21 @@ test('review mode: the reviewer approves on the Desk and the message reaches the
   await expect(item.getByTestId('journey-message-to')).toHaveText(/\*\*\*@/);
   await expect(item.getByTestId('journey-message-to')).not.toContainText(to);
   await expect(item.getByTestId('journey-message-reply-to')).toHaveText(REPLY);
-  await expect(item.getByTestId('journey-message-link')).toContainText(LINK);
+  await expect(item.getByTestId('journey-message-from')).toContainText(orgName);
+  await expect(item.getByTestId('journey-message-subject')).toContainText(`Thanks Jane${RUN}`);
+  await expect(item.getByTestId('journey-message-text')).toContainText(`Dear Jane${RUN}`);
+  // the answers are shown as text, never as markup or a link
+  await expect(item.getByTestId('journey-message-text')).toContainText('<i>cats</i>');
+  await expect(item.locator('i, b')).toHaveCount(0);
+  // the one link is shown as plain text "label: url", not as something to click
+  await expect(item.getByTestId('journey-message-link')).toHaveText(`Book a time: ${LINK}`);
+  await expect(item.getByTestId('journey-message-link-url')).toHaveText(LINK);
+  await expect(item.locator('a[href^="https://cal.example.com"]')).toHaveCount(0);
   await item.getByTestId('journey-message-send').click();
   const mail = await waitForMail(to, 60_000);
   expect(mail.subject).toContain('Thanks Jane');
+  // once decided, the pane offers no second Send
+  await expect(item.getByTestId('journey-message-send')).toHaveCount(0, { timeout: 15_000 });
   const again = await api.post(`/api/journey-messages/${msg.id}/send`, { data: { contentHash: hash } });
   expect(again.status(), await again.text()).toBeLessThan(500);
   await new Promise((r) => setTimeout(r, 4000));
@@ -374,6 +385,42 @@ test('review mode: stopping a message sends nothing and the history says so', as
   expect((await q('SELECT status FROM journey_messages WHERE id=$1', [msg.id]))[0]).toMatchObject({
     status: 'stopped',
   });
+  await page.goto(`/journeys/instances/${msg.instance_id}`);
+  await expect(page.getByTestId('journey-history-message')).toContainText('Stopped, not sent');
+});
+
+test('review mode without a link: the Desk pane shows no link, and Stop on the Desk sends nothing', async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  await ensureReplyAddress();
+  const j = await journeyWith('No link journey', { link: null });
+  await point(j);
+  const to = runEmail(`nolink${RUN}`);
+  await visit(browser, to, 'Kim');
+  const msg = await messageFor(j, 'review');
+  expect(msg.desk_item_id, 'the review waits on the Desk').toBeTruthy();
+  await page.goto('/desk');
+  const row = page.getByTestId(`desk-card-${msg.desk_item_id}`);
+  await row.click();
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  const item = page.getByTestId('desk-item-pane').getByTestId('journey-message-desk-item');
+  await expect(item).toBeVisible({ timeout: 15_000 });
+  await expect(item.getByTestId('journey-message-subject')).toHaveText('Thanks Kim');
+  await expect(item.getByTestId('journey-message-to')).toHaveText(/\*\*\*@/);
+  await expect(item.getByTestId('journey-message-link')).toHaveCount(0);
+  await expect(item.getByTestId('journey-message-send')).toBeEnabled();
+  await item.getByTestId('journey-message-stop').click();
+  // the decision resolves the Desk item: it leaves the list
+  await expect(row).toHaveCount(0, { timeout: 15_000 });
+  await waitFor(
+    'stopped',
+    async () => (await q('SELECT status FROM journey_messages WHERE id=$1', [msg.id]))[0] as any,
+    (r) => r.status === 'stopped',
+    30_000,
+  );
+  await new Promise((r) => setTimeout(r, 4000));
+  expect(await runMailDetail(to)).toHaveLength(0);
   await page.goto(`/journeys/instances/${msg.instance_id}`);
   await expect(page.getByTestId('journey-history-message')).toContainText('Stopped, not sent');
 });
