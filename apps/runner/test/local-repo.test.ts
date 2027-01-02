@@ -35,7 +35,9 @@ const payload = (over: Record<string, unknown> = {}) =>
 /**
  * A fake gh over bare repositories `<dir>/<owner>_<name>.git`. `github`: the repository's ssh address is the GitHub one
  * (`git@github.com:owner/name.git`, which the test maps to the bare repository with `insteadOf`), so the repository limit
- * sees a GitHub target. Markers: `fail-id` (gh api fails), `fail-view-after-create` (the view after a create fails).
+ * sees a GitHub target. Markers: `fail-id` (gh api fails), `fail-view-after-create` (the view after a create fails),
+ * `fail-perm` (the permission question fails); `<key>.owner` overrides the owner (else the login), `<key>.perm` is the
+ * account's `viewerPermission` on it.
  */
 function fakeGh(login = 'octo', o: { github?: boolean } = {}) {
   const dir = tmp('aom-fake-gh-');
@@ -56,11 +58,18 @@ case "$1 $2" in
     K=$(key "$3")
     if [ ! -d "$D/$K.git" ]; then echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1; fi
     if [ -f "$D/fail-view-after-create" ] && [ -f "$D/created-$K" ]; then echo "HTTP 502: view failed" >&2; exit 1; fi
+    if [ "$5" = "viewerPermission" ]; then
+      if [ -f "$D/fail-perm" ]; then echo "HTTP 502" >&2; exit 1; fi
+      echo "{\\"viewerPermission\\":\\"$(cat "$D/$K.perm" 2>/dev/null)\\"}"
+      exit 0
+    fi
+    OWNER="${login}"
+    if [ -f "$D/$K.owner" ]; then OWNER=$(cat "$D/$K.owner"); fi
     EMPTY=true
     if [ -n "$(git --git-dir="$D/$K.git" for-each-ref refs/heads)" ]; then EMPTY=false; fi
     SSH="$D/$K.git"
     ${o.github ? 'SSH="git@github.com:$3.git"' : ''}
-    echo "{\\"url\\":\\"https://github.com/$3\\",\\"sshUrl\\":\\"$SSH\\",\\"isEmpty\\":$EMPTY,\\"owner\\":{\\"login\\":\\"${login}\\"}}" ;;
+    echo "{\\"url\\":\\"https://github.com/$3\\",\\"sshUrl\\":\\"$SSH\\",\\"isEmpty\\":$EMPTY,\\"owner\\":{\\"login\\":\\"$OWNER\\"}}" ;;
   "config get") echo "ssh" ;;
   "repo create") K=$(key "$3"); git init --bare -q "$D/$K.git"; touch "$D/created-$K" ;;
   *) echo "unexpected: $@" >&2; exit 2 ;;
@@ -399,5 +408,183 @@ describe('repo.move_to_host under the limit "Only repositories Guildwise creates
     expect(r.code).toBeUndefined();
     expect(created(store)).toEqual([]);
     expect(git(clone, 'remote', 'get-url', 'origin')).toBe(made.remoteUrl);
+  });
+});
+
+describe('repo.move_to_host retry on a repository of the named organization', () => {
+  afterEach(() => bindRepoLimit(null));
+
+  /** Login octo moves to acme/toy: acme is the owner this request named, not the login. */
+  async function prepared(o: { owner?: string; perm?: string; github?: boolean } = {}) {
+    const s = setup();
+    const gh = fakeGh('octo', { github: o.github ?? false });
+    const made = await s.creator.run(payload());
+    const clone = join(s.root, 'toy');
+    const target = gh.origin('acme_toy');
+    if (o.github)
+      for (const repo of [made.remoteUrl as string, clone])
+        git(repo, 'config', `url.${target}.insteadOf`, 'git@github.com:acme/toy.git');
+    execFileSync('git', ['init', '--bare', '-q', target]);
+    writeFileSync(join(gh.dir, 'acme_toy.owner'), o.owner ?? 'acme');
+    if (o.perm !== undefined) writeFileSync(join(gh.dir, 'acme_toy.perm'), o.perm);
+    const mover = new RepoMover({
+      dir: s.records,
+      dataDir: s.data,
+      ghBin: gh.bin,
+      findRepo: async () => ({ localPath: clone }),
+    });
+    const body = (moveId = '019e3f6a-7b1c-7a2d-8c3e-0123456789d1') =>
+      ({
+        requestId: moveId,
+        moveId,
+        remoteUrlNormalized: 'x',
+        provider: 'github',
+        name: 'acme/toy',
+        visibility: 'private',
+        workingBranch: 'main',
+        branchPrefix: 'guildwise/',
+      }) as never;
+    const permCalls = () =>
+      gh
+        .calls()
+        .split('\n')
+        .filter((l) => l === 'repo view acme/toy --json viewerPermission').length;
+    return { ...s, gh, made, clone, mover, body, target, permCalls };
+  }
+  const fill = (target: string) => {
+    const other = tmp('aom-other-');
+    git(other, 'init', '-q', '-b', 'main');
+    git(
+      other,
+      '-c',
+      'user.name=x',
+      '-c',
+      'user.email=x@y.co',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'theirs',
+    );
+    git(other, 'push', '-q', target, 'main');
+  };
+
+  it.each(['WRITE', 'ADMIN', 'MAINTAIN'])(
+    'an empty one GitHub lets the account push to (%s) is used',
+    async (perm) => {
+      const { gh, made, clone, mover, body, target, permCalls } = await prepared({ perm });
+      expect(await mover.run(body())).toMatchObject({ ok: true, remoteUrl: target });
+      expect(permCalls()).toBe(1);
+      expect(gh.calls()).not.toContain('repo create');
+      expect(git(target, 'rev-parse', 'main')).toBe(git(made.remoteUrl as string, 'rev-parse', 'main'));
+      expect(git(clone, 'remote', 'get-url', 'origin')).toBe(target);
+    },
+  );
+
+  it('the repository an earlier try of this move filled is used again when the account may push', async () => {
+    const { made, clone, mover, body, target } = await prepared({ perm: 'WRITE' });
+    // the host takes main but refuses the card branch the first time
+    git(clone, 'checkout', '-q', '-b', 'guildwise/gwp-1-work');
+    git(
+      clone,
+      '-c',
+      'user.name=Sam',
+      '-c',
+      'user.email=sam@example.com',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'w',
+    );
+    git(clone, 'checkout', '-q', 'main');
+    const hook = join(target, 'hooks', 'pre-receive');
+    mkdirSync(join(target, 'hooks'), { recursive: true });
+    writeFileSync(
+      hook,
+      '#!/bin/sh\nwhile read o n ref; do case "$ref" in refs/heads/guildwise/*) echo "remote: denied" >&2; exit 1;; esac; done\n',
+    );
+    chmodSync(hook, 0o755);
+    expect((await mover.run(body())).ok).toBe(false);
+    expect(git(clone, 'remote', 'get-url', 'origin')).toBe(made.remoteUrl);
+    expect(git(target, 'rev-parse', 'main')).toBeTruthy();
+    rmSync(hook);
+    expect(await mover.run(body('019e3f6a-7b1c-7a2d-8c3e-0123456789d2'))).toMatchObject({ ok: true });
+    expect(git(clone, 'remote', 'get-url', 'origin')).toBe(target);
+  });
+
+  it.each(['READ', 'TRIAGE', ''])(
+    'is refused when GitHub says the account may not push (%s)',
+    async (perm) => {
+      const { made, clone, mover, body, target, permCalls } = await prepared({ perm });
+      const r = await mover.run(body());
+      expect(r).toMatchObject({ ok: false, step: 'create' });
+      expect(r.error).toContain('not an empty repository');
+      expect(permCalls()).toBe(1);
+      expect(git(target, 'for-each-ref', 'refs/heads')).toBe('');
+      expect(git(clone, 'remote', 'get-url', 'origin')).toBe(made.remoteUrl);
+    },
+  );
+
+  it('is refused when GitHub does not answer the permission question', async () => {
+    const { gh, mover, body, target, permCalls } = await prepared({ perm: 'WRITE' });
+    writeFileSync(join(gh.dir, 'fail-perm'), '');
+    expect(await mover.run(body())).toMatchObject({ ok: false, step: 'create' });
+    expect(permCalls()).toBe(1);
+    expect(git(target, 'for-each-ref', 'refs/heads')).toBe('');
+  });
+
+  it('a repository of another owner is refused without asking for the permission', async () => {
+    const { gh, mover, body, target } = await prepared({ owner: 'someone-else', perm: 'ADMIN' });
+    expect(await mover.run(body())).toMatchObject({ ok: false, step: 'create' });
+    expect(gh.calls()).not.toContain('viewerPermission');
+    expect(git(target, 'for-each-ref', 'refs/heads')).toBe('');
+  });
+
+  it('a repository with content that is not from this move is refused even with push permission', async () => {
+    const { made, clone, mover, body, target } = await prepared({ perm: 'ADMIN' });
+    fill(target);
+    const r = await mover.run(body());
+    expect(r).toMatchObject({ ok: false, step: 'create' });
+    expect(r.error).toContain('not an empty repository');
+    expect(git(clone, 'remote', 'get-url', 'origin')).toBe(made.remoteUrl);
+  });
+
+  it('a repository of the signed-in login is used as before, without asking for the permission', async () => {
+    const { gh, mover, body } = await prepared({ owner: 'octo' });
+    expect(await mover.run(body())).toMatchObject({ ok: true });
+    expect(gh.calls()).not.toContain('viewerPermission');
+  });
+
+  it('under the limit "Only repositories Guildwise creates" an empty one of the default owner is recorded before the push', async () => {
+    const { gh, mover, body, target } = await prepared({ perm: 'WRITE', github: true });
+    const store = memoryAccessStore({
+      kind: 'ok',
+      access: {
+        version: 1,
+        hosts: {
+          'github.com': {
+            connected: true,
+            account: { login: 'octo', id: 7 },
+            limit: { mode: 'created', repos: [] },
+            created: [],
+            owners: ['octo', 'acme'],
+            defaultOwner: 'acme',
+            updatedAt: '2027-01-01T00:00:00Z',
+          },
+        },
+      },
+    });
+    const write = store.write.bind(store);
+    store.write = (a) => {
+      expect(git(target, 'for-each-ref', 'refs/heads')).toBe('');
+      write(a);
+    };
+    bindRepoLimit(store, 'Studio');
+    expect(await mover.run(body())).toMatchObject({ ok: true, remoteUrl: 'git@github.com:acme/toy.git' });
+    expect(gh.calls()).not.toContain('repo create');
+    const created = store.current.kind === 'ok' ? store.current.access.hosts['github.com']?.created : [];
+    expect(created).toEqual([{ fullName: 'acme/toy', id: 4242 }]);
+    expect(git(target, 'rev-parse', 'main')).toBeTruthy();
   });
 });

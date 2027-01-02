@@ -12,6 +12,7 @@ export const BOOTSTRAP_ERROR_CODES = [
   'create_refused',
   'clone_failed',
   'created_not_copied',
+  'created_not_added',
   'download_failed',
   'checksum_failed',
   'tool_unsupported',
