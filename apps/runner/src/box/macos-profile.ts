@@ -200,15 +200,79 @@ export interface MacScopedProfileInput {
   hiddenReadPatterns?: readonly string[];
   /** The owner's home (`~/Library/LaunchAgents` write deny; `~/.claude`, `~/.claude.json`, the keychains read deny). */
   home: string;
-  proxyPort: number;
+  /** The egress proxy's loopback port (an agent's session). Exactly one of `proxyPort` and `network` is set. */
+  proxyPort?: number;
+  /** A run box's own network (steps, services, checks): in place of the egress proxy. */
+  network?: MacRunNetwork;
+  /** bubblewrap's read-only root: a program may start from any path it may read (the hidden reads excepted). */
+  execAnywhere?: boolean;
   ipcSocket?: string;
+}
+
+/**
+ * The network of a run box (the Seatbelt counterpart of the Linux run sandbox): `host` for steps and services (Linux: the
+ * host network), `loopback` for checks (Linux: `--unshare-net`; Seatbelt has no private network stack, so the loopback is
+ * the computer's own).
+ */
+export interface MacRunNetwork {
+  ip: 'host' | 'loopback';
+  /** Folders a Unix socket may be created and reached in: the box's own writable folders (resolved). */
+  unixSocketDirs: readonly string[];
+  /** Single sockets the box may reach (host only: the DNS resolver). */
+  unixSockets?: readonly string[];
+  /** Container runtime sockets and folders: never bound or reached, whatever the lines before allow (emitted last). */
+  deniedSockets: readonly string[];
+}
+
+/** The macOS DNS resolver socket a run box with the host network reaches. */
+export const MAC_RESOLVER_SOCKET = '/private/var/run/mDNSResponder';
+
+/** Container runtime folders in the owner's home (Docker Desktop, Colima, OrbStack, Rancher Desktop): never reachable. */
+export const MAC_CONTAINER_SOCKET_DIRS: readonly string[] = [
+  '.docker',
+  '.colima',
+  '.orbstack',
+  '.rd',
+  'Library/Containers/com.docker.docker',
+];
+
+/**
+ * The folders above the shown paths that lie in a hidden path (a worktree below the hidden runner root): a process in the box
+ * must `lstat` them to resolve the shown path (node, git, `/usr/bin/env`), so they get `file-read-metadata` on the folder itself
+ * only (a literal: nothing else in them is listed or read). In the order found, parents first per shown path, no duplicates.
+ */
+export function hiddenParentsOf(shown: readonly string[], hidden: readonly string[]): string[] {
+  const inHidden = (p: string): boolean => hidden.some((h) => p === h || p.startsWith(`${h}/`));
+  const out = new Set<string>();
+  for (const d of shown) {
+    const up: string[] = [];
+    for (let p = d.slice(0, d.lastIndexOf('/')); p.length > 0; p = p.slice(0, p.lastIndexOf('/')))
+      up.unshift(p);
+    for (const p of up) if (inHidden(p)) out.add(p);
+  }
+  return [...out];
+}
+
+/** The network lines of a run box. */
+function macRunNetworkLines(n: MacRunNetwork): string[] {
+  const ip = n.ip === 'host' ? '*:*' : 'localhost:*';
+  return [
+    `(allow network-outbound (remote ip ${lit(ip)}))`,
+    `(allow network-bind network-inbound (local ip ${lit(ip)}))`,
+    ...(n.unixSocketDirs.length
+      ? [`(allow network-bind network-inbound network-outbound ${subpaths(n.unixSocketDirs)})`]
+      : []),
+    ...(n.unixSockets?.length ? [`(allow network-outbound ${literals(n.unixSockets)})`] : []),
+    ...(n.deniedSockets.length ? [`(deny network-bind network-outbound ${subpaths(n.deniedSockets)})`] : []),
+  ];
 }
 
 /**
  * GWP-487: the Seatbelt profile of a path-limited edit session (the architect, the writer) on macOS, the counterpart of the
  * bubblewrap box on Linux (docs/RUNNER.md, "Path-limited edit"). Seatbelt applies the LAST matching rule, so:
  * - reads: the whole filesystem, minus `hiddenReads` and the owner's Claude login and keychains, re-opened for every path the
- *   plan mounts, minus the masked secret files of the reference repositories;
+ *   plan mounts, minus the masked secret files of the reference repositories; the folders above a mounted path that lie in a
+ *   hidden one get metadata reads of the folder itself only (`hiddenParentsOf`), so the mounted path resolves;
  * - writes: the mounts in the order bubblewrap binds them (parents first, by dest length): a `bind` allows, a `ro-bind` or a
  *   mask denies, so a read-only child (a protected git path, the ref fence, the session's own settings) wins over its writable
  *   parent, and a writable scope folder wins over the read-only working folder. Nothing else is writable apart from the
@@ -219,6 +283,9 @@ export interface MacScopedProfileInput {
  * Pure: unit tested on Linux by its text; Mac QA is required.
  */
 export function macScopedProfile(i: MacScopedProfileInput): string {
+  // fail closed: a profile with no network rule or with two of them is a mistake of the caller
+  if ((i.proxyPort === undefined) === (i.network === undefined))
+    throw new Error('a macOS profile needs exactly one of proxyPort and network');
   const files = new Set(i.fileDests ?? []);
   const shown = [
     ...new Set(i.mounts.filter((m) => m.kind === 'bind' || m.kind === 'ro-bind').map((m) => m.dest)),
@@ -246,17 +313,33 @@ export function macScopedProfile(i: MacScopedProfileInput): string {
     `(literal ${lit(`${i.home}/.claude.json`)})`,
     `(subpath ${lit(`${i.home}/Library/Keychains`)})`,
   ];
+  const hiddenParents = hiddenParentsOf(shown, [
+    ...i.hiddenReads,
+    `${i.home}/.claude`,
+    `${i.home}/Library/Keychains`,
+  ]);
   const lines = [
     '(version 1)',
     '(deny default)',
     '(allow process-fork)',
-    `(allow process-exec ${subpaths([...MAC_SCOPED_EXEC, ...shown])})`,
+    ...(i.execAnywhere
+      ? [
+          '(allow process-exec)',
+          `(deny process-exec ${hidden.join(' ')})`,
+          // the shown paths inside a hidden one (a worktree below the runner root) start programs again
+          ...(shown.length ? [`(allow process-exec ${shown.map(target).join(' ')})`] : []),
+          ...(nullMasks.length || dirMasks.length
+            ? [`(deny process-exec ${[literals(nullMasks), subpaths(dirMasks)].filter(Boolean).join(' ')})`]
+            : []),
+        ]
+      : [`(allow process-exec ${subpaths([...MAC_SCOPED_EXEC, ...shown])})`]),
     '(allow sysctl-read)',
     '(allow signal (target same-sandbox))',
     '(allow process-info* (target same-sandbox))',
     '(allow file-read*)',
     `(deny file-read* ${hidden.join(' ')})`,
     ...(shown.length ? [`(allow file-read* ${shown.map(target).join(' ')})`] : []),
+    ...(hiddenParents.length ? [`(allow file-read-metadata ${literals(hiddenParents)})`] : []),
     ...(nullMasks.length || dirMasks.length
       ? [`(deny file-read* ${[literals(nullMasks), subpaths(dirMasks)].filter(Boolean).join(' ')})`]
       : []),
@@ -264,7 +347,9 @@ export function macScopedProfile(i: MacScopedProfileInput): string {
     `(allow file-write* ${literals(MAC_SCOPED_DEVICES)})`,
     `(deny file-write* (subpath ${lit(`${i.home}/Library/LaunchAgents`)}))`,
     `(allow mach-lookup ${MACH_ALLOW.map((n) => `(global-name ${lit(n)})`).join(' ')})`,
-    `(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`,
+    ...(i.network
+      ? macRunNetworkLines(i.network)
+      : [`(allow network-outbound (remote ip "localhost:${i.proxyPort}"))`]),
     ...(i.ipcSocket ? [`(allow network-outbound (literal ${lit(i.ipcSocket)}))`] : []),
   ];
   return `${lines.join('\n')}\n`;
