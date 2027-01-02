@@ -362,50 +362,58 @@ test('AC1/AC2/AC3: the safety sheet of a named runner and of a computer not upda
   }
 });
 
-// The run panel's Docker line (a test copy on that computer, Docker off for its limit and its setup) says where to
-// change it with that computer's own setup command; for an older runner the placeholder, never the bare program name.
-// The test copy is stored the way the runner's `run.status` leaves it; nothing is started.
-test('AC1/AC2/AC4: the Docker line of a test copy names the setup command of the computer it runs on', async () => {
+// The run panel's Docker line shows only when the run needs Docker, names the part, never shows a command and links
+// to the computer page. The test copy is stored the way the server leaves it; nothing is started.
+test('AC1/AC2/AC4: the Docker line of a test copy names the part and links to the computer, never a command', async () => {
   const proj = await api.post('/api/projects', { data: { key: 'RCMD', name: 'Runner command' } });
   expect(proj.status(), await proj.text()).toBe(201);
   const projectId = (await proj.json()).project.id as string;
   const orgId = (await q<{ org_id: string }>('SELECT org_id FROM projects WHERE id=$1', [projectId]))[0]!
     .org_id;
   const envs: string[] = [];
+  const insert = async (c: (typeof ALL)[number], dockerUse: string | null) => {
+    const id = randomUUID();
+    envs.push(id);
+    await q(
+      `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, state, branch_key, created_at,
+         updated_at, healthy_at, docker, docker_use)
+       VALUES ($1, $2, $3, $4, 'test', 'healthy', $5, now(), now(), now(), $6::jsonb, $7::jsonb)`,
+      [
+        id,
+        orgId,
+        projectId,
+        pcOf(c).workstationId,
+        `rcmd-${id}`,
+        JSON.stringify({ allowed: false, off: ['ceiling', 'setup'] }),
+        dockerUse,
+      ],
+    );
+    return id;
+  };
   try {
     for (const c of ALL) {
-      const id = randomUUID();
-      envs.push(id);
-      await q(
-        `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, state, branch_key, created_at,
-           updated_at, healthy_at, docker)
-         VALUES ($1, $2, $3, $4, 'test', 'healthy', $5, now(), now(), now(), $6::jsonb)`,
-        [
-          id,
-          orgId,
-          projectId,
-          pcOf(c).workstationId,
-          `rcmd-${id}`,
-          JSON.stringify({ allowed: false, off: ['ceiling', 'setup'] }),
-        ],
-      );
-    }
-    for (const c of ALL) {
+      await insert(c, JSON.stringify([{ kind: 'service', name: 'db' }]));
       const card = await openCard(c);
       const line = card.getByTestId('run-docker');
       await expect(line).toHaveCount(1);
-      const p = c.prefix ?? '<runner command>';
-      await expect(line).toContainText(`\`${p} setup --ceiling-docker on\``);
-      await expect(line).toContainText(
-        `the computer has not finished setup (change it in: finish \`${p} setup\` on the computer)`,
-      );
+      await expect(line).toContainText('The service "db" needs Docker');
       const text = await line.innerText();
-      // never the broken form, never the bare program name of an older runner, never another computer's command
-      expect(text).not.toMatch(/sudo\s+-u\s+\S+\s+-H\s+guildwise-runner(\s|$)/);
-      if (!c.prefix)
-        expect(showsCommand(text, 'guildwise-runner'), `${c.name} shows the bare name`).toBe(false);
-      for (const other of othersOf(c))
-        expect(showsCommand(text, other), `${c.name} shows ${other}`).toBe(false);
+      expect(text).not.toContain('`');
+      expect(text).not.toContain('setup --');
+      expect(text).not.toContain('<');
+      const id = pcOf(c).workstationId;
+      await expect(card.getByTestId('run-docker-action')).toHaveAttribute(
+        'href',
+        new RegExp(`/settings/computers\\?open=${id}#computer-${id}$`),
+      );
+      await q('DELETE FROM run_environments WHERE id = ANY($1::uuid[])', [envs.splice(0)]);
+    }
+    // a plan that uses no Docker: no Docker line at all
+    for (const c of ALL) {
+      await insert(c, null);
+      const card = await openCard(c);
+      await expect(card.getByTestId('run-docker')).toHaveCount(0);
+      await q('DELETE FROM run_environments WHERE id = ANY($1::uuid[])', [envs.splice(0)]);
     }
   } finally {
     await q('DELETE FROM run_environments WHERE id = ANY($1::uuid[])', [envs]);
