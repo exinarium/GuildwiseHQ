@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  asDevopsRequestKind,
   blockedSwitch,
   type CreateDevOpsRequest,
   closestByTier,
@@ -17,6 +18,7 @@ import {
   type DevOpsRequestDetail,
   type DevOpsRequestDto,
   type DevOpsRequester,
+  type DevOpsRequestKind,
   type DevOpsRequestOrigin,
   type DevOpsRuntimeRefusal,
   DevopsApprovalDataSchema,
@@ -442,10 +444,10 @@ export async function devopsAgentOn(
   workstationId: string,
   orgId: string | null,
   opts: { strict?: boolean } = {},
-): Promise<{ id: string; org_id: string } | undefined> {
-  return one<{ id: string; org_id: string }>(
+): Promise<{ id: string; org_id: string; name: string } | undefined> {
+  return one<{ id: string; org_id: string; name: string }>(
     db,
-    `SELECT a.id, a.org_id FROM agents a JOIN organizations o ON o.id = a.org_id
+    `SELECT a.id, a.org_id, a.name FROM agents a JOIN organizations o ON o.id = a.org_id
       WHERE a.workstation_id=$1 AND a.is_devops AND a.status='active'
         AND ($3::boolean IS NOT TRUE OR a.org_id = $2::uuid)
       ORDER BY (a.org_id = $2::uuid) DESC NULLS LAST, (o.status IN ('trial','active')) DESC, a.hired_at, a.id LIMIT 1`,
@@ -616,6 +618,9 @@ export async function createDevOpsRequest(
   org: { id: string },
   req: CreateDevOpsRequest,
 ): Promise<string> {
+  // a bootstrap request names a failed step; only the Start the project page files it (one open request per step)
+  if (req.context?.requestKind === 'bootstrap')
+    throw badRequest('bootstrap_kind', 'bootstrap requests are asked from the Start the project page');
   return withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [
       req.workstationId,
@@ -671,11 +676,21 @@ export function retryBlockedReason(r: Row): string | null {
   return null;
 }
 
+/** The kinds the DevOps shift may not close as no longer needed (null: it may; a bootstrap step may have passed meanwhile). */
+const NOT_NEEDED_LABEL: Record<DevOpsRequestKind, string | null> = {
+  run: null,
+  recipe: null,
+  run_scan: 'scan',
+  deploy_scan: 'scan',
+  bootstrap: null,
+};
+
 /**
  * Why a request may not be closed as "no longer needed" by the DevOps shift itself: the kinds Retry refuses (conflict,
  * hygiene, run environment) and the read-only scans. Null: it may close.
  */
 export function notNeededRefusal(r: Row, requestKind: string | undefined, hasEnv: boolean): string | null {
+  const known = asDevopsRequestKind(requestKind);
   const kind =
     r.origin === 'conflict'
       ? 'merge conflict'
@@ -683,8 +698,8 @@ export function notNeededRefusal(r: Row, requestKind: string | undefined, hasEnv
         ? 'hygiene run'
         : hasEnv
           ? 'run environment'
-          : requestKind === 'run_scan' || requestKind === 'deploy_scan'
-            ? 'scan'
+          : known
+            ? NOT_NEEDED_LABEL[known]
             : null;
   if (!kind) return null;
   return `This request cannot be closed as no longer needed (${kind}); finish it with \`aom devops-done\` instead.`;

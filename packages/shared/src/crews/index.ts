@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { AgentDtoSchema } from '../api/agents.ts';
 
+export * from './devops-name.ts';
+
 /**
  * The three preset crews (GW2-01-SPEC section 5): the one definition the server, the web app and the terminal read.
  * The words are the screen words of the 2.0 design set.
@@ -56,7 +58,6 @@ export const CREW_ROLE_LINES = {
     title: 'DevOps, comes with {computer}',
     does: 'Looks after this computer: tools, test copies and releases.',
     note: 'Hired automatically.',
-    name: 'Atlas',
   },
 } as const;
 

@@ -2,12 +2,13 @@
  * Every word of "bring in existing code" on `/new`, kept in one place. "A repository I already have" is drawn on np-01;
  * the rest is proposed from the drawn vocabulary (the owner was asked to confirm it), so a change is one edit here.
  */
-import type { InspectFailure } from '@aom/shared';
+import { type InspectFailure, sentenceStart } from '@aom/shared';
 
 export const B_TILE = 'I already have code';
 export const B_PICKER_TITLE = 'Which repository?';
-export const B_PICKER_LEAD = (computer: string) =>
-  `Atlas reads it on ${computer}. Nothing is changed and nothing is installed until you start the project.`;
+/** `devops`: the computer's DevOps engineer by name, or "the DevOps engineer" (`devopsNameOr`); so for every B_ text. */
+export const B_PICKER_LEAD = (computer: string, devops: string) =>
+  `${sentenceStart(devops)} reads it on ${computer}. Nothing is changed and nothing is installed until you start the project.`;
 export const B_HAVE = 'A repository I already have';
 export const B_ON_COMPUTER = (computer: string) => `On ${computer}`;
 export const B_PASTE = 'Paste its address';
@@ -19,21 +20,26 @@ export const B_BACK = 'Back';
 export const B_TRY_AGAIN = 'Try again';
 export const B_OPEN_CODE_HOSTING = 'Open Settings, Code hosting';
 
-export const B_WAITING = (repo: string) => `Atlas is reading ${repo}`;
+export const B_WAITING = (repo: string, devops: string) => `${sentenceStart(devops)} is reading ${repo}`;
 export const B_STEP_GET = 'Get the code';
 export const B_STEP_WORK_OUT = 'Work out what it is built with';
 export const B_STEP_TOOLS = (computer: string) => `Check which tools are on ${computer}`;
 
-export const B_NOT_RECOGNISED =
-  'Atlas did not recognise what this is built with. Nothing is guessed: choose it yourself, or start and let the team find out.';
+export const B_NOT_RECOGNISED = (devops: string) =>
+  `${sentenceStart(devops)} did not recognise what this is built with. Nothing is guessed: choose it yourself, or start and let the team find out.`;
 export const B_NOT_RECOGNISED_SHORT = 'Not recognised';
 export const B_FOUND = 'Found in your repository';
 export const B_INSTALLED = 'Installed';
 export const B_MISSING = 'Not installed';
 
-export const B_FAILED = (repo: string) => `Atlas could not read ${repo}`;
+export const B_FAILED = (repo: string, devops: string) => `${sentenceStart(devops)} could not read ${repo}`;
 
-export function failureLine(code: InspectFailure, computer: string, message: string | null): string {
+export function failureLine(
+  code: InspectFailure,
+  computer: string,
+  message: string | null,
+  devops: string,
+): string {
   switch (code) {
     case 'not_found':
       return `The repository does not exist, or ${computer} cannot see it. Check the address.`;
@@ -46,7 +52,7 @@ export function failureLine(code: InspectFailure, computer: string, message: str
     case 'no_local_clone':
       return `That folder is no longer on ${computer}.`;
     case 'offline':
-      return `${computer} is offline. Atlas reads the repository there, so it has to be on.`;
+      return `${computer} is offline. ${sentenceStart(devops)} reads the repository there, so it has to be on.`;
     case 'outdated':
       return `The Guildwise app on ${computer} is too old for this. It updates itself; try again in a few minutes.`;
     case 'bad_answer':

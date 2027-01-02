@@ -17,13 +17,13 @@ import { orgRoleOf } from '../auth/org-context.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
-import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
+import { badRequest, conflict, forbidden, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { loadCommitAs } from './commit-as.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { settleConversionIn } from './convert.ts';
-import { retryLocalRepoIn } from './local-repo.ts';
+import { addMadeLocalRepoIn, retryLocalRepoIn } from './local-repo.ts';
 import { addRepoIn } from './projects.ts';
 import { projectWorkstations, repoSetupEvents } from './workstation-setup.ts';
 
@@ -561,20 +561,33 @@ function repoCreatePayload(req: Row, commitAs: CommitAs | null): RepoCreatePaylo
 }
 
 /**
- * Retry from the "Repository not created" alert (inside the desk resolve transaction). Same rules as approval: only the
- * project owner, with a connected workstation of theirs. The request must be `failed`. The same request id is queued
- * again; the runner's create is idempotent (it reuses an empty repository the owner already owns and its own clone).
+ * Retry from a failed repository setup alert (inside the desk resolve transaction). Same rules as approval: only the
+ * project owner or an admin, and the request must be `failed`. When the repository already exists (it was made but
+ * could not be added to the project), the server adds it now: nothing goes to a computer, nothing is created twice,
+ * and `null` is returned. Otherwise the same request id is queued again on a connected workstation of the user; the
+ * runner's create is idempotent (it reuses an empty repository the owner already owns and its own clone).
  */
-export async function retryRepoCreateIn(ctx: Ctx, tx: Tx, user: { id: string }, item: Row): Promise<string> {
-  const req = await one(
+export async function retryRepoCreateIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: { id: string },
+  item: Row,
+): Promise<string | null> {
+  const failedEv = await one(
     tx,
-    `SELECT r.*, p.key AS project_key, p.name AS project_name, p.working_branch FROM repo_requests r
-       JOIN projects p ON p.id = r.project_id
-      WHERE r.id = (SELECT (payload->>'requestId')::uuid FROM events
-                     WHERE type='RepoCreateFailed' AND payload->>'alertDeskItemId' = $1
-                     ORDER BY seq DESC LIMIT 1) FOR UPDATE OF r`,
+    `SELECT payload FROM events WHERE type='RepoCreateFailed' AND payload->>'alertDeskItemId' = $1
+      ORDER BY seq DESC LIMIT 1`,
     [item.id],
   );
+  const req =
+    failedEv &&
+    (await one(
+      tx,
+      `SELECT r.*, p.key AS project_key, p.name AS project_name, p.working_branch FROM repo_requests r
+         JOIN projects p ON p.id = r.project_id
+        WHERE r.id = $1 FOR UPDATE OF r`,
+      [failedEv.payload.requestId],
+    ));
   if (!req) throw notFound('repository request not found');
   if (!isOrgManager({ orgRole: await orgRoleOf(tx, user.id, req.org_id) }))
     throw forbidden(
@@ -582,6 +595,35 @@ export async function retryRepoCreateIn(ctx: Ctx, tx: Tx, user: { id: string }, 
     );
   if (req.status !== 'failed')
     throw conflict('not_failed', `this request is ${req.status}, only a failed request can be retried`);
+  const made = failedEv.payload as Partial<MadeRepo>;
+  if (made.remoteUrl) {
+    const existing: MadeRepo = {
+      remoteUrl: made.remoteUrl,
+      localPath: made.localPath,
+      existing: made.existing,
+    };
+    if (req.provider === 'local') return addMadeLocalRepoIn(ctx, tx, user, req, existing);
+    // The repository exists: add it to the project now. Nothing goes to the runner, so no computer needs to be online.
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.repo(req.id),
+          event: {
+            type: 'RepoCreateRetried',
+            payload: { requestId: req.id, by: user.id, workstationId: req.workstation_id },
+          },
+          actor: userActor(user.id),
+          scope: projectScope(req.org_id, req.project_id),
+        },
+      ],
+      { tx },
+    );
+    await completeCreatedRepoIn(ctx, tx, req, existing.remoteUrl, {
+      localPath: existing.localPath,
+      existing: !!existing.existing,
+    });
+    return null;
+  }
   if (req.provider === 'local') return retryLocalRepoIn(ctx, tx, user, req);
   const ws = await connectedWorkstation(tx, user.id);
   if (!ws)
@@ -618,6 +660,82 @@ export async function retryRepoCreateIn(ctx: Ctx, tx: Tx, user: { id: string }, 
   return ws.id;
 }
 
+/** What the runner reported about a repository that exists but could not be added to the project. */
+export type MadeRepo = { remoteUrl: string; localPath?: string | undefined; existing?: boolean | undefined };
+
+/** The reason shown to people for a failed add: an HttpError is written for users; anything else stays in the log. */
+export function addFailureReason(err: unknown): string {
+  return err instanceof HttpError ? err.message : 'an internal error (the server log has the details)';
+}
+
+/** The Desk alert of a failed repository setup, with Retry and Dismiss. */
+export function repoCreateFailedAlert(
+  req: Row,
+  alertId: string,
+  text: { title: string; body: string },
+): AppendInput {
+  return {
+    streamId: streamId.desk(alertId),
+    event: {
+      type: 'DeskItemCreated',
+      payload: {
+        deskItemId: alertId,
+        kind: 'alert',
+        subkind: DESK_SUBKIND.repoCreateFailed,
+        title: text.title,
+        body: text.body,
+        options: [
+          { id: 'retry', label: 'Retry' },
+          { id: 'dismiss', label: 'Dismiss' },
+        ],
+        blocking: false,
+        pinned: false,
+        projectId: req.project_id,
+        affectedCardIds: [],
+        askedBy: { kind: 'system' },
+      },
+    },
+    actor: SYSTEM_ACTOR,
+    scope: projectScope(req.org_id, req.project_id),
+  };
+}
+
+/** The failure of a repository request; `made` is set when the repository exists and only the add failed. */
+export function repoCreateFailedEvent(
+  req: Row,
+  alertId: string,
+  error: string,
+  made?: MadeRepo,
+): AppendInput {
+  return {
+    streamId: streamId.repo(req.id),
+    event: {
+      type: 'RepoCreateFailed',
+      payload: {
+        requestId: req.id,
+        error: error.slice(0, 4000),
+        alertDeskItemId: alertId,
+        ...(made
+          ? {
+              remoteUrl: made.remoteUrl,
+              ...(made.localPath ? { localPath: made.localPath } : {}),
+              existing: !!made.existing,
+            }
+          : {}),
+      },
+    },
+    actor: SYSTEM_ACTOR,
+    scope: projectScope(req.org_id, req.project_id),
+  };
+}
+
+/** Logs a failed add of a repository that exists: a refusal as a warning, anything else as an error. */
+export function logAddFailure(ctx: Ctx, requestId: string, err: unknown): void {
+  if (err instanceof HttpError)
+    ctx.log.warn({ requestId, code: err.code }, 'repository was made but not added to the project');
+  else ctx.log.error({ requestId, err }, 'repository was made but not added to the project');
+}
+
 /**
  * The runner's answer to `repo.create`. Only the workstation it was approved for counts, and only while the request
  * is `approved`: a repeated answer changes nothing, so a redelivered command never adds a second project repository.
@@ -633,7 +751,6 @@ export async function applyRepoCreateResult(
 ): Promise<void> {
   const parsed = RepoCreateResultSchema.safeParse(result);
   const r = parsed.success ? parsed.data : { ok: false as const };
-  let failure = r.error ?? error ?? 'the repository could not be created';
   await withAppendTx(ctx.pool, async (tx) => {
     const req = await one(
       tx,
@@ -642,54 +759,56 @@ export async function applyRepoCreateResult(
       [requestId],
     );
     if (!req || req.status !== 'approved' || req.workstation_id !== workstationId) return;
-    const scope = projectScope(req.org_id, req.project_id);
+    const alertId = randomUUID();
     if (ok && r.ok && r.remoteUrl) {
+      // The repository exists (the runner made or reused it). A failure to add it undoes only the add; the failure is
+      // still recorded in this transaction, and Retry adds the same repository without asking the runner again.
+      const made: MadeRepo = { remoteUrl: r.remoteUrl, localPath: r.localPath, existing: !!r.existing };
+      await tx.query('SAVEPOINT repo_create_add');
       try {
         await completeCreatedRepoIn(ctx, tx, req, r.remoteUrl, {
           localPath: r.localPath,
           existing: !!r.existing,
         });
+        await tx.query('RELEASE SAVEPOINT repo_create_add');
         return;
       } catch (err) {
-        failure = `the repository was created but could not be added to the project: ${err instanceof Error ? err.message : String(err)}`;
+        await tx.query('ROLLBACK TO SAVEPOINT repo_create_add');
+        logAddFailure(ctx, req.id, err);
+        const why = addFailureReason(err);
+        await ctx.store.append(
+          [
+            repoCreateFailedAlert(req, alertId, {
+              title: `${req.name} exists, but Guildwise could not add it to the project`,
+              body: `${req.name} exists (${r.remoteUrl}), but Guildwise could not add it to project ${req.project_key}: ${why}.\n\nRetry is safe: it adds the existing repository to the project and does not make a second repository. If it happens again, dismiss this and ask the agent that requested it to look.`,
+            }),
+            repoCreateFailedEvent(
+              req,
+              alertId,
+              `${req.name} exists but could not be added to the project: ${why}`,
+              made,
+            ),
+            ...(await threadNote(
+              tx,
+              req.thread_id,
+              `Repository ${req.name} exists (${r.remoteUrl}), but Guildwise could not add it to project ${req.project_key}: ${why}. Do not request it again: the project owner can retry from the desk, which adds the existing repository and creates nothing new.`,
+              { repoRequestId: req.id },
+            )),
+          ],
+          { tx },
+        );
+        return;
       }
     }
-    const alertId = randomUUID();
+    // Nothing was made: Retry runs the same request again on the computer.
+    const failure = r.error ?? error ?? 'the repository could not be created';
     await ctx.store.append(
       [
-        {
-          streamId: streamId.desk(alertId),
-          event: {
-            type: 'DeskItemCreated',
-            payload: {
-              deskItemId: alertId,
-              kind: 'alert',
-              subkind: DESK_SUBKIND.repoCreateFailed,
-              title: `Could not create repository ${req.name}`,
-              body: `${failure}\n\nNothing was added to project ${req.project_key}. Once this is fixed, retry here (the same request is run again on your computer) or dismiss this and ask the agent to request it again.`,
-              options: [
-                { id: 'retry', label: 'Retry' },
-                { id: 'dismiss', label: 'Dismiss' },
-              ],
-              blocking: false,
-              pinned: false,
-              projectId: req.project_id,
-              affectedCardIds: [],
-              askedBy: { kind: 'system' },
-            },
-          },
-          actor: SYSTEM_ACTOR,
-          scope,
-        },
-        {
-          streamId: streamId.repo(req.id),
-          event: {
-            type: 'RepoCreateFailed',
-            payload: { requestId: req.id, error: failure.slice(0, 4000), alertDeskItemId: alertId },
-          },
-          actor: SYSTEM_ACTOR,
-          scope,
-        },
+        repoCreateFailedAlert(req, alertId, {
+          title: `Could not create repository ${req.name}`,
+          body: `${failure}\n\nNothing was added to project ${req.project_key}. Once this is fixed, retry here (the same request is run again on your computer) or dismiss this and ask the agent to request it again.`,
+        }),
+        repoCreateFailedEvent(req, alertId, failure),
         ...(await threadNote(tx, req.thread_id, `Creating repository ${req.name} failed: ${failure}`, {
           repoRequestId: req.id,
         })),

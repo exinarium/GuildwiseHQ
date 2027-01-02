@@ -98,6 +98,169 @@ describe('code kept on a computer', () => {
   });
 });
 
+// The computer made the repository, but adding it to the project failed: only the add is undone, the failure is
+// recorded with true words, and Retry adds the existing repository on the server without asking the computer again.
+describe('a local repository that exists but could not be added to the project', () => {
+  let n = 0;
+  const FAULT = 'forced fault secret_table_detail';
+
+  async function withTrigger(on: 'project_repos' | 'events', when: string): Promise<() => Promise<void>> {
+    await q(`CREATE OR REPLACE FUNCTION local_repo_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION '${FAULT}'; END $$`);
+    await q(`CREATE TRIGGER local_repo_test_refuse BEFORE INSERT ON ${on}
+      FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION local_repo_test_refuse()`);
+    return async () => {
+      await q(`DROP TRIGGER IF EXISTS local_repo_test_refuse ON ${on}`);
+      await q('DROP FUNCTION IF EXISTS local_repo_test_refuse()');
+    };
+  }
+
+  /** A local project whose `repo.create_local` is answered with `result`; returns once the alert is stored. */
+  async function answered(result: Record<string, unknown>) {
+    n += 1;
+    const key = `LF${n}`;
+    const from = r.received.length;
+    const created = await post(
+      '/api/projects',
+      { key, name: `Local fail ${n}`, code: { kind: 'local', workstationId: w.workstationId } },
+      201,
+    );
+    const projectId = (created.project?.id ?? created.id) as string;
+    const cmd = (await r.waitFor(
+      'command',
+      (f: any) => f.command === 'repo.create_local' && f.payload?.projectKey === key,
+      15_000,
+      from,
+    )) as any;
+    r.send('command.result', { commandId: cmd.commandId ?? cmd.id, ok: true, result });
+    const alertOf = async () =>
+      (
+        await q(
+          `SELECT id, title, body, options FROM desk_items WHERE project_id=$1 AND subkind='repo_create_failed'`,
+          [projectId],
+        )
+      )[0] as any;
+    await until(async () => !!(await alertOf()), 5000, 'alert');
+    return { key, projectId, alert: await alertOf() };
+  }
+  const originOf = (i: number) => `/data/local-origins/local-fail-${i}-a1b2c3.git`;
+  const madeResult = () => ({
+    ok: true,
+    remoteUrl: originOf(n + 1),
+    localPath: `/repos/local-fail-${n + 1}`,
+  });
+  const reposOf = async (projectId: string) =>
+    (await q('SELECT local_workstation_id, remote_url FROM project_repos WHERE project_id=$1', [
+      projectId,
+    ])) as any[];
+  const eventsFor = async (type: string, remoteUrl: string) =>
+    (
+      await q(`SELECT count(*)::int AS n FROM events WHERE type=$1 AND payload->>'remoteUrl'=$2`, [
+        type,
+        remoteUrl,
+      ])
+    )[0]!.n as number;
+  const createLocalCommands = async () =>
+    (await q(`SELECT 1 FROM runner_commands WHERE type='repo.create_local'`)).length;
+  const statusOf = async (projectId: string) =>
+    (await q('SELECT status FROM repo_requests WHERE project_id=$1', [projectId]))[0]!.status as string;
+
+  async function expectRecordedNotAdded(made: Awaited<ReturnType<typeof answered>>, remoteUrl: string) {
+    const { projectId, alert } = made;
+    expect(await statusOf(projectId)).toBe('failed');
+    expect(alert.title).toMatch(/^local-fail-\d+ exists, but Guildwise could not add it to the project$/);
+    expect(alert.options.map((o: any) => o.label)).toEqual(['Retry', 'Dismiss']);
+    expect(alert.body).toContain('exists on your computer (/repos/local-fail-');
+    expect(alert.body).toContain(`could not add it to project ${made.key}`);
+    expect(alert.body).toContain('Retry is safe');
+    expect(alert.body).not.toMatch(/Could not create|Nothing was added|Atlas/);
+    expect(alert.body).not.toContain('secret_table_detail');
+    expect(await reposOf(projectId)).toHaveLength(0);
+    expect(await eventsFor('ProjectRepoAdded', remoteUrl)).toBe(0);
+    expect(await eventsFor('RepoCreateCompleted', remoteUrl)).toBe(0);
+    const failed = (
+      await q(`SELECT payload FROM events WHERE type='RepoCreateFailed' AND payload->>'alertDeskItemId'=$1`, [
+        alert.id,
+      ])
+    )[0] as any;
+    expect(failed.payload).toMatchObject({ remoteUrl, existing: false });
+  }
+
+  async function expectRetryAddsOnce(made: Awaited<ReturnType<typeof answered>>, remoteUrl: string) {
+    const commands = await createLocalCommands();
+    const from = r.received.length;
+    const res = await w.t.req('POST', `/api/desk/${made.alert.id}/resolve`, {
+      cookie: w.owner.cookie,
+      body: { resolution: 'approved' },
+    });
+    expect(res.status).toBe(200);
+    expect(await statusOf(made.projectId)).toBe('created');
+    expect(await createLocalCommands()).toBe(commands);
+    await new Promise((x) => setTimeout(x, 200));
+    expect(r.received.slice(from).filter((f: any) => f.command === 'repo.create_local')).toHaveLength(0);
+    const repos = await reposOf(made.projectId);
+    expect(repos).toHaveLength(1);
+    expect(repos[0]).toMatchObject({ local_workstation_id: w.workstationId, remote_url: remoteUrl });
+    expect(await eventsFor('ProjectRepoAdded', remoteUrl)).toBe(1);
+    expect(await eventsFor('RepoCreateCompleted', remoteUrl)).toBe(1);
+    // a second Retry of the same alert is refused: the request is created
+    await q("UPDATE desk_items SET status='open' WHERE id=$1", [made.alert.id]);
+    const again = await w.t.req('POST', `/api/desk/${made.alert.id}/resolve`, {
+      cookie: w.owner.cookie,
+      body: { resolution: 'approved' },
+    });
+    expect(again.status).toBe(409);
+    expect(await eventsFor('ProjectRepoAdded', remoteUrl)).toBe(1);
+  }
+
+  it('a SQL error inside the add undoes only the add and records the failure; Retry adds it once', async () => {
+    const result = madeResult();
+    const drop = await withTrigger('project_repos', `NEW.remote_url = '${result.remoteUrl}'`);
+    let made: Awaited<ReturnType<typeof answered>>;
+    try {
+      made = await answered(result);
+      await expectRecordedNotAdded(made, result.remoteUrl);
+    } finally {
+      await drop();
+    }
+    await expectRetryAddsOnce(made, result.remoteUrl);
+  });
+
+  it('an error after ProjectRepoAdded was appended leaves no half add; Retry adds it once', async () => {
+    const result = madeResult();
+    const drop = await withTrigger('events', `NEW.type = 'RepoCreateCompleted'`);
+    let made: Awaited<ReturnType<typeof answered>>;
+    try {
+      made = await answered(result);
+      await expectRecordedNotAdded(made, result.remoteUrl);
+    } finally {
+      await drop();
+    }
+    await expectRetryAddsOnce(made, result.remoteUrl);
+  });
+
+  it('a failure before anything was made keeps its words, and Retry asks the computer again', async () => {
+    const made = await answered({ ok: false, error: 'disk full' });
+    expect(made.alert.title).toBe(`Could not create repository local-fail-${n}`);
+    expect(made.alert.body).toContain('disk full');
+    expect(made.alert.body).toContain(`Nothing was added to project ${made.key}`);
+    const from = r.received.length;
+    const res = await w.t.req('POST', `/api/desk/${made.alert.id}/resolve`, {
+      cookie: w.owner.cookie,
+      body: { resolution: 'approved' },
+    });
+    expect(res.status).toBe(200);
+    const cmd = (await r.waitFor(
+      'command',
+      (f: any) => f.command === 'repo.create_local' && f.payload?.projectKey === made.key,
+      15_000,
+      from,
+    )) as any;
+    expect(cmd).toBeTruthy();
+    expect(await statusOf(made.projectId)).toBe('approved');
+  });
+});
+
 describe('moving the code to a git host', () => {
   let n = 0;
   const gh = [

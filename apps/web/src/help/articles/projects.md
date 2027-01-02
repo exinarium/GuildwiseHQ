@@ -56,7 +56,7 @@ Leave the page if you like (**Save and close**): the job keeps going, and Home s
 
 - **Try again**: runs the step again; when it works, the job carries on with the next step by itself.
 - **Skip, install it later** (tools) or **Skip, start it later** (test copy): only these two steps can be skipped; agents ask for a missing tool on your Desk when they need it. For any other step, fix what the message says and press **Try again**.
-- **Ask Atlas to look**: sends the failure to the DevOps engineer; you get a Desk note.
+- **Ask the DevOps engineer to look** (the button shows your DevOps engineer's name): sends the failure to the DevOps engineer of that computer; you get a Desk note. The step says while they are looking and when they are done; then press **Try again**. Pressing it again while they are looking asks nothing new. Without a DevOps engineer on the computer the button is not shown.
 
 When every line is done or skipped, the page shows **{name} is running** with **Open the project**, and the Home card goes away. A project made this way never gets the empty-repository Desk item, because the job makes the first commit itself.
 

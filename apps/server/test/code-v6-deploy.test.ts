@@ -388,6 +388,40 @@ describe('Test deploy: no rebase, one restart, then the review lapses', () => {
     expect(await lapseNotes(card.id)).toHaveLength(1);
   }, 180_000);
 
+  it('a card moved from Build to Test with an environment at an unreviewed commit restarts once, then goes back to Review', async () => {
+    // GWP-941: the owner moves the card Build -> Test; the environment runs SHA2, which nobody reviewed, and SHA1 was reviewed
+    const card = await cardInTestDeploy();
+    await call('POST', `/api/cards/${card.id}/move`, { toStage: 'build', reason: 'look again' });
+    await call('POST', `/api/cards/${card.id}/move`, { toStage: 'test', reason: 'check it' });
+    expect((await cardRow(card.id)).stage).toBe('test_deploy');
+
+    await dispatcher().run();
+    await r.barrier();
+    const env1 = await healthyAt(card.id, SHA2);
+    await r.waitFor('command', (f) => f.command === 'run.stop' && f.payload.envId === env1.id);
+    expect(await restartNotes(card.id)).toHaveLength(1);
+    expect((await restartNotes(card.id))[0].data.testDeployRestartOf).toBe(SHA1);
+    await status(env1.id, 'failed', { endReason: 'failed' });
+
+    await dispatcher().run();
+    await r.barrier();
+    const env2 = await envOf(card.id);
+    expect(env2.id).not.toBe(env1.id);
+    await healthyAt(card.id, SHA2);
+    expect(await cardRow(card.id)).toMatchObject({ stage: 'review', head_sha: SHA2, reviewed_sha: null });
+    expect(await lapseNotes(card.id)).toHaveLength(1);
+    expect(await restartNotes(card.id)).toHaveLength(1);
+
+    // no loop: further passes start nothing for the card
+    const frames = startFrames().length;
+    await dispatcher().run();
+    await dispatcher().run();
+    await r.barrier();
+    expect(startFrames().length).toBe(frames);
+    expect(await restartNotes(card.id)).toHaveLength(1);
+    expect(await lapseNotes(card.id)).toHaveLength(1);
+  }, 180_000);
+
   it('a card already in the loop (old restart notes, no marker) lapses at once, with no further restart', async () => {
     const card = await cardInTestDeploy();
     const row = await cardRow(card.id);

@@ -334,6 +334,23 @@ export const DevopsShiftSchema = z.object({
   /** A scan request (`run_scan`, `deploy_scan`): read-only, ends with `aom setup propose`. */
   scan: DevopsScanSchema.optional(),
   /**
+   * A `bootstrap` request ("Ask ... to look" on a failed Start-the-project step): the step DevOps looks at. It may look
+   * at and repair this computer only and starts nothing else. Absent: an older server, or not a bootstrap request.
+   */
+  bootstrap: z
+    .object({
+      projectName: z.string().max(200),
+      projectKey: z.string().max(40),
+      jobId: z.uuid(),
+      step: z.string().max(40),
+      stepTitle: z.string().max(300),
+      attempt: z.number().int().optional(),
+      errorCode: z.string().max(80),
+      errorTitle: z.string().max(500).optional(),
+      exitCode: z.number().int().optional(),
+    })
+    .optional(),
+  /**
    * The kind of a scan request, set by the server whatever the brief holds. The runner makes the shift read-only from this
    * (fail closed: a scan whose brief could not be built is still read-only).
    */

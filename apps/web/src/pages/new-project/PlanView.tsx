@@ -7,6 +7,8 @@ import {
   builtWithOption,
   type CrewId,
   crewCoverageLine,
+  DEVOPS_FALLBACK,
+  devopsNameOr,
   keyFromName,
   PLAN_MAX_FIRST_CARDS,
   type PlanDraftDto,
@@ -23,6 +25,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../api/client.ts';
+import { useDevopsName } from '../../api/queries/agents.ts';
 import { useAiSeats } from '../../api/queries/crews.ts';
 import { useEditPlan, usePlanDraft, useStartFromPlan } from '../../api/queries/project-plan.ts';
 import { useProjects } from '../../api/queries/projects.ts';
@@ -43,6 +46,8 @@ export function sectionSummaries(
   plan: ProjectPlan,
   computer: string,
   crewOver: boolean,
+  /** The computer's DevOps engineer by name, or "the DevOps engineer" (`devopsNameOr`). */
+  devops: string = DEVOPS_FALLBACK,
 ): Record<SectionId, string> {
   const bw = builtWithOption(plan.builtWith.chosen);
   const insp = plan.inspection;
@@ -66,10 +71,10 @@ export function sectionSummaries(
       : insp?.recognised
         ? `${B.B_FOUND}: ${insp.stacks.map((s) => s.name).join(' / ')}`
         : insp
-          ? B.B_NOT_RECOGNISED
+          ? B.B_NOT_RECOGNISED(devops)
           : plan.builtWith.chosen,
     code,
-    team: crew ? crewSummary(crew, crewOver) : plan.crew.preset,
+    team: crew ? crewSummary(crew, crewOver, devops) : plan.crew.preset,
     tools: tools.length
       ? W.W_ITEMS(tools.map((t) => t.name.split(' ')[0]).join(', '), tools.length)
       : W.W_NOTHING_TO_INSTALL,
@@ -78,6 +83,10 @@ export function sectionSummaries(
   };
 }
 
+/** The computer the plan runs on: the chosen one, else the draft's own. */
+const planWorkstationId = (plan: ProjectPlan, draft: PlanDraftDto): string | undefined =>
+  plan.runsOn.workstationId ?? draft.computer?.id ?? undefined;
+
 export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft: () => void }) {
   const ceoName = useCeoName();
   const plan = draft.plan as ProjectPlan;
@@ -85,6 +94,8 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
     draft.computers.find((c) => c.id === plan.runsOn.workstationId)?.name ??
     draft.computer?.name ??
     W.W_THIS_COMPUTER;
+  const devopsName = useDevopsName(planWorkstationId(plan, draft));
+  const devops = devopsNameOr(devopsName);
   const seats = useAiSeats();
   const projects = useProjects();
   const edit = useEditPlan();
@@ -99,7 +110,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
   const crew = planCrewPreset(local.crew.preset);
   const savedCrew = planCrewPreset(plan.crew.preset);
   const crewOver = savedCrew ? seatCheck(savedCrew, seats) === 'over' : false;
-  const summaries = sectionSummaries(plan, computer, crewOver);
+  const summaries = sectionSummaries(plan, computer, crewOver, devops);
   // A second click lands before the button re-renders as disabled: only the first one may send.
   const starting = useRef(false);
   const onStart = async () => {
@@ -204,7 +215,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
             <div role="radiogroup" aria-label={W.W_BUILT_WITH} className="flex flex-col gap-2">
               {insp && !insp.recognised && (
                 <p className="text-sm text-muted" data-testid="plan-not-recognised">
-                  {B.B_NOT_RECOGNISED}
+                  {B.B_NOT_RECOGNISED(devops)}
                 </p>
               )}
               {found && (
@@ -303,6 +314,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
               onChange={(id) => setLocal((p) => ({ ...p, crew: { ...p.crew, preset: id } }))}
               seats={seats}
               computerName={computer}
+              devopsName={devopsName}
             />
             <CrewCoverage plan={local} />
           </Section>
@@ -340,11 +352,11 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
                 })}
               </ul>
             )}
-            <p className="mt-2 text-xs text-subtle">{W.W_TOOLS_HINT(computer)}</p>
+            <p className="mt-2 text-xs text-subtle">{W.W_TOOLS_HINT(computer, devops)}</p>
           </Section>
 
           <Section {...sectionProps('runs')} title={W.W_WHERE}>
-            <p className="text-sm text-muted">{W.W_RUNS_DETAIL}</p>
+            <p className="text-sm text-muted">{W.W_RUNS_DETAIL(devops)}</p>
             {draft.computers.length > 1 && (
               <div role="radiogroup" aria-label={W.W_WHERE} className="mt-3 flex flex-col gap-2">
                 {draft.computers.map((c) => (
