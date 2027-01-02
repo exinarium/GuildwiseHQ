@@ -101,7 +101,9 @@ describe('every box gets the same JVM proxy', () => {
       ...shapes.map((s) => harnessCliEnv(launch(s))),
       // an aom-only session and a guard-shell session keep it (it is no shell startup variable)
       harnessCliEnv(launch({}, { aomOnlyShell: true }), '/shim'),
-      harnessCliEnv(launch({}, { sandbox: { ...launch({}).sandbox, guardShell: true } })),
+      harnessCliEnv(
+        launch({}, { sandbox: { ...launch({}).sandbox, guardShell: { shim: '/g/shim', real: '/g/bash' } } }),
+      ),
     ]) {
       for (const k of [...JAVA_KEYS, 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'])
         expect(env[k], k).toBe(expected[k]);
