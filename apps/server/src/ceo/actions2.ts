@@ -34,7 +34,7 @@ import { landedSql } from '../dispatcher/dependencies.ts';
 import { conflict } from '../errors.ts';
 import { applyRecommendation, listRecommendations } from '../hr/hr.ts';
 import { agentByName, appendLocked, cardOf, ceoBy, deskItem, refuse, truncate } from './actions.ts';
-import { budgetBlock, hireEvidenceMissing, hireFillsGap } from './staffing.ts';
+import { budgetBlock, hireCompletesApprovedCrew, hireEvidenceMissing, hireFillsGap } from './staffing.ts';
 import type { ActionDef, ActionEnv, Executed, Prepared } from './types.ts';
 
 const who = (env: ActionEnv) => ({ userId: env.owner.id, orgId: env.orgId, role: 'owner' as const });
@@ -495,7 +495,7 @@ export async function hireChecks(
   model?: string,
   /** Agents the whole action hires, for the org-wide limits (a crew hires several roles at once). Default: `count`. */
   total: number = count,
-): Promise<{ refuse?: string; limit?: string; gap?: boolean }> {
+): Promise<{ refuse?: string; limit?: string; gap?: boolean; planCrew?: boolean }> {
   const role = await loadRole(env.ctx.pool, env.orgId, roleKey);
   if (!role || roleKey === 'ceo' || role.definition.key === 'devops')
     return { refuse: `the role ${roleKey} cannot be hired by the CEO` };
@@ -514,11 +514,13 @@ export async function hireChecks(
         'a hire must cite a current HR recommendation, open signal or staffing gap as evidence (--evidence hr:<id>, signal:<id> or gap:<role>)',
     };
   const lim = env.ceo.policy.limits;
-  // One person for a role a workflow step needs and nobody on the project has completes the crew the plan asked for:
-  // it is not an extra hire, so the daily and total limits of Ada's own hires do not apply (nor count it later).
-  // The per-role limit and the budget still do.
-  const gap = count === 1 && total === 1 && (await hireFillsGap(env, { roleKey, projectIds }));
-  if (!gap) {
+  const single = count === 1 && total === 1;
+  // A role a workflow step needs and nobody on the project has is evidence for the hire, but the hire still counts.
+  const gap = single && (await hireFillsGap(env, { roleKey, projectIds }));
+  // Only one person the crew the owner approved on the plan still misses is not an extra hire: the daily and total
+  // limits of Ada's own hires do not apply to it (nor count it later). The per-role limit and the budget still do.
+  const planCrew = single && (await hireCompletesApprovedCrew(env, { roleKey, projectIds }));
+  if (!planCrew) {
     const hiredToday = await countHiredToday(env);
     if (hiredToday + total > lim.maxHiresPerDay)
       return {
@@ -542,7 +544,7 @@ export async function hireChecks(
   }
   const budget = await budgetBlock(env, projectIds, 'hire');
   if (budget) return { limit: budget };
-  return gap ? { gap } : {};
+  return { ...(gap ? { gap } : {}), ...(planCrew ? { planCrew } : {}) };
 }
 
 /**
@@ -630,17 +632,19 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
       data: {
         ws,
         ids: ps.map((x) => x.id),
-        planCrew: c.gap === true,
+        gap: c.gap === true,
+        planCrew: c.planCrew === true,
         growth: await growthNumbers(env, p.role),
       },
     };
   },
   async execute(env, p, pr) {
     const h = await hireOne(env, p, pr.data?.ws as Row, pr.data?.ids as string[]);
+    const gap = pr.data?.gap === true;
     const planCrew = pr.data?.planCrew === true;
     const growth = pr.data?.growth as string | undefined;
     return {
-      message: planCrew
+      message: gap
         ? `${h.name} is hired (${p.seniority} ${p.role}): the workflow or the crew approved on the plan needs a ${p.role} the project did not have.`
         : growth
           ? `${h.name} is hired (${p.seniority} ${p.role}) for ${p.projects.join(', ')}: ${growth}`
@@ -648,7 +652,8 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
       result: {
         agentId: h.id,
         name: h.name,
-        ...(planCrew ? { planCrew: true, evidence: `gap:${p.role}` } : {}),
+        ...(gap ? { evidence: `gap:${p.role}` } : {}),
+        ...(planCrew ? { planCrew: true } : {}),
       },
       inverse: {
         kind: 'inverse',

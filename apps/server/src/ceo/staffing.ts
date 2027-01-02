@@ -78,8 +78,9 @@ export async function staffingGap(env: ActionEnv, roleKey: string, projectId: st
   if (approvedCount(p.approved_crew, roleKey) === 0) return false;
   const wf = getBuiltinWorkflow(p.workflow_key ?? 'code');
   if (!wf) return false;
-  // docs on: the writer counts as needed (a project that never wants docs simply never cites a writer gap)
-  if (!crewMinimum({ workflow: wf, docs: true }).some((r) => r.roleKey === roleKey)) return false;
+  // With an approved crew, docs are on only when it has a writer; without one the writer counts as needed.
+  const docs = p.approved_crew ? (approvedCount(p.approved_crew, 'writer') ?? 0) > 0 : true;
+  if (!crewMinimum({ workflow: wf, docs }).some((r) => r.roleKey === roleKey)) return false;
   const have = await one<{ n: string }>(
     env.ctx.pool,
     `SELECT count(*)::text AS n FROM agents WHERE org_id=$1 AND role_key=$2 AND status='active'
@@ -135,6 +136,20 @@ export async function hireFillsGap(
   for (const pid of hire.projectIds)
     if (!(await staffingGap(env, hire.roleKey, pid)) && (await planCrewShortfall(env, hire.roleKey, pid)) < 1)
       return false;
+  return true;
+}
+
+/**
+ * The hire cites `gap:<role>` and every project of the hire still misses a person of the role from the crew the owner
+ * approved on the plan. Only such a hire completes the approved crew, so only it is left out of Ada's daily and total
+ * limits; a plain staffing gap (no approved crew recorded, or the crew is complete) is evidence but counts as her hire.
+ */
+export async function hireCompletesApprovedCrew(
+  env: ActionEnv,
+  hire: { roleKey: string; projectIds: readonly string[] },
+): Promise<boolean> {
+  if (!env.evidence.includes(`gap:${hire.roleKey}`) || hire.projectIds.length === 0) return false;
+  for (const pid of hire.projectIds) if ((await planCrewShortfall(env, hire.roleKey, pid)) < 1) return false;
   return true;
 }
 

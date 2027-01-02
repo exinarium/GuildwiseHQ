@@ -5,7 +5,10 @@ import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
-/** A staffing gap is evidence for a hire, and filling it does not count against Ada's own hiring limits. */
+/**
+ * A staffing gap is evidence for a hire. Without a crew approved on a plan the gap hire is Ada's own hire: it counts
+ * against her daily and total limits (only hires that complete the approved crew do not, see ceo-approved-crew).
+ */
 let w: World;
 let r: FakeRunner;
 let shiftId: string;
@@ -70,7 +73,9 @@ describe('gap evidence', () => {
     expect(got.message).toContain('needs a tester the project did not have');
     const row = (await q(`SELECT evidence, result FROM ceo_actions WHERE id=$1`, [got.actionId]))[0]!;
     expect(JSON.stringify(row.evidence)).toContain('gap:tester');
-    expect(row.result).toMatchObject({ planCrew: true, evidence: 'gap:tester' });
+    expect(row.result).toMatchObject({ evidence: 'gap:tester' });
+    // TOY has no crew approved on a plan: the gap hire is Ada's own hire and counts
+    expect(row.result.planCrew).toBeUndefined();
   });
 
   it('is refused for a role the project already has, and a second gap hire of the same role', async () => {
@@ -84,28 +89,31 @@ describe('gap evidence', () => {
 });
 
 describe('the limits', () => {
-  it('a gap hire does not count; later extra hires do, and the one past the day limit is held back', async () => {
-    await setLimits({ maxHiresPerDay: 2, maxCeoHiredActive: 6, maxAgentsPerRolePerProject: 3 });
+  it('a gap hire without an approved crew counts, and a gap past the day limit is held back', async () => {
+    await setLimits({ maxHiresPerDay: 3, maxCeoHiredActive: 10, maxAgentsPerRolePerProject: 3 });
+    // Tia (the tester gap hire) already counts today: two more fit the day limit of 3
     const gap = result(await hire('reviewer', 'Rae', ['gap:reviewer']));
     expect(gap.status, JSON.stringify(gap)).toBe('executed');
-    // two extra hires fit the day limit of 2: the gap hires (Tia, Rae) do not count
     expect(result(await hire('builder', 'Ed', [`signal:${signalId}`])).status).toBe('executed');
-    expect(result(await hire('builder', 'Flo', [`signal:${signalId}`])).status).toBe('executed');
-    const third = result(await hire('reviewer', 'Gus', [`signal:${signalId}`]));
+    const third = result(await hire('builder', 'Flo', [`signal:${signalId}`]));
     expect(third.status).toBe('recommended');
     expect(third.message).toContain('limit reached');
-    // a gap is still filled at the day limit
+    // a plain gap is no way around the day limit
     const pre = result(await hire('pre_reviewer', 'Pia', ['gap:pre_reviewer']));
-    expect(pre.status, JSON.stringify(pre)).toBe('executed');
+    expect(pre.status, JSON.stringify(pre)).toBe('recommended');
+    expect(pre.message).toContain('limit reached');
   });
 
-  it('the total of active Ada hires counts only the extra hires', async () => {
-    await setLimits({ maxHiresPerDay: 10, maxCeoHiredActive: 3 });
-    // Ed and Flo are active extra hires: one more fits, the next is held back
-    expect(result(await hire('reviewer', 'Hal', [`signal:${signalId}`])).status).toBe('executed');
+  it('the total of active Ada hires counts the gap hires too', async () => {
+    await setLimits({ maxHiresPerDay: 10, maxCeoHiredActive: 4 });
+    // Tia, Rae and Ed are active Ada hires: one more fits, the next is held back, a gap hire too
+    expect(result(await hire('builder', 'Flo', [`signal:${signalId}`], 'flo-2')).status).toBe('executed');
     const over = result(await hire('reviewer', 'Ivy', [`signal:${signalId}`]));
     expect(over.status).toBe('recommended');
     expect(over.message).toContain('limit reached');
+    const gapOver = result(await hire('pre_reviewer', 'Pia', ['gap:pre_reviewer'], 'pia-2'));
+    expect(gapOver.status).toBe('recommended');
+    expect(gapOver.message).toContain('limit reached');
   });
 
   it('the per-role limit still holds a gap-free hire back exactly as before', async () => {

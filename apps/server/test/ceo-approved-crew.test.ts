@@ -82,6 +82,10 @@ describe('the approved crew', () => {
     expect(result(await hire('tester', 'Tia', ['gap:tester'])).status).toBe('refused');
   });
 
+  it('a writer is no gap when the approved crew has none (docs off)', async () => {
+    expect(result(await hire('writer', 'Wes', ['gap:writer'])).status).toBe('refused');
+  });
+
   it('hires that complete the approved crew do not count; later extra hires do (3rd in a day held back)', async () => {
     await setLimits({ maxHiresPerDay: 2, maxCeoHiredActive: 6, maxAgentsPerRolePerProject: 3 });
     // builders 1 of 3, reviewers 1 of 2: three hires complete the crew, none counts

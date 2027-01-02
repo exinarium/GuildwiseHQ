@@ -35,7 +35,8 @@ side by side. You can change any count with the buttons; setup hires exactly tha
 organization with time to spare join first. The plan says how many people can work at the same time on your computer
 and AI plan, and that a bigger team takes turns. With two reviewers the pre-reviewer never does the final review of the
 same card; with one, the card says the same person did both. A role a workflow step needs and nobody has is enough
-reason for Ada to hire one, and that hire, like the team you approved, does not count against her daily or total limits.
+reason for Ada to hire one, but that hire counts against her daily and total limits. Only the team you approved does
+not count, including a hire that brings a role back to the count you approved.
 When cards keep waiting for a busy role while the computer and AI plan have room, the Team page suggests adding one
 person to that role and quotes the numbers (cards waiting and for how long, each person's busy share, the room left);
 people Ada adds that way do count against her limits. Nobody is removed by it.
