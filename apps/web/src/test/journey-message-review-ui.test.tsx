@@ -72,7 +72,8 @@ const reviewView = (over: Record<string, unknown> = {}) => ({
     replyTo: 'jobs@acme.example',
     subject: 'Your application, Jane',
     text: 'Hello <b>Jane</b>,\nbook a time: https://evil.example/x',
-    link: 'https://cal.com/acme/interview',
+    // the server's shape (GET /api/journey-messages/:id): the url and the label the mail shows
+    link: { url: 'https://cal.com/acme/interview', label: 'Book a time' },
     contentHash: HASH,
   },
   ...over,
@@ -92,7 +93,12 @@ describe('the Desk item of a message to review', () => {
     expect(screen.getByTestId('journey-message-to')).toHaveTextContent('j***@e***.com');
     expect(screen.getByTestId('journey-message-from')).toHaveTextContent('Acme Software');
     expect(screen.getByTestId('journey-message-reply-to')).toHaveTextContent('jobs@acme.example');
-    expect(screen.getByTestId('journey-message-link')).toHaveTextContent('https://cal.com/acme/interview');
+    expect(screen.getByTestId('journey-message-link')).toHaveTextContent(
+      'Book a time: https://cal.com/acme/interview',
+    );
+    expect(screen.getByTestId('journey-message-link-url')).toHaveTextContent(
+      'https://cal.com/acme/interview',
+    );
     const text = screen.getByTestId('journey-message-text');
     // answers are shown as text: no markup, no link is made of a URL in an answer
     expect(text.textContent).toContain('<b>Jane</b>');
@@ -102,6 +108,26 @@ describe('the Desk item of a message to review', () => {
     ]);
     // nothing is sent by showing it
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('shows a link without a label as its url, and no link row when the step has no link', async () => {
+    const noLabel = reviewView({
+      preview: { ...reviewView().preview, link: { url: 'https://cal.com/acme/interview', label: '' } },
+    });
+    handler = (url) => (url === `/api/journey-messages/${M1}` ? json(noLabel) : undefined);
+    const first = wrap(<JourneyDeskItem item={reviewItem()} />);
+    expect(await screen.findByTestId('journey-message-link')).toHaveTextContent(
+      /^https:\/\/cal\.com\/acme\/interview$/,
+    );
+    expect(screen.queryByTestId('journey-message-link-label')).toBeNull();
+    first.unmount();
+
+    const noLink = reviewView({ preview: { ...reviewView().preview, link: null } });
+    handler = (url) => (url === `/api/journey-messages/${M1}` ? json(noLink) : undefined);
+    wrap(<JourneyDeskItem item={reviewItem()} />);
+    expect(await screen.findByTestId('journey-message-subject')).toBeInTheDocument();
+    expect(screen.queryByTestId('journey-message-link')).toBeNull();
+    expect(screen.getByTestId('journey-message-send')).toBeEnabled();
   });
 
   it('sends with the hash of what was shown', async () => {

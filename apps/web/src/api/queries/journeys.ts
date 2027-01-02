@@ -368,7 +368,8 @@ export interface JourneyMessageView {
     replyTo: string;
     subject: string;
     text: string;
-    link: string | null;
+    /** The step's one fixed https link, with the label the mail shows next to it. */
+    link: { url: string; label: string } | null;
     contentHash: string;
   } | null;
 }

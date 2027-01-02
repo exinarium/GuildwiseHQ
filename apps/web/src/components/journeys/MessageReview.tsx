@@ -103,8 +103,10 @@ export function MessageReview({ item }: { item: DeskItemDto }) {
           {p.link && (
             <>
               <dt className="text-subtle">Link</dt>
+              {/* shown as text, not as a link: the reviewer reads where it goes without opening it */}
               <dd className="break-all" data-testid="journey-message-link">
-                {p.link}
+                {p.link.label && <span data-testid="journey-message-link-label">{p.link.label}: </span>}
+                <span data-testid="journey-message-link-url">{p.link.url}</span>
               </dd>
             </>
           )}

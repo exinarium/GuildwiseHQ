@@ -159,6 +159,8 @@ describe('review mode', () => {
     expect(JSON.stringify(p)).not.toContain(ADDRESS);
     expect(p.preview.subject).toBe('Thanks Jane');
     expect(p.preview.replyTo).toBe(REPLY);
+    // the web's JourneyMessageView reads the link in this shape (url and label), not as a plain string
+    expect(p.preview.link).toEqual({ url: 'https://cal.example.com/firm/interview', label: 'Book a time' });
     // a stale hash is refused
     const bad = await pf.api('POST', `/api/journey-messages/${m.id}/send`, { contentHash: 'a'.repeat(64) });
     expect(bad.status).toBe(409);
