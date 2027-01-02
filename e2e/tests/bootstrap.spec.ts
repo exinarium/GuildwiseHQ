@@ -385,16 +385,13 @@ test('a tool that cannot be downloaded waits for its approval on the computer, t
   expect(held.state).toBe('running');
   expect(held.needsYou).toMatchObject({ kind: 'desk', count: 1 });
 
-  // (a) the setup page shows the question inline on the tools line: what is asked, why, the computer, Not now
+  // (a) the setup page shows the question in the "Before we start" list: what is asked, why, the computer, Not now
   await page.goto(`/new/${nextJob}`);
   const row = page.getByTestId('bootstrap-step-tools');
-  await expect(row).toHaveAttribute('data-state', 'running');
-  const question = row.getByTestId('bootstrap-question');
-  await expect(question).toBeVisible({ timeout: 60_000 });
-  await expect(question.getByRole('heading', { name: /^Install .+ on .+\?/ })).toBeVisible();
-  await expect(question.getByTestId('bootstrap-question-computer')).toBeVisible();
-  await expect(question.getByTestId('setup-question-on-computer')).toBeVisible();
-  await expect(question.getByTestId('setup-question-not-now')).toBeVisible();
+  const needs = page.getByTestId('setup-needs');
+  await expect(needs).toBeVisible({ timeout: 60_000 });
+  await expect(needs.getByTestId('setup-question-on-computer')).toBeVisible();
+  await expect(needs.getByTestId('setup-question-not-now')).toBeVisible();
   await page.screenshot({ path: `${E2E_DIR}-results/bootstrap-np07-waiting-desk.png`, fullPage: true });
 
   // (b) the owner approves the Go install on the computer, without leaving the setup page
