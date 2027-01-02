@@ -135,8 +135,10 @@ export const bootstrapProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'BootstrapStepSkipped'>).payload;
     await exec(
       tx,
-      `UPDATE bootstrap_steps SET state='skipped', finished_at=$3, updated_at=$3 WHERE job_id=$1 AND step=$2`,
-      [p.jobId, p.step, e.createdAt],
+      `UPDATE bootstrap_steps SET state='skipped', finished_at=$3, updated_at=$3,
+         facts = CASE WHEN $4::boolean THEN COALESCE(facts, '{}'::jsonb) || jsonb_build_object('declined', true, 'declinedToolIds', $5::jsonb) ELSE facts END
+       WHERE job_id=$1 AND step=$2`,
+      [p.jobId, p.step, e.createdAt, p.reason === 'declined', JSON.stringify(p.toolIds ?? [])],
     );
     await refreshJob(tx, p.jobId, e.createdAt);
   },

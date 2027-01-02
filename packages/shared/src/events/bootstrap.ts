@@ -75,6 +75,16 @@ export const bootstrapEvents = [
     'BootstrapStepRetried',
     z.object({ jobId: Id, step: BootstrapStepKeySchema, attempt: z.number().int().min(1), by: Id }),
   ),
-  defineEvent('BootstrapStepSkipped', z.object({ jobId: Id, step: BootstrapStepKeySchema, by: Id })),
+  defineEvent(
+    'BootstrapStepSkipped',
+    z.object({
+      jobId: Id,
+      step: BootstrapStepKeySchema,
+      by: Id,
+      /** `declined`: the person said Not now to the step's question (a person's own Skip has none). */
+      reason: z.enum(['declined']).optional(),
+      toolIds: z.array(z.string().max(60)).max(20).optional(),
+    }),
+  ),
   defineEvent('BootstrapJobFinished', z.object({ jobId: Id })),
 ];

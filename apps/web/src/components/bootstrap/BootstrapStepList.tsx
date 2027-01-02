@@ -78,7 +78,13 @@ function Marker({ look, muted }: { look: StepLook; muted: boolean }) {
  * The eight lines of np-06 and np-07 in job order: one row per step, with the failed row's callout and its
  * buttons below it. Without a job (still loading) every row is drawn empty.
  */
-export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
+export function BootstrapStepList({
+  job,
+  answeredAbove,
+}: {
+  job?: BootstrapJobDto;
+  answeredAbove?: ReadonlySet<string>;
+}) {
   const jobId = job?.id ?? '';
   const retry = useRetryStep(jobId);
   const skip = useSkipStep(jobId);

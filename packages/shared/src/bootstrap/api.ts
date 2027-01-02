@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DeskItemDtoSchema } from '../api/desk.ts';
 import { BootstrapErrorCodeSchema } from './errors.ts';
 import { BootstrapJobStateSchema, BootstrapStepKeySchema, BootstrapStepStateSchema } from './steps.ts';
 
@@ -41,11 +42,35 @@ export const BootstrapStepDtoSchema = z.object({
       z.object({ kind: z.literal('computer_offline'), computer: z.string() }),
     ])
     .optional(),
+  /** The open Desk items this step waits on, for this viewer (render them from the job's `questions`). */
+  questionIds: z.array(z.uuid()).optional(),
+  /** What the step is doing now that its question is answered ("Installing Node.js on Pieter's Mac..."). */
+  progress: z.string().optional(),
+  /** What the step goes on without, after a Not now. */
+  without: z.array(z.string()).optional(),
   startedAt: z.string().optional(),
   finishedAt: z.string().optional(),
   updatedAt: z.string(),
 });
 export type BootstrapStepDto = z.infer<typeof BootstrapStepDtoSchema>;
+
+export const SetupQuestionFamilySchema = z.enum(['tool', 'environment', 'computer']);
+export type SetupQuestionFamily = z.infer<typeof SetupQuestionFamilySchema>;
+
+/** One need of the setup known before it starts (a starter tool, preparing the environment): one line of "Before we start". */
+export const SetupNeedLineSchema = z.object({
+  key: z.string(),
+  family: SetupQuestionFamilySchema,
+  label: z.string(),
+  why: z.string(),
+  computer: z.string(),
+  state: z.enum(['later', 'asking', 'question', 'approved', 'refused', 'not_needed']),
+  /** The Desk item that asks it, once it exists (render it from the job's `questions`). */
+  deskItemId: z.uuid().optional(),
+  laterText: z.string().optional(),
+  refusedText: z.string().optional(),
+});
+export type SetupNeedLine = z.infer<typeof SetupNeedLineSchema>;
 
 export const BootstrapJobDtoSchema = z.object({
   id: z.uuid(),
@@ -59,6 +84,10 @@ export const BootstrapJobDtoSchema = z.object({
   doneCount: z.number().int(),
   computer: z.string(),
   steps: z.array(BootstrapStepDtoSchema),
+  /** The open Desk items the setup waits on, as this viewer sees them on the Desk (only on the job's own read). */
+  questions: z.array(DeskItemDtoSchema).optional(),
+  /** "Before we start": the needs known from the plan (only on the job's own read). */
+  upFront: z.object({ lines: z.array(SetupNeedLineSchema) }).optional(),
   ready: z
     .object({
       boardPath: z.string(),
@@ -69,6 +98,8 @@ export const BootstrapJobDtoSchema = z.object({
       builtWith: z.string(),
       code: z.string(),
       toolsInstalled: z.number().int(),
+      /** What the project goes on without, after a Not now. */
+      missing: z.array(z.string()).optional(),
     })
     .optional(),
 });

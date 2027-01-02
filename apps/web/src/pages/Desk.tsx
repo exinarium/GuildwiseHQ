@@ -1,4 +1,5 @@
 import {
+  BOOTSTRAP_WORDS,
   DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND,
   type DeskItemDto,
@@ -1071,6 +1072,20 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
 
       <EscalationTrail item={item} />
       {item.status === 'open' && <RecommendedLine item={item} />}
+
+      {item.status === 'open' && item.setupJobId && (
+        <div className="mt-3">
+          <ButtonLink
+            to={`/new/${item.setupJobId}`}
+            variant="secondary"
+            size="sm"
+            className="w-full sm:w-auto"
+            data-testid="desk-back-to-setup"
+          >
+            {BOOTSTRAP_WORDS.backToSetup}
+          </ButtonLink>
+        </div>
+      )}
 
       {item.status !== 'open' ? (
         <p className="mt-3 text-sm text-subtle">

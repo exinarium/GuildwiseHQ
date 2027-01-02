@@ -2,7 +2,7 @@ import { streamId } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { afterCommit, withAppendTx } from '../db/tx.ts';
 import { conflict } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { projectScope, SYSTEM_ACTOR } from './common.ts';
@@ -54,7 +54,9 @@ export async function toolItemEffectsIn(
     );
     out.workstationToDeliver = d.workstationId;
   }
-  // a no fails the setup's test copy that waits for this tool, with the declined text
+  // a setup waiting on this answer goes on at once (the tools step is sent again, or skipped after a Not now)
+  if (item.project_id) afterCommit(tx, () => ctx.services.dispatcher.trigger());
+  // a no skips the setup's test copy that waits for this tool, and names what is missing
   if (outcome === 'declined' && item.project_id) {
     const { testCopyToolDeclinedIn } = await import('../bootstrap/engine.ts');
     await testCopyToolDeclinedIn(ctx, tx, item);

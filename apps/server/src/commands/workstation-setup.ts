@@ -6,6 +6,7 @@ import {
   type EnvironmentReport,
   EnvironmentReportSchema,
   effectiveSignOff,
+  HELD_DENIED_REASON,
   type OfficeReason,
   officeRefusal,
   parseRemote,
@@ -492,6 +493,9 @@ export async function applyEnvEnsureResult(
         summary: `Not checked: the Guildwise app could not check the environment${error ? ` (${error})` : ''}. Update the Guildwise app and check again.`,
         logTail: [],
       };
+  // The person refused the computer's question to prepare it (on the computer, or Deny on the Desk or the setup page):
+  // not a check that could not run. Only the setup's test copy reacts (it is skipped); the project's row stays as it is.
+  const refused = !ok && error === HELD_DENIED_REASON;
   let askedAgain = false;
   let testCopyJob: string | null = null;
   await withAppendTx(ctx.pool, async (tx) => {
@@ -531,7 +535,15 @@ export async function applyEnvEnsureResult(
     // the setup's test copy waits for this check: ready starts it, a tool question makes it wait on the Desk
     if (typeof payload.requestId === 'string') {
       const { bootstrapEnvChecked } = await import('../bootstrap/engine.ts');
-      testCopyJob = await bootstrapEnvChecked(ctx, tx, project.id, workstationId, payload.requestId, report);
+      testCopyJob = await bootstrapEnvChecked(
+        ctx,
+        tx,
+        project.id,
+        workstationId,
+        payload.requestId,
+        report,
+        refused,
+      );
     }
   });
   if (askedAgain) deliver(ctx, [workstationId]);

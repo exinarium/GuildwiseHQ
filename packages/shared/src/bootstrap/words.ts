@@ -54,6 +54,49 @@ export const BOOTSTRAP_WORDS = {
   setupNeedsYou: 'Setup needs you',
   continueSetup: 'Continue the setup',
   continueSetupTitle: (name: string) => `${name} is still being set up`,
+  /** Questions answered on the setup page itself. */
+  questionTool: (label: string, version: string, computer: string) =>
+    `Install ${label}${version ? ` ${version}` : ''} on ${computer}?`,
+  whyTool: (starter: string, label: string) =>
+    `The ${starter} starter needs ${label} to make and run your app.`,
+  whyToolSetup: (label: string) => `The setup needs ${label} to make and run your app.`,
+  questionEnvironment: (project: string, computer: string) => `Prepare ${project} on ${computer}?`,
+  whyEnvironment: 'Installs what the project needs (its dependencies) so the test copy can start.',
+  laterEnvironment:
+    'Asked on this page when the test copy starts (step 6), right after the first version is saved.',
+  onComputer: (computer: string) => `On ${computer}`,
+  onComputerOnly: (computer: string) =>
+    `Only ${computer} can answer this. On ${computer}, open the Guildwise app, choose Approvals and press Approve. Or run this there:`,
+  setupPendingOnComputer: (computer: string) =>
+    `Finish the first questions in the Guildwise app on ${computer}. This step goes on by itself afterwards.`,
+  progressInstalling: (label: string, computer: string) => `Installing ${label} on ${computer}...`,
+  progressWaitingComputer: (computer: string) => `Waiting for ${computer} to answer...`,
+  refusedToolOptional: (label: string) =>
+    `Without ${label} the test copy will not start. Agents ask for it again on the Desk when they need it.`,
+  refusedToolRequired: (label: string, starter: string) =>
+    `Without ${label} the ${starter} starter cannot be made, so the setup stops here. Press Ask again to answer it here later.`,
+  refusedEnvironment: (computer: string) =>
+    `Without a prepared environment there is no test copy, and this project's cards wait on ${computer}. You can prepare it later under the project's Development environment.`,
+  upFrontTitle: 'Before we start',
+  upFrontLead: (n: number, computer: string) =>
+    `This setup needs ${n === 1 ? 'one thing' : `${n} things`} on ${computer}. Approve them now and it runs to the end by itself.`,
+  approveAll: (n: number) => `Approve all (${n})`,
+  approve: 'Approve',
+  approveWithPasskey: 'Approve with passkey',
+  notNow: 'Not now',
+  back: 'Back',
+  askAgain: 'Ask again',
+  backToSetup: 'Back to the setup',
+  questionAnnounce: (title: string) => `Question: ${title}`,
+  passkeyMore: (n: number) => `${n} more need your passkey.`,
+  withoutTool: (label: string) => `Without ${label}`,
+  missingTestCopy: 'the test copy',
+  readyWithout: (list: readonly string[]) => `Ready without: ${list.join(', ')}.`,
+  cannotAnswer: (computer: string) => `Only the person whose computer it is can answer this, on ${computer}.`,
+  lineApproved: 'Approved',
+  lineRefused: 'Not now',
+  lineNotNeeded: 'Not needed',
+  lineAsking: 'Asked in a moment',
 } as const;
 
 export function stepTitle(

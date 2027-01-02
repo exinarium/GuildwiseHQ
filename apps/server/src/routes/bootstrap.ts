@@ -10,9 +10,10 @@ import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
 import { loadJobDto } from '../bootstrap/dto.ts';
 import { retryStep, skipStep } from '../bootstrap/engine.ts';
+import { SETUP_PAGE_OPEN_TTL_MS } from '../bootstrap/question-sql.ts';
 import { createDevOpsRequestIn } from '../commands/devops.ts';
 import type { Ctx } from '../context.ts';
-import { one, rows } from '../db/sql.ts';
+import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, notFound } from '../errors.ts';
 import { typed } from './util.ts';
@@ -59,14 +60,39 @@ export function bootstrapRoutes(ctx: Ctx) {
     app.get('/api/bootstrap-jobs/:id', { schema: { params: Params } }, async (req) => {
       const w = await who(req);
       const job = await own(w, req.params.id);
-      return (await loadJobDto(ctx, job.id as string))!;
+      return (await loadJobDto(ctx, job.id as string, { viewerId: w.userId }))!;
+    });
+    // The setup page is open (a heartbeat while it is shown): its questions stay quiet for this person until it closes
+    // or the mark runs out, so they are answered on the page instead of also ringing on Home.
+    app.put('/api/bootstrap-jobs/:id/page-open', { schema: { params: Params } }, async (req, reply) => {
+      const w = await who(req);
+      const job = await own(w, req.params.id);
+      const until = new Date(ctx.clock.now().getTime() + SETUP_PAGE_OPEN_TTL_MS);
+      await exec(
+        ctx.pool,
+        `INSERT INTO bootstrap_page_open (job_id, user_id, expires_at) VALUES ($1, $2, $3)
+         ON CONFLICT (job_id, user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
+        [job.id, w.userId, until],
+      );
+      return reply.code(204).send();
+    });
+    app.delete('/api/bootstrap-jobs/:id/page-open', { schema: { params: Params } }, async (req, reply) => {
+      const w = await who(req);
+      const job = await own(w, req.params.id);
+      await exec(ctx.pool, 'DELETE FROM bootstrap_page_open WHERE job_id=$1 AND user_id=$2', [
+        job.id,
+        w.userId,
+      ]);
+      // the held-back pushes go out now, not at the next pass
+      ctx.services.dispatcher.trigger();
+      return reply.code(204).send();
     });
     app.post('/api/bootstrap-jobs/:id/steps/:step/retry', { schema: { params: StepParams } }, async (req) => {
       const w = await who(req);
       const job = await own(w, req.params.id);
       if (!(await retryStep(ctx, w.userId, job.id as string, req.params.step)))
         throw conflict('not_failed', 'this step has not failed');
-      return (await loadJobDto(ctx, job.id as string))!;
+      return (await loadJobDto(ctx, job.id as string, { viewerId: w.userId }))!;
     });
     app.post('/api/bootstrap-jobs/:id/steps/:step/skip', { schema: { params: StepParams } }, async (req) => {
       const w = await who(req);
@@ -75,7 +101,7 @@ export function bootstrapRoutes(ctx: Ctx) {
         throw conflict('not_skippable', 'this step cannot be skipped');
       if (!(await skipStep(ctx, w.userId, job.id as string, req.params.step)))
         throw conflict('not_failed', 'this step has not failed');
-      return (await loadJobDto(ctx, job.id as string))!;
+      return (await loadJobDto(ctx, job.id as string, { viewerId: w.userId }))!;
     });
     app.post(
       '/api/bootstrap-jobs/:id/steps/:step/ask-atlas',

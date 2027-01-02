@@ -8,6 +8,7 @@ import {
   parseBoardConfig,
   parseDiscoveryConfig,
 } from '@aom/shared';
+import { SETUP_QUESTION_SQL } from '../bootstrap/question-sql.ts';
 import { ceoActive } from '../ceo/state.ts';
 import { wakesCeoForDeskItem } from '../ceo/wakes.ts';
 import type { Ctx } from '../context.ts';
@@ -221,7 +222,12 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
     if (!d.waiting) return;
     // A24: one push per new hold (the item is created once; an update emits no DeskItemCreated). No action buttons.
     const holdRowId = (d.data as { holdRowId?: string } | null)?.holdRowId ?? d.id;
-    await notifyUsers(ctx, d.addressee_user_id ? [d.addressee_user_id as string] : [], {
+    const to = await quietForSetupPage(
+      ctx,
+      d.id as string,
+      d.addressee_user_id ? [d.addressee_user_id as string] : [],
+    );
+    await notifyUsers(ctx, to, {
       ...base,
       category: 'workstation_approvals',
       subject: `workstation_hold:${holdRowId}`,
@@ -248,12 +254,84 @@ async function onDeskItem(ctx: Ctx, e: StoredEvent, deskItemId: string, again = 
   if (d.kind === 'question' && d.routed_to !== 'manager') return;
   // A decision for me: only an item Waiting on you.
   if (!d.waiting) return;
-  const who = await deskRecipients(ctx.pool, d as DeskRecipientRow, ctx.log);
+  const who = await quietForSetupPage(
+    ctx,
+    d.id as string,
+    await deskRecipients(ctx.pool, d as DeskRecipientRow, ctx.log),
+  );
   if (who.length === 0) return;
   // The first push of a new item waits briefly for the CEO's advice, so one notification carries it (a re-armed item
   // wakes no one: it is pushed at once).
   if (!again && (await waitForAdvice(ctx, e, d, { kind: 'decision', state: openState, actorUserId }))) return;
   await pushDecision(ctx, d, who, openState, actorUserId);
+}
+
+/**
+ * Of `userIds`, the ones to push to now: a person who has open the setup page of a job that waits on this item answers
+ * it there, so the push is held back (and sent by `setupAttentionPass` if the page closes while the item still waits).
+ */
+async function quietForSetupPage(ctx: Ctx, itemId: string, userIds: string[]): Promise<string[]> {
+  if (!userIds.length) return userIds;
+  const now = ctx.clock.now();
+  const quiet = await rows<{ user_id: string; job_id: string }>(
+    ctx.pool,
+    `SELECT po.user_id, po.job_id FROM bootstrap_page_open po JOIN bootstrap_jobs j ON j.id = po.job_id
+       JOIN desk_items d ON d.id = $1
+      WHERE po.user_id = ANY($2::uuid[]) AND po.expires_at > $3 AND ${SETUP_QUESTION_SQL('j')}`,
+    [itemId, userIds, now],
+  );
+  for (const q of quiet)
+    await exec(
+      ctx.pool,
+      `INSERT INTO bootstrap_push_quieted (desk_item_id, user_id, job_id, quieted_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (desk_item_id, user_id) DO NOTHING`,
+      [itemId, q.user_id, q.job_id, now],
+    );
+  const held = new Set(quiet.map((q) => q.user_id));
+  return userIds.filter((u) => !held.has(u));
+}
+
+/**
+ * The pushes held back while a setup page was open: once its mark is gone (closed, or run out) and the item still waits,
+ * the person gets the push they would have had, pointing at the setup page. Marks that ran out are removed.
+ */
+export async function setupAttentionPass(ctx: Ctx): Promise<number> {
+  const now = ctx.clock.now();
+  await exec(ctx.pool, 'DELETE FROM bootstrap_page_open WHERE expires_at <= $1', [now]);
+  await exec(
+    ctx.pool,
+    `DELETE FROM bootstrap_push_quieted q USING desk_items d WHERE d.id = q.desk_item_id AND d.status <> 'open'`,
+  );
+  const due = await rows<{ desk_item_id: string; user_id: string; job_id: string }>(
+    ctx.pool,
+    `SELECT q.desk_item_id, q.user_id, q.job_id FROM bootstrap_push_quieted q
+      WHERE NOT EXISTS (SELECT 1 FROM bootstrap_page_open po WHERE po.job_id = q.job_id AND po.user_id = q.user_id)`,
+  );
+  let sent = 0;
+  for (const q of due) {
+    await exec(ctx.pool, 'DELETE FROM bootstrap_push_quieted WHERE desk_item_id=$1 AND user_id=$2', [
+      q.desk_item_id,
+      q.user_id,
+    ]);
+    const d = await one(ctx.pool, `${DECISION_SQL} WHERE d.id=$1`, [q.desk_item_id]);
+    if (!d || d.status !== 'open' || !d.waiting) continue;
+    const url = `/new/${q.job_id}`;
+    if (d.subkind === DESK_SUBKIND.workstationHold) {
+      const holdRowId = (d.data as { holdRowId?: string } | null)?.holdRowId ?? d.id;
+      await notifyUsers(ctx, [q.user_id], {
+        url,
+        orgId: d.org_id as string,
+        actorUserId: null,
+        ...deskNoticeText(d, 'alert'),
+        category: 'workstation_approvals',
+        subject: `workstation_hold:${holdRowId}`,
+        state: 'open',
+        priority: 'normal',
+      });
+    } else await pushDecision(ctx, d, [q.user_id], 'open', null, url);
+    sent++;
+  }
+  return sent;
 }
 
 /** The decision push of a waiting item to `who`. */
@@ -263,11 +341,14 @@ async function pushDecision(
   who: string[],
   state: string,
   actorUserId: string | null,
+  /** Where the push opens instead of the Desk (a setup question: its setup page). */
+  url?: string,
 ): Promise<void> {
   const level = deskItemLevel(d).level;
   const leveled = await loadDeskItemForPush(ctx, d.id);
   await notifyUsers(ctx, who, {
     ...decisionNotice(ctx, d, level),
+    ...(url ? { url } : {}),
     actorUserId,
     state,
     // W7: routine decisions are held in quiet hours; passkey-level ones still come through.

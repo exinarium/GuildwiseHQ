@@ -160,6 +160,8 @@ export const DeskItemDtoSchema = z.object({
   release: ReleaseProposalViewSchema.nullable().optional(),
   /** A24 (`workstation_hold`): the live state of the hold this item is about. */
   hold: WorkstationHoldDtoSchema.nullable().optional(),
+  /** A question a project setup waits on: the setup job, for "Back to the setup" (`/new/<jobId>`). */
+  setupJobId: z.uuid().optional(),
   /** Part B: the BA's note on this item (context, how often it was asked, a recommendation). */
   baNote: z.string().nullable().optional(),
   baNoteAt: IsoTime.nullable().optional(),

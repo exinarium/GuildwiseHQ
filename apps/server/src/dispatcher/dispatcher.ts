@@ -18,6 +18,7 @@ import { deliveryPass } from '../delivery/triggers.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { platformPass } from '../platform-team/detectors.ts';
 import { orgCapPaused, type ProviderCapState } from '../provider-keys/caps.ts';
+import { setupAttentionPass } from '../push/notifier.ts';
 import { releasePrepTaskPass } from '../release/docs-prep-tasks.ts';
 import { buildShiftStart } from '../runner-gateway/brief.ts';
 import { dispatchShiftLimit, freshReportedShifts, takesSlotSql } from '../runner-gateway/shift-limit.ts';
@@ -322,6 +323,7 @@ export class Dispatcher {
     // A tool request whose hold ended on the computer with no answer heard here: checked again and closed from evidence.
     await this.safely('tool-holds', () => toolHoldPass(this.ctx), undefined);
     await this.safely('bootstrap', () => bootstrapPass(this.ctx), undefined);
+    await this.safely('setup-attention', () => setupAttentionPass(this.ctx), undefined);
     // The regression loop files its DevOps requests and reruns before the claims, so they are dispatched in this pass.
     await this.safely('regression-loop', () => regressionLoopPass(this.ctx), undefined);
     // Every suite card gets its regression suite job (the runner runs the suite, the tester reads the results).
