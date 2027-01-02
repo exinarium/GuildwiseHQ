@@ -23,7 +23,8 @@ const OWNER = {
   password: 'sender-password-12345',
 };
 const REPLY = runEmail(`firmreply${RUN}`);
-const HOME = paths.runnerHome('journey-send-message');
+// per run: a worker restarted after a failure makes a new owner, whose pairing code a home linked to the old one refuses
+const HOME = paths.runnerHome(`journey-send-message-${RUN}`);
 const FOLDER = join(E2E_DIR, 'journey-send-message-local');
 const LINK = 'https://cal.example.com/firm/interview';
 // answers that try to add headers, links and HTML
@@ -81,6 +82,32 @@ const codes = async (journeyId: string) =>
   ((await (await api.get(`/api/journeys/${journeyId}`)).json()).validation.errors as any[]).map(
     (e) => e.code,
   );
+
+let replyConfirmed = false;
+/** The owner sets the reply address and confirms it from the mailed link. */
+async function confirmReplyAddress(whilePending: () => Promise<void> = async () => {}) {
+  const put = await api.put('/api/org/reply-address', { data: { address: REPLY } });
+  expect(put.status(), await put.text()).toBe(200);
+  await whilePending();
+  const mail = await waitForMail(REPLY, 30_000);
+  const token = new URL(
+    /https?:\/\/\S+confirm-reply-address\?\S+/.exec(mail.text)?.[0] as string,
+  ).searchParams.get('token');
+  expect(token).toBeTruthy();
+  const ok = await (await request.newContext({ baseURL: BASE_URL })).post(
+    '/api/public/reply-address/confirm',
+    {
+      headers: { origin: BASE_URL },
+      data: { token },
+    },
+  );
+  expect(ok.status(), await ok.text()).toBe(200);
+  replyConfirmed = true;
+}
+/** Later tests need the confirmed address also when a worker restarted after a failure made a new owner. */
+const ensureReplyAddress = async () => {
+  if (!replyConfirmed) await confirmReplyAddress();
+};
 
 /** A visitor fills the published form in a browser. */
 async function visit(browser: Browser, address: string, name: string, notes = 'Hello there') {
@@ -217,22 +244,9 @@ test('the step has no recipient, takes only one https link and refuses text with
 test('go-live needs a confirmed reply address: it is requested, confirmed from the mailed link, and the designer reason goes away', async () => {
   const j = await journeyWith('Reply gate');
   expect(await codes(j)).toContain('no_reply_address');
-  const put = await api.put('/api/org/reply-address', { data: { address: REPLY } });
-  expect(put.status(), await put.text()).toBe(200);
-  expect(await codes(j)).toContain('no_reply_address'); // pending is not enough
-  const mail = await waitForMail(REPLY, 30_000);
-  const token = new URL(
-    /https?:\/\/\S+confirm-reply-address\?\S+/.exec(mail.text)?.[0] as string,
-  ).searchParams.get('token');
-  expect(token).toBeTruthy();
-  const ok = await (await request.newContext({ baseURL: BASE_URL })).post(
-    '/api/public/reply-address/confirm',
-    {
-      headers: { origin: BASE_URL },
-      data: { token },
-    },
-  );
-  expect(ok.status(), await ok.text()).toBe(200);
+  await confirmReplyAddress(async () => {
+    expect(await codes(j)).toContain('no_reply_address'); // pending is not enough
+  });
   expect(await codes(j)).not.toContain('no_reply_address');
   expect(await codes(j)).not.toContain('mail_not_configured');
   const state = await (await api.get('/api/org/reply-address')).json();
@@ -243,6 +257,7 @@ test('review mode: the reviewer approves on the Desk and the message reaches the
   browser,
 }) => {
   test.setTimeout(240_000);
+  await ensureReplyAddress();
   const j = await journeyWith('Review journey');
   await point(j);
   const to = runEmail(`cand${RUN}`);
@@ -286,6 +301,10 @@ test('review mode: the reviewer approves on the Desk and the message reaches the
   const m = all[0] as (typeof all)[number];
   expect(m.fromName).toContain(orgName);
   expect(m.replyTo).toEqual([REPLY]);
+  // the placeholders are filled from the picked answers and the organization
+  expect(m.text).toContain(`Dear Jane${RUN}`);
+  expect(m.text).toContain('You wrote: I like');
+  expect(m.text).toContain(orgName);
   expect(m.text).toContain(LINK);
   expect(m.text.match(/https:\/\/cal\.example\.com/g)).toHaveLength(1);
   // the answers are plain text: no mail header was added, no second link, no markup
@@ -316,6 +335,7 @@ test('automatic mode: the message goes out once by itself, and the address is de
   browser,
 }) => {
   test.setTimeout(240_000);
+  await ensureReplyAddress();
   const j = await journeyWith('Automatic journey', { mode: 'automatic' });
   await point(j);
   const to = runEmail(`auto${RUN}`);
@@ -341,6 +361,7 @@ test('automatic mode: the message goes out once by itself, and the address is de
 
 test('review mode: stopping a message sends nothing and the history says so', async ({ browser }) => {
   test.setTimeout(240_000);
+  await ensureReplyAddress();
   const j = await journeyWith('Stop journey');
   await point(j);
   const to = runEmail(`stop${RUN}`);
