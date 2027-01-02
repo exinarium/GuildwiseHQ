@@ -1,4 +1,4 @@
-import { ceoLimitText } from '@aom/shared';
+import { ceoLimitText, crewMinimum, getBuiltinWorkflow } from '@aom/shared';
 import { one, rows } from '../db/sql.ts';
 import type { ActionEnv } from './types.ts';
 
@@ -62,8 +62,50 @@ export async function budgetBlock(
   return undefined;
 }
 
-/** A hire must cite a current HR recommendation or an open signal: the server refuses evidence-free hires. */
-export async function hireEvidenceMissing(env: ActionEnv): Promise<boolean> {
+/**
+ * The staffing gap of role `roleKey` on project `projectId`: a step of the project's workflow needs the role (its crew
+ * minimum) and no active agent of the role may work the project. Built-in workflows only (a custom workflow names its
+ * own roles).
+ */
+export async function staffingGap(env: ActionEnv, roleKey: string, projectId: string): Promise<boolean> {
+  const p = await one<{ workflow_key: string | null }>(
+    env.ctx.pool,
+    `SELECT workflow_key FROM projects WHERE id=$1 AND org_id=$2 AND status='active'`,
+    [projectId, env.orgId],
+  );
+  if (!p) return false;
+  const wf = getBuiltinWorkflow(p.workflow_key ?? 'code');
+  if (!wf) return false;
+  // docs on: the writer counts as needed (a project that never wants docs simply never cites a writer gap)
+  if (!crewMinimum({ workflow: wf, docs: true }).some((r) => r.roleKey === roleKey)) return false;
+  const have = await one<{ n: string }>(
+    env.ctx.pool,
+    `SELECT count(*)::text AS n FROM agents WHERE org_id=$1 AND role_key=$2 AND status='active'
+        AND (allowed_project_ids IS NULL OR $3::uuid = ANY(allowed_project_ids))`,
+    [env.orgId, roleKey, projectId],
+  );
+  return Number(have?.n ?? 0) === 0;
+}
+
+/** The hire cites `gap:<role>` and the role is a staffing gap on every project of the hire. */
+export async function hireFillsGap(
+  env: ActionEnv,
+  hire: { roleKey: string; projectIds: readonly string[] },
+): Promise<boolean> {
+  if (!env.evidence.includes(`gap:${hire.roleKey}`) || hire.projectIds.length === 0) return false;
+  for (const pid of hire.projectIds) if (!(await staffingGap(env, hire.roleKey, pid))) return false;
+  return true;
+}
+
+/**
+ * A hire must cite a current HR recommendation, an open signal, a tester bottleneck, or a staffing gap (`gap:<role>`:
+ * a workflow step needs the role and nobody on the project has it): the server refuses evidence-free hires.
+ */
+export async function hireEvidenceMissing(
+  env: ActionEnv,
+  hire?: { roleKey: string; projectIds: readonly string[] },
+): Promise<boolean> {
+  if (hire && (await hireFillsGap(env, hire))) return false;
   for (const raw of env.evidence) {
     const [kind, id] = raw.split(':');
     if (!id) continue;

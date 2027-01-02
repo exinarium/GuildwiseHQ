@@ -34,7 +34,7 @@ import { landedSql } from '../dispatcher/dependencies.ts';
 import { conflict } from '../errors.ts';
 import { applyRecommendation, listRecommendations } from '../hr/hr.ts';
 import { agentByName, appendLocked, cardOf, ceoBy, deskItem, refuse, truncate } from './actions.ts';
-import { budgetBlock, hireEvidenceMissing } from './staffing.ts';
+import { budgetBlock, hireEvidenceMissing, hireFillsGap } from './staffing.ts';
 import type { ActionDef, ActionEnv, Executed, Prepared } from './types.ts';
 
 const who = (env: ActionEnv) => ({ userId: env.owner.id, orgId: env.orgId, role: 'owner' as const });
@@ -461,7 +461,8 @@ const HireP = z.object({
 async function countHiredToday(env: ActionEnv): Promise<number> {
   const r = await one<{ n: string }>(
     env.ctx.pool,
-    `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND class IN ('agent.hire','agent.scale') AND mode='decided' AND status='done' AND created_at > $2`,
+    `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND class IN ('agent.hire','agent.scale') AND mode='decided' AND status='done' AND created_at > $2
+        AND COALESCE(result->>'planCrew','false') <> 'true'`,
     [env.orgId, new Date(env.now.getTime() - 86_400_000)],
   );
   return Number(r?.n ?? 0);
@@ -471,7 +472,8 @@ async function ceoHiredActive(env: ActionEnv): Promise<number> {
     env.ctx.pool,
     `SELECT count(DISTINCT a.id)::text AS n FROM agents a
        JOIN ceo_actions x ON x.org_id = a.org_id AND x.mode='decided' AND x.status='done' AND x.result::text LIKE '%' || a.id::text || '%'
-      WHERE a.org_id=$1 AND a.status='active' AND x.class IN ('agent.hire','agent.scale')`,
+      WHERE a.org_id=$1 AND a.status='active' AND x.class IN ('agent.hire','agent.scale')
+        AND COALESCE(x.result->>'planCrew','false') <> 'true'`,
     [env.orgId],
   );
   return Number(r?.n ?? 0);
@@ -493,7 +495,7 @@ export async function hireChecks(
   model?: string,
   /** Agents the whole action hires, for the org-wide limits (a crew hires several roles at once). Default: `count`. */
   total: number = count,
-): Promise<{ refuse?: string; limit?: string }> {
+): Promise<{ refuse?: string; limit?: string; gap?: boolean }> {
   const role = await loadRole(env.ctx.pool, env.orgId, roleKey);
   if (!role || roleKey === 'ceo' || role.definition.key === 'devops')
     return { refuse: `the role ${roleKey} cannot be hired by the CEO` };
@@ -506,22 +508,28 @@ export async function hireChecks(
         refuse: `the model may not be above the role default (${role.definition.defaultModel.model})`,
       };
   }
-  if (await hireEvidenceMissing(env))
+  if (await hireEvidenceMissing(env, { roleKey, projectIds }))
     return {
       refuse:
-        'a hire must cite a current HR recommendation or open signal as evidence (--evidence hr:<id> or signal:<id>)',
+        'a hire must cite a current HR recommendation, open signal or staffing gap as evidence (--evidence hr:<id>, signal:<id> or gap:<role>)',
     };
   const lim = env.ceo.policy.limits;
-  const hiredToday = await countHiredToday(env);
-  if (hiredToday + total > lim.maxHiresPerDay)
-    return {
-      limit: ceoLimitText('maxHiresPerDay', lim.maxHiresPerDay, { n: hiredToday, window: 'today' }),
-    };
-  const hiredActive = await ceoHiredActive(env);
-  if (hiredActive + total > lim.maxCeoHiredActive)
-    return {
-      limit: ceoLimitText('maxCeoHiredActive', lim.maxCeoHiredActive, { n: hiredActive, window: 'now' }),
-    };
+  // One person for a role a workflow step needs and nobody on the project has completes the crew the plan asked for:
+  // it is not an extra hire, so the daily and total limits of Ada's own hires do not apply (nor count it later).
+  // The per-role limit and the budget still do.
+  const gap = count === 1 && total === 1 && (await hireFillsGap(env, { roleKey, projectIds }));
+  if (!gap) {
+    const hiredToday = await countHiredToday(env);
+    if (hiredToday + total > lim.maxHiresPerDay)
+      return {
+        limit: ceoLimitText('maxHiresPerDay', lim.maxHiresPerDay, { n: hiredToday, window: 'today' }),
+      };
+    const hiredActive = await ceoHiredActive(env);
+    if (hiredActive + total > lim.maxCeoHiredActive)
+      return {
+        limit: ceoLimitText('maxCeoHiredActive', lim.maxCeoHiredActive, { n: hiredActive, window: 'now' }),
+      };
+  }
   for (const pid of projectIds) {
     const onProject = await roleCountOn(env, roleKey, pid);
     if (onProject + count > lim.maxAgentsPerRolePerProject)
@@ -534,7 +542,7 @@ export async function hireChecks(
   }
   const budget = await budgetBlock(env, projectIds, 'hire');
   if (budget) return { limit: budget };
-  return {};
+  return gap ? { gap } : {};
 }
 
 async function hireOne(
@@ -596,13 +604,16 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
       p.model,
     );
     if (c.refuse) return { ...base, refuse: c.refuse };
-    return { ...base, limitReached: c.limit, data: { ws, ids: ps.map((x) => x.id) } };
+    return { ...base, limitReached: c.limit, data: { ws, ids: ps.map((x) => x.id), planCrew: c.gap === true } };
   },
   async execute(env, p, pr) {
     const h = await hireOne(env, p, pr.data?.ws as Row, pr.data?.ids as string[]);
+    const planCrew = pr.data?.planCrew === true;
     return {
-      message: `${h.name} is hired (${p.seniority} ${p.role}).`,
-      result: { agentId: h.id, name: h.name },
+      message: planCrew
+        ? `${h.name} is hired (${p.seniority} ${p.role}): a step of the workflow needs a ${p.role} and nobody on the project had one.`
+        : `${h.name} is hired (${p.seniority} ${p.role}).`,
+      result: { agentId: h.id, name: h.name, ...(planCrew ? { planCrew: true, evidence: `gap:${p.role}` } : {}) },
       inverse: {
         kind: 'inverse',
         action: 'unhire',
