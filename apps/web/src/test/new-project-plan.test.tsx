@@ -516,7 +516,9 @@ describe('new project: seat warning on the plan screen', () => {
     capacity = { seats: 3, label: 'Claude' };
     withCrew('solo');
     mount();
-    expect(await screen.findByTestId('plan-crew-capacity')).toHaveTextContent('3 people can work at the same time');
+    expect(await screen.findByTestId('plan-crew-capacity')).toHaveTextContent(
+      '3 people can work at the same time',
+    );
     expect(screen.queryByTestId('plan-crew-turns')).toBeNull();
   });
 
@@ -578,7 +580,9 @@ describe('new project: seat warning on the plan screen', () => {
     await screen.findByTestId('plan-view');
     await userEvent.click(screen.getByTestId('plan-toggle-team'));
     expect(screen.getByTestId('plan-crew-roles')).toBeInTheDocument();
-    expect(screen.getByTestId('plan-role-reviewer')).toHaveTextContent('Reviews each change after the pre-review');
+    expect(screen.getByTestId('plan-role-reviewer')).toHaveTextContent(
+      'Reviews each change after the pre-review',
+    );
     // the Solo template has no tester or pre-reviewer: fewer than the code workflow needs
     expect(screen.getByTestId('plan-crew-below-min')).toHaveTextContent('Fewer than this workflow needs');
     await userEvent.click(screen.getByTestId('plan-crew-docs'));
