@@ -53,6 +53,8 @@ import type { CodexRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
+import type { ProbeDirs, probeAgentBoxWrites } from '../sandbox/agent-box-probe.ts';
+import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import { type EgressRoute, RouteCredentialError } from '../sandbox/egress-proxy.ts';
 import { guardShellPaths, realShellPath } from '../sandbox/harness-sandbox.ts';
 import { withProxyEnv } from '../sandbox/java-proxy.ts';
@@ -64,6 +66,7 @@ import {
   scopedLauncherFor,
   withWriteScope,
 } from '../sandbox/path-limited.ts';
+import { runtimeWriteCheck } from '../sandbox/runtime-write-check.ts';
 import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
@@ -914,6 +917,10 @@ function writePrivate(file: string, text: string): void {
 }
 
 export interface CodexHost {
+  /** Test hook: the write check of the box (default: `probeAgentBoxWrites`, a real shell in the box). */
+  writeProbe?: typeof probeAgentBoxWrites;
+  /** Test hook: the queue of the write checks (default: the runner's one queue). */
+  writeCheckQueue?: WriteCheckQueue;
   platform?: NodeJS.Platform;
   /** The owner's real home (where `~/.codex` is). */
   home?: string;
@@ -1057,7 +1064,59 @@ export class CodexAdapter implements RuntimeAdapter {
     private readonly cfg: CodexConfig,
     private readonly paths?: RunnerPaths,
     private readonly host: CodexHost = {},
-  ) {}
+  ) {
+    // only where sessions run in the runner's box (Codex's own sandbox is not checked)
+    this.writeCheck =
+      (this.host.platform ?? process.platform) === 'linux' && this.sandboxKind() === 'harness'
+        ? runtimeWriteCheck({
+            runtime: this.id,
+            label: 'Codex',
+            root: this.paths?.root,
+            accountHome: () => this.realHome(),
+            cliInstallDir: () => dirname(this.boxedBin().real),
+            box: (dirs, mode, cmd) => this.probeBox(dirs, mode.kind === 'readOnly', cmd),
+            ...(this.host.writeProbe ? { writeProbe: this.host.writeProbe } : {}),
+            ...(this.host.writeCheckQueue ? { queue: this.host.writeCheckQueue } : {}),
+          })
+        : undefined;
+  }
+
+  /** The write check of this runtime's box (Linux, the runner's box): a finding makes the runtime unavailable. */
+  readonly writeCheck: BoxWriteCheck | undefined;
+
+  /** The box of a session, built by the same builder as a real start, around the write check's command. */
+  private probeBox(
+    dirs: ProbeDirs,
+    readOnlyCwd: boolean,
+    cmd: HarnessLaunch['cmd'],
+  ): Promise<LaunchedHarness> {
+    return (this.host.launch ?? launchInHarnessSandbox)({
+      cliHosts: [],
+      noShellHosts: true,
+      hiddenFromShell: [],
+      sandbox: this.probeBoxSpec(dirs, readOnlyCwd),
+      cmd,
+    });
+  }
+
+  /** The box spec of the write check: the Codex home and a session folder made as a start makes them. */
+  probeBoxSpec(dirs: ProbeDirs, readOnlyCwd: boolean): HarnessLaunch['sandbox'] {
+    const codexHome = join(dirs.configDir, 'codex');
+    mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+    const own = openSessionDir(join(codexHome, AOM_SESSIONS_DIR), 'write-check');
+    return this.harnessSpec(
+      {
+        cwd: dirs.cwd,
+        sandbox: { ...dirs } as SandboxInfo,
+        env: {},
+        toolchainReadDirs: [toolchainsRoot(this.realHome())],
+      },
+      readOnlyCwd,
+      false,
+      codexHome,
+      own.dir,
+    );
+  }
 
   private realHome(): string {
     return this.host.home ?? homedir();
@@ -1188,9 +1247,15 @@ export class CodexAdapter implements RuntimeAdapter {
    */
   async probeSandbox(): Promise<{ ok: boolean; reason: string }> {
     if (this.sandboxKind() === 'harness') {
-      if (this.host.harnessProbe) return this.host.harnessProbe();
-      if (this.host.sandboxProbe) return this.host.sandboxProbe();
-      return probeHarnessSandbox(this.host.platform);
+      const sb = this.host.harnessProbe
+        ? this.host.harnessProbe()
+        : this.host.sandboxProbe
+          ? await this.host.sandboxProbe()
+          : probeHarnessSandbox(this.host.platform);
+      if (!sb.ok) return sb;
+      // a write that got through in this runtime's box: its sessions do not start
+      const leak = this.writeCheck?.problem();
+      return leak ? { ok: false, reason: leak } : sb;
     }
     const platformProblem = this.sandboxPlatformProblem();
     if (platformProblem) return { ok: false, reason: platformProblem };
@@ -1307,6 +1372,8 @@ export class CodexAdapter implements RuntimeAdapter {
     } catch {
       return this.unavailable(version, auth, 'unavailable', 'the codex binary does not run');
     }
+    // the write check of this version: a stored result applies now, a new version is checked in the background
+    this.writeCheck?.note(version);
     const sb = await this.probeSandbox();
     // available while ANY account is usable: which one a card runs on is decided per card by the server
     const reg = this.host.accounts;
@@ -2247,6 +2314,8 @@ export class CodexAdapter implements RuntimeAdapter {
     },
   ): Promise<RuntimeSession> {
     const seatbelt = this.seatbeltScoped(o.writeScope !== undefined);
+    // a write check of this runtime still queued or running decides first
+    if (!seatbelt) await this.writeCheck?.idle();
     const sb = seatbelt ? this.seatbeltProbe() : await this.probeSandbox();
     if (!sb.ok)
       throw startFailure(START_FAILURE.privateSpace, `the Codex sandbox is unavailable: ${sb.reason}`);

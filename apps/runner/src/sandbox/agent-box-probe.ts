@@ -3,7 +3,11 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execa } from 'execa';
 import { type AgentCwdMode, scopedClaudeSandbox } from '../adapters/claude-scoped-box.ts';
-import { type LaunchedHarness, launchInHarnessSandbox } from '../adapters/harness-session.ts';
+import {
+  type HarnessLaunch,
+  type LaunchedHarness,
+  launchInHarnessSandbox,
+} from '../adapters/harness-session.ts';
 import { type ProbeTarget, runWriteProbe, type WriteProbeResult } from './write-probe.ts';
 
 /**
@@ -11,6 +15,22 @@ import { type ProbeTarget, runWriteProbe, type WriteProbeResult } from './write-
  * writable) and of one that may not (read-only) tries to write outside the session's folders. It also checks that the box
  * keeps what it must: its own home, scratch and temp folders are writable, the working folder only when the session edits.
  */
+
+/** The folders of one probe session (created by the probe, removed afterwards). */
+export interface ProbeDirs {
+  home: string;
+  scratch: string;
+  tmp: string;
+  configDir: string;
+  cwd: string;
+}
+
+/** Builds and starts the box of one session configuration around `cmd` (the probe script in /bin/sh). */
+export type ProbeBox = (
+  dirs: ProbeDirs,
+  mode: AgentCwdMode,
+  cmd: HarnessLaunch['cmd'],
+) => Promise<LaunchedHarness>;
 
 export interface AgentBoxProbeInput {
   /** A folder of the runner's own where the probe's sessions get their folders (removed afterwards). */
@@ -25,6 +45,8 @@ export interface AgentBoxProbeInput {
   launch?: (l: Parameters<typeof launchInHarnessSandbox>[0]) => Promise<LaunchedHarness>;
   /** Test hook: runs the wrapped command (default: execa, 60 s). */
   exec?: (c: LaunchedHarness['command'], cwd: string) => Promise<void>;
+  /** The session box of a runtime (default: the Claude Code agent box). */
+  box?: ProbeBox;
 }
 
 const MODES: { name: string; mode: AgentCwdMode }[] = [
@@ -34,7 +56,7 @@ const MODES: { name: string; mode: AgentCwdMode }[] = [
 
 const READ_ONLY_CWD = 'the working folder of a session that may not edit';
 
-async function defaultExec(c: LaunchedHarness['command'], cwd: string): Promise<void> {
+export async function defaultExec(c: LaunchedHarness['command'], cwd: string): Promise<void> {
   const r = await execa(c.bin, c.args, {
     cwd,
     env: c.env,
@@ -46,10 +68,30 @@ async function defaultExec(c: LaunchedHarness['command'], cwd: string): Promise<
   if (r.timedOut) throw new Error('the write check did not finish in time');
 }
 
+/** The Claude Code agent box of one session configuration. */
+function claudeAgentBox(i: AgentBoxProbeInput): ProbeBox {
+  return (dirs, mode, cmd) => {
+    const editable = mode.kind === 'writable';
+    const sandbox = scopedClaudeSandbox({
+      cwd: dirs.cwd,
+      cwdMode: mode,
+      movesBranch: editable,
+      sandbox: dirs,
+      claudeBin: '/bin/sh',
+      aomReadPaths: [],
+      toolchainReadDirs: (i.toolchainReadDirs ?? []).filter((d) => existsSync(d)),
+      readDirs: [],
+      gitDirs: [],
+      mayCommit: false,
+    });
+    return (i.launch ?? launchInHarnessSandbox)({ cliHosts: [], noShellHosts: true, sandbox, cmd });
+  };
+}
+
 /** One session configuration of the probe: its folders, the box, the run and the host check of its own folders. */
 async function probeMode(i: AgentBoxProbeInput, m: (typeof MODES)[number]): Promise<WriteProbeResult> {
   const area = join(i.workRoot, `${m.name}-${randomBytes(6).toString('hex')}`);
-  const dirs = {
+  const dirs: ProbeDirs = {
     home: join(area, 'home'),
     scratch: join(area, 'scratch'),
     tmp: join(area, 'tmp'),
@@ -70,29 +112,12 @@ async function probeMode(i: AgentBoxProbeInput, m: (typeof MODES)[number]): Prom
       mode: m.name,
       run: async (script) => {
         const mustWrite = [dirs.home, dirs.scratch, dirs.tmp, ...(editable ? [dirs.cwd] : [])];
-        const sandbox = scopedClaudeSandbox({
-          cwd: dirs.cwd,
-          cwdMode: m.mode,
-          movesBranch: editable,
-          sandbox: dirs,
-          claudeBin: '/bin/sh',
-          aomReadPaths: [],
-          toolchainReadDirs: (i.toolchainReadDirs ?? []).filter((d) => existsSync(d)),
-          readDirs: [],
-          gitDirs: [],
-          mayCommit: false,
-        });
         // a subshell each: a failed redirection of `:` would end the script
         const ownWrites = mustWrite.map((d) => `(: > '${mark(d)}') 2>/dev/null`).join('\n');
-        const launch = await (i.launch ?? launchInHarnessSandbox)({
-          cliHosts: [],
-          noShellHosts: true,
-          sandbox,
-          cmd: {
-            bin: '/bin/sh',
-            args: ['-c', `${ownWrites}\n${script}`],
-            env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: dirs.home, TMPDIR: dirs.tmp },
-          },
+        const launch = await (i.box ?? claudeAgentBox(i))(dirs, m.mode, {
+          bin: '/bin/sh',
+          args: ['-c', `${ownWrites}\n${script}`],
+          env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: dirs.home, TMPDIR: dirs.tmp },
         });
         try {
           await (i.exec ?? defaultExec)(launch.command, dirs.cwd);
