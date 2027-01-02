@@ -98,6 +98,8 @@ describe('code v6 follows automatically, like v3 to v5: new cards take it, cards
       ),
     ).toEqual([{ workflow_key: 'code' }]);
 
+    // an architect is on the team: without one a new card skips design
+    await w.hire('Ari', 'architect', 'senior');
     const fresh = await w.card({ title: 'After the release' });
     expect(fresh).toMatchObject({
       workflowKey: 'code',

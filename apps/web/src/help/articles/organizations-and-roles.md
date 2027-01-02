@@ -18,6 +18,14 @@ Each role has different permissions. Here is what each can do:
 
 Only the Owner and Admins create projects and add people to the organization. Members and guests cannot do either.
 
+### Small crews {#small-crews}
+
+A crew does not need every role to finish a card. When nobody on the project does a step, another member of the crew
+takes it: the BA writes the planning note, the reviewer also tests, and the builder writes the docs. Without an
+architect there is no design step. When you hire the missing role later, the next card that reaches that step goes to
+it, with no setting to change. The builder of a card never reviews or tests that same card. If a card still waits for a
+role nobody on the team has, the board says so with a Hire button, and Ada raises it once on the Desk.
+
 ## Switching organizations {#switching-organizations}
 
 You can belong to several organizations. Each browser tab can work in a different organization.

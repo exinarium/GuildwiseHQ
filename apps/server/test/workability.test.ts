@@ -41,8 +41,8 @@ describe('card workability (could any agent ever take the current stage)', () =>
     await w.hire('Rex', 'reviewer', 'senior');
     const card = await w.card({ title: 'Nobody builds me' });
     const wk = await detail(card.id);
-    expect(wk).toMatchObject({ ok: false, level: 'blocked', hire: { roleKey: 'builder' } });
-    expect(wk.reason).toMatch(/^Not workable: no builder is hired/);
+    expect(wk).toMatchObject({ ok: false, level: 'blocked', hire: { roleKey: 'builder' }, nobody: true });
+    expect(wk.reason).toBe('Waits for a builder: nobody on this team does that');
     expect((await tile(card.id)).workability).toMatchObject({ ok: false, level: 'blocked' });
     await w.hire('Bea', 'builder', 'junior');
     expect((await detail(card.id)) ?? { ok: true }).toMatchObject({ ok: true });

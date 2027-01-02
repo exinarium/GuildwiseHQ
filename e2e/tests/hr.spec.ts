@@ -133,6 +133,13 @@ test('setup: a paired mock runner, project HRB on the toy repo, a senior reviewe
     },
   });
   expect(rae.status(), await rae.text()).toBe(201);
+  // A tester who stays paused: with nobody of the role on the team the reviewer would stand in and test, so cards would
+  // go on past Test. A hired but paused tester keeps them in the Test queue, as this spec counts build and review only.
+  const tess = await api.post('/api/agents', {
+    data: { name: 'Tess', roleKey: 'tester', seniority: 'senior', workstationId, projectId, runtime: 'mock' },
+  });
+  expect(tess.status(), await tess.text()).toBe(201);
+  await q(`UPDATE agents SET paused_at=now() WHERE name='Tess'`);
 
   // Hire the builder from the HR board: themed name generator, then the model typed in.
   await page.goto('/agents');

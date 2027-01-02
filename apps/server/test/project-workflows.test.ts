@@ -386,6 +386,10 @@ describe('project variants', () => {
     const second = await p.run('Rex', approve());
     expect(second.start.brief.shift.stage).toBe('review');
     expect(await cardRow(card.id)).toMatchObject({ stage: 'test' });
+    // No tester is hired: the reviewer stands in for the Test step of the base workflow, as the tester.
+    const standIn = await p.next('Rex');
+    expect(standIn.brief.shift.stage).toBe('test');
+    expect(standIn.brief.role.key).toBe('tester');
   });
 
   it('the board shows the inserted step as a column in its place', async () => {

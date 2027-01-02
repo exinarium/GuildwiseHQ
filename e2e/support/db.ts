@@ -147,9 +147,13 @@ SELECT (SELECT max(t.id) FROM card_transitions t JOIN cards c ON c.id = t.card_i
          WHERE c.project_id = p.id AND s.ended_at IS NOT NULL)::int AS ended
   FROM (SELECT DISTINCT project_id AS id FROM cards WHERE ref = ANY($1)) p`;
 
-function describeCards(refs: string[], stage: string, rows: CardStageRow[] = []): string {
+/** The Test stage and every stage a card can reach after it: a reviewer standing in for a missing tester moves cards on. */
+export const TEST_OR_LATER = ['test', 'docs', 'finalize', 'qa', 'done'];
+
+function describeCards(refs: string[], stages: string[], rows: CardStageRow[] = []): string {
+  const stage = stages.join(' or ');
   const byRef = new Map(rows.map((r) => [r.ref, r]));
-  const missing = refs.filter((ref) => byRef.get(ref)?.stage !== stage);
+  const missing = refs.filter((ref) => !stages.includes(byRef.get(ref)?.stage ?? ''));
   const text = (ref: string) => {
     const r = byRef.get(ref);
     if (!r) return `${ref} not found`;
@@ -159,7 +163,7 @@ function describeCards(refs: string[], stage: string, rows: CardStageRow[] = [])
   };
   const parts: string[] = [];
   if (missing.length) parts.push(`Not in ${stage}: ${missing.map(text).join('; ')}.`);
-  const there = refs.filter((ref) => byRef.get(ref)?.stage === stage);
+  const there = refs.filter((ref) => stages.includes(byRef.get(ref)?.stage ?? ''));
   if (there.length)
     parts.push(`In ${stage}: ${there.map((ref) => `${ref} "${byRef.get(ref)?.title}"`).join(', ')}.`);
   return parts.join(' ');
@@ -173,18 +177,19 @@ function describeCards(refs: string[], stage: string, rows: CardStageRow[] = [])
 export async function waitForCardsInStage(
   what: string,
   refs: string[],
-  stage: string,
+  stage: string | string[],
   opts: { stallMs?: number; capMs?: number } = {},
 ): Promise<CardStageRow[]> {
+  const stages = Array.isArray(stage) ? stage : [stage];
   const stallMs = opts.stallMs ?? CARD_STALL_MS;
   const capMs = opts.capMs ?? CARD_WAIT_CAP_MS;
   const r = await withWaitBudget(capMs, () =>
     pollWhileProgress(
       what,
       () => q<CardStageRow>(CARD_STAGES_SQL, [refs]),
-      (rows) => rows.length === refs.length && rows.every((x) => x.stage === stage),
+      (rows) => rows.length === refs.length && rows.every((x) => stages.includes(x.stage)),
       () => q(PROJECT_PROGRESS_SQL, [refs]),
-      { stallMs, capMs, describe: (rows) => describeCards(refs, stage, rows) },
+      { stallMs, capMs, describe: (rows) => describeCards(refs, stages, rows) },
     ),
   );
   const hops = r.value.map((x) => `${x.ref} ${x.hops.join(', ')}`).join('; ');

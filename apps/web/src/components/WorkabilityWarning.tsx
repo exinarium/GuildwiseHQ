@@ -54,9 +54,12 @@ export function WorkabilityWarning({
   const hireUrl = hireUrlFor(workability, projectId);
   const settingsUrl =
     workability.settings === 'repositories' && projectId ? `/projects/${projectId}/settings#repos` : null;
-  const hireLabel = workability.hire
-    ? `Hire ${workability.hire.seniority ? `${workability.hire.seniority} ` : ''}${workability.hire.roleKey}`
-    : '';
+  // Nobody on the team does the step: a plain "Hire" (the notice already names the role).
+  const hireLabel = workability.nobody
+    ? 'Hire'
+    : workability.hire
+      ? `Hire ${workability.hire.seniority ? `${workability.hire.seniority} ` : ''}${workability.hire.roleKey}`
+      : '';
   return (
     <CardNotice
       testId="workability-warning"

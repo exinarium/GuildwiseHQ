@@ -66,8 +66,14 @@ export const WorkabilitySchema = z.object({
   settings: z.enum(['repositories']).optional(),
   /** The card is kept for one agent who cannot start it now (a card affinity or group reservation); nobody else may take it. */
   heldFor: HeldForSchema.optional(),
+  /** Nobody on the project has the role the step needs (no own role, fallback or stand-in): the notice offers Hire. */
+  nobody: z.literal(true).optional(),
 });
 export type Workability = z.infer<typeof WorkabilitySchema>;
+
+/** The board's and the card page's words for a step nobody on the project can take ("Waits for an architect: ..."). */
+export const workabilityNobodyText = (roleName: string): string =>
+  `Waits for ${/^[aeiou]/i.test(roleName) ? 'an' : 'a'} ${roleName}: nobody on this team does that`;
 
 /**
  * The shared wait shape: why a queued item waits (`shift_limit`: the workstation that would work it is at its shift

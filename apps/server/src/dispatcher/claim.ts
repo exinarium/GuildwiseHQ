@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  actingRoleFor,
   cardBranchName,
   getStage,
   isClassicVerdictWorkflow,
@@ -305,6 +306,11 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
     // builder: then the claim came through card affinity (a rework back to its builder) and the group stays put, so it
     // never alternates between builders while its holder is available.
     const groupBuild = !!card.group_id && stage?.claimRole === 'builder' && a.role_key === 'builder';
+    // A stand-in (nobody of the stage's role is on the project: the reviewer tests, the BA plans) works the shift as the
+    // stage role. Declared fallbacks keep their own role, as before.
+    const actingRole = stage
+      ? actingRoleFor(stage, a.role_key as string, card.investigation?.testsOnly === true)
+      : null;
     const keepsHolder =
       groupBuild &&
       !!(await one(
@@ -330,6 +336,7 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
               stage: card.stage,
               overflow,
               ...(accountKey ? { accountKey } : {}),
+              ...(actingRole ? { actingRole } : {}),
               worktree:
                 worktree && !worktree.readOnly
                   ? {
@@ -379,7 +386,20 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
             ]
           : []),
         // A retest: entries an earlier tester reported as not made are open again for this tester.
-        ...(card.stage === 'test' && a.role_key === 'tester' ? e2eRetestEvents(card, shiftId) : []),
+        ...(card.stage === 'test' && (actingRole ?? a.role_key) === 'tester'
+          ? e2eRetestEvents(card, shiftId)
+          : []),
+        // Say who stands in, on the card.
+        ...(actingRole
+          ? [
+              cardMessage(
+                card,
+                { kind: 'system' },
+                'system',
+                `${a.name} (${a.role_key}) works the ${card.stage} step as the ${actingRole}: nobody on this team is one.`,
+              ),
+            ]
+          : []),
       ],
       { tx },
     );

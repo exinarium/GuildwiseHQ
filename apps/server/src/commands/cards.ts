@@ -35,6 +35,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
+import { projectHiredRoles } from '../dispatcher/staffing.ts';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
@@ -224,6 +225,8 @@ export function architectFlags(
   def: WorkflowDefinition,
   project: Row,
   req: { designNeeded?: boolean; investigationOnly?: boolean },
+  /** Nobody on the project is an architect: no design (investigation-only cards still wait for one). */
+  hasArchitect = true,
 ): { designNeeded: boolean; investigationOnly: boolean } {
   const hasStage = workflowHasDesignStage(def);
   const investigationOnly = req.investigationOnly ?? false;
@@ -242,6 +245,7 @@ export function architectFlags(
   }
   if (req.designNeeded === true && !hasStage)
     throw badRequest('design_not_supported', `workflow '${def.key}' has no Investigate & design stage`);
+  if (!hasArchitect) return { designNeeded: false, investigationOnly: false };
   return {
     designNeeded: hasStage
       ? (req.designNeeded ?? def.defaults?.designNeeded ?? project.design_step === true)
@@ -328,7 +332,8 @@ export async function createCardIn(
       ?.next_card_number,
   );
   const cardId = randomUUID();
-  const { designNeeded, investigationOnly } = architectFlags(def, project, req);
+  const hasArchitect = (await projectHiredRoles(tx, project.org_id, project.id)).has('architect');
+  const { designNeeded, investigationOnly } = architectFlags(def, project, req, hasArchitect);
   const view: CardView = {
     title: req.title,
     cardType: req.cardType,
@@ -479,6 +484,8 @@ function patchArchitectFlags(
   card: Row,
   def: WorkflowDefinition | undefined,
   patch: PatchCardRequest,
+  /** Nobody on the project is an architect: a card that is not investigation-only gets no design. */
+  hasArchitect = true,
 ): Pick<CardChanges, 'designNeeded' | 'investigationOnly' | 'mergeMainFirst'> {
   const out: Pick<CardChanges, 'designNeeded' | 'investigationOnly' | 'mergeMainFirst'> = {};
   if (patch.mergeMainFirst !== undefined && patch.mergeMainFirst !== (card.merge_main_first ?? null))
@@ -506,7 +513,7 @@ function patchArchitectFlags(
         'an investigation-only card always runs Investigate & design: designNeeded cannot be false',
       );
     design = true;
-  }
+  } else if (!hasArchitect) design = false;
   if (design !== card.design_needed) out.designNeeded = design;
   if (only !== card.investigation_only) out.investigationOnly = only;
   return out;
@@ -557,7 +564,8 @@ export async function patchCardIn(
     patch.investigationOnly !== undefined ||
     patch.mergeMainFirst !== undefined
   ) {
-    const flags = patchArchitectFlags(card, wf?.definition, patch);
+    const hasArchitect = (await projectHiredRoles(tx, card.org_id, card.project_id)).has('architect');
+    const flags = patchArchitectFlags(card, wf?.definition, patch, hasArchitect);
     Object.assign(changes, flags);
   }
   if (patch.repoId !== undefined && patch.repoId !== card.repo_id) {
