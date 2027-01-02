@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, storagePath } from '../support/api.ts';
-import { pool, q, waitFor, waitForCardsInStage } from '../support/db.ts';
+import { pool, q, waitFor, TEST_OR_LATER, waitForCardsInStage } from '../support/db.ts';
 import { MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';
@@ -197,7 +197,7 @@ test('AC3: a standing order added on the desk is in the instructions of the next
   const b = await createCard('Standing order B');
   // The one builder and the reviewer may still be busy with the cards of AC1, AC2 and core-loop's AC7b: wait while
   // the cards still move, under one limit.
-  await waitForCardsInStage('both cards reach test', [a.ref, b.ref], 'test');
+  await waitForCardsInStage('both cards reach test or a later stage', [a.ref, b.ref], TEST_OR_LATER);
   // Every agent that worked a shift after the order was added got it, whatever its role.
   const agents = await q<any>(
     `SELECT DISTINCT s.agent_id, ag.name, ag.role_key FROM shifts s JOIN agents ag ON ag.id=s.agent_id

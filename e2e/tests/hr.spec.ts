@@ -7,7 +7,7 @@ import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 import { openDeskItem } from '../support/ui.ts';
 
 // M9: HR board, track record, metrics, recommendations (docs/PLAN.md M9 AC). One owner with a mock runner, a builder on
-// Opus and a reviewer, project HRB on the toy repo. Cards stop at the Test queue (no tester is hired), so every number
+// Opus and a reviewer, project HRB on the toy repo. Cards stop at the Test queue (the only tester is paused), so every number
 // below is the track record of build and review shifts only. Refs are deterministic because cards are created in order.
 test.describe.configure({ mode: 'serial' });
 
@@ -133,6 +133,15 @@ test('setup: a paired mock runner, project HRB on the toy repo, a senior reviewe
     },
   });
   expect(rae.status(), await rae.text()).toBe(201);
+  // A paused tester keeps the cards at the Test queue: without a tester the reviewer stands in and works the Test step,
+  // which would add test shifts to the track record.
+  const tess = await api.post('/api/agents', {
+    data: { name: 'Tess', roleKey: 'tester', seniority: 'senior', workstationId, projectId, runtime: 'mock' },
+  });
+  expect(tess.status(), await tess.text()).toBe(201);
+  const tessId = (await q<{ id: string }>(`SELECT id FROM agents WHERE name='Tess' AND org_id=$1`, [orgId]))[0]
+    ?.id as string;
+  expect((await api.post(`/api/agents/${tessId}/pause`, { data: {} })).status()).toBe(200);
 
   // Hire the builder from the HR board: themed name generator, then the model typed in.
   await page.goto('/agents');
