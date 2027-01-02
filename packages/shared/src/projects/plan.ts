@@ -326,10 +326,10 @@ function sizedCrew<C extends { preset: string; reason: string; roles?: CrewRole[
 /**
  * Sizes Ada's plan on the server (a runner from before the counts sends only a preset): the roles are raised to the
  * proposal for the plan's workflow, never below. A plan that already has counts is kept as it is (the owner may have
- * set them). Idempotent.
+ * set them) unless `ada` says they are Ada's, which are raised too. Idempotent.
  */
-export function sizePlanCrew(plan: ProjectPlan): ProjectPlan {
-  if (plan.crew.roles) return plan;
+export function sizePlanCrew(plan: ProjectPlan, opts: { ada?: boolean } = {}): ProjectPlan {
+  if (plan.crew.roles && !opts.ada) return plan;
   return { ...plan, crew: sizedCrew(plan.crew, plan.builtWith.chosen, plan.firstCards.length) };
 }
 

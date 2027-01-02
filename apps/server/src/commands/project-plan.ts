@@ -29,6 +29,7 @@ import {
   planFromStarter,
   planTextHasSecret,
   RepoInspectResultSchema,
+  sizePlanCrew,
   STEP_WHERE,
   specFromPlan,
   stepsNotApplicable,
@@ -137,7 +138,7 @@ async function planFromRepository(
     takenKeys: await takenKeys(db, org.id),
   });
   if (!built.ok) throw unprocessable('bad_inspection', built.reason);
-  return { plan: built.plan, workstationId: ws.id };
+  return { plan: sizePlanCrew(built.plan), workstationId: ws.id };
 }
 
 /** Builds the plan for a source that needs no model (repository, starter); nothing is sent to the computer. */
@@ -159,7 +160,7 @@ async function directPlan(
     repoOwner: null,
   });
   if (!built.ok) throw badRequest('unknown_starter', built.reason);
-  return { plan: built.plan, workstationId: ws.id };
+  return { plan: sizePlanCrew(built.plan), workstationId: ws.id };
 }
 
 /** Queues `project.plan` for the draft's computer, or marks the draft failed (offline, outdated, Ada paused). */
@@ -608,8 +609,9 @@ export async function applyPlanResult(
       [draftId, parsed.data.question],
     );
   } else {
-    // the key may have been taken since the request was sent: take the next free one, else the result is not usable
-    const plan = { ...parsed.data.plan };
+    // the key may have been taken since the request was sent: take the next free one, else the result is not usable;
+    // a runner from before the crew counts sends only a preset: size it here (never below the workflow minimum)
+    const plan = sizePlanCrew({ ...parsed.data.plan }, { ada: true });
     const key = freeKey(plan.key, await takenKeys(ctx.pool, d.org_id as string));
     const again = key && PLAN_KEY_PATTERN.test(key) ? ProjectPlanSchema.safeParse({ ...plan, key }) : null;
     if (!again?.success) await setFailed(ctx.pool, draftId, 'bad_output');

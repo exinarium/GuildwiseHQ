@@ -111,6 +111,25 @@ export function standInSql(roleKey: string): string {
         AND ${builtInDerivedSql})`;
 }
 
+/** The agent who did card `c`'s latest pre-review (a stage of role `pre_reviewer`, whoever stood in for it), or NULL. */
+export const lastPreReviewerSql = (c: string): string => `(SELECT s.agent_id FROM shifts s
+    JOIN workflow_stages ps ON ps.workflow_version_id = ${c}.workflow_version_id AND ps.stage_id = s.stage
+   WHERE s.card_id = ${c}.id AND s.kind = 'card' AND ps.claim_role = 'pre_reviewer'
+     AND s.outcome IS DISTINCT FROM 'rejected'
+   ORDER BY s.started_at DESC, s.id DESC LIMIT 1)`;
+
+/**
+ * Agent `agent` may take card `c` at stage `st` as far as the pre-review goes: the stage is not a reviewer stage, or the
+ * agent did not do the card's latest pre-review, or no other reviewer who may take the stage is on the team.
+ */
+export const preReviewGuardSql = (agent: string): string => `(st.claim_role <> 'reviewer'
+      OR (${agent})::uuid IS DISTINCT FROM ${lastPreReviewerSql('c')}
+      OR NOT EXISTS (SELECT 1 FROM agents oa
+            WHERE oa.org_id = c.org_id AND oa.status = 'active' AND oa.paused_at IS NULL AND NOT oa.is_devops
+              AND oa.role_key = 'reviewer' AND oa.id <> ${agent} AND NOT (oa.id = ANY (c.excluded_agent_ids))
+              AND (NOT st.senior_only OR oa.seniority = 'senior')
+              AND (oa.allowed_project_ids IS NULL OR c.project_id = ANY (oa.allowed_project_ids))))`;
+
 /**
  * How the eligibility clauses name the agent they test: the dispatcher binds one agent as query parameters
  * ($1..$8); the workability check (`queries/workability.ts`) tests every hired agent of a card's scope in one query,
@@ -185,6 +204,10 @@ export function eligibility(A: AgentRefs) {
                       ON bps.workflow_version_id = c.workflow_version_id AND bps.stage_id = bs.stage
                      WHERE bs.card_id = c.id AND bs.kind = 'card' AND bs.agent_id = ${A.id} AND bps.claim_role = 'builder'
                        AND bs.outcome IS DISTINCT FROM 'rejected'))`,
+    // The final review is a second pair of eyes: the agent who did the card's latest pre-review does not take the review
+    // while another reviewer who may take it exists. With one reviewer on the team the same person does both (the card
+    // carries a note, dispatcher/claim.ts), so the card never stalls. Evaluated at claim time, never stored.
+    preReviewGuard: preReviewGuardSql(A.id),
     tier: `(c.risk_tier IS NULL OR c.risk_tier = ANY (${A.riskTiers}))`,
     caps: `c.required_capabilities <@ ${A.capabilities}`,
     home: `(c.home_workstation_id IS NULL OR c.home_workstation_id = ${A.workstationId})`,
@@ -252,6 +275,7 @@ const E = eligibility(PARAM_AGENT);
  */
 export const reserveHolderCanTake = (a: string): string =>
   `(st.claim_role = 'builder' OR NOT (${a}.id = ANY (c.excluded_agent_ids)))
+   AND ${preReviewGuardSql(`${a}.id`)}
    AND (c.risk_tier IS NULL OR c.risk_tier = ANY (ARRAY(SELECT jsonb_array_elements_text(
          COALESCE(${a}.permissions->'riskTiers', '["small","large"]'::jsonb)))))`;
 
@@ -329,6 +353,7 @@ WHERE c.status = 'queued'
   AND ${E.senior}
   AND ${E.reviewGuard}
   AND ${E.builderGuard}
+  AND ${E.preReviewGuard}
   AND ${E.tier}
   AND ${E.caps}
   AND ${E.home}

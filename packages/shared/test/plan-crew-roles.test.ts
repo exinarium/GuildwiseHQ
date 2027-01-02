@@ -88,6 +88,14 @@ describe('sizePlanCrew (a preset-only plan from an older runner)', () => {
     const owner = { ...p, crew: { ...p.crew, roles: [{ roleKey: 'builder', count: 1, reason: 'Mine.' }] } };
     expect(sizePlanCrew(owner)).toBe(owner);
   });
+
+  it('raises Ada roles from a runner result back to the minimum', () => {
+    const p = complete(booking);
+    const low = { ...p, crew: { ...p.crew, roles: [{ roleKey: 'reviewer', count: 2, reason: 'Two.' }] } };
+    const sized = sizePlanCrew(low, { ada: true });
+    for (const m of min) expect(count(sized, m.roleKey)).toBeGreaterThanOrEqual(1);
+    expect(count(sized, 'reviewer')).toBe(2);
+  });
 });
 
 describe('plan rules for the roles', () => {

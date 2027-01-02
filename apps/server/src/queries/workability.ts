@@ -60,7 +60,8 @@ const AGENTS_SQL = `
 SELECT c.id AS card_id, a.id AS agent_id, ws.id AS workstation_id, ws.name AS workstation_name, a.name, a.capacity,
        a.runtime, a.model, a.org_id AS agent_org_id, ws.model_override AS ws_model_override, ws.runtimes AS ws_runtimes,
        (a.seniority = 'senior') AS is_senior,
-       (${E.senior}) AS senior_ok, (${E.reviewGuard}) AS review_guard_ok, (${E.builderGuard}) AS builder_guard_ok, (${E.tier}) AS tier_ok,
+       (${E.senior}) AS senior_ok, (${E.reviewGuard}) AS review_guard_ok, (${E.builderGuard}) AS builder_guard_ok,
+       (${E.preReviewGuard}) AS pre_review_guard_ok, (${E.tier}) AS tier_ok,
        (${E.home}) AS home_ok, (${E.worktree}) AS worktree_ok, (${E.repo}) AS repo_ok, (${E.env}) AS env_ok,
        (${E.vault}) AS vault_ok, (${E.caps}) AS caps_ok, (${E.office}) AS office_ok, (${E.envReady}) AS env_ready,
        (ws.status = 'active' AND wu.status = 'active' AND ws.connected AND ws.last_seen_at > $2
@@ -334,8 +335,11 @@ export async function cardWorkability(ctx: Ctx, cards: Row[]): Promise<Map<strin
     // the builder never reviews their own work, and a second review is by someone else.
     const required = st.approvals?.[tier] ?? 1;
     const needed = Math.max(1, required - Number(c.review_approvals ?? 0));
-    const free = tierOk.filter((a) => a.review_guard_ok);
-    if (free.length < needed) {
+    const reviewFree = tierOk.filter((a) => a.review_guard_ok);
+    // the pre-reviewer does not do the final review while another reviewer can (dispatcher preReviewGuard); the guard
+    // never refuses the only reviewer, so it never leaves nobody
+    const free = reviewFree.filter((a) => a.pre_review_guard_ok !== false);
+    if (reviewFree.length < needed) {
       const guarded = tierOk.filter((a) => !a.review_guard_ok);
       const others = nameList(guarded.map((a) => a.name));
       const builtByThem = guarded.some((a) => a.agent_id === c.original_builder_agent_id);

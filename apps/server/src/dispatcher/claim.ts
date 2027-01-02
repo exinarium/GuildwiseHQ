@@ -6,6 +6,7 @@ import {
   isClassicVerdictWorkflow,
   MAIN_ACCOUNT,
   MENTION_WORK_HOLD_MS,
+  SAME_REVIEWER_NOTE,
   streamId,
 } from '@aom/shared';
 import { loadWorkflowById } from '../catalogue/loader.ts';
@@ -26,7 +27,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { agentCapBlocked } from '../provider-keys/caps.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { effectiveAgentRow } from '../workstations/model-route.ts';
-import { type AgentView, agentView, groupHoldSql, isCandidate } from './candidates.ts';
+import { type AgentView, agentView, groupHoldSql, isCandidate, lastPreReviewerSql } from './candidates.ts';
 import { dependencyStates, orderRecheckDueSql } from './dependencies.ts';
 import { passedReviewSql, stackTopSql } from './stack.ts';
 
@@ -311,6 +312,14 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
     const actingRole = stage
       ? actingRoleFor(stage, a.role_key as string, card.investigation?.testsOnly === true)
       : null;
+    // One reviewer on the team: the pre-reviewer also does the final review (preReviewGuard lets them). Say so on the card.
+    const samePreReviewer =
+      stage?.claimRole === 'reviewer' &&
+      !!(await one(
+        tx,
+        `SELECT 1 AS same FROM cards c WHERE c.id = $1 AND ${lastPreReviewerSql('c')} = $2::uuid`,
+        [card.id, a.id],
+      ));
     const keepsHolder =
       groupBuild &&
       !!(await one(
@@ -389,6 +398,7 @@ export async function claim(ctx: Ctx, args: ClaimArgs): Promise<ClaimResult | nu
         ...(card.stage === 'test' && (actingRole ?? a.role_key) === 'tester'
           ? e2eRetestEvents(card, shiftId)
           : []),
+        ...(samePreReviewer ? [cardMessage(card, { kind: 'system' }, 'system', SAME_REVIEWER_NOTE)] : []),
         // Say who stands in, on the card.
         ...(actingRole
           ? [
