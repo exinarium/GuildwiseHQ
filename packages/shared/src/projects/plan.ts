@@ -342,6 +342,45 @@ export function completePlan(answer: AdaPlanProposal, facts: PlanFacts): Complet
 
 export const UPLOAD_PLAN_PICK_REASON = 'Your game is already made as a web page; it is put in an app shell.';
 
+/** The first card of a project started from an uploaded web game, in the words the person sees. */
+export const WEB_GAME_FIRST_CARD: PlanFirstCard = {
+  title: 'Turn the game into an app',
+  description: 'Put your game in an app for iPhone, iPad and Android. Your game files stay as you made them.',
+};
+
+/** Added by code to the text of that card when the project is created, for the builder only. */
+export const WEB_GAME_SHELL_NOTE =
+  'For the builder: this project started from uploaded game files; game/ holds them exactly as uploaded. First run `aom starter add capacitor-web-game`: the runner adds the app shell beside game/ and commits it, and it never changes game/. Then follow docs/PLAYBOOK.md, which that adds.';
+
+/**
+ * The title and text each first card is created with. For a project started from an upload, the web-game card (else
+ * the first card) also carries the builder note.
+ */
+export function firstCardIntakes(
+  cards: readonly PlanFirstCard[],
+  fromUpload: boolean,
+): { title: string; text: string }[] {
+  const out = cards.map((c) => ({ title: c.title, text: c.description }));
+  if (!fromUpload || out.length === 0) return out;
+  const title = WEB_GAME_FIRST_CARD.title.toLowerCase();
+  const i = Math.max(
+    0,
+    out.findIndex((c) => c.title.trim().toLowerCase() === title),
+  );
+  const card = out[i] as { title: string; text: string };
+  card.text = card.text ? `${card.text}\n\n${WEB_GAME_SHELL_NOTE}` : WEB_GAME_SHELL_NOTE;
+  return out;
+}
+
+/** The first cards with the web-game card first (added when no card has its title). */
+export function withWebGameFirstCard(cards: readonly PlanFirstCard[]): PlanFirstCard[] {
+  const title = WEB_GAME_FIRST_CARD.title.toLowerCase();
+  const i = cards.findIndex((c) => c.title.trim().toLowerCase() === title);
+  if (i === 0) return [...cards];
+  if (i > 0) return [cards[i] as PlanFirstCard, ...cards.slice(0, i), ...cards.slice(i + 1)];
+  return [WEB_GAME_FIRST_CARD, ...cards].slice(0, PLAN_MAX_FIRST_CARDS);
+}
+
 /** Ada's answer for a game from an upload, completed by code: built with the web game option, kept on this computer. */
 export function completeUploadPlan(
   answer: Extract<AdaPlanAnswer, { kind: 'upload_plan' }>,
@@ -364,7 +403,7 @@ export function completeUploadPlan(
     crew: answer.crew,
     tools: [],
     runsOn: { workstationId: facts.workstationId },
-    firstCards: answer.firstCards,
+    firstCards: withWebGameFirstCard(answer.firstCards),
     upload: { uploadId: upload.uploadId, game: upload.game, ageBand: null },
   };
   const parsed = ProjectPlanSchema.safeParse(candidate);
