@@ -87,7 +87,13 @@ test('two builders on two cards get the same instruction block, without per-shif
   expect(left.length, 'a builder left by core-loop').toBeGreaterThanOrEqual(1);
   if (left.length < 2) {
     const hired = await api.post('/api/agents', {
-      data: { workstationId: left[0]!.workstation_id, runtime: 'mock', roleKey: 'builder', name: 'Hedy' },
+      data: {
+        workstationId: left[0]!.workstation_id,
+        runtime: 'mock',
+        roleKey: 'builder',
+        seniority: 'junior',
+        name: 'Hedy',
+      },
     });
     expect(hired.status(), await hired.text()).toBe(201);
     const body = await hired.json();
