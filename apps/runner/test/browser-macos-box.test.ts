@@ -308,7 +308,8 @@ describe('launching the macOS browser box (fakes)', () => {
       // the profile: the bridge port, the denied folders and the agent folder
       expect(l.profile).toContain('(remote ip "localhost:40123")');
       expect(l.profile).toContain('(subpath "/Users/dev/.aom-runner")');
-      expect(l.profile).toContain(`(subpath ${JSON.stringify(dir)})`);
+      // the profile names real paths (on a Mac the temp folder lies behind the /var -> /private/var link)
+      expect(l.profile).toContain(`(subpath ${JSON.stringify(realpathSync(dir))})`);
       // no loopback bypass: Playwright then proxies loopback too
       expect(l.o.proxy).toEqual({ server: 'http://127.0.0.1:40123' });
       const env = l.o.env as Record<string, string>;

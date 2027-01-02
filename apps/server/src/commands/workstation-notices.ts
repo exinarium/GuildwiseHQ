@@ -371,11 +371,16 @@ export async function syncLocalStepNotices(
   ctx: Ctx,
   ws: WsRef,
   steps: LocalStepNoticeInput[],
-  sentenceOf: (kind: string) => string,
+  /** The sentence of a step kind on the workstation's operating system (a Mac gets no Linux advice). */
+  sentenceOf: (kind: string, platform?: string | null) => string,
   /** The port of the workstation's approvals page, for the address of a page-only step. */
   windowPort?: number | null,
 ): Promise<void> {
-  const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
+  const w = await one<{ name: string; platform: string | null }>(
+    ctx.pool,
+    'SELECT name, platform FROM workstations WHERE id=$1',
+    [ws.id],
+  );
   if (!w) return;
   const prefix = `local_step:${ws.id}:`;
   await withAppendTx(ctx.pool, async (tx) => {
@@ -393,13 +398,14 @@ export async function syncLocalStepNotices(
     const wanted = steps.map((s) => ({
       key: `${prefix}${s.key}`,
       subkind: DESK_SUBKIND.workstationLocalStep,
-      ...localStepText(w.name, s, sentenceOf(s.kind), windowPort),
+      ...localStepText(w.name, s, sentenceOf(s.kind, w.platform), windowPort),
       orgIds: ownOrgs,
       affectedCardIds: s.cardIds,
       data: {
         ...(s.command ? { command: s.command } : {}),
         stepKind: s.kind,
         workstationName: w.name,
+        ...(w.platform ? { platform: w.platform } : {}),
         ...(s.devopsRequestId ? { devopsRequestId: s.devopsRequestId } : {}),
         ...(s.command && heldDenyCommand(s.key, s.command)
           ? { denyCommand: heldDenyCommand(s.key, s.command) }

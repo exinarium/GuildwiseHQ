@@ -110,6 +110,8 @@ export interface RuntimeGuarantees {
   devopsBox: boolean;
   /** The box exists only where the session runs in the runner's harness sandbox (Codex: not where it uses its own sandbox). */
   devopsBoxNeedsHarness?: boolean;
+  /** The runner's DevOps safety box for this runtime is bubblewrap only (Linux, WSL2): there is none on macOS yet. */
+  devopsBoxLinuxOnly?: boolean;
   /**
    * The runner's guard shell checks each command this CLI's shell runs in the outer box against the approvals (the same
    * classifier, guard file and audit as Claude Code's hook). Without it DevOps here runs in the inner box only. Whether the guard
@@ -259,6 +261,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     // the runner launches Codex in its DevOps safety box (inner, and outer with the guard shell) only in its harness sandbox
     devopsBox: true,
     devopsBoxNeedsHarness: true,
+    devopsBoxLinuxOnly: true,
     devopsGuardShell: true,
     // GWP-576: scans in the inner box and release prep in the narrowed outer box, both behind the guard shell (refused where
     // the runner's guard shell does not cover every command Codex starts: `guardShellMissing`)
@@ -276,6 +279,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     pathScopedWrites: true,
     // the runner launches the Gemini CLI in its DevOps safety box: the inner box, and the outer box with the guard shell
     devopsBox: true,
+    devopsBoxLinuxOnly: true,
     devopsGuardShell: true,
     // GWP-576: a read-only scan runs in the inner box, release prep in the narrowed outer box, both with the guard shell
     devopsScanInBox: true,
@@ -290,6 +294,7 @@ export const RUNTIME_GUARANTEES: Readonly<Record<string, RuntimeGuarantees>> = {
     pathScopedWrites: true,
     // the runner launches opencode in its DevOps safety box: the inner box, and the outer box with the guard shell
     devopsBox: true,
+    devopsBoxLinuxOnly: true,
     devopsGuardShell: true,
     // a read-only scan runs in the inner box with the guard shell
     devopsScanInBox: true,
@@ -335,6 +340,14 @@ export interface RuntimeEnvironment {
    * with `devopsProvenVersions`. Exact comparison, no ranges.
    */
   runtimeVersion?: string | null;
+  /** The runner's operating system (`process.platform`). Absent: unknown (the server, the web); only 'darwin' changes an answer. */
+  platform?: string;
+}
+
+/** Why the DevOps engineer cannot run on a runtime whose DevOps box exists on Linux only, on a Mac (`devopsBoxLinuxOnly`). */
+export function devopsMacRuntimeText(runtime: string): string {
+  const short = RUNTIME_GUARANTEES[runtime]?.short ?? runtime;
+  return `The DevOps engineer cannot run on ${short} on a Mac yet. Use Claude Code.`;
 }
 
 /** The reason when the runner's write limit for path-limited edit cannot start on this workstation. */
@@ -458,6 +471,7 @@ export function devopsRuntimeProblem(runtime: string, env: RuntimeEnvironment = 
       ALL_DEVOPS_GUARANTEES,
       `the Guildwise app's safety box does not run ${g.short} yet, and ${g.short}'s own settings cannot hold them: use Claude Code`,
     );
+  if (g.devopsBoxLinuxOnly && env.platform === 'darwin') return devopsMacRuntimeText(runtime);
   if (g.devopsBoxNeedsHarness && env.harness === false)
     return devopsGuaranteeProblem(
       ALL_DEVOPS_GUARANTEES,
