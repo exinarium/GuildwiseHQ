@@ -104,6 +104,57 @@ describe('a small crew carries its cards', () => {
     expect(await candidatesOf('Rex')).not.toContain(card.id);
   });
 
+  it('the tester who wrote a tests-only change still works its tester stages (QA steps, Test)', async () => {
+    await freshState();
+    await resetLean();
+    await w.hire('Mia', 'ba', 'senior');
+    await w.hire('Ari', 'architect', 'senior');
+    await w.hire('Bea', 'builder', 'junior');
+    await w.hire('Rex', 'reviewer', 'senior');
+    await w.hire('Tess', 'tester', 'junior');
+    const card = await w.card({ title: 'Only E2E specs' });
+    await q(
+      `UPDATE cards SET investigation = '{"testsOnly": true}'::jsonb, test_deploy_state='skipped' WHERE id=$1`,
+      [card.id],
+    );
+    // Tess worked the tests-only build.
+    await q(
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at)
+       SELECT gen_random_uuid(), a.org_id, a.id, a.workstation_id, $1, 'card', 'build', 'ended', a.runtime, a.model, false, now()
+         FROM agents a WHERE a.name='Tess'`,
+      [card.id],
+    );
+    for (const stage of ['build', 'test', 'qa_steps']) {
+      await q(`UPDATE cards SET stage=$2, status='queued', claim_id=NULL WHERE id=$1`, [card.id, stage]);
+      expect(await candidatesOf('Tess'), stage).toContain(card.id);
+    }
+    // A reviewer stage is still guarded: the same shift by Rex keeps Rex from reviewing it.
+    await q(
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at)
+       SELECT gen_random_uuid(), a.org_id, a.id, a.workstation_id, $1, 'card', 'build', 'ended', a.runtime, a.model, false, now()
+         FROM agents a WHERE a.name='Rex'`,
+      [card.id],
+    );
+    await q(`UPDATE cards SET stage='review', status='queued', claim_id=NULL WHERE id=$1`, [card.id]);
+    expect(await candidatesOf('Rex')).not.toContain(card.id);
+  });
+
+  it('without an architect a card cannot be switched to design needed after filing; investigation-only still can', async () => {
+    await solo();
+    const patch = (id: string, body: Record<string, unknown>) =>
+      w.t.req('PATCH', `/api/cards/${id}`, { cookie: w.owner.cookie, body });
+    const d = await w.card({ title: 'draft', specify: false, fields: { context: 'why', requirements: 'what' } });
+    expect((await patch(d.id, { designNeeded: true })).status).toBe(200);
+    expect((await cardRow(d.id)).design_needed).toBe(false);
+    expect((await patch(d.id, { investigationOnly: true })).status).toBe(200);
+    expect(await cardRow(d.id)).toMatchObject({ investigation_only: true, design_needed: true });
+    // With an architect on the team the switch works as before.
+    await w.hire('Ari', 'architect', 'senior');
+    const e = await w.card({ title: 'draft 2', specify: false, fields: { context: 'why', requirements: 'what' } });
+    expect((await patch(e.id, { designNeeded: true })).status).toBe(200);
+    expect((await cardRow(e.id)).design_needed).toBe(true);
+  });
+
   it('a stand-in works the step as the stage role; a declared fallback keeps its own role', async () => {
     await solo();
     const card = await w.card({ title: 'Stand-in brief' });

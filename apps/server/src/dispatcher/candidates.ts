@@ -178,9 +178,9 @@ export function eligibility(A: AgentRefs) {
     // rebase conflict): a build stage never reads it, so a builder is never kept from a card because they worked it before.
     reviewGuard: `(st.claim_role = 'builder' OR NOT (${A.id} = ANY (c.excluded_agent_ids)))`,
     // The builder of a card never reviews or tests it (a stand-in could otherwise be its builder). The tester who wrote a
-    // tests-only change still runs those tests at Test.
+    // tests-only change still works every tester stage of that card (its build in rework, QA steps, Test, smoke runs).
     builderGuard: `(${stageRoleSql('c', 'st')} NOT IN (${BUILDER_GUARDED_ROLES.map(lit).join(',')})
-      OR (c.stage = 'test' AND c.investigation->>'testsOnly' = 'true')
+      OR (${stageRoleSql('c', 'st')} = 'tester' AND c.investigation->>'testsOnly' = 'true')
       OR NOT EXISTS (SELECT 1 FROM shifts bs JOIN workflow_stages bps
                       ON bps.workflow_version_id = c.workflow_version_id AND bps.stage_id = bs.stage
                      WHERE bs.card_id = c.id AND bs.kind = 'card' AND bs.agent_id = ${A.id} AND bps.claim_role = 'builder'

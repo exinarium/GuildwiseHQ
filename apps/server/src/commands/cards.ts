@@ -484,6 +484,8 @@ function patchArchitectFlags(
   card: Row,
   def: WorkflowDefinition | undefined,
   patch: PatchCardRequest,
+  /** Nobody on the project is an architect: a card that is not investigation-only gets no design. */
+  hasArchitect = true,
 ): Pick<CardChanges, 'designNeeded' | 'investigationOnly' | 'mergeMainFirst'> {
   const out: Pick<CardChanges, 'designNeeded' | 'investigationOnly' | 'mergeMainFirst'> = {};
   if (patch.mergeMainFirst !== undefined && patch.mergeMainFirst !== (card.merge_main_first ?? null))
@@ -511,7 +513,7 @@ function patchArchitectFlags(
         'an investigation-only card always runs Investigate & design: designNeeded cannot be false',
       );
     design = true;
-  }
+  } else if (!hasArchitect) design = false;
   if (design !== card.design_needed) out.designNeeded = design;
   if (only !== card.investigation_only) out.investigationOnly = only;
   return out;
@@ -562,7 +564,8 @@ export async function patchCardIn(
     patch.investigationOnly !== undefined ||
     patch.mergeMainFirst !== undefined
   ) {
-    const flags = patchArchitectFlags(card, wf?.definition, patch);
+    const hasArchitect = (await projectHiredRoles(tx, card.org_id, card.project_id)).has('architect');
+    const flags = patchArchitectFlags(card, wf?.definition, patch, hasArchitect);
     Object.assign(changes, flags);
   }
   if (patch.repoId !== undefined && patch.repoId !== card.repo_id) {
