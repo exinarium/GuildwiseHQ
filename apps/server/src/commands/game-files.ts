@@ -15,6 +15,9 @@ import {
   type GameFilesCompare,
   type GameFilesConfirmResult,
   type GameFilesDto,
+  type GameFilesPrepare,
+  GameFilesPrepareSchema,
+  type GameFilesStarted,
   type GameFileVersionDto,
   GamePartScanSchema,
   type GameUploadSummary,
@@ -555,4 +558,88 @@ export async function readGameFilesPartForShift(
   );
   if (!part?.data) throw gone('upload_gone', GAME_FILES_GONE_MESSAGE);
   return part.data;
+}
+
+/**
+ * `ShiftStart.prepare.gameFiles` for a build shift of a card that brings in a version being added. The parent is the
+ * commit of the version before it. Absent: no such version, or the parent is not known yet.
+ */
+export async function gameFilesPrepareFor(
+  db: Queryable,
+  cardId: string,
+  stage: string,
+): Promise<GameFilesPrepare | undefined> {
+  if (stage !== 'build') return undefined;
+  const v = await one<{
+    id: string;
+    project_id: string;
+    n: number;
+    kind: string;
+    changes: unknown;
+    parent_sha: string | null;
+    commit_sha: string | null;
+    created_at: Date;
+  }>(
+    db,
+    `SELECT id, project_id, n, kind, changes, parent_sha, commit_sha, created_at FROM game_file_versions
+      WHERE card_id=$1 AND state='adding'`,
+    [cardId],
+  );
+  if (!v || (v.kind !== 'replace' && v.kind !== 'add')) return undefined;
+  const ch = GameFilesChangesSchema.safeParse(v.changes);
+  if (!ch.success) return undefined;
+  // version 2 and later record their commit when the runner reports it: the parent of a later one is read now
+  const parent =
+    v.parent_sha ??
+    (
+      await one<{ commit_sha: string | null }>(
+        db,
+        'SELECT commit_sha FROM game_file_versions WHERE project_id=$1 AND n=$2',
+        [v.project_id, v.n - 1],
+      )
+    )?.commit_sha ??
+    null;
+  if (!parent) return undefined;
+  const p = GameFilesPrepareSchema.safeParse({
+    versionId: v.id,
+    n: v.n,
+    kind: v.kind,
+    parentSha: parent,
+    ...(v.commit_sha ? { commitSha: v.commit_sha } : {}),
+    parts: ch.data.parts,
+    put: ch.data.put.map(({ part, from, path, size, sha256 }) => ({ part, from, path, size, sha256 })),
+    remove: v.kind === 'replace' ? ch.data.remove : [],
+    at: new Date(v.created_at).toISOString(),
+  });
+  return p.success ? p.data : undefined;
+}
+
+/**
+ * `shift.started.gameFiles`: the runner built the upload commit of a version of this card. The first commit reported
+ * is kept (a rebuild gives the same one), and a parent not known at confirm is filled in.
+ */
+export async function recordGameFilesStarted(
+  db: Queryable,
+  cardId: string,
+  r: GameFilesStarted,
+): Promise<boolean> {
+  const v = await one<{ id: string; n: number; project_id: string; parent_sha: string | null }>(
+    db,
+    `SELECT id, n, project_id, parent_sha FROM game_file_versions WHERE id=$1 AND card_id=$2`,
+    [r.versionId, cardId],
+  );
+  if (!v) return false;
+  const changed = await exec(
+    db,
+    'UPDATE game_file_versions SET commit_sha=$2 WHERE id=$1 AND commit_sha IS NULL',
+    [v.id, r.commitSha],
+  );
+  if (!v.parent_sha)
+    await exec(
+      db,
+      `UPDATE game_file_versions v SET parent_sha = p.commit_sha FROM game_file_versions p
+        WHERE v.id=$1 AND v.parent_sha IS NULL AND p.project_id=$2 AND p.n=$3 AND p.commit_sha IS NOT NULL`,
+      [v.id, v.project_id, v.n - 1],
+    );
+  return changed > 0;
 }

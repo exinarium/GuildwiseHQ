@@ -73,6 +73,7 @@ import { continueAllowedAt } from '../commands/continue.ts';
 import { projectWaivesMergeApproval } from '../commands/devops-routing.ts';
 import { e2eChangesOf } from '../commands/e2e-changes.ts';
 import { scoutCandidates, seenUrls, tasteSeedFor } from '../commands/feeds.ts';
+import { gameFilesPrepareFor } from '../commands/game-files.ts';
 import { graphScopeFor } from '../commands/graph.ts';
 import { runnerHasChecksPolicy } from '../commands/handoff-checks.ts';
 import { integrationTestsOf } from '../commands/integration-tests.ts';
@@ -1355,6 +1356,10 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
   const graph = await graphScopeFor(ctx, brief.project.id, brief.card.id);
   const resume = await affinityResume(ctx, claim, brief);
   const testServices = await testServicesFor(ctx, agent, brief.project.id);
+  // a later upload of game files this card brings in: the runner builds and merges it at a build shift
+  const gameFiles = claim.worktree
+    ? await gameFilesPrepareFor(ctx.pool, brief.card.id, claim.stage)
+    : undefined;
   // lean team: the runner reports the paths changed since the commit the owner approved
   const approval = await one(
     ctx.pool,
@@ -1385,6 +1390,7 @@ export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<Shi
       ...(claim.syncMain ? { syncMain: claim.syncMain } : {}),
       ...(claim.updateBranch ? { updateBranch: claim.updateBranch } : {}),
       ...(claim.updateBranchCommand ? { updateBranchCommand: claim.updateBranchCommand } : {}),
+      ...(gameFiles ? { gameFiles } : {}),
       ...(approvalDiffFrom ? { approvalDiffFrom } : {}),
       ...(verdictDiffFrom.length ? { verdictDiffFrom } : {}),
     },

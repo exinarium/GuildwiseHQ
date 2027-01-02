@@ -107,7 +107,7 @@ import { runtimeRefusalOf } from './devops-refusal.ts';
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
-import { rejectGameFilesForCard } from './game-files.ts';
+import { recordGameFilesStarted, rejectGameFilesForCard } from './game-files.ts';
 import {
   handoffRefusalEvents,
   passedAfterOverloadNote,
@@ -1368,8 +1368,12 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
     if (p) await resumePark(ctx, tx, p, 'shift_accepted');
   }
   const created = msg.branchCreated;
+  // The upload step of a later game-files version: its commit is recorded once (a rebuild reports the same one).
+  const gameFilesNew =
+    card && msg.gameFiles ? await recordGameFilesStarted(tx, card.id, msg.gameFiles) : false;
   await ctx.store.append(
     [
+      ...(card && msg.gameFiles && gameFilesNew ? [gameFilesStartedMessage(card, msg.gameFiles)] : []),
       ...(card?.repo_id && msg.originBranches
         ? [
             {
@@ -1730,6 +1734,23 @@ export async function applyShiftSession(
 }
 
 /** `shift.started.branchUpdate` with a conflict: the card thread says which files and that the builder resolves it first. */
+/** `shift.started.gameFiles`, once per version: what the runner did with the person's new game files. */
+export function gameFilesStartedMessage(
+  card: Row,
+  g: NonNullable<RunnerToServerOf<'shift.started'>['gameFiles']>,
+): AppendInput {
+  const files = g.files ?? [];
+  const text =
+    g.result === 'merging'
+      ? `The runner built the commit of the new game files (${g.commitSha.slice(0, 9)}) and started merging it into the card branch; ${files.length} file(s) changed on both sides are left for the builder to resolve.`
+      : g.result === 'merged'
+        ? `The runner built the commit of the new game files (${g.commitSha.slice(0, 9)}) and merged it into the card branch.`
+        : `The card branch already holds the commit of the new game files (${g.commitSha.slice(0, 9)}).`;
+  return cardMessage(card, { kind: 'system' }, 'system', text, {
+    gameFiles: { versionId: g.versionId, result: g.result, commitSha: g.commitSha, fileCount: files.length },
+  });
+}
+
 export function branchUpdateConflictMessage(card: Row, msg: RunnerToServerOf<'shift.started'>): AppendInput {
   const u = msg.branchUpdate!;
   const files = u.files ?? [];
