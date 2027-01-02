@@ -1568,7 +1568,8 @@ export class Runner {
       ...(opts.connection ?? {}),
       buildHello: () => this.buildHello(),
       buildHeartbeat: () => ({
-        activeShifts: this.supervisor.activeShifts().map((s) => s.shiftId),
+        // GWP-928: a shift waiting for the first tool-folder check keeps its lease too
+        activeShifts: this.supervisor.heartbeatShiftIds(),
         load: this.shiftLoad(),
       }),
     });
@@ -1839,7 +1840,8 @@ export class Runner {
         }),
       git: this.agentGit,
       toolchains: this.toolchains,
-      firstToolCheck: () => this.firstToolCheck?.wait(),
+      // GWP-928: the gate itself (read on every use), so work shifts can wait while it reads
+      firstToolCheck: () => this.firstToolCheck ?? undefined,
       runs: this.runs,
       onTestServices: () => this.writeStatus(this.connected),
       targetSecrets: this.targetSecrets,
@@ -2791,7 +2793,8 @@ export class Runner {
         if (this.adopting) await this.adopting;
         for (const r of firstGuard.whole) await this.treePins.checked(r);
       },
-      { log: (m) => this.log.warn(m) },
+      // GWP-928: the reading of the tool folder is the check's sign of progress (work shifts wait while it reads)
+      { log: (m) => this.log.warn(m), progress: () => this.treePins.progress() },
     );
     try {
       this.maintenance().markStale();

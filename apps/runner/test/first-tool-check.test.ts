@@ -134,3 +134,164 @@ describe('TreePins.checked', () => {
     await expect(p.checked(join(tmp('aom-ftc-none-'), 'nope'))).resolves.toEqual({ state: 'absent' });
   });
 });
+
+describe('FirstToolCheck.waitWhileReading (GWP-928)', () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  /** A check the test releases, and a reader the test moves on (entries and bytes). */
+  function slow() {
+    let release!: () => void;
+    let fail!: (e: Error) => void;
+    const read = { entries: 0, bytes: 0 };
+    const logs: string[] = [];
+    const gate = new FirstToolCheck(
+      () =>
+        new Promise<void>((r, j) => {
+          release = r;
+          fail = j;
+        }),
+      { log: (m) => logs.push(m), progress: () => read },
+    );
+    return { gate, read, logs, release: () => release(), fail: (e: Error) => fail(e) };
+  }
+
+  /** Advances `ms` in steps of `step`, moving the reader after each step. */
+  async function reading(read: { entries: number }, ms: number, step = 10_000): Promise<void> {
+    for (let t = 0; t < ms; t += step) {
+      await vi.advanceTimersByTimeAsync(step);
+      read.entries += 100;
+    }
+  }
+
+  it('keeps waiting past the limit while the check reads, then ends with its verdict', async () => {
+    const s = slow();
+    const onWaiting = vi.fn();
+    const onProgress = vi.fn();
+    let out: unknown = null;
+    void s.gate.waitWhileReading({ onWaiting, onProgress }).then((o) => (out = o));
+    await reading(s.read, 150_000);
+    expect(out).toBeNull(); // not at 60 s, not at 120 s
+    s.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(out).toEqual({ kind: 'done' });
+    expect(onWaiting).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenCalled();
+    expect(onProgress.mock.calls.at(-1)?.[0].entries).toBeGreaterThan(0);
+    expect(s.gate.reason()).toBeNull();
+  });
+
+  it('ends with the timeout and the same reason once the check read nothing for the limit', async () => {
+    const s = slow();
+    let out: unknown = null;
+    let at = 0;
+    void s.gate.waitWhileReading().then((o) => {
+      out = o;
+      at = Date.now();
+    });
+    const t0 = Date.now();
+    await reading(s.read, 30_000); // reads for 30 s, then stalls
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(out).toBeNull(); // 30 s + 59 s: not yet 60 s without progress
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(out).toEqual({ kind: 'timeout' });
+    expect(at - t0).toBeGreaterThanOrEqual(90_000);
+    expect(s.gate.reason()).toBe('first tool-folder check timed out after 60 s');
+    expect(s.logs.filter((l) => l.includes('made no progress'))).toHaveLength(1);
+  });
+
+  it('a reader that never moves ends the wait at the limit, with toolchains off', async () => {
+    const s = slow();
+    let out: unknown = null;
+    void s.gate.waitWhileReading().then((o) => (out = o));
+    await vi.advanceTimersByTimeAsync(FIRST_TOOL_CHECK_LIMIT_MS - 2_000);
+    expect(out).toBeNull();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(out).toEqual({ kind: 'timeout' });
+    expect(s.gate.reason()).toContain('timed out after 60 s');
+  });
+
+  it('wait() (chats, Ada) still ends at the fixed limit while the check reads', async () => {
+    const s = slow();
+    let fixed: unknown = null;
+    let reading2: unknown = null;
+    void s.gate.wait().then((o) => (fixed = o));
+    void s.gate.waitWhileReading().then((o) => (reading2 = o));
+    await reading(s.read, 60_000);
+    expect(fixed).toEqual({ kind: 'timeout' });
+    expect(reading2).toBeNull();
+    s.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reading2).toEqual({ kind: 'done' });
+    expect(s.gate.reason()).toBeNull(); // the late verdict clears the reason, as today
+  });
+
+  it('an abort ends the wait at once, sets no reason and leaves no timer', async () => {
+    const s = slow();
+    const before = vi.getTimerCount();
+    const ac = new AbortController();
+    let out: unknown = null;
+    const p = s.gate.waitWhileReading({ signal: ac.signal }).then((o) => (out = o));
+    await reading(s.read, 20_000);
+    expect(out).toBeNull();
+    ac.abort();
+    await p;
+    expect(out).toEqual({ kind: 'cancelled' });
+    expect(s.gate.reason()).toBeNull();
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
+  it('an aborted signal answers cancelled at once; a finished check answers its outcome at once', async () => {
+    const s = slow();
+    const ac = new AbortController();
+    ac.abort();
+    const onWaiting = vi.fn();
+    await expect(s.gate.waitWhileReading({ signal: ac.signal, onWaiting })).resolves.toEqual({
+      kind: 'cancelled',
+    });
+    s.release();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(s.gate.waitWhileReading({ onWaiting })).resolves.toEqual({ kind: 'done' });
+    expect(onWaiting).not.toHaveBeenCalled();
+  });
+
+  it('a failing check ends the wait with the failure', async () => {
+    const s = slow();
+    let out: unknown = null;
+    void s.gate.waitWhileReading().then((o) => (out = o));
+    await reading(s.read, 70_000);
+    s.fail(new Error('disk gone'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(out).toEqual({ kind: 'failed', reason: 'disk gone' });
+    expect(s.gate.reason()).toBe('first tool-folder check failed: disk gone');
+  });
+
+  it('a waiter that joins after the limit without progress ends at once', async () => {
+    const s = slow();
+    await vi.advanceTimersByTimeAsync(FIRST_TOOL_CHECK_LIMIT_MS + 1_000);
+    const onWaiting = vi.fn();
+    await expect(s.gate.waitWhileReading({ onWaiting })).resolves.toEqual({ kind: 'timeout' });
+    expect(onWaiting).not.toHaveBeenCalled();
+  });
+
+  it('bytes alone count as progress (one very large file)', async () => {
+    const s = slow();
+    let out: unknown = null;
+    void s.gate.waitWhileReading().then((o) => (out = o));
+    for (let t = 0; t < 180_000; t += 10_000) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      s.read.bytes += 64 * 1024;
+    }
+    expect(out).toBeNull();
+    s.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(out).toEqual({ kind: 'done' });
+  });
+
+  it('without a progress source the idle limit is the fixed limit', async () => {
+    const gate = new FirstToolCheck(() => new Promise<void>(() => {}), { log: () => {} });
+    let out: unknown = null;
+    void gate.waitWhileReading().then((o) => (out = o));
+    await vi.advanceTimersByTimeAsync(FIRST_TOOL_CHECK_LIMIT_MS + 1_500);
+    expect(out).toEqual({ kind: 'timeout' });
+  });
+});
