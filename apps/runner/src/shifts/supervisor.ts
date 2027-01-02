@@ -48,6 +48,7 @@ import {
   E2eChangeInputSchema,
   FORM_SUBMISSION_RULE,
   firstMessage,
+  type GameFilesStarted,
   type GuardViolation,
   HANDOFF_BUDGET_CAP_DEFAULT_MIN,
   HANDOFF_CALL_WAIT_MS,
@@ -332,6 +333,12 @@ import {
 } from '../documents/file.ts';
 import { type ExternalAdapters, formatSource } from '../external/index.ts';
 import { checkFeedItemsFetched, FetchedUrls } from '../feeds/validation.ts';
+import {
+  bringInGameFiles,
+  GAME_FILES_REJECT_PREFIX,
+  gameFilesHandoffRefusal,
+  gameFilesNote,
+} from '../game-files/bring-in.ts';
 import { approvalDiff } from '../git/approval-diff.ts';
 import {
   architectFetch,
@@ -1108,6 +1115,9 @@ const ticketOf = (msg: ShiftStartMsg): string | null => {
 /** The architect's investigate shift resolves a conflicted merge of the main branch: its merge in progress is kept. */
 const keepsMainMerge = (msg: ShiftStartMsg): boolean =>
   msg.agent.roleKey === 'architect' && msg.brief.shift.stage.startsWith('investigate');
+/** A merge in progress that is kept: the architect's merge of main, or the merge of a later game upload. */
+const keepsMerge = (msg: ShiftStartMsg): boolean =>
+  keepsMainMerge(msg) || (msg.kind === 'card' && !!msg.prepare.gameFiles);
 
 type DockerGate = { upstream: string; instance: string; containerEgress: boolean };
 /** gate-fixes-1 F3: see `ActiveShift.docker`. */
@@ -1275,6 +1285,9 @@ interface ActiveShift {
   inShiftUpdate?: InShiftUpdate;
   /** `origin/<main>` SHAs merged into the card branch this shift: the guard exempts what those merges brought in. */
   mainShas: string[];
+  /** What the upload step of `prepare.gameFiles` did (the wire value), and the note for the builder when it waits. */
+  gameFiles?: GameFilesStarted;
+  gameFilesNote?: string;
   /**
    * What the start of the shift found and settled in a reused worktree (a half-finished rebase or merge, another
    * branch's files): posted on the card after `shift.accepted` and named in the instructions. In memory only.
@@ -2993,7 +3006,7 @@ export class ShiftSupervisor {
             ? {
                 settle: startSettleHook({
                   shiftId: msg.shiftId,
-                  keepMerge: keepsMainMerge(msg),
+                  keepMerge: keepsMerge(msg),
                   onSettled: (r, note) => {
                     this.log.warn(
                       `${msg.brief.card.ref} shift ${msg.shiftId}: ${note.split('\n').join(' ')}`,
@@ -3088,6 +3101,11 @@ export class ShiftSupervisor {
         }
         if (sync && s.worktree.created) await this.finishMainSync(s, sync);
         else await this.resumeMainMerge(s);
+        const gameFilesFail = await this.bringInGameFiles(s);
+        if (gameFilesFail) {
+          this.reject(msg.shiftId, 'internal', `${GAME_FILES_REJECT_PREFIX}${gameFilesFail}`);
+          return;
+        }
       } catch (err) {
         if (err instanceof AppIdentityError) {
           this.reject(msg.shiftId, 'internal', appIdentityWire(err));
@@ -3507,6 +3525,7 @@ export class ShiftSupervisor {
     }
     if (s.syncMain && msg.kind === 'card')
       texts.prompt += `\n${mainSyncNote(s.syncMain, s.syncMainOutOfScope)}\n`;
+    if (s.gameFilesNote && msg.kind === 'card') texts.prompt += `\n${s.gameFilesNote}\n`;
     const offered = updateBranchOffered(msg) && !!s.worktree;
     if (s.branchUpdate && msg.kind === 'card' && s.worktree) {
       const note = branchUpdateNote(s.branchUpdate, s.worktree.baseBranch, {
@@ -4009,6 +4028,7 @@ export class ShiftSupervisor {
         ...(s.originBranches ? { originBranches: s.originBranches } : {}),
         ...(s.syncMain ? { syncMain: s.syncMain } : {}),
         ...(s.branchUpdate ? { branchUpdate: s.branchUpdate } : {}),
+        ...(s.gameFiles ? { gameFiles: s.gameFiles } : {}),
         ...(s.worktreePrep
           ? {
               worktreePrep: {
@@ -5835,7 +5855,7 @@ export class ShiftSupervisor {
       ticket: ticketOf(s.msg),
       env: s.env,
       signOff: this.signOffOn(s),
-      mergeWaits: keepsMainMerge(s.msg),
+      mergeWaits: keepsMerge(s.msg),
       foreignSources: await this.foreignSourcesOf(s),
       cardBranch: { trusted: await this.trustedCardTips(s), restore: true },
     });
@@ -5909,7 +5929,7 @@ export class ShiftSupervisor {
     const result = await settleHalfDone(wt.path, {
       branch: wt.branchName,
       sources: await this.foreignSourcesOf(s),
-      keepMerge: keepsMainMerge(s.msg),
+      keepMerge: keepsMerge(s.msg),
       shiftId: s.msg.shiftId,
     }).catch((err) => {
       const r: SettleResult = {
@@ -6564,6 +6584,51 @@ export class ShiftSupervisor {
         extraWritableGlobs: extraWritableGlobsOf(msg),
       }) ?? undefined
     );
+  }
+
+  /**
+   * A later game upload this card brings in (`prepare.gameFiles`): its commit is built on the previous upload's commit
+   * and merged into the card branch; a conflict is left for the builder like `aom git update-branch --resolve`. Returns
+   * the rejection code when the step failed (the shift does not start), else null.
+   */
+  private async bringInGameFiles(s: ActiveShift): Promise<string | null> {
+    const { msg } = s;
+    if (msg.kind !== 'card' || !msg.prepare.gameFiles || !s.worktree) return null;
+    const http = this.deps.http;
+    if (!http) return 'internal';
+    const p = msg.prepare.gameFiles;
+    const wt = s.worktree.path;
+    const pathLimited = msg.agent.permissions.allowedTools.includes('edit') && isPathLimitedEdit(msg.agent);
+    const globs = this.scopeGlobsOf(msg) ?? msg.agent.permissions.writableGlobs ?? [];
+    const r = await bringInGameFiles(wt, p, {
+      downloadPart: (n) => http.gameFilesPart(p.versionId, n, msg.shiftId),
+      commitAs: msg.commitAs ?? null,
+      postAs: boundPostAsFor(msg.postAs, msg.worktree?.remoteUrlNormalized, this.deps.appProbe),
+      ...(this.signOffOn(s) ? { signOff: true } : {}),
+      ...(pathLimited
+        ? {
+            scopeCheck: (files: string[]) => {
+              const sc = writeScopeFor(wt, globs, { conflicted: files });
+              return sc.ok ? outsideScope(wt, sc.scope, files) : files;
+            },
+          }
+        : {}),
+      log: (m) => this.log.warn(`${msg.brief.card.ref}: ${m}`),
+    }).catch((err: unknown) => {
+      this.log.warn(
+        `${msg.brief.card.ref}: the new game files could not be brought in: ${String(err).slice(0, 300)}`,
+      );
+      return { ok: false as const, code: 'internal' as const };
+    });
+    if (!r.ok) return r.code;
+    s.gameFiles = r.started;
+    if (!s.mainShas.includes(r.started.commitSha)) s.mainShas.push(r.started.commitSha);
+    if (r.merging) s.inShiftUpdate = { ...r.merging, state: 'merging', source: 'game_files' };
+    if (r.started.result === 'merging')
+      s.gameFilesNote = gameFilesNote(p.kind, r.started.files ?? [], r.outOfScope);
+    this.addProgress(s, 'status', `the new game files: ${r.started.result}`);
+    this.persist(s);
+    return null;
   }
 
   /**
@@ -7656,7 +7721,9 @@ export class ShiftSupervisor {
   private async updateBranchGit(s: ActiveShift, params: Record<string, unknown>): Promise<IpcRpcResponse> {
     const { msg } = s;
     const denied = (error: string): IpcRpcResponse => ({ ok: false, error });
-    const refusal = updateBranchRefusal(msg);
+    // the merge of a later game upload is verified the same way, whether or not the update command is offered
+    const gameFilesVerify = params.mode === 'verify' && s.inShiftUpdate?.source === 'game_files';
+    const refusal = gameFilesVerify ? null : updateBranchRefusal(msg);
     if (refusal) return denied(refusal);
     if (!s.worktree) return denied('this shift has no card worktree');
     const wt = s.worktree;
@@ -7673,8 +7740,20 @@ export class ShiftSupervisor {
         recordMainSha: () => undefined,
         startMainSha: () => target,
       });
-      r = { reply: v.ok ? { ok: true, message: `The merge of origin's ${working} is complete.` } : v };
-      if (v.ok && s.inShiftUpdate && target) {
+      r = {
+        reply: v.ok
+          ? {
+              ok: true,
+              message: gameFilesVerify
+                ? "The merge of the person's new game files is complete."
+                : `The merge of origin's ${working} is complete.`,
+            }
+          : v,
+      };
+      if (v.ok && gameFilesVerify && s.inShiftUpdate) {
+        s.inShiftUpdate = { ...s.inShiftUpdate, state: 'done' };
+        this.persist(s);
+      } else if (v.ok && s.inShiftUpdate && target) {
         s.inShiftUpdate = { ...s.inShiftUpdate, state: 'done' };
         s.baseSha = target;
         await this.recordBaseTips(s, true);
@@ -8146,6 +8225,9 @@ export class ShiftSupervisor {
         BuildHandoffDataSchema.parse(toSend.kind === 'outcome' ? toSend.data : {}).buildEvidence,
       );
       if (problem) return { refused: problem };
+      // the person's new game files must be in the card branch before the builder hands on
+      const held = await gameFilesHandoffRefusal(wt.path, s.gameFiles?.commitSha);
+      if (held) return { refused: held };
     }
     const callStarted = Date.now();
     const callWaitMs = this.deps.handoffCallWaitMs ?? HANDOFF_CALL_WAIT_MS;
@@ -10264,6 +10346,8 @@ export interface InShiftUpdate {
   from: string;
   target: string;
   state: 'merging' | 'done';
+  /** `game_files`: the merge of a later game upload (the card's base does not move with it). */
+  source?: 'game_files';
 }
 
 /**

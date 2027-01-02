@@ -2715,7 +2715,12 @@ export const GameFilesPrepareSchema = z.object({
   /** The stored parts to fetch. */
   parts: z
     .array(
-      z.object({ n: z.number().int().min(1), path: z.string().max(1000), size: z.number().int().min(0), sha256: FILE_SHA256 }),
+      z.object({
+        n: z.number().int().min(1),
+        path: z.string().max(1000),
+        size: z.number().int().min(0),
+        sha256: FILE_SHA256,
+      }),
     )
     .max(2000),
   /** `from` = the path in the upload; `path` = the path in the project, under `game/`. */

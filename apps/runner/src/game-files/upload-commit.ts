@@ -97,9 +97,13 @@ export async function buildUploadCommit(
   if (written.tree === parentTree) return fail('internal', 'nothing-new');
 
   // 5-6. The commit, with the confirm time as its dates, kept at the internal ref.
-  const ct = await git(clone, ['commit-tree', written.tree, '-p', p.parentSha, '-m', UPLOAD_MESSAGES[p.kind]], {
-    env: { ...commitEnv(who), GIT_AUTHOR_DATE: p.at, GIT_COMMITTER_DATE: p.at },
-  });
+  const ct = await git(
+    clone,
+    ['commit-tree', written.tree, '-p', p.parentSha, '-m', UPLOAD_MESSAGES[p.kind]],
+    {
+      env: { ...commitEnv(who), GIT_AUTHOR_DATE: p.at, GIT_COMMITTER_DATE: p.at },
+    },
+  );
   const sha = String(ct.stdout).trim();
   if (ct.exitCode !== 0 || !SHA.test(sha)) return fail('internal', 'commit');
   const up = await git(clone, ['update-ref', ref, sha]);

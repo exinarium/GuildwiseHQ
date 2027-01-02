@@ -352,12 +352,8 @@ async function mergeSourceIn(
         error: `${placeholderStuckReason(opts.what, set.failed)}${notBackText(set.notBack ?? [])}`,
       };
     return withPlaceholdersBack(worktree, set.aside, async (putBack) => {
-      const moved = await moveBranchAt(
-        worktree,
-        branch,
-        head,
-        opts.moveWhy,
-        () => git(worktree, ['merge', '--ff-only', result]),
+      const moved = await moveBranchAt(worktree, branch, head, opts.moveWhy, () =>
+        git(worktree, ['merge', '--ff-only', result]),
       );
       const notBack = putBack();
       if (!moved.ok) {
@@ -426,8 +422,7 @@ async function mergeSourceIn(
     if (outOfScope.length) {
       const undone = await undoMerge(worktree, head);
       const notBack = putBack();
-      if (undone)
-        return { error: `${opts.notUndone}: ${undone}${notBackText(notBack)}` };
+      if (undone) return { error: `${opts.notUndone}: ${undone}${notBackText(notBack)}` };
       return { result: 'aborted_out_of_scope', files, outOfScope, main: mainSha };
     }
     const notBack = putBack();

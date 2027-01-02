@@ -6,7 +6,11 @@ import { execa } from 'execa';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from './harden.ts';
 
 /** Hardened git in `cwd`, never throwing: the caller reads `exitCode`. Bytes go in through stdin only. */
-export const git = (cwd: string, args: string[], opts: { input?: Uint8Array; env?: Record<string, string> } = {}) =>
+export const git = (
+  cwd: string,
+  args: string[],
+  opts: { input?: Uint8Array; env?: Record<string, string> } = {},
+) =>
   execa('git', hardenedGitArgs(args), {
     cwd,
     reject: false,
