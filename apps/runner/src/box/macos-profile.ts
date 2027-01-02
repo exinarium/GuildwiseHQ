@@ -236,6 +236,23 @@ export const MAC_CONTAINER_SOCKET_DIRS: readonly string[] = [
   'Library/Containers/com.docker.docker',
 ];
 
+/**
+ * The folders above the shown paths that lie in a hidden path (a worktree below the hidden runner root): a process in the box
+ * must `lstat` them to resolve the shown path (node, git, `/usr/bin/env`), so they get `file-read-metadata` on the folder itself
+ * only (a literal: nothing else in them is listed or read). In the order found, parents first per shown path, no duplicates.
+ */
+export function hiddenParentsOf(shown: readonly string[], hidden: readonly string[]): string[] {
+  const inHidden = (p: string): boolean => hidden.some((h) => p === h || p.startsWith(`${h}/`));
+  const out = new Set<string>();
+  for (const d of shown) {
+    const up: string[] = [];
+    for (let p = d.slice(0, d.lastIndexOf('/')); p.length > 0; p = p.slice(0, p.lastIndexOf('/')))
+      up.unshift(p);
+    for (const p of up) if (inHidden(p)) out.add(p);
+  }
+  return [...out];
+}
+
 /** The network lines of a run box. */
 function macRunNetworkLines(n: MacRunNetwork): string[] {
   const ip = n.ip === 'host' ? '*:*' : 'localhost:*';
@@ -254,7 +271,8 @@ function macRunNetworkLines(n: MacRunNetwork): string[] {
  * GWP-487: the Seatbelt profile of a path-limited edit session (the architect, the writer) on macOS, the counterpart of the
  * bubblewrap box on Linux (docs/RUNNER.md, "Path-limited edit"). Seatbelt applies the LAST matching rule, so:
  * - reads: the whole filesystem, minus `hiddenReads` and the owner's Claude login and keychains, re-opened for every path the
- *   plan mounts, minus the masked secret files of the reference repositories;
+ *   plan mounts, minus the masked secret files of the reference repositories; the folders above a mounted path that lie in a
+ *   hidden one get metadata reads of the folder itself only (`hiddenParentsOf`), so the mounted path resolves;
  * - writes: the mounts in the order bubblewrap binds them (parents first, by dest length): a `bind` allows, a `ro-bind` or a
  *   mask denies, so a read-only child (a protected git path, the ref fence, the session's own settings) wins over its writable
  *   parent, and a writable scope folder wins over the read-only working folder. Nothing else is writable apart from the
@@ -295,12 +313,25 @@ export function macScopedProfile(i: MacScopedProfileInput): string {
     `(literal ${lit(`${i.home}/.claude.json`)})`,
     `(subpath ${lit(`${i.home}/Library/Keychains`)})`,
   ];
+  const hiddenParents = hiddenParentsOf(shown, [
+    ...i.hiddenReads,
+    `${i.home}/.claude`,
+    `${i.home}/Library/Keychains`,
+  ]);
   const lines = [
     '(version 1)',
     '(deny default)',
     '(allow process-fork)',
     ...(i.execAnywhere
-      ? ['(allow process-exec)', `(deny process-exec ${hidden.join(' ')})`]
+      ? [
+          '(allow process-exec)',
+          `(deny process-exec ${hidden.join(' ')})`,
+          // the shown paths inside a hidden one (a worktree below the runner root) start programs again
+          ...(shown.length ? [`(allow process-exec ${shown.map(target).join(' ')})`] : []),
+          ...(nullMasks.length || dirMasks.length
+            ? [`(deny process-exec ${[literals(nullMasks), subpaths(dirMasks)].filter(Boolean).join(' ')})`]
+            : []),
+        ]
       : [`(allow process-exec ${subpaths([...MAC_SCOPED_EXEC, ...shown])})`]),
     '(allow sysctl-read)',
     '(allow signal (target same-sandbox))',
@@ -308,6 +339,7 @@ export function macScopedProfile(i: MacScopedProfileInput): string {
     '(allow file-read*)',
     `(deny file-read* ${hidden.join(' ')})`,
     ...(shown.length ? [`(allow file-read* ${shown.map(target).join(' ')})`] : []),
+    ...(hiddenParents.length ? [`(allow file-read-metadata ${literals(hiddenParents)})`] : []),
     ...(nullMasks.length || dirMasks.length
       ? [`(deny file-read* ${[literals(nullMasks), subpaths(dirMasks)].filter(Boolean).join(' ')})`]
       : []),

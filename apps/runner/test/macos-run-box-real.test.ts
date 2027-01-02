@@ -28,7 +28,13 @@ function world() {
   mkdirSync(join(home, '.aws'), { recursive: true });
   writeFileSync(join(home, '.ssh', 'id'), 'private key');
   writeFileSync(join(home, '.aws', 'credentials'), 'aws secret');
-  const src = tmp('mrr-src-');
+  // the worktree where the runner really puts it: below the runner root, which the box hides
+  const src = join(root, 'worktrees', 'app');
+  const bin = join(src, 'node_modules', '.bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'hello'), '#!/usr/bin/env node\nconsole.log("hello from " + process.cwd());\n', {
+    mode: 0o755,
+  });
   const logs = tmp('mrr-log-');
   const outside = tmp('mrr-outside-');
   return { root, home, src, logs, outside };
@@ -230,6 +236,21 @@ describe('the macOS run box with the real sandbox-exec (needs a Mac; skipped els
     });
     expect((await capture(l, w.src, 30_000, undefined, spawn)).exitCode).toBe(0);
   });
+
+  macOnly(
+    'M8 real sandbox-exec: a node_modules/.bin script (#!/usr/bin/env node) in a worktree below the runner root runs',
+    async () => {
+      const w = world();
+      const r = await step(
+        manager(w, [dirname(process.execPath)]),
+        w,
+        runEnv(w),
+        `./node_modules/.bin/hello && ${process.execPath} -e "require('fs').lstatSync(process.cwd())"`,
+      );
+      expect(r.log).toContain('hello from');
+      expect(r.code).toBe(0);
+    },
+  );
 
   macOnly(
     'M6 real sandbox-exec: HOME, TMPDIR and os.tmpdir() are the run folders; /tmp is not replaced',

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { probeMacRunBox, SANDBOX_EXEC } from '../src/box/macos-launch.ts';
-import { macScopedProfile } from '../src/box/macos-profile.ts';
+import { hiddenParentsOf, macScopedProfile } from '../src/box/macos-profile.ts';
 import { CI_NO_SANDBOX, CiExecutor, ciNoSandboxText } from '../src/ci/executor.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { MAC_CHECK_NETWORK_WARNING, RunManager, stepFailure } from '../src/runs/manager.ts';
@@ -326,6 +326,14 @@ describe('T5: the run profile (generated from the same SandboxSpec as bubblewrap
     const ex = lines.indexOf('(allow process-exec)');
     expect(ex).toBeGreaterThan(0);
     expect(lines[ex + 1]).toMatch(/^\(deny process-exec .*\.ssh/);
+    // ...and from the worktrees and cache below the hidden runner root (a node_modules/.bin script)
+    expect(lines[ex + 2]).toContain(`(subpath ${JSON.stringify(wt)})`);
+    expect(lines[ex + 2]).toMatch(/^\(allow process-exec /);
+    // the runner root and its worktrees folder resolve (lstat), nothing else in them is read
+    const root = realpathSync(w.root);
+    expect(p).toContain(
+      `(allow file-read-metadata (literal ${JSON.stringify(root)}) (literal ${JSON.stringify(join(root, 'worktrees'))}))`,
+    );
     // the host network, the resolver; container sockets are denied last
     expect(p).toContain('(allow network-outbound (literal "/private/var/run/mDNSResponder"))');
     const last = lines.filter(Boolean).at(-1) as string;
@@ -383,6 +391,50 @@ describe('T5b: the existing profiles are unchanged', () => {
         '(allow network-outbound (literal "/s.sock"))',
         '',
       ].join('\n'),
+    );
+  });
+  it('every scoped profile reads the metadata of the folders above a shown path inside a hidden one, literal only', () => {
+    const p = macScopedProfile({
+      mounts: [
+        { kind: 'bind', dest: '/r/worktrees/a' },
+        { kind: 'bind', dest: '/r/cache' },
+      ],
+      hiddenReads: ['/r'],
+      home: '/h',
+      proxyPort: 4100,
+    });
+    const lines = p.split('\n');
+    const open = lines.indexOf('(allow file-read* (subpath "/r/worktrees/a") (subpath "/r/cache"))');
+    expect(open).toBeGreaterThan(0);
+    expect(lines[open + 1]).toBe('(allow file-read-metadata (literal "/r") (literal "/r/worktrees"))');
+    // no subpath: the runner root's other entries stay unreadable, even their metadata
+    expect(p).not.toMatch(/file-read-metadata \(subpath "\/r/);
+    // no exec change without execAnywhere
+    expect(p).not.toContain('(allow process-exec (subpath "/r/worktrees/a")');
+  });
+  it('hiddenParentsOf: only parents in a hidden path, parents first, no duplicates, no partial-name match', () => {
+    expect(hiddenParentsOf(['/r/w/a', '/r/w/b', '/rx/c', '/o/d'], ['/r', '/rx/c'])).toEqual(['/r', '/r/w']);
+    expect(hiddenParentsOf(['/h/.claude/x/y'], ['/h/.claude'])).toEqual(['/h/.claude', '/h/.claude/x']);
+    expect(hiddenParentsOf(['/a/b'], [])).toEqual([]);
+  });
+  it('execAnywhere: the shown paths start programs again after the hidden exec deny; masks never do', () => {
+    const p = macScopedProfile({
+      mounts: [
+        { kind: 'bind', dest: '/r/worktrees/a' },
+        { kind: 'ro-null', dest: '/r/worktrees/a/.env' },
+        { kind: 'tmpfs', dest: '/r/worktrees/a/secrets' },
+      ],
+      hiddenReads: ['/r'],
+      home: '/h',
+      execAnywhere: true,
+      network: { ip: 'host', unixSocketDirs: [], deniedSockets: [] },
+    });
+    const lines = p.split('\n');
+    const deny = lines.findIndex((l) => l.startsWith('(deny process-exec (subpath "/r")'));
+    expect(lines[deny - 1]).toBe('(allow process-exec)');
+    expect(lines[deny + 1]).toBe('(allow process-exec (subpath "/r/worktrees/a"))');
+    expect(lines[deny + 2]).toBe(
+      '(deny process-exec (literal "/r/worktrees/a/.env") (subpath "/r/worktrees/a/secrets"))',
     );
   });
   it('fails closed with both network rules or with none', () => {
