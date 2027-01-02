@@ -221,6 +221,8 @@ async function endInstance(
     status,
     at,
   ]);
+  // The outside person's contact lives only as long as the run (Send a message steps).
+  await exec(tx, 'DELETE FROM journey_run_contacts WHERE instance_id=$1', [instanceId]);
   await exec(
     tx,
     `UPDATE journey_records SET current_instance_id=NULL, current_step_id=NULL, updated_at=$2

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   type CreateJourneyBody,
   type FormDefinition,
+  FormDefinitionSchema,
   getJourneyStep,
   getJourneyTemplate,
   type JourneyDefinition,
@@ -29,17 +30,67 @@ import {
 
 /** Journeys: the definitions, the shared record and the instances (the runtime that moves them is journey-runtime.ts). */
 
-export async function validationFor(db: Queryable, project: Row, def: JourneyDefinition) {
+/**
+ * The journey's issues for this project. `mail` is the server's outbound mail readiness: a Send a message step cannot go
+ * live without it, nor without the organization's confirmed reply address.
+ */
+export async function validationFor(
+  db: Queryable,
+  project: Row,
+  def: JourneyDefinition,
+  mail: { ready: boolean },
+) {
   const enabled = (await enabledWorkflows(db, project)).map((e) => e.workflowKey);
   const forms = await rows(
     db,
     `SELECT form_id FROM form_publications WHERE org_id=$1 AND status='published'`,
     [project.org_id],
   );
+  const org = await one(
+    db,
+    'SELECT reply_address, reply_address_verified_at FROM organizations WHERE id=$1',
+    [project.org_id],
+  );
   return validateJourney(def, {
     enabledWorkflowKeys: new Set(enabled),
     publishedFormIds: new Set(forms.map((f) => f.form_id as string)),
+    formFields: await messageFormFields(db, project.org_id, def),
+    outboundMail: {
+      ready: mail.ready,
+      replyAddress: !!(org?.reply_address && org.reply_address_verified_at),
+    },
   });
+}
+
+/**
+ * The fields (id and type) of the published version of each form a Send a message step names, so the check knows the
+ * e-mail field to send to is one and the picked answers are short answers. A form that is not published is left out
+ * (its step already gets the form_not_published warning).
+ */
+async function messageFormFields(
+  db: Queryable,
+  orgId: string,
+  def: JourneyDefinition,
+): Promise<Record<string, Array<{ id: string; type: string }>>> {
+  const ids = [
+    ...new Set(def.steps.flatMap((s) => (s.kind === 'send_message' && s.formId ? [s.formId] : []))),
+  ];
+  if (!ids.length) return {};
+  const found = await rows(
+    db,
+    `SELECT p.form_id, v.definition
+       FROM form_publications p
+       JOIN form_versions v ON v.form_id = p.form_id AND v.org_id = p.org_id AND v.version = p.version
+      WHERE p.org_id=$1 AND p.status='published' AND p.form_id = ANY($2::uuid[])`,
+    [orgId, ids],
+  );
+  const out: Record<string, Array<{ id: string; type: string }>> = {};
+  for (const r of found) {
+    const parsed = FormDefinitionSchema.safeParse(r.definition);
+    if (parsed.success)
+      out[r.form_id as string] = parsed.data.fields.map((f) => ({ id: f.id, type: f.type }));
+  }
+  return out;
 }
 
 export function assertAuthor(project: Row): void {
@@ -95,7 +146,7 @@ export async function getJourney(ctx: Ctx, who: Who, id: string, version?: numbe
     currentVersion: journey.current_version,
     canEdit: project.my_role === 'owner',
     definition: def,
-    validation: await validationFor(ctx.pool, project, def),
+    validation: await validationFor(ctx.pool, project, def, ctx.config.journeyMail),
     startedByForms: await startedByForms(ctx.pool, id),
     warnings: await uploadScanWarnings(ctx.pool, id, def),
   };
@@ -187,7 +238,12 @@ export async function createJourneyIn(
   } else def = JourneyDefinitionSchema.parse(body.definition);
   const id = opts.journeyId ?? randomUUID();
   await ctx.store.append([savedEvent(id, project, def, 1, who.userId)], { tx });
-  return { id, version: 1, validation: await validationFor(tx, project, def), project };
+  return {
+    id,
+    version: 1,
+    validation: await validationFor(tx, project, def, ctx.config.journeyMail),
+    project,
+  };
 }
 
 export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
@@ -240,7 +296,7 @@ export async function saveJourney(
     }
     const version = cur.current_version + 1;
     await ctx.store.append([savedEvent(id, project, definition, version, who.userId)], { tx });
-    return { id, version, validation: await validationFor(tx, project, definition) };
+    return { id, version, validation: await validationFor(tx, project, definition, ctx.config.journeyMail) };
   });
 }
 
@@ -378,7 +434,7 @@ export async function startInstanceIn(
   },
 ): Promise<{ id: string; recordId: string }> {
   const { journey, project, def } = a;
-  const v = await validationFor(tx, project, def);
+  const v = await validationFor(tx, project, def, ctx.config.journeyMail);
   if (v.errors.length) throw badRequest('journey_invalid', 'fix the journey before starting it', v.errors);
   const events: AppendInput[] = [];
   const scope = projectScope(project.org_id, project.id);
@@ -510,6 +566,34 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
     [id],
   );
   const rec = await getRecord(ctx, who, inst.record_id);
+  // Send a message steps: what happened to the message, with the masked address and the relay's codes only.
+  const messages = await rows(
+    ctx.pool,
+    `SELECT m.visit, m.mode, m.status, m.hold_reason, m.fail_reason, m.masked_to, m.smtp_code, m.smtp_status,
+            m.approved_at, m.finished_at, m.created_at, a.display_name AS approved_by_name, s.display_name AS stopped_by_name
+       FROM journey_messages m
+       LEFT JOIN users a ON a.id=m.approved_by
+       LEFT JOIN users s ON s.id=m.stopped_by
+      WHERE m.instance_id=$1 ORDER BY m.created_at`,
+    [id],
+  );
+  const messageOf = (visit: number) => {
+    const m = messages.filter((x) => x.visit === visit).at(-1);
+    if (!m) return null;
+    return {
+      mode: m.mode as 'review' | 'automatic',
+      status: m.status as string,
+      holdReason: (m.hold_reason as string | null) ?? null,
+      failReason: (m.fail_reason as string | null) ?? null,
+      maskedTo: (m.masked_to as string | null) ?? null,
+      smtpCode: (m.smtp_code as number | null) ?? null,
+      smtpStatus: (m.smtp_status as string | null) ?? null,
+      approvedBy: (m.approved_by_name as string | null) ?? null,
+      approvedAt: iso(m.approved_at),
+      stoppedBy: (m.stopped_by_name as string | null) ?? null,
+      at: iso(m.finished_at ?? m.created_at),
+    };
+  };
   return {
     id,
     projectId: inst.project_id,
@@ -544,6 +628,7 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
         (r.status === 'cancelled' && def.steps.find((s) => s.id === r.step_id)?.kind === 'pr_review'),
       // redacted when it was written (advanceIn); null for a step that failed before the reason was stored
       failureReason: r.failure_reason ?? null,
+      message: messageOf(r.visit),
     })),
   };
 }

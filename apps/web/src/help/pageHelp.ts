@@ -27,6 +27,7 @@ export const NO_PAGE_HELP = [
   '/forgot-password',
   '/reset-password/:token',
   '/recover-2fa',
+  '/confirm-reply-address',
   '/pair',
   // old addresses of the Computers page: redirects
   '/workstations',

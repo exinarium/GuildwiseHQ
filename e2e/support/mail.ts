@@ -37,6 +37,14 @@ export interface Mail {
   text: string;
 }
 
+export interface MailDetail extends Mail {
+  html: string;
+  fromName: string;
+  fromAddress: string;
+  replyTo: string[];
+  raw: string;
+}
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** True when `text` links to `baseUrl` itself (not to a longer port such as :43210 for :4321). */
@@ -131,6 +139,30 @@ export function mailbox(run: MailRun) {
         .filter((m) => !otherRunsMail(m.text, run.baseUrl, run.port))
         .map((m) => ({ subject: m.subject, text: m.text }));
     },
+    /** This run's messages to `to` with sender, Reply-To, raw headers and HTML part (no waiting), newest first. */
+    async runMailDetail(to: string): Promise<MailDetail[]> {
+      const out: MailDetail[] = [];
+      for (const m of await messages(to)) {
+        if (otherRunsMail(m.text, run.baseUrl, run.port)) continue;
+        const d = await json<{
+          From?: { Name: string; Address: string };
+          ReplyTo?: { Name: string; Address: string }[];
+          HTML?: string;
+          Text?: string;
+        }>(`${run.api}/api/v1/message/${encodeURIComponent(m.id)}`);
+        const raw = await f(`${run.api}/api/v1/message/${encodeURIComponent(m.id)}/raw`);
+        out.push({
+          subject: m.subject,
+          text: d.Text ?? m.text,
+          html: d.HTML ?? '',
+          fromName: d.From?.Name ?? '',
+          fromAddress: d.From?.Address ?? '',
+          replyTo: (d.ReplyTo ?? []).map((r) => r.Address),
+          raw: raw.ok ? await raw.text() : '',
+        });
+      }
+      return out;
+    },
     /** Deletes this run's messages to `to`, by their IDs. Never touches another run's mail. */
     async deleteMailFor(to: string): Promise<void> {
       const ids = (await messages(to)).map((m) => m.id);
@@ -146,7 +178,7 @@ export function mailbox(run: MailRun) {
 }
 
 const own = mailbox({ api: MAILPIT_API, tag: MAIL_TAG, baseUrl: BASE_URL, port: PORT });
-export const { waitForMail, waitForMailMatching, runMail, deleteMailFor } = own;
+export const { waitForMail, waitForMailMatching, runMail, runMailDetail, deleteMailFor } = own;
 
 /** True when the text links to another concurrent run's server (a local port that is not ours) and not to ours. */
 export function isOtherRunsMail(text: string): boolean {

@@ -674,6 +674,30 @@ A form published from the forms builder is open to anyone with its address (`htt
 | `AOM_FORMS_IP_SUBMITS_PER_HOUR`, `AOM_FORMS_IP_SUBMIT_BURST` | `10`, `5` | Submissions started per client address. |
 | `AOM_FORMS_FORM_SUBMITS_PER_MIN`, `AOM_FORMS_FORM_SUBMIT_BURST` | `60`, `30` | Submissions started per form, whatever the address. |
 
+### Messages to people outside (Send a message steps)
+
+A journey started from a public form can send one e-mail to the person who filled it in (a **Send a message** step). The address comes only from an e-mail field of that form; it is kept encrypted on the run with `AOM_SECRET_KEY` and deleted when the run ends. It uses the same SMTP relay as the rest of the server and no other service.
+
+- **Mail set up.** The step can go live only when `AOM_SMTP_URL` and `AOM_MAIL_FROM` are set (a plain address such as `Acme <noreply@mail.example.com>`). Without them the journey designer shows "Outbound mail is not set up on this server" on the step and refuses go-live. This is the same on a self-hosted and the hosted server.
+- **Sender domain.** The From address stays the server's `AOM_MAIL_FROM`; the organization's name is shown as the sender name and its own confirmed reply address is the Reply-To. Use a domain you control for `AOM_MAIL_FROM` and publish for it, at your DNS provider:
+  - **SPF**: a TXT record that allows your relay, for example `v=spf1 include:<your relay's SPF domain> -all`.
+  - **DKIM**: the signing key your relay gives you, as the TXT record it names; most relays sign for you once it is published.
+  - **DMARC**: start with `v=DMARC1; p=none; rua=mailto:<you>` and tighten it once reports are clean.
+  Without them many mailboxes put the messages in spam. A relay you already pay for or run yourself is enough; nothing else is needed.
+- **Reply address.** Each organization's Owner or an Admin sets it under **Settings > Organization > General**; it counts once the link mailed to it is opened. A journey with a Send a message step cannot go live without it.
+- **Hosted server.** Set `AOM_JOURNEY_MAIL_SERVER_PER_HOUR` to cap all organizations together, and watch the relay's bounce and complaint reports.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AOM_JOURNEY_MAIL` | `true` | `false` turns Send a message steps off on this server (go-live is refused as if mail were not set up). |
+| `AOM_JOURNEY_MAIL_PER_RUN` | `5` | Most messages one run may send. |
+| `AOM_JOURNEY_MAIL_PER_JOURNEY_HOUR` | `20` | Most messages one journey may send in an hour; more wait for the next hour. |
+| `AOM_JOURNEY_MAIL_PER_ORG_DAY` | `100` | Most messages one organization may send in a day. |
+| `AOM_JOURNEY_MAIL_SERVER_PER_HOUR` | `0` | Most messages the whole server may send in an hour; `0` is no cap. |
+| `AOM_JOURNEY_CONTACT_STUCK_DAYS` | `30` | The stored address of a run that has not moved for this many days is deleted. |
+
+Reaching a limit sends nothing and puts one notice on the Desk for that limit and window. A message is never sent twice: it is claimed before it is handed to the relay, and a send whose result is unknown after a restart is marked unknown, not sent again.
+
 ### Analytics on public pages
 
 The core sends no analytics: a self-hosted install loads no third-party script and ships no Measurement ID. The

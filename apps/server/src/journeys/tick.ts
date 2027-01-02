@@ -1,6 +1,7 @@
 import type { Ctx } from '../context.ts';
 import { rows } from '../db/sql.ts';
 import { enterServerStep } from './enter.ts';
+import { sendDueMessages, settleStaleSending, sweepJourneyContacts } from './messages.ts';
 import { settleJourneyReviewSteps } from './pr-review-step.ts';
 import { fireDueWaits, resolveFormWait } from './waits.ts';
 import { callDue } from './webhook-calls.ts';
@@ -28,6 +29,7 @@ export async function journeyTick(ctx: Ctx, only?: { projectId: string }): Promi
         AND NOT EXISTS (SELECT 1 FROM journey_waits w WHERE w.instance_id = r.instance_id AND w.visit = r.visit)
         AND NOT EXISTS (SELECT 1 FROM journey_webhook_calls c WHERE c.instance_id = r.instance_id AND c.visit = r.visit)
         AND NOT EXISTS (SELECT 1 FROM pr_review_step_waits q WHERE q.instance_id = r.instance_id AND q.visit = r.visit)
+        AND NOT EXISTS (SELECT 1 FROM journey_messages m WHERE m.instance_id = r.instance_id AND m.visit = r.visit)
       ORDER BY r.entered_at LIMIT 100`,
     [pid],
   );
@@ -45,6 +47,9 @@ export async function journeyTick(ctx: Ctx, only?: { projectId: string }): Promi
   for (const f of forms) await attempt(`form:${f.id}`, () => resolveFormWait(ctx, f.id));
   await attempt('due waits', () => fireDueWaits(ctx, pid));
   await attempt('due calls', () => callDue(ctx, pid));
+  await attempt('stale messages', () => settleStaleSending(ctx, pid));
+  await attempt('due messages', () => sendDueMessages(ctx, pid));
   await attempt('review steps', () => settleJourneyReviewSteps(ctx, pid));
+  if (!pid) await attempt('stored contacts', () => sweepJourneyContacts(ctx));
   return n;
 }

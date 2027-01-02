@@ -35,6 +35,7 @@ describe('step kinds', () => {
     expect(JourneyStepSchema.options.map((o) => o.shape.kind.value).sort()).toEqual([
       'gate',
       'pr_review',
+      'send_message',
       'wait',
       'webhook_call',
       'workflow',
@@ -245,6 +246,20 @@ describe('checkAppDraft', () => {
         id: 's9',
         label: 'Review',
         source: { from: 'previous_card' },
+      });
+      return d;
+    },
+    /cannot use/,
+  );
+  bad(
+    'a send_message step (the owner adds it in the designer)',
+    (d) => {
+      (d.journey.steps as unknown[]).push({
+        kind: 'send_message',
+        id: 's9',
+        label: 'Message',
+        subject: 'Hi',
+        body: 'Hello',
       });
       return d;
     },

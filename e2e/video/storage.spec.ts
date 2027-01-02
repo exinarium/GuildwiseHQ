@@ -66,14 +66,14 @@ test('record the storage video', async ({ browser }) => {
     await pause(600);
     await add.getByLabel('Type').selectOption('local');
     await type(page, add.getByLabel('Display name'), 'Client documents', 90);
-    await expect(add.getByLabel('Workstation')).toHaveValue(workstationId);
+    await expect(add.getByLabel('Computer')).toHaveValue(workstationId);
     await pause(800);
     await click(page, page.getByTestId('storage-add-next'));
   });
   const dialog = page.getByTestId('storage-connect-dialog');
   await narrate('c2-b', async () => {
     await expect(dialog).toBeVisible();
-    await type(page, dialog.getByLabel('Folder on the workstation'), FOLDER, 40);
+    await type(page, dialog.getByLabel('Folder on the computer'), FOLDER, 40);
     await expect(page.getByTestId('storage-seal-connect')).toBeEnabled();
     await click(page, page.getByTestId('storage-seal-connect'));
     await expect(dialog).toBeHidden({ timeout: 30_000 });

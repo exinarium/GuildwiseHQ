@@ -300,6 +300,7 @@ export const PROJECTION_TABLES = [
   'journey_waits',
   'form_submission_openings',
   'journey_webhook_calls',
+  'journey_messages',
   'journey_hook_triggers',
   'owner_pending_timers',
   'pr_size_exceptions',

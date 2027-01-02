@@ -1555,15 +1555,19 @@ export function publicFormRoutes(
               { tx },
             );
             // What this submission starts (a journey run or a card) is queued in this same transaction: exactly once.
-            const queued = await queueFormStartIn(tx, {
-              orgId: pub.orgId,
-              formId: pub.formId,
-              version: pub.version,
-              submissionId: sid,
-              linkId: (row.link_id as string | null) ?? null,
-              sessionNonce: (row.session_nonce as string | null) ?? null,
-              at: ctx.clock.now(),
-            });
+            const queued = await queueFormStartIn(
+              tx,
+              {
+                orgId: pub.orgId,
+                formId: pub.formId,
+                version: pub.version,
+                submissionId: sid,
+                linkId: (row.link_id as string | null) ?? null,
+                sessionNonce: (row.session_nonce as string | null) ?? null,
+                at: ctx.clock.now(),
+              },
+              { ctx, answers: body.data.answers as Record<string, unknown> },
+            );
             if (queued)
               afterCommit(tx, () => {
                 void processFormStart(ctx, sid).catch((err) =>

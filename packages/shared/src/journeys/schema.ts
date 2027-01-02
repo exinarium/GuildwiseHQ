@@ -5,6 +5,7 @@ export const JourneyRecordTypeSchema = z.enum(RECORD_TYPES);
 export type JourneyRecordType = z.infer<typeof JourneyRecordTypeSchema>;
 
 import { Position, StepIdSchema } from './step-base.ts';
+import { type JourneySendMessageStep, JourneySendMessageStepSchema } from './steps-message.ts';
 import {
   type JourneyGateStep,
   JourneyGateStepSchema,
@@ -55,13 +56,15 @@ export const JourneyStepSchema = z.discriminatedUnion('kind', [
   JourneyGateStepSchema,
   JourneyWebhookCallStepSchema,
   JourneyPrReviewStepSchema,
+  JourneySendMessageStepSchema,
 ]);
 export type JourneyStep =
   | WorkflowStep
   | JourneyWaitStep
   | JourneyGateStep
   | JourneyWebhookCallStep
-  | JourneyPrReviewStep;
+  | JourneyPrReviewStep
+  | JourneySendMessageStep;
 export const JourneyHandoffSchema = z.object({
   id: StepIdSchema,
   from: StepIdSchema,

@@ -3,18 +3,30 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import { useDecideGate, useWaitAction } from '../api/queries/journeys.ts';
+import { MessageReview } from './journeys/MessageReview.tsx';
 import { SubmissionPanel } from './journeys/SubmissionPanel.tsx';
 import { Button, TextArea, useToast } from './ui.tsx';
 
-export const JOURNEY_DESK_SUBKINDS = ['journey_gate', 'journey_wait_escalated', 'journey_wait_link'] as const;
+export const JOURNEY_DESK_SUBKINDS = [
+  'journey_gate',
+  'journey_wait_escalated',
+  'journey_wait_link',
+  'journey_message_review',
+] as const;
 export const isJourneyDeskSubkind = (s: string | null | undefined): boolean =>
   !!s && (JOURNEY_DESK_SUBKINDS as readonly string[]).includes(s);
 
 /**
  * The desk item of a journey gate (approve or reject), of a wait that timed out (extend, continue, cancel) and of a
- * client link to pass on (the link, resend, done). The ids come from the item's data; the page of the instance has the rest.
+ * client link to pass on (the link, resend, done) and of a message to read and send. The ids come from the item's data; the
+ * page of the instance has the rest.
  */
 export function JourneyDeskItem({ item }: { item: DeskItemDto }) {
+  if (item.subkind === 'journey_message_review') return <MessageReview item={item} />;
+  return <WaitDeskItem item={item} />;
+}
+
+function WaitDeskItem({ item }: { item: DeskItemDto }) {
   const toast = useToast();
   const decide = useDecideGate();
   const act = useWaitAction();

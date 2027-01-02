@@ -69,6 +69,9 @@ const openNotices = async (formId: string, cause: string) =>
   (await q(`SELECT * FROM desk_items WHERE subject_key=$1 AND status='open'`, [
     `form-start:${formId}:${cause}`,
   ])) as any[];
+/** The notice of a held start is raised just after the hold is committed: wait for it, then count. */
+const expectOneNotice = (formId: string, cause: string) =>
+  expect.poll(async () => (await openNotices(formId, cause)).length, { timeout: 15_000 }).toBe(1);
 
 const solvePow = (session: string, bits: number): string => {
   for (let n = 0; ; n++) {
@@ -577,7 +580,7 @@ test('the hourly limit: past it the answers are kept, nothing more starts, one D
   const kept = await q(`SELECT status FROM form_submissions WHERE form_id=$1`, [formId]);
   expect(kept).toHaveLength(total);
   expect(kept.every((r: any) => r.status === 'complete')).toBe(true);
-  expect(await openNotices(formId, 'limit')).toHaveLength(1);
+  await expectOneNotice(formId, 'limit');
 
   await page.goto(`/forms/${formId}?tab=share`);
   await expect(page.getByTestId('form-start-held')).toContainText('2 submissions are waiting');
@@ -605,7 +608,7 @@ test('the member who set the link may no longer: the answers are kept, nothing s
   }
   expect((await startsOf(formId)).map((r) => r.hold_cause)).toEqual(['setter_left', 'setter_left']);
   expect(await instancesOf(j)).toHaveLength(0);
-  expect(await openNotices(formId, 'setter_left')).toHaveLength(1);
+  await expectOneNotice(formId, 'setter_left');
   expect(
     (await q(`SELECT status FROM form_submissions WHERE form_id=$1`, [formId])).map((r: any) => r.status),
   ).toEqual(['complete', 'complete']);
@@ -622,7 +625,7 @@ test('a journey that is switched off: the answers are kept, nothing starts, one 
   expect((await settled(s.sid)).status).toBe('held');
   expect((await startsOf(formId))[0].hold_cause).toBe('target_off');
   expect(await instancesOf(j)).toHaveLength(0);
-  expect(await openNotices(formId, 'target_off')).toHaveLength(1);
+  await expectOneNotice(formId, 'target_off');
   await pub.dispose();
 });
 

@@ -50,6 +50,9 @@ export function StartedByForms({ forms }: { forms: Array<{ formId: string; title
   );
 }
 
+/** Issues only the server knows (its outbound mail setup, the organization's reply address). */
+const SERVER_MAIL_ISSUES = new Set(['mail_not_configured', 'no_reply_address']);
+
 /** The journey designer: steps in order (Move up and Move down work on touch), handoffs per step, save and reopen. */
 export function JourneyDesigner() {
   const { id } = useParams();
@@ -80,11 +83,16 @@ export function JourneyDesigner() {
         .map((s) => ({ key: s.key, name: s.name })),
     [slash.data],
   );
-  const issues = useMemo(
-    () =>
-      def ? validateJourney(def, wfs.data ? { enabledWorkflowKeys: workflows.map((w) => w.key) } : {}) : null,
-    [def, wfs.data, workflows],
-  );
+  const issues = useMemo(() => {
+    if (!def) return null;
+    const local = validateJourney(def, wfs.data ? { enabledWorkflowKeys: workflows.map((w) => w.key) } : {});
+    // outbound mail and the reply address are server facts: keep the server's issues for steps still in the draft
+    const sendSteps = new Set(def.steps.filter((s) => s.kind === 'send_message').map((s) => s.id));
+    const serverOnly = (q.data?.validation?.errors ?? []).filter(
+      (i) => SERVER_MAIL_ISSUES.has(i.code) && !!i.stepId && sendSteps.has(i.stepId),
+    );
+    return { ...local, errors: [...local.errors, ...serverOnly] };
+  }, [def, wfs.data, workflows, q.data]);
 
   if (q.isLoading || !def) return q.error ? <ErrorBox error={q.error} /> : <PageSkeleton />;
   const canEdit = q.data?.canEdit ?? false;
@@ -233,6 +241,9 @@ export function JourneyDesigner() {
           </Button>
           <Button variant="secondary" onClick={() => edit(addStep(def, 'pr_review', 'Review on GitHub'))}>
             Add a review on GitHub
+          </Button>
+          <Button variant="secondary" onClick={() => edit(addStep(def, 'send_message', 'Send a message'))}>
+            Add a message to the person who filled in the form
           </Button>
         </div>
       )}

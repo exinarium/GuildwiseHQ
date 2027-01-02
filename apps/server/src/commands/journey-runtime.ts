@@ -7,6 +7,7 @@ import {
   getJourneyStep,
   type JourneyDefinition,
   JourneyDefinitionSchema,
+  type JourneyStep,
   MAX_INSTANCE_VISITS,
   MAX_STEP_VISITS,
   nextMove,
@@ -22,6 +23,7 @@ import { type Tx, withAppendTx } from '../db/tx.ts';
 import { conflict, HttpError } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { cancelWaitsIn } from '../journeys/cancel-waits.ts';
+import { stopMessagesIn } from '../journeys/messages.ts';
 import { endWaitSideEffects } from '../journeys/wait-effects.ts';
 import { createCardIn, workflowView } from './cards.ts';
 import { cardMessage, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
@@ -50,6 +52,8 @@ export const REASON: Record<Refusal, string> = {
   invalid_mapping: 'the card could not be filled in',
   visit_limit: 'the step ran too many times',
   not_published: 'the form of the step is not published',
+  mail_not_configured: 'this server cannot send mail to people outside yet',
+  no_reply_address: "the organization's reply address is not set and confirmed",
 };
 
 export async function loadDefinition(
@@ -65,10 +69,7 @@ export async function loadDefinition(
   return JourneyDefinitionSchema.parse(r.definition);
 }
 
-export const kindOf = (
-  def: JourneyDefinition,
-  stepId: string,
-): 'workflow' | 'wait' | 'gate' | 'webhook_call' | 'pr_review' =>
+export const kindOf = (def: JourneyDefinition, stepId: string): JourneyStep['kind'] =>
   getJourneyStep(def, stepId)?.kind ?? 'workflow';
 
 export function alert(inst: Row, title: string, body: string): { deskItemId: string; event: AppendInput } {
@@ -513,6 +514,7 @@ export async function cancelInstanceIn(
 ): Promise<boolean> {
   if (inst.status === 'completed' || inst.status === 'cancelled') return false;
   await cancelWaitsIn(tx, ctx, inst, reason);
+  await stopMessagesIn(tx, ctx, inst);
   const events: AppendInput[] = [
     {
       streamId: streamId.journeyInstance(inst.id),

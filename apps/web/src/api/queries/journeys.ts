@@ -87,9 +87,25 @@ export interface InstanceView {
     failed?: boolean;
     /** Why it failed, redacted by the server; null when no reason was stored (a step that failed before it was). */
     failureReason?: string | null;
+    /** The message of a Send a message step: what became of it, the address masked; absent from an older server. */
+    message?: InstanceMessage | null;
   }>;
   /** The journey needs the virus check but a storage of its forms has it off; absent from an older server. */
   warnings?: JourneyWarning[];
+}
+export interface InstanceMessage {
+  mode: 'review' | 'automatic';
+  /** review, queued, held, sending, sent, refused, failed, stopped or unknown. */
+  status: string;
+  holdReason: string | null;
+  failReason: string | null;
+  maskedTo: string | null;
+  smtpCode: number | null;
+  smtpStatus: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  stoppedBy: string | null;
+  at: string | null;
 }
 export type { JourneyIssue };
 
@@ -331,3 +347,59 @@ export const useSubmissionOpenings = (instanceId: string | undefined, enabled = 
     enabled: !!instanceId && enabled,
     retry: false,
   });
+
+// ---------------------------------------------------------------------------- Send a message steps
+
+/** A message of a Send a message step as its reviewer sees it; the preview is rendered on request by the server. */
+export interface JourneyMessageView {
+  id: string;
+  status: string;
+  mode: 'review' | 'automatic';
+  stepId: string;
+  stepLabel?: string;
+  maskedTo: string | null;
+  approvedBy: string | null;
+  result: { smtpCode: number; smtpStatus: string | null } | null;
+  canDecide?: boolean;
+  /** Why the message cannot be sent (the run's address is gone, ...). */
+  problem?: string;
+  preview?: {
+    fromName: string;
+    replyTo: string;
+    subject: string;
+    text: string;
+    /** The step's one fixed https link, with the label the mail shows next to it. */
+    link: { url: string; label: string } | null;
+    contentHash: string;
+  } | null;
+}
+
+const messageKey = (id: string) => ['journey-message', id] as const;
+
+export const useJourneyMessage = (id: string | undefined) =>
+  useQuery({
+    enabled: !!id,
+    queryKey: messageKey(id ?? ''),
+    // the preview holds answers of the person outside: never keep it after the item is closed
+    gcTime: 0,
+    queryFn: () => get<JourneyMessageView>(`/journey-messages/${id}`),
+  });
+
+function useMessageAction<V>(id: string, fn: (v: V) => Promise<JourneyMessageView>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: messageKey(id) });
+      void qc.invalidateQueries({ queryKey: ['desk'] });
+    },
+  });
+}
+
+/** Sends the message the person read: the content hash makes the server refuse a message that changed since. */
+export const useSendJourneyMessage = (id: string) =>
+  useMessageAction(id, (v: { contentHash: string }) =>
+    post<JourneyMessageView>(`/journey-messages/${id}/send`, v),
+  );
+export const useStopJourneyMessage = (id: string) =>
+  useMessageAction(id, () => post<JourneyMessageView>(`/journey-messages/${id}/stop`, {}));

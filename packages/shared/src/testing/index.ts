@@ -139,6 +139,12 @@ export const DESK_SUBKIND = {
   journeyStepRefused: 'journey_step_refused',
   /** A journey gate waits for an approver (a question). */
   journeyGate: 'journey_gate',
+  /** A Send a message step waits for a person to read the message and send it (a question). */
+  journeyMessageReview: 'journey_message_review',
+  /** Send a message steps reached a limit; one per limit and window (a notice). */
+  journeyMessageLimit: 'journey_message_limit',
+  /** The server stopped while it was sending a message: it may have gone out and is not sent again (an alert). */
+  journeyMessageUnknown: 'journey_message_unknown',
   /** A journey wait timed out and asks what to do (a question). */
   journeyWaitEscalated: 'journey_wait_escalated',
   /** A journey wait has a personal form link to pass on (a task). */

@@ -208,6 +208,8 @@ export const DeskItemDtoSchema = z.object({
       instanceId: z.string().optional(),
       recordId: z.string().optional(),
       stepId: z.string().optional(),
+      /** `journey_message_review`: the message the Desk loads, sends or stops (an id only, never the address or text). */
+      messageId: z.string().optional(),
       /** easy-runner-setup (`workstation_local_step`): the copy-paste command and the step kind for its sentence. */
       command: z.string().max(900).optional(),
       stepKind: z.string().max(60).optional(),
