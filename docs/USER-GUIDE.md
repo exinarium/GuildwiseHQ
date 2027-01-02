@@ -672,7 +672,8 @@ for tests did not download." or "The Go was not installed.") and its buttons:
   on. Only these two can be skipped; agents ask for a missing tool on your Desk when they need it, and you can start a
   test copy from the project later. The other steps (project, repository, starter, first version, team, hand-over)
   cannot be skipped: fix what the message says, then **Try again**.
-- **Ask Atlas to look** sends the failure to the DevOps engineer on that computer; you get a Desk note.
+- **Ask … to look** (the button names the DevOps engineer on that computer) sends the failure to them; you get a Desk
+  note. Without a DevOps engineer on that computer the button is not shown.
 
 When all eight lines are done (or skipped), the page shows **{name} is running** with the code, what it is built with,
 the team and the tools installed, and **Open the project**. The Home card goes away.
@@ -696,7 +697,7 @@ installer and SSH keys are unchanged.
 ### 3.6a Bring in existing code
 
 **I already have code.** On `/new`, pick the **I already have code** tile instead of writing a sentence. Choose a
-repository (a clone that is already on your computer, or a pasted git address). Atlas, the DevOps engineer on your computer, reads it: the file names to three folders deep and only the files
+repository (a clone that is already on your computer, or a pasted git address). The DevOps engineer on your computer reads it: the file names to three folders deep and only the files
 the stack catalogue's rules look at (manifests such as `package.json`, `requirements.txt`, `pyproject.toml`, `Gemfile`,
 `composer.json`, `go.mod`, and version files such as `.nvmrc`). A pasted address is
 cloned into a temporary folder on your computer (latest version only) and removed again. The server never calls an AI for
@@ -708,7 +709,7 @@ The result opens the same plan screen as a project from one sentence. **Built wi
 rule recognises (also one with only a Dockerfile or an end-to-end test setup) is said to be unrecognised: **Built with**
 stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read (not found, no access,
 empty, the folder is gone, the computer is offline or its Guildwise app is too old, or getting the code stopped) you see
-**Atlas could not read** it with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
+that the DevOps engineer (by name) **could not read** it, with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
 
 ### 3.7 Create your first card (2 minutes)
 

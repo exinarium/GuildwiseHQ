@@ -172,14 +172,14 @@ describe('words', () => {
     const t = failureText('created_not_added', { repoFullName: 'acme/shop' }, s, 'Studio');
     expect(t).toEqual({
       title: 'acme/shop exists, but Guildwise could not add it to the project.',
-      body: 'Try again: it is safe and does not make a second repository. If it happens again, ask Atlas to look.',
+      body: 'Try again: it is safe and does not make a second repository. If it happens again, ask the DevOps engineer to look.',
     });
     expect(`${t.title} ${t.body}`).not.toMatch(/was not created|Nothing was changed/);
   });
   it('a refusal before anything was made keeps its words', () => {
     expect(failureText('create_refused', { repoFullName: 'acme/shop' }, s, 'Studio')).toEqual({
       title: 'acme/shop was not created.',
-      body: 'Nothing was changed. Try again, or ask Atlas to look.',
+      body: 'Nothing was changed. Try again, or ask the DevOps engineer to look.',
     });
   });
   it('the download failure follows np-07, with and without percent', () => {

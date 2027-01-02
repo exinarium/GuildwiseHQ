@@ -228,7 +228,7 @@ export function failureText(
     case 'created_not_added':
       return {
         title: `${repo || 'The repository'} exists, but Guildwise could not add it to the project.`,
-        body: 'Try again: it is safe and does not make a second repository. If it happens again, ask Atlas to look.',
+        body: `Try again: it is safe and does not make a second repository. If it happens again, ask ${devops} to look.`,
       };
     case 'starter_failed':
     case 'starter_timeout': {

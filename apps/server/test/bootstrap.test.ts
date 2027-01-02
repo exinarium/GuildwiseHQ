@@ -254,13 +254,14 @@ describe('bootstrap job', () => {
       code: 'create_refused',
       facts: { repoFullName: 'acme/refuse' },
     });
-    const step = (await job(jobId)).steps.find((s) => s.key === 'repository')!;
+    const j = await job(jobId);
+    const step = j.steps.find((s) => s.key === 'repository')!;
     expect(step.state).toBe('failed');
     expect(step.lastError?.code).toBe('create_refused');
     expect(step.error).toEqual({
       code: 'create_refused',
       title: 'acme/refuse was not created.',
-      body: 'Nothing was changed. Try again, or ask Atlas to look.',
+      body: `Nothing was changed. Try again, or ask ${j.devopsName ?? 'the DevOps engineer'} to look.`,
     });
   });
 

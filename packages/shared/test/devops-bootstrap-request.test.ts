@@ -137,6 +137,13 @@ describe('the DevOps engineer by name', () => {
       tools: [],
     } as never;
     expect(failureText('clone_failed', {}, spec, 'Desk', 'Forge').body).toContain('ask Forge to look');
+    const notAdded = failureText('created_not_added', {}, spec, 'Desk', 'Forge').body;
+    expect(notAdded).toBe(
+      'Try again: it is safe and does not make a second repository. If it happens again, ask Forge to look.',
+    );
+    expect(failureText('created_not_added', {}, spec, 'Desk').body).toContain(
+      'ask the DevOps engineer to look',
+    );
     expect(failureText('start_failed', {}, spec, 'Desk').body).toBe(
       'The DevOps engineer can look at why; the team can work without it.',
     );

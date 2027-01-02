@@ -68,6 +68,8 @@ Base: `release/guildwise2.0` at 24a4b163b. Out of scope: why the repository step
 | 26 | apps/web/src/help/articles/bring-in-existing-code.md:3,12,18,24,26,30 | "Atlas reads…", "Atlas, the DevOps engineer on your computer,…", heading "When Atlas does not recognise it" | "The DevOps engineer reads…", "When the DevOps engineer does not recognise it" (**keep the `{#not-recognised}` anchor**) |
 | 27 | apps/server/src/assistant/pack/index.md:159, topics/bring-in-existing-code.md:2-7 | generated from #26 | regenerate: `pnpm --filter @aom/server assistant:pack` (do not hand-edit; `assistant:pack --check` must pass) |
 | 28 | apps/web/src/whats-new/entries/2026-12-17-bring-in-existing-code.md:7 | "Atlas reads it on your computer…" | "The DevOps engineer reads it…" (shown in the app's What's new, so it is user-visible) |
+| 29b | packages/shared/src/bootstrap/words.ts:231 `failureText` case `created_not_added` (came in with the base after the first build) | "…If it happens again, ask Atlas to look." | `ask ${devops} to look` |
+| 30 | docs/USER-GUIDE.md:675, 699, 711 | "**Ask Atlas to look**", "Atlas, the DevOps engineer on your computer, reads it", "**Atlas could not read**" | "**Ask … to look** (the button names your DevOps engineer)", "The DevOps engineer on your computer reads it", "**… could not read**" |
 | 29 | packages/shared/src/crews/index.ts:59 `CREW_ROLE_LINES.devops.name: 'Atlas'` | no reader (grep) | remove the field |
 | — | apps/server/src/commands/devops.ts:81 `DEVOPS_NAMES` | hiring list | **stays** (allowed exception) |
 | — | apps/server/src/routes/bootstrap.ts, apps/web/src/api/queries/bootstrap.ts | identifiers and the `/ask-atlas` path | may stay (R9) |
