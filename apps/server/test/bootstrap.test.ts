@@ -387,7 +387,10 @@ describe('bootstrap job', () => {
     expect(await n('SELECT count(*)::int AS n FROM projects WHERE id=$1')).toBe(1);
     expect(await n('SELECT count(*)::int AS n FROM project_repos WHERE project_id=$1')).toBe(1);
     const agentsAfter = (await qa('SELECT count(*)::int AS n FROM agents'))[0].n;
-    expect(agentsAfter - agentsBefore).toBe(j.ready?.crewNames.length);
+    // people already in the organization with time to spare join the project; only the rest are new
+    const [crewStep] = await qa(`SELECT facts FROM bootstrap_steps WHERE job_id=$1 AND step='crew'`, [jobId]);
+    const reused = (crewStep.facts?.reusedAgentIds ?? []).length;
+    expect(agentsAfter - agentsBefore).toBe((j.ready?.crewNames.length ?? 0) - reused);
     expect(await n('SELECT count(*)::int AS n FROM cards WHERE project_id=$1')).toBe(2);
   });
 
