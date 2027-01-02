@@ -8225,9 +8225,6 @@ export class ShiftSupervisor {
         BuildHandoffDataSchema.parse(toSend.kind === 'outcome' ? toSend.data : {}).buildEvidence,
       );
       if (problem) return { refused: problem };
-      // the person's new game files must be in the card branch before the builder hands on
-      const held = await gameFilesHandoffRefusal(wt.path, s.gameFiles?.commitSha);
-      if (held) return { refused: held };
     }
     const callStarted = Date.now();
     const callWaitMs = this.deps.handoffCallWaitMs ?? HANDOFF_CALL_WAIT_MS;
@@ -9985,6 +9982,12 @@ export class ShiftSupervisor {
             attach = { ...attach, headSha: cd.headSha, changedPaths: cd.changedPaths, diff: cd.diff };
           }
         }
+      }
+      // the person's new game files (brought in at a build shift only) must be in the card branch before any success
+      // hand-off, with or without handoff checks
+      if (outcome.kind === 'success' && s.gameFiles && s.worktree) {
+        const held = await gameFilesHandoffRefusal(s.worktree.path, s.gameFiles?.commitSha);
+        if (held) return rejected(held);
       }
       // The handoff checks (lint, format, typecheck over the whole repository, and a builder's unit test runs) run on this
       // commit, by the runner, for every success handoff of a builder, tester or writer, and for any role's build handoff

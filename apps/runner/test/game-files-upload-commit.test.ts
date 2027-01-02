@@ -305,6 +305,64 @@ describe('the commit of a later game upload', () => {
     expect(a.ok && b.ok && a.sha === b.sha).toBe(true);
   });
 
+  it('a merge left open by an earlier shift is kept, with or without the known commit, and nothing is fetched again', async () => {
+    const t = await setup({ gameJs: GAME_JS_TEAM });
+    const u = upload([{ from: 'game.js', path: 'game/game.js', bytes: enc(GAME_JS_PERSON) }], {
+      parentSha: t.first,
+    });
+    const r = await bringInGameFiles(t.path, u.p, { downloadPart: u.downloadPart });
+    if (!r.ok) throw new Error('not ok');
+    const commit = r.started.commitSha;
+    const head = sh(t.path, 'git', ['rev-parse', 'HEAD']).trim();
+    u.downloads.length = 0;
+    // the next shift knows the commit: the open merge is handed back, untouched
+    const known = await bringInGameFiles(
+      t.path,
+      { ...u.p, commitSha: commit },
+      { downloadPart: u.downloadPart },
+    );
+    expect(known).toEqual({
+      ok: true,
+      started: { versionId: VERSION, result: 'merging', commitSha: commit, files: ['game/game.js'] },
+      merging: { from: head, target: commit },
+    });
+    expect(u.downloads).toEqual([]);
+    // the server has not recorded the commit yet: the kept ref gives the same commit, the merge is still kept
+    const unknown = await bringInGameFiles(t.path, u.p, { downloadPart: u.downloadPart });
+    expect(unknown).toMatchObject({ ok: true, started: { result: 'merging', commitSha: commit } });
+    expect(u.downloads).toEqual([]);
+    expect(await mergeInProgress(t.path)).toBe(true);
+    expect(readFileSync(join(t.path, 'game', 'game.js'), 'utf8')).toContain('<<<<<<<');
+  });
+
+  it('a conflict in files the session cannot write: the merge is undone and the hand-off stays held', async () => {
+    const t = await setup({ gameJs: GAME_JS_TEAM });
+    const u = upload([{ from: 'game.js', path: 'game/game.js', bytes: enc(GAME_JS_PERSON) }], {
+      parentSha: t.first,
+    });
+    const head = sh(t.path, 'git', ['rev-parse', 'HEAD']);
+    const r = await bringInGameFiles(t.path, u.p, {
+      downloadPart: u.downloadPart,
+      scopeCheck: (files) => files,
+    });
+    expect(r).toMatchObject({
+      ok: true,
+      started: { result: 'merging', files: ['game/game.js'] },
+      outOfScope: ['game/game.js'],
+    });
+    expect(r.ok && r.merging).toBeFalsy();
+    expect(await mergeInProgress(t.path)).toBe(false);
+    expect(sh(t.path, 'git', ['rev-parse', 'HEAD'])).toBe(head);
+    // no merge in progress, yet the branch lacks the upload: held
+    if (r.ok) expect(await gameFilesHandoffRefusal(t.path, r.started.commitSha)).toMatch(/not merged in yet/);
+    expect(gameFilesNote('replace', ['game/game.js'], ['game/game.js'])).toContain('aom question');
+  });
+
+  it('no upload step in the shift: the hand-off is never held', async () => {
+    const t = await setup();
+    expect(await gameFilesHandoffRefusal(t.path, undefined)).toBeNull();
+  });
+
   it('the builder note names the clashing files and no file text', () => {
     const n = gameFilesNote('replace', ['game/game.js']);
     expect(n).toContain('game/game.js');

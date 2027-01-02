@@ -34,7 +34,13 @@ const fileName = (p: string) => p.slice(p.lastIndexOf('/') + 1);
  * What needs a look and what was left out of an upload. `hideNoPage` drops the "no web page" notice, for uploads
  * that are only pictures and sounds by design.
  */
-export function UploadNotices({ summary: s, hideNoPage = false }: { summary: GameUploadSummary; hideNoPage?: boolean }) {
+export function UploadNotices({
+  summary: s,
+  hideNoPage = false,
+}: {
+  summary: GameUploadSummary;
+  hideNoPage?: boolean;
+}) {
   const notices = hideNoPage ? s.notices.filter((n) => n.code !== 'no_page') : s.notices;
   const system = s.leftOut.filter((l) => l.system);
   const other = s.leftOut.filter((l) => !l.system);
