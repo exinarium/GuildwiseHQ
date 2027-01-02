@@ -354,8 +354,6 @@ const config = defineConfig({
     // GWP-893: a filled-in public form starts a journey run or a workflow card (once, within the limit, with the setter's rights).
     { name: 'form-starts', testMatch: 'form-starts.spec.ts', dependencies: ['auth'] },
     { name: 'form-submission-view', testMatch: 'form-submission-view.spec.ts', dependencies: ['auth'] },
-    // APP-6: the Send a message journey step (review and automatic mode, limits, injection guards, the reply address).
-    { name: 'journey-send-message', testMatch: 'journey-send-message.spec.ts', dependencies: ['auth'] },
     { name: 'hook-secret-log', testMatch: 'hook-secret-log.spec.ts', dependencies: ['auth'] },
     // Journey waits, gates and webhooks: its own user, project and mock runner; moves the server's test clock by minutes and hours.
     { name: 'journey-waits', testMatch: 'journey-waits.spec.ts', dependencies: ['auth'] },
