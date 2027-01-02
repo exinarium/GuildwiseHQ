@@ -3,6 +3,8 @@ import {
   CREW_PRESETS,
   type CrewId,
   type CrewPreset,
+  DEVOPS_FALLBACK,
+  devopsNameOr,
   seatCheck,
   withCeoName,
 } from '@aom/shared';
@@ -12,7 +14,6 @@ import {
   ADAS_PICK,
   crewSummaryText,
   DEVOPS_DOES,
-  DEVOPS_NAME,
   DEVOPS_NOTE,
   DEVOPS_TITLE,
   OVER_PLAN_CHIP,
@@ -20,8 +21,8 @@ import {
   PICK_CREW_LABEL,
 } from './words.ts';
 
-/** "Product crew: 5 agents and Atlas", with " · more than your plan runs at once" when the crew is over the plan. */
-export function crewSummary(preset: CrewPreset, over: boolean, devops = DEVOPS_NAME): string {
+/** "Product crew: 5 agents and Forge" (the DevOps engineer's name), with " · more than your plan runs at once" when the crew is over the plan. */
+export function crewSummary(preset: CrewPreset, over: boolean, devops = DEVOPS_FALLBACK): string {
   return crewSummaryText(preset.name, preset.slots.length, devops) + (over ? OVER_PLAN_SUMMARY : '');
 }
 
@@ -51,13 +52,13 @@ export function CrewPicker({
   seats: AiSeats;
   /** The computer the crew works on: "DevOps, comes with {computer}". */
   computerName?: string;
-  /** The DevOps engineer's own name when there is one; else the drawn name. */
+  /** The DevOps engineer's own name when there is one; else "the DevOps engineer". */
   devopsName?: string;
   disabled?: boolean;
 }) {
   const chosen = CREW_PRESETS.find((c) => c.id === value) ?? (CREW_PRESETS[0] as CrewPreset);
   const chosenOver = seatCheck(chosen, seats) === 'over';
-  const devops = devopsName || DEVOPS_NAME;
+  const devops = devopsNameOr(devopsName);
   const ceoName = useCeoName();
   return (
     <div data-testid="crew-picker" className="flex flex-col gap-3">

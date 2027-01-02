@@ -16,6 +16,24 @@ export function useAgents(projectId?: string, department?: string) {
   });
 }
 
+/**
+ * The active DevOps engineer's name on a computer, or undefined while loading or when the computer has none. Shares
+ * the agents query (and cache) of the hire dialog. Screens pass the result through `devopsNameOr`.
+ */
+export function useDevopsNames(): (workstationId?: string | null) => string | undefined {
+  const agents = useAgents();
+  return (workstationId) =>
+    workstationId
+      ? agents.data?.find((a) => a.isDevops && a.status === 'active' && a.workstationId === workstationId)
+          ?.name
+      : undefined;
+}
+
+/** The active DevOps engineer's name on this computer (see `useDevopsNames`). */
+export function useDevopsName(workstationId?: string | null): string | undefined {
+  return useDevopsNames()(workstationId);
+}
+
 export function useNameSuggestions(enabled: boolean, nonce: number, theme = 'default') {
   return useQuery({
     queryKey: ['name-suggestions', nonce, theme],

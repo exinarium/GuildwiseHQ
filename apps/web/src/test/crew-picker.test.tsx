@@ -20,6 +20,26 @@ const mount = (crewId: 'solo' | 'product' | 'full', seats: AiSeats) =>
     </QueryClientProvider>,
   );
 
+describe('crew picker and the DevOps engineer by name', () => {
+  it('names the DevOps engineer Forge, never Atlas', () => {
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <CrewPicker
+            value="product"
+            onChange={() => {}}
+            seats={claude3}
+            computerName="Desk"
+            devopsName="Forge"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('crew-summary')).toHaveTextContent('Product crew: 5 agents and Forge');
+    expect(container.textContent).not.toMatch(/\bAtlas\b/);
+  });
+});
+
 describe('crew picker and the seat warning', () => {
   it('warns for the full crew on a three-seat plan', () => {
     mount('full', claude3);
@@ -27,7 +47,7 @@ describe('crew picker and the seat warning', () => {
     expect(screen.queryByTestId('crew-over-product')).toBeNull();
     expect(screen.queryByTestId('crew-over-solo')).toBeNull();
     expect(screen.getByTestId('crew-summary')).toHaveTextContent(
-      'Full crew: 7 agents and Atlas · more than your plan runs at once',
+      'Full crew: 7 agents and the DevOps engineer · more than your plan runs at once',
     );
     const card = screen.getByTestId('ai-plan-card');
     expect(card).toHaveTextContent('3 agents at once');
@@ -43,7 +63,9 @@ describe('crew picker and the seat warning', () => {
   it('shows no warning for a crew that fits', () => {
     mount('product', claude3);
     expect(screen.queryByTestId('crew-over-product')).toBeNull();
-    expect(screen.getByTestId('crew-summary')).toHaveTextContent('Product crew: 5 agents and Atlas');
+    expect(screen.getByTestId('crew-summary')).toHaveTextContent(
+      'Product crew: 5 agents and the DevOps engineer',
+    );
     expect(screen.getByTestId('crew-summary')).not.toHaveTextContent('more than your plan');
     expect(screen.getByTestId('ai-plan-card')).toHaveTextContent('3 agents at once');
     expect(screen.getByTestId('ai-plan-card')).toHaveTextContent(
@@ -78,7 +100,8 @@ describe('crew picker and the seat warning', () => {
     const roles = screen.getByTestId('crew-roles');
     for (const n of ['Margaret', 'Linus', 'Edsger']) expect(within(roles).getByText(n)).toBeTruthy();
     expect(screen.getByTestId('crew-devops')).toHaveTextContent('DevOps, comes with Desk');
-    expect(crewSummary(crewPreset('solo'), false)).toBe('Solo builder: 3 agents and Atlas');
+    expect(crewSummary(crewPreset('solo'), false)).toBe('Solo builder: 3 agents and the DevOps engineer');
+    expect(crewSummary(crewPreset('solo'), false, 'Forge')).toBe('Solo builder: 3 agents and Forge');
   });
 
   it('chooses a crew', async () => {

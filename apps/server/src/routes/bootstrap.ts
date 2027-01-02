@@ -1,5 +1,5 @@
 import {
-  askAtlasSummary,
+  askDevopsSummary,
   type BootstrapErrorCode,
   BootstrapStepKeySchema,
   canSkip,
@@ -8,6 +8,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
+import { openBootstrapRequest } from '../bootstrap/devops-help.ts';
 import { loadJobDto } from '../bootstrap/dto.ts';
 import { retryStep, skipStep } from '../bootstrap/engine.ts';
 import { createDevOpsRequestIn } from '../commands/devops.ts';
@@ -77,10 +78,17 @@ export function bootstrapRoutes(ctx: Ctx) {
         throw conflict('not_failed', 'this step has not failed');
       return (await loadJobDto(ctx, job.id as string))!;
     });
-    app.post(
+    /**
+     * "Ask the DevOps engineer to look" on a failed step, on the old path and a neutral one (the same handler). One open
+     * request per job and step: the check and the create run under the append lock, so a second press (or a second tab)
+     * gets the open request back. Only the organization's own DevOps engineer on the job's computer takes it; none is a
+     * 409 and nothing is filed.
+     */
+    for (const path of [
       '/api/bootstrap-jobs/:id/steps/:step/ask-atlas',
-      { schema: { params: StepParams } },
-      async (req, reply) => {
+      '/api/bootstrap-jobs/:id/steps/:step/ask-devops',
+    ])
+      app.post(path, { schema: { params: StepParams } }, async (req, reply) => {
         const w = await who(req);
         const job = await own(w, req.params.id);
         const step = await one(
@@ -90,11 +98,14 @@ export function bootstrapRoutes(ctx: Ctx) {
         );
         if (!step || step.state !== 'failed') throw conflict('not_failed', 'this step has not failed');
         const project = await one(ctx.pool, 'SELECT name FROM projects WHERE id=$1', [job.project_id]);
-        await withAppendTx(ctx.pool, (tx) =>
-          createDevOpsRequestIn(ctx, tx, {
+        const out = await withAppendTx(ctx.pool, async (tx) => {
+          const open = await openBootstrapRequest(tx, job.id as string, req.params.step);
+          if (open) return { requestId: open.id, existing: true };
+          const { requestId } = await createDevOpsRequestIn(ctx, tx, {
             workstationId: job.workstation_id as string,
             orgId: w.orgId,
-            summary: askAtlasSummary(
+            strictOrg: true,
+            summary: askDevopsSummary(
               (project?.name as string | undefined) ?? 'the project',
               req.params.step,
               step.error_code as BootstrapErrorCode,
@@ -108,10 +119,10 @@ export function bootstrapRoutes(ctx: Ctx) {
               jobId: job.id as string,
               step: req.params.step,
             },
-          } as never),
-        );
-        return reply.code(202).send({ ok: true });
-      },
-    );
+          });
+          return { requestId, existing: false };
+        });
+        return reply.code(out.existing ? 200 : 202).send({ ok: true, ...out });
+      });
   };
 }
