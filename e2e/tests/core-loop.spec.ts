@@ -5,6 +5,7 @@ import { apiAs, inviteAndAccept, storagePath } from '../support/api.ts';
 import { pool, q, transitionsFor, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { killRunner, startRunner } from '../support/runner.ts';
+import { withWaitBudget } from '../support/wait-budget.ts';
 
 test.describe.configure({ mode: 'serial' });
 test.use({ storageState: storagePath('member') });
@@ -71,6 +72,15 @@ async function waitHanging(shiftId: string): Promise<void> {
 }
 
 const column = (ref: string) => page.getByTestId(`card-tile-${ref}`);
+
+/** The longest a wait for one mock shift to end may take (a build or review shift under heavy machine load). */
+const SHIFT_WAIT_MS = 90_000;
+
+/** The live board shows TOY-1 in the column within `timeoutMs`; the test's limit follows the wait. */
+async function boardShows(columnName: string, timeoutMs: number): Promise<void> {
+  const tile = page.getByTestId(`column-${columnName}`).getByTestId('card-tile-TOY-1');
+  await withWaitBudget(timeoutMs, () => expect(tile).toBeVisible({ timeout: timeoutMs }));
+}
 
 async function openBoard(): Promise<void> {
   await page.goto('/p/TOY/board');
@@ -199,21 +209,19 @@ test('AC5: TOY-1 goes In progress -> Review -> Rework -> Review -> Test with two
     timeout: 30_000,
   });
   await expect(column('TOY-1').getByTestId('tile-assignee')).toBeVisible();
-  await expect(page.getByTestId('column-Review').getByTestId('card-tile-TOY-1')).toBeVisible({
-    timeout: 30_000,
-  });
+  // The next hops each wait for a whole mock shift, whose length follows the machine's load (over 30 s under heavy
+  // load, on the base commit too): each wait may take SHIFT_WAIT_MS and extends the test's limit while it runs.
+  await boardShows('Review', SHIFT_WAIT_MS);
   // Rework: the bounced card is queued in the Rework column for a fraction of a second (the dispatcher hands it
   // straight back to the same builder), then shows in In progress carrying the rework-round badge.
-  await expect(
-    page.getByTestId('column-In progress').getByTestId('card-tile-TOY-1').getByTitle('Rework round'),
-  ).toBeVisible({ timeout: 30_000 });
+  const rework = page
+    .getByTestId('column-In progress')
+    .getByTestId('card-tile-TOY-1')
+    .getByTitle('Rework round');
+  await withWaitBudget(SHIFT_WAIT_MS, () => expect(rework).toBeVisible({ timeout: SHIFT_WAIT_MS }));
   await page.screenshot({ path: shotPath('board-rework.png') });
-  await expect(page.getByTestId('column-Review').getByTestId('card-tile-TOY-1')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(page.getByTestId('column-Test').getByTestId('card-tile-TOY-1')).toBeVisible({
-    timeout: 60_000,
-  });
+  await boardShows('Review', SHIFT_WAIT_MS);
+  await boardShows('Test', 2 * SHIFT_WAIT_MS);
   await page.screenshot({ path: shotPath('board-test-column.png') });
 
   const stages = (await transitionsFor('TOY-1')).map(
@@ -293,7 +301,7 @@ test('AC6: two cards specified at once are claimed by two different builders con
     'both cards reach Test',
     () => q(`SELECT ref FROM cards WHERE ref = ANY($1) AND stage='test'`, [[a, b]]),
     (r) => r.length === 2,
-    90_000,
+    2 * SHIFT_WAIT_MS, // two build shifts at once, then two reviews by the one reviewer
   );
   await assertExclusiveClaims(['TOY-1', a, b]);
   // And across everything so far: no card has two holders at any time.
@@ -436,7 +444,7 @@ test('AC7b: runner killed and the server clock advanced 1 h requeues the card wi
         [ref],
       ),
     (r) => (r[0]?.rework_round ?? 0) >= 1,
-    90_000,
+    2 * SHIFT_WAIT_MS, // a build shift and a review shift end before the second build shift runs
   );
   expect(hung[0]?.status).toBe('claimed');
   const shiftNow = await q<{ claim_shift_id: string }>('SELECT claim_shift_id FROM cards WHERE ref=$1', [
