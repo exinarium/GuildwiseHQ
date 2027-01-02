@@ -26,6 +26,8 @@ export const BOOTSTRAP_ERROR_CODES = [
   'origin_unreachable',
   'repo_not_empty',
   'start_failed',
+  'env_tool_declined',
+  'env_not_ready',
   'hire_refused',
   'no_workstation',
   'key_taken',
@@ -41,6 +43,7 @@ export type BootstrapErrorCode = z.infer<typeof BootstrapErrorCodeSchema>;
  */
 export const BootstrapFactsSchema = z.strictObject({
   toolId: z.string().max(60).optional(),
+  toolVersion: z.string().max(40).optional(),
   toolsDone: z.number().int().min(0).max(100).optional(),
   toolsTotal: z.number().int().min(0).max(100).optional(),
   percent: z.number().min(0).max(100).optional(),

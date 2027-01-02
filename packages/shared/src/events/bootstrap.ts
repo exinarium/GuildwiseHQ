@@ -30,6 +30,8 @@ export const bootstrapEvents = [
       attempt: z.number().int().min(1),
       commandId: Id.optional(),
       envId: Id.optional(),
+      /** The test copy waits for this environment check (`env.ensure` request id) before it starts. */
+      envCheckId: Id.optional(),
     }),
   ),
   defineEvent(
@@ -58,7 +60,16 @@ export const bootstrapEvents = [
       step: BootstrapStepKeySchema,
       attempt: z.number().int().min(1),
       waitingOnDesk: z.number().int().min(0),
+      /** The exact Desk item the step waits for (the test copy's tool question). */
+      deskItemId: Id.optional(),
+      toolId: z.string().max(60).optional(),
+      toolVersion: z.string().max(40).optional(),
     }),
+  ),
+  /** A newer environment check of the project on the computer replaces the one the test copy waits for. */
+  defineEvent(
+    'BootstrapStepEnvCheck',
+    z.object({ jobId: Id, step: BootstrapStepKeySchema, attempt: z.number().int().min(1), requestId: Id }),
   ),
   defineEvent(
     'BootstrapStepRetried',

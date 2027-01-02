@@ -35,6 +35,8 @@ export interface ToolNeed {
    * a stored record is then not reused, the tool goes through the decision and the install again.
    */
   missing?: boolean;
+  /** The tool's display name ("Node.js"), shown on the Desk when the tool is not on the trusted list. Default: the id. */
+  label?: string;
 }
 
 export interface EnsureCtx {
@@ -148,7 +150,7 @@ export class ToolManager {
       if (declined) return { id: need.id, status: 'declined', requestId: declined.requestId };
       // An off-list tool has no pinned file: it can only be asked for, never installed by the manager.
       return decision === 'ask'
-        ? this.ask(need, ctx, need.id, version, 0, false, false, level)
+        ? this.ask(need, ctx, need.label ?? need.id, version, 0, false, false, level)
         : this.notAllowed(need.id);
     }
     const file = trustedFileFor(entry, this.d.platform, this.d.arch);
