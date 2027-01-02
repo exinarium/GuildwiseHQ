@@ -12,7 +12,14 @@ import {
   ProjectPlanSchema,
   repoSlug,
 } from './plan.ts';
-import { BUILT_WITH_OPTIONS, builtWithOption, isStarterId, planCrewPreset } from './plan-catalogue.ts';
+import { proposeCrew } from '../crews/index.ts';
+import {
+  BUILT_WITH_OPTIONS,
+  builtWithOption,
+  isStarterId,
+  planCrewPreset,
+  workflowForPlan,
+} from './plan-catalogue.ts';
 
 export type StarterPlanInput = {
   starterId: string;
@@ -41,7 +48,8 @@ export function planFromStarter(input: StarterPlanInput): StarterPlanResult {
   const [a, b] = alts;
   // the catalogue gives no crew preset per starter: the usual team for an app, as for a plan read from a repository
   const crew = planCrewPreset('product');
-  if (!a || !b || !crew) return { ok: false, reason: 'catalogue incomplete' };
+  const workflow = workflowForPlan(opt.id);
+  if (!a || !b || !crew || !workflow) return { ok: false, reason: 'catalogue incomplete' };
   const candidate = {
     version: 1 as const,
     name,
@@ -55,7 +63,12 @@ export function planFromStarter(input: StarterPlanInput): StarterPlanResult {
       chosen: opt.id,
     },
     repository: { kind: 'new' as const, owner: input.repoOwner, name: repoSlug(name) },
-    crew: { preset: crew.id, reason: 'The usual team for an app people will use. You can change it.' },
+    crew: {
+      preset: crew.id,
+      reason: 'The usual team for an app people will use. You can change it.',
+      roles: proposeCrew({ workflow, docs: false, parallelFirstCards: 1 }),
+      docs: false,
+    },
     tools: opt.tools.map((t) => ({ id: t.id, install: true })),
     runsOn: { workstationId: input.workstationId },
     firstCards: [FIRST_CARD],
