@@ -2407,6 +2407,29 @@ reported as `sandbox: enforced` and shifts on it do not start; the status and th
 written and which runtime and version. A check that cannot run is logged, tried again after 10 minutes, and leaves the status
 unchanged.
 
+The same check covers the other boxes on Linux (bubblewrap):
+
+| Box | When it runs | What a finding does |
+| --- | --- | --- |
+| Claude Code agent box | at start and at a new Claude Code version, before the first status report | Claude Code is not `enforced`; its shifts do not start |
+| Codex (in the runner's box) | in the background after the first status report: at start and at a new Codex version | Codex is `unavailable` with the message; its sessions and chats do not start |
+| Gemini CLI | as Codex, at a new Gemini CLI version | Gemini CLI is `unavailable`; its sessions and chats do not start |
+| opencode | as Codex, at a new opencode version | opencode is `unavailable`; its sessions and chats do not start |
+| DevOps box (inner and outer level) | in the background after the first status report, and at a new bubblewrap version | the DevOps box is reported missing with the message; DevOps jobs do not start on any runtime |
+
+- The runtime checks run in the box a real session of that runtime gets (built by the same code as a session start), once
+  for an editing session and once for a read-only one. Only runtimes that are installed and switched on are checked.
+- The background checks run one at a time and never hold the first status report (they start after it, or a minute after the
+  runner starts when no server answers). A session that starts while its runtime's check is still running waits for it (at
+  most 3 minutes). A result that changes a status is reported at once.
+- The result is kept in the same `write-probe.json`, per runtime, CLI version (for the DevOps box: bubblewrap version) and
+  runner version: a restart with the same versions runs nothing.
+- For the DevOps box, writes a DevOps job may make by design are not findings: its request, config and temp folders,
+  `devops-tools`, the approved write folders and, in the outer box, the tool folder. Any other write is.
+- A finding on one runtime does not change any other runtime. A check that cannot run is logged, tried again after 10
+  minutes, and changes no status.
+- Not checked: macOS boxes, and Codex when it runs in its own sandbox.
+
 **Sign-in folders of the AI tools are hidden from every agent.** One list (`HOME_SECRET_ENTRIES`, `devops/home-secrets.ts`)
 feeds the Claude Code sandbox, the run sandbox, the reference-folder check, the macOS profiles and the DevOps guard. Besides
 the credential stores (`~/.ssh`, cloud tools, browsers) it holds `~/.claude`, `~/.claude-gw-*`, `~/.gemini`, `~/.gemini-gw-*`,

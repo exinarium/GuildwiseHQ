@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { endpointListed, hostKey } from '@aom/shared';
+import { devopsWriteProblem } from '../box/devops-write-check.ts';
 import { GUARDED_MARKER, stripShellStartupEnv } from '../box/guard-shell.ts';
 import { isModelApiHost } from '../box/launch.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
@@ -375,9 +376,22 @@ let cachedDevops: { at: number; result: { ok: boolean; reason: string } } | unde
 /**
  * gate-fixes-5 (S5): does a DevOps box start here with its read-only root? Runs the `devopsBox: true` argv (which ends with
  * `--remount-ro /`) and checks that `/` cannot be written while `/tmp` can. No nested bubblewrap (a DevOps box has no user
- * namespace inside it), so `probeHarnessSandbox` stays as it is. Cached for ten minutes; `run` is a test hook.
+ * namespace inside it), so `probeHarnessSandbox` stays as it is. Cached for ten minutes; `run` is a test hook. A finding of
+ * the DevOps box's write check (`box/devops-write-check.ts`) makes a box that starts fail here too.
  */
 export function probeDevopsBox(
+  platform: NodeJS.Platform = process.platform,
+  now: () => number = Date.now,
+  run?: (args: string[], cwd: string) => { status: number | null; stderr: string },
+): { ok: boolean; reason: string } {
+  const r = probeDevopsBoxStart(platform, now, run);
+  if (!r.ok) return r;
+  const leak = devopsWriteProblem();
+  return leak ? { ok: false, reason: leak } : r;
+}
+
+/** Whether the DevOps box starts here with its read-only root (the write check's precondition; no finding folded in). */
+export function probeDevopsBoxStart(
   platform: NodeJS.Platform = process.platform,
   now: () => number = Date.now,
   run?: (args: string[], cwd: string) => { status: number | null; stderr: string },

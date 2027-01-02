@@ -205,6 +205,10 @@ export function sandboxedDocsPrepExec(deps: DocsPrepSandboxDeps): DocsPrepExecFa
       if (!cwd || !(inside(await realOr(scope.worktree), cwd) || inside(await realOr(scope.outDir), cwd)))
         throw refused(`may run ${cmd} only inside its worktree or scratch folder, not in ${opts.cwd}`);
       const platform = deps.platform ?? process.platform;
+      if (platform === 'darwin')
+        throw refused(
+          'could not start: the release prep runs its commands only in the Linux private space, and this computer runs macOS',
+        );
       if (platform !== 'linux')
         throw refused(
           `needs the Guildwise app's private space to run ${cmd}, which runs on Linux (and WSL2) only for now; this computer runs ${platform}`,

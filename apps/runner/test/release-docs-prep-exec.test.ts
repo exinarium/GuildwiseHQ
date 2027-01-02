@@ -256,19 +256,28 @@ describe('docs-prep exec: fails closed', () => {
     expect(t.calls).toHaveLength(0);
   });
 
-  it('not Linux: rejects naming the platform, and never spawns', async () => {
+  it('macOS: a clear "could not start" refusal with no bubblewrap or apt wording, and never spawns', async () => {
     const w = world();
     const t = deps(w, { platform: 'darwin' });
     const exec = sandboxedDocsPrepExec(t.d)(scopeOf(w, { step: 'assistant-pack', phase: '' }));
     const err = await exec('corepack', ['pnpm'], { cwd: w.worktree, timeoutMs: 1000 }).catch((e) => e);
     expect(err).toBeInstanceOf(DocsPrepSandboxError);
-    expect(err.message).toMatch(
-      /release prep step 'assistant-pack' needs the Guildwise app's private space.*Linux \(and WSL2\) only.*darwin/,
+    expect(err.message).toBe(
+      "release prep step 'assistant-pack' could not start: the release prep runs its commands only in the Linux private space, and this computer runs macOS. The command was not run.",
     );
-    // a Mac owner is never pointed at a Linux package
-    expect(err.message).not.toMatch(/\bapt\b|bubblewrap/i);
+    expect(err.message).not.toMatch(/bubblewrap|\bapt\b/i);
     expect(t.calls).toHaveLength(0);
     expect(t.probes()).toBe(0);
+  });
+
+  it('another platform: rejects naming the platform, and never spawns', async () => {
+    const w = world();
+    const t = deps(w, { platform: 'win32' });
+    const exec = sandboxedDocsPrepExec(t.d)(scopeOf(w, { step: 'assistant-pack', phase: '' }));
+    const err = await exec('corepack', ['pnpm'], { cwd: w.worktree, timeoutMs: 1000 }).catch((e) => e);
+    expect(err).toBeInstanceOf(DocsPrepSandboxError);
+    expect(err.message).toMatch(/needs the private space \(Linux bubblewrap\).*win32/);
+    expect(t.calls).toHaveLength(0);
   });
 
   it('a bubblewrap setup error after the spawn is a sandbox error, not a command failure', async () => {

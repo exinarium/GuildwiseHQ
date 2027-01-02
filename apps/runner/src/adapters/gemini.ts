@@ -43,12 +43,15 @@ import { leaseSkills, type SkillLease } from '../capabilities/live-skills.ts';
 import type { GeminiRuntimeConfig } from '../config.ts';
 import type { ProviderStore } from '../direct/store.ts';
 import type { RunnerPaths } from '../paths.ts';
+import type { ProbeDirs, probeAgentBoxWrites } from '../sandbox/agent-box-probe.ts';
+import type { BoxWriteCheck, WriteCheckQueue } from '../sandbox/box-write-check.ts';
 import {
   harnessWriteScope,
   type PathLimitedEnforcement,
   pathLimitedEnforcement,
   withWriteScope,
 } from '../sandbox/path-limited.ts';
+import { runtimeWriteCheck } from '../sandbox/runtime-write-check.ts';
 import { agentTmpRoot, DOTNET_SHM_DIR, usablePnpmLockDirs, userNugetPackages } from '../sandbox/sandbox.ts';
 import type { WriteScope } from '../sandbox/write-scope.ts';
 import { registerSecret } from '../secrets/redact.ts';
@@ -1242,6 +1245,10 @@ export interface GeminiHost {
   pathVar?: string;
   /** Test hook: lists the CLI's system policies folder (default: the real folder). */
   listSystemPolicies?: (dir: string) => string[];
+  /** Test hook: the write check of the box (default: `probeAgentBoxWrites`, a real shell in the box). */
+  writeProbe?: typeof probeAgentBoxWrites;
+  /** Test hook: the queue of the write checks (default: the runner's one queue). */
+  writeCheckQueue?: WriteCheckQueue;
 }
 
 export class GeminiAdapter implements RuntimeAdapter {
@@ -1256,7 +1263,58 @@ export class GeminiAdapter implements RuntimeAdapter {
     private readonly paths?: RunnerPaths,
     private readonly store?: ProviderStore,
     private readonly host: GeminiHost = {},
-  ) {}
+  ) {
+    this.writeCheck =
+      this.platform() === 'linux'
+        ? runtimeWriteCheck({
+            runtime: this.id,
+            label: 'Gemini CLI',
+            root: this.paths?.root,
+            accountHome: () => this.realHome(),
+            cliInstallDir: () => dirname(this.boxedBin().real),
+            box: (dirs, mode, cmd) => this.probeBox(dirs, mode.kind === 'readOnly', cmd),
+            ...(this.host.writeProbe ? { writeProbe: this.host.writeProbe } : {}),
+            ...(this.host.writeCheckQueue ? { queue: this.host.writeCheckQueue } : {}),
+          })
+        : undefined;
+  }
+
+  /** The write check of this runtime's box (Linux): a finding makes the runtime unavailable. */
+  readonly writeCheck: BoxWriteCheck | undefined;
+
+  /** The box of a session, built by the same builder as a real start, around the write check's command. */
+  private probeBox(
+    dirs: ProbeDirs,
+    readOnlyCwd: boolean,
+    cmd?: HarnessLaunch['cmd'],
+  ): Promise<LaunchedHarness> {
+    const sandbox = this.probeBoxSpec(dirs, readOnlyCwd);
+    return (this.host.launch ?? launchInHarnessSandbox)({
+      cliHosts: [],
+      noShellHosts: true,
+      hiddenFromShell: [],
+      sandbox,
+      cmd: cmd ?? { bin: '/bin/sh', args: ['-c', 'exit 0'], env: {} },
+    });
+  }
+
+  /** The box spec of the write check: the session builder with the probe's folders (every bound folder made first). */
+  probeBoxSpec(dirs: ProbeDirs, readOnlyCwd: boolean): HarnessLaunch['sandbox'] {
+    const ghome = join(dirs.configDir, 'gemini');
+    for (const d of [ghome, dotGemini(ghome), join(ghome, AOM_SESSIONS_DIR)])
+      mkdirSync(d, { recursive: true });
+    return this.launchSpec(
+      {
+        cwd: dirs.cwd,
+        sandbox: { ...dirs } as SandboxInfo,
+        env: {},
+        toolchainReadDirs: [toolchainsRoot(this.realHome())],
+      },
+      readOnlyCwd,
+      false,
+      ghome,
+    );
+  }
 
   private realHome(): string {
     return this.host.home ?? homedir();
@@ -1389,7 +1447,10 @@ export class GeminiAdapter implements RuntimeAdapter {
     const sb = (this.host.sandboxProbe ?? (() => probeHarnessBox(this.platform())))();
     if (!sb.ok) return sb;
     const policies = this.systemPoliciesProblem();
-    return policies ? { ok: false, reason: policies } : sb;
+    if (policies) return { ok: false, reason: policies };
+    // a write that got through in this runtime's box: its sessions do not start
+    const leak = this.writeCheck?.problem();
+    return leak ? { ok: false, reason: leak } : sb;
   }
 
   /** GWP-698: the CLI would ignore the role policy (`--admin-policy`) because the host has system policies. */
@@ -1464,6 +1525,8 @@ export class GeminiAdapter implements RuntimeAdapter {
     } catch {
       return down('the gemini binary does not run');
     }
+    // the write check of this version: a stored result applies now, a new version is checked in the background
+    this.writeCheck?.note(version);
     const sb = this.sandboxProblem();
     const ok = sb.ok && auth === 'ok';
     return {
@@ -2057,6 +2120,8 @@ export class GeminiAdapter implements RuntimeAdapter {
     },
   ): Promise<RuntimeSession> {
     await this.dropCopiesIfSignedOut(input.account);
+    // a write check of this runtime still queued or running decides first
+    await this.writeCheck?.idle();
     const sel = this.assertCanRun(input.orgId, input.account);
     const own = openSessionDir(
       join(geminiHomeOf(input.sandbox), AOM_SESSIONS_DIR),

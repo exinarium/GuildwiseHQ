@@ -210,6 +210,7 @@ import { isLiveSessionDir, sweepSessionSettings } from './adapters/claude-sessio
 import { formatLimitTime } from './adapters/claude-usage-limit.ts';
 import { codexMainFolder, detectCodex } from './adapters/codex.ts';
 import { detectGemini, geminiMainFolder } from './adapters/gemini.ts';
+import { probeDevopsBoxStart } from './adapters/harness-session.ts';
 import {
   CODEX_DEF,
   GEMINI_DEF,
@@ -228,6 +229,7 @@ import { AppKeyStore } from './apps/store.ts';
 import { ServerHttp } from './attachments/index.ts';
 import { BootstrapExecutor, toolReportsById } from './bootstrap/index.ts';
 import { probeBwrap } from './box/bwrap.ts';
+import { devopsWriteCheck, type probeDevopsBoxWrites } from './box/devops-write-check.ts';
 import { LABEL as INSTANCE_LABEL } from './box/docker-proxy.ts';
 import { DeployHosts, GITHUB_ASSET_HOSTS } from './box/egress-allow.ts';
 import { FirstToolCheck } from './box/first-tool-check.ts';
@@ -560,6 +562,7 @@ import { CopyDialer } from './runs/copy-dial.ts';
 import { localRunDockerOff } from './runs/docker-local.ts';
 import { RunManager } from './runs/manager.ts';
 import { ServiceLauncher } from './runs/sandbox.ts';
+import { type WriteCheckQueue, writeCheckQueue } from './sandbox/box-write-check.ts';
 import {
   agentTmpDir,
   agentTmpHeld,
@@ -661,6 +664,12 @@ import { LocalPasskeyStore } from './window/local-passkeys.ts';
 import { DeviceStore, DevicesFileSchema } from './window/pairing.ts';
 
 export interface RunnerOptions {
+  /** Test hook: the queue of the box write checks (default: the runner's one queue). */
+  writeCheckQueue?: WriteCheckQueue;
+  /** Test hook: the bubblewrap version when the DevOps box starts here, else null (default: probes bubblewrap and the box). */
+  devopsBoxReady?: () => string | null;
+  /** Test hook: the DevOps box write check (default: a real shell in the box). */
+  devopsWriteProbe?: typeof probeDevopsBoxWrites;
   /** Test hook: the Guildwise tool folder (default: `<account home>/.local/share/guildwise/toolchains`). */
   toolchainsRoot?: string;
   /** Test hook: how often an open trust step's folder is checked again (default 60 s). */
@@ -2937,6 +2946,7 @@ export class Runner {
     if (!this.office) await this.startCodeWork();
     // a workstation with no Claude sign-in at all reports main as not signed in, never as a trusted `ok`
     if (!this.office && !realClaudeBlocked()) this.claudeAccounts.refreshMainPresence();
+    if (!this.office) this.prepareWriteChecks();
     this.client.start();
     // The write-limit probes run after the connection is started and never hold the hello: it carries what is known, the result
     // follows as a runtimes report.
@@ -2961,6 +2971,49 @@ export class Runner {
     if (!this.office) this.startGitWatch();
     this.writeStatus(false);
   }
+
+  /**
+   * The write checks of the runtime boxes (Codex, Gemini CLI, opencode) and the DevOps box: one at a time, after the first
+   * status report (or a minute after the start when no server answers). A result that changes a status is reported.
+   */
+  private prepareWriteChecks(): void {
+    const queue = this.opts.writeCheckQueue ?? writeCheckQueue;
+    this.stopWriteCheckChanges = queue.onChange(() => void this.reportRuntimes());
+    if (this.platform() === 'linux')
+      this.devopsCheck = devopsWriteCheck({
+        root: this.paths.root,
+        accountHome: () => accountHome(),
+        approvedFolders: () =>
+          Object.values(this.authority.policy().devops.writeFolders ?? {}).flatMap((e) => e?.folders ?? []),
+        ready: () => this.devopsCheckReady(),
+        queue,
+        ...(this.opts.devopsWriteProbe ? { probe: this.opts.devopsWriteProbe } : {}),
+        log: (l) => this.log.warn(l.replace(/^WARN /, '')),
+      });
+    const t = setTimeout(() => this.openWriteChecks(), 60_000);
+    t.unref();
+    this.timers.push(t);
+  }
+
+  /** The bubblewrap version when the DevOps box starts here (and some runtime runs DevOps jobs), else null. */
+  private devopsCheckReady(): string | null {
+    if (this.opts.devopsBoxReady) return this.opts.devopsBoxReady();
+    if (![...this.adapters.values()].some((a) => !!a.boxMissing)) return null;
+    const bw = probeBwrap();
+    if (!bw.ok || !bw.version) return null;
+    return probeDevopsBoxStart(this.platform()).ok ? bw.version : null;
+  }
+
+  private openWriteChecks(): void {
+    if (this.writeChecksOpened || this.office) return;
+    this.writeChecksOpened = true;
+    (this.opts.writeCheckQueue ?? writeCheckQueue).open();
+    this.devopsCheck?.note();
+  }
+
+  private writeChecksOpened = false;
+  private devopsCheck: ReturnType<typeof devopsWriteCheck>;
+  private stopWriteCheckChanges: (() => void) | undefined;
 
   /** Office work only: the computer runs no code work (no git, no files, no shell, no sandbox, no DevOps). */
   private get office(): boolean {
@@ -3049,6 +3102,7 @@ export class Runner {
     // First: a restart asked for before the stop must never be carried out after it.
     this.restartAfterReply.stop();
     for (const t of this.timers) clearInterval(t);
+    this.stopWriteCheckChanges?.();
     this.preflight.stop();
     this.approvals.stop();
     if (this.refusedReason) {
@@ -3903,6 +3957,8 @@ export class Runner {
       runtimes: await this.runtimeInfos().then((r) => {
         this.lastRuntimes = JSON.stringify(r);
         this.lastSignIn = signInKeyOf(r);
+        // the first status report is built: the write checks of the boxes may run now, in the background
+        this.openWriteChecks();
         return r;
       }),
       ...this.reposPayload(),
@@ -4092,6 +4148,8 @@ export class Runner {
     });
     // A re-probe may change a runtime (bubblewrap installed, claude upgraded): tell the server when it did.
     await this.refreshWriteLimits(false);
+    // a new bubblewrap: the DevOps box is checked again (the runtimes note their versions in their status)
+    if (this.writeChecksOpened) this.devopsCheck?.note();
     await this.reportRuntimes();
     await this.reportGit(false);
     await this.reportIntegrations(false);

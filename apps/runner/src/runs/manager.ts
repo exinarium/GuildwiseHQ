@@ -1,5 +1,15 @@
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, rmdirSync, rmSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  writeSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import {
@@ -94,12 +104,15 @@ import { pidAlive, procStartTime, sameProcess, signalGroup, stopGroup } from './
 import {
   checkTestRootInside,
   gitDirOf,
+  type SandboxSpec,
   SERVICE_HOME,
   ServiceLauncher,
   sandboxCommand,
   sandboxHostEnv,
   scopeCommand,
   scrubEnv,
+  seatbeltCommand,
+  userSecretsDir,
 } from './sandbox.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
@@ -118,7 +131,8 @@ import { readEnvFile, redactValues, rewriteLoopbackPorts, substitute } from './t
  * Services get their own process group (they outlive the runner and are re-adopted after a restart), log to
  * `<data dir>/runs/<envId>/<service>.log` and are stopped with `stopCmd`, SIGTERM and finally SIGKILL.
  *
- * Phase 2: steps and services run under the runner's bubblewrap profile (`sandbox.ts`, D10) and in a systemd scope of their
+ * Phase 2: steps and services run under the runner's bubblewrap profile (`sandbox.ts`, D10; on macOS its Seatbelt
+ * counterpart, `sandbox-exec`) and in a systemd scope of their
  * own when the user manager is reachable (they then survive a runner restart or self-update); a current saved plan is
  * replayed without a model call and falls back to the DevOps engineer on any failure; Restart and Update & restart.
  */
@@ -223,7 +237,31 @@ export interface RunCaller {
 
 /** `checkLaunch({ requireSandbox: true })` when the step would run outside the sandbox. */
 export const CI_SANDBOX_REQUIRED =
-  'CI checks run only in the private space, and the private space (bubblewrap) is not available on this computer';
+  'CI checks run only in the private space, and runs outside it are switched on or the private space is off on this computer';
+
+/** The one honest warning of a macOS check: Seatbelt limits it to loopback, but the loopback is the computer's own. */
+export const MAC_CHECK_NETWORK_WARNING =
+  "macOS private space: the checks have no network beyond loopback, but the loopback is this computer's own (macOS has no private network for a process): a check can reach programs listening on local ports here, and checks share ports, so they run one at a time";
+
+/**
+ * macOS: the .NET user secrets at the boxed HOME (`dotnet run` in Development reads them), as bubblewrap shows them at the
+ * services' HOME on Linux. A link: Seatbelt checks the resolved path, which every box may read already.
+ */
+function linkUserSecrets(realHome: string, home: string): void {
+  const secrets = userSecretsDir(realHome);
+  const link = join(home, '.microsoft', 'usersecrets');
+  if (!existsSync(secrets) || existsSync(link)) return;
+  try {
+    mkdirSync(join(home, '.microsoft'), { recursive: true, mode: 0o700 });
+    symlinkSync(secrets, link);
+  } catch {
+    // not shown: a service that needs them says so itself
+  }
+}
+
+/** Where a step failed: its start error when it never started, its exit code otherwise. */
+export const stepFailure = (s: Pick<StepState, 'startError' | 'exitCode'>): string =>
+  s.startError ? `could not start: ${s.startError}` : `exit ${s.exitCode ?? '?'}`;
 
 const DOCKER_CMDS = new Set(['docker', 'docker-compose', 'podman', 'podman-compose']);
 /** The user-bus variables `systemd-run --user` needs and a sandboxed service must not inherit. */
@@ -1026,7 +1064,7 @@ export class RunManager {
         if (step.status !== 'ok')
           return {
             ok: false,
-            reason: `step "${st.name}" failed (exit ${step.exitCode ?? '?'})`,
+            reason: `step "${st.name}" failed (${stepFailure(step)})`,
             tail: tailLines(step.logFile, 40).join('\n'),
           };
       }
@@ -1472,7 +1510,14 @@ export class RunManager {
     return resolve(src.path, cwd);
   }
 
-  private baseEnv(sandboxed = false): Record<string, string> {
+  /**
+   * `inside`: HOME and the tmp dir as the boxed command sees them. bubblewrap binds the run tmp dir over `/tmp` (the
+   * default); Seatbelt binds nothing, so there they are the real run tmp dir's `home` and `tmp` folders.
+   */
+  private baseEnv(
+    sandboxed = false,
+    inside: { home: string; tmp: string } = { home: SERVICE_HOME, tmp: '/tmp' },
+  ): Record<string, string> {
     const out: Record<string, string> = {};
     // Sandboxed: named variables only (sandboxHostEnv). There is deliberately no way to inherit the whole host
     // environment: a launch that needs more passes it by name (`extraEnv`, or a named entry in runs/sandbox-env.ts).
@@ -1491,15 +1536,15 @@ export class RunManager {
       Object.assign(
         out,
         {
-          HOME: SERVICE_HOME,
-          TMPDIR: '/tmp',
-          TMP: '/tmp',
-          TEMP: '/tmp',
-          XDG_CACHE_HOME: '/tmp/home/.cache',
-          XDG_CONFIG_HOME: '/tmp/home/.config',
-          XDG_DATA_HOME: '/tmp/home/.local/share',
+          HOME: inside.home,
+          TMPDIR: inside.tmp,
+          TMP: inside.tmp,
+          TEMP: inside.tmp,
+          XDG_CACHE_HOME: `${inside.home}/.cache`,
+          XDG_CONFIG_HOME: `${inside.home}/.config`,
+          XDG_DATA_HOME: `${inside.home}/.local/share`,
           // .NET: a private CLI home and no build servers that outlive the service
-          DOTNET_CLI_HOME: '/tmp/home/.dotnet',
+          DOTNET_CLI_HOME: `${inside.home}/.dotnet`,
           DOTNET_NOLOGO: '1',
           DOTNET_CLI_TELEMETRY_OPTOUT: '1',
           DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1',
@@ -1515,6 +1560,19 @@ export class RunManager {
   private ensureRunTmp(env: EnvState): void {
     env.runTmp ??= `${agentTmpRoot()}/aom-run-${env.envId.slice(0, 8)}`;
     mkdirSync(join(env.runTmp, 'home'), { recursive: true, mode: 0o700 });
+    // macOS: TMPDIR of the boxed command (nothing is bound over /tmp there)
+    mkdirSync(join(env.runTmp, 'tmp'), { recursive: true, mode: 0o700 });
+  }
+
+  /** HOME and TMPDIR inside a Seatbelt box: the real run tmp dir's folders (Seatbelt checks resolved paths). */
+  private seatbeltInside(runTmp: string): { home: string; tmp: string } {
+    const real = realpathSync(runTmp);
+    return { home: join(real, 'home'), tmp: join(real, 'tmp') };
+  }
+
+  /** `<runner root>/run-boxes`: the Seatbelt profiles, hidden from every box (the runner root is). */
+  private get runBoxDir(): string {
+    return join(this.deps.paths.root, 'run-boxes');
   }
 
   /** Where a command runs: the service sandbox, outside it because of Docker (opted in), or with no sandbox at all. */
@@ -1524,13 +1582,7 @@ export class RunManager {
     if (!cfg || cfg.mode === 'off') return 'off';
     if (await this.launcher.sandboxAvailable()) return 'sandboxed';
     if (cfg.mode === 'best_effort' && cfg.allowUnsandboxed) return 'off';
-    if ((this.deps.platform ?? process.platform) !== 'linux')
-      throw new Error(
-        'the private space for services runs on Linux (and WSL2) only, so it is not available on this computer: allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)',
-      );
-    throw new Error(
-      'the private space for services (bubblewrap) is not available on this computer: install bubblewrap (`apt install bubblewrap`), or allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)',
-    );
+    throw new Error(await this.launcher.unavailableReason());
   }
 
   /** Do handoff checks get the sandbox and a network namespace of their own here (concurrent runs then share no ports)? */
@@ -1624,9 +1676,23 @@ export class RunManager {
     let network: 'host' | 'none' = 'host';
     let forwards: ServiceForwards | undefined;
     let testRoot: { host: string; inside: string } | undefined;
+    // macOS: the Seatbelt box; HOME and TMPDIR are the real check tmp dir's folders (nothing is bound over /tmp)
+    const seatbelt = kind === 'sandboxed' && (await this.launcher.box()) === 'seatbelt';
+    let inside: { home: string; tmp: string } | undefined;
+    if (seatbelt) {
+      mkdirSync(join(tmp, 'tmp'), { recursive: true, mode: 0o700 });
+      inside = this.seatbeltInside(tmp);
+    }
     if (kind === 'sandboxed') {
       const realHome = this.deps.realHome ?? homedir();
-      if (o.testRoot) {
+      if (o.testRoot && seatbelt) {
+        // outside TMPDIR (a sibling of it), writable in the profile; the same path inside and outside
+        const host = join(tmp, 'test-root');
+        rmSync(host, { recursive: true, force: true }); // a reused key starts empty
+        mkdirSync(host, { mode: 0o700 });
+        const real = realpathSync(host);
+        testRoot = { host: real, inside: real };
+      } else if (o.testRoot) {
         const inside = checkTestRootInside({ runnerRoot: this.deps.paths.root, realHome });
         if (inside) {
           const host = join(tmp, 'test-root');
@@ -1642,7 +1708,11 @@ export class RunManager {
       }
       const cacheRoot = sharedCacheRoot(this.deps.paths);
       await ensureSharedCaches(cacheRoot);
-      if ((o.network ?? 'none') === 'none') {
+      if ((o.network ?? 'none') === 'none' && seatbelt) {
+        // Seatbelt: loopback only, enforced; the loopback is the computer's own (the honest warning, once)
+        network = 'none';
+        this.warnSandbox(MAC_CHECK_NETWORK_WARNING);
+      } else if ((o.network ?? 'none') === 'none') {
         if (await this.launcher.networkIsolationAvailable()) network = 'none';
         else if (!this.netnsWarned) {
           this.netnsWarned = true;
@@ -1651,7 +1721,8 @@ export class RunManager {
           );
         }
       }
-      if (network === 'none' && o.services?.length) {
+      // the loopback of a Seatbelt check is the host's: the declared services are reachable directly, no forwards
+      if (!seatbelt && network === 'none' && o.services?.length) {
         // the check's tmp dir is bound over /tmp, so the sockets are /tmp/svc/<port>.sock inside
         forwards = await startServiceForwards(tmp, o.services, '/tmp');
         if (forwards.forwards.length)
@@ -1662,23 +1733,27 @@ export class RunManager {
         }
       }
       try {
-        const c = sandboxCommand(
-          {
-            runnerRoot: this.deps.paths.root,
-            realHome,
-            worktrees: [o.worktree],
-            cacheRoot,
-            runTmp: tmp,
-            gitDirs: gitDirOf(o.worktree),
-            userSecrets: false,
-            network,
-            ...(testRoot ? { testRoot } : {}),
-          },
-          argv,
-        );
-        cmd = c.cmd;
-        args = c.args;
-        this.warnSandbox(c.warning);
+        const spec: SandboxSpec = {
+          runnerRoot: this.deps.paths.root,
+          realHome,
+          worktrees: [o.worktree],
+          cacheRoot,
+          runTmp: tmp,
+          gitDirs: gitDirOf(o.worktree),
+          userSecrets: false,
+          network,
+          ...(testRoot ? { testRoot } : {}),
+        };
+        if (seatbelt) {
+          const c = seatbeltCommand(spec, argv, this.runBoxDir);
+          cmd = c.cmd;
+          args = c.args;
+        } else {
+          const c = sandboxCommand(spec, argv);
+          cmd = c.cmd;
+          args = c.args;
+          this.warnSandbox(c.warning);
+        }
       } catch (err) {
         forwards?.close();
         throw err;
@@ -1686,13 +1761,15 @@ export class RunManager {
     }
     // unsandboxed: still without the runner's credentials (scrubEnv), plus the registered toolchains on PATH
     const env = checkEnv({
-      base: kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv(),
+      base: kind === 'sandboxed' ? this.baseEnv(true, inside) : this.scrubbedEnv(),
       realHome: this.deps.realHome ?? homedir(),
       ...(o.extraEnv ? { extra: o.extraEnv } : {}),
       ...(o.runId ? { runId: o.runId } : {}),
       ...(testRoot ? { testRoot: testRoot.inside } : {}),
     });
     const testRootOut = testRoot ? { testRoot: testRoot.inside } : {};
+    // Seatbelt: sandbox-exec passes the spawn's environment through (no fd 3)
+    if (seatbelt) return { cmd, args, env, sandbox: 'sandboxed', tmp, ...testRootOut, network };
     if (kind === 'sandboxed') {
       let fdArgs: string[];
       try {
@@ -1804,30 +1881,41 @@ export class RunManager {
     let cmd = launched[0] as string;
     let args = launched.slice(1);
     let fdArgs: string[] | undefined;
+    let seatbeltEnv: Record<string, string> | undefined;
     if (sandbox === 'sandboxed') {
       this.ensureRunTmp(env);
       const cacheRoot = sharedCacheRoot(this.deps.paths);
       await ensureSharedCaches(cacheRoot);
-      const c = sandboxCommand(
-        {
-          runnerRoot: this.deps.paths.root,
-          realHome: this.deps.realHome ?? homedir(),
-          worktrees: env.sources.map((s) => s.path),
-          cacheRoot,
-          runTmp: env.runTmp as string,
-          gitDirs: env.sources.flatMap((s) => gitDirOf(s.path)),
-        },
-        argv,
-      );
-      cmd = c.cmd;
-      // the sandbox environment goes over fd 3 (`--clearenv` first), never into bwrap's own environment or command line
-      fdArgs = sandboxEnvArgs({ ...this.baseEnv(true), ...extraEnv });
-      args = ['--args', '3', ...c.args];
-      this.warnSandbox(c.warning);
+      const realHome = this.deps.realHome ?? homedir();
+      const spec: SandboxSpec = {
+        runnerRoot: this.deps.paths.root,
+        realHome,
+        worktrees: env.sources.map((s) => s.path),
+        cacheRoot,
+        runTmp: env.runTmp as string,
+        gitDirs: env.sources.flatMap((s) => gitDirOf(s.path)),
+      };
+      if ((await this.launcher.box()) === 'seatbelt') {
+        // macOS: nothing is bound over /tmp; HOME and TMPDIR are the real run tmp dir's folders. sandbox-exec passes its
+        // own environment through (no fd 3): the environment is the spawn's, never the command line.
+        const inside = this.seatbeltInside(env.runTmp as string);
+        linkUserSecrets(realHome, inside.home);
+        const c = seatbeltCommand(spec, argv, this.runBoxDir);
+        cmd = c.cmd;
+        args = c.args;
+        seatbeltEnv = { ...this.baseEnv(true, inside), ...extraEnv };
+      } else {
+        const c = sandboxCommand(spec, argv);
+        cmd = c.cmd;
+        // the sandbox environment goes over fd 3 (`--clearenv` first), never into bwrap's own environment or command line
+        fdArgs = sandboxEnvArgs({ ...this.baseEnv(true), ...extraEnv });
+        args = ['--args', '3', ...c.args];
+        this.warnSandbox(c.warning);
+      }
     }
     const childEnv =
       sandbox === 'sandboxed'
-        ? this.bwrapHostEnv(env.runTmp as string)
+        ? (seatbeltEnv ?? this.bwrapHostEnv(env.runTmp as string))
         : { ...this.baseEnv(false), ...extraEnv };
     // Services leave the runner's cgroup (systemd scope) so a runner restart or update does not kill them.
     if (o.service && (await this.launcher.scopeAvailable())) {
@@ -1920,7 +2008,7 @@ export class RunManager {
     return {
       ok: true,
       result: {
-        message: `Step "${s.name}" ${s.status === 'ok' ? 'finished' : `failed (exit ${s.exitCode ?? '?'})`}.${tail ? `\nLast output:\n${tail}` : ''}`,
+        message: `Step "${s.name}" ${s.status === 'ok' ? 'finished' : `failed (${stepFailure(s)})`}.${tail ? `\nLast output:\n${tail}` : ''}`,
         exitCode: s.status === 'ok' ? 0 : 1,
       },
     };
@@ -1968,6 +2056,7 @@ export class RunManager {
           }, step.timeoutSec * 1000);
           child.once('error', (err) => {
             clearTimeout(timer);
+            step.startError = err.message;
             finish(127, `could not start: ${err.message}`);
           });
           child.once('exit', (code, signal) => {
@@ -1977,7 +2066,8 @@ export class RunManager {
               finish(code ?? (signal ? 137 : 1), signal ? `ended by ${signal}` : undefined);
           });
         } catch (err) {
-          finish(127, `could not start: ${err instanceof Error ? err.message : String(err)}`);
+          step.startError = err instanceof Error ? err.message : String(err);
+          finish(127, `could not start: ${step.startError}`);
         }
       })();
     });
@@ -2540,7 +2630,7 @@ export class RunManager {
       child.unref();
     } catch (err) {
       svc.state = 'failed';
-      svc.lastError = err instanceof Error ? err.message : String(err);
+      svc.lastError = `could not start: ${err instanceof Error ? err.message : String(err)}`;
     } finally {
       closeSync(fd);
     }

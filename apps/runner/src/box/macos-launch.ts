@@ -500,6 +500,63 @@ export function macDevopsBoxMissing(): string | null {
 }
 
 /**
+ * Can the run box (steps, services, checks, suites) start here, and does it hold? Runs `sandbox-exec` with a run profile
+ * from the same generator (`execAnywhere`, the run network, one writable folder): a write inside it must work AND a write
+ * next to it must fail. A profile the installed macOS rejects (a network filter form, say) shows here, not at the first
+ * launch. Not cached here (the caller probes once per process); `run` and `exists` are test hooks.
+ */
+export function probeMacRunBox(
+  platform: NodeJS.Platform = process.platform,
+  run?: (bin: string, args: string[], cwd: string) => { status: number | null; stderr: string },
+  exists?: (p: string) => boolean,
+): { ok: boolean; reason: string } {
+  if (platform !== 'darwin') return { ok: false, reason: 'the Seatbelt box runs on macOS only' };
+  const missing = macBoxMissing(exists);
+  if (missing) return { ok: false, reason: missing };
+  const dir = realOrSelf(mkdtempSync(join(tmpdir(), 'aom-rprobe-')));
+  try {
+    const inside = join(dir, 'in');
+    for (const d of ['in', 'out', 'home']) mkdirSync(join(dir, d), { recursive: true });
+    const file = join(dir, 'p.sb');
+    writeFileSync(
+      file,
+      macScopedProfile({
+        mounts: [{ kind: 'bind', dest: inside }],
+        hiddenReads: [],
+        home: join(dir, 'home'),
+        execAnywhere: true,
+        network: {
+          ip: 'loopback',
+          unixSocketDirs: [inside],
+          deniedSockets: [join(dir, 'home', '.docker')],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const args = ['-f', file, '/bin/sh', '-c', 'touch in/x && ! touch out/y 2>/dev/null'];
+    const r = run
+      ? run(SANDBOX_EXEC, args, dir)
+      : (() => {
+          const x = spawnSync(SANDBOX_EXEC, args, { encoding: 'utf8', timeout: 20_000, cwd: dir });
+          return { status: x.status, stderr: `${x.stderr ?? ''}` };
+        })();
+    const text = r.stderr.trim().split('\n')[0]?.slice(0, 200) ?? '';
+    return r.status === 0
+      ? { ok: true, reason: 'Seatbelt run box (sandbox-exec)' }
+      : {
+          ok: false,
+          reason: text
+            ? `the Seatbelt profile was rejected: ${text}`
+            : `the Seatbelt box does not keep writes inside the allowed paths (exit ${r.status})`,
+        };
+  } catch (err) {
+    return { ok: false, reason: `the Seatbelt box cannot start: ${(err as Error).message}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * GWP-584: the git pointer paths of a release prep's worktree on macOS (never writable): `<cwd>/.git` always, and the other
  * `protectedGitPaths` that lie inside the worktree. Listed in the spelling given and the resolved one (Seatbelt checks the
  * resolved path, e.g. `/private/var` for `/var`). The admin folder's entries lie outside the writable paths already.
