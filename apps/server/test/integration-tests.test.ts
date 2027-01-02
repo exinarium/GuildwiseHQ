@@ -374,6 +374,48 @@ describe('provisioning a test environment (local mode)', () => {
     expect(frame.payload.requestId).toBeNull();
   });
 
+  it('a test copy started from a saved plan records the parts of the plan that use Docker', async () => {
+    await setSettings();
+    await hireTeam(w);
+    const first = await cardAtTest('First');
+    await dispatcher().run();
+    const e1 = await envOf(first.id);
+    const plan = PLAN();
+    const db = { ...plan.services[0], name: 'db', cmd: ['postgres'], after: [], docker: true };
+    r.send('run.plan.saved', {
+      envId: e1.id,
+      plan: { ...plan, services: [...plan.services, db] },
+      buildHash: 'h',
+    });
+    await r.barrier();
+    await status(e1.id, 'failed', { error: 'give up', endReason: 'failed' });
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [first.id]);
+    const second = await cardAtTest('Second');
+    await dispatcher().run();
+    const e2 = await envOf(second.id);
+    expect(e2).toMatchObject({
+      purpose: 'test',
+      replayed: true,
+      docker_use: [{ kind: 'service', name: 'db' }],
+    });
+  });
+
+  it('a test copy started from a saved plan with no Docker records that nothing uses Docker', async () => {
+    await setSettings();
+    await hireTeam(w);
+    const first = await cardAtTest('First');
+    await dispatcher().run();
+    const e1 = await envOf(first.id);
+    r.send('run.plan.saved', { envId: e1.id, plan: PLAN(), buildHash: 'h' });
+    await r.barrier();
+    await status(e1.id, 'failed', { error: 'give up', endReason: 'failed' });
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [first.id]);
+    const second = await cardAtTest('Second');
+    await dispatcher().run();
+    const e2 = await envOf(second.id);
+    expect(e2).toMatchObject({ purpose: 'test', replayed: true, docker_use: [] });
+  });
+
   it('does not wait for an environment when the runner cannot start one (old runner)', async () => {
     await setSettings();
     await hireTeam(w);

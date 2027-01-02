@@ -71,6 +71,7 @@ export function YourAppCard({ projectId, canEdit }: { projectId: string; canEdit
       <Disclosure
         summary="Notes for DevOps (technical details)"
         className="border-t border-line pt-3"
+        id="run-technical"
         data-testid="run-technical"
       >
         <RunSettingsTechnical projectId={projectId} canEdit={canEdit} />

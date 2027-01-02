@@ -14,6 +14,7 @@ import {
   type IntegrationTests,
   isLiveRunState,
   isSuiteCard,
+  planDockerParts,
   type RunnerToServerOf,
   type RunStartAnswer,
   type RunStartPayload,
@@ -555,8 +556,8 @@ async function startTestRunInner(
   await exec(
     tx,
     `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,
-        requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version)
-     VALUES ($1,$2,$3,$4,'test',$5,$6::jsonb,$7::text[],'requested',NULL,$8,$9,$9,$10,$11,$12,$13)`,
+        requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, docker_use)
+     VALUES ($1,$2,$3,$4,'test',$5,$6::jsonb,$7::text[],'requested',NULL,$8,$9,$9,$10,$11,$12,$13,$14::jsonb)`,
     [
       envId,
       project.org_id,
@@ -571,6 +572,7 @@ async function startTestRunInner(
       !!replay,
       planRow?.id ?? null,
       planRow?.version ?? null,
+      replay ? JSON.stringify(planDockerParts(replay.plan)) : null,
     ],
   );
   await ensureCopyAddressIn(ctx, tx, {
