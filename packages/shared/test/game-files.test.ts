@@ -12,7 +12,7 @@ import {
 
 const h = (c: string) => c.repeat(64);
 const lf = (path: string, c: string, size = 10): LineFile => ({ path, sha256: h(c), size });
-const sf = (path: string, c: string, size = 10) => ({ path, group: 'code' as const, size, sha256: h(c) });
+const sf = (path: string, c: string, size = 10) => ({ path, group: 'script' as const, size, sha256: h(c) });
 
 const first: LineFile[] = [
   lf('game/farm/index.html', 'a'),
