@@ -24,6 +24,7 @@ import {
   parseExternalRef,
   safeAttachmentName,
 } from '@aom/shared';
+import { UploadGoneError } from '../bootstrap/upload-commit.ts';
 import { SourceReadError } from '../external/github.ts';
 import type { JiraAdapter, JiraAttachmentInfo } from '../external/jira.ts';
 import { confineAny } from '../fs-safe.ts';
@@ -59,6 +60,19 @@ export class ServerHttp {
       method: 'GET',
       headers: { authorization: `Bearer ${this.opts.token()}` },
     });
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the download'));
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  /** One stored part of a web-game upload, for the job that puts the game in place. 404/410: the upload is gone. */
+  async gameUploadPart(uploadId: string, n: number, jobId: string): Promise<Buffer> {
+    const url = new URL(`/api/runner/game-uploads/${uploadId}/parts/${n}`, this.opts.base());
+    url.searchParams.set('job', jobId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status === 404 || res.status === 410) throw new UploadGoneError('the game files are gone');
     if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the download'));
     return Buffer.from(await res.arrayBuffer());
   }

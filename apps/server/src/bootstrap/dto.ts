@@ -9,9 +9,12 @@ import {
   canSkip,
   failureText,
   jobStateOf,
+  oneLineText,
   stepSubtitle,
   stepTitle,
+  UPLOAD_SETUP_WORDS,
 } from '@aom/shared';
+import { nextUploadGame } from '../commands/upload-plan.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { loadSteps, repoNameOf, specOf } from './engine.ts';
@@ -60,7 +63,7 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
         ...(ba ? { ba } : {}),
         slug,
       }),
-      mono: key === 'starter',
+      mono: key === 'starter' && !spec.upload,
       notApplicable,
       canRetry: canRetry({ state }),
       canSkip: canSkip({ key, state }),
@@ -114,6 +117,22 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
             : `On ${computer}`),
       toolsInstalled: parsed.find((s) => s.key === 'tools')?.facts.toolsDone ?? 0,
     };
+    if (spec.upload) {
+      dtoJob.ready.code =
+        spec.repository.kind === 'github'
+          ? UPLOAD_SETUP_WORDS.keptInGitHub
+          : UPLOAD_SETUP_WORDS.keptOn(computer);
+      dtoJob.ready.codeLabel = UPLOAD_SETUP_WORDS.readyCode;
+    }
+  }
+  if (spec.upload && spec.upload.game !== null) {
+    const next = await nextUploadGame(
+      db,
+      job.started_by as string,
+      job.org_id as string,
+      spec.upload.uploadId,
+    );
+    if (next) dtoJob.nextGame = { ...next, title: oneLineText(next.title, 80) };
   }
   return dtoJob;
 }

@@ -171,6 +171,8 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
     restoreWhere: 'org_id IN (SELECT id FROM organizations) AND user_id IN (SELECT id FROM users)',
   },
   { table: 'game_upload_parts', restoreWhere: 'upload_id IN (SELECT id FROM game_uploads)' },
+  // Which project was started from which game of an upload (migration 3088).
+  { table: 'game_upload_projects', restoreWhere: 'upload_id IN (SELECT id FROM game_uploads)' },
   // What a runner found when it read a repository (migration 3052): operational, written by the runner's answer.
   {
     table: 'repo_inspections',

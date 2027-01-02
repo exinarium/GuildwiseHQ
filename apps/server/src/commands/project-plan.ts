@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BOOTSTRAP_CAPABILITY,
   BOOTSTRAP_STEPS,
+  BOOTSTRAP_UPLOAD_CAPABILITY,
   CEO_ROLE_KEY,
   canCreateProject,
   freeKey,
@@ -21,6 +22,7 @@ import {
   PlanSourceSchema,
   PROJECT_PLAN_CAPABILITY,
   PROJECT_PLAN_STALE_MS,
+  PROJECT_PLAN_UPLOAD_CAPABILITY,
   type ProjectPlan,
   type ProjectPlanPayload,
   ProjectPlanRunResultSchema,
@@ -45,6 +47,7 @@ import { ceoName } from '../push/ceo-name.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { orgScope, userActor } from './common.ts';
+import { assertPlanOnSource, checkUploadSource, takeUploadAtStart, uploadRunSource } from './upload-plan.ts';
 
 type User = AuthSession['user'];
 export type PlanOrg = { id: string; role: OrgRole | null };
@@ -64,7 +67,11 @@ export function assertNoSecret(...texts: (string | undefined)[]): void {
 // every kind is listed, so a new kind cannot skip the secret check; a repository is an id (its address was checked when
 // the inspection was made)
 const sourceTexts = (s: PlanSource): (string | undefined)[] =>
-  s.kind === 'sentence' || s.kind === 'starting_point' ? [s.text] : s.kind === 'starter' ? [s.starterId] : [];
+  s.kind === 'sentence' || s.kind === 'starting_point' || s.kind === 'upload'
+    ? [s.text]
+    : s.kind === 'starter'
+      ? [s.starterId]
+      : [];
 
 /** The caller's active computers that work for the organization, most recently seen first. */
 export async function userComputers(
@@ -190,16 +197,35 @@ async function sendPlanRequest(ctx: Ctx, db: Queryable, draft: Row): Promise<voi
     [ws, PROJECT_PLAN_CAPABILITY],
   );
   if (!capable) return setFailed(db, draft.id as string, 'outdated');
-  const run = PlanRunSourceSchema.safeParse(draft.source);
-  // a source built by code never goes to the computer
-  if (!run.success) return setFailed(db, draft.id as string, 'error');
+  const stored = PlanSourceSchema.safeParse(draft.source);
+  let source: ProjectPlanPayload['source'];
+  let uploadRef: ProjectPlanPayload['uploadRef'];
+  if (stored.success && stored.data.kind === 'upload') {
+    // A game from an upload: only the facts code counted go to the computer, and only to one that knows them.
+    const knows = await one(
+      db,
+      `SELECT 1 FROM workstation_capabilities c WHERE c.workstation_id=$1 AND $2 = ANY(c.capabilities)`,
+      [ws, PROJECT_PLAN_UPLOAD_CAPABILITY],
+    );
+    if (!knows) return setFailed(db, draft.id as string, 'outdated');
+    try {
+      ({ source, uploadRef } = await uploadRunSource(db, draft.user_id as string, org, stored.data));
+    } catch {
+      return setFailed(db, draft.id as string, 'error');
+    }
+  } else {
+    const run = PlanRunSourceSchema.safeParse(draft.source);
+    // a source built by code never goes to the computer
+    if (!run.success) return setFailed(db, draft.id as string, 'error');
+    source = run.data;
+  }
   const computer = await one<{ name: string }>(db, 'SELECT name FROM workstations WHERE id=$1', [ws]);
   const payload: ProjectPlanPayload = {
     requestId,
     draftId: draft.id as string,
     attempt,
     ada: { agentId: ada.id, name: ada.name, runtime: ada.runtime, model: ada.model },
-    source: run.data,
+    source,
     exchanges: draft.exchanges as PlanExchange[],
     facts: {
       workstationId: ws,
@@ -208,6 +234,7 @@ async function sendPlanRequest(ctx: Ctx, db: Queryable, draft: Row): Promise<voi
       takenKeys: await takenKeys(db, org),
       seats: null,
     },
+    ...(uploadRef ? { uploadRef } : {}),
   };
   const commandId = await enqueueRunnerCommand(
     db,
@@ -327,6 +354,7 @@ export async function startPlanDraft(
   return inTx(ctx, async (db) => {
     if (await loadOpen(db, user.id, org.id, true))
       throw conflict('plan_draft_exists', 'you already have a plan draft');
+    if (source.kind === 'upload') await checkUploadSource(db, user.id, org.id, source);
     if (isDirectPlanSource(source)) {
       const { plan, workstationId } = await directPlan(db, user, org, source, input.workstationId);
       const rid = randomUUID();
@@ -418,6 +446,7 @@ export async function redraftPlan(
   const source = input.source;
   return inTx(ctx, async (db) => {
     const d = await openDraft(db, user, org, input.version);
+    if (source.kind === 'upload') await checkUploadSource(db, user.id, org.id, source);
     await cancelCommand(db, d);
     if (isDirectPlanSource(source)) {
       const { plan, workstationId } = await directPlan(
@@ -446,7 +475,13 @@ export async function redraftPlan(
 }
 
 /** Checks an edited plan against the type, the rules and the organization (key free, computer the user's own). */
-async function checkPlan(db: Queryable, user: User, org: PlanOrg, plan: unknown): Promise<ProjectPlan> {
+async function checkPlan(
+  db: Queryable,
+  user: User,
+  org: PlanOrg,
+  plan: unknown,
+  source: unknown,
+): Promise<ProjectPlan> {
   const parsed = ProjectPlanSchema.safeParse(plan);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
@@ -455,6 +490,7 @@ async function checkPlan(db: Queryable, user: User, org: PlanOrg, plan: unknown)
     throw badRequest('invalid_plan', first?.message ?? 'the plan is not valid', parsed.error.issues);
   }
   const p = parsed.data;
+  assertPlanOnSource(p, source);
   if (await one(db, 'SELECT 1 FROM projects WHERE org_id=$1 AND key=$2', [org.id, p.key]))
     throw conflict('project_key_taken', `project key ${p.key} is already in use`);
   const computers = await userComputers(db, user.id, org.id);
@@ -473,7 +509,7 @@ export async function editPlanDraft(
   return inTx(ctx, async (db) => {
     const d = await openDraft(db, user, org, input.version);
     if (d.state !== 'ready') throw conflict('plan_not_ready', 'the plan is not ready');
-    const p = await checkPlan(db, user, org, input.plan);
+    const p = await checkPlan(db, user, org, input.plan, d.source);
     await exec(
       db,
       `UPDATE project_plan_drafts SET plan=$2, version=version+1, updated_at=now() WHERE id=$1`,
@@ -533,8 +569,19 @@ export async function startFromPlan(
     }
     if (d.version !== input.version) throw conflict('plan_changed', 'the plan changed; reload it');
     if (d.state !== 'ready') throw conflict('plan_not_ready', 'the plan is not ready');
-    const p = await checkPlan(tx, user, org, d.plan);
-    const spec = specFromPlan(p);
+    const p = await checkPlan(tx, user, org, d.plan, d.source);
+    const jobId = randomUUID();
+    const projectId = randomUUID();
+    const source = PlanSourceSchema.safeParse(d.source);
+    const upload =
+      source.success && source.data.kind === 'upload'
+        ? await takeUploadAtStart(tx, user.id, org.id, p, source.data, {
+            projectId,
+            jobId,
+            now: ctx.clock.now(),
+          })
+        : undefined;
+    const spec = specFromPlan(p, upload ? { upload } : {});
     await assertWithinLimit(ctx, tx, org.id, 'projects');
     const notApplicable = stepsNotApplicable(spec);
     const needsRunner = BOOTSTRAP_STEPS.some((k) => STEP_WHERE[k] === 'runner' && !notApplicable.includes(k));
@@ -542,13 +589,11 @@ export async function startFromPlan(
       const caps = await one(
         tx,
         `SELECT 1 FROM workstation_capabilities c WHERE c.workstation_id=$1 AND $2 = ANY(c.capabilities)`,
-        [spec.workstationId, BOOTSTRAP_CAPABILITY],
+        [spec.workstationId, upload ? BOOTSTRAP_UPLOAD_CAPABILITY : BOOTSTRAP_CAPABILITY],
       );
       if (!caps)
         throw conflict('runner_too_old', 'the Guildwise app on that computer is too old: update it first');
     }
-    const jobId = randomUUID();
-    const projectId = randomUUID();
     await ctx.store.append(
       [
         {
@@ -612,7 +657,14 @@ export async function applyPlanResult(
     const plan = { ...parsed.data.plan };
     const key = freeKey(plan.key, await takenKeys(ctx.pool, d.org_id as string));
     const again = key && PLAN_KEY_PATTERN.test(key) ? ProjectPlanSchema.safeParse({ ...plan, key }) : null;
-    if (!again?.success) await setFailed(ctx.pool, draftId, 'bad_output');
+    let onSource = !!again?.success;
+    if (again?.success)
+      try {
+        assertPlanOnSource(again.data, d.source);
+      } catch {
+        onSource = false;
+      }
+    if (!again?.success || !onSource) await setFailed(ctx.pool, draftId, 'bad_output');
     else
       await exec(
         ctx.pool,

@@ -42,8 +42,5 @@ export const G_GROUP_WORDS: Record<string, [string, string]> = {
   font: ['font', 'fonts'],
   video: ['video', 'videos'],
 };
-export const G_NEXT_TITLE = 'What comes next';
-export const G_NEXT =
-  'Nothing has been created yet. Next, Guildwise will turn these files into a project and an app for iPhone, iPad and Android. That step is coming soon. Your files are kept privately for 14 days; only you can see them.';
 export const G_ADD_MORE = 'Add more files';
 export const G_START_OVER = 'Start over';

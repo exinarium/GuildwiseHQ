@@ -119,11 +119,11 @@ async function expectExampleGame(p: Page) {
 }
 
 async function expectNext(p: Page) {
-  const next = p.getByTestId('game-next');
-  await expect(next.getByRole('heading', { name: 'What comes next' })).toBeVisible();
-  await expect(next).toContainText('Nothing has been created yet.');
-  await expect(next).toContainText('an app for iPhone, iPad and Android');
-  await expect(next).toContainText('only you can see them');
+  await expect(p.getByTestId('game-next')).toHaveCount(0);
+  const start = p.getByTestId('upload-start');
+  await expect(start).toBeVisible();
+  await expect(start.getByTestId('upload-text')).toBeVisible();
+  await expect(start.getByTestId('upload-draft')).toBeVisible();
 }
 
 test.beforeAll(async ({ browser }) => {

@@ -8,8 +8,10 @@ import {
   deleteGameUpload,
   getGameUpload,
 } from '../commands/game-uploads.ts';
+import { readUploadPartForJob } from '../commands/upload-plan.ts';
 import type { Ctx } from '../context.ts';
 import { badRequest } from '../errors.ts';
+import { runnerOf } from './card-attachments.ts';
 import { typed } from './util.ts';
 
 const BODY_LIMIT = GAME_UPLOAD_LIMITS.maxFileBytes + 64 * 1024;
@@ -30,6 +32,32 @@ export function gameUploadRoutes(ctx: Ctx) {
       const a = await requireOrg(ctx, req);
       return { user: a.session.user, org: { id: a.orgId, role: a.role } };
     };
+
+    // The computer that puts a game in place fetches the stored parts of the upload its job names (APP-17).
+    app.get(
+      '/api/runner/game-uploads/:uploadId/parts/:n',
+      {
+        schema: {
+          params: z.object({ uploadId: z.uuid(), n: z.coerce.number().int().min(0).max(100_000) }),
+          querystring: z.object({ job: z.uuid() }),
+        },
+      },
+      async (req, reply) => {
+        const { workstationId } = await runnerOf(ctx, req);
+        const data = await readUploadPartForJob(
+          ctx.pool,
+          workstationId,
+          req.query.job,
+          req.params.uploadId,
+          req.params.n,
+        );
+        return reply
+          .header('content-type', 'application/octet-stream')
+          .header('cache-control', 'no-store')
+          .header('x-content-type-options', 'nosniff')
+          .send(data);
+      },
+    );
 
     app.post('/api/uploads', async (req, reply) => {
       const w = await who(req);

@@ -27,7 +27,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, rows } from '../db/sql.ts';
 import { withTx } from '../db/tx.ts';
-import { forbidden, notFound, unprocessable } from '../errors.ts';
+import { conflict, forbidden, notFound, unprocessable } from '../errors.ts';
 
 type User = AuthSession['user'];
 export type GameUploadOrg = { id: string; role: OrgRole | null };
@@ -59,6 +59,35 @@ async function dto(db: Queryable, row: Record<string, any>): Promise<GameUploadD
 
 const OWNED = 'SELECT * FROM game_uploads WHERE id=$1 AND user_id=$2 AND org_id=$3';
 
+/** An upload an open plan draft is made from is kept, like one a project uses (APP-4 card 2). */
+const NOT_DRAFTED = `NOT EXISTS (SELECT 1 FROM project_plan_drafts d WHERE d.state <> 'started'
+  AND d.source->>'kind' = 'upload' AND d.source->>'uploadId' = game_uploads.id::text)`;
+
+export const UPLOAD_USED_MESSAGE =
+  'Your game is already being made into a project. Start a new one to add files.';
+
+/**
+ * The caller's upload with its summary, for starting a project from it. It counts as accepted when it is the caller's
+ * and has at least one game; anything else is the same 404 a stranger gets.
+ */
+export async function loadOwnedUpload(
+  db: Queryable,
+  userId: string,
+  orgId: string,
+  uploadId: string,
+  opts: { forUpdate?: boolean } = {},
+): Promise<{ id: string; projectId: string | null; summary: GameUploadSummary }> {
+  const row = await one(db, `${OWNED}${opts.forUpdate ? ' FOR UPDATE' : ''}`, [uploadId, userId, orgId]);
+  const summary = row ? GameUploadSummarySchema.safeParse(row.summary) : null;
+  if (!row || !summary?.success || summary.data.games.length === 0)
+    throw notFound('Your game files are no longer here. Add your game again.', 'upload_not_found');
+  return {
+    id: row.id as string,
+    projectId: (row.project_id as string | null) ?? null,
+    summary: summary.data,
+  };
+}
+
 function emptySummary(): GameUploadSummary {
   const s = summarizeGameScans([]);
   if (!s.ok) throw new Error('an empty upload cannot be refused');
@@ -75,7 +104,7 @@ export async function createGameUpload(ctx: Ctx, user: User, org: GameUploadOrg)
     await exec(
       tx,
       `DELETE FROM game_uploads WHERE id IN (
-         SELECT id FROM game_uploads WHERE user_id=$1 AND org_id=$2 AND project_id IS NULL
+         SELECT id FROM game_uploads WHERE user_id=$1 AND org_id=$2 AND project_id IS NULL AND ${NOT_DRAFTED}
          ORDER BY updated_at DESC OFFSET $3)`,
       [user.id, org.id, MAX_UNUSED_GAME_UPLOADS - 1],
     );
@@ -111,6 +140,8 @@ export async function addGameUploadFile(
   return withTx(ctx.pool, async (tx) => {
     const up = await one(tx, `${OWNED} FOR UPDATE`, [uploadId, user.id, org.id]);
     if (!up) throw gone();
+    // The files of a game that is being made into a project stay as they were checked.
+    if (up.project_id) throw conflict('upload_used', UPLOAD_USED_MESSAGE);
     const stored = await rows<{ n: number; scan: unknown }>(
       tx,
       'SELECT n, scan FROM game_upload_parts WHERE upload_id=$1 ORDER BY n',
@@ -198,5 +229,9 @@ export async function deleteGameUpload(ctx: Ctx, user: User, org: GameUploadOrg,
 /** Removes uploads no project uses, 14 days after their last file (their parts go with them). Cheap and idempotent. */
 export async function pruneGameUploads(ctx: Ctx): Promise<number> {
   const cutoff = new Date(ctx.clock.now().getTime() - GAME_UPLOAD_LIMITS.keepDays * DAY_MS);
-  return exec(ctx.pool, 'DELETE FROM game_uploads WHERE project_id IS NULL AND updated_at < $1', [cutoff]);
+  return exec(
+    ctx.pool,
+    `DELETE FROM game_uploads WHERE project_id IS NULL AND updated_at < $1 AND ${NOT_DRAFTED}`,
+    [cutoff],
+  );
 }

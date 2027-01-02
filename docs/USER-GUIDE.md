@@ -35,6 +35,7 @@ This guide is for people who have never worked with AI agents before. You do not
   - [3.5 Hire your first agents (2 minutes)](#35-hire-your-first-agents-2-minutes)
   - [3.6 Create your first project (1 minute)](#36-create-your-first-project-1-minute)
   - [3.6a Bring in existing code](#36a-bring-in-existing-code)
+  - [3.6b Start from a game you made as a web page](#36b-start-from-a-game-you-made-as-a-web-page)
   - [3.7 Create your first card (2 minutes)](#37-create-your-first-card-2-minutes)
   - [3.8 Watch it happen](#38-watch-it-happen)
 - [4. For Owners and Admins](#4-for-owners-and-admins)
@@ -709,6 +710,39 @@ rule recognises (also one with only a Dockerfile or an end-to-end test setup) is
 stays empty, nothing is guessed, and you choose with **I know what I want**. If the repository cannot be read (not found, no access,
 empty, the folder is gone, the computer is offline or its Guildwise app is too old, or getting the code stopped) you see
 **Atlas could not read** it with the reason, and **Try again** and **Back**. Help article: *Bring in existing code*.
+
+### 3.6b Start from a game you made as a web page
+
+**I already have it as a web page.** On `/new`, pick this tile and drop your game: one HTML file, a folder or a zip.
+Guildwise checks the files and shows what it found (pages, pictures, sounds, scripts, things the game loads from the
+internet, files that are missing or left out). Nothing is created yet.
+
+Under the summary, **Make it an app** starts the project:
+
+- **Two or more games** in one upload: choose **Start {n} projects** (one project for each game; each gets the files in
+  its own folder plus the shared files that sit in no game's folder) or **It is one app** (one project with every file).
+  Nothing is sent before you choose. With one project per game you plan and start the first game; the setting-up page
+  then offers **Next: plan {title}** for the next one.
+- Add a sentence about your game if you like (it may stay empty) and click **Draft the plan**.
+
+Ada drafts the plan only from what Guildwise counted (numbers of files by kind, what is loaded from the internet, missing
+files, whether the game remembers progress) and the page titles and start pages, which she treats as data. The text
+inside your files never reaches Ada or any other AI.
+
+The plan shows **Your game**, **Where your game is kept** (**On {computer}**, the default, or **In your private
+GitHub**), **For ages** (5 and under, 6 to 8, 9 to 11; you must pick one before **Start the project**), what it is built
+with (a web game in an app shell, for iPhone, iPad and Android), the team and the first cards.
+
+Underneath, "on this computer" is a repository kept by the runner on that computer; "in your private GitHub" is a new
+private GitHub repository (never a public one). On **Start the project** the setting-up page runs the usual steps. The
+first commit holds exactly your checked files, byte for byte, under `game/`, plus a short `README.md`; every file is a
+plain file (no executable bit, no links). The server checks the stored files again at Start and the runner checks every
+file against the digest recorded when it was checked, before anything is written. If one byte changed on the way,
+nothing is saved and the page says **Your game files changed on the way**: start over from **New project** and check
+your game again.
+
+There is no preview of the game in this version: a game page inside Guildwise could still reach the internet in some
+browsers.
 
 ### 3.7 Create your first card (2 minutes)
 

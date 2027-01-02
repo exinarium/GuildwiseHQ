@@ -28,6 +28,8 @@ export const BOOTSTRAP_ERROR_CODES = [
   'no_workstation',
   'key_taken',
   'no_ba',
+  'upload_changed',
+  'upload_gone',
   'internal',
 ] as const;
 export const BootstrapErrorCodeSchema = z.enum(BOOTSTRAP_ERROR_CODES);
@@ -63,5 +65,6 @@ export const BootstrapFactsSchema = z.strictObject({
   waitingOnDesk: z.number().int().min(0).max(100).optional(),
   notApplicable: z.boolean().optional(),
   existing: z.boolean().optional(),
+  fileCount: z.number().int().min(0).max(2000).optional(),
 });
 export type BootstrapFacts = z.infer<typeof BootstrapFactsSchema>;

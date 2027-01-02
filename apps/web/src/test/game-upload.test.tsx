@@ -5,8 +5,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
-import { G_NEXT, G_TILE } from '../pages/new-project/game-words.ts';
+import { G_TILE } from '../pages/new-project/game-words.ts';
 import { NewProject } from '../pages/new-project/NewProject.tsx';
+import { U_DRAFT } from '../pages/new-project/upload-words.ts';
 
 const UPLOAD = '0192f3a0-0000-7000-8000-000000000099';
 const json = (body: unknown, status = 200) =>
@@ -184,7 +185,8 @@ describe('I already have it as a web page', () => {
     const left = within(s).getByTestId('game-left-out');
     expect(left).toHaveTextContent('"save.php" is code for a web server.');
     expect(left).toHaveTextContent('1 system file your computer adds: .DS_Store');
-    expect(within(s).getByTestId('game-next')).toHaveTextContent(G_NEXT);
+    // the "what comes next" block became the start of the plan; nothing is sent before the person asks
+    expect(within(s).getByTestId('upload-start')).toHaveTextContent(U_DRAFT);
     expect(calls('POST', '/api/project-plan')).toHaveLength(0);
   });
 

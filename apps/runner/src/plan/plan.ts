@@ -4,6 +4,7 @@ import {
   AdaPlanAnswerSchema,
   type AgentPermissions,
   completePlan,
+  completeUploadPlan,
   getBuiltinRole,
   PLAN_JSON_MARKER,
   type PlanFailure,
@@ -41,7 +42,18 @@ export function planResultFromText(payload: ProjectPlanPayload, text: string): P
     return failed(payload.requestId, 'bad_output', 'the answer was not a plan in the expected format');
   if (answer.kind === 'question')
     return { outcome: 'question', requestId: payload.requestId, question: answer.question };
-  const done = completePlan(answer, payload.facts);
+  // A game from an upload gets only its own answer kind; any other plan kind is the wrong shape.
+  const fromUpload = payload.source.kind === 'upload';
+  if (fromUpload !== (answer.kind === 'upload_plan') || (fromUpload && !payload.uploadRef))
+    return failed(payload.requestId, 'bad_output', 'the answer was not a plan in the expected format');
+  const done =
+    answer.kind === 'upload_plan'
+      ? completeUploadPlan(
+          answer,
+          payload.facts,
+          payload.uploadRef as { uploadId: string; game: number | null },
+        )
+      : completePlan(answer, payload.facts);
   if (!done.ok) return failed(payload.requestId, 'bad_output', `the plan was not complete: ${done.reason}`);
   return { outcome: 'plan', requestId: payload.requestId, plan: done.plan };
 }

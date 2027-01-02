@@ -16,6 +16,7 @@ import {
 import { execa } from 'execa';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 import { commitEnv, resolveCommitIdentity } from '../git/identity.ts';
+import { commitUpload } from './upload-commit.ts';
 
 /** The bootstrap trailer of the first version: a re-run finds it on origin and reports done with the same sha. */
 export const BOOTSTRAP_TRAILER = 'Bootstrap-Job';
@@ -83,6 +84,8 @@ export interface BootstrapDeps {
   cloneOf: (p: BootstrapStepPayload) => Promise<string | undefined>;
   /** The starters a folder looks like. */
   identify: (folder: string) => string[];
+  /** The bytes of one stored part of a web-game upload, for the starter step of a project made from it. */
+  downloadGameUploadPart?: (uploadId: string, n: number, jobId: string) => Promise<Buffer>;
   log?: (msg: string) => void;
 }
 
@@ -213,6 +216,11 @@ export class BootstrapExecutor {
   }
 
   private async starter(p: BootstrapStepPayload): Promise<BootstrapStepResult> {
+    if (p.upload) {
+      const clone = await this.deps.cloneOf(p);
+      if (!clone) return fail('create_refused');
+      return commitUpload(clone, p, this.deps);
+    }
     const id = p.starter?.id;
     const starter = STARTERS.find((s) => s.id === id);
     if (!starter || starter.id === 'empty') return { ok: true, facts: { notApplicable: true } };

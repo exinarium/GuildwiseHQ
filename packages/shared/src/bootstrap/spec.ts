@@ -5,6 +5,7 @@ import { builtWithOption } from '../projects/plan-catalogue.ts';
 import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { STARTERS, type StarterId, starterIdSchema } from '../stacks/catalogue.ts';
 import { type BootstrapRepository, BootstrapRepositorySchema } from './repository.ts';
+import { type BootstrapUpload, BootstrapUploadSchema } from './upload.ts';
 
 /** The job's frozen inputs, snapshotted from the plan at start. */
 export const BootstrapSpecSchema = z.strictObject({
@@ -25,6 +26,7 @@ export const BootstrapSpecSchema = z.strictObject({
     .array(z.strictObject({ title: z.string().min(1).max(120), description: z.string().max(500) }))
     .min(1)
     .max(8),
+  upload: BootstrapUploadSchema.optional(),
 });
 export type BootstrapSpec = z.infer<typeof BootstrapSpecSchema>;
 
@@ -32,7 +34,7 @@ const isStarterId = (id: string): id is StarterId =>
   (starterIdSchema.options as readonly string[]).includes(id);
 
 /** The only place that reads the plan's shapes. Visibility is always private. */
-export function specFromPlan(plan: ProjectPlan): BootstrapSpec {
+export function specFromPlan(plan: ProjectPlan, extra: { upload?: BootstrapUpload } = {}): BootstrapSpec {
   const chosen = plan.builtWith.chosen;
   const starter = isStarterId(chosen) ? STARTERS.find((s) => s.id === chosen) : undefined;
   const option = builtWithOption(chosen);
@@ -60,5 +62,6 @@ export function specFromPlan(plan: ProjectPlan): BootstrapSpec {
     workstationId: plan.runsOn.workstationId,
     crewId: plan.crew.preset,
     firstCards: plan.firstCards.map((c) => ({ title: c.title, description: c.description })),
+    ...(extra.upload ? { upload: extra.upload } : {}),
   };
 }
