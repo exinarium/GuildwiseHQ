@@ -122,6 +122,9 @@ export const MAC_SYSTEM_READ: readonly string[] = [
   '/private/var/db/timezone',
 ];
 
+/** The folder of the links `/bin/sh` follows to pick its shell; the DevOps box reads it (no shell starts without it). */
+export const MAC_DEVOPS_SHELL_SELECT = '/private/var/select';
+
 /** The extra deny of the DevOps profile (Seatbelt: the last matching rule wins, so what the level reads on purpose stays out). */
 function devopsHiddenReads(i: MacProfileInput): string[] {
   const keep = i.level === 'outer' ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : [];
@@ -140,7 +143,11 @@ export function macDevopsProfile(i: MacProfileInput): string {
   const sys = [...MAC_SYSTEM_READ.slice(0, 6), '/dev', ...MAC_SYSTEM_READ.slice(6)];
   const read = [
     ...sys,
+    // /bin/sh picks the shell it starts through the links in this folder
+    MAC_DEVOPS_SHELL_SELECT,
     ...i.readPaths,
+    // the box reads back what it writes: its own work folder and the request folder
+    ...i.writePaths,
     ...(i.level === 'outer' && !i.releasePrep && i.gitCredentials !== false
       ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`]
       : []),
@@ -151,7 +158,8 @@ export function macDevopsProfile(i: MacProfileInput): string {
     '(deny default)',
     '(allow process-fork)',
     '(allow process-exec (subpath "/usr") (subpath "/bin") (subpath "/sbin"))',
-    ...[...i.readPaths, ...(i.developerDir ? [i.developerDir] : [])].map(
+    // programs the box builds or installs in its work folder start from there
+    ...[...i.readPaths, ...i.writePaths, ...(i.developerDir ? [i.developerDir] : [])].map(
       (p) => `(allow process-exec (subpath ${lit(p)}))`,
     ),
     '(allow sysctl-read)',

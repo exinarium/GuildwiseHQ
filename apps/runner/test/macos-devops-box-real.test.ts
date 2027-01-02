@@ -27,8 +27,10 @@ function world() {
   const req = join(root, 'worktrees', 'req-1');
   const ro = join(root, 'agents', 'a1', 'ro');
   const home = join(root, 'owner-home');
-  for (const d of [join(req, 'home'), ro, join(home, '.ssh')]) mkdirSync(d, { recursive: true });
+  for (const d of [join(req, 'home'), ro, join(home, '.ssh'), join(home, '.aws')])
+    mkdirSync(d, { recursive: true });
   writeFileSync(join(home, '.ssh', 'id'), 'private key');
+  writeFileSync(join(home, '.aws', 'credentials'), 'secret');
   writeFileSync(join(ro, 'lib.js'), 'module.exports = 41;\n');
   writeFileSync(join(req, 'main.js'), `console.log(require(${JSON.stringify(join(ro, 'lib.js'))}) + 1);\n`);
   spawnSync('git', ['init', '-q', req]);
@@ -52,7 +54,7 @@ function boxed(level: 'inner' | 'outer', w: ReturnType<typeof world>, script: st
       readPaths: [w.ro, ...nodeReads()],
       writePaths: [w.req],
       proxyPort: 1,
-      hiddenReads: [join(w.home, '.ssh')],
+      hiddenReads: [join(w.home, '.ssh'), join(w.home, '.aws')],
       ...(developerDir ? { developerDir } : {}),
     }),
     { mode: 0o600 },
@@ -88,7 +90,9 @@ describe('the DevOps Seatbelt box with the real sandbox-exec (needs a Mac; skipp
 
     macOnly(`D2 real sandbox-exec (${level}): a hidden path and a write outside are refused`, () => {
       const w = world();
-      expect(boxed(level, w, `cat ${join(w.home, '.ssh', 'id')}`).status).not.toBe(0);
+      // the outer box reads ~/.ssh on purpose (git sign-in): both levels are checked on a path hidden at every level
+      expect(boxed(level, w, `cat ${join(w.home, '.aws', 'credentials')}`).status).not.toBe(0);
+      if (level === 'inner') expect(boxed(level, w, `cat ${join(w.home, '.ssh', 'id')}`).status).not.toBe(0);
       expect(boxed(level, w, `touch ${join(w.ro, 'x')}`).status).not.toBe(0);
       expect(boxed(level, w, `touch ${join(w.root, 'x')}`).status).not.toBe(0);
     });

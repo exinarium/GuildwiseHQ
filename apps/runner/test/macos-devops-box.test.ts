@@ -8,7 +8,12 @@ import {
   SANDBOX_EXEC,
   withDeveloperDir,
 } from '../src/box/macos-launch.ts';
-import { type MacProfileInput, macDevopsProfile, macParentFolders } from '../src/box/macos-profile.ts';
+import {
+  MAC_DEVOPS_SHELL_SELECT,
+  type MacProfileInput,
+  macDevopsProfile,
+  macParentFolders,
+} from '../src/box/macos-profile.ts';
 import { RunnerConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
@@ -82,6 +87,31 @@ describe('macDevopsProfile: the rules a real Mac needs to start anything', () =>
     const read = lines(p).find((l) => l.startsWith('(allow file-read* (subpath "/usr")')) as string;
     expect(read).toContain(`(subpath ${JSON.stringify(MAC_CLT_DIR)})`);
     expect(macDevopsProfile(base)).not.toContain('CommandLineTools');
+  });
+
+  for (const level of ['inner', 'outer'] as const) {
+    it(`${level}: the write paths are readable and startable, and the shell select folder is readable`, () => {
+      const p = macDevopsProfile({ ...base, level });
+      const read = lines(p).find((l) => l.startsWith('(allow file-read* (subpath "/usr")')) as string;
+      for (const w of base.writePaths) {
+        expect(read).toContain(`(subpath ${JSON.stringify(w)})`);
+        expect(p).toContain(`(allow process-exec (subpath ${JSON.stringify(w)}))`);
+      }
+      expect(read).toContain(`(subpath ${JSON.stringify(MAC_DEVOPS_SHELL_SELECT)})`);
+      expect(MAC_DEVOPS_SHELL_SELECT).toBe('/private/var/select');
+      // starting programs stays limited: no start from the select folder, nor from the whole of /private or /data
+      expect(p).not.toContain(`(allow process-exec (subpath ${JSON.stringify(MAC_DEVOPS_SHELL_SELECT)}))`);
+      expect(p).not.toContain('(subpath "/data")');
+      expect(p).not.toContain('(subpath "/private")');
+    });
+  }
+
+  it('a hidden path inside a write path stays hidden (the deny comes after the new read and start allows)', () => {
+    const hidden = '/data/runner/worktrees/req-1/.secret';
+    const ls = lines(macDevopsProfile({ ...base, hiddenReads: [hidden] }));
+    const deny = ls.findIndex((l) => l.startsWith('(deny file-read*') && l.includes(hidden));
+    expect(deny).toBeGreaterThan(ls.findIndex((l) => l.startsWith('(allow file-read* (subpath "/usr")')));
+    expect(deny).toBeGreaterThan(ls.findLastIndex((l) => l.startsWith('(allow process-exec')));
   });
 
   it('the hidden reads still win over the new allows (they come later)', () => {
