@@ -6,6 +6,8 @@ import {
   type EnvironmentReport,
   EnvironmentReportSchema,
   effectiveSignOff,
+  HELD_DENIED_REASON,
+  HELD_EXPIRED_REASON,
   type OfficeReason,
   officeRefusal,
   parseRemote,
@@ -335,12 +337,16 @@ export async function applyRepoCloneResult(
 
 // ------------------------------------------------------------------------------------------- environment
 
-/** True while a bootstrap job of the project has not yet finished its commit step (done, skipped or not needed). */
+/**
+ * True while a running bootstrap job of the project has not yet finished its commit step (done, skipped or not needed).
+ * A job that stopped before its commit step (failed, refused or lost) holds nothing: the working branch it could not
+ * make is then reported as missing; Try again makes the job running again, and the hold returns with it.
+ */
 export async function bootstrapHoldsEnvironment(tx: Tx, projectId: string): Promise<boolean> {
   const hold = await one(
     tx,
     `SELECT 1 FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id = j.id AND s.step = 'commit'
-      WHERE j.project_id=$1 AND s.state NOT IN ('done','skipped')`,
+      WHERE j.project_id=$1 AND j.state = 'running' AND s.state NOT IN ('done','skipped')`,
     [projectId],
   );
   return !!hold;
@@ -531,7 +537,22 @@ export async function applyEnvEnsureResult(
     // the setup's test copy waits for this check: ready starts it, a tool question makes it wait on the Desk
     if (typeof payload.requestId === 'string') {
       const { bootstrapEnvChecked } = await import('../bootstrap/engine.ts');
-      testCopyJob = await bootstrapEnvChecked(ctx, tx, project.id, workstationId, payload.requestId, report);
+      // a hold on the computer that a person did not approve (a no, or 24 hours without an answer) answers with no report
+      const heldOut =
+        !ok && error === HELD_DENIED_REASON
+          ? 'denied'
+          : !ok && error === HELD_EXPIRED_REASON
+            ? 'expired'
+            : undefined;
+      testCopyJob = await bootstrapEnvChecked(
+        ctx,
+        tx,
+        project.id,
+        workstationId,
+        payload.requestId,
+        report,
+        heldOut ? { denied: heldOut } : {},
+      );
     }
   });
   if (askedAgain) deliver(ctx, [workstationId]);
