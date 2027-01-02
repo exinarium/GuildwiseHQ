@@ -649,9 +649,9 @@ test('the plan screen warns when the open crew is larger than the seats the AI p
   const turns = view.getByTestId('plan-crew-turns');
   const roleRows = view.locator('[data-testid^="plan-role-count-"]');
   const setAll = async (target: number) => {
-    const keys = (await roleRows.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid') ?? ''))).map((t) =>
-      t.replace('plan-role-count-', ''),
-    );
+    const keys = (
+      await roleRows.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid') ?? ''))
+    ).map((t) => t.replace('plan-role-count-', ''));
     for (const key of keys) {
       const count = view.getByTestId(`plan-role-count-${key}`);
       for (let i = 0; i < 6 && Number(await count.innerText()) > target; i++) {
@@ -671,7 +671,9 @@ test('the plan screen warns when the open crew is larger than the seats the AI p
     }
   }
   await expect(turns).toBeVisible();
-  await expect(turns).toContainText(/Your team has \d+ people, so they take turns\. It is slower, not more expensive\./);
+  await expect(turns).toContainText(
+    /Your team has \d+ people, so they take turns\. It is slower, not more expensive\./,
+  );
 
   // within: lower everything to zero -> no take-turns text
   await setAll(0);
