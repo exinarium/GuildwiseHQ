@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { GitHubForge, MemoryTokenStore } from '../src/forge/index.ts';
 import type { ForgeEnv, RemoteRepo } from '../src/forge/types.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 
 class FakeExec implements Executor {
   calls: string[] = [];
   constructor(private readonly stdout: string) {}
   async run(cmd: string, args: string[], _opts?: ExecOptions): Promise<ExecResult> {
     this.calls.push([cmd, ...args].join(' '));
+    const badJson = /(^|\/)gh$/.test(cmd) ? ghJsonFieldError(args) : null;
+    if (badJson) return badJson;
     return { exitCode: 0, stdout: this.stdout, stderr: '' };
   }
 }

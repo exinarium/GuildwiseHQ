@@ -207,6 +207,11 @@ export function failureText(
         title: `${repo} could not be copied to ${computer}.`,
         body: 'Nothing was changed. Try again, or ask Atlas to look.',
       };
+    case 'created_not_copied':
+      return {
+        title: `${repo || 'The repository'} was created on GitHub but could not be copied to ${computer}.`,
+        body: 'Try again.',
+      };
     case 'starter_failed':
     case 'starter_timeout': {
       const st = STARTERS.find((s) => s.id === spec.starter.id);
