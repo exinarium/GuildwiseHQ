@@ -55,7 +55,8 @@ import type { ProviderStore } from '../direct/store.ts';
 import { protectedGitPaths, refFence, stableRefFence } from '../git/harden.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { type EgressRoute, RouteCredentialError } from '../sandbox/egress-proxy.ts';
-import { guardShellPaths, proxyEnv, realShellPath } from '../sandbox/harness-sandbox.ts';
+import { guardShellPaths, realShellPath } from '../sandbox/harness-sandbox.ts';
+import { withProxyEnv } from '../sandbox/java-proxy.ts';
 import { type ShieldProbe, shieldCommand } from '../sandbox/main-clone-shield.ts';
 import {
   harnessWriteScope,
@@ -1557,8 +1558,7 @@ export class CodexAdapter implements RuntimeAdapter {
         roOverlays.push({ src: join(codexHome, 'rules'), dest: join(codexHome, 'rules') });
         // GWP-665: Codex's commands get exactly this env (`shell_environment_policy.set`): the tool pins go here
         const shellEnv: Record<string, string> = {
-          ...this.shellEnv(o.input),
-          ...proxyEnv(BRIDGE_PORT),
+          ...withProxyEnv(this.shellEnv(o.input), BRIDGE_PORT),
           HOME: o.boxHome,
           TMPDIR: o.tmp,
           ...o.toolEnv,
@@ -2326,7 +2326,7 @@ export class CodexAdapter implements RuntimeAdapter {
         `${readFileSync(files.instructionsFile, 'utf8')}${CODEX_AOM_ONLY_FORM_NOTE}`,
       );
     const cmdFor = (port: number): CodexCommand => {
-      const shellEnv = { ...this.shellEnv(input), ...proxyEnv(port) };
+      const shellEnv = withProxyEnv(this.shellEnv(input), port);
       // GWP-638: Codex sets these on every command it starts (shell_environment_policy), past the launch's own strip
       if (aomOnly) stripShellStartupEnv(shellEnv);
       const c = buildCodexHarnessCommand(

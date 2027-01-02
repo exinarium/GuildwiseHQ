@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import type { ProjectSetup } from '../api/queries/bootstrap.ts';
+import { ProjectSetupStatus } from './bootstrap/ProjectSetup.tsx';
 import { ProjectCounts } from './ProjectCounts.tsx';
 import { PausedBadge } from './ProjectPause.tsx';
 import { projectTypeLabel } from './shell/ProjectSwitcher.tsx';
@@ -39,6 +41,7 @@ export function ProjectRankList({
   canRank,
   disabledReason,
   onReorder,
+  setupOf,
 }: {
   projects: ProjectDto[];
   canRank: boolean;
@@ -46,6 +49,8 @@ export function ProjectRankList({
   disabledReason?: string | undefined;
   /** Called with the new order of every project in `projects`; the promise settles when it is saved (or failed). */
   onReorder: (projectIds: string[]) => void | Promise<unknown>;
+  /** The open setup of a project (the projects page); absent: no setup status is shown. */
+  setupOf?: ((p: ProjectDto) => ProjectSetup | null) | undefined;
 }) {
   const interactive = canRank && !disabledReason;
   // A move shows at once, before the parent's data has caught up (the next key press or drop must work on the new order):
@@ -200,6 +205,7 @@ export function ProjectRankList({
                   <span aria-hidden="true">·</span>
                   {projectTypeLabel(p.workflowKey)}
                   <PausedBadge project={p} />
+                  {setupOf && <ProjectSetupStatus project={p} setup={setupOf(p)} />}
                   {p.department && <Badge tone="violet">{p.department}</Badge>}
                   <Badge tone={p.myRole === 'owner' ? 'blue' : 'neutral'}>
                     {p.myRole === 'owner' ? 'owner' : 'shared with you'}

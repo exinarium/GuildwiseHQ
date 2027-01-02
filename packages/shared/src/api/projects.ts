@@ -394,6 +394,11 @@ export const ProjectDtoSchema = z.object({
     .optional(),
   /** Cards that are not done or cancelled, and the blocked ones among them (the projects list; absent elsewhere). */
   cardCounts: z.object({ open: z.number().int(), blocked: z.number().int() }).optional(),
+  /**
+   * The project's setup job while it is not done (the projects list; absent otherwise). `jobId` and `needsYou` only for
+   * whoever may continue it (its starter and the organization's Owner and Admins); everyone else gets an empty object.
+   */
+  setup: z.object({ jobId: z.uuid().optional(), needsYou: z.boolean().optional() }).optional(),
   createdAt: IsoTime,
   /** The workflow the project was created with (`research` for research-first projects). */
   startedAs: z.string().nullable().optional(),

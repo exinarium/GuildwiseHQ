@@ -15,6 +15,8 @@ export function BootstrapProgressCard({ className }: { className?: string }) {
   );
 }
 
+const CARD = 'flex flex-wrap items-center gap-4 rounded-card border border-line bg-surface p-4';
+
 export function BootstrapProgressCardView({ job, className }: { job: BootstrapJobDto; className?: string }) {
   if (job.state === 'done') return null;
   const needsYou = job.steps.find((s) => s.state === 'failed');
@@ -22,10 +24,7 @@ export function BootstrapProgressCardView({ job, className }: { job: BootstrapJo
     <section
       aria-label={BOOTSTRAP_WORDS.homeTitle(job.projectName)}
       data-testid="bootstrap-progress-card"
-      className={cx(
-        'flex flex-wrap items-center gap-4 rounded-card border border-line bg-surface p-4',
-        className,
-      )}
+      className={cx(CARD, className)}
     >
       <div className="min-w-[min(100%,14rem)] flex-1">
         <h2 className="font-semibold text-fg">{BOOTSTRAP_WORDS.homeTitle(job.projectName)}</h2>
@@ -60,6 +59,19 @@ export function BootstrapProgressCardView({ job, className }: { job: BootstrapJo
       <ButtonLink to={`/new/${job.id}`} variant="primary">
         {BOOTSTRAP_WORDS.homeContinue}
       </ButtonLink>
+    </section>
+  );
+}
+
+/** A project being set up, for a person who may not continue the setup: the words only, no step and no link. */
+export function BootstrapSettingUpNotice({ className }: { className?: string }) {
+  return (
+    <section
+      aria-label={BOOTSTRAP_WORDS.settingUp}
+      data-testid="bootstrap-setting-up"
+      className={cx(CARD, className)}
+    >
+      <p className="font-semibold text-fg">{BOOTSTRAP_WORDS.settingUp}</p>
     </section>
   );
 }
