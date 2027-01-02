@@ -183,10 +183,11 @@ test('every section opens to edit; edits are kept after a reload and after signi
 
   // Team
   await open('team');
-  const crewRadios = page.getByRole('radio', { name: /crew/i });
-  const crewCount = await crewRadios.count();
-  expect(crewCount).toBeGreaterThan(1);
-  await crewRadios.last().check();
+  await expect(page.getByTestId('plan-crew-roles')).toBeVisible();
+  const reviewerCount = page.getByTestId('plan-role-count-reviewer');
+  const reviewerBefore = Number(await reviewerCount.innerText());
+  await page.getByTestId('plan-role-more-reviewer').click();
+  await expect(reviewerCount).toHaveText(String(reviewerBefore + 1));
   await close('team');
   const teamSummary = await page.getByTestId('plan-summary-team').innerText();
 
@@ -644,22 +645,39 @@ test('the plan screen warns when the open crew is larger than the seats the AI p
   const card = view.getByTestId('ai-plan-card');
   await expect(card).toBeVisible();
   await open('team');
-  const wants = view.getByText('This crew wants', { exact: false });
+  const capacityLine = view.getByTestId('plan-crew-capacity');
+  const turns = view.getByTestId('plan-crew-turns');
+  const roleRows = view.locator('[data-testid^="plan-role-count-"]');
+  const setAll = async (target: number) => {
+    const keys = (await roleRows.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid') ?? ''))).map((t) =>
+      t.replace('plan-role-count-', ''),
+    );
+    for (const key of keys) {
+      const count = view.getByTestId(`plan-role-count-${key}`);
+      for (let i = 0; i < 6 && Number(await count.innerText()) > target; i++) {
+        await view.getByTestId(`plan-role-less-${key}`).click();
+      }
+    }
+  };
 
-  // over, within, equal, and back, with no reload
-  await view.getByRole('radio', { name: /Full crew/ }).check();
-  await expect(wants).toBeVisible();
-  await expect(wants).toContainText('5');
-  await view.getByRole('radio', { name: /Product crew/ }).check();
-  await expect(wants).toHaveCount(0);
-  await expect(card.getByTestId('ai-plan-known')).toBeVisible();
-  await view.getByRole('radio', { name: /Solo/ }).check();
-  await expect(wants).toHaveCount(0);
-  await view.getByRole('radio', { name: /Full crew/ }).check();
-  await expect(wants).toBeVisible();
-  // advisory: with the section closed again, Start stays enabled while the warning shows
+  // the capacity line in plain words
+  await expect(capacityLine).toContainText(/\d+ people can work at the same time on .+ and your AI plan\./);
+
+  // over: raise every role above the seats -> take turns
+  for (const key of ['builder', 'reviewer', 'tester']) {
+    const more = view.getByTestId(`plan-role-more-${key}`);
+    for (let i = 0; i < 4; i++) {
+      if (await more.isEnabled()) await more.click();
+    }
+  }
+  await expect(turns).toBeVisible();
+  await expect(turns).toContainText(/Your team has \d+ people, so they take turns\. It is slower, not more expensive\./);
+
+  // within: lower everything to zero -> no take-turns text
+  await setAll(0);
+  await expect(turns).toHaveCount(0);
+  // advisory: Start stays enabled
   await close('team');
-  await expect(wants).toBeVisible(); // the saved crew is the full one
   await expect(page.getByTestId('plan-start')).toBeEnabled();
 
   // seat count not known: no warning, the rest renders
@@ -668,7 +686,7 @@ test('the plan screen warns when the open crew is larger than the seats the AI p
   await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('ai-plan-unknown')).toBeVisible();
   await expect(page.getByText('Not known yet')).toBeVisible();
-  await expect(page.getByText('This crew wants', { exact: false })).toHaveCount(0);
+  await expect(page.getByTestId('plan-crew-turns')).toHaveCount(0);
   await expect(page.getByTestId('plan-start')).toBeEnabled();
 
   // failed request: unknown state, and no request storm
@@ -676,7 +694,7 @@ test('the plan screen warns when the open crew is larger than the seats the AI p
   await page.reload();
   await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('ai-plan-unknown')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText('This crew wants', { exact: false })).toHaveCount(0);
+  await expect(page.getByTestId('plan-crew-turns')).toHaveCount(0);
   await expect(page.getByTestId('plan-start')).toBeEnabled();
   const seen = capacity.requests;
   await page.waitForTimeout(4_000);
