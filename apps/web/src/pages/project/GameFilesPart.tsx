@@ -8,9 +8,10 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../../api/client.ts';
 import { compareGameFiles, useConfirmGameFiles, useGameFiles } from '../../api/queries/game-files.ts';
-import { useDeleteGameUpload } from '../../api/queries/game-uploads.ts';
+import { useDeleteGameUpload, useGameUpload } from '../../api/queries/game-uploads.ts';
 import { Badge, Button, Dialog, Spinner } from '../../components/ui.tsx';
 import { GameDrop } from '../new-project/GameDrop.tsx';
+import { UploadNotices } from '../new-project/GameSummary.tsx';
 import {
   GF_ADD,
   GF_BUSY,
@@ -140,6 +141,13 @@ function Folded({ title, paths, testId }: { title: string; paths: string[]; test
       </ul>
     </div>
   );
+}
+
+/** APP-16's "Needs a look" and "Left out" lists for the picked files; a pictures-and-sounds upload has no page by design. */
+function PickedNotices({ uploadId, kind }: { uploadId: string; kind: GameFileAddKind }) {
+  const upload = useGameUpload(uploadId);
+  if (!upload.data) return null;
+  return <UploadNotices summary={upload.data.summary} hideNoPage={kind === 'add'} />;
 }
 
 /** S5: what is being added, the files, and what is new, changed and taken out before anything is sent. */
@@ -297,6 +305,7 @@ export function AddGameFiles({ projectId, onClose }: { projectId: string; onClos
                   {GF_SAME(step.list.unchanged)}
                 </p>
               )}
+              <PickedNotices uploadId={step.uploadId} kind={step.kind} />
             </>
           ))}
         {step.at === 'sent' && (

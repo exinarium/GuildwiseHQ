@@ -1733,7 +1733,6 @@ export async function applyShiftSession(
   );
 }
 
-/** `shift.started.branchUpdate` with a conflict: the card thread says which files and that the builder resolves it first. */
 /** `shift.started.gameFiles`, once per version: what the runner did with the person's new game files. */
 export function gameFilesStartedMessage(
   card: Row,
@@ -1751,6 +1750,7 @@ export function gameFilesStartedMessage(
   });
 }
 
+/** `shift.started.branchUpdate` with a conflict: the card thread says which files and that the builder resolves it first. */
 export function branchUpdateConflictMessage(card: Row, msg: RunnerToServerOf<'shift.started'>): AppendInput {
   const u = msg.branchUpdate!;
   const files = u.files ?? [];

@@ -195,6 +195,61 @@ describe('Add files (S5)', () => {
     expect(screen.queryByTestId('gf-removed')).toBeNull();
   });
 
+  describe('needs a look and left out, as for the first upload', () => {
+    const NO_PAGE = 'We did not find a web page (an .html file) in your files.';
+    const MISSING = 'The page asks for moo.mp3, which is not in your files.';
+    beforeEach(() => {
+      upload.summary = {
+        ...upload.summary,
+        notices: [
+          { code: 'no_page', sentence: NO_PAGE },
+          { code: 'missing', sentence: MISSING },
+        ],
+        leftOut: [
+          { path: 'farm/run.exe', reason: 'path_outside', sentence: 'run.exe was left out.', system: false },
+          { path: 'farm/.DS_Store', reason: 'path_outside', sentence: '.DS_Store', system: true },
+        ],
+      };
+    });
+    afterEach(() => {
+      upload.summary = { ...upload.summary, notices: [], leftOut: [] };
+    });
+
+    it('a newer version: shows every notice and what was left out before sending', async () => {
+      mount();
+      await pickFiles('replace');
+      const look = await screen.findByTestId('game-needs-look');
+      expect(look).toHaveTextContent(NO_PAGE);
+      expect(look).toHaveTextContent(MISSING);
+      const left = screen.getByTestId('game-left-out');
+      expect(left).toHaveTextContent('Left out (2)');
+      expect(left).toHaveTextContent('run.exe was left out.');
+      expect(left).toHaveTextContent('farm/.DS_Store');
+      expect(calls('POST', BASE)).toHaveLength(0);
+    });
+
+    it('extra pictures and sounds: hides the no-web-page notice, keeps the others', async () => {
+      list = { ...list, kind: 'add', removed: [] };
+      mount();
+      await pickFiles('add');
+      const look = await screen.findByTestId('game-needs-look');
+      expect(look).toHaveTextContent(MISSING);
+      expect(look).not.toHaveTextContent(NO_PAGE);
+      expect(screen.getByTestId('game-left-out')).toHaveTextContent('Left out (2)');
+    });
+
+    it('extra pictures and sounds with only the no-web-page notice: no needs-a-look part', async () => {
+      upload.summary = { ...upload.summary, notices: [{ code: 'no_page', sentence: NO_PAGE }], leftOut: [] };
+      list = { ...list, kind: 'add', removed: [] };
+      mount();
+      await pickFiles('add');
+      await screen.findByTestId('gf-new');
+      await waitFor(() => expect(calls('GET', `/api/uploads/${UPLOAD}`).length).toBeGreaterThan(0));
+      expect(screen.queryByTestId('game-needs-look')).toBeNull();
+      expect(screen.queryByTestId('game-left-out')).toBeNull();
+    });
+  });
+
   it('the same files again: says nothing new and offers no send', async () => {
     list = { ...list, added: [], changed: [], removed: [], unchanged: 3, nothing: true };
     mount();
