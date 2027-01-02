@@ -108,7 +108,7 @@ const SUBKIND_LABEL: Record<string, string> = {
   large_merge: 'Merge approval',
   requirement_gap: 'Requirement gap',
   repo_create: 'Create repository',
-  repo_create_failed: 'Repository not created',
+  repo_create_failed: 'Repository setup failed',
   release_failed: 'Release stopped',
   release_committed: 'Release prepared',
   budget_warning: 'Budget warning',

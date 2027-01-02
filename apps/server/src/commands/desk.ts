@@ -708,8 +708,9 @@ async function closeLockedItemIn(
       after.cleanupWorkstations = await dismissReleaseShipIn(ctx, tx, user, item);
   } else if (item.kind === 'alert' && item.subkind === 'repo_create_failed' && resolution === 'approved') {
     // Retry of a failed repository creation (works for alerts stored without options, too): owner only, and the
-    // request must still be failed; the same request goes to the owner's workstation again.
-    after.workstationToDeliver = await retryRepoCreateIn(ctx, tx, user, item);
+    // request must still be failed; the same request goes to the owner's workstation again, or, when the repository
+    // already exists, the server adds it to the project and nothing goes to a workstation.
+    after.workstationToDeliver = (await retryRepoCreateIn(ctx, tx, user, item)) ?? undefined;
   } else if (
     item.kind === 'escalation' &&
     item.subkind === MERGE_CHECK_PAUSED_SUBKIND &&
