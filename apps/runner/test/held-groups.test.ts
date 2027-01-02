@@ -250,6 +250,22 @@ describe('Approvals.hold grouping', () => {
     expect(items.find((i) => i.kind === 'deploy.exec')?.id).toBe(d.id);
   });
 
+  it('a grouped member that holds a server command names that command, so the server can link the group to it', () => {
+    const a = env();
+    const e = holdEnv(a, '0190a000-0000-7000-8000-0000000000dd');
+    const t = holdRecipe(a);
+    const g = (a.sent.at(-1)?.items ?? []).find((i) => i.kind === 'group');
+    expect(g?.commandId).toBeUndefined();
+    expect(g?.group?.members.find((m) => m.id === e.id)?.commandId).toBe(
+      '0190a000-0000-7000-8000-0000000000dd',
+    );
+    expect(g?.group?.members.find((m) => m.id === t.id)?.commandId).toBeUndefined();
+    // the server schema keeps the member's command id
+    expect(HeldItemSchema.parse(g).group?.members.find((m) => m.id === e.id)?.commandId).toBe(
+      '0190a000-0000-7000-8000-0000000000dd',
+    );
+  });
+
   it('a grouped DevOps run names its request on its member; cancelling it shrinks the group or leaves a single item', () => {
     const a = env();
     const e = holdEnv(a, 'c1');

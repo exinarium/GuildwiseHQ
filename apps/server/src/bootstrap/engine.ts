@@ -362,11 +362,17 @@ async function startTestCopyIn(
   if (!adopted) afterCommit(tx, () => deliver(ctx, [wsId]));
 }
 
+/** How long a `needs_access` answer with no tool question on the Desk waits for one to arrive before the step fails. */
+export const NEEDS_ACCESS_GRACE_MS = 60_000;
+
 /**
  * The answer to the environment check a setup test copy waits for (called in the transaction of the answer). Ready
  * starts the copy; a tool question on the Desk makes it wait for that exact item; a no, a failure or a question with
  * nothing to answer fails the step with its reason. Any other check (stale, or not the one the step waits for) is left
  * alone. Returns the job id when the step moved.
+ *
+ * `denied` is set when the check was answered by a hold on the computer that was not approved: a no (`denied`) or a hold
+ * that ran out of its 24 hours (`expired`). That answer carries no report, so it never starts the copy.
  */
 export async function bootstrapEnvChecked(
   ctx: Ctx,
@@ -375,6 +381,7 @@ export async function bootstrapEnvChecked(
   workstationId: string,
   requestId: string,
   report: Pick<EnvironmentReport, 'state'>,
+  opts: { denied?: 'denied' | 'expired' } = {},
 ): Promise<string | null> {
   const found = await one(
     tx,
@@ -396,6 +403,10 @@ export async function bootstrapEnvChecked(
         tx,
       },
     );
+  if (opts.denied) {
+    await fail(opts.denied === 'expired' ? 'env_approval_expired' : 'env_tool_declined', {});
+    return job.id as string;
+  }
   if (report.state === 'ready') {
     const plan = await testCopyPlanOf(tx, job);
     if (!plan || plan === 'no_clone') {
@@ -442,6 +453,17 @@ export async function bootstrapEnvChecked(
       await fail('env_tool_declined', declined);
       return job.id as string;
     }
+    // Nothing to approve on the Desk. The tool question may still be on its way (the check and the question travel
+    // apart), so the step waits a short grace; after it the step fails with what the computer reported as missing.
+    const answered = await one(
+      tx,
+      'SELECT updated_at FROM project_environments WHERE project_id=$1 AND workstation_id=$2',
+      [projectId, workstationId],
+    );
+    const answeredAt = answered ? new Date(answered.updated_at as Date).getTime() : 0;
+    if (ctx.clock.now().getTime() - answeredAt < NEEDS_ACCESS_GRACE_MS) return null;
+    await fail('env_needs_access', {});
+    return job.id as string;
   }
   if (report.state === 'preparing') return null;
   await fail('env_not_ready', {});

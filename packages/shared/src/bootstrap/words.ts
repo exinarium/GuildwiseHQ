@@ -46,9 +46,12 @@ export const BOOTSTRAP_WORDS = {
   waitingForYes: (tool: string, version: string, computer: string) =>
     `Waiting for your yes: install ${tool}${version ? ` ${version}` : ''} on ${computer}`,
   answerOnDesk: 'Answer on the Desk',
+  waitingForCopyYes: (computer: string) =>
+    `Waiting for your yes on the Desk: prepare the test copy on ${computer}`,
   checkingTools: (computer: string) =>
     `Checking the tools on ${computer} first. The test copy starts when they are ready.`,
   failedStepOutput: 'Last output',
+  whatIsMissing: 'What is missing:',
   homeTitle: (name: string) => `Setting up ${name}`,
   homeProgress: (done: number) => `${done} of 8 steps done`,
   homeNeedsYou: (title: string) => `${title} needs you`,
@@ -276,8 +279,20 @@ export function failureText(
       };
     case 'env_tool_declined':
       return {
-        title: `You said no to installing ${toolName(spec, facts.toolId)}${facts.toolVersion ? ` ${facts.toolVersion}` : ''} on ${computer}.`,
+        title: facts.toolId
+          ? `You said no to installing ${toolName(spec, facts.toolId)}${facts.toolVersion ? ` ${facts.toolVersion}` : ''} on ${computer}.`
+          : `You said no to preparing the test copy on ${computer}.`,
         body: 'The test copy needs it. Try again to be asked again, or skip and start the test copy later.',
+      };
+    case 'env_approval_expired':
+      return {
+        title: `Nobody answered the approval for the test copy on ${computer} within 24 hours.`,
+        body: 'Press Try again to be asked again, or skip and start the test copy later.',
+      };
+    case 'env_needs_access':
+      return {
+        title: `The test copy cannot start: ${computer} needs access it cannot ask for on the Desk.`,
+        body: 'The access is set up on the computer itself. What is missing is listed below. Fix it there, then try again, or skip and start the test copy later.',
       };
     case 'env_not_ready':
       return {

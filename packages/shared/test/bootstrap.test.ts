@@ -148,6 +148,10 @@ describe('words', () => {
       'origin_unreachable',
       'repo_not_empty',
       'start_failed',
+      'env_tool_declined',
+      'env_approval_expired',
+      'env_needs_access',
+      'env_not_ready',
       'hire_refused',
       'runner_offline',
       'runner_too_old',
@@ -196,6 +200,27 @@ describe('words', () => {
     expect(failureText('download_failed', { toolId: 'playwright-browser' }, s, 'Studio').body).toBe(
       'The download stopped. Nothing is broken; the other tools are installed.',
     );
+  });
+  it('a no on the test copy hold names the copy when no tool is named, and the tool when one is', () => {
+    expect(failureText('env_tool_declined', {}, s, 'Studio').title).toBe(
+      'You said no to preparing the test copy on Studio.',
+    );
+    expect(failureText('env_tool_declined', { toolId: 'playwright-browser' }, s, 'Studio').title).toBe(
+      'You said no to installing browser for tests on Studio.',
+    );
+  });
+  it('a hold nobody answered within 24 hours says so, and never that it was declined', () => {
+    const t = failureText('env_approval_expired', {}, s, 'Studio');
+    expect(t).toEqual({
+      title: 'Nobody answered the approval for the test copy on Studio within 24 hours.',
+      body: 'Press Try again to be asked again, or skip and start the test copy later.',
+    });
+    expect(`${t.title} ${t.body}`).not.toMatch(/said no/);
+  });
+  it('a check that needs access the Desk cannot approve names that it must be fixed on the computer', () => {
+    const t = failureText('env_needs_access', {}, s, 'Studio');
+    expect(t.title).toBe('The test copy cannot start: Studio needs access it cannot ask for on the Desk.');
+    expect(t.body).toMatch(/on the computer itself/);
   });
   it('the handover line names the analyst and has no pronoun', () => {
     const four = { ...s, firstCards: Array(4).fill(s.firstCards[0]) };
