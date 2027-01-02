@@ -1,6 +1,6 @@
 ---
 title: Simulation organizations
-summary: A safe sandbox for tests and demos: agents run on a simulated workstation, nothing real is built or billed, and the whole organization can be deleted.
+summary: A safe practice space for tests and demos: agents run on a simulated computer, nothing real is built or billed, and the whole organization can be deleted.
 keywords: [simulation, demo, test, mock, sandbox, wipe, delete, simulated workstation, banner]
 order: 25
 ---
@@ -10,12 +10,12 @@ A **simulation organization** looks and works like a normal one, but nothing rea
 ## What is different {#different}
 
 - **A Simulation banner** is shown to everyone in the organization on every page, and the organization has a Simulation badge in the platform list.
-- **Agents run on a simulated workstation.** Guildwise hosts it for you. It uses scripted "mock" agents, so no model is called, no tokens are used and nothing costs money. Cards still go through build, review, test and finish, and desk questions still appear.
+- **Agents run on a simulated computer.** Guildwise hosts it for you. It uses scripted "mock" agents, so no model is called, no tokens are used and nothing costs money. Cards still go through build, review, test and finish, and desk questions still appear.
 - **Repositories are throwaway copies.** Whatever address you type when you add a repository, Guildwise creates a small local repository on its own server. When the BA or a DevOps engineer asks for a new repository, you still approve it on the desk, and approving creates a simulated repository the same way. Nothing ever contacts GitHub or any other website.
 - **Chats are scripted.** Agents answer with prepared, realistic replies to typical questions such as status, scope, acceptance criteria, estimates, risks, test results and deployments.
 - **It is never billed.** The Billing tab says so. There is no plan to buy and no card to add.
 - **Emails are sent as normal**, with **[Simulation]** at the start of the subject whenever the email is about the simulation organization (an invitation, a support request, a notice), even if the person also belongs to a real organization. Emails that are not about an organization, such as a password reset, are not marked.
-- **Your own workstations do nothing here.** A real workstation paired to a simulation organization receives no work. Hire your agents onto the **Simulated workstation**.
+- **Your own computers do nothing here.** A real computer paired to a simulation organization receives no work. Hire your agents onto the simulated computer.
 
 ## Making an organization a simulation {#switch}
 
@@ -27,7 +27,7 @@ Pace, **Load demo scenario**, wiping and **Delete simulation organization** exis
 
 ## Pace {#pace}
 
-The platform administrator sets how fast the simulated workstation works: **Fast** (good for tests), **Normal** or **Slow** (good for demos, so people can watch a card move).
+The platform administrator sets how fast the simulated computer works: **Fast** (good for tests), **Normal** or **Slow** (good for demos, so people can watch a card move).
 
 ## Starting a demo {#demo}
 

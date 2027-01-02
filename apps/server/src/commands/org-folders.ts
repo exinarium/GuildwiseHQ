@@ -52,7 +52,7 @@ export async function applyOrgFolderResult(
   const reason = (
     (parsed.success ? parsed.data.error : undefined) ??
     error ??
-    'The runner could not apply the folder.'
+    'The Guildwise app could not apply the folder.'
   ).slice(0, 600);
   await exec(
     ctx.pool,
@@ -73,7 +73,7 @@ export async function requestOrgFolder(
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   const orgId = body.orgId.toLowerCase();
   const m = await one(
     ctx.pool,

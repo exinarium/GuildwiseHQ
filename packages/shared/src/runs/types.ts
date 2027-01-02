@@ -75,11 +75,52 @@ export const RunServiceStatusSchema = z.object({
 });
 export type RunServiceStatus = z.infer<typeof RunServiceStatusSchema>;
 
+/**
+ * Why a repository of a test environment runs at its commit: the card's own repository runs at the card branch, a
+ * repository that is a submodule of it at the commit the card's commit pins (`pin_changed` when the card moved that pin),
+ * every other repository at its working branch.
+ */
+export const RunSourceReasonSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('card_branch') }),
+  z.object({ kind: z.literal('working_branch'), branch: z.string().min(1).max(250) }),
+  z.object({
+    kind: z.literal('pinned'),
+    byRepoId: z.uuid(),
+    byRepoName: z.string().max(200),
+    path: z.string().max(500),
+  }),
+  z.object({
+    kind: z.literal('pin_changed'),
+    byRepoId: z.uuid(),
+    byRepoName: z.string().max(200),
+    path: z.string().max(500),
+    /** The pin before the card's change (at the merge base); null when it could not be read. */
+    basePin: z.string().max(64).nullable(),
+  }),
+]);
+export type RunSourceReason = z.infer<typeof RunSourceReasonSchema>;
+
+/** The reason in words: one text for the web page, the tester's note and `aom run info`. */
+export function runSourceReasonText(r: RunSourceReason): string {
+  switch (r.kind) {
+    case 'card_branch':
+      return 'card branch';
+    case 'working_branch':
+      return `working branch ${r.branch}`;
+    case 'pinned':
+      return `pinned by ${r.byRepoName} at ${r.path}`;
+    case 'pin_changed':
+      return `pin changed by this card (${r.byRepoName} at ${r.path})`;
+  }
+}
+
 /** A repository of the environment: the branch asked for and the commit it ran at. */
 export const RunSourceSchema = z.object({
   repoId: z.uuid(),
   branch: z.string().min(1).max(250),
   commit: z.string().max(64).nullable().optional(),
+  /** Why it runs at that commit (test environments of a card; absent for manual environments and older rows). */
+  reason: RunSourceReasonSchema.optional(),
 });
 export type RunSource = z.infer<typeof RunSourceSchema>;
 
@@ -106,6 +147,8 @@ export const RUN_STOP_CAUSES = [
   'swept',
   'ttl',
   'failed',
+  /** The runner refused the start because the workstation was full: the card waits for a free environment. */
+  'env_limit',
 ] as const;
 export const RunStopCauseSchema = z.enum(RUN_STOP_CAUSES);
 export type RunStopCause = z.infer<typeof RunStopCauseSchema>;
@@ -121,10 +164,11 @@ const END_REASON_FOR: Record<RunStopCause, RunEndReason> = {
   swept: 'ttl',
   ttl: 'ttl',
   failed: 'failed',
+  env_limit: 'stopped',
 };
 
 /** Why the server ended an environment whose stop the runner never confirmed (after one re-send). */
-export const RUN_STOP_TIMEOUT_REASON = 'no stop confirmation from the runner';
+export const RUN_STOP_TIMEOUT_REASON = 'no stop confirmation from the Guildwise app';
 
 /** The runner's end reason for a stop cause (what `run.stop` sends). */
 export function runEndReasonFor(cause: RunStopCause): RunEndReason {
@@ -142,11 +186,21 @@ export const RunStopProblemSchema = z.object({
       }),
     )
     .max(50),
+  /** Containers of the environment that could not be removed (older runners never send it). */
+  containers: z
+    .array(z.object({ name: z.string().max(200), error: z.string().max(300) }))
+    .max(20)
+    .optional(),
   checkedAt: z.number(),
 });
 export type RunStopProblem = z.infer<typeof RunStopProblemSchema>;
 
-/** "port 5173 held by node (pid 1234)" for each port of a stop problem. */
+/** True when a stop problem still holds something (a port or a container). */
+export function hasStopProblem(p: RunStopProblem | null | undefined): boolean {
+  return !!p && (p.ports.length > 0 || (p.containers?.length ?? 0) > 0);
+}
+
+/** "port 5173 held by node (pid 1234)" for each port of a stop problem, then each container that is left. */
 export function stopProblemText(p: RunStopProblem): string {
   return p.ports
     .map((h) => {
@@ -154,6 +208,7 @@ export function stopProblemText(p: RunStopProblem): string {
         h.command && h.pid ? `${h.command} (pid ${h.pid})` : (h.command ?? (h.pid ? `pid ${h.pid}` : ''));
       return `port ${h.port} is still held${who ? ` by ${who}` : ''}`;
     })
+    .concat((p.containers ?? []).map((c) => `container ${c.name} could not be removed: ${c.error}`))
     .join('; ');
 }
 
@@ -163,8 +218,7 @@ export function stopCauseText(
   reason: string | null | undefined,
   opts: { idleMinutes?: number | null; by?: string | null; problem?: RunStopProblem | null } = {},
 ): string {
-  if (opts.problem && opts.problem.ports.length > 0)
-    return `could not stop: ${stopProblemText(opts.problem)}`;
+  if (opts.problem && hasStopProblem(opts.problem)) return `could not stop: ${stopProblemText(opts.problem)}`;
   switch (cause ?? reason) {
     case 'verdict':
       return 'stopped at the verdict';
@@ -186,8 +240,10 @@ export function stopCauseText(
       return 'it reached its time limit';
     case 'failed':
       return 'it failed';
+    case 'env_limit':
+      return 'the computer already ran its limit of environments; the card waits for a free one';
     case 'runner_restarted':
-      return 'the runner restarted';
+      return 'the Guildwise app restarted';
     case 'stopped':
       return 'stopped';
     default:
@@ -203,6 +259,20 @@ export const DEFAULT_MAX_RUN_ENVIRONMENTS = 3;
 export const RESERVED_RUN_PORTS: readonly number[] = [3128, 1080];
 
 // ------------------------------------------------------------------------------------------ runner protocol
+
+/** The code a runner sends when it refuses to start an environment because the workstation runs its limit already. */
+export const ENV_LIMIT_CODE = 'env_limit' as const;
+
+/** The runner's answer to `run.start`. `code` is additive (an older runner sends text only) and a plain string, so a newer runner's code never fails an older server's parsing. */
+export const RunStartAnswerSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().optional(),
+  code: z.string().max(40).optional(),
+  live: z.number().int().min(0).optional(),
+  limit: z.number().int().min(0).optional(),
+  liveEnvIds: z.array(z.uuid()).max(50).optional(),
+});
+export type RunStartAnswer = z.infer<typeof RunStartAnswerSchema>;
 
 /** `run.start`: prepare the environment's run worktrees. The services are started by DevOps through `aom run`. */
 export const RunStartPayloadSchema = z.object({
@@ -249,6 +319,11 @@ export const RunStartPayloadSchema = z.object({
       postAs: PostAsPlanSchema.optional(),
     })
     .optional(),
+  /**
+   * A test environment of a card: the card's repository. A repository of the environment that is a submodule of it runs
+   * at the commit the card's commit pins (never its branch); absent (manual runs, older servers): every source at its branch.
+   */
+  cardRepo: z.object({ repoId: z.uuid(), baseBranch: z.string().min(1).max(250) }).optional(),
   /**
    * A current saved plan (P2): the runner replays it with no model call after it prepared the worktrees. `buildHash` is
    * the hash of the BUILD.md files the plan was made from; when the worktrees' BUILD.md differs the plan is stale.
@@ -313,7 +388,16 @@ export const RunStatusSchema = z.object({
   state: RunEnvStateSchema,
   services: z.array(RunServiceStatusSchema).default([]),
   /** The commit each repository runs at (known once the run worktrees exist). */
-  sources: z.array(z.object({ repoId: z.uuid(), commit: z.string().max(64).nullable() })).optional(),
+  sources: z
+    .array(
+      z.object({
+        repoId: z.uuid(),
+        commit: z.string().max(64).nullable(),
+        /** Why it runs at that commit (absent: a manual environment or an older runner). */
+        reason: RunSourceReasonSchema.optional(),
+      }),
+    )
+    .optional(),
   /** What it is doing right now ("npm ci", "waiting for api"). */
   activity: z.string().max(300).optional(),
   error: z.string().max(4000).optional(),
@@ -373,6 +457,8 @@ export const RunSourceDtoSchema = z.object({
   repoName: z.string(),
   branch: z.string(),
   commit: z.string().nullable(),
+  /** Why it runs at that commit; absent (never null) when unknown. */
+  reason: RunSourceReasonSchema.optional(),
 });
 export type RunSourceDto = z.infer<typeof RunSourceDtoSchema>;
 

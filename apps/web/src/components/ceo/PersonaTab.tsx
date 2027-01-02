@@ -2,6 +2,7 @@ import type { CeoSettings } from '@aom/shared';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useCeoSettings, useSaveCeoSettings } from '../../api/queries/ceo.ts';
 import { Button, Callout, ErrorBox, Panel, Select, Spinner, TextArea, TextInput, useToast } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 const PURPOSES: Array<{ id: keyof CeoSettings['models']; label: string; hint: string }> = [
   { id: 'wake', label: 'Wakes', hint: 'Routine handling of the desk and the floor.' },
@@ -13,6 +14,7 @@ const PURPOSES: Array<{ id: keyof CeoSettings['models']; label: string; hint: st
 type Draft = Pick<CeoSettings, 'persona' | 'standingInstructions' | 'models' | 'ownerTurn'>;
 
 export function PersonaTab({ owner }: { owner: boolean }) {
+  const ceoName = useCeoName();
   const q = useCeoSettings();
   const save = useSaveCeoSettings();
   const toast = useToast();
@@ -71,7 +73,7 @@ export function PersonaTab({ owner }: { owner: boolean }) {
       </Panel>
       <Panel title="Standing instructions">
         <TextArea
-          label="Instructions for the CEO"
+          label={`Instructions for ${ceoName}`}
           rows={6}
           maxLength={2000}
           disabled={!edit}
@@ -88,7 +90,7 @@ export function PersonaTab({ owner }: { owner: boolean }) {
           value={d.ownerTurn.cwd}
           placeholder="Your home directory"
           onChange={(e) => setD({ ...d, ownerTurn: { cwd: e.target.value } })}
-          hint="Your chats with the CEO run as a real Claude Code session on your workstation, from this folder. Leave it empty for your home directory. Changing it starts a new session (the CEO keeps what it learned)."
+          hint={`Your chats with ${ceoName} run as a real Claude Code session on your computer, from this folder. Leave it empty for your home directory. Changing it starts a new session (${ceoName} keeps what was learned).`}
         />
       </Panel>
       <Panel title="Models">

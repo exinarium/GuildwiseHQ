@@ -1,9 +1,11 @@
-import type { CardApproval } from '@aom/shared';
+import type { CardApproval, DesignApprovalDto } from '@aom/shared';
 import { useState } from 'react';
 import { useApprovalSendBack, useApprove } from '../api/queries/approval.ts';
+import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { ApprovalReview } from './ApprovalReview.tsx';
 import { ApprovalDesign } from './DesignGatePanel.tsx';
+import { PasskeyApprove } from './desk/PasskeyApprove.tsx';
 import { Badge, Button, ErrorBox, Panel, TextArea } from './ui.tsx';
 
 const STATE_LABEL: Record<CardApproval['state'], string> = {
@@ -16,7 +18,16 @@ const STATE_LABEL: Record<CardApproval['state'], string> = {
  * An approval step on the card page (backlog #16): who is asked, where an approval and a send back lead, and the two
  * actions. The same actions are on the desk item.
  */
-export function ApprovalPanel({ cardId, approval }: { cardId: string; approval: CardApproval }) {
+export function ApprovalPanel({
+  cardId,
+  approval,
+  designApproval,
+}: {
+  cardId: string;
+  approval: CardApproval;
+  /** The design approval by another architect or Ada (code v9): its decisions show above the design report. */
+  designApproval?: DesignApprovalDto | null;
+}) {
   const approve = useApprove(cardId);
   const sendBack = useApprovalSendBack(cardId);
   const [note, setNote] = useState('');
@@ -51,7 +62,7 @@ export function ApprovalPanel({ cardId, approval }: { cardId: string; approval: 
               : ''}
           </p>
         )}
-        {design && <ApprovalDesign design={design} defaultOpen={open} />}
+        {design && <ApprovalDesign design={design} defaultOpen={open} designApproval={designApproval} />}
         {approval.review && <ApprovalReview cardId={cardId} review={approval.review} defaultOpen={open} />}
         {approval.decision && (
           <p className="text-sm text-muted" data-testid="approval-decision">
@@ -77,21 +88,39 @@ export function ApprovalPanel({ cardId, approval }: { cardId: string; approval: 
             >
               {!failing ? (
                 <>
-                  <Button
-                    variant="primary"
-                    loading={approve.isPending}
-                    disabled={busy}
-                    data-testid="approval-approve"
-                    onClick={() =>
-                      approve.mutate({
-                        ...(note.trim() ? { note: note.trim() } : {}),
-                        // the commit whose diff is shown: the server refuses when the branch has moved
-                        ...(approval.review?.sha ? { sha: approval.review.sha } : {}),
-                      })
-                    }
-                  >
-                    {design ? 'Approve the design' : 'Approve'}
-                  </Button>
+                  {approval.passkeyApproval && approval.deskItemId ? (
+                    <PasskeyApprove
+                      itemId={approval.deskItemId}
+                      title={approval.stageLabel}
+                      label={PASSKEY_WORDS.approveStep}
+                      versionLabel={approval.passkeyApproval.versionLabel}
+                      disabled={busy}
+                      submit={(passkey) =>
+                        approve.mutateAsync({
+                          ...(note.trim() ? { note: note.trim() } : {}),
+                          ...(approval.review?.sha ? { sha: approval.review.sha } : {}),
+                          passkey,
+                        })
+                      }
+                      testId="approval-approve"
+                    />
+                  ) : (
+                    <Button
+                      variant="primary"
+                      loading={approve.isPending}
+                      disabled={busy}
+                      data-testid="approval-approve"
+                      onClick={() =>
+                        approve.mutate({
+                          ...(note.trim() ? { note: note.trim() } : {}),
+                          // the commit whose diff is shown: the server refuses when the branch has moved
+                          ...(approval.review?.sha ? { sha: approval.review.sha } : {}),
+                        })
+                      }
+                    >
+                      {design ? 'Approve the design' : 'Approve'}
+                    </Button>
+                  )}
                   <Button
                     variant="danger"
                     disabled={busy}

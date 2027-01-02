@@ -7,6 +7,8 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, OUTBOXER, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
+import { git } from '../support/vault.ts';
 
 // M8: the outbox (docs/PLAN.md M8 AC). One user, one runner (mock runtime) with a fake `gh` and a fake Jira REST server,
 // project OUT on the toy repo, a mock BA (Olga), a builder (Bob) and a reviewer (Ria). The BA drafts the update for a
@@ -47,6 +49,29 @@ const SPEC = {
 };
 
 /** A card from a ticket, built by the mock builder and moved to Finalize, where the BA drafts the update and finalizes. */
+// A classic card moved to Finalize by hand has no review verdict, so the landing gate sends it back to Build.
+// Record the review at the commit the build shift left on the branch, as a real review would. The server learns the
+// head only at the next shift start, so wait for the build shift to end and read the branch tip itself.
+async function bindReview(cardId: string): Promise<void> {
+  const tip = await waitFor(
+    'the build shift ended and the branch tip is known',
+    async () => {
+      const ended = await q<any>(`SELECT 1 FROM events WHERE type='ShiftEnded' AND payload->>'cardId'=$1`, [
+        cardId,
+      ]);
+      const started = await q<any>(
+        `SELECT payload->'worktree'->>'path' AS path FROM events WHERE type='ShiftStarted' AND payload->>'cardId'=$1 ORDER BY created_at DESC LIMIT 1`,
+        [cardId],
+      );
+      if (ended.length === 0 || !started[0]?.path) return [];
+      return [git(started[0].path, 'rev-parse', 'HEAD').trim()];
+    },
+    (r) => r.length > 0,
+    60_000,
+  );
+  await q(`UPDATE cards SET head_sha=$2, reviewed_sha=$2 WHERE id=$1`, [cardId, tip[0]]);
+}
+
 async function ticketCard(title: string, externalRef: string, extra: Record<string, unknown> = {}) {
   const res = await api.post('/api/cards', {
     data: {
@@ -67,6 +92,7 @@ async function ticketCard(title: string, externalRef: string, extra: Record<stri
     (x) => x?.stage === 'review',
     120_000,
   );
+  await bindReview(c.id);
   const move = await api.post(`/api/cards/${c.id}/move`, {
     data: { toStage: 'finalize', reason: 'review and test done elsewhere' },
   });
@@ -82,6 +108,9 @@ const deskItemOf = (cardId: string) =>
     (r) => r.length > 0,
     120_000,
   ).then((r) => r[0].id as string);
+
+const deskTitleOf = async (itemId: string) =>
+  (await q<{ title: string }>('SELECT title FROM desk_items WHERE id=$1', [itemId]))[0]?.title as string;
 
 test.beforeAll(async ({ browser }) => {
   const admin = await apiAs(ADMIN.email, ADMIN.password);
@@ -183,6 +212,10 @@ esac
 });
 
 test('AC approve with an edit: the BA drafts the update, nothing is posted until the manager edits and approves it; the edit is posted', async () => {
+  // Own limit, as in intake: the waits of this test are one after the other (card in review 120 s, review bound 60 s,
+  // draft 120 s, desk item 120 s, finalized 120 s, posted 120 s = 660 s), more than the 120 s a whole test may take.
+  // Each wait keeps its own limit.
+  test.setTimeout(690_000);
   const c = await ticketCard('Export archived items', 'acme/toy#12');
   const d = await draftWhen(c.id, 'the BA drafted the update', () => true);
   expect(d).toMatchObject({
@@ -204,6 +237,7 @@ test('AC approve with an edit: the BA drafts the update, nothing is posted until
   expect(await q(`SELECT 1 FROM runner_commands WHERE type='outbound.post'`)).toHaveLength(0);
 
   await page.goto('/desk');
+  await openDeskItem(page, await deskTitleOf(itemId));
   const item = page.getByTestId(`desk-item-${itemId}`);
   await expect(item).toContainText('Approve resolution for GitHub acme/toy#12');
   await expect(item.getByTestId('outbound-text')).toHaveValue('Export archived items is done and ready.');
@@ -241,6 +275,7 @@ test('AC reject: a rejected draft is never posted', async () => {
   const c = await ticketCard('Rejected update', 'acme/toy#13');
   const itemId = await deskItemOf(c.id);
   await page.goto('/desk');
+  await openDeskItem(page, await deskTitleOf(itemId));
   const item = page.getByTestId(`desk-item-${itemId}`);
   await item.getByTestId('outbound-reject').click();
   await item.getByTestId('outbound-reason').fill('not for the customer');
@@ -283,6 +318,7 @@ test('AC leak check: a draft that names agents or review internals is blocked; t
 
   // the manager cannot slip internals in through an edit either: the desk refuses it
   await page.goto('/desk');
+  await openDeskItem(page, await deskTitleOf(itemId));
   const item = page.getByTestId(`desk-item-${itemId}`);
   await item.getByTestId('outbound-text').fill('Bob did this.');
   await item.getByTestId('outbound-approve').click();
@@ -313,9 +349,8 @@ test('AC failures land on the desk and can be retried; the post goes out once', 
   )[0];
   expect(alert).toMatchObject({ kind: 'alert', status: 'open' });
   await page.goto('/desk');
-  await expect(
-    page.getByRole('article', { name: /Could not post the update to GitHub acme\/toy#15/ }),
-  ).toContainText('HTTP 502');
+  const alertCard = await openDeskItem(page, /^Could not post the update to GitHub acme\/toy#15/);
+  await expect(alertCard).toContainText('HTTP 502');
 
   rmSync(GH_FAIL, { force: true });
   await page.goto(`/cards/${c.ref}`);

@@ -6,6 +6,7 @@ import { ORIGIN, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { resealSessions } from './helpers/sessions.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 import { SoftAuthenticator } from './helpers/webauthn.ts';
 import { createWorld, ok, pairWorkstation, until, type World } from './helpers/world.ts';
 
@@ -167,7 +168,7 @@ describe('registration', () => {
     const post = (registrationToken: string, url = `${base()}/passkeys`) =>
       w.t.req('POST', url, { ...as(), body: { name: 'k', registrationToken, response } });
 
-    expect((await post(`${o.registrationToken.slice(0, -2)}xx`)).status).toBe(400);
+    expect((await post(tamperEnd(o.registrationToken, 2))).status).toBe(400);
     // a token bound to another workstation id
     const other = randomUUID();
     const forged = o.registrationToken.replace(w.workstationId, other);

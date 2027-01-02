@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { ProjectPolicyPanel } from '../components/ProjectPolicyPanel.tsx';
 
 const PROJECT = '0192f3a0-0000-7000-8000-000000000001';
@@ -31,6 +32,8 @@ const json = (body: unknown) =>
 
 function renderPanel(p: Project, canChange = true) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // the signed-in person is already known (the CEO's name in the texts comes from it): no extra request
+  qc.setQueryData(meKey, null);
   return render(
     <QueryClientProvider client={qc}>
       <ProjectPolicyPanel projectId={PROJECT} project={p} canChange={canChange} />

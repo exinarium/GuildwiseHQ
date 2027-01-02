@@ -38,7 +38,8 @@ export function FormRenderer({
 }: {
   definition: FormDefinition;
   logoUrl?: string | undefined;
-  mode: 'preview' | 'public';
+  /** Readonly: the fields as a person will see them, disabled, with no header, errors or Submit. */
+  mode: 'preview' | 'public' | 'readonly';
   /** Preview: ignored. Public: awaited; the form shows its confirmation only when `done` is set by the page. */
   onSubmit?: (answers: Answers) => void | Promise<void>;
   /** Public only: answers restored after a reload (text answers; a file cannot be restored). */
@@ -151,6 +152,32 @@ export function FormRenderer({
       </div>
     );
 
+  if (mode === 'readonly')
+    return (
+      <form
+        noValidate
+        onSubmit={(e) => e.preventDefault()}
+        aria-label={settings.title}
+        data-testid="form-readonly"
+        className="flex flex-col gap-4"
+      >
+        <fieldset disabled className="contents">
+          {fields.map((f) => (
+            <FieldView
+              key={f.id}
+              field={f}
+              id={fid(f)}
+              value={undefined}
+              error={undefined}
+              readonly
+              onChange={() => undefined}
+              onBlur={() => undefined}
+            />
+          ))}
+        </fieldset>
+      </form>
+    );
+
   const errorList = fields.filter((f) => shown[f.id]);
   return (
     <form
@@ -239,6 +266,7 @@ function FieldView({
   value,
   error,
   restored,
+  readonly,
   onChange,
   onBlur,
   onFile,
@@ -249,6 +277,8 @@ function FieldView({
   error: FormFieldError | undefined;
   /** A file answer restored from an earlier visit: the person must choose the file again. */
   restored?: boolean;
+  /** Readonly view: "(optional)" instead of the star, and the choices of a dropdown listed under it. */
+  readonly?: boolean | undefined;
   onChange: (v: FormAnswerValue) => void;
   onBlur: (v?: FormAnswerValue) => void;
   onFile?: ((file: File | null) => void) | undefined;
@@ -264,7 +294,11 @@ function FieldView({
     'aria-required': field.required || undefined,
   } as const;
   const text = typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
-  const star = field.required ? (
+  const star = readonly ? (
+    field.required ? null : (
+      <span className="font-normal text-muted"> (optional)</span>
+    )
+  ) : field.required ? (
     <span aria-hidden="true" className="text-danger">
       {' '}
       *
@@ -420,6 +454,11 @@ function FieldView({
         {star}
       </label>
       {input}
+      {readonly && field.type === 'dropdown' && (
+        <p className="text-sm text-muted" data-testid={`choices-${field.id}`}>
+          Choices: {field.options.join(', ')}
+        </p>
+      )}
       {help}
       {err}
     </div>

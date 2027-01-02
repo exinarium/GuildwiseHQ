@@ -47,7 +47,8 @@ export class AutomatedAppIntegration implements IntegrationAdapter {
   broker(): AppTokenBroker {
     if (this.env.apps) return this.env.apps;
     if (!this.ownBroker) {
-      if (!this.env.sealKey) throw new Error('this runner cannot encrypt local secrets');
+      if (!this.env.sealKey)
+        throw new Error('the Guildwise app cannot encrypt local secrets on this computer');
       this.ownBroker = new AppTokenBroker({
         store: new AppKeyStore(this.env.paths.secrets, this.env.sealKey),
         fetch: this.env.fetch,
@@ -82,7 +83,7 @@ export class AutomatedAppIntegration implements IntegrationAdapter {
     const app = broker.store.get(instance);
     if (!app || app.provider !== this.kind)
       return baseStatus(this.kind, instance, 'workstation', now, 'not_connected', {
-        detail: 'This app is not connected on this workstation.',
+        detail: 'This app is not connected on this computer.',
       });
     const last = this.checked.get(instance);
     let error: AppTokenError | undefined = last?.error;
@@ -146,7 +147,7 @@ export class AutomatedAppIntegration implements IntegrationAdapter {
         ok: false,
         instance,
         code: 'installation_not_found',
-        message: 'This app is not connected on this workstation.',
+        message: 'This app is not connected on this computer.',
       };
     try {
       const identity = await this.factory()

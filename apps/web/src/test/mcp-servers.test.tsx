@@ -84,7 +84,7 @@ describe('project settings: MCP servers', () => {
     expect(within(select).queryByText(/notes \/ local/)).toBeNull();
     expect(within(select).getByText(/atlassian \/ atlassian \(remote; on Desk\)/)).toBeInTheDocument();
     expect(
-      within(select).getByText(/mail \/ local \(runs on the workstation; on Desk, Laptop\)/),
+      within(select).getByText(/mail \/ local \(runs on the computer; on Desk, Laptop\)/),
     ).toBeInTheDocument();
     await user.selectOptions(select, atlassian.name);
     await user.click(screen.getByRole('button', { name: 'Grant' }));

@@ -328,6 +328,28 @@ describe('the AI runtime tiles', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/sk-|ciphertext/);
   });
 
+  it('name the active agents on the computer that use a Codex or Gemini sign-in, for the confirmation of Disconnect', async () => {
+    const hired = await w.hire(`Codex ${randomUUID().slice(0, 4)}`, 'builder', 'senior');
+    const agentId = (hired.id ?? hired.agent?.id) as string;
+    await q(`UPDATE agents SET runtime='codex', model='gpt-5', workstation_id=$2 WHERE id=$1`, [
+      agentId,
+      w.workstationId,
+    ]);
+    try {
+      const page = (await call('GET', `/api/workstations/${w.workstationId}/ai-runtimes`)).body;
+      expect(page.mainAccountAgents).toContainEqual({
+        scope: 'codex',
+        agentId,
+        name: expect.stringMatching(/^Codex /),
+      });
+      expect(page.mainAccountAgents.every((a: any) => ['codex', 'gemini'].includes(a.scope))).toBe(true);
+    } finally {
+      await q(`UPDATE agents SET status='retired' WHERE id=$1`, [agentId]);
+    }
+    const after = (await call('GET', `/api/workstations/${w.workstationId}/ai-runtimes`)).body;
+    expect(after.mainAccountAgents.map((a: any) => a.agentId)).not.toContain(agentId);
+  });
+
   it('only the workstation’s owner sees them', async () => {
     const other = await w.t.userSession(`other-${randomUUID().slice(0, 6)}@example.test`);
     expect(

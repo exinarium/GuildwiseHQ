@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   type CreateJourneyBody,
+  type FormDefinition,
+  FormDefinitionSchema,
   getJourneyStep,
   getJourneyTemplate,
   type JourneyDefinition,
@@ -28,20 +30,70 @@ import {
 
 /** Journeys: the definitions, the shared record and the instances (the runtime that moves them is journey-runtime.ts). */
 
-async function validationFor(db: Queryable, project: Row, def: JourneyDefinition) {
+/**
+ * The journey's issues for this project. `mail` is the server's outbound mail readiness: a Send a message step cannot go
+ * live without it, nor without the organization's confirmed reply address.
+ */
+export async function validationFor(
+  db: Queryable,
+  project: Row,
+  def: JourneyDefinition,
+  mail: { ready: boolean },
+) {
   const enabled = (await enabledWorkflows(db, project)).map((e) => e.workflowKey);
   const forms = await rows(
     db,
     `SELECT form_id FROM form_publications WHERE org_id=$1 AND status='published'`,
     [project.org_id],
   );
+  const org = await one(
+    db,
+    'SELECT reply_address, reply_address_verified_at FROM organizations WHERE id=$1',
+    [project.org_id],
+  );
   return validateJourney(def, {
     enabledWorkflowKeys: new Set(enabled),
     publishedFormIds: new Set(forms.map((f) => f.form_id as string)),
+    formFields: await messageFormFields(db, project.org_id, def),
+    outboundMail: {
+      ready: mail.ready,
+      replyAddress: !!(org?.reply_address && org.reply_address_verified_at),
+    },
   });
 }
 
-function assertAuthor(project: Row): void {
+/**
+ * The fields (id and type) of the published version of each form a Send a message step names, so the check knows the
+ * e-mail field to send to is one and the picked answers are short answers. A form that is not published is left out
+ * (its step already gets the form_not_published warning).
+ */
+async function messageFormFields(
+  db: Queryable,
+  orgId: string,
+  def: JourneyDefinition,
+): Promise<Record<string, Array<{ id: string; type: string }>>> {
+  const ids = [
+    ...new Set(def.steps.flatMap((s) => (s.kind === 'send_message' && s.formId ? [s.formId] : []))),
+  ];
+  if (!ids.length) return {};
+  const found = await rows(
+    db,
+    `SELECT p.form_id, v.definition
+       FROM form_publications p
+       JOIN form_versions v ON v.form_id = p.form_id AND v.org_id = p.org_id AND v.version = p.version
+      WHERE p.org_id=$1 AND p.status='published' AND p.form_id = ANY($2::uuid[])`,
+    [orgId, ids],
+  );
+  const out: Record<string, Array<{ id: string; type: string }>> = {};
+  for (const r of found) {
+    const parsed = FormDefinitionSchema.safeParse(r.definition);
+    if (parsed.success)
+      out[r.form_id as string] = parsed.data.fields.map((f) => ({ id: f.id, type: f.type }));
+  }
+  return out;
+}
+
+export function assertAuthor(project: Row): void {
   if (project.my_role !== 'owner')
     throw forbidden('only the project owner and the organization Owner and Admins can edit journeys');
 }
@@ -94,12 +146,89 @@ export async function getJourney(ctx: Ctx, who: Who, id: string, version?: numbe
     currentVersion: journey.current_version,
     canEdit: project.my_role === 'owner',
     definition: def,
-    validation: await validationFor(ctx.pool, project, def),
+    validation: await validationFor(ctx.pool, project, def, ctx.config.journeyMail),
+    startedByForms: await startedByForms(ctx.pool, id),
+    warnings: await uploadScanWarnings(ctx.pool, id, def),
   };
 }
 
-export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
-  const project = await loadVisibleProject(ctx.pool, who.userId, body.projectId);
+export interface JourneyWarning {
+  code: 'upload_scan_off';
+  formId: string;
+  connectionId: string;
+}
+
+/**
+ * The journey asks for a virus check of uploaded files (`requires.uploadScan`), but a storage a form of it writes to is
+ * on a computer whose scanner is not on (off, unreachable, or not reported by an older app). Ids only.
+ */
+export async function uploadScanWarnings(
+  db: Queryable,
+  journeyId: string,
+  def: JourneyDefinition,
+): Promise<JourneyWarning[]> {
+  if (!def.requires?.uploadScan) return [];
+  const waitForms = def.steps.flatMap((s) =>
+    s.kind === 'wait' && s.waitFor?.kind === 'form' && s.waitFor.formId ? [s.waitFor.formId] : [],
+  );
+  const forms = await rows(
+    db,
+    `SELECT f.id, v.definition FROM forms f
+       JOIN form_versions v ON v.form_id = f.id AND v.version = f.latest_version
+      WHERE f.id = ANY($1::uuid[])
+         OR f.id IN (SELECT form_id FROM form_start_targets WHERE kind='journey' AND journey_id=$2)`,
+    [waitForms, journeyId],
+  );
+  const out: JourneyWarning[] = [];
+  for (const f of forms) {
+    const d = f.definition as FormDefinition;
+    const conns = new Set<string>();
+    if (d.settings?.answersDestination?.connectionId) conns.add(d.settings.answersDestination.connectionId);
+    for (const field of d.fields ?? [])
+      if (field.type === 'file' && field.destination.connectionId) conns.add(field.destination.connectionId);
+    if (conns.size === 0) continue;
+    const on = await rows(
+      db,
+      `SELECT connection_id FROM storage_connection_health WHERE connection_id = ANY($1::uuid[]) AND scan_state='on'`,
+      [[...conns]],
+    );
+    const ok = new Set(on.map((r) => r.connection_id as string));
+    for (const c of conns)
+      if (!ok.has(c)) out.push({ code: 'upload_scan_off', formId: f.id as string, connectionId: c });
+  }
+  return out;
+}
+
+/** The forms whose public link starts this journey ("When someone fills in this form"), with their latest title. */
+async function startedByForms(db: Queryable, journeyId: string) {
+  const list = await rows(
+    db,
+    `SELECT t.form_id, v.definition->'settings'->>'title' AS title
+       FROM form_start_targets t
+       JOIN forms f ON f.id = t.form_id
+       LEFT JOIN form_versions v ON v.form_id = f.id AND v.version = f.latest_version
+      WHERE t.kind = 'journey' AND t.journey_id = $1
+      ORDER BY title`,
+    [journeyId],
+  );
+  return list.map((r) => ({
+    formId: r.form_id as string,
+    title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : 'Form',
+  }));
+}
+
+/**
+ * Creates a journey inside the caller's transaction (version 1). `journeyId` is reserved by the caller (Describe an app)
+ * or generated here. Only the project owner (and the org Owner and Admins) may.
+ */
+export async function createJourneyIn(
+  ctx: Ctx,
+  tx: Tx,
+  who: Who,
+  body: CreateJourneyBody,
+  opts: { journeyId?: string } = {},
+) {
+  const project = await loadVisibleProject(tx, who.userId, body.projectId);
   assertAuthor(project);
   let def: JourneyDefinition;
   if (body.templateId) {
@@ -107,9 +236,21 @@ export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody)
     if (!t) throw notFound('template not found');
     def = JourneyDefinitionSchema.parse(structuredClone(t.definition));
   } else def = JourneyDefinitionSchema.parse(body.definition);
-  const id = randomUUID();
-  await ctx.store.append([savedEvent(id, project, def, 1, who.userId)]);
-  return { id, version: 1, validation: await validationFor(ctx.pool, project, def) };
+  const id = opts.journeyId ?? randomUUID();
+  await ctx.store.append([savedEvent(id, project, def, 1, who.userId)], { tx });
+  return {
+    id,
+    version: 1,
+    validation: await validationFor(tx, project, def, ctx.config.journeyMail),
+    project,
+  };
+}
+
+export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
+  const { id, version, validation } = await withAppendTx(ctx.pool, (tx) =>
+    createJourneyIn(ctx, tx, who, body),
+  );
+  return { id, version, validation };
 }
 
 const savedEvent = (
@@ -155,7 +296,7 @@ export async function saveJourney(
     }
     const version = cur.current_version + 1;
     await ctx.store.append([savedEvent(id, project, definition, version, who.userId)], { tx });
-    return { id, version, validation: await validationFor(tx, project, definition) };
+    return { id, version, validation: await validationFor(tx, project, definition, ctx.config.journeyMail) };
   });
 }
 
@@ -192,6 +333,7 @@ export function recordDto(r: Row, refs: Row[]) {
       kind: x.kind,
       ref: x.ref,
       label: x.label ?? null,
+      ...(x.kind === 'form_submission' ? { formId: x.form_id ?? null } : {}),
       addedAt: iso(x.added_at) as string,
     })),
   };
@@ -201,12 +343,40 @@ export async function getRecord(ctx: Ctx, who: Who, id: string) {
   const r = await one(ctx.pool, 'SELECT * FROM journey_records WHERE id=$1', [id]);
   if (!r) throw notFound('record not found');
   await loadVisibleProject(ctx.pool, who.userId, r.project_id);
+  // The form of a submission reference (for the link to the answers): only the id, never an answer.
+  // The ref is cast to uuid (only when it looks like one) so the lookup uses the form_submissions key.
   const refs = await rows(
     ctx.pool,
-    'SELECT * FROM journey_record_refs WHERE record_id=$1 ORDER BY added_at, ref',
-    [id],
+    `SELECT x.*, s.form_id
+       FROM journey_record_refs x
+       LEFT JOIN form_submissions s
+         ON s.id = CASE WHEN x.kind = 'form_submission'
+                         AND x.ref ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                        THEN x.ref::uuid END
+        AND s.org_id = $2
+      WHERE x.record_id=$1 ORDER BY x.added_at, x.ref`,
+    [id, r.org_id],
   );
   return recordDto(r, refs);
+}
+
+/** Gives a record a new name (R4: a record started by a form has a value-free name first). Same access as a reference. */
+export async function renameRecord(ctx: Ctx, who: Who, recordId: string, displayName: string) {
+  const r = await one(ctx.pool, 'SELECT * FROM journey_records WHERE id=$1', [recordId]);
+  if (!r) throw notFound('record not found');
+  const project = await loadVisibleProject(ctx.pool, who.userId, r.project_id);
+  const name = displayName.trim();
+  if (!name || name.length > 200) throw badRequest('invalid_name', 'a name is 1 to 200 characters');
+  if (name !== r.display_name)
+    await ctx.store.append([
+      {
+        streamId: streamId.journeyRecord(recordId),
+        event: { type: 'JourneyRecordRenamed', payload: { recordId, displayName: name, by: who.userId } },
+        actor: userActor(who.userId),
+        scope: projectScope(project.org_id, project.id),
+      },
+    ]);
+  return getRecord(ctx, who, recordId);
 }
 
 export async function addReference(ctx: Ctx, who: Who, recordId: string, ref: JourneyReferenceInput) {
@@ -264,7 +434,7 @@ export async function startInstanceIn(
   },
 ): Promise<{ id: string; recordId: string }> {
   const { journey, project, def } = a;
-  const v = await validationFor(tx, project, def);
+  const v = await validationFor(tx, project, def, ctx.config.journeyMail);
   if (v.errors.length) throw badRequest('journey_invalid', 'fix the journey before starting it', v.errors);
   const events: AppendInput[] = [];
   const scope = projectScope(project.org_id, project.id);
@@ -396,6 +566,34 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
     [id],
   );
   const rec = await getRecord(ctx, who, inst.record_id);
+  // Send a message steps: what happened to the message, with the masked address and the relay's codes only.
+  const messages = await rows(
+    ctx.pool,
+    `SELECT m.visit, m.mode, m.status, m.hold_reason, m.fail_reason, m.masked_to, m.smtp_code, m.smtp_status,
+            m.approved_at, m.finished_at, m.created_at, a.display_name AS approved_by_name, s.display_name AS stopped_by_name
+       FROM journey_messages m
+       LEFT JOIN users a ON a.id=m.approved_by
+       LEFT JOIN users s ON s.id=m.stopped_by
+      WHERE m.instance_id=$1 ORDER BY m.created_at`,
+    [id],
+  );
+  const messageOf = (visit: number) => {
+    const m = messages.filter((x) => x.visit === visit).at(-1);
+    if (!m) return null;
+    return {
+      mode: m.mode as 'review' | 'automatic',
+      status: m.status as string,
+      holdReason: (m.hold_reason as string | null) ?? null,
+      failReason: (m.fail_reason as string | null) ?? null,
+      maskedTo: (m.masked_to as string | null) ?? null,
+      smtpCode: (m.smtp_code as number | null) ?? null,
+      smtpStatus: (m.smtp_status as string | null) ?? null,
+      approvedBy: (m.approved_by_name as string | null) ?? null,
+      approvedAt: iso(m.approved_at),
+      stoppedBy: (m.stopped_by_name as string | null) ?? null,
+      at: iso(m.finished_at ?? m.created_at),
+    };
+  };
   return {
     id,
     projectId: inst.project_id,
@@ -410,6 +608,7 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
     endedAt: iso(inst.ended_at),
     definition: def,
     record: rec,
+    warnings: await uploadScanWarnings(ctx.pool, inst.journey_id, def),
     history: runs.map((r) => ({
       visit: r.visit,
       stepId: r.step_id,
@@ -422,6 +621,14 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
       enteredAt: iso(r.entered_at),
       startedAt: iso(r.started_at),
       endedAt: iso(r.ended_at),
+      outcome: r.outcome ?? null,
+      // a 'Review on GitHub' step ends `cancelled` only when it failed; rows from before the outcome column have none
+      failed:
+        r.outcome === 'failed' ||
+        (r.status === 'cancelled' && def.steps.find((s) => s.id === r.step_id)?.kind === 'pr_review'),
+      // redacted when it was written (advanceIn); null for a step that failed before the reason was stored
+      failureReason: r.failure_reason ?? null,
+      message: messageOf(r.visit),
     })),
   };
 }

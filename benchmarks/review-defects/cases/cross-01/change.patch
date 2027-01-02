@@ -1,0 +1,62 @@
+diff --git a/src/api/handlers.ts b/src/api/handlers.ts
+index 9a8a84e..3b3bf6d 100644
+--- a/src/api/handlers.ts
++++ b/src/api/handlers.ts
+@@ -77,5 +77,5 @@ export const getProduct = handle((req, deps) => {
+   const user = requireShopAccess(req.user, param(req, 'shopId'));
+   requirePermission(user, 'products:read');
+   const product = deps.catalog.findBySku(param(req, 'sku'));
+-  return { status: 200, body: { product: product ?? null } };
++  return { status: 200, body: { product } };
+ });
+diff --git a/src/catalog/products.ts b/src/catalog/products.ts
+index c5e3753..f4ca703 100644
+--- a/src/catalog/products.ts
++++ b/src/catalog/products.ts
+@@ -1,4 +1,5 @@
+ import type { Currency } from '../money/money.ts';
++import { NotFoundError } from '../util/errors.ts';
+ 
+ export interface Product {
+   sku: string;
+@@ -19,8 +20,11 @@ export class Catalog {
+     this.bySku.set(product.sku, product);
+   }
+ 
+-  findBySku(sku: string): Product | undefined {
+-    return this.bySku.get(sku.trim());
++  /** The product with this SKU; throws NotFoundError when there is none. */
++  findBySku(sku: string): Product {
++    const product = this.bySku.get(sku.trim());
++    if (!product) throw new NotFoundError(`No product with SKU ${sku}`);
++    return product;
+   }
+ 
+   listActive(): Product[] {
+@@ -29,8 +33,6 @@ export class Catalog {
+ 
+   /** Price of one unit, in cents. */
+   unitPrice(sku: string): number {
+-    const product = this.findBySku(sku);
+-    if (!product) throw new Error(`No product with SKU ${sku}`);
+-    return product.priceCents;
++    return this.findBySku(sku).priceCents;
+   }
+ }
+diff --git a/test/handlers.test.ts b/test/handlers.test.ts
+index 6d7880d..423957d 100644
+--- a/test/handlers.test.ts
++++ b/test/handlers.test.ts
+@@ -53,6 +53,12 @@ test('staff can refund, viewers cannot', () => {
+   assert.equal(d.store.get('o1')?.status, 'refunded');
+ });
+ 
++test('answers 404 for an unknown product', () => {
++  const res = getProduct({ user: viewer, params: { shopId: 'shop-a', sku: 'NOPE-1' } }, deps());
++  assert.equal(res.status, 404);
++  assert.deepEqual(res.body, { error: 'No product with SKU NOPE-1' });
++});
++
+ test('reads a product', () => {
+   const res = getProduct({ user: viewer, params: { shopId: 'shop-a', sku: 'MUG-01' } }, deps());
+   assert.equal(res.status, 200);

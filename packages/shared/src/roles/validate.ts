@@ -76,7 +76,7 @@ export function validateRoleDefinition(input: unknown, ctx: RoleValidationContex
   if (def.permissions.readOrgRepos)
     warn(
       'reads_org_repos',
-      'this role can read every repository of the organization on the workstation (read-only)',
+      'this role can read every repository of the organization on the computer (read-only)',
       'permissions',
     );
   if (def.department && !ctx.departments.includes(def.department))

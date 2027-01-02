@@ -145,6 +145,9 @@ describe('Approve with passkey on the Desk', () => {
     expect(dialog.textContent).toContain('write the recipe of APP');
     expect(screen.getByTestId('hold-approve-detail').textContent).toContain('recipe text, line 1');
     expect(screen.getByTestId('hold-request-code').textContent).toContain(V.binding.requestHash.slice(0, 12));
+    expect(screen.getByTestId('hold-request-code').textContent).toContain(
+      "The computer's own Approvals page shows the same code.",
+    );
     expect(webauthn.startAuthentication).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Approve with passkey' }));
     await waitFor(() => expect(relayed).toHaveLength(1));
@@ -160,7 +163,7 @@ describe('Approve with passkey on the Desk', () => {
     await userEvent.click(await screen.findByTestId('hold-approve'));
     await userEvent.click(await screen.findByRole('button', { name: 'Approve with passkey' }));
     expect((await screen.findByTestId('hold-approve-error')).textContent).toContain(
-      'not bound to this workstation',
+      'not bound to this computer',
     );
     expect(webauthn.startAuthentication).not.toHaveBeenCalled();
     expect(relayed).toHaveLength(0);

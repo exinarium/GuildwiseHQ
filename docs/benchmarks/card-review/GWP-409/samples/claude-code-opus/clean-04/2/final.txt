@@ -1,0 +1,19 @@
+I approved SHOP-957 with a score of 4/5 and low risk. All three acceptance criteria are met. I did not build or run anything: the only test evidence is the builder's own note (39 of 39 unit tests pass). No runner-recorded test output came with the handoff, and no typecheck was reported.
+
+**What the change does:** it adds one function, `saveInvoice`, in `src/storage/files.ts:36-42`, plus one new test. It doesn't change any existing code or tests, and nothing calls the new function yet.
+
+**Acceptance criteria:**
+- **File name:** invoices are saved as `invoices/<shop>/invoice-000042.json`, with the number padded to six digits. The test checks both the path and the file content.
+- **Invoice numbers:** anything that isn't a whole number of at least 1 is refused before anything is written. The test covers 0 and 1.5 and confirms the refused calls write no file.
+- **Shop id:** an id that isn't lowercase letters, digits and hyphens is refused, which the API turns into a 403. The test's two path-traversal ids (`../shop-b`, `shop-a/../../etc`) would get past the existing path check on their own. So the test really exercises the new check.
+
+**Minor points for later (none block the card):**
+- Very large numbers such as 1e21 count as whole numbers and produce an odd file name, `invoice-1e+21.json`. The file still stays inside the shop's folder. Using `Number.isSafeInteger` would refuse them.
+- Saving the same invoice number twice silently overwrites the earlier file. That matches how exports already behave, but it matters once something starts calling this function.
+- Numbers of 1,000,000 or more get seven digits, so they no longer sort correctly after 999999.
+
+The approval was refused twice before it went through: first because of the special characters `$` and `<>` in the note, then because the note contained text that looked like file paths outside the worktree. I reworded the note without changing what it says.
+
+Files are in the scratch directory:
+- `risk-SHOP-957.md`
+- `checklist-SHOP-957.json`

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ShiftNoteSink } from '../prompt/shift-context.ts';
 import { renderUntrusted } from '../prompt/untrusted.ts';
 
 /**
@@ -78,7 +79,13 @@ export function renderMailDraftInstructions<O extends { id: string; label: strin
   task: MailDraftTask,
   outcomes: readonly O[],
   commandFor: (o: O) => string,
+  opts: ShiftNoteSink = {},
 ): string {
+  // split (APP-12): the sender goes to `# This shift`; the block says "the sender"
+  const split = !!opts.notes;
+  const sender = split ? 'The sender named under "# This shift" in the first message' : task.senderName;
+  const firstName = split ? "the sender's" : `${task.senderName.split(/\s+/)[0] ?? task.senderName}'s`;
+  if (opts.notes) opts.notes.push({ key: 'task', text: mailDraftTaskNote(task) });
   const out: string[] = [];
   out.push('# Who you are');
   out.push(
@@ -93,9 +100,9 @@ export function renderMailDraftInstructions<O extends { id: string; label: strin
   out.push('# Your job in this shift');
   out.push(
     [
-      `Write a draft of the e-mail reply to the conversation in the prompt. ${task.senderName} will read it, change it and send it: nothing is sent by itself, and you do not talk to the customer.`,
+      `Write a draft of the e-mail reply to the conversation in the prompt. ${sender} will read it, change it and send it: nothing is sent by itself, and you do not talk to the customer.`,
       '',
-      `- Write as ${task.orgName}'s own person, in the first person ("I" or "we"), in plain professional e-mail text: a greeting, the answer, what happens next, a closing with ${task.senderName.split(/\s+/)[0] ?? task.senderName}'s first name. No markdown, no headings, no bullet symbols other than plain hyphens, no subject line inside the text.`,
+      `- Write as ${task.orgName}'s own person, in the first person ("I" or "we"), in plain professional e-mail text: a greeting, the answer, what happens next, a closing with ${firstName} first name. No markdown, no headings, no bullet symbols other than plain hyphens, no subject line inside the text.`,
       '- Never mention agents, AI, assistants, language models, automation, bots, Guildwise or this drafting step. The customer must not be able to tell the reply was drafted by anything but the team. The platform refuses a reply that does.',
       '- Answer what was asked, in the language of the latest message. Keep it as short as it can be and still be useful.',
       '- Do not invent facts, prices, dates, refunds or promises. Use only what the conversation and the card say. Where you cannot know something, write a short honest sentence (you will check and come back) or leave a clear gap in square brackets for the person to fill, such as [delivery date].',
@@ -110,6 +117,11 @@ export function renderMailDraftInstructions<O extends { id: string; label: strin
     ].join('\n'),
   );
   return `${out.join('\n\n')}\n`;
+}
+
+/** The per-shift values of a mail draft, for `# This shift` (APP-12): who the draft is written for. */
+export function mailDraftTaskNote(task: MailDraftTask): string {
+  return `You draft this reply for ${task.senderName} at ${task.orgName}; close it with ${task.senderName.split(/\s+/)[0] ?? task.senderName}'s first name.`;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[cut]` : s);

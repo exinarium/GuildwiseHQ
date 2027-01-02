@@ -102,6 +102,25 @@ export const formEvents = [
     z.object({ requestId: Id, formId: Id, by: Id, n: z.number().int().min(1) }),
   ),
   defineEvent('FormOfflineEmailViewed', z.object({ requestId: Id, formId: Id, by: Id })),
+  // "When someone fills in this form": what a public submission starts. Ids only, never an answer.
+  defineEvent(
+    'FormStartTargetSet',
+    z.object({
+      formId: Id,
+      orgId: Id,
+      target: z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('none') }),
+        z.object({ kind: z.literal('journey'), journeyId: Id, projectId: Id }),
+        z.object({
+          kind: z.literal('workflow'),
+          projectId: Id,
+          workflowKey: z.string().min(1).max(100),
+          cardType: z.string().min(1).max(60),
+        }),
+      ]),
+      by: Id,
+    }),
+  ),
   defineEvent(
     'FormOfflineClosed',
     z.object({

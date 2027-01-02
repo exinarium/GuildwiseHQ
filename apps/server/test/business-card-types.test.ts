@@ -1,6 +1,7 @@
 import { BUSINESS_CARD_TYPES, BUSINESS_PREPARE_ROLE, BUSINESS_WORKFLOW_KEY } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { approvalStepBody } from './helpers/passkey-proof.ts';
 import { pipeline } from './helpers/pipeline.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -113,8 +114,11 @@ describe('the whole life of a card in a business organization without a reposito
     for (let i = 0; i < n; i++) await w.t.app.ctx.services.scheduler.run();
   };
   const row = async (id: string) => (await q('SELECT * FROM cards WHERE id=$1', [id]))[0] as any;
-  const act = (id: string, path: string, body: unknown = {}) =>
-    w.t.req('POST', `/api/cards/${id}/${path}`, { cookie: w.owner.cookie, body });
+  const act = async (id: string, path: string, body: Record<string, unknown> = {}) =>
+    w.t.req('POST', `/api/cards/${id}/${path}`, {
+      cookie: w.owner.cookie,
+      body: path === 'approval/approve' ? await approvalStepBody(w, id, w.owner.cookie, body) : body,
+    });
   const prepare = (agent: string, note: string) =>
     p.run(agent, { kind: 'outcome', outcomeId: 'done', note, data: {} });
 

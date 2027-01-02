@@ -51,6 +51,17 @@ const CACHE_VERSION = 1;
 const statKey = (s: BigIntStats): string => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.mode}`;
 
 /**
+ * Seeds the cache with the digest of a file whose content was verified by the caller (stat `st` taken after the content
+ * was read): a later hash reads it again only when its stat key changed.
+ */
+export function seedDigest(cache: DigestCache, path: string, st: BigIntStats, digest: string): void {
+  cache.set(path, statKey(st), digest);
+}
+
+/** Do two stats of a file have the same key (same inode, size, times and mode)? */
+export const sameStatKey = (a: BigIntStats, b: BigIntStats): boolean => statKey(a) === statKey(b);
+
+/**
  * Content digests by path and stat key, kept in memory and (sealed with the policy key) in `<policyDir>/tree-pin-cache.json`.
  * A tampered or unsealed file is ignored: everything is read again.
  */

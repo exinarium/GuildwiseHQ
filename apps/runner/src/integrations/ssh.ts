@@ -6,11 +6,12 @@ import {
   type IntegrationStatus,
 } from '@aom/shared';
 import { runSshAction, sshInfo } from '../forge/ssh.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { type AdapterEnv, baseStatus, type IntegrationAdapter, type Outcome } from './types.ts';
 
 /**
  * SSH keys as a status wrapper around the existing `git.ssh` action: the Integrations page shows the public key and the last
- * check; creating and choosing keys stays in Workstations, Git hosts (and `aom-runner git-connect --ssh-key`).
+ * check; creating and choosing keys stays in Settings, Code hosting (and `aom-runner git-connect --ssh-key`).
  * Instance: `<provider>@<host>`.
  */
 export class SshIntegration implements IntegrationAdapter {
@@ -82,8 +83,7 @@ export class SshIntegration implements IntegrationAdapter {
 
   async remove(instance: string): Promise<Outcome> {
     return {
-      error:
-        'SSH keys are managed from Workstations, Git hosts (or `guildwise-runner git-connect <provider> --ssh-key`).',
+      error: `SSH keys are managed from Settings, Code hosting (or \`${cliHint('git-connect <provider> --ssh-key')}\`).`,
       code: 'unsupported',
       status: await this.status(instance),
     };

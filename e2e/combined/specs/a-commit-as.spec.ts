@@ -50,8 +50,7 @@ test('[A10] setup: a runner with no git identity at all, two repositories', asyn
 });
 
 test('[A10] the new project dialog asks Commit as, prefilled with the account, and the first shift commits as it', async () => {
-  await page.goto('/projects');
-  await page.getByRole('button', { name: 'New project' }).click();
+  await page.goto('/projects?new=1');
   const dialog = page.getByRole('dialog');
   const fields = dialog.getByTestId('new-project-commit-as');
   await expect(fields).toBeVisible();

@@ -9,6 +9,7 @@ import {
   IdParamsSchema,
   InitialCommitRequestSchema,
   MarkFindingRequestSchema,
+  MoveRepoToHostRequestSchema,
   PatchProjectRequestSchema,
   PatchRepoRequestSchema,
   PauseProjectRequestSchema,
@@ -24,6 +25,7 @@ import {
   SetFullSuiteRequestSchema,
   SetHighRiskApprovalRequestSchema,
   SetManualQaRequestSchema,
+  SetMergeCheckRequestSchema,
   SetMergePolicyRequestSchema,
   SetOwnerApprovalRequestSchema,
   SetPostMergeKnownFailuresRequestSchema,
@@ -32,8 +34,10 @@ import {
   SetProjectPolicyRequestSchema,
   SetProviderAccountRequestSchema,
   SetPrReviewCapRequestSchema,
+  SetPrReviewRepoSettingsRequestSchema,
   SetReferenceReposRequestSchema,
   SetRegressionLoopRequestSchema,
+  SetRegressionScopeRequestSchema,
   SetReviewSettingsRequestSchema,
   SetSecondReviewerRequestSchema,
   SetStopLossRequestSchema,
@@ -55,6 +59,7 @@ import { setProjectDesignGate } from '../commands/design-gate.ts';
 import { setRepoForge, setRepoMainBranch, setRepoProjectPath } from '../commands/forges.ts';
 import { setRepoWorkingBranch } from '../commands/hygiene.ts';
 import { requestFullSuite, setE2eAreas, setOwnerApprovalPolicy } from '../commands/lean-project.ts';
+import { moveRepoToHost } from '../commands/local-repo.ts';
 import { mcpServerCandidates, setProjectMcpServers } from '../commands/mcp-servers.ts';
 import { postMergeRunsOf } from '../commands/post-merge-suites.ts';
 import { setRepoPrOnly } from '../commands/pr-only.ts';
@@ -65,6 +70,7 @@ import {
   markFinding,
   reviewerPrecisionForProject,
 } from '../commands/pr-review-marks.ts';
+import { getPrReviewRepoSettings, setPrReviewRepoSettings } from '../commands/pr-review-repo-settings.ts';
 import { setSecondReviewer } from '../commands/pr-review-rounds.ts';
 import { heldBackFindings, listPrReviews, triggerPrReview } from '../commands/pr-review-runs.ts';
 import { pauseProject, resumeProject } from '../commands/project-pause.ts';
@@ -85,6 +91,7 @@ import {
   setFullSuite,
   setHighRiskApproval,
   setManualQa,
+  setMergeCheck,
   setMergePolicy,
   setPostMergeKnownFailures,
   setPostMergeUnits,
@@ -92,6 +99,7 @@ import {
   setProviderAccount,
   setReferenceRepos,
   setRegressionLoop,
+  setRegressionScope,
   setReviewSettings,
   setStopLoss,
   setTestServices,
@@ -100,6 +108,7 @@ import {
 import { requestReleasePr } from '../commands/release-pr.ts';
 import { setRepoAccessMethod } from '../commands/repo-access.ts';
 import { listSizeExceptions } from '../commands/size-exception.ts';
+import { suiteJobsOf } from '../commands/suite-jobs.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { gone, notFound } from '../errors.ts';
@@ -194,6 +203,32 @@ export function projectRoutes(ctx: Ctx) {
           req.params.prReviewId,
           req.body ?? {},
         );
+      },
+    );
+
+    app.get(
+      '/api/projects/:id/repos/:repoId/pr-review-settings',
+      { schema: { params: RepoParamsSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return getPrReviewRepoSettings(ctx, s.user.id, req.params.id, req.params.repoId);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/repos/:repoId/pr-review-settings',
+      { schema: { params: RepoParamsSchema, body: SetPrReviewRepoSettingsRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setPrReviewRepoSettings(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.params.repoId,
+          req.body.settings,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
       },
     );
 
@@ -494,6 +529,32 @@ export function projectRoutes(ctx: Ctx) {
     );
 
     app.put(
+      '/api/projects/:id/regression-scope',
+      { schema: { params: IdParamsSchema, body: SetRegressionScopeRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setRegressionScope(
+          ctx,
+          a.session.user,
+          { id: a.orgId, role: a.role },
+          req.params.id,
+          req.body.scope,
+        );
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.put(
+      '/api/projects/:id/merge-check',
+      { schema: { params: IdParamsSchema, body: SetMergeCheckRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        await setMergeCheck(ctx, a.session.user, req.params.id, req.body.enabled);
+        return getProjectDetail(ctx, a.session.user.id, req.params.id);
+      },
+    );
+
+    app.put(
       '/api/projects/:id/post-merge-units',
       { schema: { params: IdParamsSchema, body: SetPostMergeUnitsRequestSchema } },
       async (req) => {
@@ -530,6 +591,13 @@ export function projectRoutes(ctx: Ctx) {
       // the same visibility as the project detail
       await getProjectDetail(ctx, a.session.user.id, req.params.id);
       return postMergeRunsOf(ctx.pool, req.params.id);
+    });
+
+    // The latest regression suite jobs of the project: progress (batch n of m, counts) and the final summary.
+    app.get('/api/projects/:id/suite-runs', { schema: { params: IdParamsSchema } }, async (req) => {
+      const a = await requireOrg(ctx, req);
+      await getProjectDetail(ctx, a.session.user.id, req.params.id);
+      return suiteJobsOf(ctx.pool, req.params.id);
     });
 
     app.put(
@@ -803,6 +871,16 @@ export function projectRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         await createInitialCommit(ctx, s.user, req.params.id, req.params.repoId, req.body.workstationId);
         return { queued: true };
+      },
+    );
+
+    /** "Connect GitHub" on code kept on a computer: push the whole history to GitHub, then switch the project over. */
+    app.post(
+      '/api/projects/:id/repos/:repoId/move-to-host',
+      { schema: { params: RepoParamsSchema, body: MoveRepoToHostRequestSchema } },
+      async (req) => {
+        const s = await requireUser(ctx, req);
+        return moveRepoToHost(ctx, s.user, req.params.id, req.params.repoId, req.body);
       },
     );
 

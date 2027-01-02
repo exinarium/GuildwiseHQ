@@ -79,13 +79,13 @@ function prompter(sentence: string, keys: string[] = [], choose?: string): Promp
       return def;
     },
     async choose(q, choices, def) {
-      if (/keep Standard/.test(q) && choose && (choices as readonly string[]).includes(choose))
+      if (/keep Balanced/.test(q) && choose && (choices as readonly string[]).includes(choose))
         return choose as typeof def;
       if (/^1\) Yes/.test(q)) return '1' as typeof def;
       return def;
     },
     async text(q, def = '') {
-      if (/Standard profile/.test(q) || /Press Enter to go on/.test(q)) return sentence;
+      if (/Type "I accept/.test(q) || /Press Enter to go on/.test(q)) return sentence;
       if (/Press Enter to accept/.test(q)) return typed.shift() ?? '';
       return def;
     },
@@ -141,7 +141,7 @@ describe('setup: the Standard block (A12.4)', () => {
     const block = m.out.join('\n');
     expect(block).toContain('website (github.com/acme/website)');
     expect(block).toContain('DevOps helper "Devon" of Acme (you are Owner)');
-    expect(m.out.some((l) => l.includes('trust profile    Standard (accepted at this keyboard)'))).toBe(true);
+    expect(m.out.some((l) => l.includes('trust profile    Balanced (accepted at this keyboard)'))).toBe(true);
     expect(m.out.some((l) => l.includes('dependency installs 1 repository without asking'))).toBe(true);
   });
 
@@ -168,6 +168,25 @@ describe('setup: the Standard block (A12.4)', () => {
     await runSetup(m.deps(prompter('')), opts());
     expect('trustProfile' in m.policy()).toBe(false);
     expect('dependencyInstallRepos' in m.policy()).toBe(false);
+  });
+
+  it('shows the Balanced sentence; the older sentence still chooses Balanced, any other sentence is Strict', async () => {
+    const asked: string[] = [];
+    const shown = prompter('');
+    const text = shown.text.bind(shown);
+    shown.text = async (q, def) => {
+      asked.push(q);
+      return text(q, def);
+    };
+    await runSetup(machine().deps(shown), opts());
+    expect(asked).toContain('Type "I accept Balanced" to choose Balanced, or press Enter for Strict:');
+    const old = machine();
+    await runSetup(old.deps(prompter('I accept the Standard profile')), opts());
+    expect(old.policy().trustProfile).toBe('standard');
+    expect(old.out).toContain('Balanced: accepted at this keyboard.');
+    const other = machine();
+    await runSetup(other.deps(prompter('I accept balanced')), opts());
+    expect('trustProfile' in other.policy()).toBe(false);
   });
 
   it('a re-run under Standard: Enter changes nothing; the sentence adds only the new repository', async () => {
@@ -231,7 +250,8 @@ describe('setup: item 0 narrowed back to Strict after the sentence', () => {
     expect(m.out).toContain(line);
     const screen = after(m.out, line);
     expect(screen.some((l) => / 1a .*\bNo$/.test(l))).toBe(true);
-    expect(screen.some((l) => / 7 .*As set on the website$/.test(l))).toBe(true);
+    // Strict asks for every tool
+    expect(screen.some((l) => / 7 .*Asks you each time$/.test(l))).toBe(true);
     // same as a fresh Strict setup
     const b = machine();
     await runSetup(b.deps(prompter('')), opts());

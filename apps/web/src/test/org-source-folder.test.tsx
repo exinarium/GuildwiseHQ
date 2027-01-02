@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const ORG = ID(900);
@@ -121,7 +121,7 @@ describe('Organisation source folder row', () => {
   it('picks a candidate folder the runner reported', async () => {
     const { user, card } = await open();
     const row = await within(card).findByTestId('org-folder');
-    await user.selectOptions(within(row).getByLabelText('Folders on this workstation'), '/home/me/src/other');
+    await user.selectOptions(within(row).getByLabelText('Folders on this computer'), '/home/me/src/other');
     expect(within(row).getByLabelText('Folder path')).toHaveValue('/home/me/src/other');
     await user.click(within(row).getByRole('button', { name: 'Set folder' }));
     await waitFor(() => expect(puts[0]?.body).toEqual({ orgId: ORG, path: '/home/me/src/other' }));

@@ -118,7 +118,7 @@ describe('BuildSettings: the copy of the signed runner release', () => {
     render(<Harness signedRunner={false} />);
     expect((screen.getByTestId('runner-release-copy') as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByTestId('runner-release-unavailable').textContent).toContain(
-      'turn on Runner signing for cloud-uat under Places',
+      'turn on Guildwise app signing for cloud-uat under Places',
     );
   });
 

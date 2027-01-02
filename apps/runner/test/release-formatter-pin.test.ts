@@ -62,7 +62,7 @@ describe('formatter pins', () => {
     const out = await t.run();
     expect(out).toMatchObject({ state: 'skipped' });
     expect(out.state === 'skipped' && out.reason).toMatch(
-      /not approved on this workstation[\s\S]*guildwise-runner formatter pin [0-9a-f]{64}/,
+      /not approved on this computer[\s\S]*guildwise-runner formatter pin [0-9a-f]{64}/,
     );
     expect(t.exec).not.toHaveBeenCalled();
   });

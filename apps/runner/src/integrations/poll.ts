@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { AppTokenSource } from '../external/app-token.ts';
 import { type Exec, runGh } from '../external/github.ts';
 import { type JiraProvider, jiraOf } from '../external/jira-store.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { redactSecrets } from '../secrets/redact.ts';
 
 type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
@@ -106,7 +107,7 @@ export class IntegrationPoller {
 
   private async jira(p: IntegrationRunPayload): Promise<PolledIssue[]> {
     const cfg = jiraOf(this.opts.jira);
-    if (!cfg) throw new Error('no Jira credentials on this workstation: run `guildwise-runner jira-connect`');
+    if (!cfg) throw new Error(`no Jira credentials on this computer: run \`${cliHint('jira-connect')}\``);
     const base = cfg.baseUrl.replace(/\/+$/, '');
     const auth = cfg.email
       ? `Basic ${Buffer.from(`${cfg.email}:${cfg.apiToken}`).toString('base64')}`

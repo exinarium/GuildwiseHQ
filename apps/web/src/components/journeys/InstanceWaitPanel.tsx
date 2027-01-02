@@ -10,6 +10,7 @@ import {
 } from '../../api/queries/journeys.ts';
 import { relativeTime } from '../../lib/journeys.ts';
 import { Badge, Button, Select, TextArea, useToast } from '../ui.tsx';
+import { SubmissionPanel } from './SubmissionPanel.tsx';
 
 const WAIT_TONE: Record<string, 'info' | 'warning' | 'success' | 'neutral' | 'danger'> = {
   open: 'info',
@@ -45,6 +46,17 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
   const step = def.steps.find((s) => s.id === w.stepId);
   const open = w.status === 'open' || w.status === 'escalated';
   const fail = (e: unknown) => toast.error(errorMessage(e));
+  const deadlineText = w.deadlineAt
+    ? open
+      ? `Deadline ${when(w.deadlineAt)} (${relativeTime(w.deadlineAt)})`
+      : `Deadline was ${when(w.deadlineAt)}`
+    : open
+      ? 'No deadline: ended by a person.'
+      : '';
+  // A wait the starting submission filled at once has no reminders to report.
+  const remindersText =
+    w.remindersMax && !w.filledAtStart ? `Reminders ${w.remindersSent} of ${w.remindersMax}` : '';
+  const deadlineParts = [deadlineText, remindersText].filter(Boolean);
   const run = (
     action: 'continue' | 'cancel' | 'resend-link' | 'extend' | 'goto',
     body?: Record<string, unknown>,
@@ -56,27 +68,22 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
         <Badge tone={WAIT_TONE[w.status] ?? 'neutral'}>{WAIT_WORDS[w.status] ?? w.status}</Badge>
         <Badge tone="neutral">{w.kind === 'gate' ? 'Approval' : w.kind}</Badge>
         {open && w.offline && ['held', 'sending', 'sent'].includes(w.offline.status) && (
-          <Badge tone="warning">Documents pending, runner offline</Badge>
+          <Badge tone="warning">Documents pending, computer offline</Badge>
         )}
       </div>
       {open && w.offline && ['held', 'sending', 'sent'].includes(w.offline.status) && (
         <p className="mt-1 text-sm text-muted" data-testid="wait-offline">
-          Runner offline since {when(w.offline.since)}
+          Computer offline since {when(w.offline.since)}
           {w.offline.linkSentAt
             ? `. Secure link emailed ${when(w.offline.linkSentAt)}${w.offline.linkExpiresAt ? `, expires ${when(w.offline.linkExpiresAt)}` : ''}.`
-            : '. The link is emailed when the runner is back.'}
+            : '. The link is emailed when the computer is back online.'}
         </p>
       )}
-      <p className="mt-1 text-sm text-muted" data-testid="wait-deadline">
-        {w.deadlineAt
-          ? open
-            ? `Deadline ${when(w.deadlineAt)} (${relativeTime(w.deadlineAt)})`
-            : `Deadline was ${when(w.deadlineAt)}`
-          : open
-            ? 'No deadline: ended by a person.'
-            : ''}
-        {w.remindersMax ? ` · Reminders ${w.remindersSent} of ${w.remindersMax}` : ''}
-      </p>
+      {deadlineParts.length > 0 && (
+        <p className="mt-1 text-sm text-muted" data-testid="wait-deadline">
+          {deadlineParts.join(' · ')}
+        </p>
+      )}
       {w.linkUrl && open && (
         <p className="mt-1 text-sm [overflow-wrap:anywhere]" data-testid="wait-link">
           Client link:{' '}
@@ -93,6 +100,12 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
             </li>
           ))}
         </ul>
+      )}
+      {/* only for who may read it: anyone else would be recorded as a refused opening by merely viewing the run */}
+      {open && w.kind === 'gate' && w.submissionReadable && (
+        <div className="mt-3">
+          <SubmissionPanel waitId={w.id} />
+        </div>
       )}
       {canAct && open && w.kind === 'gate' && (
         <div className="mt-3 flex flex-col gap-2">

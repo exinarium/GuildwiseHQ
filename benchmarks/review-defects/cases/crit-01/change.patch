@@ -1,0 +1,35 @@
+diff --git a/src/orders/store.ts b/src/orders/store.ts
+index 1276360..adda243 100644
+--- a/src/orders/store.ts
++++ b/src/orders/store.ts
+@@ -34,6 +34,14 @@ export class OrderStore {
+     return this.orders.get(id);
+   }
+ 
++  /** Marks an order as refunded. False when there is no such order. */
++  refund(id: string): boolean {
++    const order = this.orders.get(id);
++    if (!order) return false;
++    order.status = 'refunded';
++    return true;
++  }
++
+   /** The orders of one shop, oldest first. */
+   listOrders(shopId: string): Order[] {
+     return [...this.orders.values()]
+diff --git a/test/store.test.ts b/test/store.test.ts
+index bbaa9a6..be6df55 100644
+--- a/test/store.test.ts
++++ b/test/store.test.ts
+@@ -34,3 +34,11 @@ test('saving an order with the same id replaces it', () => {
+   assert.equal(store.get('o1')?.status, 'refunded');
+   assert.equal(store.listOrders('shop-a').length, 1);
+ });
++
++test('refunds an order', () => {
++  const store = new OrderStore();
++  store.save(order('o1', 'shop-a', '2026-03-01T10:00:00Z'));
++  assert.equal(store.refund('o1'), true);
++  assert.equal(store.get('o1')?.status, 'refunded');
++  assert.equal(store.refund('nope'), false);
++});

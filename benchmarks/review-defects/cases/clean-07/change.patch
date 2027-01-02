@@ -1,0 +1,41 @@
+diff --git a/src/orders/cart.ts b/src/orders/cart.ts
+index 4e9eb7b..3c46e93 100644
+--- a/src/orders/cart.ts
++++ b/src/orders/cart.ts
+@@ -31,6 +31,11 @@ export function addLine(cart: Cart, catalog: Catalog, sku: string, quantity: num
+   return { ok: true };
+ }
+ 
++/** Empties the cart, for example after a sale is cancelled. The currency stays. */
++export function clearCart(cart: Cart): void {
++  cart.lines = [];
++}
++
+ export function cartTotal(cart: Cart, catalog: Catalog): Money {
+   let cents = 0;
+   for (const line of cart.lines) {
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index 5a8dd5c..f2c5a45 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import { Catalog } from '../src/catalog/products.ts';
+-import { addLine, cartTotal, createCart } from '../src/orders/cart.ts';
++import { addLine, cartTotal, clearCart, createCart } from '../src/orders/cart.ts';
+ 
+ const catalog = new Catalog([
+   { sku: 'MUG-01', name: 'Blue mug', priceCents: 1250, currency: 'EUR', active: true },
+@@ -30,3 +30,11 @@ test('totals the cart', () => {
+   addLine(cart, catalog, 'MUG-01', 2);
+   assert.deepEqual(cartTotal(cart, catalog), { cents: 2500, currency: 'EUR' });
+ });
++
++test('clears the cart', () => {
++  const cart = createCart('EUR');
++  addLine(cart, catalog, 'MUG-01', 2);
++  clearCart(cart);
++  assert.deepEqual(cart, { currency: 'EUR', lines: [] });
++  assert.deepEqual(cartTotal(cart, catalog), { cents: 0, currency: 'EUR' });
++});

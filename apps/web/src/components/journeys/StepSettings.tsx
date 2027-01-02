@@ -11,6 +11,7 @@ import {
   waitForOf,
 } from '../../lib/journeys.ts';
 import { Button, Select, TextArea, TextInput } from '../ui.tsx';
+import { MessageSettings } from './MessageSettings.tsx';
 
 type Duration = { amount: number; unit: (typeof DURATION_UNITS)[number] };
 type Timeout = {
@@ -153,7 +154,96 @@ export function StepSettings({
   if (step.kind === 'wait') return <WaitSettings def={def} step={step} disabled={disabled} onStep={onStep} />;
   if (step.kind === 'gate') return <GateSettings def={def} step={step} disabled={disabled} onStep={onStep} />;
   if (step.kind === 'webhook_call') return <CallSettings step={step} disabled={disabled} onStep={onStep} />;
+  if (step.kind === 'pr_review') return <ReviewSettings step={step} disabled={disabled} onStep={onStep} />;
+  if (step.kind === 'workflow')
+    return (
+      <ReadsSubmissionSetting checked={step.readsSubmission === true} disabled={disabled} onStep={onStep} />
+    );
+  if (step.kind === 'send_message')
+    return <MessageSettings step={step} disabled={disabled} onStep={onStep} />;
   return null;
+}
+
+/** A workflow step may read the form that started the run: off unless the owner turns it on. Unchecking removes it. */
+export function ReadsSubmissionSetting({
+  checked,
+  disabled,
+  onStep,
+}: {
+  checked: boolean;
+  disabled?: boolean | undefined;
+  onStep: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          data-testid="step-reads-submission"
+          onChange={(e) => onStep({ readsSubmission: e.target.checked ? true : undefined })}
+        />
+        May read the form that started this run
+      </label>
+      <p className="text-xs text-muted">
+        The step's agent gets a read-only copy of the answers and files for one shift. It is deleted when the
+        shift ends. The copy is made on the computer that runs the step.
+      </p>
+    </div>
+  );
+}
+
+function ReviewSettings({
+  step,
+  disabled,
+  onStep,
+}: {
+  step: Extract<JourneyStep, { kind: 'pr_review' }>;
+  disabled?: boolean | undefined;
+  onStep: (p: Record<string, unknown>) => void;
+}) {
+  const src = step.source;
+  return (
+    <div className="mt-3 grid gap-3 sm:grid-cols-2" data-testid={`review-settings-${step.id}`}>
+      <Select
+        label="What to review"
+        disabled={disabled}
+        value={src.from}
+        onChange={(e) =>
+          onStep({
+            source:
+              e.target.value === 'branch'
+                ? { from: 'branch', repoId: null, branch: null }
+                : { from: 'previous_card' },
+          })
+        }
+      >
+        <option value="previous_card">The change of the previous card</option>
+        <option value="branch">The latest merge on a branch</option>
+      </Select>
+      {src.from === 'branch' && (
+        <>
+          <TextInput
+            label="Repository id"
+            disabled={disabled}
+            value={src.repoId ?? ''}
+            onChange={(e) => onStep({ source: { ...src, repoId: e.target.value.trim() || null } })}
+          />
+          <TextInput
+            label="Branch"
+            disabled={disabled}
+            value={src.branch ?? ''}
+            onChange={(e) => onStep({ source: { ...src, branch: e.target.value.trim() || null } })}
+          />
+        </>
+      )}
+      <p className="text-sm text-muted sm:col-span-2">
+        Posts a comment review. Findings never stop the journey; it continues on "failed" only when the review
+        could not run or post.
+      </p>
+    </div>
+  );
 }
 
 function WaitSettings({

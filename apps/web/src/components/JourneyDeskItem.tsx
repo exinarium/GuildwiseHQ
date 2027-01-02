@@ -3,17 +3,30 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import { useDecideGate, useWaitAction } from '../api/queries/journeys.ts';
+import { MessageReview } from './journeys/MessageReview.tsx';
+import { SubmissionPanel } from './journeys/SubmissionPanel.tsx';
 import { Button, TextArea, useToast } from './ui.tsx';
 
-export const JOURNEY_DESK_SUBKINDS = ['journey_gate', 'journey_wait_escalated', 'journey_wait_link'] as const;
+export const JOURNEY_DESK_SUBKINDS = [
+  'journey_gate',
+  'journey_wait_escalated',
+  'journey_wait_link',
+  'journey_message_review',
+] as const;
 export const isJourneyDeskSubkind = (s: string | null | undefined): boolean =>
   !!s && (JOURNEY_DESK_SUBKINDS as readonly string[]).includes(s);
 
 /**
  * The desk item of a journey gate (approve or reject), of a wait that timed out (extend, continue, cancel) and of a
- * client link to pass on (the link, resend, done). The ids come from the item's data; the page of the instance has the rest.
+ * client link to pass on (the link, resend, done) and of a message to read and send. The ids come from the item's data; the
+ * page of the instance has the rest.
  */
 export function JourneyDeskItem({ item }: { item: DeskItemDto }) {
+  if (item.subkind === 'journey_message_review') return <MessageReview item={item} />;
+  return <WaitDeskItem item={item} />;
+}
+
+function WaitDeskItem({ item }: { item: DeskItemDto }) {
   const toast = useToast();
   const decide = useDecideGate();
   const act = useWaitAction();
@@ -32,8 +45,9 @@ export function JourneyDeskItem({ item }: { item: DeskItemDto }) {
     return (
       <div className="mt-2 flex flex-col gap-3" data-testid="journey-gate-desk-item">
         {link && <p className="text-sm text-muted">{link} to look at the record first, or decide here.</p>}
+        {waitId && <SubmissionPanel waitId={waitId} />}
         <TextArea
-          label="Note (required to reject)"
+          label="Note (optional)"
           rows={2}
           value={note}
           onChange={(e) => setNote(e.target.value)}
@@ -55,10 +69,13 @@ export function JourneyDeskItem({ item }: { item: DeskItemDto }) {
           </Button>
           <Button
             variant="danger"
-            disabled={busy || !note.trim()}
+            disabled={busy}
             data-testid="journey-gate-reject"
             onClick={() =>
-              decide.mutate({ waitId, decision: 'rejected', note: note.trim() }, { onError: fail })
+              decide.mutate(
+                { waitId, decision: 'rejected', ...(note.trim() ? { note: note.trim() } : {}) },
+                { onError: fail },
+              )
             }
           >
             Reject

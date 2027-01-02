@@ -13,7 +13,10 @@ export const CHAPTERS: NarratedChapter[] = [
     title: 'Search and filter',
     banner: 'Search the ledger',
     cues: [
-      { id: 'c1-a', text: 'Open Ledger in the sidebar. Search finds an entry by the words in it.' },
+      {
+        id: 'c1-a',
+        text: 'Open Ledger from Settings, under More pages. Search finds an entry by the words in it.',
+      },
       {
         id: 'c1-b',
         text: 'The chips show only standing orders, decisions or requirements, and the Project filter narrows the list to one project.',

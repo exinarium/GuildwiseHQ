@@ -1,0 +1,25 @@
+diff --git a/src/notify/receipt.ts b/src/notify/receipt.ts
+index 5099077..75f8e39 100644
+--- a/src/notify/receipt.ts
++++ b/src/notify/receipt.ts
+@@ -10,6 +10,7 @@ export function renderReceiptHtml(order: Order, shopName: string): string {
+     `<h1>${escapeHtml(shopName)}</h1>`,
+     `<p>Thank you for your order, ${escapeHtml(order.customerName)}.</p>`,
+     `<ul>${lines}</ul>`,
++    `<p>Items: ${order.lines.reduce((acc, l) => acc + l.quantity, 0)}</p>`,
+     `<p>Total: ${escapeHtml(formatMoney(money(order.totalCents, order.currency)))}</p>`,
+   ].join('\n');
+ }
+diff --git a/test/receipt.test.ts b/test/receipt.test.ts
+index 6602439..1957147 100644
+--- a/test/receipt.test.ts
++++ b/test/receipt.test.ts
+@@ -27,3 +27,8 @@ test('renders the receipt with escaped customer name and total', () => {
+   assert.match(html, /MUG-01 &times; 2/);
+   assert.match(html, /Total: €25\.00/);
+ });
++
++test('shows the number of items', () => {
++  const html = renderReceiptHtml({ ...order, lines: [...order.lines, { sku: 'TEA-01', quantity: 3, vatRate: 9 }] }, 'Shop');
++  assert.match(html, /<p>Items: 5<\/p>/);
++});

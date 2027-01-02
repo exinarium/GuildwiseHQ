@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type Actor,
+  type ApiScope,
   BACKLOG_CARD_PRIORITY,
   BACKLOG_SEND_MAX,
   BACKLOG_SUGGEST_PER_SHIFT,
@@ -11,8 +12,11 @@ import {
   BacklogSuggestParams,
   backlogContextBlock,
   CreateBacklogItemRequest,
+  effectiveScopes,
   filterBacklog,
   isOrgManager,
+  keyTextReplaced,
+  type OutsideMark,
   type PatchBacklogItemRequest,
   streamId,
 } from '@aom/shared';
@@ -28,7 +32,9 @@ import { baIntakeIn } from './ba-intake.ts';
 import { projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { hasActiveBa } from './spec-card.ts';
 
-const ITEM_SELECT = `SELECT b.*, p.key AS project_key FROM backlog_items b JOIN projects p ON p.id = b.project_id`;
+const ITEM_SELECT = `SELECT b.*, p.key AS project_key,
+  (SELECT u.display_name FROM users u WHERE u.id = b.source_user_id AND u.kind='operator') AS source_operator_name
+  FROM backlog_items b JOIN projects p ON p.id = b.project_id`;
 
 export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): BacklogItemDto {
   return {
@@ -49,11 +55,33 @@ export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): Backlog
             agentName: r.source_agent_name ?? 'An agent',
             cardRef: r.source_card_ref ?? null,
           }
-        : { kind: 'owner', ...(r.source_card_ref ? { cardRef: r.source_card_ref as string } : {}) },
+        : {
+            kind: 'owner',
+            ...(r.source_card_ref ? { cardRef: r.source_card_ref as string } : {}),
+            ...(r.source_operator_name ? { operatorName: r.source_operator_name as string } : {}),
+          },
+    ...(r.outside_title || r.outside_description
+      ? { outside: { title: Boolean(r.outside_title), description: Boolean(r.outside_description) } }
+      : {}),
     cardRef: r.card_ref ?? null,
     cardId: r.card_id ?? null,
     linkedCards: links,
     droppedByCardRef: r.dropped_by_card_ref ?? null,
+    dropReason: r.drop_reason ?? null,
+    droppedBy: r.dropped_by ?? null,
+    // The owner kept the item open ("Keep them open", or the undo of a park or next batch): Ada's verdict no longer
+    // applies to it, so it carries none. The item's columns and the verdict history stay (the sweep reads them).
+    triage:
+      r.triage_verdict && r.triage_state !== 'owner_kept'
+        ? {
+            verdict: r.triage_verdict,
+            state: r.triage_state,
+            reason: r.triage_reason ?? '',
+            why: r.triage_why ?? null,
+            releaseLabel: r.triage_label ?? null,
+            at: iso(r.triaged_at) as string,
+          }
+        : null,
     createdAt: iso(r.created_at) as string,
     updatedAt: iso(r.updated_at) as string,
   };
@@ -62,6 +90,33 @@ export function backlogItemDto(r: Row, links: BacklogLinkedCard[] = []): Backlog
 /** Reading needs project membership; writing needs the organization Owner or an Admin (the people who start an intake). */
 async function assertManager(db: Queryable, user: AuthSession['user'], orgId: string): Promise<void> {
   if (!isOrgManager({ orgRole: await orgRoleOf(db, user.id, orgId) }))
+    throw forbidden('only the organization Owner and Admins can change the backlog');
+}
+
+/**
+ * Who changes the backlog through the person-facing commands: a person (organization Owner or Admin), or a public API
+ * key acting as its operator user (an organization Member) with the `backlog:write` scope.
+ */
+export type BacklogWriter =
+  | { kind: 'user'; user: AuthSession['user'] }
+  | { kind: 'api_key'; operator: AuthSession['user']; keyId: string };
+
+const writerUser = (w: BacklogWriter): AuthSession['user'] => (w.kind === 'user' ? w.user : w.operator);
+
+/**
+ * People need the Owner or Admin role. A key writer is re-checked from the stored rows, never from the caller: the user
+ * is the key's own operator, the key is active, of this organization and holds `backlog:write`.
+ */
+export async function assertWriter(db: Queryable, w: BacklogWriter, orgId: string): Promise<void> {
+  if (w.kind === 'user') return assertManager(db, w.user, orgId);
+  const k = await one(
+    db,
+    `SELECT k.scopes FROM org_api_keys k JOIN users u ON u.id = k.operator_user_id
+      WHERE k.id=$1 AND k.operator_user_id=$2 AND k.org_id=$3 AND u.kind='operator'
+        AND k.revoked_at IS NULL AND k.expires_at > now()`,
+    [w.keyId, w.operator.id, orgId],
+  );
+  if (!k || !effectiveScopes(k.scopes as ApiScope[]).has('backlog:write'))
     throw forbidden('only the organization Owner and Admins can change the backlog');
 }
 
@@ -151,7 +206,7 @@ async function itemDto(db: Queryable, r: Row): Promise<BacklogItemDto> {
 }
 
 export type BacklogActor =
-  | { kind: 'owner'; user: AuthSession['user']; cardId?: string; cardRef?: string }
+  | { kind: 'owner'; user: AuthSession['user']; cardId?: string; cardRef?: string; outside?: OutsideMark }
   | {
       kind: 'agent';
       agentId: string;
@@ -204,6 +259,7 @@ export async function addBacklogItemIn(
             tags: req.tags,
             flagged: req.flagged,
             source,
+            ...(by.kind === 'owner' && by.outside ? { outside: by.outside } : {}),
           },
         },
         actor: by.kind === 'owner' ? userActor(by.user.id) : { kind: 'agent', id: by.agentId },
@@ -221,9 +277,24 @@ export async function addBacklogItem(
   projectId: string,
   req: CreateBacklogItemRequest,
 ): Promise<BacklogItemDto> {
+  return addBacklogItemAs(ctx, { kind: 'user', user }, projectId, req);
+}
+
+/** Add as a person or a key; the item's source is the acting user (for a key, its operator, named after the key). */
+export async function addBacklogItemAs(
+  ctx: Ctx,
+  w: BacklogWriter,
+  projectId: string,
+  req: CreateBacklogItemRequest,
+): Promise<BacklogItemDto> {
+  const user = writerUser(w);
   const project = await loadVisibleProject(ctx.pool, user.id, projectId);
-  await assertManager(ctx.pool, user, project.org_id);
-  return withAppendTx(ctx.pool, (tx) => addBacklogItemIn(ctx, tx, { kind: 'owner', user }, projectId, req));
+  await assertWriter(ctx.pool, w, project.org_id);
+  const outside: OutsideMark | undefined =
+    w.kind === 'api_key' ? { source: 'api_key', keyId: w.keyId } : undefined;
+  return withAppendTx(ctx.pool, (tx) =>
+    addBacklogItemIn(ctx, tx, { kind: 'owner', user, ...(outside ? { outside } : {}) }, projectId, req),
+  );
 }
 
 export async function editBacklogItem(
@@ -231,10 +302,30 @@ export async function editBacklogItem(
   user: AuthSession['user'],
   itemId: string,
   patch: PatchBacklogItemRequest,
+  opts: EditOpts = {},
 ): Promise<BacklogItemDto> {
+  return editBacklogItemAs(ctx, { kind: 'user', user }, itemId, patch, opts);
+}
+
+export interface EditOpts {
+  /**
+   * The edit is a person's edit in the app: text they replace entirely clears its key-written mark. Edits by the CEO or
+   * any other path leave it unset, so key text cannot be laundered.
+   */
+  personReplaces?: boolean;
+}
+
+export async function editBacklogItemAs(
+  ctx: Ctx,
+  w: BacklogWriter,
+  itemId: string,
+  patch: PatchBacklogItemRequest,
+  opts: EditOpts = {},
+): Promise<BacklogItemDto> {
+  const user = writerUser(w);
   return withAppendTx(ctx.pool, async (tx) => {
     const item = await loadItem(tx, user, itemId, true);
-    await assertManager(tx, user, item.org_id);
+    await assertWriter(tx, w, item.org_id);
     assertOpen(item);
     const events: AppendInput[] = [];
     const scope = projectScope(item.org_id, item.project_id);
@@ -245,10 +336,30 @@ export async function editBacklogItem(
     if (patch.priority !== undefined && patch.priority !== item.priority) edit.priority = patch.priority;
     if (patch.tags !== undefined && patch.tags.join('\n') !== (item.tags as string[]).join('\n'))
       edit.tags = patch.tags;
+    const keyText = w.kind === 'api_key' && (edit.title !== undefined || edit.description !== undefined);
+    const cleared: ('title' | 'description')[] = [];
+    if (w.kind === 'user' && opts.personReplaces)
+      for (const f of ['title', 'description'] as const)
+        if (
+          edit[f] !== undefined &&
+          item[f === 'title' ? 'outside_title' : 'outside_description'] &&
+          keyTextReplaced(item[f] as string, edit[f] as string)
+        )
+          cleared.push(f);
     if (Object.keys(edit).length)
       events.push({
         streamId: streamId.backlog(itemId),
-        event: { type: 'BacklogItemEdited', payload: { itemId, ...edit } },
+        event: {
+          type: 'BacklogItemEdited',
+          payload: {
+            itemId,
+            ...edit,
+            ...(keyText && w.kind === 'api_key'
+              ? { outside: { source: 'api_key' as const, keyId: w.keyId } }
+              : {}),
+            ...(cleared.length ? { outsideCleared: cleared } : {}),
+          },
+        },
         actor: userActor(user.id),
         scope,
       });
@@ -264,17 +375,26 @@ export async function editBacklogItem(
   });
 }
 
-/** Who drops an item: a manager (after `assertManager`), or a linked card that finished. */
+/** Who drops an item: a manager (after `assertManager`), a key writer (after `assertWriter`), or a linked card that finished. */
 export type DropBy =
-  | { kind: 'user'; user: AuthSession['user'] }
-  | { kind: 'card'; cardId: string; cardRef: string };
+  | { kind: 'user'; user: AuthSession['user']; outside?: OutsideMark }
+  | { kind: 'card'; cardId: string; cardRef: string }
+  /** Ada's triage verdict (the CEO agent acts through the owner principal; the event names her). */
+  | { kind: 'ceo'; agentId: string; user: AuthSession['user'] };
 
 /**
  * The one drop: an Open item gets `BacklogItemDropped`. A person passed `assertManager` first; a card drop is authorised
  * by the card finishing (system actor), and the event names the card.
  */
-export async function dropBacklogItemIn(ctx: Ctx, tx: Tx, item: Row, by: DropBy): Promise<void> {
+export async function dropBacklogItemIn(
+  ctx: Ctx,
+  tx: Tx,
+  item: Row,
+  by: DropBy,
+  reason?: string,
+): Promise<void> {
   assertOpen(item);
+  const why = reason?.trim().slice(0, 500);
   await ctx.store.append(
     [
       {
@@ -284,9 +404,17 @@ export async function dropBacklogItemIn(ctx: Ctx, tx: Tx, item: Row, by: DropBy)
           payload: {
             itemId: item.id,
             ...(by.kind === 'card' ? { cardId: by.cardId, cardRef: by.cardRef } : {}),
+            ...(why ? { reason: why } : {}),
+            by: by.kind === 'user' ? 'owner' : by.kind,
+            ...(by.kind === 'user' && by.outside ? { outside: by.outside } : {}),
           },
         },
-        actor: by.kind === 'user' ? userActor(by.user.id) : SYSTEM_ACTOR,
+        actor:
+          by.kind === 'user'
+            ? userActor(by.user.id)
+            : by.kind === 'ceo'
+              ? { kind: 'agent', id: by.agentId }
+              : SYSTEM_ACTOR,
         scope: projectScope(item.org_id, item.project_id),
       },
     ],
@@ -298,11 +426,60 @@ export async function dropBacklogItem(
   ctx: Ctx,
   user: AuthSession['user'],
   itemId: string,
+  reason?: string,
+  by?: { agentId: string },
+): Promise<BacklogItemDto> {
+  return dropBacklogItemAs(ctx, { kind: 'user', user }, itemId, { reason }, by);
+}
+
+export async function dropBacklogItemAs(
+  ctx: Ctx,
+  w: BacklogWriter,
+  itemId: string,
+  opts: { reason?: string | undefined } = {},
+  by?: { agentId: string },
+): Promise<BacklogItemDto> {
+  const user = writerUser(w);
+  return withAppendTx(ctx.pool, async (tx) => {
+    const item = await loadItem(tx, user, itemId, true);
+    await assertWriter(tx, w, item.org_id);
+    await dropBacklogItemIn(
+      ctx,
+      tx,
+      item,
+      w.kind === 'api_key'
+        ? { kind: 'user', user, outside: { source: 'api_key' as const, keyId: w.keyId } }
+        : by
+          ? { kind: 'ceo', agentId: by.agentId, user }
+          : { kind: 'user', user },
+      opts.reason,
+    );
+    return itemDto(tx, (await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
+  });
+}
+
+/** The undo of Ada's drop: a dropped item is open again. */
+export async function reopenBacklogItem(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  itemId: string,
+  reason: string,
 ): Promise<BacklogItemDto> {
   return withAppendTx(ctx.pool, async (tx) => {
     const item = await loadItem(tx, user, itemId, true);
     await assertManager(tx, user, item.org_id);
-    await dropBacklogItemIn(ctx, tx, item, { kind: 'user', user });
+    if (item.status !== 'dropped') throw conflict('backlog_not_dropped', `"${item.title}" is not dropped`);
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.backlog(itemId),
+          event: { type: 'BacklogItemReopened', payload: { itemId, reason } },
+          actor: userActor(user.id),
+          scope: projectScope(item.org_id, item.project_id),
+        },
+      ],
+      { tx },
+    );
     return itemDto(tx, (await one(tx, `${ITEM_SELECT} WHERE b.id=$1`, [itemId])) as Row);
   });
 }
@@ -441,11 +618,23 @@ export async function sendBacklogItem(
     if (!(await hasActiveBa(tx, row.org_id)))
       throw conflict('no_ba', 'Hire a business analyst (BA) first: Send to BA needs one.');
     const dto = backlogItemDto(row);
+    // Key-written text reaches the card marked: the whole context (it holds the title when there is no description).
+    const marked = Boolean(row.outside_title || row.outside_description);
     const r = await baIntakeIn(ctx, tx, row.org_id, user, {
       projectId: row.project_id,
       title: row.title,
       text: backlogContextBlock(dto),
       priority: BACKLOG_CARD_PRIORITY[dto.priority],
+      ...(marked
+        ? {
+            outside: {
+              source: 'api_key' as const,
+              ...(row.outside_key_id ? { keyId: row.outside_key_id as string } : {}),
+              fields: ['context'],
+              title: Boolean(row.outside_title),
+            },
+          }
+        : {}),
     });
     const ref = r.ref ?? '';
     await ctx.store.append(

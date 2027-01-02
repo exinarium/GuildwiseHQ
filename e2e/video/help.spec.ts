@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/help.ts';
 import { platformLogin } from './platform.ts';
@@ -73,19 +73,19 @@ test('record the help video', async ({ browser }) => {
   });
   const { page, narrate, chapter, finish } = await startRecording(prepared, browser, api);
 
-  // ---- the walk-through: opens Help from the sidebar ----------------------------------------------------------------
+  // ---- the walk-through: opens Help from Settings ----------------------------------------------------------------
   await page.goto('/desk');
-  await expect(page.getByTestId('nav-help')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   // The Help centre's home starts with the getting-started video: the walk-through searches at once, so that video
   // (another video, rule 4 of the plan) is only on screen for a moment.
   await narrate('intro-1', async () => {
-    const box = await page.getByTestId('nav-help').boundingBox();
+    const box = await page.getByTestId('nav-settings').boundingBox();
     if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 30 });
   });
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-help'), 100);
+    await openFromSettings(page, 'help', 100);
     await type(page, page.getByTestId('help-search'), 'budget');
     await expect(page.getByTestId('help-results')).toBeVisible();
     await pause(1200);

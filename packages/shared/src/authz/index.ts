@@ -52,7 +52,7 @@ export const canUnlinkWorkstation = canManageWorkstation;
 /** The acting user relative to ONE organization. */
 export interface OrgActor {
   userId: string;
-  kind: 'user' | 'super_admin';
+  kind: 'user' | 'super_admin' | 'operator';
   /** The user's active role in the organization, or null (not a member). */
   orgRole: OrgRole | null;
   /** Not a member, but active on at least one project of the organization. */
@@ -70,8 +70,14 @@ export const actorRank = (a: Pick<OrgActor, 'orgRole' | 'isGuest'>): Rank => ran
 export const canCreateProject = isOrgManager;
 /** Converting a project (restructure.md section 8): the organization's Owner and Admins. */
 export const canConvertProject = isOrgManager;
+/** Describe an app makes a form and a journey: org Owner or Admin, and the owner of the target project. */
+export const canDescribeApp = (
+  a: Pick<OrgActor, 'orgRole'> & { projectRole: string | null | undefined },
+): boolean => isOrgManager(a) && a.projectRole === 'owner';
 export const canAddPeople = isOrgManager;
 export const canRenameOrg = isOrgManager;
+/** Only an owner renames the CEO. */
+export const canRenameCeo = isOrgOwner;
 /** Switching the organization between Developer and Business mode. */
 export const canSetOrgMode = isOrgManager;
 export const canInviteOrgMember = (a: Pick<OrgActor, 'orgRole'>, role: 'admin' | 'member'): boolean =>
@@ -146,7 +152,7 @@ export function canEditSchedule(
 
 export interface EventViewer {
   userId: string;
-  kind: 'user' | 'super_admin';
+  kind: 'user' | 'super_admin' | 'operator';
   /** The viewer's role in the socket's organization (null: not a member). */
   orgRole: OrgRole | null;
   visibleProjectIds: ReadonlySet<string> | readonly string[];
@@ -188,3 +194,31 @@ export function eventAccess(
 /** Does the agent's allow-list (null: any project) let it work on the project? */
 export const agentAllowsProject = (allowedProjectIds: readonly string[] | null, projectId: string): boolean =>
   allowedProjectIds === null || allowedProjectIds.includes(projectId);
+
+/** Who reads a consultation: a person of the organization, or an agent. */
+export type ConsultationViewer =
+  | { kind: 'user'; orgRole: OrgRole | null; activeProjectIds: ReadonlySet<string> }
+  | { kind: 'agent'; agentId: string; orgId: string; allowedProjectIds: readonly string[] | null };
+
+/**
+ * May the viewer read the consultation (the pure mirror of the server's SQL rule)? An Owner or Admin of its
+ * organization reads all of them; a member only when on every project it touches (a project-less one: Owners and Admins
+ * only). An agent reads the ones it took part in, or one of its organization whose every touched project it may work on.
+ */
+export function canReadConsultation(
+  viewer: ConsultationViewer,
+  c: { orgId: string; projectIds: readonly string[]; participantAgentIds: readonly string[] },
+): boolean {
+  if (viewer.kind === 'user')
+    return (
+      viewer.orgRole === 'owner' ||
+      viewer.orgRole === 'admin' ||
+      (c.projectIds.length > 0 && c.projectIds.every((p) => viewer.activeProjectIds.has(p)))
+    );
+  return (
+    c.participantAgentIds.includes(viewer.agentId) ||
+    (viewer.orgId === c.orgId &&
+      c.projectIds.length > 0 &&
+      c.projectIds.every((p) => agentAllowsProject(viewer.allowedProjectIds, p)))
+  );
+}

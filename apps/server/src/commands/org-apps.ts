@@ -204,15 +204,18 @@ async function checkShares(db: Queryable, orgId: string, shares: OrgAppShare[]):
   const seen = new Set<string>();
   for (const s of shares) {
     const t = targets.find((x) => x.id === s.workstationId);
-    if (!t) throw notFound('workstation not found in this organization');
+    if (!t) throw notFound('computer not found in this organization');
     if (!t.supported)
-      throw unprocessable('runner_too_old', `update the runner on ${t.name} to add automated apps to it`);
+      throw unprocessable(
+        'runner_too_old',
+        `update the Guildwise app on ${t.name} to add automated apps to it`,
+      );
     if (!t.key_id || t.key_id !== s.keyId || s.envelope.keyId !== t.key_id)
       throw conflict(
         'runner_key_changed',
-        `the runner key of ${t.name} changed: reload the page and try again`,
+        `the key of the Guildwise app on ${t.name} changed: reload the page and try again`,
       );
-    if (seen.has(s.workstationId)) throw badRequest('duplicate_workstation', 'a workstation appears twice');
+    if (seen.has(s.workstationId)) throw badRequest('duplicate_workstation', 'a computer appears twice');
     seen.add(s.workstationId);
   }
 }
@@ -406,7 +409,7 @@ export async function testOrgApp(
       [id],
     );
     const targets = held.map((h) => h.workstation_id).filter((w) => !workstationId || w === workstationId);
-    if (targets.length === 0) throw notFound('no workstation holds this app');
+    if (targets.length === 0) throw notFound('no computer holds this app');
     const results: ResultEntry[] = [];
     const expires = new Date(ctx.clock.now().getTime() + TEST_TTL_MS);
     for (const w of targets) {

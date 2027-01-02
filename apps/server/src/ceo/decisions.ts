@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { CEO_DECISION_SUBKIND, type DeskActor, isOrgManager, streamId } from '@aom/shared';
+import {
+  CEO_DECISION_SUBKIND,
+  type CompensationResult,
+  type DeskActor,
+  isOrgManager,
+  streamId,
+} from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import {
@@ -15,8 +21,11 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 import { DESK_VISIBLE, IS_CEO_DECISION_SQL, UNREVIEWED_CEO_DECISION_SQL } from '../queries/desk.ts';
 import { carrierProject } from './carrier.ts';
+import { acceptCompensation } from './compensation.ts';
+import { decisionOfAction } from './decision-memory.ts';
 import { addMemoryIn } from './memory.ts';
 import { loadCeo } from './state.ts';
 
@@ -41,6 +50,7 @@ export const REVIEWED_CLASSES = new Set([
   'agent.retire',
   'standing_order.activate',
   'standing_order.retire',
+  'document.approve',
 ]);
 
 export const clip = (s: string, n: number): string => {
@@ -165,7 +175,7 @@ async function lockDecision(tx: Tx, user: AuthSession['user'], id: string): Prom
   );
   if (!item) throw notFound('desk item not found');
   if (!isOrgManager({ orgRole: await orgRoleOf(tx, user.id, item.org_id) }))
-    throw forbidden('only an Owner or Admin can review the CEO decisions');
+    throw forbidden(`only an Owner or Admin can review the decisions of ${await ceoName(tx, item.org_id)}`);
   if (item.subkind === CEO_DECISION_SUBKIND) {
     if (item.status !== 'open') throw conflict('already_resolved', `this item is already ${item.status}`);
   } else if (item.data?.acknowledgedAt || item.data?.correction)
@@ -299,7 +309,7 @@ export async function acknowledgeAllCeoDecisions(
 ): Promise<number> {
   return withAppendTx(ctx.pool, async (tx) => {
     if (!isOrgManager({ orgRole: await orgRoleOf(tx, user.id, orgId) }))
-      throw forbidden('only an Owner or Admin can review the CEO decisions');
+      throw forbidden(`only an Owner or Admin can review the decisions of ${await ceoName(tx, orgId)}`);
     const items = await rows(
       tx,
       `SELECT d.* FROM desk_items d WHERE d.org_id=$2 AND ${DESK_VISIBLE} AND ${UNREVIEWED_CEO_DECISION_SQL}
@@ -344,6 +354,8 @@ export interface CorrectionResult {
   reviewId: string;
   memoryId: string;
   applied: string | null;
+  /** What the accepted way back made (GW2-07 4.3); null when none was taken. */
+  compensation: CompensationResult | null;
 }
 
 /**
@@ -355,10 +367,12 @@ export async function correctCeoDecision(
   ctx: Ctx,
   user: AuthSession['user'],
   id: string,
-  req: { correction: string; applyNow?: boolean | undefined },
+  req: { correction: string; applyNow?: boolean | undefined; compensate?: boolean | undefined },
 ): Promise<CorrectionResult> {
   const correction = req.correction.trim();
   if (!correction) throw badRequest('empty_correction', 'say what the right decision is');
+  if (req.compensate && req.applyNow)
+    throw badRequest('one_remedy', 'take one way back at a time: undo or the offer');
   const reviewId = randomUUID();
   let actionToUndo: { orgId: string; actionId: string } | undefined;
   const base = await withAppendTx(ctx.pool, async (tx) => {
@@ -366,7 +380,9 @@ export async function correctCeoDecision(
     const d = decisionOf(item);
     if (!d) throw conflict('not_a_decision', 'this item carries no CEO decision');
     const ceo = await loadCeo(tx, item.org_id);
+    const about = d.actionId ? await decisionOfAction(tx, item.org_id, d.actionId) : undefined;
     const memoryId = await addMemoryIn(ctx, tx, {
+      ...(about ? { about: about.id as string } : {}),
       orgId: item.org_id,
       kind: 'correction',
       scope: d.class ? `desk:${d.class}` : 'org',
@@ -504,12 +520,23 @@ export async function correctCeoDecision(
         reviewedEvent(item, user, { outcome: 'corrected', applied, reviewId, applyNow: true }),
       ]);
   }
+  // The way back on offer for a decision that cannot be undone (GW2-07 4.3), after the correction is on record.
+  let compensation: CompensationResult | null = null;
+  if (req.compensate) {
+    const item = await one(ctx.pool, 'SELECT org_id FROM desk_items WHERE id=$1', [id]);
+    if (item)
+      compensation = await acceptCompensation(ctx, user, item.org_id, { deskItemId: id }, { reviewId });
+    // The item's history shows what came of it.
+    const shown = await one(ctx.pool, 'SELECT * FROM desk_items WHERE id=$1', [id]);
+    if (shown && compensation)
+      await ctx.store.append([reviewedEvent(shown, user, { outcome: 'corrected', reviewId, compensation })]);
+  }
   // Nobody to file the review under (an organization without a project): the lesson is recorded straight away.
   if (!base.queued) {
     const { recordLesson } = await import('./review.ts');
     await recordLesson(ctx, id, reviewId, { by: 'server' });
   }
-  return { reviewId, memoryId: base.memoryId, applied };
+  return { reviewId, memoryId: base.memoryId, applied, compensation };
 }
 
 // ------------------------------------------------------------------------------------------ the BA's report

@@ -138,7 +138,7 @@ function RunBranchForm({
       open
       onOpenChange={(o) => !o && onClose()}
       title={card ? `Run ${card.ref}'s branch` : 'Run a branch'}
-      description="Starts the project on a workstation so you can try it. The DevOps engineer of that workstation works out how, the first time; the environment stops by itself after a few hours."
+      description="Starts the project on a computer so you can try it. The DevOps engineer of that computer works out how, the first time; the environment stops by itself after a few hours."
       size="lg"
       footer={
         <>
@@ -160,12 +160,12 @@ function RunBranchForm({
       <div className="flex flex-col gap-4">
         {nothing && (
           <Callout tone="warning">
-            No workstation is ready: it must be online, run an up to date runner and hold a clone of the
+            No computer is ready: it must be online, run an up-to-date Guildwise app and hold a clone of the
             project's repository.
           </Callout>
         )}
         <Select
-          label="Workstation"
+          label="Computer"
           value={wsId}
           onChange={(e) => setWsId(e.target.value)}
           data-testid="run-workstation"
@@ -203,7 +203,7 @@ function RunBranchForm({
                     data-testid={`run-branch-${r.name}`}
                     value={branches[r.id] ?? r.workingBranch ?? ''}
                     disabled={!cloned(r.id)}
-                    hint={cloned(r.id) ? undefined : `Not cloned on ${ws?.name ?? 'this workstation'}`}
+                    hint={cloned(r.id) ? undefined : `Not cloned on ${ws?.name ?? 'this computer'}`}
                     onChange={(e) => setBranches((cur) => ({ ...cur, [r.id]: e.target.value }))}
                   >
                     {branchesOf(r).map((b) => (

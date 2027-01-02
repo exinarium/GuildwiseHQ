@@ -83,10 +83,12 @@ export interface DestinationPayload {
    */
   instagramCoverUrl?: string;
   /**
-   * Instagram: the signed address (valid about 15 minutes) Meta fetches the Reel from (`file_url`). Only set while the
+   * Instagram: the signed address (valid about 15 minutes) Meta fetches the Reel from (`video_url`). Only set while the
    * file still has to be handed to Meta; no file bytes are ever sent to Instagram.
    */
   instagramVideoUrl?: string;
+  /** Instagram: when the signed address stops working (epoch ms). */
+  instagramVideoUrlExpiresAt?: number;
 }
 
 export interface DestinationIO {
@@ -236,7 +238,7 @@ const RUPLOAD = 'https://rupload.facebook.com';
 
 /**
  * Chunk size of Facebook's resumable video-upload. Instagram does not take chunks (it treats the first one as the whole
- * file), so Instagram has Meta fetch the file from a signed address instead (`file_url`).
+ * file), so Instagram has Meta fetch the file from a signed address instead (`video_url`).
  */
 export const META_CHUNK = 4 * 1024 * 1024;
 /** Resumes from Meta's reported offset allowed per chunk before the upload is given up. */
@@ -251,6 +253,7 @@ function redact(t: string, ...secrets: Array<string | undefined>): string {
   let out = t;
   for (const s of secrets) if (s) out = out.split(s).join('[redacted]');
   return out
+    .replace(/https?:\/\/[^\s"']*\/api\/public\/video-media\/[^\s"']*/g, '[redacted]')
     .replace(/(access_token=)[^&"'\s]+/gi, '$1[redacted]')
     .replace(/\b(OAuth|Bearer)\s+[A-Za-z0-9._\-|]+/g, '$1 [redacted]');
 }
@@ -574,10 +577,10 @@ function instagramErrorRaw(r: Res, what: string): DestinationError {
 }
 
 /** The Reels container form; `cover_url` is added only when the post has a cover image. */
-function instagramContainerForm(p: DestinationPayload, token: string): URLSearchParams {
+function instagramContainerForm(p: DestinationPayload, token: string, videoUrl: string): URLSearchParams {
   const form = new URLSearchParams({
     media_type: 'REELS',
-    upload_type: 'resumable',
+    video_url: videoUrl,
     caption: p.text,
     share_to_feed: 'true',
     access_token: token,
@@ -586,68 +589,65 @@ function instagramContainerForm(p: DestinationPayload, token: string): URLSearch
   return form;
 }
 
+/** Marks a container made through the standard `video_url` route. */
+export const IG_ROUTE = 'video_url';
+
+/** The Meta subcode in a container status text ("Error: Media upload has failed with error code 2207052"). */
+export const igStatusSubcode = (t: string | undefined): number | null => {
+  const m = /\b(2207\d{3})\b/.exec(t ?? '');
+  return m ? Number(m[1]) : null;
+};
+
+/**
+ * Drops a container made by an earlier route (the resumable upload, the 1.11.0 chunks): it is never polled or published;
+ * the next call makes a new one. A container whose publish request may have gone out (finalAttemptAt) or was published
+ * is kept, so nothing is posted twice. Returns true when the state changed.
+ */
+export function dropLegacyInstagramContainer(s: Record<string, unknown>): boolean {
+  let changed = false;
+  if (s.igOffset !== undefined) {
+    delete s.igOffset;
+    changed = true;
+  }
+  if (str(s.igContainer) && s.igRoute !== IG_ROUTE && !s.finalAttemptAt && !s.igPublished) {
+    delete s.igContainer;
+    delete s.igUploaded;
+    changed = true;
+  }
+  return changed;
+}
+
 async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promise<DestinationOutcome> {
   const s = io.state;
   const token = p.credentials;
   const secrets = [token, p.instagramVideoUrl];
   const at = () => new Date(io.now()).toISOString();
-  if (s.igOffset !== undefined) {
-    // left mid-upload by the chunked upload of 1.11.0: that container holds a partial file and is never used again
-    if (!s.igUploaded) delete s.igContainer;
-    delete s.igOffset;
-    await io.save();
-  }
+  if (dropLegacyInstagramContainer(s)) await io.save();
   if (!str(s.igContainer)) {
+    const videoUrl = p.instagramVideoUrl;
+    if (!videoUrl)
+      throw new DestinationError('final', 'Instagram: no address for Meta to fetch the video from');
     const r = await http(`${GRAPH}/${encodeURIComponent(p.accountId)}/media`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: instagramContainerForm(p, token),
+      body: instagramContainerForm(p, token, videoUrl),
     });
     if (r.status >= 300) {
-      const err = instagramError(r, 'Instagram container', token);
-      err.diagnosis = metaDiagnosis('container', r, token, null, null, at());
+      const err = instagramError(r, 'Instagram container', ...secrets);
+      err.diagnosis = metaDiagnosis('container', r, secrets, null, null, at());
       throw err;
     }
     const id = str(json<{ id?: string }>(r).id);
     if (!id) throw new DestinationError('final', 'Instagram gave no container id');
+    // Meta has the link from now on: igUploaded keeps the worker from revoking it while Meta fetches
     s.igContainer = id;
+    s.igRoute = IG_ROUTE;
+    s.igUploaded = true;
+    if (p.instagramVideoUrlExpiresAt) s.igLinkExpiresAt = p.instagramVideoUrlExpiresAt;
+    s.igContainerAt = at();
     await io.save();
   }
   const container = s.igContainer as string;
-  if (!s.igUploaded) {
-    // Meta's hosted-file upload: one POST with the `file_url` header, no body and no offset; Meta fetches the file itself
-    const videoUrl = p.instagramVideoUrl;
-    if (!videoUrl)
-      throw new DestinationError('final', 'Instagram upload: no address for Meta to fetch the video from');
-    // nothing was published: the next attempt starts with a new container instead of uploading into this one again.
-    // The container's status is read before it is dropped.
-    const refuse = async (err: DestinationError, r: Res | null): Promise<never> => {
-      const st = await igContainerStatus(container, token);
-      err.diagnosis = metaDiagnosis('upload', r, secrets, container, st, at());
-      delete s.igContainer;
-      delete s.igUploaded;
-      await io.save();
-      throw err;
-    };
-    let r: Res;
-    try {
-      r = await http(
-        `${RUPLOAD}/ig-api-upload/${GRAPH_VERSION}/${container}`,
-        { method: 'POST', headers: { authorization: `OAuth ${token}`, file_url: videoUrl } },
-        UPLOAD_TIMEOUT,
-      );
-    } catch (err) {
-      // a lost answer: never POST into this container again, the next attempt makes a new one
-      delete s.igContainer;
-      await io.save();
-      if (err instanceof DestinationError) err.message = redact(err.message, ...secrets);
-      throw err;
-    }
-    if (r.status >= 300 || parseObj(r.body)?.success === false)
-      return refuse(instagramError(r, 'Instagram upload', ...secrets), r);
-    s.igUploaded = true;
-    await io.save();
-  }
   if (!s.igPublished) {
     // processing takes up to a few minutes: look about every 10 seconds for ~2 minutes, then come back later
     let code = '';
@@ -661,22 +661,50 @@ async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promis
       if (code === 'FINISHED' || code === 'PUBLISHED') break;
       if (code === 'ERROR' || code === 'EXPIRED') {
         // the container is dead: the next attempt (a retry) starts a new one
+        const linkExpiresAt = Number(s.igLinkExpiresAt) || 0;
         delete s.igContainer;
         delete s.igUploaded;
+        delete s.igRoute;
+        delete s.igLinkExpiresAt;
+        delete s.igContainerAt;
         await io.save();
-        const msg = redact(
-          `Instagram could not process the video: ${code} ${j.status ?? ''}`.trim(),
-          ...secrets,
-        );
+        const subcode = igStatusSubcode(j.status);
+        const fetchFailed =
+          igFetchFailed(j.status ?? '') || [2207052, 2207003, 2207020].includes(subcode ?? 0);
+        const linkExpired = code === 'ERROR' && fetchFailed && linkExpiresAt > 0 && io.now() >= linkExpiresAt;
+        const text = `${code} ${j.status ?? ''}`.trim();
         // EXPIRED: not published within 24 h, not the file's fault. ERROR: Meta could not fetch the file (retried with a
-        // new container and a new address) or refused it (kind `file`: the smaller Reels copy is tried once)
-        const err =
-          code === 'EXPIRED'
-            ? new DestinationError('final', msg)
-            : igFetchFailed(j.status ?? '')
-              ? new DestinationError('retry', msg, 'ig_fetch_failed', IG_PROCESSING_ATTEMPTS)
-              : new DestinationError('file', msg, 'ig_container_error');
-        err.diagnosis = metaDiagnosis(
+        // new container and a new link; an expired link says so) or refused it (kind `file`: the Reels copy is tried once)
+        let err: DestinationError;
+        if (code === 'EXPIRED')
+          err = new DestinationError(
+            'final',
+            redact(`Instagram could not process the video: ${text}`, ...secrets),
+          );
+        else if (linkExpired)
+          err = new DestinationError(
+            'retry',
+            redact(
+              `Instagram could not fetch the video: the signed link expired before Meta fetched it (${text})`,
+              ...secrets,
+            ),
+            'ig_link_expired',
+            IG_PROCESSING_ATTEMPTS,
+          );
+        else if (fetchFailed)
+          err = new DestinationError(
+            'retry',
+            redact(`Instagram could not process the video: ${text}`, ...secrets),
+            'ig_fetch_failed',
+            IG_PROCESSING_ATTEMPTS,
+          );
+        else
+          err = new DestinationError(
+            'file',
+            redact(`Instagram could not process the video: ${text}`, ...secrets),
+            'ig_container_error',
+          );
+        const diagnosis = metaDiagnosis(
           'processing',
           r,
           secrets,
@@ -684,6 +712,9 @@ async function postToInstagram(p: DestinationPayload, io: DestinationIO): Promis
           { statusCode: code, status: j.status },
           at(),
         );
+        diagnosis.errorCode ??= subcode;
+        if (linkExpired) diagnosis.errorType = 'link_expired';
+        err.diagnosis = diagnosis;
         throw err;
       }
       await io.sleep(10_000);

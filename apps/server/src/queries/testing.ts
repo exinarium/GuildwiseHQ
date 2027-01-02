@@ -1,10 +1,12 @@
 import type { CardTesting, RelatedCard } from '@aom/shared';
+import { agentTestRunsOf } from '../commands/agent-test-runs.ts';
 import { effectiveCompletionAction } from '../commands/completion.ts';
 import { mergeGate } from '../commands/finalize.ts';
 import { suiteResultsOf } from '../commands/integration-tests.ts';
 import { HIGH_RISK_MERGE_REASON, isHighRisk } from '../commands/review-risk.ts';
 import type { Ctx } from '../context.ts';
 import { iso, type Row, rows } from '../db/sql.ts';
+import { mergeChecksOfCard } from './merge-check.ts';
 
 const related = (r: Row): RelatedCard => ({
   id: r.id,
@@ -52,6 +54,7 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
       platform: r.platform,
       result: r.result,
       evidence: r.evidence,
+      ciComparison: r.ci_comparison ?? null,
       createdAt: iso(r.created_at) as string,
     })),
     parent: parent ? related(parent) : null,
@@ -87,6 +90,8 @@ export async function cardTesting(ctx: Ctx, card: Row, canManage: boolean): Prom
         ? card.origin
         : null,
     suiteResults: await suiteResultsOf(ctx.pool, card.id),
+    agentRuns: await agentTestRunsOf(ctx.pool, card.id, undefined, ctx.clock.now()),
+    mergeChecks: await mergeChecksOfCard(ctx.pool, card),
     testEnvironment: env
       ? {
           envId: env.id,

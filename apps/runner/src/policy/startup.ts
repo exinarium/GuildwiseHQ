@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { cliHint } from './local-command.ts';
 import type { Policy } from './schema.ts';
 
 /**
@@ -53,7 +54,7 @@ export function foreignPolicyReason(
 ): string | null {
   const ru = policy.runnerUser;
   if (!user || !ru || ru.mode !== 'dedicated' || ru.name === user) return null;
-  return `policy.json belongs to the runner user ${ru.name}, not ${user} (another runner instance's files)`;
+  return `policy.json belongs to the app user ${ru.name}, not ${user} (the files of another Guildwise app on this computer)`;
 }
 
 export interface DockerSocketFact {
@@ -112,8 +113,7 @@ export type StartupDecision =
   | { action: 'warn'; reasons: string[] }
   | { action: 'refuse'; reason: string };
 
-export const STARTUP_FIX =
-  'reinstall with the dedicated runner user (--runner-user dedicated), or confirm on the machine with `guildwise-runner setup` (typed confirmation)';
+export const STARTUP_FIX = `install again with its own app user (--runner-user dedicated), or confirm on this computer with \`${cliHint('setup')}\` (typed confirmation)`;
 
 export function decideStartup(i: {
   facts: HostFacts;
@@ -136,12 +136,12 @@ export function decideStartup(i: {
     if (rootEq.length && !i.policy.acceptRootEquivalent)
       return {
         action: 'refuse',
-        reason: `the runner user is root-equivalent: it ${rootEq.join(', ')}; ${STARTUP_FIX}`.slice(0, 300),
+        reason: `the app user is root-equivalent: it ${rootEq.join(', ')}; ${STARTUP_FIX}`.slice(0, 300),
       };
   }
   const reasons = [
-    ...rootEq.map((r) => `the runner user ${r}`),
-    ...shared.map((r) => `the runner ${r}`),
+    ...rootEq.map((r) => `the app user ${r}`),
+    ...shared.map((r) => `the Guildwise app ${r}`),
     ...unsafe,
     ...(i.dockerNotices ?? []),
   ];

@@ -4,8 +4,15 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, DEVOPS, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import {
+  addRepoRoot,
+  approveHeld,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
+import { expandWorkstation, openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   makeVault,
@@ -75,7 +82,8 @@ test('setup: the organization vault and the HOB project vault are registered bef
   // one the approval is written into this runner's own policy folder before it starts, so both vaults are registered first.
   test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto('/settings/vaults');
-  await page.getByRole('button', { name: 'Register a vault' }).click();
+  // the empty page offers the button twice (header and empty state); both open the same form
+  await page.getByRole('button', { name: 'Register a vault' }).first().click();
   const form = page.getByRole('form', { name: 'Register vault' });
   await form.getByLabel('Kind').selectOption({ label: 'Organization vault (for the whole organization)' });
   await form.getByLabel('Git URL').fill(WORK.origin);
@@ -104,6 +112,21 @@ test('AC1: pairing a workstation auto-hires exactly one DevOps engineer that can
   await page.getByRole('button', { name: 'Generate pairing code' }).click();
   const code = (await page.getByTestId('pairing-code').innerText()).trim();
   pairRunner(BASE_URL, code, 'Dev Box', HOME);
+  if (!IN_AGENT_SESSION) {
+    // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Dev Box'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(paths.repoRoot, HOME);
   startRunner({}, HOME);
   await page.keyboard.press('Escape');
@@ -173,8 +196,43 @@ test('setup: project DVO with the toy repo and a builder', async () => {
   );
 });
 
+/** The mock runtime has no safety box: every DevOps request is held on the workstation for the owner's local yes. */
+async function approveHold(summary: string, optional = false): Promise<void> {
+  if (optional) {
+    // the resume normally routes outside (no new hold): approve one only when it shows up
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const open = await q<{ hold_id: string }>(
+        `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
+         WHERE r.workstation_id=$1 AND r.summary=$2 AND h.closed_at IS NULL`,
+        [workstationId, summary],
+      );
+      if (open.length === 1) {
+        approveHeld(HOME, open[0]!.hold_id);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+    return;
+  }
+  const hold = await waitFor(
+    `the hold of "${summary}"`,
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
+         WHERE r.workstation_id=$1 AND r.summary=$2 AND h.closed_at IS NULL`,
+        [workstationId, summary],
+      ),
+    (r) => r.length === 1,
+    60_000,
+  );
+  approveHeld(HOME, hold[0]!.hold_id);
+}
+
 test('AC5a: a builder running `aom devops "start the app"` opens a request thread and the DevOps shift completes it', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const ref = await createCard('Needs the app running', { build: ['devops'] });
+  await approveHold('start the app');
   const req = await waitFor(
     'devops request from the builder',
     () =>
@@ -239,7 +297,9 @@ test('AC5a: a builder running `aom devops "start the app"` opens a request threa
 });
 
 test('AC5b: a request outside the granted access waits on an approval and resumes after it', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const ref = await createCard('Needs docker', { build: ['devops_install'] });
+  await approveHold('install docker');
   await waitFor(
     'approval requested',
     () => q<{ status: string }>(`SELECT status FROM devops_requests WHERE summary='install docker'`),
@@ -258,23 +318,28 @@ test('AC5b: a request outside the granted access waits on an approval and resume
   await page.screenshot({ path: join(paths.vaults, 'devops-approval.png') });
   // M2 integration: the same approval is a pinned desk item, and approving it there resumes DevOps.
   const desk = await q<{ kind: string; subkind: string; pinned: boolean; status: string; blocking: boolean }>(
-    `SELECT kind, subkind, pinned, status, blocking FROM desk_items WHERE subkind='devops'`,
+    `SELECT kind, subkind, pinned, status, blocking FROM desk_items WHERE subkind='devops'
+       AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+    [projectId],
   );
   expect(desk).toEqual([
     { kind: 'approval', subkind: 'devops', pinned: true, status: 'open', blocking: true },
   ]);
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: 'DevOps needs approval: install docker' });
+  const item = await openDeskItem(page, 'DevOps needs approval: install docker');
   await expect(item).toBeVisible();
   await expect(item.getByTestId('urgent-badge')).toBeVisible();
   await item.getByRole('button', { name: 'Approve' }).click();
   await expect(item).toHaveCount(0);
   const closed = await q<{ status: string; answer_option: string }>(
-    `SELECT status, answer_option FROM desk_items WHERE subkind='devops'`,
+    `SELECT status, answer_option FROM desk_items WHERE subkind='devops'
+       AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+    [projectId],
   );
   expect(closed).toEqual([{ status: 'answered', answer_option: 'approved' }]);
   await page.goto('/workstations');
   await expandWorkstation(page.getByTestId('workstation-Dev Box'));
+  await approveHold('install docker', true);
   await expect(row).toHaveAttribute('data-status', 'done', { timeout: 60_000 });
   const changes = await q('SELECT 1 FROM environment_changes WHERE workstation_id=$1', [workstationId]);
   expect(changes).toHaveLength(2);
@@ -292,6 +357,7 @@ test('AC5b: a request outside the granted access waits on an approval and resume
 });
 
 test('AC5c: with the access granted from the workstation page the same request needs no approval', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto('/workstations');
   await expandWorkstation(page.getByTestId('workstation-Dev Box'));
   const panel = page.getByTestId('devops-panel-Dev Box');
@@ -309,6 +375,7 @@ test('AC5c: with the access granted from the workstation page the same request n
     data: { workstationId, summary: 'install docker compose' },
   });
   expect(sent.status(), await sent.text()).toBeLessThan(300);
+  await approveHold('install docker compose');
   await page.reload();
   await expandWorkstation(page.getByTestId('workstation-Dev Box'));
   const row = requestRow('install docker compose');
@@ -318,6 +385,7 @@ test('AC5c: with the access granted from the workstation page the same request n
 });
 
 test('reset wipes the DevOps sandbox and keeps the engineer', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const sandbox = join(HOME, 'agents', devopsAgentId);
   expect(existsSync(sandbox)).toBe(true);
   await page.goto('/agents');
@@ -426,18 +494,25 @@ test('AC2: vault sync pushes local edits, pulls remote edits and pauses on a con
   execFileSync('git', ['-C', dir, 'reset', '--hard', 'origin/main'], { stdio: 'ignore' });
   // M2 integration: the conflict is a pinned desk escalation; resolving it there resumes sync.
   const deskRows = await q<{ id: string; kind: string; pinned: boolean; status: string }>(
-    `SELECT id, kind, pinned, status FROM desk_items WHERE subkind='vault_conflict'`,
+    `SELECT id, kind, pinned, status FROM desk_items WHERE subkind='vault_conflict'
+       AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+    [projectId],
   );
   expect(deskRows).toHaveLength(1);
   expect(deskRows[0]).toMatchObject({ kind: 'escalation', pinned: true, status: 'open' });
   expect(deskRows[0]?.id).toBe(ev[0]?.payload.deskItemId);
   await page.goto('/desk');
-  const conflictItem = page.getByRole('article', { name: /Vault sync conflict/ });
+  const conflictItem = await openDeskItem(page, /Vault sync conflict/);
   await expect(conflictItem).toContainText('conflict.md');
   await conflictItem.getByRole('button', { name: /Conflict resolved/ }).click();
   await expect(conflictItem).toHaveCount(0);
   expect(
-    (await q<{ status: string }>(`SELECT status FROM desk_items WHERE subkind='vault_conflict'`))[0]?.status,
+    (
+      await q<{ status: string }>(
+        `SELECT status FROM desk_items WHERE subkind='vault_conflict' AND org_id=(SELECT org_id FROM projects WHERE id=$1)`,
+        [projectId],
+      )
+    )[0]?.status,
   ).toBe('answered');
   await page.goto('/settings/vaults');
   await expect(work.getByTestId('vault-ws-Dev Box')).toHaveAttribute('data-paused', 'false', {
@@ -457,7 +532,7 @@ test('AC3: answering a question on the desk writes projects/<name>/decisions/<da
   // The real M2 path: a builder asks, the manager answers on the desk, the QuestionAnswered hook writes the file.
   const ref = await createCard('Needs a decision for the vault', { build: ['question', 'ok'] });
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: `Mock question for ${ref}?` });
+  const item = await openDeskItem(page, `Mock question for ${ref}?`);
   await expect(item).toBeVisible({ timeout: 90_000 });
   await item.getByRole('button', { name: 'Answer' }).click(); // the recommended option is preselected
   await expect(item).toHaveCount(0);

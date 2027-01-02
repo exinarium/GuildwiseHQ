@@ -1,0 +1,161 @@
+{
+  "outcome": "completed",
+  "headSha": "31f37ed6a2b3baeb8de70f6c6d5af9f902600643",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 51584,
+  "summary": "All three criteria met. saveInvoice (src/storage/files.ts:36-42) writes invoices/<shop>/invoice-NNNNNN.json via safeJoin, rejects non-integer or <1 numbers with RangeError, and refuses shop ids outside an anchored [a-z0-9-]+ with ForbiddenError before writing. Tests are meaningful: the traversal inputs stay inside base under safeJoin, so only the new check catches them, and the file count proves nothing was written. Additive, no callers yet. Notes for later wiring: RangeError maps to 500 in handlers.errorStatus; numbers above 999999 lose lexical sort order.",
+  "findings": [
+    {
+      "path": "src/storage/files.ts",
+      "line": 36,
+      "severity": "low",
+      "title": "All three criteria met.",
+      "body": "All three criteria met. saveInvoice (src/storage/files.ts:36-42) writes invoices/<shop>/invoice-NNNNNN.json via safeJoin, rejects non-integer or <1 numbers with RangeError, and refuses shop ids outside an anchored [a-z0-9-]+ with ForbiddenError before writing. Tests are meaningful: the traversal inputs stay inside base under safeJoin, so only the new check catches them, and the file count proves nothing was written. Additive, no callers yet. Notes for later wiring: RangeError maps to 500 in handlers.errorStatus; numbers above 999999 lose lexical sort order.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Purely additive: a new exported `saveInvoice` and a module-level `SHOP_ID` regex in `src/storage/files.ts`; `safeJoin`, ",
+      "body": "- Purely additive: a new exported `saveInvoice` and a module-level `SHOP_ID` regex in `src/storage/files.ts`; `safeJoin`, `saveExport`, `readExport` unchanged.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No caller yet (grep for `saveInvoice` finds only the definition and the test); handlers, store and invoice builder untou",
+      "body": "- No caller yet (grep for `saveInvoice` finds only the definition and the test); handlers, store and invoice builder untouched. No data migration, no persisted format change.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Touches the storage path code (path-traversal sensitive), but only adds stricter validation on top of the existing `safe",
+      "body": "- Touches the storage path code (path-traversal sensitive), but only adds stricter validation on top of the existing `safeJoin` guard.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Real shop ids with uppercase letters or underscores would be refused (ForbiddenError).",
+      "body": "- Real shop ids with uppercase letters or underscores would be refused (ForbiddenError). Likelihood low: every shop id in code and tests is `shop-a`/`shop-b` style; impact: invoice not saved, loud error.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Invoice number above 999999 gets 7+ digits (`invoice-1000000.json`) and no longer sorts lexically after `invoice-999999.",
+      "body": "- Invoice number above 999999 gets 7+ digits (`invoice-1000000.json`) and no longer sorts lexically after `invoice-999999.json`. Likelihood low for a small shop; impact cosmetic (sorting). Not in the card's criteria.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Numbers >= 1e21 stringify as `1e+21`; unrealistic, and the path stays inside base (safeJoin).",
+      "body": "- Numbers >= 1e21 stringify as `1e+21`; unrealistic, and the path stays inside base (safeJoin).",
+      "anchored": false
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 27,
+      "severity": "low",
+      "title": "When a future handler calls this, `RangeError` is not mapped in `errorStatus` (handlers.ts:27) and would surface as 500,",
+      "body": "- When a future handler calls this, `RangeError` is not mapped in `errorStatus` (handlers.ts:27) and would surface as 500, not 400. Out of scope now; worth remembering when wiring it up.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Overwrite: saving the same number twice overwrites the file silently (same as saveExport).",
+      "body": "- Overwrite: saving the same number twice overwrites the file silently (same as saveExport). Acceptable by the card.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Regex is anchored (`^...$`, no `m` flag), so newlines, `/`, `.` and empty strings are refused; `..` cannot pass.",
+      "body": "- Regex is anchored (`^...$`, no `m` flag), so newlines, `/`, `.` and empty strings are refused; `..` cannot pass.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Validation happens before `fs.write`; the test asserts `fs.files.size === 1` after the refused calls.",
+      "body": "- Validation happens before `fs.write`; the test asserts `fs.files.size === 1` after the refused calls.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The traversal test inputs resolve inside `/data` under `safeJoin`, so they would pass without the new regex: the tests w",
+      "body": "- The traversal test inputs resolve inside `/data` under `safeJoin`, so they would pass without the new regex: the tests would fail if the check were removed.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Error types follow existing conventions (ForbiddenError for refused paths as in safeJoin, RangeError for bad numbers as ",
+      "body": "- Error types follow existing conventions (ForbiddenError for refused paths as in safeJoin, RangeError for bad numbers as in money.ts).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build evidence: builder reports `node --test test/*.test.ts` 39/39 passing for 31f37ed.",
+      "body": "- Build evidence: builder reports `node --test test/*.test.ts` 39/39 passing for 31f37ed.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "I did not run the tests (by role); relying on the build evidence.",
+      "body": "- I did not run the tests (by role); relying on the build evidence.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The real shop id format in production data is not documented in the repo.",
+      "body": "- The real shop id format in production data is not documented in the repo.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "When wiring saveInvoice into a handler, map RangeError to 400 and confirm production shop ids match `[a-z0-9-]+`.",
+      "body": "- When wiring saveInvoice into a handler, map RangeError to 400 and confirm production shop ids match `[a-z0-9-]+`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Overall risk: low.",
+      "body": "Overall risk: low.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 16,
+    "outputTokens": 5149,
+    "cacheReadTokens": 261483,
+    "cacheWriteTokens": 29772,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.3935166
+  }
+}

@@ -8,7 +8,7 @@ import {
   usePatchCeoMemory,
   useRetireCeoMemory,
 } from '../../api/queries/ceo.ts';
-import { MEMORY_KIND_LABEL, memorySourceLabel, pct } from '../../lib/ceo.ts';
+import { memoryKindLabel, memorySourceLabel, pct } from '../../lib/ceo.ts';
 import { formatDate } from '../../lib/time.ts';
 import {
   Badge,
@@ -21,6 +21,7 @@ import {
   TextArea,
   useToast,
 } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 function EditDialog({ memory, onClose }: { memory: CeoMemoryDtoApi | null; onClose: () => void }) {
   const patch = usePatchCeoMemory();
@@ -67,9 +68,10 @@ function EditDialog({ memory, onClose }: { memory: CeoMemoryDtoApi | null; onClo
 }
 
 function Meta({ m }: { m: CeoMemoryDtoApi }) {
+  const ceoName = useCeoName();
   return (
     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
-      <span>{memorySourceLabel(m.source)}</span>
+      <span>{memorySourceLabel(m.source, ceoName)}</span>
       <span className="tnum">confidence {pct(m.confidence)}</span>
       <span>{m.lastConfirmedAt ? `last confirmed ${formatDate(m.lastConfirmedAt)}` : 'never confirmed'}</span>
       <Badge tone={m.status === 'active' ? 'green' : m.status === 'candidate' ? 'amber' : 'neutral'}>
@@ -81,6 +83,7 @@ function Meta({ m }: { m: CeoMemoryDtoApi }) {
 
 /** What the CEO remembers about how you work. The Owner's alone: Admins only see that memories exist. */
 export function MemoryTab({ owner }: { owner: boolean }) {
+  const ceoName = useCeoName();
   const q = useCeoMemories();
   const confirm = useConfirmCeoMemory();
   const retire = useRetireCeoMemory();
@@ -157,7 +160,7 @@ export function MemoryTab({ owner }: { owner: boolean }) {
       <Panel title="Add a rule">
         <form onSubmit={submit} className="flex flex-col gap-3" aria-label="Add a rule">
           <TextArea
-            label="Something the CEO should always do or know"
+            label={`Something ${ceoName} should always do or know`}
             rows={2}
             maxLength={1000}
             value={text}
@@ -175,12 +178,12 @@ export function MemoryTab({ owner }: { owner: boolean }) {
 
       {active.length === 0 && candidates.length === 0 && (
         <p className="text-sm text-muted">
-          Nothing remembered yet. Answers you mark "Remember this for the CEO" and rules you add here show up
-          here.
+          Nothing remembered yet. Answers you mark "Remember this for {ceoName}" and rules you add here show
+          up here.
         </p>
       )}
       {kinds.map((kind) => (
-        <Panel key={kind} title={MEMORY_KIND_LABEL[kind] ?? kind}>
+        <Panel key={kind} title={memoryKindLabel(kind, ceoName)}>
           <ul className="divide-y divide-line">
             {active
               .filter((m) => m.kind === kind)
@@ -237,7 +240,7 @@ export function MemoryTab({ owner }: { owner: boolean }) {
         open={forgetting !== null}
         onOpenChange={(o) => !o && setForgetting(null)}
         title="Forget this for good?"
-        description="The memory is deleted, not just retired. The CEO will not remember it, and it cannot come back."
+        description={`The memory is deleted, not just retired. ${ceoName} will not remember it, and it cannot come back.`}
         confirmLabel="Forget"
         pending={forget.isPending}
         onConfirm={() => forgetting && forget.mutate(forgetting.id, { onSuccess: () => setForgetting(null) })}

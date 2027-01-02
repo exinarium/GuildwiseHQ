@@ -11,9 +11,10 @@ import { DiffView } from '../components/DiffView.tsx';
 import { NewCardFiles } from '../components/NewCardFiles.tsx';
 import { BottomSheet } from '../components/ui/BottomSheet.tsx';
 import { ToastProvider } from '../components/ui.tsx';
-import { DeskCard, DeskItem } from '../pages/Desk.tsx';
+import { DeskItem, DeskListRow } from '../pages/Desk.tsx';
 import { IntakeNew } from '../pages/Intake.tsx';
 import { initSocket } from '../ws/socket.ts';
+import { clientWithMe } from './ceo-fixtures.tsx';
 
 const realMatchMedia = window.matchMedia;
 function setMobile(mobile: boolean) {
@@ -35,7 +36,10 @@ afterEach(() => {
 });
 
 const wrap = (ui: ReactNode) => {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
@@ -90,13 +94,13 @@ const desk = (over: Partial<DeskItemDto> = {}): DeskItemDto =>
   }) as DeskItemDto;
 
 describe('mobile desk', () => {
-  it('shows a compact card with priority, project, card and age, and opens on tap', async () => {
+  it('shows a compact row with who asks, project, card and age, and opens on tap', async () => {
     const onOpen = vi.fn();
-    wrap(<DeskCard item={desk()} now={Date.parse('2026-10-03T12:00:00.000Z')} onOpen={onOpen} />);
+    wrap(<DeskListRow item={desk()} now={Date.parse('2026-10-03T12:00:00.000Z')} onOpen={onOpen} />);
     const btn = screen.getByRole('button', { name: 'Merge the big change?' });
     expect(btn).toHaveTextContent('Blocking');
     expect(btn).toHaveTextContent('TOY-7');
-    expect(btn).toHaveTextContent('2h ago');
+    expect(btn).toHaveTextContent('2h');
     await userEvent.click(btn);
     expect(onOpen).toHaveBeenCalled();
   });
@@ -252,6 +256,6 @@ describe('mobile intake', () => {
     expect(submit.className).toContain('max-md:w-full');
     expect(submit.className).toContain('h-11');
     wrap(<NewCardFiles files={[]} onChange={() => undefined} />);
-    expect(screen.getByTestId('new-card-file-input').getAttribute('accept')).toContain('image/*');
+    expect(screen.getByTestId('new-card-file-input').getAttribute('accept')).toContain('image/jpeg');
   });
 });

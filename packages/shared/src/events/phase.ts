@@ -280,8 +280,15 @@ export const phaseEvents = [
       workstationId: Id,
       /** The Claude account the shift runs on; absent = main. */
       accountKey: AccountKeySchema.optional(),
+      /** Started ahead of the queued cards because the task waited too long (the workstation's reserved shift). */
+      reserved: z.boolean().optional(),
     }),
   ),
+  /**
+   * Why a queued BA task waits: `shift_limit` when every BA that could work it is on a workstation at its shift limit;
+   * null when it no longer waits for that reason.
+   */
+  defineEvent('BaTaskWaiting', z.object({ taskId: Id, reason: z.enum(['shift_limit']).nullable() })),
   /** `attempt`: the shift failed (crash, timeout, no report) and counts toward the retry limit. */
   defineEvent(
     'BaTaskRequeued',

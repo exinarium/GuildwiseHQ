@@ -35,7 +35,7 @@ export function PushPrompt() {
   const [gone, setGone] = useState(false);
 
   const signedIn = !!me.data;
-  const tourBusy = tour.active || (tour.available && tour.status === 'new');
+  const tourBusy = tour.active || tour.offering || (tour.available && tour.status === 'new');
   const eligible: Kind | null = (() => {
     if (!signedIn || push.serverEnabled !== true || !push.checked || push.here) return null;
     if (isIos() && !isStandalone()) return hintDismissed() ? null : 'ios';
@@ -113,7 +113,7 @@ export function PushPrompt() {
             <>
               <h2 className="text-base font-semibold text-fg">Turn on notifications</h2>
               <p className="mt-1 text-sm text-muted">
-                Get told when an agent has a blocking question, something needs your approval, or a runner
+                Get told when an agent has a blocking question, something needs your approval, or a computer
                 needs attention. You can choose what in Settings.
               </p>
               {push.problem && (

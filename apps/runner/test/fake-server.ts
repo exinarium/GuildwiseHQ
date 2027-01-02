@@ -49,6 +49,8 @@ export interface FakeServerOptions {
   pairResponse?: (req: RunnerPairRequest) => { status: number; body: unknown };
   /** Listen on this port (a server that restarts comes back on the same one). */
   port?: number;
+  /** Stored parts of later game uploads, `<versionId>/<n>` -> bytes (`GET /api/runner/game-files/...`; absent: 404). */
+  gameFileParts?: Map<string, Buffer>;
 }
 
 /**
@@ -60,6 +62,8 @@ export class FakeServer {
   readonly received: RunnerToServer[] = [];
   readonly invalid: unknown[] = [];
   readonly pairRequests: RunnerPairRequest[] = [];
+  /** `<versionId>/<n>?shift=<id>` of every game file part asked for. */
+  readonly gamePartRequests: string[] = [];
   connections = 0;
   /** Upgrade requests left hanging by `stallUpgrade`. */
   stalled = 0;
@@ -150,6 +154,15 @@ export class FakeServer {
           JSON.stringify({ workstationId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b1', runnerToken: this.token }),
         );
       return;
+    }
+    const part = /^\/api\/runner\/game-files\/([^/]+)\/parts\/(\d+)\?shift=(.+)$/.exec(req.url ?? '');
+    if (req.method === 'GET' && part) {
+      this.gamePartRequests.push(`${part[1]}/${part[2]}?shift=${part[3]}`);
+      const bytes = this.opts.gameFileParts?.get(`${part[1]}/${part[2]}`);
+      if (bytes) {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(bytes);
+        return;
+      }
     }
     res.writeHead(404).end();
   }

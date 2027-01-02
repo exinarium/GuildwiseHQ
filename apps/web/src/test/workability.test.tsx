@@ -86,6 +86,25 @@ describe('workability warning', () => {
     expect(screen.queryByTestId('workability-hire')).toBeNull();
   });
 
+  it('a card that waits for a free test environment says so on the board', () => {
+    renderTile({
+      ok: false,
+      level: 'waiting',
+      reason:
+        'Waits for a free test environment: Ken-PC runs 1 of 1 (TOY-7). It starts by itself when one stops.',
+      envWait: {
+        since: new Date().toISOString(),
+        workstation: 'Ken-PC',
+        live: 1,
+        limit: 1,
+        holders: ['TOY-7'],
+      },
+    });
+    const warn = screen.getByTestId('workability-warning');
+    expect(warn).toHaveAttribute('data-level', 'waiting');
+    expect(warn).toHaveTextContent('Waits for a free test environment');
+  });
+
   it('the banner is not nested inside the tile link (no interactive content inside a link)', () => {
     renderTile(blocked);
     expect(screen.getByTestId('card-tile-TOY-1').contains(screen.getByTestId('workability-warning'))).toBe(
@@ -122,6 +141,36 @@ describe('workability warning', () => {
       'href',
       `/projects/${PROJECT}/settings#repos`,
     );
+    expect(screen.queryByTestId('workability-hire')).toBeNull();
+  });
+
+  it('names the builder a held card waits for in local time, and says why the card is kept for them (card detail)', () => {
+    const until = new Date(Date.now() + 3 * 3_600_000 + 24 * 3_600_000).toISOString();
+    render(
+      <MemoryRouter>
+        <WorkabilityWarning
+          workability={{
+            ok: false,
+            level: 'waiting',
+            reason: 'Waits for Niklaus, who is offline, until 30 Dec 14:30 UTC at the latest.',
+            heldFor: {
+              agentId: '0192f3a0-0000-7000-8000-000000000201',
+              name: 'Niklaus',
+              hold: 'affinity',
+              state: 'offline',
+              workingOn: null,
+              until,
+            },
+          }}
+          projectId={PROJECT}
+        />
+      </MemoryRouter>,
+    );
+    const warn = screen.getByTestId('workability-warning');
+    expect(screen.getByTestId('workability-warning-text').textContent).toBe(
+      `Waits for Niklaus, who is offline, until ${new Date(until).toLocaleString()} at the latest.`,
+    );
+    expect(warn.getAttribute('title')).toContain('The card is kept for the agent who worked on it.');
     expect(screen.queryByTestId('workability-hire')).toBeNull();
   });
 });

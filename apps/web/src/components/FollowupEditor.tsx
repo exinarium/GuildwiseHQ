@@ -76,7 +76,7 @@ const STATUS_TONE = {
 } as const;
 
 const targetLabel = (t: DeployTargetDto) =>
-  `${t.name} (${t.kind === 'local_docker' ? 'local Docker, every member workstation' : (t.host ?? 'remote host')})`;
+  `${t.name} (${t.kind === 'local_docker' ? 'local Docker, every member computer' : (t.host ?? 'remote host')})`;
 
 /**
  * The ordered follow-up list of a phase (or a project's defaults). They run one after the other once approved; a

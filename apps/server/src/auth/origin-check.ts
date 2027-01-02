@@ -10,12 +10,18 @@ const EXEMPT_PREFIXES = [
   '/api/test/',
   // The agent API is authenticated by a Bearer key only and ignores session cookies, so there is nothing to forge.
   '/api/v1/',
+  // Bearer device key only, no cookie: the Apple Watch Shortcut's answers.
+  '/api/watch/v1/',
+  // Bearer phone key only, no cookie: the Guildwise app on a phone.
+  '/api/phone/v1/',
   // The mail provider's inbound webhook: no cookie, no Origin; the shared secret is the credential.
   '/api/inbound/mail/',
   // Incoming webhooks of automations (#14): no cookie, no Origin; the secret is the credential.
   '/api/hooks/',
   // The runner uploads a file an agent attached with its runner token (Bearer), no cookie and no Origin.
   '/api/runner/uploads/',
+  // A document a shift filed (`aom doc file`), or a vault file being adopted: the same runner token.
+  '/api/runner/document-uploads/',
   // The video render worker pushes a finished file with its worker token (Bearer), no cookie and no Origin.
   '/api/worker/video/',
   // The render job API (R16): a remote render worker with its own token (Bearer), no cookie and no Origin.
@@ -93,11 +99,13 @@ export function checkContentType(req: FastifyRequest, formPostPaths: ReadonlySet
   const path = req.url.split('?')[0] ?? '';
   if (
     /^\/api\/cards\/[^/]+\/attachments$/.test(path) ||
+    /^\/api\/uploads\/[^/]+\/files$/.test(path) ||
     path === '/api/documents/upload' ||
     /^\/api\/platform\/blog\/posts\/[^/]+\/images$/.test(path) ||
     path === '/api/forms/logos' ||
     /^\/api\/public\/forms\/[^/]+\/submissions\/[^/]+\/parts\/\d+$/.test(path) ||
     path.startsWith('/api/runner/uploads/') ||
+    path.startsWith('/api/runner/document-uploads/') ||
     path.startsWith('/api/worker/video/') ||
     /^\/api\/render\/image-jobs\/[^/]+\/files\/[^/]+$/.test(path) ||
     /^\/api\/render\/composition-uploads\/[^/]+\/[^/]+$/.test(path)

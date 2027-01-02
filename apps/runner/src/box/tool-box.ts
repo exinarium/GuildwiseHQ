@@ -434,13 +434,30 @@ export class TreePins {
       ...(this.opts.racyMs !== undefined ? { racyMs: this.opts.racyMs } : {}),
       ...(this.opts.now ? { now: this.opts.now } : {}),
     })
-      .catch((err) => this.warn(`could not check ${root}: ${String(err)}`))
+      .catch((err) => {
+        this.warmErrors.set(root, String(err));
+        this.warn(`could not check ${root}: ${String(err)}`);
+      })
       .finally(() => {
         this.warming.delete(root);
         this.memo.delete(root);
       });
+    this.warmErrors.delete(root);
     this.warming.set(root, p);
     return p;
+  }
+
+  private readonly warmErrors = new Map<string, string>();
+
+  /** The verdict of `root` after a full asynchronous read. Throws when the read failed or reached no verdict. */
+  async checked(root: string): Promise<RootStatus> {
+    await this.warm(root);
+    const err = this.warmErrors.get(root);
+    if (err) throw new Error(err);
+    this.memo.delete(root);
+    const s = this.status(root);
+    if (s.state === 'pending') throw new Error(s.reason ?? 'the folder is still being checked');
+    return s;
   }
 
   /**

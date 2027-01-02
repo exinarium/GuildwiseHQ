@@ -68,7 +68,7 @@ export class McpIntegration implements IntegrationAdapter {
     const s = this.server(instance);
     if (!s)
       return baseStatus('mcp', instance, 'machine', now, 'unavailable', {
-        detail: 'This server is not installed or its plugin is disabled on this workstation.',
+        detail: 'This server is not installed or its plugin is disabled on this computer.',
       });
     let host: string | undefined;
     if (typeof s.config.url === 'string') {
@@ -100,7 +100,7 @@ export class McpIntegration implements IntegrationAdapter {
     if (method !== 'oauth_paste')
       return { error: 'This sign-in cannot be started from here.', code: 'unsupported' };
     const s = this.server(instance);
-    if (!s) return { error: 'This server is not installed on this workstation.', code: 'unavailable' };
+    if (!s) return { error: 'This server is not installed on this computer.', code: 'unavailable' };
     if (s.transport === 'stdio')
       return { error: 'This is a local server: it needs no sign-in.', code: 'unsupported' };
     mkdirSync(this.env.sessionCwd, { recursive: true });
@@ -118,8 +118,8 @@ export class McpIntegration implements IntegrationAdapter {
         return {
           error:
             exitCode === 0
-              ? `The sign-in finished but Claude Code stored no sign-in for ${s.server}. On the workstation run \`claude\`, then \`/mcp\`, choose ${s.server}, Authenticate.`
-              : `The sign-in did not finish. On the workstation run \`claude\`, then \`/mcp\`, choose ${s.server}, Authenticate.`,
+              ? `The sign-in finished but Claude Code stored no sign-in for ${s.server}. On the computer run \`claude\`, then \`/mcp\`, choose ${s.server}, Authenticate.`
+              : `The sign-in did not finish. On the computer run \`claude\`, then \`/mcp\`, choose ${s.server}, Authenticate.`,
         };
       },
     };
@@ -127,11 +127,11 @@ export class McpIntegration implements IntegrationAdapter {
 
   async remove(instance: string): Promise<Outcome> {
     const s = this.server(instance);
-    if (!s) return { error: 'This server is not installed on this workstation.', code: 'unavailable' };
+    if (!s) return { error: 'This server is not installed on this computer.', code: 'unavailable' };
     const r = await this.env.exec.run(this.env.claude.bin(), ['mcp', 'logout', s.key], { timeoutMs: 30_000 });
     if (r.exitCode !== 0)
       return {
-        error: `Claude Code could not sign out of ${s.server}. Run \`claude mcp logout ${s.key}\` on the workstation.`,
+        error: `Claude Code could not sign out of ${s.server}. Run \`claude mcp logout ${s.key}\` on the computer.`,
         code: 'failed',
       };
     return this.status(instance);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { expireRuns } from '../src/commands/runs.ts';
+import { cardUsage } from '../src/commands/stop-loss.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import {
@@ -302,12 +303,10 @@ describe('provisioning a test environment (local mode)', () => {
       (f) => f.command === 'run.start' && f.payload.envId === env.id,
     )) as any;
     expect(startFrames().length).toBe(before + 1);
-    expect(frame.payload).toMatchObject({
-      purpose: 'test',
-      projectKey: 'TOY',
-      rebaseCard: { repoId: w.repoId, baseBranch: 'main' },
-    });
-    expect(frame.payload.rebaseCard.cardWorktreePath).toMatch(/^\/work\/TOY-/);
+    expect(frame.payload).toMatchObject({ purpose: 'test', projectKey: 'TOY' });
+    // the card was reviewed: it is tested at its reviewed commit, not rebased onto the base
+    expect((await cardRow(card.id)).reviewed_sha).toBeTruthy();
+    expect(frame.payload.rebaseCard).toBeUndefined();
     // no saved plan: the DevOps engineer is asked, with the card in context
     expect(frame.payload.requestId).toBe(env.devops_request_id);
     const req = (await q('SELECT * FROM devops_requests WHERE id=$1', [env.devops_request_id]))[0];
@@ -334,6 +333,73 @@ describe('provisioning a test environment (local mode)', () => {
       suites: [{ name: 'api' }, { name: 'e2e' }],
     });
     expect(start.brief.shift.maxShiftMinutes).toBe(120);
+  });
+
+  it('rebases a classic card in Test onto the base only when it has no review verdict', async () => {
+    await setSettings();
+    await hireTeam(w);
+    const card = await cardAtTest('Hand moved');
+    // a card moved to Test by hand, with no review commit: the rebase before the test stays
+    await q(`UPDATE cards SET reviewed_sha=NULL WHERE id=$1`, [card.id]);
+    await dispatcher().run();
+    const env = await envOf(card.id);
+    const frame = (await r.waitFor(
+      'command',
+      (f) => f.command === 'run.start' && f.payload.envId === env.id,
+    )) as any;
+    expect(frame.payload.rebaseCard).toMatchObject({ repoId: w.repoId, baseBranch: 'main' });
+    expect(frame.payload.rebaseCard.cardWorktreePath).toMatch(/^\/work\/TOY-/);
+  });
+
+  it('names the card repository in run.start (with and without the rebase) and keeps the commit and reason of every repository', async () => {
+    await setSettings();
+    await hireTeam(w);
+    const card = await cardAtTest('Pinned');
+    // reviewed: no rebase, but the runner still needs the card repository to resolve submodule pins
+    expect((await cardRow(card.id)).reviewed_sha).toBeTruthy();
+    await dispatcher().run();
+    const env = await envOf(card.id);
+    const frame = (await r.waitFor(
+      'command',
+      (f) => f.command === 'run.start' && f.payload.envId === env.id,
+    )) as any;
+    expect(frame.payload.rebaseCard).toBeUndefined();
+    expect(frame.payload.cardRepo).toEqual({ repoId: w.repoId, baseBranch: 'main' });
+    // the first reason is what an older runner really does
+    expect(env.sources).toEqual([
+      { repoId: w.repoId, branch: expect.any(String), commit: null, reason: { kind: 'card_branch' } },
+    ]);
+
+    // a newer runner reports the commit and its reason; the server keeps both
+    const reason = { kind: 'pinned', byRepoId: w.repoId, byRepoName: 'cloud', path: 'core' };
+    await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: 'abc1234', reason }] });
+    expect((await envOf(card.id)).sources[0]).toMatchObject({ commit: 'abc1234', reason });
+    const dto = (await call('GET', `/api/runs/${env.id}`)).environment;
+    expect(dto.sources[0]).toMatchObject({ repoId: w.repoId, commit: 'abc1234', reason });
+
+    // an older runner's status (no reason) keeps the reason the server knows
+    await status(env.id, 'healthy', { sources: [{ repoId: w.repoId, commit: 'abc1234' }] });
+    expect((await envOf(card.id)).sources[0].reason).toEqual(reason);
+
+    // the tester's brief lists the same commit and reason
+    await dispatcher().run();
+    const start = await p.next('Tess');
+    expect(start.brief.environment?.sources).toEqual([
+      { name: expect.any(String), commit: 'abc1234', reason },
+    ]);
+
+    // with the rebase, too
+    await q(`UPDATE cards SET status='cancelled' WHERE id=$1`, [card.id]);
+    const hand = await cardAtTest('Hand moved pinned');
+    await q(`UPDATE cards SET reviewed_sha=NULL WHERE id=$1`, [hand.id]);
+    await dispatcher().run();
+    const env2 = await envOf(hand.id);
+    const frame2 = (await r.waitFor(
+      'command',
+      (f) => f.command === 'run.start' && f.payload.envId === env2.id,
+    )) as any;
+    expect(frame2.payload.rebaseCard).toMatchObject({ repoId: w.repoId });
+    expect(frame2.payload.cardRepo).toEqual({ repoId: w.repoId, baseBranch: 'main' });
   });
 
   it('replays a saved plan with no DevOps request', async () => {
@@ -411,6 +477,25 @@ describe('provisioning a test environment (local mode)', () => {
       .map((m: any) => m.body)
       .join('\n');
     expect(msg).toMatch(/src\/a\.ts/);
+  });
+
+  it('the build pass that resolves a test environment conflict is not counted', async () => {
+    await setSettings();
+    await hireTeam(w);
+    const card = await cardAtTest('Conflicting env');
+    expect((await cardUsage(w.t.app.ctx.pool, card.id)).buildPasses).toBe(1);
+    await dispatcher().run();
+    const env = await envOf(card.id);
+    await status(env.id, 'failed', {
+      error: 'the card branch conflicts with main: src/a.ts',
+      endReason: 'failed',
+      rebaseConflictFiles: ['src/a.ts'],
+    });
+    expect((await cardRow(card.id)).stage).toBe('build');
+    expect(await cardUsage(w.t.app.ctx.pool, card.id)).toMatchObject({
+      buildPasses: 1,
+      pendingBuildPassFree: true,
+    });
   });
 
   it('tries again after the DevOps request ended without a running environment, and needs a person the third time', async () => {
@@ -628,5 +713,12 @@ describe('shift start problems', () => {
     expect(fresh2.id).not.toBe(env.id);
     expect(fresh2.devops_request_id).toBeTruthy();
     expect((await q('SELECT state FROM run_environments WHERE id=$1', [env.id]))[0].state).toBe('stopping');
+    // the card was reviewed: the new environment tests the reviewed commit, the card branch is not rebased
+    const again = await q(
+      `SELECT payload FROM runner_commands WHERE type='run.start' AND payload->>'envId'=$1`,
+      [fresh2.id],
+    );
+    expect(again).toHaveLength(1);
+    expect(again[0].payload.rebaseCard).toBeUndefined();
   });
 });

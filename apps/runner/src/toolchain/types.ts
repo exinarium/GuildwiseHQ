@@ -75,6 +75,11 @@ export interface ToolSpec {
   /** Minimal version (dotted numbers, compared segment by segment) the repository asks for. */
   minVersion?: (p: Params) => string | undefined;
   /**
+   * A found version that must not be used whatever the minimum (a known vulnerability): the reason, else null. Such a
+   * tool counts as missing, so the checked install replaces it.
+   */
+  refuseVersion?: (version: string) => string | null;
+  /**
    * Per package manager: the system packages, shown to the owner as the command to run (never run here). `any`: steps
    * the runner user runs itself.
    */
@@ -110,10 +115,17 @@ export interface DepStep {
 export interface StackSpec {
   id: string;
   name: string;
+  /**
+   * `support`: the stack only adds tools (Docker, an E2E suite); it is never what a repository is "built with", so a
+   * repository whose only detections are support stacks is not a recognised stack. Absent: a runtime stack.
+   */
+  role?: 'support';
   /** Returns the detection or null. */
   detect: (repo: RepoView) => Detection | null;
   /** Tool ids, in install order (resolved against `TOOLS`). */
   tools: (d: Detection, platform: Platform) => string[];
   /** The project's own dependency installs, in order, run in the repository folder (D6). */
   deps?: (d: Detection, platform: Platform) => DepStep[];
+  /** The project's own build (root build script), run after the installs; none: nothing to build. */
+  build?: (d: Detection, platform: Platform) => DepStep[];
 }

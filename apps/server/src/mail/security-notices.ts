@@ -43,23 +43,23 @@ export function newWorkstationMail(opts: {
   origin: string;
 }): MailMessage {
   const facts: Array<[string, string]> = [
-    ['Workstation', opts.workstation.name],
+    ['Computer', opts.workstation.name],
     ['Platform', opts.workstation.platform],
-    ['Computer name', opts.workstation.hostname],
+    ['Host name', opts.workstation.hostname],
     ['When', opts.when.toUTCString()],
   ];
   if (opts.ip) facts.push(['From address', opts.ip]);
   return securityNoticeMail({
     to: opts.to,
-    subject: 'A new workstation was added to your account',
-    heading: 'New workstation added',
+    subject: 'A new computer was added to your account',
+    heading: 'New computer added',
     paragraphs: [
       `Hello ${opts.name},`,
-      `A computer was just linked to your account as the workstation "${opts.workstation.name}". It can run work for the organizations you switch on for it.`,
-      'Not you? Unlink it on the Workstations page and change your password.',
+      `A computer was just linked to your account as "${opts.workstation.name}". It can run work for the organizations you switch on for it.`,
+      'Not you? Unlink it on the Computers page and change your password.',
     ],
     facts,
-    cta: { label: 'Open Workstations', url: `${opts.origin}/workstations` },
+    cta: { label: 'Open Computers', url: `${opts.origin}/settings/computers` },
     origin: opts.origin,
   });
 }

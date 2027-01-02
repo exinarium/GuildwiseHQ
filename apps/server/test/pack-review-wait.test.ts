@@ -116,7 +116,8 @@ describe('a review waits for the author workstation (Q67)', () => {
     );
     expect(pushed).toHaveLength(1);
     expect(pushed[0]?.title).toContain('crew');
-    expect(pushed[0]?.body).toContain('workstation is online');
+    expect(pushed[0]?.body).toContain("The author's computer is online");
+    expect(item.title).toContain("The author's computer is online");
     expect(pushed[0]?.url).toBe(`/desk#desk-item-${item.id}`);
     expect((await waits())[0].notified_at).not.toBeNull();
     expect(await asOwner('GET', `/api/packs/${packId}/review-wait`)).toEqual({ waiting: false });

@@ -142,7 +142,7 @@ describe('gate-fixes-5: the paths switch covers only its own folders', () => {
     expect(item.body).toContain(
       'Allow once opens /home/u/work/qa-extra for writing for this request (created if missing): anything DevOps runs in that request can write there.',
     );
-    expect(item.body).toContain('Always opens it for every DevOps request on this workstation.');
+    expect(item.body).toContain('Always opens it for every DevOps request on this computer.');
     expect(item.body).not.toContain('runs exactly this command');
     await post(`/api/devops/requests/${id}/resolve`, { resolution: 'rejected' });
 

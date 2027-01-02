@@ -20,7 +20,7 @@ import { ensureSandbox } from '../src/sandbox/sandbox.ts';
 import { FakeServer } from './fake-server.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { type Harness, startHarness } from './harness.ts';
-import { cleanupTmp, makeConfig, makeRepo, tmp, waitUntil } from './helpers.ts';
+import { cleanupTmp, makeConfig, makeRepo, signedIn, tmp, waitUntil } from './helpers.ts';
 
 cleanupTmp();
 
@@ -271,17 +271,24 @@ describe('the Claude adapter at the usage limit (fake claude)', () => {
       // 6pm Johannesburg is 16:00 UTC; pin the clock to just before it so the parsed time is today's
       clock = new Date(`${clock.toISOString().slice(0, 10)}T08:00:00Z`);
       let probe: 'ok' | 'still' | 'unknown' = 'still';
-      const adapter = new ClaudeCodeAdapter(cfg, paths, {
-        usage,
-        now: () => clock,
-        zone: 'UTC',
-        usageProbe: async () =>
-          probe === 'ok'
-            ? { state: 'ok' }
-            : probe === 'unknown'
-              ? { state: 'unknown' }
-              : { state: 'limited', hit: { until: new Date(clock.getTime() + 7_200_000), parsed: true } },
-      });
+      const adapter = new ClaudeCodeAdapter(
+        cfg,
+        paths,
+        signedIn(cfg, paths, {
+          usage,
+          now: () => clock,
+          zone: 'UTC',
+          usageProbe: async () =>
+            probe === 'ok'
+              ? { state: 'ok' as const }
+              : probe === 'unknown'
+                ? { state: 'unknown' as const }
+                : {
+                    state: 'limited' as const,
+                    hit: { until: new Date(clock.getTime() + 7_200_000), parsed: true },
+                  },
+        }),
+      );
       expect((await adapter.capabilities()).available).toBe(true);
       expect((await adapter.capabilities()).usage).toBe('ok');
 
@@ -325,7 +332,7 @@ describe('the Claude adapter at the usage limit (fake claude)', () => {
       const { paths, start, cfg } = await input(t, bin);
       const usage = new ClaudeUsageMonitor();
       usage.markLimited(new Date(Date.now() + 3_600_000));
-      const adapter = new ClaudeCodeAdapter(cfg, paths, { usage });
+      const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths, { usage }));
       await drain(await adapter.start(start as never));
       expect(usage.state).toBe('ok');
     }));
@@ -337,7 +344,7 @@ describe('the Claude adapter at the usage limit (fake claude)', () => {
       const { paths, start, cfg } = await input(t, bin);
       const usage = new ClaudeUsageMonitor();
       const now = new Date('2026-10-15T10:00:00Z');
-      const adapter = new ClaudeCodeAdapter(cfg, paths, { usage, now: () => now });
+      const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths, { usage, now: () => now }));
       const exit = (await drain(await adapter.start(start as never))).at(-1);
       expect(exit).toMatchObject({ kind: 'exit', usageLimit: { until: '2026-10-15T11:00:00.000Z' } });
     }));
@@ -402,6 +409,9 @@ describe('regression #73: runner: reporting the limit and resuming', () => {
   it('reports the runtime limited with the time, probes once the time has passed, and reports it available again', async () => {
     const prev = process.env.AOM_CLAUDE_SMOKE;
     process.env.AOM_CLAUDE_SMOKE = '1';
+    // a real Runner reads the sign-in from its own environment, and CI has no Claude sign-in
+    const prevToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-signed-in';
     try {
       const t = tmp();
       const bin = join(t, 'fakeclaude');
@@ -446,6 +456,8 @@ describe('regression #73: runner: reporting the limit and resuming', () => {
     } finally {
       if (prev === undefined) delete process.env.AOM_CLAUDE_SMOKE;
       else process.env.AOM_CLAUDE_SMOKE = prev;
+      if (prevToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = prevToken;
     }
   });
 });

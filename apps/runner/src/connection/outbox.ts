@@ -15,6 +15,9 @@ export interface OutboxEntry {
   frame: Record<string, unknown>;
 }
 
+/** Where an entry stands: its file is there, it is gone (also: no folder at all), or the folder cannot be read. */
+export type OutboxLookup = 'queued' | 'gone' | 'unreadable';
+
 /**
  * Durable queue of acked messages: one JSON file per message id, named so lexical order = creation order.
  * Persist before sending; delete on ack; resend everything (same ids) after reconnect or process restart.
@@ -31,8 +34,23 @@ export class Outbox {
     }
   }
 
-  private fileFor(id: string): string | undefined {
-    return readdirSync(this.dir).find((f) => f.endsWith(`-${id}.json`));
+  /** The file of entry `id`, 'gone' when it is not there (also: no folder at all), or 'unreadable'. */
+  private find(id: string): { file: string } | 'gone' | 'unreadable' {
+    let names: string[];
+    try {
+      names = readdirSync(this.dir);
+    } catch (err) {
+      // Only an absent folder means "nothing there"; any other error (EACCES, ENOTDIR, EIO) proves nothing.
+      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : 'unreadable';
+    }
+    const file = names.find((f) => f.endsWith(`-${id}.json`));
+    return file ? { file } : 'gone';
+  }
+
+  /** Where entry `id` stands: its file is there, it is gone (also: no folder at all), or the folder cannot be read. */
+  lookup(id: string): OutboxLookup {
+    const f = this.find(id);
+    return typeof f === 'string' ? f : 'queued';
   }
 
   /**
@@ -57,15 +75,27 @@ export class Outbox {
     }
   }
 
+  /**
+   * Removes entry `id`. Never throws: false when the entry is not there, the folder is gone or cannot be read, or the
+   * file could not be removed (the entry is then resent with the same id, which the server dedupes).
+   */
   ack(id: string): boolean {
-    const f = this.fileFor(id);
-    if (!f) return false;
-    unlinkSync(join(this.dir, f));
-    return true;
+    const f = this.find(id);
+    if (typeof f === 'string') return false;
+    try {
+      unlinkSync(join(this.dir, f.file));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
+  /**
+   * True while the entry is, or may still be, queued. An unreadable folder answers true: it cannot prove the entry was
+   * acknowledged. Use `lookup` to tell "queued" from "unreadable".
+   */
   has(id: string): boolean {
-    return this.fileFor(id) !== undefined;
+    return this.lookup(id) !== 'gone';
   }
 
   /** Entries in creation order. Corrupt files are dropped. */

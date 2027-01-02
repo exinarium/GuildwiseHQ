@@ -30,6 +30,7 @@ import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { appIdentityAlertEvents } from './app-identity-alert.ts';
+import { commitAsOf } from './commit-as.ts';
 import {
   agentActor,
   cardMessage,
@@ -82,7 +83,7 @@ export async function hygieneSpecFor(
     db,
     `SELECT wr.local_path, r.id AS repo_id, r.name, r.remote_url, r.working_branch AS repo_branch,
             r.main_branch, p.id AS project_id, p.key AS project_key, p.name AS project_name, p.branch_prefix,
-            p.remove_finished_branches
+            p.remove_finished_branches, p.commit_as
        FROM workstation_repos wr
        JOIN project_repos r ON r.id = wr.project_repo_id AND r.removed_at IS NULL
        JOIN projects p ON p.id = r.project_id AND p.status = 'active' AND p.workflow_key <> '${RESEARCH_STAGE_WORKFLOW}'
@@ -138,6 +139,8 @@ export async function hygieneSpecFor(
       branchPrefix: r.branch_prefix,
       finishedBranches: r.remove_finished_branches ? finished.map((f) => f.branch_name) : [],
       mainBranch: r.main_branch ?? null,
+      // Always sent (null when unset): an absent field means an older server to the runner.
+      commitAs: commitAsOf(r.commit_as),
       finishedCards: finishedCards.map((c) => ({
         cardId: c.id,
         ref: c.ref,
@@ -182,7 +185,7 @@ export async function requestHygiene(
   const ws = await one(tx, `SELECT name FROM workstations WHERE id=$1 AND status='active'`, [
     input.workstationId,
   ]);
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const spec = await hygieneSpecFor(tx, input.workstationId, input.trigger);
   if (spec.repos.length === 0) return null;
   const { requestId } = await createDevOpsRequestIn(ctx, tx, {
@@ -212,8 +215,8 @@ export async function runHygieneNow(
       `SELECT w.user_id, ${HAS_DEVOPS} AS has_devops FROM workstations w WHERE w.id=$1 AND w.status='active'`,
       [workstationId],
     );
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
-    if (!ws.has_devops) throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
+    if (!ws.has_devops) throw conflict('no_devops_agent', 'this computer has no DevOps engineer');
     const res = await requestHygiene(ctx, tx, {
       workstationId,
       trigger: 'manual',
@@ -222,7 +225,7 @@ export async function runHygieneNow(
     if (!res)
       throw conflict(
         'no_repositories',
-        'this workstation holds no clone of a project repository, so there is nothing to tidy',
+        'this computer holds no clone of a project repository, so there is nothing to tidy',
       );
     return res;
   });
@@ -240,7 +243,7 @@ export async function setHygieneInterval(
     const ws = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [
       workstationId,
     ]);
-    if (!ws || ws.user_id !== user.id) throw notFound('workstation not found');
+    if (!ws || ws.user_id !== user.id) throw notFound('computer not found');
     await ctx.store.append(
       [
         {
@@ -312,7 +315,7 @@ async function askerOf(db: Queryable, project: Row, preferAgentId?: string | nul
     : { kind: 'system' as const };
 }
 
-const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' ORDER BY joined_at NULLS LAST LIMIT 1`;
+const PROJECT_OWNER_SQL = `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') ORDER BY joined_at NULLS LAST LIMIT 1`;
 const EXPERT_MANAGER_SQL = `SELECT 1 AS x FROM project_members pm JOIN users u ON u.id = pm.user_id
   WHERE pm.project_id=$1 AND pm.status='active' AND u.git_expert LIMIT 1`;
 
@@ -420,7 +423,7 @@ export async function workingBranchQuestionEvents(
       ? `Keep ${current} as the working branch of ${where}${q.because ? ` for ${q.because}` : ''}, or use another branch?`
       : `Which branch is the working branch of ${where}?`;
   const doing = q.missing
-    ? `The runner could not start ${q.missing.cardRef}: working branch '${q.missing.base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}. ${q.missing.createFailed ? `The runner tried to create it from the default branch and could not: ${q.missing.createFailed}. ` : 'The runner could not tell which branch to create it from. '}Cards on this repository are retried with a growing pause until the branch is set.`
+    ? `The Guildwise app could not start ${q.missing.cardRef}: working branch '${q.missing.base}' does not exist in this repo${defaultBranch ? `; its default branch is '${defaultBranch}'` : ''}. ${q.missing.createFailed ? `The Guildwise app tried to create it from the default branch and could not: ${q.missing.createFailed}. ` : 'The Guildwise app could not tell which branch to create it from. '}Cards on this repository are retried with a growing pause until the branch is set.`
     : current
       ? `Confirming the working branch of ${where}${q.because ? ` because of ${q.because}` : ''}. Hygiene commits and pushes unsaved work to this branch and agents merge their cards into it.${q.reason === 'phase' ? ' A branch you name here applies to this phase only; the repository keeps its default and uses it again when the phase is done.' : ''}`
       : `Repository hygiene found no confirmed working branch for ${where}, so it did not commit or push anything. ${
@@ -654,14 +657,27 @@ export async function workingBranchAnsweredEvents(
 // -------------------------------------------------------------------------------- applying a hygiene report
 
 /**
- * `aom devops-done` of a hygiene request carried the structured report: store the findings (the BA reporter turns them
- * into signals) and ask the manager about every repository whose working branch is not confirmed.
+ * Where a hygiene report came from: a DevOps hygiene request (its row: `id`, `workstation_id`, `org_id`, `origin`,
+ * `hygiene`), or a routine housekeeping run of the runner (`id` null: no request, no agent).
+ */
+export interface HygieneReportSource {
+  id: string | null;
+  workstation_id: string;
+  org_id: string;
+  origin: string | null;
+  hygiene: HygieneSpec | null;
+}
+
+/**
+ * `aom devops-done` of a hygiene request (or a routine housekeeping run) carried the structured report: store the
+ * findings (the BA reporter turns them into signals) and ask the manager about every repository whose working branch is
+ * not confirmed. `agentId` null: the system reports (routine housekeeping).
  */
 export async function hygieneReportEvents(
   ctx: Ctx,
   tx: Tx,
-  req: Row,
-  agentId: string,
+  req: HygieneReportSource | Row,
+  agentId: string | null,
   report: HygieneReport,
 ): Promise<AppendInput[]> {
   const spec = req.hygiene as HygieneSpec | null;
@@ -674,7 +690,7 @@ export async function hygieneReportEvents(
     event: {
       type: 'HygieneRepoReported',
       payload: {
-        requestId: req.id,
+        ...(req.id ? { requestId: req.id } : {}),
         workstationId: req.workstation_id,
         repos: reported.map((r) => ({
           repoId: r.repoId,
@@ -686,7 +702,7 @@ export async function hygieneReportEvents(
         })),
       },
     },
-    actor: agentActor(agentId),
+    actor: agentId ? agentActor(agentId) : SYSTEM_ACTOR,
     scope: orgScope(req.org_id),
   });
   // A repository whose selected app could not be used: the project's app alert, as for a stopped shift.
@@ -698,7 +714,7 @@ export async function hygieneReportEvents(
         orgId: req.org_id as string,
         projectId: spec1.projectId,
         detail: r.problem.detail,
-        what: 'DevOps hygiene',
+        what: agentId ? 'DevOps hygiene' : 'Repository housekeeping',
       })),
     );
   }
@@ -712,7 +728,7 @@ export async function hygieneReportEvents(
     const deskItemId = randomUUID();
     const stored =
       sw.branch || sw.stash
-        ? `Unsaved edits in ${spec1.name} (${sw.files.length} file${sw.files.length === 1 ? '' : 's'}) were stored safely on that workstation ${sw.stash ? `in a git stash (git stash list: '${sw.stash}')` : `on the branch ${sw.branch}${sw.pushed ? ' and uploaded' : ''}`}. Nothing was changed in your files and nothing reached the working branch.`
+        ? `Unsaved edits in ${spec1.name} (${sw.files.length} file${sw.files.length === 1 ? '' : 's'}) were stored safely on that computer ${sw.stash ? `in a git stash (git stash list: '${sw.stash}')` : `on the branch ${sw.branch}${sw.pushed ? ' and uploaded' : ''}`}. Nothing was changed in your files and nothing reached the working branch.`
         : `Unsaved edits in ${spec1.name} were left alone.`;
     const skipped = sw.skipped.length
       ? ` ${sw.skipped.length} file${sw.skipped.length === 1 ? ' that looks' : 's that look'} like a password or key (${sw.skipped.slice(0, 5).join(', ')}) ${sw.skipped.length === 1 ? 'was' : 'were'} not copied.`
@@ -744,6 +760,7 @@ export async function hygieneReportEvents(
   }
   events.push(...(await notPushedDeskEvents(tx, reported, byRepo)));
   events.push(...(await leftoverContainersDeskEvents(tx, req, report.containers)));
+  events.push(...(await removedTestEnvContainerEvents(tx, req, report.containers)));
   // Branches of finished cards that were removed: a line on each card, and one notice for the whole run.
   const removedAll: Array<{
     project: HygieneRepoSpec;
@@ -761,7 +778,7 @@ export async function hygieneReportEvents(
       if (!card) continue;
       const where = [
         c.origin ? 'origin' : '',
-        c.local ? 'this workstation' : '',
+        c.local ? 'this computer' : '',
         c.worktree ? 'its worktree' : '',
       ]
         .filter(Boolean)
@@ -829,7 +846,7 @@ export async function hygieneReportEvents(
           kind: 'alert',
           subkind: DESK_SUBKIND.savedWork,
           title: `${rw.branch} in ${spec1.name} was rewritten on the remote; your commits are kept aside`,
-          body: `Someone force-updated ${rw.branch} on the remote, so repository hygiene moved the local ${rw.branch} to match it instead of merging the old commits back in (nothing was pushed to ${rw.branch}). ${rw.commits.length} local commit${rw.commits.length === 1 ? ' was' : 's were'} never on the remote and ${rw.commits.length === 1 ? 'is' : 'are'} kept in a stash entry on that workstation (no branch, nothing uploaded; recover with: git branch <name> stash@{n}^1, see git stash list):\n${rw.commits.map((c) => `- ${c}`).join('\n')}\n\nCherry-pick what you still want onto ${rw.branch}.`,
+          body: `Someone force-updated ${rw.branch} on the remote, so repository hygiene moved the local ${rw.branch} to match it instead of merging the old commits back in (nothing was pushed to ${rw.branch}). ${rw.commits.length} local commit${rw.commits.length === 1 ? ' was' : 's were'} never on the remote and ${rw.commits.length === 1 ? 'is' : 'are'} kept in a stash entry on that computer (no branch, nothing uploaded; recover with: git branch <name> stash@{n}^1, see git stash list):\n${rw.commits.map((c) => `- ${c}`).join('\n')}\n\nCherry-pick what you still want onto ${rw.branch}.`,
           options: [],
           blocking: false,
           pinned: false,
@@ -889,7 +906,142 @@ const WHY_TEXT: Record<ContainerFindings[number]['why'], string> = {
   unlabelled: 'no DevOps request label',
   request_ended: 'its DevOps request is over',
   keep_expired: 'its keep has expired',
+  run_env_ended: 'its test environment ended',
 };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LIVE_RUN_STATES = new Set([
+  'requested',
+  'queued',
+  'preparing',
+  'starting',
+  'healthy',
+  'degraded',
+  'stopping',
+]);
+
+/**
+ * GWP-277 `hygiene.run_envs`: the state and card of run environments of this workstation, by id and by the DevOps
+ * request that served them. Unknown ids answer null (the runner then counts the environment as gone). When a request
+ * served several environments, a live one wins (its containers must stay).
+ */
+export async function runEnvStates(
+  db: Queryable,
+  workstationId: string,
+  params: unknown,
+): Promise<{
+  envs: Record<string, { state: string; cardRef: string | null } | null>;
+  requests: Record<string, { envId: string; state: string; cardRef: string | null } | null>;
+}> {
+  const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
+  const ids = (v: unknown): string[] =>
+    [
+      ...new Set(
+        (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)),
+      ),
+    ]
+      .map((x) => x.toLowerCase())
+      .slice(0, 200);
+  const envIds = ids(p.envIds);
+  const requestIds = ids(p.requestIds);
+  const envs: Record<string, { state: string; cardRef: string | null } | null> = Object.fromEntries(
+    envIds.map((i) => [i, null]),
+  );
+  const requests: Record<string, { envId: string; state: string; cardRef: string | null } | null> =
+    Object.fromEntries(requestIds.map((i) => [i, null]));
+  if (!envIds.length && !requestIds.length) return { envs, requests };
+  const found = await rows(
+    db,
+    `SELECT e.id, e.state, e.devops_request_id, c.ref
+       FROM run_environments e LEFT JOIN cards c ON c.id = e.card_id
+      WHERE e.workstation_id = $3 AND (e.id = ANY($1::uuid[]) OR e.devops_request_id = ANY($2::uuid[]))`,
+    [envIds, requestIds, workstationId],
+  );
+  for (const r of found) {
+    const id = String(r.id);
+    const v = { state: String(r.state), cardRef: (r.ref as string | null) ?? null };
+    if (id in envs) envs[id] = v;
+    const req = r.devops_request_id ? String(r.devops_request_id) : null;
+    if (req && req in requests) {
+      const prev = requests[req];
+      if (!prev || (!LIVE_RUN_STATES.has(prev.state) && LIVE_RUN_STATES.has(v.state)))
+        requests[req] = { envId: id, ...v };
+    }
+  }
+  return { envs, requests };
+}
+
+/**
+ * The maintenance permission (`maintenance.container_scope`): which of these DevOps requests and run environments belong
+ * to `orgId` on this workstation. Ids of another organization or another workstation, and unknown ids, are left out
+ * (the runner never removes their containers).
+ */
+export async function maintenanceContainerScope(
+  db: Queryable,
+  workstationId: string,
+  orgId: string,
+  params: unknown,
+): Promise<{ requests: string[]; envs: string[] }> {
+  const p = (params ?? {}) as { envIds?: unknown; requestIds?: unknown };
+  const ids = (v: unknown): string[] =>
+    [
+      ...new Set(
+        (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && UUID_RE.test(x)),
+      ),
+    ]
+      .map((x) => x.toLowerCase())
+      .slice(0, 200);
+  const requestIds = ids(p.requestIds);
+  const envIds = ids(p.envIds);
+  const requests = requestIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM devops_requests WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [requestIds, workstationId, orgId],
+      )
+    : [];
+  const envs = envIds.length
+    ? await rows(
+        db,
+        'SELECT id FROM run_environments WHERE id = ANY($1::uuid[]) AND workstation_id = $2 AND org_id = $3',
+        [envIds, workstationId, orgId],
+      )
+    : [];
+  return { requests: requests.map((r) => String(r.id)), envs: envs.map((r) => String(r.id)) };
+}
+
+/**
+ * GWP-277: containers hygiene removed because their test environment ended: one line on each card's thread, with the
+ * container names and the ports they freed (names, images and ports only).
+ */
+export async function removedTestEnvContainerEvents(
+  tx: Queryable,
+  req: Row,
+  containers: HygieneReport['containers'],
+): Promise<AppendInput[]> {
+  const removed = (containers?.removed ?? []).filter((r) => r.cardRef);
+  if (!removed.length) return [];
+  const byCard = new Map<string, typeof removed>();
+  for (const r of removed) byCard.set(r.cardRef as string, [...(byCard.get(r.cardRef as string) ?? []), r]);
+  const events: AppendInput[] = [];
+  for (const [ref, list] of byCard) {
+    const card = await one(tx, 'SELECT id FROM cards WHERE ref=$1 AND org_id=$2', [ref, req.org_id]);
+    if (!card) continue;
+    const names = list
+      .slice(0, 20)
+      .map((r) => `${r.name}${r.ports?.length ? ` (${r.ports.join(', ')})` : ''}`)
+      .join(', ');
+    events.push(
+      cardMessage(
+        card,
+        { kind: 'system' },
+        'system',
+        `Hygiene removed the leftover container${list.length === 1 ? '' : 's'} of its stopped test environment: ${names}.`,
+      ),
+    );
+  }
+  return events;
+}
 
 /**
  * GWP-183: containers on the workstation's Docker daemon that hygiene lists (old and unlabelled, left by a finished
@@ -950,7 +1102,7 @@ export async function leftoverContainersDeskEvents(
     return `- ${f.name} — ${f.image} — ${days} days old — ${f.state || 'unknown state'} — ${f.ports.join(', ') || 'no ports'} — ${WHY_TEXT[f.why]} (${f.detail})${labels ? ` — ${labels}` : ''}`;
   });
   const title =
-    `${findings.length} leftover container${findings.length === 1 ? '' : 's'} on a workstation`.slice(0, 280);
+    `${findings.length} leftover container${findings.length === 1 ? '' : 's'} on a computer`.slice(0, 280);
   const body = `${lines.join('\n')}\n\nHygiene never removes a container without a DevOps request label. Remove one with \`docker rm -f <name>\` if you do not need it.`;
   if (open) {
     const prev = (
@@ -1040,7 +1192,7 @@ export async function notPushedDeskEvents(
             kind: 'alert',
             subkind: DESK_SUBKIND.notPushed,
             title: `${wb} in ${spec1.name} was not pushed (${r.notPushedSha.slice(0, 10)})`.slice(0, 300),
-            body: `Repository hygiene did not push ${wb} in ${spec1.name}: ${r.notPushed ?? 'the runner did not make or record its tip'}. If that commit is yours, push it yourself.`,
+            body: `Repository hygiene did not push ${wb} in ${spec1.name}: ${r.notPushed ?? 'the Guildwise app did not make or record its tip'}. If that commit is yours, push it yourself.`,
             options: [],
             blocking: false,
             pinned: false,

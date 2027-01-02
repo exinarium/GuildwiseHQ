@@ -10,6 +10,8 @@ import type { FileFacts } from './types.ts';
 export class FactsCache {
   private entries = new Map<string, FileFacts>();
   private used = new Set<string>();
+  /** A `set` since the load: the file must be written. */
+  private dirty = false;
   private readonly file: string;
   hits = 0;
   misses = 0;
@@ -45,16 +47,28 @@ export class FactsCache {
   set(blob: string, facts: FileFacts): void {
     this.entries.set(blob, facts);
     this.used.add(blob);
+    this.dirty = true;
   }
 
-  /** Writes the entries this run used (the cache never outgrows the repository). */
+  /** True when `save` has something to write: a new entry, or entries this run did not use (pruned). */
+  get needsSave(): boolean {
+    return this.dirty || this.used.size !== this.entries.size;
+  }
+
+  /**
+   * Writes the entries this run used (the cache never outgrows the repository). Nothing is written when the file would
+   * be the same (an update that parsed nothing new and pruned nothing): the file is tens of MB for a large repository.
+   */
   save(): void {
+    if (!this.needsSave) return;
     try {
       mkdirSync(dirname(this.file), { recursive: true });
       const entries: Record<string, FileFacts> = {};
       for (const k of [...this.used].sort()) entries[k] = this.entries.get(k) as FileFacts;
       writeFileSync(`${this.file}.tmp`, JSON.stringify({ fingerprint: this.fingerprint, entries }));
       renameSync(`${this.file}.tmp`, this.file);
+      this.dirty = false;
+      this.entries = new Map([...this.used].map((k) => [k, this.entries.get(k) as FileFacts]));
     } catch {
       // a cache that cannot be written costs time, not correctness
     }

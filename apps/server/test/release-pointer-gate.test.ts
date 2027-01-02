@@ -11,6 +11,7 @@ import { requestReleaseFacts } from '../src/release/facts.ts';
 import { reconcileReleaseProposal } from '../src/release/reconcile.ts';
 import { applyReleaseShipResult } from '../src/release/ship.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { freshState } from './helpers/shifts.ts';
 import { createWorld, markOnline, ok, type World } from './helpers/world.ts';
 
@@ -85,14 +86,13 @@ async function propose(submodules?: ReleaseSubmoduleFacts[]) {
   return shipItem();
 }
 
-const approve = (itemId: string) =>
-  w.t.req('POST', `/api/desk/${itemId}/resolve`, {
+const approve = async (itemId: string) => {
+  const release = { version: '1.4.0', components: [{ name: 'runner', level: 'patch' }], factsHeadSha: HEAD };
+  return w.t.req('POST', `/api/desk/${itemId}/resolve`, {
     cookie: w.owner.cookie,
-    body: {
-      resolution: 'approved',
-      release: { version: '1.4.0', components: [{ name: 'runner', level: 'patch' }], factsHeadSha: HEAD },
-    },
+    body: { resolution: 'approved', release, ...(await passkeyFor(w, itemId, { release })) },
   });
+};
 
 beforeEach(async () => {
   await freshState();

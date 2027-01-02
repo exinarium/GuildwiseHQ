@@ -6,14 +6,20 @@ import {
   backendDef,
   backendDetail,
   baseUrlEndpointProblem,
+  bedrockOrgSourceProblem,
   DIRECT_PROVIDER_IDS,
   type DirectProviderId,
   directProvider,
+  type EndpointUse,
+  endpointKeyOf,
+  isLocalBaseUrl,
   isReservedAccountName,
   type KeySource,
   keyIdOfSpki,
+  type LocalEndpointScope,
   MAIN_ACCOUNT,
   normalizeEndpoint,
+  normalizeGatewayBaseUrl,
   normalizePrivateEndpoints,
   ORG_ACCOUNT,
   orgCredentialEndpointProblem,
@@ -86,6 +92,17 @@ export interface ProviderConfig {
   source?: KeySource;
   /** The named account it came from (absent: the main key, or the organization's). */
   account?: string;
+}
+
+/** A local model endpoint and the credential to ask it about itself (in memory only, never reported). */
+export interface LocalEndpointTarget {
+  /** `endpointKeyOf(baseUrl)`. */
+  endpoint: string;
+  uses: EndpointUse[];
+  /** The scope and base URL of the first slot that uses it (the probe derives its URLs from them). */
+  scope: LocalEndpointScope;
+  baseUrl: string;
+  headers: Record<string, string>;
 }
 
 /** A Claude Code backend credential, opened: the flat field map of `backends.ts`. The secrets are in memory only. */
@@ -398,17 +415,17 @@ export class ProviderStore {
       if (source === 'org')
         return {
           stored: false,
-          error: 'a named account holds the workstation’s own key, not the organization’s',
+          error: 'a named account holds the computer’s own key, not the organization’s',
         };
       if (!allowedAccountName(p.account)) return { stored: false, error: 'that account name is not allowed' };
       const names = Object.keys(this.namedAccounts());
       if (!names.includes(p.account) && names.length >= MAX_NAMED_ACCOUNTS)
-        return { stored: false, error: `a workstation keeps at most ${MAX_NAMED_ACCOUNTS} named accounts` };
+        return { stored: false, error: `a computer keeps at most ${MAX_NAMED_ACCOUNTS} named accounts` };
     }
     if (p.keyId !== this.deps.keys.publicKey.keyId)
       return {
         stored: false,
-        error: 'the key was encrypted for another runner key (the runner key changed): enter it again',
+        error: 'the key was encrypted for another key of the Guildwise app (its key changed): enter it again',
       };
     if (source === 'org') {
       const refused = this.generationProblem(p.orgId as string, p.provider, p.generation);
@@ -524,9 +541,16 @@ export class ProviderStore {
     } catch {
       return { stored: false, error: 'the credentials could not be decrypted: enter them again' };
     }
-    const bad = validateBackendFields(id, fields);
+    // an organization's Bedrock credential cannot name an AWS profile of this workstation
+    const bad =
+      validateBackendFields(id, fields) ??
+      (source === 'org' && id === 'bedrock' ? bedrockOrgSourceProblem(fields) : null);
     if (bad) return { stored: false, error: bad };
-    if (opened.bound && normalizeEndpoint(fields.baseUrl) !== endpoint)
+    // a gateway's host and host/v1 are the same gateway: a legacy key bound to .../v1 can be shared again from the fields without it
+    const gw = (x: string | undefined) => normalizeGatewayBaseUrl(normalizeEndpoint(x)).url;
+    const same =
+      id === 'gateway' ? gw(fields.baseUrl) === gw(endpoint) : normalizeEndpoint(fields.baseUrl) === endpoint;
+    if (opened.bound && !same)
       return {
         stored: false,
         error: 'the credentials are for another endpoint than the one named: enter them again',
@@ -815,6 +839,53 @@ export class ProviderStore {
     return out;
   }
 
+  /**
+   * The LOCAL model endpoints (this machine, a private IP, or a listed private endpoint) that the stored gateway and OpenAI-compatible
+   * credentials point at, grouped by `host:port`, with which slots use each. The target carries the first slot's credential so the
+   * context probe can ask the endpoint itself; it never leaves the runner. Cloud endpoints are left out.
+   */
+  localEndpoints(): LocalEndpointTarget[] {
+    const entries = this.endpoints();
+    const byKey = new Map<string, LocalEndpointTarget>();
+    const add = (
+      scope: LocalEndpointScope,
+      use: EndpointUse,
+      baseUrl: string | undefined,
+      headers: Record<string, string>,
+    ) => {
+      if (!baseUrl || !isLocalBaseUrl(baseUrl, entries)) return;
+      const key = endpointKeyOf(baseUrl);
+      if (!key) return;
+      let t = byKey.get(key);
+      if (!t) {
+        t = { endpoint: key, uses: [], scope, baseUrl, headers };
+        byKey.set(key, t);
+      }
+      if (t.uses.length < 40) t.uses.push(use);
+    };
+    const slots: Array<{ use: Omit<EndpointUse, 'scope'>; orgId?: string; account?: string }> = [{ use: {} }];
+    for (const name of this.accountNames()) slots.push({ use: { account: name }, account: name });
+    for (const orgId of Object.keys(this.orgs())) slots.push({ use: { orgId }, orgId, account: ORG_ACCOUNT });
+    for (const s of slots) {
+      const oc = this.get('openai-compatible', s.orgId, s.account);
+      if (oc && (s.account || oc.source !== 'org'))
+        add('openai-compatible', { scope: 'openai-compatible', ...s.use }, oc.baseUrl, {
+          ...(oc.apiKey ? { authorization: `Bearer ${oc.apiKey}` } : {}),
+        });
+      const gw = this.getBackend('gateway', s.orgId, s.account);
+      if (gw && (s.account || gw.source !== 'org')) {
+        const token = (gw.fields.authToken ?? '').trim();
+        const headers: Record<string, string> = token
+          ? gw.fields.authStyle === 'x-api-key'
+            ? { 'x-api-key': token }
+            : { authorization: `Bearer ${token}` }
+          : {};
+        add('gateway', { scope: 'gateway', ...s.use }, gw.fields.baseUrl, headers);
+      }
+    }
+    return [...byKey.values()].slice(0, 20);
+  }
+
   /** The names of this workstation's named key accounts, sorted. */
   accountNames(): string[] {
     return Object.keys(this.namedAccounts()).sort();
@@ -834,7 +905,7 @@ export class ProviderStore {
   async promote(provider: ProviderKeyId, account: string): Promise<ProviderAccountPromoteResult> {
     if (!allowedAccountName(account)) return { ok: false, error: 'that account name is not allowed' };
     if (!this.deps.keys.publicKey.publicKey)
-      return { ok: false, error: 'this runner cannot seal keys: update it' };
+      return { ok: false, error: 'this Guildwise app cannot seal keys: update it' };
     const named = this.namedAccounts();
     const acct = named[account]?.[provider];
     if (!acct) return { ok: false, error: `there is no ${provider} key under the account ${account}` };
@@ -962,7 +1033,7 @@ export class ProviderStore {
   }): Promise<ProviderKeyResealResult> {
     const { provider, orgId } = p;
     const stored = this.orgs()[orgId]?.[provider];
-    if (!stored?.bound) return { ok: false, error: 'this workstation does not hold the organization key' };
+    if (!stored?.bound) return { ok: false, error: 'this computer does not hold the organization key' };
     // keyless endpoints have nothing to seal: the server shares the settings itself
     if (!stored.ciphertext) return { ok: false, error: 'this key has no secret to share' };
     if (!p.approval)
@@ -981,7 +1052,7 @@ export class ProviderStore {
       };
     }
     if (approval.orgId !== orgId || approval.provider !== provider || approval.sourceKeyId !== own)
-      return { ok: false, error: 'the approval is for another key or workstation' };
+      return { ok: false, error: 'the approval is for another key or computer' };
     if (approval.exp <= now || approval.exp > now + RESEAL_APPROVAL_MAX_MS)
       return { ok: false, error: 'the approval expired: approve the sharing again' };
     if (approval.generation !== stored.generation || (p.generation && p.generation !== stored.generation))
@@ -993,15 +1064,15 @@ export class ProviderStore {
       spkiHash = await spkiSha256(p.targetPublicKey);
       spkiKeyId = await keyIdOfSpki(p.targetPublicKey);
     } catch {
-      return { ok: false, error: 'the target workstation’s public key is not valid' };
+      return { ok: false, error: 'the target computer’s public key is not valid' };
     }
     if (
       spkiKeyId !== p.targetKeyId ||
       approval.targetKeyId !== spkiKeyId ||
       approval.targetPublicKeySha256 !== spkiHash
     )
-      return { ok: false, error: 'the target workstation’s key is not the one that was approved' };
-    if (spkiKeyId === own) return { ok: false, error: 'the target is this workstation' };
+      return { ok: false, error: 'the target computer’s key is not the one that was approved' };
+    if (spkiKeyId === own) return { ok: false, error: 'the target is this computer' };
     if (!this.approvals.claim(`reseal:${approval.nonce}`, approval.exp))
       return { ok: false, error: 'this approval was already used: approve the sharing again' };
     let plain: string;

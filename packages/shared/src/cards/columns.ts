@@ -29,14 +29,19 @@ export interface ColumnCard {
   stage: string;
   reworkRound: number;
   cardType?: string;
-  /** `awaiting_approval` / `running` while a Finalize merge is pending: such a waiting card stays in its stage column. */
+  /** `awaiting_approval` / `checking` / `running` while a Finalize merge is pending: such a waiting card stays in its stage column. */
   finalizeState?: string | null;
 }
 
-/** True while a Finalize attempt holds the card in `waiting` (waiting for the manager's approval, or running). */
+/**
+ * True while a Finalize attempt holds the card in `waiting` (waiting for the manager's approval, in the merge-check queue,
+ * or running).
+ */
 export const isFinalizeWait = (card: Pick<ColumnCard, 'status' | 'finalizeState'>): boolean =>
   card.status === 'waiting' &&
-  (card.finalizeState === 'awaiting_approval' || card.finalizeState === 'running');
+  (card.finalizeState === 'awaiting_approval' ||
+    card.finalizeState === 'checking' ||
+    card.finalizeState === 'running');
 
 /**
  * Board column of a card (section 6.5). `draft` -> Spec; `blocked` -> Blocked; `waiting` -> Test (waiting on bug);

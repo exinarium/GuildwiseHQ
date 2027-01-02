@@ -12,7 +12,7 @@ export const CHAPTERS: NarratedChapter[] = [
   {
     title: 'Chapter name under the video',
     banner: 'Short banner on screen',
-    cues: [{ id: 'c1-a', text: 'Open Backlog in the sidebar.' }],
+    cues: [{ id: 'c1-a', text: 'Open Backlog from Settings, under More pages.' }],
   },
 ];
 

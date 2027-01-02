@@ -1,0 +1,142 @@
+[
+  {
+    "path": "src/catalog/reservations.ts",
+    "line": 18,
+    "severity": "high",
+    "title": "test/reservations.test.ts never checks the expiry: the clock only moves 1 minute.",
+    "body": "1) test/reservations.test.ts never checks the expiry: the clock only moves 1 minute. Add tests that the hold is still there just before 15 minutes (e.g. +14:59) and reports 0 at +15:00 and later; today deleting the expiry check in reservations.ts:24 would not fail any test. 2) src/catalog/reservations.ts:18 stores one hold per SKU with Map.set, so a second reserve() on the same SKU (another cart) replaces the first: reserve('MUG-01',2) then reserve('MUG-01',1) reports 1, not 3, and resets the first hold's 15-minute window. Keep each reservation as its own hold (e.g. an array of {quantity, expiresAt} per SKU), have reservedQuantity sum the unexpired ones and drop expired ones, and add a test with two reservations on the same SKU that expire at different times. Expiry math itself (now + 15*60_000, >= check) is correct."
+  },
+  {
+    "path": "test/reservations.test.ts",
+    "line": null,
+    "severity": "high",
+    "title": "test/reservations.test.ts never checks the expiry: the clock only moves 1 minute.",
+    "body": "1) test/reservations.test.ts never checks the expiry: the clock only moves 1 minute. Add tests that the hold is still there just before 15 minutes (e.g. +14:59) and reports 0 at +15:00 and later; today deleting the expiry check in reservations.ts:24 would not fail any test. 2) src/catalog/reservations.ts:18 stores one hold per SKU with Map.set, so a second reserve() on the same SKU (another cart) replaces the first: reserve('MUG-01',2) then reserve('MUG-01',1) reports 1, not 3, and resets the first hold's 15-minute window. Keep each reservation as its own hold (e.g. an array of {quantity, expiresAt} per SKU), have reservedQuantity sum the unexpired ones and drop expired ones, and add a test with two reservations on the same SKU that expire at different times. Expiry math itself (now + 15*60_000, >= check) is correct."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "Tests cover the new behaviour, including the expiry",
+    "body": "Tests cover the new behaviour, including the expiry"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it",
+    "body": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it"
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "high",
+    "title": "While a customer checks out we hold the stock for their cart.",
+    "body": "While a customer checks out we hold the stock for their cart. If they leave, the hold must end after 15 minutes so the stock can be sold again.: Expiry is implemented, but holds are keyed by SKU only and reserve() overwrites: a second cart reserving the same SKU replaces the first cart's hold (quantity not summed, expiry reset), so the first cart's stock is no longer held."
+  },
+  {
+    "path": "src/catalog/reservations.ts",
+    "line": 18,
+    "severity": "high",
+    "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it: Works for one reservation per SKU, but reserve('MU",
+    "body": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it: Works for one reservation per SKU, but reserve('MUG-01',2) then reserve('MUG-01',1) reports 1 instead of 3 (src/catalog/reservations.ts:18 uses Map.set)."
+  },
+  {
+    "path": "test/reservations.test.ts",
+    "line": null,
+    "severity": "high",
+    "title": "Tests cover the new behaviour, including the expiry: test/reservations.test.ts only advances the clock 1 minute; no test",
+    "body": "Tests cover the new behaviour, including the expiry: test/reservations.test.ts only advances the clock 1 minute; no test advances to/past 15 minutes, so the expiry is untested and removing it would not fail any test."
+  },
+  {
+    "path": "src/catalog/reservations.ts",
+    "line": null,
+    "severity": "low",
+    "title": "New, self-contained module `src/catalog/reservations.ts` plus a new test file.",
+    "body": "- New, self-contained module `src/catalog/reservations.ts` plus a new test file. No existing code imports it (grep for reserv/stock in src finds only the new file). No data, migrations, auth or shared core touched."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Future risk sits with whoever wires it into checkout: the semantics chosen here (one hold per SKU, overwrite) will becom",
+    "body": "- Future risk sits with whoever wires it into checkout: the semantics chosen here (one hold per SKU, overwrite) will become the stock-availability truth."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Concurrent carts on the same SKU lose holds** (likely once used, high impact: oversell).",
+    "body": "1. **Concurrent carts on the same SKU lose holds** (likely once used, high impact: oversell). `reserve()` uses `Map.set(sku, ...)`, so cart A reserve('MUG-01', 2) then cart B reserve('MUG-01', 1) reports 1 reserved; A's 2 units are sold again. It also resets the 15-minute window for A's units."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "**Expiry regression undetected** (medium likelihood, medium impact).",
+    "body": "2. **Expiry regression undetected** (medium likelihood, medium impact). No test crosses the 15-minute boundary; the expiry check could be deleted or the constant mis-multiplied and the suite stays green."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Invalid quantities (0, negative, NaN) accepted without validation (low likelihood, low impact).",
+    "body": "3. Invalid quantities (0, negative, NaN) accepted without validation (low likelihood, low impact)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "SKU not trimmed, unlike `Catalog.findBySku` (low).",
+    "body": "4. SKU not trimmed, unlike `Catalog.findBySku` (low)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Expiry math: `now() + 15 * 60_000` ms, `>=` comparison ends the hold exactly at 15:00.",
+    "body": "- Expiry math: `now() + 15 * 60_000` ms, `>=` comparison ends the hold exactly at 15:00. Correct."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Injectable clock defaults to `Date.now`; no time-zone exposure (epoch ms).",
+    "body": "- Injectable clock defaults to `Date.now`; no time-zone exposure (epoch ms)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test file: one test, clock advanced 60 s only; would not fail if expiry were removed.",
+    "body": "- Test file: one test, clock advanced 60 s only; would not fail if expiry were removed."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Builder evidence: `node --test test/*.test.ts` 39/39 pass at a4ac84e (accepted, not rerun).",
+    "body": "- Builder evidence: `node --test test/*.test.ts` 39/39 pass at a4ac84e (accepted, not rerun)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Typecheck (`tsc --noEmit`) not in the evidence; the code is simple and likely fine.",
+    "body": "- Typecheck (`tsc --noEmit`) not in the evidence; the code is simple and likely fine."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Add tests: just before 15 min still held, at/after 15 min released; two reservations on the same SKU.",
+    "body": "- Add tests: just before 15 min still held, at/after 15 min released; two reservations on the same SKU."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Make holds accumulate per reservation (e.g.",
+    "body": "- Make holds accumulate per reservation (e.g. a list of holds per SKU, sum the unexpired ones)."
+  }
+]

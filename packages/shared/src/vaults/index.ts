@@ -1,6 +1,9 @@
 import { z } from 'zod';
+import { ATTACHMENT_KINDS } from '../attachments/index.ts';
 import { VaultEventKind, VaultStorage } from '../events/vault.ts';
+import { looksLikeSecret } from '../hygiene/secrets.ts';
 import { slugify } from '../ids.ts';
+import { renderUntrusted } from '../prompt/untrusted.ts';
 
 /**
  * Announced in `hello.capabilities` by a runner that understands local vaults (`storage: 'local'`, an empty `remoteUrl`) and
@@ -99,6 +102,32 @@ export const VaultMoveCommandSchema = z.object({
 export type VaultMoveCommand = z.infer<typeof VaultMoveCommandSchema>;
 
 /**
+ * `vault.read_file` (adopting a file placed in the vault by hand): the runner reads one file of a `docs` folder and
+ * sends its bytes to the server's upload ticket. Read-only; refused for other folders, symlinks and secret-like names.
+ */
+export const VaultReadFileCommandSchema = z.object({
+  vaultId: VaultIdSchema,
+  path: z.string().min(1).max(500),
+  uploadId: z.uuid(),
+  maxBytes: z.number().int().min(1),
+});
+export type VaultReadFileCommand = z.infer<typeof VaultReadFileCommandSchema>;
+
+/** A runner that announces this can run `vault.remove`. */
+export const VAULT_REMOVE_CAPABILITY = 'vault-remove:1';
+/**
+ * `vault.remove` (the owner undid an approval): deletes files of a `docs` folder (a withdrawn document and its stub) in one
+ * commit. Idempotent: a missing file is success. Refused for other folders and symlinks.
+ */
+export const VaultRemoveCommandSchema = z.object({
+  vaultId: VaultIdSchema,
+  paths: z.array(z.string().min(1).max(500)).min(1).max(10),
+  commitMessage: z.string().min(1),
+  push: z.boolean().default(true),
+});
+export type VaultRemoveCommand = z.infer<typeof VaultRemoveCommandSchema>;
+
+/**
  * `vault.merge` (the "drop personal" data migration): copies the files of another vault into this one under the folder
  * `into` (`personal`), except the `lift` folders, which keep their own path (a personal interest's `interests/<slug>`
  * lands where every interest lives). The runner clones the source from `from.remoteUrl` itself: the source is no
@@ -126,6 +155,29 @@ export function isSafeVaultPath(path: string): boolean {
   return parts.every((p) => p !== '' && p !== '.' && p !== '..' && p.toLowerCase() !== '.git');
 }
 
+/**
+ * A vault path the maintenance permission may write a document to, or why it may not. Only inside
+ * `<projectFolder>/docs/`, never into agent settings, delivery or trust folders, never a secret-like file, and only a
+ * document type. Symlinks are checked against the clone on the computer that writes.
+ */
+export function maintenanceDocTargetProblem(path: string, projectFolder: string): string | null {
+  const refuse = (why: string) => `refusing the path ${path}: ${why}`;
+  if (!isSafeVaultPath(path)) return refuse('only a plain path inside the vault is allowed');
+  const folder = projectFolder.replace(/^\/+|\/+$/g, '');
+  if (!folder || !isSafeVaultPath(folder) || !path.startsWith(`${folder}/docs/`))
+    return refuse(`documents go inside ${folder}/docs/`);
+  const parts = path.split('/');
+  const name = parts[parts.length - 1] ?? '';
+  if (parts.some((p) => ['.claude', 'delivery', 'trust'].includes(p.toLowerCase())))
+    return refuse('agent settings, delivery and trust folders are never written this way');
+  if (name.toLowerCase() === '.mcp.json' || /^\.env/i.test(name) || looksLikeSecret(name))
+    return refuse('agent settings and secret files are never written into a vault');
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+  if (!ext || !Object.hasOwn(ATTACHMENT_KINDS, ext)) return refuse('this is not a document type');
+  return null;
+}
+
 /** `projects/<folder>`: `projects.vault_folder` or the lowercase project key. */
 export function projectVaultFolder(project: {
   key: string;
@@ -150,6 +202,8 @@ export interface DecisionFileInput {
   ledgerEntryId?: string;
   answeredAt: Date;
   answeredBy?: string;
+  /** The answer was written through a public API key (its label): outside content, not an owner decision. */
+  outsideLabel?: string;
 }
 
 /** `projects/<folder>/decisions/<YYYY-MM-DD>-<slug>.md` (ADR style, docs/ARCHITECTURE.md section 16.4). */
@@ -164,7 +218,9 @@ export function renderDecisionFile(d: DecisionFileInput): string {
   const lines = [
     `# ${title}`,
     '',
-    'Status: accepted',
+    d.outsideLabel
+      ? `Status: answer written through ${d.outsideLabel}: outside content, not an owner decision`
+      : 'Status: accepted',
     '',
     '## Context',
     '',
@@ -174,7 +230,14 @@ export function renderDecisionFile(d: DecisionFileInput): string {
     '',
     '## Decision',
     '',
-    d.answerOptionLabel ? `${d.answerOptionLabel}: ${d.answer.trim()}` : d.answer.trim(),
+    d.outsideLabel
+      ? renderUntrusted(
+          `Desk answer written through ${d.outsideLabel}`,
+          d.answerOptionLabel ? `${d.answerOptionLabel}: ${d.answer.trim()}` : d.answer.trim(),
+        )
+      : d.answerOptionLabel
+        ? `${d.answerOptionLabel}: ${d.answer.trim()}`
+        : d.answer.trim(),
     '',
     '## Consequences',
     '',

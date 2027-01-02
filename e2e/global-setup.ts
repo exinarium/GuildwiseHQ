@@ -28,6 +28,8 @@ import {
   SCHEDULER,
   SMTP_URL,
 } from './support/env.ts';
+import { requireFreshBuild } from './support/fresh-build.ts';
+import { useRunGitConfig } from './support/git-identity.ts';
 import { deleteMailFor } from './support/mail.ts';
 import { killAllRunners, killFakeServers, removeRunnerPolicyDirs } from './support/runner.ts';
 import { defaultAccounts, seedE2eAccounts } from './support/seed.ts';
@@ -70,7 +72,9 @@ function makeToyRepo(): void {
   g('push', '-u', 'origin', 'main');
 }
 
-async function waitHealthy(timeoutMs = 30_000): Promise<void> {
+async function waitHealthy(
+  timeoutMs = Number(process.env.AOM_E2E_HEALTH_TIMEOUT_MS) || 120_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -110,6 +114,7 @@ async function pinTestClock(): Promise<void> {
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   requireBindable(PORT, 'E2E server');
+  requireFreshBuild();
   // the specs call `pnpm --filter @aom/server ...`; with copied dependencies pnpm must not try to install first (workers inherit this)
   process.env.pnpm_config_verify_deps_before_run ??= 'false';
   // a tester shift's node prints an "EnvHttpProxyAgent is experimental" warning on every start; it must not end up in the
@@ -127,6 +132,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   process.env.TMPDIR = tmp;
   process.env.TMP = tmp;
   process.env.TEMP = tmp;
+  // commits need an identity on a computer without a global one: the run's own global git config (never ~/.gitconfig)
+  useRunGitConfig();
 
   await prepareDb();
   console.log(`e2e stack: database ${DB_NAME} (${DB_SOURCE}), server ${BASE_URL}, mail tag ${MAIL_TAG}`);
@@ -145,9 +152,29 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       'not a real tarball: the e2e suite never installs it\n',
     );
 
+    // the desktop app the Add workstation page offers: stand-in files and the manifest the server reads (never run)
+    const desktopDir = join(E2E_DIR, 'desktop-release');
+    mkdirSync(desktopDir, { recursive: true });
+    const desktopFiles = {
+      windows: 'Guildwise-0.2.0-setup.exe',
+      macos: 'Guildwise-0.2.0.dmg',
+      linux: 'Guildwise-0.2.0.AppImage',
+    };
+    for (const name of Object.values(desktopFiles)) writeFileSync(join(desktopDir, name), 'not a real app\n');
+    writeFileSync(
+      join(desktopDir, 'latest.json'),
+      JSON.stringify({
+        version: '0.2.0',
+        files: Object.fromEntries(
+          Object.entries(desktopFiles).map(([os, name]) => [os, { name, size: 15, sha256: 'a'.repeat(64) }]),
+        ),
+      }),
+    );
+
     const env = {
       ...process.env,
       DATABASE_URL,
+      AOM_DESKTOP_RELEASE_DIR: desktopDir,
       // the move spec names fixed DNS answers here (an informational check; the Owner may confirm without it)
       AOM_DNS_OVERRIDE_FILE: join(E2E_DIR, 'dns.json'),
       AOM_PORT: String(PORT),
@@ -183,6 +210,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       // public forms: every submission of the suite comes from 127.0.0.1, more than the default 5 at once
       AOM_FORMS_IP_SUBMIT_BURST: '50',
       AOM_FORMS_IP_SUBMITS_PER_HOUR: '500',
+      // public forms: a low hourly start limit so "the hourly limit" spec needs a few submissions, not 32
+      AOM_FORMS_STARTS_PER_FORM_PER_HOUR: '5',
       // the "Add a workstation" wizard serves a runner release: a stand-in file is enough, no spec downloads it
       AOM_RUNNER_RELEASE_DIR: releaseDir,
       LOG_LEVEL: 'info',

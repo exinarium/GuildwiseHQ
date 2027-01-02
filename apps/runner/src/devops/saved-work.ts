@@ -1,9 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type HygieneRepoResult, looksLikeSecret, NO_COMMIT_IDENTITY_MESSAGE } from '@aom/shared';
+import {
+  type CommitAs,
+  type HygieneRepoResult,
+  looksLikeSecret,
+  NO_COMMIT_IDENTITY_MESSAGE,
+} from '@aom/shared';
 import { git } from '../git/git.ts';
-import { commitEnv, resolveCommitIdentity } from '../git/identity.ts';
+import { type BoundPostAs, commitEnv, resolveCommitIdentity } from '../git/identity.ts';
 import { pushDeleteFrom, withMergeRepo } from '../git/merge-repo.ts';
 import { addSignOff } from '../git/sign-off.ts';
 
@@ -19,9 +24,18 @@ type Saved = NonNullable<HygieneRepoResult['savedWork']>;
 /** Marks the stash entries hygiene made: "saved work 2026-10-13T10:00:00.000Z: ...". */
 export const SAVED_WORK_RE = /saved work \d{4}-\d{2}-\d{2}T/;
 
-/** The resolved commit identity (backlog #65); null when none is set anywhere: nothing is saved then. */
-async function identityEnv(cwd: string): Promise<Record<string, string> | null> {
-  const id = await resolveCommitIdentity(cwd);
+/** Whose name the stash commits carry. Absent: an older server sent no identity; git config only, as before. */
+export interface SavedWorkIdentity {
+  commitAs?: CommitAs | null;
+  postAs?: BoundPostAs | null;
+}
+
+/**
+ * The resolved commit identity (backlog #65, one rule set: git/identity.ts); null when none is set anywhere: nothing is
+ * saved then. Throws `AppIdentityError` when the repository's app cannot be used.
+ */
+async function identityEnv(cwd: string, who?: SavedWorkIdentity): Promise<Record<string, string> | null> {
+  const id = await resolveCommitIdentity(cwd, who?.commitAs, who?.postAs);
   return id ? commitEnv(id) : null;
 }
 
@@ -57,9 +71,9 @@ export async function stashCommits(
   cwd: string,
   tip: string,
   message: string,
-  opts: { log?: (cmd: string) => void; signOff?: boolean } = {},
+  opts: { log?: (cmd: string) => void; signOff?: boolean; identity?: SavedWorkIdentity } = {},
 ): Promise<{ ok: boolean; error?: string }> {
-  const env = await identityEnv(cwd);
+  const env = await identityEnv(cwd, opts.identity);
   if (!env) return { ok: false, error: NO_COMMIT_IDENTITY_MESSAGE };
   const tree = (await git(cwd, ['rev-parse', `${tip}^{tree}`])).stdout.trim();
   if (!tree) return { ok: false, error: 'could not read the commits to keep' };
@@ -84,7 +98,14 @@ export async function stashCommits(
 export async function saveCommitsStash(
   cwd: string,
   tip: string,
-  opts: { count: number; branch: string; now?: Date; log?: (cmd: string) => void; signOff?: boolean },
+  opts: {
+    count: number;
+    branch: string;
+    now?: Date;
+    log?: (cmd: string) => void;
+    signOff?: boolean;
+    identity?: SavedWorkIdentity;
+  },
 ): Promise<{ stash: string; error?: string }> {
   if (await stashKeeps(cwd, tip)) return { stash: 'an earlier saved-work stash' };
   const now = opts.now ?? new Date();
@@ -105,6 +126,7 @@ export async function migrateSavedWorkBranches(
   cwd: string,
   opts: {
     remote: boolean;
+    identity?: SavedWorkIdentity;
     log?: (cmd: string) => void;
     /** The app auth of an app repository for the remote delete (absent = plain git, as without an app). */
     auth?: { args: string[]; env: Record<string, string> };
@@ -202,7 +224,7 @@ export async function dirtyPaths(cwd: string): Promise<string[]> {
  */
 export async function saveUncommittedWork(
   cwd: string,
-  opts: { now?: Date; log?: (cmd: string) => void; signOff?: boolean } = {},
+  opts: { now?: Date; log?: (cmd: string) => void; signOff?: boolean; identity?: SavedWorkIdentity } = {},
 ): Promise<{ saved: Saved | null; error?: string }> {
   const all = await dirtyPaths(cwd);
   if (all.length === 0) return { saved: null };
@@ -217,7 +239,7 @@ export async function saveUncommittedWork(
   );
   const untracked = files.filter((f) => untrackedAll.has(f));
   const tracked = files.filter((f) => !untrackedAll.has(f));
-  const ident = await identityEnv(cwd);
+  const ident = await identityEnv(cwd, opts.identity);
   if (!ident) return { saved: null, error: NO_COMMIT_IDENTITY_MESSAGE };
   const dir = await mkdtemp(join(tmpdir(), 'saved-'));
   const env = { GIT_INDEX_FILE: join(dir, 'index'), ...ident };

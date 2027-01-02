@@ -13,6 +13,7 @@ import { confineAny } from '../fs-safe.ts';
 import type { GitAuth } from '../git/worktrees.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { agentTmpRoot, type Sandbox } from '../sandbox/sandbox.ts';
+import { type BenchmarkKeep, liveBenchmarkLeases } from './benchmark-lease.ts';
 import { createReviewCheckout, removeRunDir } from './review-checkout.ts';
 import type { ReviewerTokenStore } from './reviewer-tokens.ts';
 import type { NeutralisedLink } from './symlink-guard.ts';
@@ -115,23 +116,26 @@ export async function disposeReviewerRun(run: ReviewerRun): Promise<void> {
 
 /**
  * Removes every `reviews/<id>` folder and every `aom-r-*` tmp dir that no live run owns (a crash or a restart left it).
+ * A run named in a live review benchmark's lease (another process, see benchmark-lease.ts) is kept too.
  * Returns how many it removed.
  */
 export async function sweepReviewRuns(
   paths: RunnerPaths,
   liveRunIds: Iterable<string> = [],
+  leases: () => Pick<BenchmarkKeep, 'runIds'> = () => liveBenchmarkLeases(paths),
 ): Promise<number> {
-  const keep = new Set([...live, ...liveRunIds]);
+  // list both folders FIRST, read the leases AFTER: a benchmark names a run in its lease before creating its folders
+  const runs = existsSync(paths.reviews) ? await readdir(paths.reviews).catch(() => [] as string[]) : [];
+  const tmps = await readdir(agentTmpRoot()).catch(() => [] as string[]);
+  const keep = new Set([...live, ...liveRunIds, ...leases().runIds]);
   const keepTmp = new Set([...keep].map(tmpName));
   let removed = 0;
-  if (existsSync(paths.reviews)) {
-    for (const name of await readdir(paths.reviews).catch(() => [])) {
-      if (keep.has(name)) continue;
-      await removeRunDir(join(paths.reviews, name));
-      removed++;
-    }
+  for (const name of runs) {
+    if (keep.has(name)) continue;
+    await removeRunDir(join(paths.reviews, name));
+    removed++;
   }
-  for (const name of await readdir(agentTmpRoot()).catch(() => [])) {
+  for (const name of tmps) {
     if (!/^aom-r-[0-9a-f]{10}$/.test(name) || keepTmp.has(name)) continue;
     await removeRunDir(`${agentTmpRoot()}/${name}`);
     removed++;

@@ -95,9 +95,12 @@ export async function evaluateSizeStatuses(
   }));
   const recorded = new Map(
     (
-      await rows(tx, 'SELECT id, change_id FROM pr_reviews WHERE project_repo_id=$1 AND closed_at IS NULL', [
-        repoId,
-      ])
+      await rows(
+        tx,
+        `SELECT id, change_id FROM pr_reviews
+          WHERE project_repo_id=$1 AND closed_at IS NULL AND subject_kind='pull_request'`,
+        [repoId],
+      )
     ).map((r) => [r.change_id as string, r.id as string]),
   );
   const existing = new Map(
@@ -386,7 +389,7 @@ export async function applyCommitStatusResult(
       return;
     }
     const code = r && !r.ok ? r.code : 'error';
-    const text = (r && !r.ok ? r.error : (error ?? 'the workstation did not answer properly')).slice(0, 400);
+    const text = (r && !r.ok ? r.error : (error ?? 'the computer did not answer properly')).slice(0, 400);
     await exec(
       tx,
       `UPDATE pr_size_statuses SET post_state='failed', error_code=$2, error=$3, retryable=$4, updated_at=$5

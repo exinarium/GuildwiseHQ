@@ -55,7 +55,7 @@ export function RunnerReleaseCopy({
           onChange={(e) => set({ runnerRelease: { ...rr, on: e.target.checked } })}
           data-testid="runner-release-copy"
         />
-        <span>Copy the signed runner release into the build context</span>
+        <span>Copy the signed Guildwise app release into the build context</span>
       </label>
       {why ? (
         <p className="text-sm text-fg-muted" data-testid="runner-release-unavailable">

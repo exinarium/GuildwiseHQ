@@ -1,13 +1,17 @@
+import { withCeoName } from '@aom/shared';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useMe } from '../../api/queries/auth.ts';
 import { useSetTour } from '../../api/queries/tour.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
+import { BRAND } from '../../brand.ts';
 import { helpBase, helpPath } from '../../help/articles.ts';
 import { useOrgTerms } from '../../lib/terms.ts';
-import { type TourStep, tourRoleOf, tourSteps, WORKSTATION_OFFER } from '../../lib/tour.ts';
+import { stepUnavailable, type TourStep, tourRoleOf, tourSteps, WORKSTATION_OFFER } from '../../lib/tour.ts';
 import { videoForNav } from '../../lib/videos.ts';
+import { anyWindowOpen, useAnyWindowOpen } from '../../lib/windows.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Button } from '../ui.tsx';
 import { type TourApi, TourContext } from './TourContext.tsx';
 import { TourVideo } from './TourVideo.tsx';
@@ -19,6 +23,39 @@ const EDGE = 12;
 const CARD_W = 360;
 /** How long a step waits for its element before it is skipped (the drawer slides in, a page renders). */
 export const TOUR_TARGET_GRACE_MS = 1000;
+/**
+ * How long the screen must stay clear (not held, no window open) before the tour opens on its own or offers to
+ * continue: a window the page opens at once (the add-a-computer window) mounts its portal a render later.
+ */
+export const TOUR_SETTLE_MS = 400;
+
+/**
+ * Set in this tab while the tour runs (value: the user id), removed when it ends. It survives a reload but not a new
+ * tab or a new sign-in elsewhere, which is how a reload in the middle of the tour is told apart from a new login.
+ */
+export const TOUR_RUNNING_KEY = `${BRAND.storagePrefix}-tour-running`;
+
+const readRunning = (): string | null => {
+  try {
+    return sessionStorage.getItem(TOUR_RUNNING_KEY);
+  } catch {
+    return null;
+  }
+};
+const markRunning = (userId: string) => {
+  try {
+    sessionStorage.setItem(TOUR_RUNNING_KEY, userId);
+  } catch {
+    // storage blocked: there is simply no continue offer after a reload
+  }
+};
+const clearRunning = () => {
+  try {
+    sessionStorage.removeItem(TOUR_RUNNING_KEY);
+  } catch {
+    // storage blocked
+  }
+};
 
 interface Box {
   left: number;
@@ -120,6 +157,7 @@ function Card({
   onOffer: () => void;
   onRead: () => void;
 }) {
+  const ceoName = useCeoName();
   const ref = useRef<HTMLDivElement>(null);
   const t = useOrgTerms();
   const base = helpBase(useLocation().pathname);
@@ -143,6 +181,7 @@ function Card({
     <RadixDialog.Content
       ref={ref}
       data-testid="tour"
+      data-tour-ui=""
       data-step={step.id}
       aria-labelledby="tour-title"
       aria-describedby="tour-body"
@@ -190,10 +229,10 @@ function Card({
       </div>
       <div aria-live="polite" className="flex flex-col gap-1.5">
         <RadixDialog.Title id="tour-title" data-testid="tour-title" className="text-lg font-semibold text-fg">
-          {step.id === 'vaults' ? t.vaultsPage : t.reword(step.title)}
+          {step.id === 'vaults' ? t.vaultsPage : withCeoName(t.reword(step.title), ceoName)}
         </RadixDialog.Title>
         <RadixDialog.Description id="tour-body" className="text-base text-muted">
-          {t.reword(step.body)}
+          {withCeoName(t.reword(step.body), ceoName)}
           {last && offer && ` ${t.reword(WORKSTATION_OFFER.text)}`}
         </RadixDialog.Description>
         {step.video && <TourVideo onShown={setVideoShown} />}
@@ -248,17 +287,66 @@ function Card({
   );
 }
 
+/** After a reload in the middle of the tour: carry on at the saved step, or stop (stored as skipped). */
+function ContinueOffer({
+  step,
+  total,
+  onContinue,
+  onStop,
+}: {
+  /** The saved step, 1-based. */
+  step: number;
+  total: number;
+  onContinue: () => void;
+  onStop: () => void;
+}) {
+  const t = useOrgTerms();
+  return (
+    <RadixDialog.Content
+      data-testid="tour-continue-offer"
+      data-tour-ui=""
+      aria-labelledby="tour-continue-title"
+      aria-describedby="tour-continue-body"
+      onInteractOutside={(e) => e.preventDefault()}
+      onEscapeKeyDown={(e) => {
+        e.preventDefault();
+        onStop();
+      }}
+      className="fixed top-1/2 left-1/2 z-[81] flex w-[min(360px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-dialog border border-line bg-surface p-4 text-fg shadow-lg outline-none sm:p-5"
+    >
+      <RadixDialog.Title id="tour-continue-title" className="text-lg font-semibold text-fg">
+        Continue the tour?
+      </RadixDialog.Title>
+      <RadixDialog.Description id="tour-continue-body" className="text-base text-muted">
+        {t.reword(`You were at step ${step} of ${total}.`)}
+      </RadixDialog.Description>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+        <Button variant="secondary" onClick={onStop} data-testid="tour-stop" className="max-sm:w-full">
+          Stop
+        </Button>
+        <Button variant="primary" onClick={onContinue} data-testid="tour-continue" className="max-sm:w-full">
+          Continue
+        </Button>
+      </div>
+    </RadixDialog.Content>
+  );
+}
+
 /**
  * The first-login tour: a spotlight on the real elements of the screen, one step at a time, with Next, Back and Skip.
  * Where the user is in it is kept on the server (`me.user.tour`), so it does not come back on another device and a
  * skipped or interrupted tour can be resumed from Help. `onDrawer` opens the menu drawer on a phone for the steps that
  * point into the sidebar.
+ *
+ * It opens on its own once, the first time the person is on the normal menu: not while `hold` (setup is still the next
+ * step) and not while a window is open. A reload in the middle of it offers to continue at the saved step.
  */
 export function TourProvider({
   navIds,
   mobile,
   onDrawer,
   onActive,
+  hold = false,
   children,
 }: {
   /** The sidebar entries this user has (a role-limited or switched-off page is not in the tour either). */
@@ -267,6 +355,11 @@ export function TourProvider({
   onDrawer?: (open: boolean) => void;
   /** Told when the tour opens or closes (the drawer lets go of its focus trap while it runs). */
   onActive?: (active: boolean) => void;
+  /**
+   * Do not open the first-login tour (or the offer to continue it) yet: setup is still the next step, or the screen is
+   * a setup page. The tour opens, and is recorded as started, on the first normal screen.
+   */
+  hold?: boolean;
   children?: ReactNode;
 }) {
   const me = useMe();
@@ -281,34 +374,81 @@ export function TourProvider({
   // biome-ignore lint/correctness/useExhaustiveDependencies: navKey is navIds by value
   const steps = useMemo(() => (role ? tourSteps(role, navIds) : []), [role, navKey]);
   const total = steps.length;
+  /** Steps that cannot be shown now (the hidden video): they keep their place in the list but are always skipped. */
+  const unavailable = useMemo(() => new Set(steps.filter(stepUnavailable).map((s) => s.id)), [steps]);
+  /** The first step at or after `i` that can be shown, or -1 (the list never changes, so saved steps stay valid). */
+  const shownFrom = (i: number): number => {
+    for (let j = Math.max(i, 0); j < total; j++) if (!unavailable.has((steps[j] as TourStep).id)) return j;
+    return -1;
+  };
   const [active, setActive] = useState(false);
   const [index, setIndex] = useState(0);
   /** Steps whose element is not on the page (a feature this server does not have): skipped, and not counted. */
-  const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set());
+  const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set(unavailable));
   /** The way the tour last moved, so a skipped step is passed in the same direction. */
   const direction = useRef<1 | -1>(1);
   const auto = useRef(false);
   const saved = me.data?.user.tour;
+  const userId = me.data?.user.id;
+  /** The offer to continue after a reload: not due, waiting for a clear screen, or on screen. */
+  const [offer, setOffer] = useState<'none' | 'pending' | 'shown'>('none');
+  const offerDecided = useRef(false);
 
   const persist = useCallback(
     (status: 'in_progress' | 'completed' | 'dismissed', step: number) => save.mutate({ status, step }),
     [save],
   );
 
-  // First visit only: open it once. It is recorded as started at once, so a later login (after the tab was closed
-  // mid-tour, say) does not show it again; an unfinished tour is resumed from Help.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once per load, when the saved state arrives
+  // Once per load, when the saved state arrives: was the tour running in this tab before a reload? Then offer to
+  // continue it. A marker left over from a tour that has ended since, or from another user, is dropped.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: decided once, when the saved state and user arrive
   useEffect(() => {
-    if (auto.current || !saved || total === 0) return;
-    if (saved.status === 'new') {
+    if (offerDecided.current || !saved || !userId) return;
+    offerDecided.current = true;
+    const marker = readRunning();
+    if (marker === null) return;
+    if (marker === userId && saved.status === 'in_progress' && !active) setOffer('pending');
+    else clearRunning();
+  }, [saved, userId]);
+
+  // The tour (or the offer) waits while the screen is not the normal menu: held, or a window is open.
+  const waitingForAuto = !auto.current && saved?.status === 'new';
+  const windowOpen = useAnyWindowOpen(!active && (waitingForAuto || offer === 'pending'));
+  const clear = !hold && !windowOpen && !!saved && total > 0;
+
+  // First visit only: open it once, on a clear screen that stayed clear for a moment. It is recorded as started at
+  // once, so a later login (after the tab was closed mid-tour, say) does not show it again; an unfinished tour is
+  // resumed from Help, or continued after a reload of this tab.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: persist is a new function every render; re-arm on the gate only
+  useEffect(() => {
+    if (auto.current || active || !clear || saved?.status !== 'new') return;
+    const timer = setTimeout(() => {
+      if (anyWindowOpen()) return; // the window watcher takes over and re-arms this once it closes
+      const first = shownFrom(0);
+      if (first < 0) return;
       auto.current = true;
-      setMissing(new Set());
+      setMissing(new Set(unavailable));
       direction.current = 1;
-      setIndex(0);
+      setIndex(first);
       setActive(true);
-      persist('in_progress', 0);
-    }
-  }, [saved?.status, total]);
+      persist('in_progress', first);
+    }, TOUR_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [clear, active, saved?.status]);
+
+  // The continue offer waits for the same clear screen.
+  useEffect(() => {
+    if (offer !== 'pending' || active || !clear) return;
+    const timer = setTimeout(() => {
+      if (!anyWindowOpen()) setOffer('shown');
+    }, TOUR_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [offer, active, clear]);
+
+  // While the tour runs, this tab remembers it, so a reload can offer to continue. Never cleared on unmount.
+  useEffect(() => {
+    if (active && userId) markRunning(userId);
+  }, [active, userId]);
 
   const step = steps[Math.min(index, total - 1)];
   useEffect(() => {
@@ -327,6 +467,7 @@ export function TourProvider({
   };
   const close = (status: 'completed' | 'dismissed', at: number) => {
     setActive(false);
+    clearRunning();
     persist(status, at);
   };
   /** The next step from `from` in direction `d` that is not skipped, or -1. */
@@ -360,34 +501,64 @@ export function TourProvider({
   const nextIndex = nextFrom(at, 1);
   const backIndex = nextFrom(at, -1);
 
+  /** Where a resumed tour opens: the saved step, or the first shown one after it. */
+  const resumeAt = shownFrom(Math.min(saved?.step ?? 0, total - 1));
+  const resume = () => {
+    if (resumeAt < 0) return;
+    setOffer('none');
+    setMissing(new Set(unavailable));
+    direction.current = 1;
+    setIndex(resumeAt);
+    setActive(true);
+    persist('in_progress', resumeAt);
+  };
+  /** The step counter as the card shows it: steps that cannot be shown are left out. */
+  const countedBefore = (i: number) => steps.slice(0, i).filter((s) => !unavailable.has(s.id)).length;
+  const countedTotal = total - unavailable.size;
+
   const api: TourApi = {
     available: hasTour,
     active,
+    offering: offer !== 'none' && total > 0,
     status: saved?.status ?? 'completed',
-    step: saved?.step ?? 0,
-    total,
+    step: resumeAt < 0 ? 0 : countedBefore(resumeAt),
+    total: countedTotal,
     start: () => {
-      if (total === 0) return;
-      setMissing(new Set());
+      const first = shownFrom(0);
+      if (first < 0) return;
+      setOffer('none');
+      setMissing(new Set(unavailable));
       direction.current = 1;
-      setIndex(0);
+      setIndex(first);
       setActive(true);
-      persist('in_progress', 0);
+      persist('in_progress', first);
     },
-    resume: () => {
-      if (total === 0) return;
-      const from = Math.min(saved?.step ?? 0, total - 1);
-      setMissing(new Set());
-      direction.current = 1;
-      setIndex(from);
-      setActive(true);
-      persist('in_progress', from);
-    },
+    resume,
   };
 
   return (
     <TourContext.Provider value={api}>
       {children}
+      {offer === 'shown' && resumeAt >= 0 && (
+        <RadixDialog.Root open>
+          <RadixDialog.Portal>
+            <RadixDialog.Overlay
+              data-testid="tour-continue-backdrop"
+              className="fixed inset-0 z-80 bg-overlay"
+            />
+            <ContinueOffer
+              step={countedBefore(resumeAt) + 1}
+              total={countedTotal}
+              onContinue={resume}
+              onStop={() => {
+                setOffer('none');
+                clearRunning();
+                persist('dismissed', saved?.step ?? 0);
+              }}
+            />
+          </RadixDialog.Portal>
+        </RadixDialog.Root>
+      )}
       {step && (
         <RadixDialog.Root open={active}>
           <RadixDialog.Portal>

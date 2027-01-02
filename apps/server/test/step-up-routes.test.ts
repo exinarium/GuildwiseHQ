@@ -288,7 +288,7 @@ describe('follow-up: privilege and secret writes', () => {
     expect((await resolve(approveId, 'approved')).body?.error?.code).not.toBe('step_up_required');
   });
 
-  it('the one-tap approve link asks for the step-up before it spends the token', async () => {
+  it('the one-tap approve link asks for the step-up before it spends the token, then refuses a step-up approval: that is decided on the Desk', async () => {
     const { issueDeskActionToken } = await import('../src/push/desk-actions.ts');
     const id = await deskItem('platform_grant_request');
     const token = await issueDeskActionToken(w.t.app.ctx, {
@@ -297,15 +297,56 @@ describe('follow-up: privilege and secret writes', () => {
       deskItemId: id,
       action: 'approve',
     });
+    const used = async () =>
+      (await q('SELECT used_at FROM desk_action_tokens WHERE desk_item_id=$1', [id]))[0]?.used_at;
+    const status = async () => (await q('SELECT status FROM desk_items WHERE id=$1', [id]))[0]?.status;
     await stale(w.owner.id);
     const apply = () => w.t.req('POST', `/api/m/desk/${token}/apply`, { cookie: w.owner.cookie });
+
+    // stale: the step-up is asked first and the link is not spent
     const before = await apply();
     expect(before.status, JSON.stringify(before.body)).toBe(403);
     expect(before.body.error.code).toBe('step_up_required');
+    expect(await used()).toBeNull();
+
+    // fresh: an approval that needs a step-up is never taken from a notification link; refused, spent, audited,
+    // and the item is left open
     await ok(w.t.req('POST', '/api/auth/step-up', { cookie: w.owner.cookie, body: { password: PASSWORD } }));
     const after = await apply();
-    expect(after.status, JSON.stringify(after.body)).toBe(200);
-    expect(after.body.outcome).toBe('approved');
+    expect(after.status, JSON.stringify(after.body)).toBe(403);
+    expect(after.body.error.code).toBe('passkey_level');
+    expect(await status()).toBe('open');
+    expect(await used()).not.toBeNull();
+    const audit = await q(
+      `SELECT payload FROM events WHERE type='DeskNotificationActionTaken' AND payload->>'deskItemId'=$1`,
+      [id],
+    );
+    expect(audit.at(-1)?.payload).toMatchObject({ outcome: 'refused', reason: 'passkey_level' });
+    // a refused tap cannot be replayed
+    const replay = await apply();
+    expect(replay.status, JSON.stringify(replay.body)).toBe(409);
+    expect(replay.body.error.code).toBe('link_used');
+
+    // the same approval, same person, same fresh step-up, on the Desk: approved
+    const desk = await resolve(id, 'approved');
+    expect(desk.status, JSON.stringify(desk.body)).toBe(200);
+    expect(await status()).not.toBe('open');
+  });
+
+  it('a one-tap approve link of a routine approval applies without a step-up', async () => {
+    const { issueDeskActionToken } = await import('../src/push/desk-actions.ts');
+    const id = await deskItem('taste_rule');
+    const token = await issueDeskActionToken(w.t.app.ctx, {
+      orgId: w.owner.id,
+      userId: w.owner.id,
+      deskItemId: id,
+      action: 'approve',
+    });
+    await stale(w.owner.id);
+    const r = await w.t.req('POST', `/api/m/desk/${token}/apply`, { cookie: w.owner.cookie });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.outcome).toBe('approved');
+    expect((await q('SELECT status FROM desk_items WHERE id=$1', [id]))[0]?.status).not.toBe('open');
   });
 
   it('TikTok connect is a write: a stale super admin gets step_up_required {totp}', async () => {

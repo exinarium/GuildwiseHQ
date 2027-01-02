@@ -4,6 +4,7 @@ import { detectLoops } from '../src/ceo/detectors.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { pipeline } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
 /** Question shifts the runner refused (outcome 'rejected', no agent ran) do not count toward the question loop. */
@@ -44,7 +45,7 @@ const ask = (shiftId: string, over: Record<string, unknown> = {}) =>
   p.report(r, shiftId, {
     kind: 'question',
     text: 'Should the retry delay be 5 seconds or 10 seconds?',
-    options: [],
+    ...twoOptions(),
     doing: 'writing the retry loop',
     blocking: true,
     ...over,

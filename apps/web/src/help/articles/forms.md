@@ -46,10 +46,18 @@ In the form settings choose a PNG, JPEG or WebP image of up to 512 KB. It is sho
 
 A saved form has a **Share** tab (Owners and Admins). **Publish** gives the form a public address (`/f/` and a long random id) with a QR code of exactly that address, to download as PNG or SVG. Publishing needs a storage connection for the answers and for every file field. **Unpublish** closes the address: it then says "This form is not available". **Create a new link** replaces the address for good; old addresses and printed QR codes stop working. **Publish changes** moves the address to the newest saved version.
 
+## When someone fills in this form {#starts}
+
+On the **Share** tab choose what a filled-in public form does: **Only keep the answers** (the default, also for every form that existed before), **Start a journey** or **Start a workflow** (one card in the chosen project). Only an Owner or Admin who owns the project of that journey or workflow can set or change it. Each filled-in form starts exactly one run or card, also when the browser sends it twice or the answers arrive later after your computer was offline. When the journey's first step waits for this same form, that step is done at once with these answers: nobody gets a task to send a link. The run or card is named after the form, a number and the date, never after an answer, and links to the submission. It starts with the rights of the member who set it, checked at that moment. A personal link never starts anything.
+
+There is a limit of starts per form per hour. Past it, or when the member who set it may no longer start it, or the journey or workflow is off, the answers are kept, nothing starts, and the Desk shows one notice per form and reason. **Start them now** or **Discard** on the Share tab. The person who fills in the form sees only the thank-you text, never the state of the journey.
+
+A card made by a form gets only a name. The agents who work on it cannot read the answers, so open the card and write on it what has to be done. On a run or a card, **See where the answers are** opens the form's Share tab at that submission.
+
 ## Personal links {#personal-links}
 
 Under **Personal links** create a link for one client or record: type a reference (use a client number, not a name) and choose 7 to 90 days. The link works once, can be revoked, and carries no personal data. **Submissions** shows each submission's status and times, never the answers: those are in your own storage.
 
-## When your workstation is offline {#offline}
+## When your computer is offline {#offline}
 
-The public form shows an email box and sends nothing but the address. When the workstation has been back for 30 seconds the client gets one email with a secure, single-use link, and your desk gets one notice per case with **Resend link**. Resend link, Show email and Cancel are for Owners and Admins. If the secure link cannot be emailed to a journey client, open the journey and press **Send a new link** on the waiting step, then pass the new link on to the client.
+The public form shows an email box and sends nothing but the address. When the computer has been back for 30 seconds the client gets one email with a secure, single-use link, and your desk gets one notice per case with **Resend link**. Resend link, Show email and Cancel are for Owners and Admins. If the secure link cannot be emailed to a journey client, open the journey and press **Send a new link** on the waiting step, then pass the new link on to the client.

@@ -112,8 +112,28 @@ start-up before the repository scan. Non-empty files are never removed.
    runner up from Windows login, add a Task Scheduler task "At log on" that runs
    `wsl.exe -d Ubuntu -- sleep infinity`.
 
-`guildwise-runner doctor` prints the sandbox state and, on native Windows, these steps again. The Workstations page shows an
+`guildwise-runner doctor` prints the sandbox state and, on native Windows, these steps again. The Computers page shows an
 amber warning for any workstation whose runtime reports `unsandboxed`, and why when it reports `unavailable`.
+
+### Office work only (native Windows, no WSL)
+
+A Windows PC that cannot run WSL2 (no administrator rights, or virtualization off) can run the runner natively in
+office mode: `"mode": "office"` in `config.json`, with `"officeReason"` one of `no_admin`, `virtualization_off` or
+`linux_feature_failed`. This is not the unsandboxed option below: in office mode **no Claude Code runs at all**.
+
+- `buildAdapters` builds only the `direct-model` runtime (the API-key, model-only runtime). No coding CLI (Claude Code,
+  Codex, Gemini CLI, opencode), no mock and no sandbox is built, even when those binaries are on PATH. Agents there
+  have no file, edit or shell tool by construction.
+- The hello announces the `office-only` capability and no `runs:*` capabilities. The server records the workstation as
+  `mode: office` (also sent at pairing as `mode`/`officeReason`, accepted only from a `win32` platform), hires no
+  DevOps engineer for it, refuses code roles and the coding runtimes there with `409 office_only_workstation`, and the
+  dispatcher gives it only cards with no repository, no environment and no required capability.
+- The provider key is stored by the runner on the PC only (its provider store); it never goes to the server.
+- Upgrade: run setup again in full mode once WSL2 works. The Windows installer asks the office runner for its pairing
+  (`aom-runner pairing-proof --server <url> --out <file>`, a file only this Windows user can read; the token is never on
+  a command line) and the Linux runner pairs with it (`pair --previous-file <file>`, which deletes the file once read).
+  So the SAME workstation is re-linked, with its agents, and the office runner forgets its pairing. The hello without
+  `office-only` then sets the workstation back to `full` and hires its DevOps engineer.
 
 ### Native Windows (unsandboxed, not recommended)
 
@@ -237,6 +257,8 @@ launchctl list | grep aom.runner      # check status
 
 ## Updates
 
+The Guildwise desktop app does not update the runner: the runner keeps its own updater (signed manifest, idle wait, probation and rollback, the pin and the platform pause), whether it was installed by the app or the terminal installer. The app updates only itself, from its own signed `desktop-manifest.json`, and shows the runner's version.
+
 A runner installed by the guided installer updates itself. The updater lives in `apps/runner/src/update/` and is owned by the `start` process (one per machine, however many pairings it holds).
 
 **The cycle.** A random 1 to 10 minutes after start, then every 24 hours (plus or minus 10%), the runner reads `GET /api/runner/release` of the first pairing's server: `{ version, sha256, size, url, autoUpdatePaused }`. The archive is one portable `.tgz` for every platform and architecture, so there is no per-platform URL. Versions are compared with semver rules (`0.1.10` is newer than `0.1.9`; a pre-release is older than its release). When the server's version is newer, **or it is the same version as a newer signed build of it** (see "Same-version rebuilds" below):
@@ -269,7 +291,7 @@ The `current` switch is atomic: a new symlink is created next to it and renamed 
 - *The new version runs but does not connect.* When the deadline passes, the in-process watchdog first checks that the server answers HTTP at all; if it does, `current` is switched back to `previous`, `update-failed` is written and the runner restarts. If the server is down it keeps waiting (an outage is not the update's fault).
 - *The new version cannot even start (crash loop).* The `guildwise-runner` launcher script of the new version checks, on `guildwise-runner start`, whether it is the version named in `update-pending` and the deadline has passed; if so it switches `current` back, writes `update-failed` and runs the previous version instead.
 
-After a rollback the failed build is not tried again on this machine (`update-failed` names its version and sha256); a newer release is, and so is a newer build of the same version. An `update-failed` written by an older launcher has no sha256 and blocks the whole version, as before. The Workstations page then shows "Update rolled back".
+After a rollback the failed build is not tried again on this machine (`update-failed` names its version and sha256); a newer release is, and so is a newer build of the same version. An `update-failed` written by an older launcher has no sha256 and blocks the whole version, as before. The Computers page then shows "Update rolled back".
 
 **Same-version rebuilds (1.10.3).** The version only moves when `RUNNER_VERSION` is raised, but every packaging run builds a new tarball: a UAT auto-deploy rebuilds the runner at the same version. So `scripts/runner-manifest.mjs` puts a `buildStamp` (the packaging time, UTC epoch milliseconds, taken by the script itself; it needs no argument) into the manifest, and the signature covers it. The runner treats an offer of **the same version** as an update only when all of these hold:
 
@@ -285,9 +307,9 @@ The running build lives in `<version>/`, so a rebuild is never unpacked there. I
 
 **Not managed.** The runner does not update itself when it is not running from `<root>/<version>/aom-runner` with `<root>/current` pointing at it (a source checkout, a hand-copied folder), when it was not started by a service manager (nothing would restart it) or under `--mock`. It then reports `unmanaged`.
 
-**Reporting.** The runner sends its build in `hello` (`build: { sha8, stamp? }`, the first 8 hex of the tarball's sha256 and the manifest's `buildStamp`; absent for a runner outside the installer layout or older than 1.10.3). The server keeps it on the workstation and the Workstations page shows `runner 1.10.2 (build a1b2c3d4)`; a runner that sends no build shows the version only. The runner sends `runner.update` `{ state, latestVersion, lastCheckedAt, detail }` after each `welcome` and whenever the state changes; the server stores it on the workstation (`runner_update`) and the Workstations page shows it next to the runner version. States: `up_to_date`, `pending`, `updating`, `failed`, `rolled_back`, `paused`, `unmanaged`.
+**Reporting.** The runner sends its build in `hello` (`build: { sha8, stamp? }`, the first 8 hex of the tarball's sha256 and the manifest's `buildStamp`; absent for a runner outside the installer layout or older than 1.10.3). The server keeps it on the workstation and the Computers page shows `runner 1.10.2 (build a1b2c3d4)`; a runner that sends no build shows the version only. The runner sends `runner.update` `{ state, latestVersion, lastCheckedAt, detail }` after each `welcome` and whenever the state changes; the server stores it on the workstation (`runner_update`) and the Computers page shows it next to the runner version. States: `up_to_date`, `pending`, `updating`, `failed`, `rolled_back`, `paused`, `unmanaged`.
 
-**Check for updates now.** The Workstations page has a **Check for updates** button next to the runner version. It sends the `runner.update.check` command (capability `update-check:1`, runner 0.1.34+) through any pairing; the `start` process calls `Updater.checkNow()`, which runs the same check as the timer and so the same pipeline (download, verify, wait for idle, switch). It only skips the timer: it never restarts a busy runner, the pause switch and `AOM_RUNNER_AUTO_UPDATE=0` still apply, and a check or download already in progress is joined, not repeated. The command's result is `{ outcome, version, detail }` with `outcome` one of `up_to_date`, `update_found` (downloaded or downloading, installs when idle), `paused`, `disabled` (switched off or not an installer-managed install) or `failed`; the runner logs one INFO line (`update check on request: ...`). The server accepts one request a minute per workstation, only while the runner is connected, and stores the answer on the workstation (`runner_update_check`).
+**Check for updates now.** The Computers page has a **Check for updates** button next to the runner version. It sends the `runner.update.check` command (capability `update-check:1`, runner 0.1.34+) through any pairing; the `start` process calls `Updater.checkNow()`, which runs the same check as the timer and so the same pipeline (download, verify, wait for idle, switch). It only skips the timer: it never restarts a busy runner, the pause switch and `AOM_RUNNER_AUTO_UPDATE=0` still apply, and a check or download already in progress is joined, not repeated. The command's result is `{ outcome, version, detail }` with `outcome` one of `up_to_date`, `update_found` (downloaded or downloading, installs when idle), `paused`, `disabled` (switched off or not an installer-managed install) or `failed`; the runner logs one INFO line (`update check on request: ...`). The server accepts one request a minute per workstation, only while the runner is connected, and stores the answer on the workstation (`runner_update_check`).
 
 **Releasing.** The version is `RUNNER_VERSION` in `apps/runner/src/version.ts`, and nothing is "newer" until it is raised: the Ship release item raises it in the release commit when files under `apps/runner/` changed since the last tag (`release.ship`); otherwise bump it by hand. Then run `pnpm package:runner`, publish `release/aom-runner-<version>.tgz` to the server's release directory (`AOM_RUNNER_RELEASE_DIR`). Runners pick it up within a day. Packaging the same version again also reaches them: every build gets a new `buildStamp` and (the tarball is not reproducible) a new sha256, so a UAT deploy that rebuilds the runner restarts each UAT runner once, no version bump needed. Pause updates first if you are unsure about a release.
 
@@ -318,11 +340,29 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
 - **Who decides:** the server sets `ceoMode` (`owner` or `order`) on `chat.start`. The runner honours it only for the CEO agent, only
   with the opt-in, and (order turns) only when the order carries the Owner's mark and its text hashes to `versionHash`. Shifts
   (wakes) never get this profile, whatever their payload says.
+- **Profile report (GWP-729):** for every CEO owner turn the runner sends `chat.profile {chatId, threadId, profile:
+  full|restricted}` once it has chosen the profile and before the turn's first tool can run (best effort, never awaited,
+  only to a server that announced `chat-profile:1`). A web turn without a local action runs restricted and says so; the
+  server can then retry it once after a dropped connection (docs/design/ceo-front-door.md section 5, "Cut-off turns"). A
+  turn reported `full`, or with no report in time, is never retried automatically.
 - **The profile:** `claude -p ... --setting-sources user,project,local --permission-mode auto --permission-prompt-tool
   mcp__aom_permission__ask --allowedTools "Bash(aom:*)" --append-system-prompt-file <turn>/ceo-brief.md --settings <turn>/floor.json`.
   Your real `~/.claude`, your home directory and no Guildwise sandbox. The working directory is fixed per conversation
-  (`ceo.settings.ownerTurn.cwd`, default your home) so `--resume` works. The turn directory `<data dir>/ceo-turns/<chat id>/` is
-  removed afterwards.
+  (`ceo.settings.ownerTurn.cwd`, default your home) so `--resume` works. The turn directory `<data dir>/ceo-turns/<chat id>/`
+  (brief, floor, guard files, `aom-permission.json` with the turn's token) is removed afterwards.
+- **Resume per conversation:** an owner turn keeps its Claude config dir and working folder per conversation in
+  `<data dir>/ceo-conversations/<agent id>/<thread id>/{config,work}` (0700). The next full-power turn of the same thread
+  resumes the earlier session there (log: `full-power turn resumes session <id> of conversation <thread>`), so the model sees the
+  earlier turns. Only the transcript is kept: every turn still gets a new token, floor, guard state and brief in its own turn
+  directory, full power is checked again, `config/` is reset to the one transcript and `work/` is emptied. Every folder in the
+  kept dir is forced to 0700 and every file (the transcript) to 0600 at the start and the end of each turn, and a symlink inside
+  is removed; full-power turns do not run on native Windows (WSL2 only), so no Windows ACL is involved. The kept dir is removed
+  when the CEO's first full-power turn of another thread runs (New chat), when a CEO turn runs restricted (full power off, on any
+  runtime), and by
+  a sweep at runner start and every hour (idle more than 24 hours, or not the CEO's newest conversation); at start the sweep also
+  removes leftover turn directories. A missing or broken dir, an unknown session or a resume that fails before any output starts
+  a fresh session with the conversation history (WARN in the log, `resumed: false` to the server). Order turns keep the
+  per-turn layout and do not resume.
 - **Permission mode (runner 0.1.65):** `ceo.ownerPermissions` in `config.json` is `auto` (default, for every install, also an
   existing opt-in: the Claude Code classifier plus the desk relay) or `bypass`. `guildwise-runner ceo full-power on --bypass` is the
   explicit opt-in to `--permission-mode bypassPermissions` for the Owner's own chat: nothing is judged or asked, like his terminal,
@@ -357,6 +397,31 @@ sections 3 and 5). It is a cap the machine owner holds against any server:
 - **`aom runner restart [--reason ..]`** (owner turns and DevOps shifts): the restart waits until the reply is acknowledged by the
   server and the runner is idle (at most ten minutes), then the runner exits for its service manager (or the detached helper).
 
+## CEO read box
+
+A woken CEO shift (`kind: 'ceo'`, started by a wake or the daily review) reads in a narrowed runner box instead of the
+restricted profile, so the CEO can judge a problem: the board and cards through `aom ceo`, the code and designs of the batch's
+projects, the organization's shift logs, CI runs and the merge state of a card. It gives read reach only; every write still goes
+through the server's CEO actions and policy.
+
+- **When:** the runner announces `ceo-read-box:1` when its Claude Code runtime can start the box (bubblewrap on Linux, Seatbelt on
+  macOS, a Claude Code binary outside the folders agents can write). The server then sets `ceo.readBox` and sends the repositories
+  of the projects the wakes are about (project repositories only, at most 8). The runner picks the profile from the shift kind, the
+  agent's role and that flag, never from the brief. The harness runtimes get the read box on Linux only, in the runner's
+  bubblewrap box with the aom-only shell and no shell hosts: opencode and Gemini CLI read with their file tools, Codex (which
+  reads files only through its shell) reads with `aom file read|list` inside the box. On macOS a CEO on them stays restricted.
+- **The box:** the outer box without the git sign-in (`~/.ssh`, `~/.gitconfig`), without the tool folder and without the card
+  worktrees folder. The project clones are bound read-only with secret files (`.env`, keys, certificates) masked, the vaults are
+  read-only, the working folder is the shift's scratch, and the only way out is the model route (no web search) and the `aom`
+  socket. Claude Code runs in `dontAsk` with `aom`, read-only `git` and shell verbs, and secret reads denied. On macOS the Seatbelt
+  profile denies reading the same secret files and folders the Linux box masks (taken from the same mount plan), so a shell
+  command cannot print them either.
+- **Fail closed:** if the box cannot start (a missing sandbox, a binary in a writable folder, a backend model), the shift starts in
+  today's restricted profile and only the clones are dropped: the organization vaults stay readable as before. The runner log says `CEO read box: ...; the shift runs restricted`.
+- **Logs:** `aom ceo diag workstation <name> --kind shifts` lists the organization's shifts from the server; `--name
+  <shiftId>.jsonl` reads one, only if that shift belongs to the organization. Runner, service, env, audit and server logs stay with
+  the owner's full-power chat; asking for them from a wake is refused and recorded.
+
 ## Cloud workstations (VPS over SSH, GitHub Codespaces)
 
 The user chooses where agents run (**Add a workstation**: My computer, A VPS (SSH), GitHub Codespaces). The runner makes outbound connections only, so a cloud machine needs no open port. Guide for a server you rent: `docs/BYO-VPS.md`. Design and server side: `docs/ARCHITECTURE.md` 11.4.
@@ -387,6 +452,8 @@ Prints a `devcontainer.json` for the repository at `path` (default `.`), with de
 
 Handled by the server (`docs/ARCHITECTURE.md` 11.4): a Codespace is stopped after 30 minutes (configurable) with no open shift and woken when a card is queued for an agent on it. The runner reconnects by itself when the machine wakes (the data directory, including `config.json`, survives stop and start; a rebuild of the codespace wipes the home folder and enrolls again). GitHub also stops a codespace after at most four hours without user activity, headless runner or not; a shift running then is recovered by the lease and reaper (`runner_lost_shift`). Keep-alive tricks are deliberately not shipped.
 
+A group's cards wait for a stopped Codespace that holds the group for at most 10 minutes after it was last heard from: during that time the held card counts as queued work for it, so it is woken; after that any builder who may take the card can claim it.
+
 ## Several pairings (one runner, several accounts or organizations)
 
 One runner process on a machine can be paired with more than one workstation: for example your own organization on one server and a client's account on another, or a second account on the same server. Each pairing is a separate workstation on the server side (a workstation belongs to one user; the same machine simply appears once per pairing), and on the machine each pairing is **fully isolated**.
@@ -399,14 +466,19 @@ guildwise-runner pair --server https://hq.client.example --code YYYY-YYYY --name
 guildwise-runner pairings                      # id, name, server, workstation id, state, data directory
 guildwise-runner status [--pairing <id|name>]  # one block per pairing
 guildwise-runner unpair "Client desk" [--purge] # forget it on this machine
+guildwise-runner leave "Client desk" [--json]   # tell its server this computer leaves (unlinks it there)
 ```
 
 - **What a pairing is.** `pairings.json` in the data directory lists them (`id`, `label`, `dir`, `serverUrl`, `workstationId`). The installer's pairing command is the same `pair`. Running the install command again on a machine that is already paired with that server keeps the runner and upgrades it only when the server offers a newer version. With a fresh link from the **same account**, it re-links the **same workstation**: `pair` proves the workstation this machine is paired as (its id and runner token), and the server gives it a new runner token. Nothing is created, hired, retired or reset: the agents, the DevOps engineer, the DevOps switches (`devops_access`) and the local DevOps grant all stay. A link from **another account**, or for a workstation that was unlinked, would make a **new** workstation. That workstation gets its own new DevOps engineer with every switch off, the local grant has to be given again, and the old workstation stops working on this machine (its DevOps engineer is retired when you unlink it). The server refuses it with `409 relink_refused`, and the code is not spent. `pair` then exits 4 and changes nothing. The installer says what a new workstation means and asks for a typed `yes`, which `--yes` never gives. `pair --new-workstation` (installer: `--new-workstation`, Windows: `GUILDWISE_NEW_WORKSTATION=1`) is the explicit yes. A link of one account can never re-link another account's workstation. A pairing for a different server is added next to the existing ones. `--pairing` takes the id, the name, the workstation id or an unambiguous prefix.
 - **Where things live.** The first pairing stays in the data directory itself (`config.json`, `agents/`, `worktrees/`, `vaults/`, `outbox/`, `logs/`), exactly where a single-pairing runner always kept it. Later pairings live in `pairings/<id>/` with the same layout. A data directory from before pairings is migrated in place on first use: only `pairings.json` is created around it, nothing is moved or rewritten, and an older runner that ignores the index keeps working on the first pairing.
 - **Isolation per pairing.** Own `config.json` (server, token, Jira token, Claude API key or OAuth token), own agent homes, worktrees, vault clones, integration worktrees, outbox, outbound records, logs and status file, and its own IPC server and shift tokens. Nothing a shift of one pairing can reach is shared with another pairing's directory, and each connects to its server with its own token. A new pairing inherits only non-secret settings from the first one (code folders, concurrency limit, sandbox and runtime options); credentials are never copied (an API key or OAuth token setting falls back to the machine's own `claude` login), so give it its own with `guildwise-runner` config under `pairings/<id>/config.json` if it needs one. Code folders added with `guildwise-runner repos add` go to every pairing unless `--pairing` names one (a repository checked out once can be seen by several pairings; their worktrees are separate).
 - **One process, one connection per pairing.** `guildwise-runner start` (the service) runs one connection per pairing in the same process; it does not multiplex. A pairing added or removed with `pair`/`unpair`, or re-paired, is picked up by the running process within about five seconds without disconnecting the others. If the server unpairs one workstation, only that pairing stops (it is marked `unpaired` in `pairings.json` and is not retried); the process exits only when no pairing is left, with the usual exit code 0 for an unpair, and a service manager is not asked to restart a runner that cannot work.
-- **Concurrency budget.** The machine's shift limit is shared: a pairing may run its own `maxConcurrentShifts` (and what its server allows) as long as the pairings together stay under the machine limit, which is the largest limit any running pairing's server granted. `maxConcurrentShifts` in `pairings.json` is retired: it is no longer read as a limit (the runner logs once that it is ignored and leaves the file alone), so nothing local lowers the limit below the Workstations page setting. A shift turned away by this shared budget names the source *shared with other pairings*. First come, first served: when the limit is reached a shift offered to another pairing is rejected as `busy` and its card waits, exactly as at the per-workstation limit. There is no reservation per pairing.
+- **Concurrency budget.** The machine's shift limit is shared: a pairing may run its own `maxConcurrentShifts` (and what its server allows) as long as the pairings together stay under the machine limit, which is the largest limit any running pairing's server granted. `maxConcurrentShifts` in `pairings.json` is retired: it is no longer read as a limit (the runner logs once that it is ignored and leaves the file alone), so nothing local lowers the limit below the Computers page setting. A shift turned away by this shared budget names the source *shared with other pairings*. First come, first served: when the limit is reached a shift offered to another pairing is rejected as `busy` and its card waits, exactly as at the per-workstation limit. There is no reservation per pairing.
 - **Not supported.** Two runner processes on the same data directory (use one process); the same workstation paired twice on the same server under different names (it would connect twice and the second supersedes the first, exit code 3 for that pairing only).
+
+## Test copy addresses (`copy.dial`)
+
+For an owner-only address of a running copy, the server sends `copy.dial {dialId, envId, port}` over the control connection (capability `copy-address:1`). The runner checks against its own record that the environment is live and not stopping and that `port` is one of that environment's service ports. It never takes the port on trust, and never opens 3128, 1080 or a port of another environment. It then connects to `127.0.0.1:<port>` and opens a WebSocket back to `/api/runner/copy-dial/<dialId>` with its runner token; the server uses it as one HTTP connection. If it will not or cannot, it answers `copy.dial.failed {dialId, reason}` (`not_live`, `port_refused` or `connect_failed`). When an environment stops, its pipes are closed within two seconds. Nothing is opened inbound on the computer, and nothing of the traffic is logged.
 
 ## Data directory structure
 
@@ -449,7 +521,20 @@ logs/
 merge/
   <key>.git                     the runner's private repository of one clone (see below)
   <key>.wt/                     its throwaway worktrees
+tools/gh/<version>/bin/gh       GitHub's command-line tool, pinned and checksum-checked; only the runner uses it (never on PATH)
+secrets/gh/                     that gh's own config and GitHub sign-in (mode 0700; never ~/.config/gh or the OS keyring)
+github-access.json              where the team may work on GitHub, the repositories Guildwise created, the default owner and Commit as (mode 0600)
 ```
+
+### GitHub sign-in with the runner's own gh
+
+**Connect GitHub** (web, Settings > Code hosting) runs `gh auth login --web --insecure-storage` with the runner's own gh and `GH_CONFIG_DIR=<data dir>/secrets/gh`. `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` from the environment are never passed on, and `gh auth setup-git` is never run, so a `gh` you installed yourself and its login (in `~/.config/gh` or the keyring) stay exactly as they were, after connect and after disconnect. The installer puts the pinned release in `tools/gh/<version>` (a failure there is one warning; the runner installs it at start and before sign-in). While a platform has no pinned digest nothing is downloaded and the sign-in shows that the tool is missing.
+
+With no `github-access.json` (or no github.com entry in it) the runner works as before: the system `gh` and the old `git-connect github`. Once GitHub is connected this way, every create, clone, fetch and push to github.com (the runner's own, and agent and DevOps shell commands such as `git push` or `gh repo clone`) is checked against the limit first, without a network call, and refused when the repository is outside it or the limit file cannot be read. `guildwise-runner doctor` prints a `github` line: signed in, not installed, not signed in or sign-in expired.
+
+`gh auth login` clears the active slot of the OS keyring entry `gh:<host>` even with `--insecure-storage`, and that slot can hold a user-wide gh's token. On Linux the private gh gets no D-Bus session (`DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null`), so it cannot reach the keyring. On macOS the runner reads the login Keychain's `gh:<host>` slot before the sign-in and puts it back after it ends, whatever the outcome (connected, failed, cancelled or expired). It writes the same value back, or removes a slot that was not there before. The value goes through `security -i` on stdin, never on argv or into a log. **Disconnect** never runs `gh auth logout`, which would delete those keyring entries. It removes the private gh's own `hosts.yml`, marks the host not connected in `github-access.json` (the limit back to *Only repositories Guildwise creates*, no default owner, the profile Commit as dropped) and keeps the list of repositories Guildwise created. Clone and push are then refused with "GitHub is not connected" before gh is asked. Git fetches and pushes through the private sign-in use `guildwise-runner git-credential`, which checks the limit before it asks the private gh for a credential.
+
+**In the terminal.** `guildwise-runner connect github --terminal` (which the installer's step *Connect your code* runs) signs in with the same private gh and checks the private gh for *already signed in*. After a sign-in it asks the web card's two questions as numbered choices: *Where may the team work?* (1 Only repositories Guildwise creates, 2 Repositories I choose, 3 All my repositories, 4 Decide later; 2 lists your repositories by number to pick from) and *Create new repositories in* (your account first, then the organisations the sign-in can see, then Decide later). Answering both stores them in `github-access.json` in one change and marks the choice confirmed. Enter, *Decide later*, three unknown answers, a repository list that cannot be read, or a run with no keyboard store nothing: the record keeps *Only repositories Guildwise creates* in your personal account, unconfirmed, and one line says to choose later in Settings > Code hosting. A skip never widens access. When already signed in, the questions are asked only while the choice is not confirmed; a new sign-in always asks, and Enter keeps an earlier confirmed choice only for the same account while its default owner is still visible. A sign-in by a different GitHub account than the stored one goes back to *Only repositories Guildwise creates*, removes the earlier account's chosen repositories, makes the new account the default owner and is not confirmed, so the questions are asked again; a skip then keeps that safe default. A failure here never changes the exit code of the sign-in.
 
 ### The runner's private repository
 
@@ -510,7 +595,7 @@ guildwise-runner doctor             # checks node, git, claude, docker, yt-dlp, 
 - **runnerToken** (required): WebSocket auth token (keep secret, stored mode 0600)
 
 #### Repositories
-- **orgSourceFolders** (object, default `{}`): `{ "<organization id>": "<folder>" }`. Every git repository under the folder is readable (read-only, secret files blocked) by the architect of that organization, in card shifts and chats. The folder must sit **inside** one of the `repoRoots` (not be a root itself) and may never be, contain or lie in the home directory, the runner's data directory or a credentials folder (`~/.ssh`, ...); real paths are compared, so a symlink cannot lead out. Set it with `guildwise-runner org-folder set <organization-id> <path>` (also `clear` and `list`) or, for the workstation's owner, with the **Organisation source folder** row on the Workstations page (the `org.folder` command, below); the runner reads it again at every shift, so no restart is needed. Both go through the same check (`changeOrgFolder` in `org-folder.ts`), so the runner remains the authority. See "The architect: organization source folder, git and the main merge".
+- **orgSourceFolders** (object, default `{}`): `{ "<organization id>": "<folder>" }`. Every git repository under the folder is readable (read-only, secret files blocked) by the architect of that organization, in card shifts and chats. The folder must sit **inside** one of the `repoRoots` (not be a root itself) and may never be, contain or lie in the home directory, the runner's data directory or a credentials folder (`~/.ssh`, ...); real paths are compared, so a symlink cannot lead out. Set it with `guildwise-runner org-folder set <organization-id> <path>` (also `clear` and `list`) or, for the workstation's owner, with the **Organisation source folder** row on the Computers page (the `org.folder` command, below); the runner reads it again at every shift, so no restart is needed. Both go through the same check (`changeOrgFolder` in `org-folder.ts`), so the runner remains the authority. See "The architect: organization source folder, git and the main merge".
 - **repoRoots** (array, default `[]`): folders to scan for git repositories (recursively, depth 3). It only says where repositories are found and cloned; it does not let agents read them (see "Reference repositories and other read-only folders")
 
 #### Runtimes
@@ -534,18 +619,25 @@ guildwise-runner doctor             # checks node, git, claude, docker, yt-dlp, 
 - **apiKey** (optional): the OpenAI API key (when authMode is `"api_key"`; keep `config.json` at 0600)
 - **loginDir** (optional): the folder with the owner's `auth.json` (default `$CODEX_HOME`, else `~/.codex`)
 - **toolchainPaths** (array): extra toolchain folders the sandboxed shell may read, as for Claude Code
+- DevOps (GWP-509): the DevOps engineer runs on Codex only in the runner's harness sandbox (`sandbox: "harness"`, the default on Linux and WSL2) and uses an OpenAI key (**apiKey**, else the `openai` key under Model providers), never the ChatGPT login, whatever **authMode** says. GWP-650: DevOps on Codex runs only on the versions whose real program passed the guard-shell proof, exactly 0.163.0 and 0.180.0 (`CODEX_DEVOPS_PROVEN_VERSIONS` in `packages/shared`, the one list the runner and the server read). The runner reads the version from the binary a box really starts (`codex --version`, the whole token after `codex-cli`, cached by the file's identity) and checks it again at launch; any other version, or one it cannot read, is refused before anything is held, naming the installed version (or unknown) and the two proven ones. The server applies the same rule to the version the workstation reported when the DevOps engineer is moved onto Codex or realigned. The outer box also needs bash as the runner user's login shell. Codex in its own sandbox (`sandbox: "native"`, macOS) is refused for DevOps, naming the reason and the way out.
 
 **Gemini CLI** (`runtimes.gemini`, optional; see "Gemini CLI runtime"). Registered only when the `gemini` binary is found:
 - **enabled** (default `true`), **bin** (optional path, `~` allowed; default the first `gemini` on `PATH`)
 - **authMode** (default `"auto"`): `"auto"` uses the owner's Google login when there is one, else the stored `google` key; `"login"` only the login; `"api_key"` only the stored key (workstation key over organization key)
 - **loginDir** (optional): the owner's `.gemini` folder (default `$GEMINI_CLI_HOME/.gemini`, else `~/.gemini`)
 - **toolchainPaths**, **extraAllowedDomains** (arrays), **models** (extra model ids offered for picking)
+- DevOps (GWP-509): the DevOps engineer runs on the Gemini CLI in the runner's safety box (Linux, WSL2) with the stored `google` key, never the Google login, whatever **authMode** says; without a key the request waits with that reason.
 
 **opencode** (`runtimes.opencode`, optional; see "opencode runtime"). Registered only when the `opencode` binary is found: **enabled**, **bin**, **toolchainPaths**, **extraAllowedDomains** as above. Its providers are the keys held under Model providers.
 
 **Mock** (test-only, token-free):
 - **enabled** (default `false`): turn on for testing
 - **capabilities** (optional array): limit advertised roles (e.g., `["builder"]`)
+
+**browserMcp** (default `{ "runtimes": [], "models": [] }`, off): the runtimes, and optionally the models (an exact id, or a
+prefix ending in `*`; empty: every model), whose browser shifts also get the runner's browser as a typed tool. Only Claude
+Code can serve it for now; another runtime listed here is ignored with a warning at runner start. Read at every shift start.
+See "Runner browser tool (`aom browser`)", "Typed tool".
 
 #### External integrations
 
@@ -559,14 +651,19 @@ The older `jira` block in `config.json` is still read when there is no `secrets/
 GitHub uses your machine's `gh` CLI login (run `gh auth login` once).
 
 #### Agent and vault settings
-- **maxConcurrentShifts** (default `4`): max agent shifts this workstation runs at once; a shift offered beyond it is rejected as `busy` and the card waits. The runner announces it in `hello`, the Workstations page shows `running of limit`, and the server caps it at `AOM_MAX_SHIFTS_PER_WORKSTATION` (default 16). This is the fallback: the workstation's owner can set **Shifts at once** (a number or Unlimited) on the Workstations page, and that choice replaces this value without a restart (see below). Restart the runner after changing the config value.
-- **Shifts at once from the Workstations page**. A runner that announces the `shift-limit:1` capability (releases after 0.1.20) takes the owner's choice from the server: it arrives in `welcome` (`limits.shiftLimit`: a number, `"unlimited"` or null) and, when changed while connected, as the `shifts.limit` command. The runner applies it to the next shift offered, with no restart, and keeps it in `server-limits.json` in its data directory so it holds after a restart before the server has answered. `limits.maxConcurrentShifts` is what the server enforces (the choice under the platform ceiling; unlimited is 100,000); the dispatcher also stops offering shifts to a full workstation. With no choice (null), or an older server that sends none, `maxConcurrentShifts` above is used, under what the server allows. An older runner ignores the choice and keeps its own value; the Workstations page says so. In a runner with several pairings, the machine limit is the largest granted value (see "Concurrency budget").
-- **Precedence of the limit (GWP-95).** (1) The server's value from the last `welcome` or `shifts.limit` of this process: the workstation setting, or the platform cap over it. (2) Before the server has answered since the runner started: `server-limits.json` (the last value the server sent), else `config.json` `maxConcurrentShifts`; this is the *local fallback* and lasts only until the first `welcome`. (3) When the owner chose "Runner's own value" (null): `config.json` under the platform cap, source *runner config*. A runner that announces `shift-limit:2` reports the limit it enforces and its source in every heartbeat (`load.maxShifts`, `load.limitSource`; sources `workstation_setting`, `platform_cap`, `runner_config`, `local_fallback`, `pairing_budget`). The Workstations page shows it next to the server's view, flags a mismatch, and shows "unknown" for an older runner. A `busy` rejection carries `capacity` (limit, source, running count and the shifts holding the slots, identifiers only), and the card's message names them.
-- **What takes a slot.** Card, question, DevOps and BA task shifts. Chat turns (owner chat, CEO owner/order turns, @mention work) and the CEO shift do not (`SHIFT_KINDS_OUTSIDE_LIMIT`). The runner, the dispatcher and the Workstations page count with this one rule; the page shows chat/CEO turns apart as "not counted". Unlimited removes Guildwise's own cap only: memory, CPU and the model usage limit remain, and `AOM_MAX_SHIFTS_PER_WORKSTATION` stays a platform ceiling the super admin controls (`0` = no ceiling).
+- **maxConcurrentShifts** (default `4`): max agent shifts this workstation runs at once; a shift offered beyond it is rejected as `busy` and the card waits. The runner announces it in `hello`, the Computers page shows `running of limit`, and the server caps it at `AOM_MAX_SHIFTS_PER_WORKSTATION` (default 16). This is the fallback: the workstation's owner can set **Shifts at once** (a number or Unlimited) on the Computers page, and that choice replaces this value without a restart (see below). Restart the runner after changing the config value.
+- **Shifts at once from the Computers page**. A runner that announces the `shift-limit:1` capability (releases after 0.1.20) takes the owner's choice from the server: it arrives in `welcome` (`limits.shiftLimit`: a number, `"unlimited"` or null) and, when changed while connected, as the `shifts.limit` command. The runner applies it to the next shift offered, with no restart, and keeps it in `server-limits.json` in its data directory so it holds after a restart before the server has answered. `limits.maxConcurrentShifts` is what the server enforces (the choice under the platform ceiling; unlimited is 100,000); the dispatcher also stops offering shifts to a full workstation. With no choice (null), or an older server that sends none, `maxConcurrentShifts` above is used, under what the server allows. An older runner ignores the choice and keeps its own value; the Computers page says so. In a runner with several pairings, the machine limit is the largest granted value (see "Concurrency budget").
+- **Precedence of the limit (GWP-95).** (1) The server's value from the last `welcome` or `shifts.limit` of this process: the workstation setting, or the platform cap over it. (2) Before the server has answered since the runner started: `server-limits.json` (the last value the server sent), else `config.json` `maxConcurrentShifts`; this is the *local fallback* and lasts only until the first `welcome`. (3) When the owner chose "Runner's own value" (null): `config.json` under the platform cap, source *runner config*. A runner that announces `shift-limit:2` reports the limit it enforces and its source in every heartbeat (`load.maxShifts`, `load.limitSource`; sources `workstation_setting`, `platform_cap`, `runner_config`, `local_fallback`, `pairing_budget`). The Computers page shows it next to the server's view, flags a mismatch, and shows "unknown" for an older runner. A `busy` rejection carries `capacity` (limit, source, running count and the shifts holding the slots, identifiers only), and the card's message names them.
+- **What takes a slot.** Card, question, DevOps and BA task shifts. Chat turns (owner chat, CEO owner/order turns, @mention work) and the CEO shift do not (`SHIFT_KINDS_OUTSIDE_LIMIT`). The runner, the dispatcher and the Computers page count with this one rule; the page shows chat/CEO turns apart as "not counted". Unlimited removes Guildwise's own cap only: memory, CPU and the model usage limit remain, and `AOM_MAX_SHIFTS_PER_WORKSTATION` stays a platform ceiling the super admin controls (`0` = no ceiling).
+- **sessionPriority** (default `{ "nice": 10, "autogroup": true }`): the CPU priority of agent sessions (see "Session priority" below). `nice` (0 to 19, 0 = off) is how much nicer than the runner every agent session, and every process it starts, runs; `autogroup` (Linux) also lowers the scheduler autogroup of each session. Restart the runner after changing it.
+- **Session priority.** Every agent session (all runtimes, shifts, chats, boxes and DevOps boxes) is started through `nice -n <nice>`, which sets the value and then runs the agent in the same process. The value is inherited by every child (test runners, dev servers, load tests), so a session cannot starve the runner, its handoff checks or the other shifts. What is guaranteed: lowering a nice value back needs root, so a session cannot undo it (macOS: always; Linux: as long as the runner's nice limit `RLIMIT_NICE` is 0, the default; the runner logs a warning at start otherwise: set `LimitNICE=0` in the service unit). No root, capability or cgroup set-up is needed. At start the runner checks once with a test child that `nice` really lowers the priority; when the platform refuses (or there is no `nice`), sessions run at the runner's priority and one warning line is logged. A test child that gets no answer within 2 s (a busy machine at start) decides nothing: sessions run at the runner's priority until a later test answers, tried again before each new session; one warning line is logged for this, once. A session whose program cannot be found is not wrapped, so it still fails to start as before. Best effort (Linux, when `/proc/sys/kernel/sched_autogroup_enabled` is 1): the CPU is shared between process sessions first, so the runner also lowers the autogroup of each session (`/proc/<pid>/autogroup`), and every 10 s those of commands under it that started a session of their own (`setsid`, `bwrap --new-session`); a session can reset its autogroup, so this is a hint, not a guarantee. The runner itself, its handoff checks, run services (`aom run service`) and dependency installs keep their normal priority.
+- **Shift end.** What a session leaves running is stopped. When the agent exits by itself, what is left in its process group gets SIGTERM and, 3 s later, SIGKILL. At the end of every shift (done, failed, stopped by the manager, timed out, idle, claim lost, cleared), a session still running is stopped (at most 15 s), then every process that carries the shift's own marker in its environment (`AOM_SHIFT_ID`, or `AOM_SHIFT_ENV_FILE` in the shift's session folder), with everything below it, gets SIGTERM and, 5 s later, SIGKILL. This finds children that left the session's group (`setsid`, daemonised servers). It never touches the runner, its handoff checks, run services or the processes of another shift. Linux reads `/proc`; macOS reads `ps -E`. A tool that clears its whole environment and starts a session of its own escapes the sweep (it still runs niced). At a runner restart, sessions an earlier runner left are killed at start (Linux: `/proc`; macOS: one `ps -E` listing, only processes of the runner's own user whose session file lies in this runner's data folder; when the listing cannot be read nothing is killed and one warning line is logged). Checks on a real Mac: [MAC-CHECKLIST.md](MAC-CHECKLIST.md).
 - **vaultSyncIntervalSec** (default `300`): how often to pull/commit/push vaults
 - **prepareWorktrees** (default `true`): prepare a card worktree the runner creates (the project's dependencies in the run-step sandbox; the submodules are filled separately, see "A new card worktree is prepared") before the agent starts; see "A new card worktree is prepared".
 - **maxRunEnvironments** (default `3`, enough for two test cards and a manual try): how many run environments this workstation holds at once ("Run a branch", below). The runner announces it in `hello`; a start beyond it is refused with the list of what runs. Restart the runner after changing it.
 - **runPortRange** (default `{ "from": 20000, "to": 29999 }`): where ports are allocated from when a service's default port is taken.
+- **handoffOverloadFactor** (0.5 to 10, default `1.5`): a handoff check that times out while the load average (the larger of the 1- and 5-minute figures) is above this x the cores counts as "the machine was overloaded" (see "Machine load at a timeout (GWP-744)" under "Handoff checks").
+- **handoffOverloadWaitMin** (0 to 30, default `5`): the longest an overloaded check timeout waits for the load to drop before its one retry, in minutes; `0` retries at once.
 
 ### Setting credentials
 
@@ -611,9 +708,9 @@ guildwise-runner git-connect <provider> --disconnect  # forget a saved token
 
 How git runs over SSH: for an ssh remote the runner sets `GIT_SSH_COMMAND="ssh -i <key> -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=<data dir>/secrets/known_hosts -o BatchMode=yes -o ConnectTimeout=20"` (no `-i` for the ssh-agent). The first contact with a host is accepted and remembered, a changed host key is refused (the check reports it). A clone made or switched to SSH also gets `core.sshCommand` with the same value in its local git config, so every git command the runner runs in the clone and its worktrees (fetch before a card starts, rebase, push or merge at completion, hygiene) uses the key without each call passing it. Agents never read the key: their sandbox denies `~/.ssh` and the data directory, so an agent's own `git fetch`/`git push` cannot authenticate (pushes are denied for agents anyway); the runner does the network work for them. The DevOps engineer runs outside the sandbox with your own privileges, as before.
 
-What SSH does not cover: pull requests, branch rules and the repository list use the host's REST API and so still need the token or CLI login. With SSH only, finishing a card pushes the branch and the notice says the pull request must be opened by hand (the manager does it); a merge straight into the working branch works as long as the branch is not protected. The Workstations page (Git hosts, SSH) shows the public key to add on the host, the default and the last check (`SSH works`, `The host refused the key`, `Host key changed`, `Host not reachable`, `No key yet`, `ssh is not installed`); the same button queues the runner command `git.ssh` (`prepare`, `save`, `check`).
+What SSH does not cover: pull requests, branch rules and the repository list use the host's REST API and so still need the token or CLI login. With SSH only, finishing a card pushes the branch and the notice says the pull request must be opened by hand (the manager does it); a merge straight into the working branch works as long as the branch is not protected. The Computers page (Git hosts, SSH) shows the public key to add on the host, the default and the last check (`SSH works`, `The host refused the key`, `Host key changed`, `Host not reachable`, `No key yet`, `ssh is not installed`); the same button queues the runner command `git.ssh` (`prepare`, `save`, `check`).
 
-The command prints the steps, reads a token without echoing it and checks it against the provider before saving it. Tokens live in `<data dir>/secrets/git-tokens.json`, encrypted with this runner's key (mode 0600, directory 0700; agents cannot read the data directory; see "Sealed credential files" below) and reach git only through the environment of the git process. A running runner reports `connected` / `not connected` (never the secret) to the server within a minute; the Workstations page and the repository settings show it with a Connect helper that gives the same command. Plain git needs no connection: it uses your SSH keys or Git Credential Manager as before.
+The command prints the steps, reads a token without echoing it and checks it against the provider before saving it. Tokens live in `<data dir>/secrets/git-tokens.json`, encrypted with this runner's key (mode 0600, directory 0700; agents cannot read the data directory; see "Sealed credential files" below) and reach git only through the environment of the git process. A running runner reports `connected` / `not connected` (never the secret) to the server within a minute; the Computers page and the repository settings show it with a Connect helper that gives the same command. Plain git needs no connection: it uses your SSH keys or Git Credential Manager as before.
 
 **Azure DevOps sign-in: Microsoft Entra service principal first.** Azure DevOps personal access tokens that are not scoped to one organization stop working on **2026-12-01**, and Microsoft is steering teams to Entra ID (service principals and workload identity) instead. The Azure adapter (`apps/runner/src/forge/azure.ts`) uses, in this order: (1) a PAT saved by `git-connect azure-devops --organization <name>`; (2) a **service principal in the runner's environment**; (3) the Azure CLI sign-in (`az account get-access-token`, which also covers `az login --service-principal`). The exact steps for (2):
 
@@ -682,7 +779,7 @@ hold a sign-in. The runner adds no marker to a folder you name. Registration in 
 { "runtimes": { "claude-code": { "accounts": [ { "key": "work", "configDir": "~/.claude-gw-work", "source": "config_dir" } ] } } }
 ```
 
-**Signing in from the web.** On the Integrations page of the workstation (`/workstations/<id>/integrations`, or
+**Signing in from the web.** On the Integrations page of the workstation (`/settings/computers/<id>/integrations`, or
 `?focus=claude-code:<key>`), the Claude Code tile has one entry per account, and "Sign in with your Claude subscription"
 (method `claude_login`) is offered for each account key. The runner runs `claude auth login --claudeai` in its own terminal
 session with `CLAUDE_CONFIG_DIR` set to that account's folder: open the link, sign in, paste the code back. An unknown key is
@@ -865,7 +962,7 @@ There is no sudo for the runner in 1.10.0: the installer does every root step on
 | `shared` | a rootless daemon of another user that is already running (for example `docker-svc` on a dev box): the runner joins its socket's group and can control every container on that daemon | typed `shared-daemon` in setup, or `--docker shared --docker-socket <path> --accept-shared-daemon` |
 | `none` | no Docker | |
 
-The installer looks first (`--docker-found`, a suggestion only): no Docker, or the runner's own, gives `rootless` with no question. A root daemon prints **Docker detected, not running in rootless mode** and offers 1) a separate rootless Docker for the runner (the default) or 2) the installed one. On a Mac with Docker Desktop, setup warns that containers can read and write the folders Docker Desktop shares (by default all of `/Users`, your files included; narrow them in Settings > Resources > File sharing) and asks for the typed acceptance; the hidden runner user then gets ACLs on your Docker Desktop socket (`~/.docker/run/docker.sock`). To run the runner as yourself instead, install with `--runner-user current`. Without Docker on a Mac the installer stops, shows https://www.docker.com/products/docker-desktop/, and checks again when you press Enter (`--docker none` skips this). On Windows the runner's own engine runs inside its WSL distribution.
+The installer looks first (`--docker-found`, a suggestion only): no Docker, or the runner's own, gives `rootless` with no question. A root daemon prints **Docker detected, not running in rootless mode** and offers 1) a separate rootless Docker for the runner (the default) or 2) the installed one. On a Mac with Docker Desktop, setup warns that containers can read and write the folders Docker Desktop shares (by default all of `/Users`, your files included; narrow them in Settings > Resources > File sharing) and asks for the typed acceptance; the hidden runner user then gets ACLs on your Docker Desktop socket (`~/.docker/run/docker.sock`). To run the runner as yourself instead, install with `--runner-user current`. Without Docker on a Mac the installer asks once: install Docker Desktop now (it shows https://www.docker.com/products/docker-desktop/ and checks again when you press Enter), or go on without Docker (Enter, the default; `--docker none` skips the question). To add Docker later, install and start Docker Desktop and run a new macOS command from the Computers page with `-s -- --docker host --accept-root-equivalent` added after `bash`. On Windows the runner's own engine runs inside its WSL distribution.
 
 Before root adds a runner to a shared daemon's group, `guildwise-admin docker shared` resolves the socket path (a link to the default root socket, a dot segment or a `docker`-group socket is refused) and asks the daemon itself, through a root-owned docker CLI (the pinned one in the admin folder, else `/usr/bin/docker`, never one found on `PATH`), whether it runs rootless; a refusal joins no group. The start-up check asks the same way. Runners that share a daemon (`shared`, or two instances on `host`) can each control the other's containers. UAT and production may share one rootless daemon: each runner joins with the same typed acceptance at install. Root never writes `policy.json`: after root's checks and group join, the installer runs `guildwise-runner policy record-shared-docker` as the runner (in a fresh login, so the new group counts), and the runner records the acceptance (`sharedDocker`) in its own sealed policy with its existing key. That step repeats root's checks from the runner's side (canonical path, never a default or `docker`-group socket, never its own, in the socket's group, writable, rootless through the root-owned CLI), never creates a key and refuses a policy whose seal is broken. A re-run for the same socket changes nothing. Installed by hand: run it after `guildwise-admin docker shared`, as the printed command says.
 
@@ -875,7 +972,9 @@ The runner sets `DOCKER_HOST` at start from the policy (`unix:///run/user/<uid>/
 
 ### Stack tools
 
-The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, pnpm and Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
+The DevOps engineer installs stack tools as the runner user, in the runner's own home only (its passwd home, never `$HOME` and never your home): `~/.local/share/guildwise/toolchains/` (binaries linked in `bin/`). Every download is checked before it is unpacked: Node against `SHASUMS256.txt`, uv and Bun against their release sums, .NET against the sha512 in Microsoft's release metadata, the JDK against the Adoptium API checksum, Maven `.sha512`, Gradle `.sha256`, Go against `go.dev/dl` JSON, rustup-init against its `.sha256`, the Android command-line tools against a pinned sha256, pnpm against the sha512 `dist.integrity` the npm registry publishes for each of its two tarballs (the `pnpm` package and the platform's native binary `@pnpm/exe.<target>`, unpacked into `pnpm/<version>`; `pnpm`, `pn`, `pnpx` and `pnx` are linked to the native binary, and nothing downloads a binary at first run). pnpm is installed at the repository's `packageManager` pin, or at the runner's `PNPM_VERSION` (12.30.1) when there is no pin or the pin is vulnerable: never a version from 12.0.0 to 12.9.x (GHSA-jg5c-8mvg-5wph), which also counts as missing when found. A vulnerable pnpm already in the tool folder (12.8.1 from an older runner) is replaced through the same checked download at runner start and then hourly until it is gone; until the verified download is in place the old one stays and the runner log and `doctor` say so. Agents, DevOps installs and checks run pnpm with `pnpm_config_pm_on_fail=ignore`, so a repository pin never makes it fetch another version. Python comes through `uv python install`, poetry and pipenv through `uv tool install`, Yarn through `npm install -g --prefix` the toolchains folder. A checksum mismatch deletes the download and nothing is unpacked. No package manager runs: a tool that needs a system package (Ruby, PHP, Composer, `python3-venv` and similar) is reported as failed with the command for the machine owner to run.
+
+The starters a new project can begin from (Next.js, Django, Go and the rest) are one shared list: see [STACK-CATALOGUE.md](STACK-CATALOGUE.md).
 
 #### Staging lock
 
@@ -885,7 +984,46 @@ A lock whose pid is no longer running, whose pid now belongs to a different proc
 
 A lock left behind (for example after the machine lost power during an install) normally clears itself on the next install. If an install reports the time limit, check the pid with `ps -p <pid>`. If it is not a Guildwise install, remove the `.lock` file and run the install again. Files ending in `.lock.reap` or `.tmp` in that folder can be removed the same way when no install is running.
 
+### Tool manager and trusted list
+
+One tool manager (`apps/runner/src/toolbox/`) decides and records tool installs. It builds on the existing user-space installer (`toolchain/user-install.ts`): it never downloads by itself and never uses sudo or a system package manager. The trusted list (`toolbox/trusted-list.ts`, see [TRUSTED-TOOLS.md](TRUSTED-TOOLS.md)) holds only what the twelve starter stacks declare, each at an exact version with a sha256 per platform. What is installed, where, and for which project is kept in `tools.json` in the runner's folder; the same tool and version is reused, not downloaded again. A platform with no pinned file for a trusted tool uses that tool's own checksum-verified installer, exactly as before the list existed.
+
+The organization's tool policy (`trusted` by default, `ask`, `never`) travels with each `env.ensure` (`toolPolicy`, `orgId`) to a runner that announces `tool-manager:1`. The runner applies the stricter of the policy and its own level (Balanced is today's Standard, Strict is Strict); the server can narrow, never widen:
+
+| Computer | `trusted` | `ask` | `never` |
+|---|---|---|---|
+| Balanced | trusted-list tools install with no question; others ask on the Desk | one Desk item per tool | refused |
+| Strict, or setup not finished | one Desk item per tool | one Desk item per tool | refused |
+
+Each ask is one Desk item of kind `tool` (`tool.request`). The runner installs only a request it raised itself, at that request's tool and version. A relayed Desk approval is accepted for a trusted-list tool with a pinned file (sha256) for this platform on Balanced and Strict, and for any tool on Balanced; on Strict every other tool (off the list, or on it with no pinned file here) needs a passkey or a local yes (`relayAllowed` in `toolbox/manager.ts`, checked against the runner's own list, never a flag from the server). A tool already installed for one project is recorded for every other project that uses it, and an install that fails (download or checksum) is recorded so Settings > Tools shows it as failed. Dependency installs are not affected: they still ask as the trust profile says. With no policy in the request (an older server) nothing changes.
+
+The project's environment check shows where each tool stands: `Waiting for your answer on the Desk: install <tool>` while a request is open, `You said no to installing <tool> on the Desk.` after **Not now**, and, under `never`, `Not installed: your organization's tool policy is Never install. Agents work with what is there.` A yes on the Desk queues a new check, which installs the tool.
+
+Messages: the runner raises `tool.request` (acked; tool id, label, version, size, `onList`, `needsPasskey`, project, card, agent; never a URL or a path) and sends `tools.report` after `welcome` and after every change (what is installed, installing or failed, and the project ids that use each tool) to a server that announces `tool-policy:1`. The server sends `tool.install {requestId}` and `tool.decline {requestId}` for a Desk answer. The runner also accepts `tool.retry {toolId, projectId}`, which forgets an earlier **Not now** for that tool and project so the next check raises a fresh request; the server does not send it yet. An office-mode runner refuses all three.
+
+On the setup screen, the former lines 7 and 8 are one line 7, **Tools your projects need (checked and pinned, in the agents' private space)**: **Trusted list without asking** under Standard, **Asks you each time** under Strict, followed by "Your organization chooses the rest in Settings, Tools." Typing `7` still sets "Install packages and tools" for the DevOps helpers. The download tick (`toolInstall`) is no longer a line on the screen, but `policy.json` is written exactly as before and `--tool-install on|off` still sets it.
+
 ### Trust profile (Standard / Strict)
+
+#### One safety choice: Balanced or Strict
+
+Without a terminal (the Guildwise desktop app), the profile is one click between two presets. **Balanced** is the terminal's Standard and **Strict** is its Strict. Neither is preselected: the two options are buttons with `aria-pressed`, nothing has focus, the selection lives only in the app window, and **Continue** stays disabled until one is clicked. There is no typed sentence. Each preset writes exactly the policy the terminal path writes (one mapping, `presetChoices` in `setup/choices.ts`, used through `policyForPreset`); Strict on a new computer writes nothing. The golden tests in `apps/runner/test/safety-presets*.test.ts` compare both with the files today's terminal writes, seal included.
+
+**The terminal installer (`setup --guided`).** With a keyboard and a runner that knows the flag, the one-line installer runs `guildwise-runner setup --guided` instead of the classic setup. Every question takes its `--yes` value except the safety choice, which is asked once in the same words as the app ("Choose how careful to be", 1) Balanced, 2) Strict, "Type 1 or 2:"). There is no default: an empty or other answer asks again. The answer goes through the same `presetChoices` and `applyChoices` as the app, so the sealed policy is identical, including the dependency installs of the repositories the server offers (`apps/runner/test/setup-guided.test.ts`). Without a keyboard, or with `--yes`, nothing is asked and the profile stays as it is (Strict on a new computer). The typed sentence and the screen of twelve settings stay in the classic `guildwise-runner setup`, and an older runner without `--guided` gets the classic call.
+
+**A gateway or local model server from the terminal (`backend set gateway`).** `guildwise-runner backend set gateway --base-url <url> [--auth-style bearer|x-api-key] [--token-stdin] [--model <id>] [--list-models] [--request-override]` registers an Anthropic-compatible gateway or a local model server on this workstation, the same credential the **Model providers** page saves. The URL is normalised first (a trailing `/v1` is removed and the note says so); the key is read from stdin only (never argv), sealed with the runner's own key and kept in the local provider store; a server that needs no key is stored too. `--list-models` prints the ids the server lists at `/v1/models`, one per line, and stores nothing. `--request-override` writes `model-override-request.json` (ids only, mode 0600) in the data folder; the running runner sends it once as `workstation.override.local`, and the server turns the workstation switch on for that backend and model only when no switch is set yet. The installer's choices 2 and 3 (and `GUILDWISE_AI=gateway`) call this command (`apps/runner/test/backend-cli.test.ts`, `apps/server/test/installer-ai-provider.test.ts`).
+
+**Sign-ins in the terminal (`connect ai|github --terminal`).** For a computer with no screen, `guildwise-runner connect ai --terminal` and `guildwise-runner connect github --terminal [--host github.com] [--code-timeout <seconds>] [--timeout <seconds>]` run the same sign-in the Integrations page runs (the adapter's login spec in a local `LoginSession`, no server round-trip). GitHub prints a device code and `https://github.com/login/device` and waits for the approval; the AI prints a link to sign in from any browser and reads the code that page shows back, without echo, straight into the sign-in. Every wait says what it waits for, its time limit and the skip key: "Waiting for GitHub to give a sign-in code (at most 30 seconds). Press S to skip and connect your code later." (`--code-timeout`, default 30 s for GitHub, 60 s for the AI), then "Waiting for your approval in the browser (at most 5 minutes) …" (`--timeout`, default 5 minutes for GitHub, 10 for the AI); at the AI's paste prompt `s` and Enter skips. S is one key press (raw mode); Ctrl+C still stops (exit 130) and the terminal is given back on every path. A skip or a time limit ends the step at once with how to finish later (no "Try again?"); only a failed or denied sign-in offers another try (up to three). Already signed in: `… done (already signed in)` and nothing is asked. Exit codes: 0 signed in, 2 failed or denied, 3 the approval took too long, 4 no keyboard, 5 skipped with S, 6 no code or link came (GitHub did not answer). The installer calls these for **Sign in to your AI** and **Connect your code** when the runner has them (`GUILDWISE_AI=api-key` keeps the API-key paste, `GUILDWISE_SKIP_GITHUB=1` switches the code host off); an older runner keeps the old Claude sign-in, and one without `--code-timeout` gets `--timeout 180` with the limit printed. The link, the code and the token never reach the server: the install page only gets the step's state (`apps/runner/test/connect-terminal.test.ts`).
+
+**Installer order and waits (Linux, macOS).** After pairing come "Choosing your code folder" (asks nothing unless expert mode: the Balanced preset needs the folders) and "Setting local permissions" ("Choose how careful to be"), so the chosen level is saved before the GitHub tool, the PDF renderer and both sign-ins. Every wait in the installer prints "Waiting for <what> (at most <limit>). Press S to skip." and reports `waiting` with `limitSeconds`: the runner connecting (30 s), the approvals page (10 s), the runner's user session bus (10 s), the projects (15 min) and Docker Desktop on a Mac (10 min). A skip or a time limit goes on to the next step; the summary lists each skipped step under "Not finished yet" with how to finish it. Two waits guard something the install cannot go on without, an old runner stopping (10 s) and the Command Line Tools on a Mac (30 min): they print "Waiting for <what> (at most <limit>). This step cannot be skipped; Ctrl+C stops the install." and have no skip key; at the limit the install stops (reported `fail`) with how to finish (stop the old runner, or finish the Command Line Tools install, then run the installer again). Without a keyboard nothing can be pressed and each wait ends on its limit. Progress states sent to the server: `start`, `waiting`, `ok`/`warn`, `skipped`, `fail`, `off` (a step switched off by a flag: `--docker none`, `GUILDWISE_SKIP_GITHUB=1`, `GUILDWISE_SKIP_CLAUDE=1`; Linux reports `Docker` off or ok after setup) (`apps/server/test/installer-waits.test.ts`).
+
+**The first choice.** It is allowed once, without a passkey, under a ticket `safety-first-choice.json` in the runner's data root. `guildwise-admin app-link --first-choice` writes it as root (owner root, mode 0644), and only on the runner's **first** app link (a rotation or a re-link never opens it). The runner accepts only that: a regular file owned by root with one link that group and others cannot write. A ticket owned by anyone else (the runner user can write its own data root, so it could make one), a symlink, a hard link or a file others can write is no ticket, and the runner removes it. The installer passes the flag only when it found no `policy.json` before setup; the Windows app always passes it and the admin tool's first-link rule decides. The runner closes the ticket when it is used, after 7 days, when any approval passkey exists, or when the policy already holds a profile. The app reads `GET /app/v1/safety` and sends `POST /app/v1/safety/choose {preset}`; a missing or other preset is refused (400), a closed ticket answers 409 `closed`, a computer not paired yet 409 `not_paired`.
+
+**The 12 settings.** "See the 12 settings behind this choice" in the app shows the twelve terminal items with what each preset would set (computed by the same code that writes it); it changes nothing. Settings, Computers in the web shows, per computer, the preset (**Careful by default**, "Balanced · 12 settings") and the twelve settings as the runner last reported them (`safety.state`, display only on the server). Rows 1 and 5 name only the organisations and repositories of that server's pairing. Docker (3), video transcripts (6) and the end-to-end browser (11) change only in the terminal. The settings open from **Safety settings** on each of your own computers (the same sheet is a **Safety settings** fold on the Computers page); a computer that has not reported yet shows "No safety settings from <computer> yet." Other people's computers keep the link to their approvals page, because the safety routes answer only the computer's owner: `GET /api/workstations/:id/safety` (the last reported state and the last request of the past day) and `POST /api/workstations/:id/safety-requests` (a preset or some settings; 202, or 409 `workstation_offline`, or 409 `safety_request_open` while an earlier request still waits).
+
+**Later changes need the approval passkey of that computer.** From the web, a change of the preset or of a setting (helpers, website requests, publishing, install scripts, DevOps installs, tool downloads, tidying, the ceiling switches) is only a proposal: the server relays `safety.request`, and the runner holds it as the kind `safety.change`. Only a touch of this computer's approval passkey on its approvals page, or `guildwise-runner approve` in its terminal, approves it; a paired browser alone gets 403, and the Desk passkey cannot approve it. The runner applies it only if the settings are still the ones it saw when it held it (otherwise `stale`), through the same functions as the CLI, as one sealed write. A refused, cancelled or expired approval changes nothing, and Settings, Computers shows "Nothing changed." with the reason. While it waits, the sheet says "Waiting for your approval passkey on <computer>."; once applied, "Changed on <computer>.". A request the computer did not receive within 10 minutes (it went offline) ends as "The computer did not get this in time. Nothing changed." and no longer blocks a new one. The local approvals page itself changes the twelve settings only through the passkey flow too, and no longer asks for the Standard sentence. The terminal `guildwise-runner setup` keeps working as before.
+
+**Removed safeguard.** The typed sentence that accepted the Standard profile is gone from the app and the approvals page. What protects the first choice is the root-minted, single-use ticket; what protects every later change is the approval passkey of that computer (or its terminal).
 
 `trustProfile` in the sealed `policy.json` says how many routine DevOps actions ask for a local yes. Two values:
 
@@ -902,9 +1040,9 @@ What Standard allows (the list lives in one place, `STANDARD_ALLOWS` in `apps/ru
 
 Dependency installs (`pnpm install` and the like) are **not** part of Standard: they still wait for one local yes, listed with the rest of that "Check again". Under Standard, a "Check again" with a folder outside the code folder runs its checksum-verified downloads first and then asks once, as one grouped approval, only for the rest (dependency installs, tools without a checksum, the outside folders). Never part of Standard: deploys, recipe writes, release packaging and signing, secrets, provider keys, vault delivery writes, new vault remotes, DevOps runs outside the safety box, writes outside the code folder, and tools without a checksum.
 
-The ceiling stays above the profile: a folder inside the code folder but beyond "The most DevOps may get" is refused, not held, and a missing setup holds everything. The seal covers the field like the rest of the policy; a hand edit is a bad seal and everything asks until `guildwise-runner policy accept`. The server can neither set nor widen the profile: it exists only on Approvals on this computer.
+The ceiling stays above the profile: a folder inside the code folder but beyond "The most DevOps may get" is refused, not held, and a missing setup holds everything. The seal covers the field like the rest of the policy; a hand edit is a bad seal and everything asks until `guildwise-runner policy accept`. The server can neither set nor widen the profile: it can only propose a change (`safety.request`), which the runner holds for the approval passkey of this computer.
 
-Change it on Approvals on this computer, "What this computer allows": **Switch to Strict** is one click; **Switch to Standard** needs the sentence `I accept the Standard profile` typed exactly. Both changes are written to the sealed policy and to `window/audit.log` (with the value before and after); a wrong sentence is refused and audited as `refused`.
+Change it on Approvals on this computer, "What this computer allows", under **Careful by default: Balanced** (or **Strict**): **Switch to Balanced** or **Switch to Strict (ask for everything)**. Either asks for a touch of this computer's approval passkey; there is no sentence to type. A browser paired with a code signs in with the passkey first; without a passkey on this computer the switch is refused (403, "Confirm this with your approval passkey.") and only `guildwise-runner setup` changes it. **Switch to Balanced** writes exactly what setup's Standard writes (`policyForPreset`). Both changes are written to the sealed policy and to `window/audit.log` (with the value before and after); a refused change is audited as `refused`.
 
 #### Choosing the profile during setup
 
@@ -921,6 +1059,25 @@ Typing `I accept the Standard profile` exactly accepts all of it at once. Enter,
 There is no flag and no environment variable for Standard, and the server's offers cannot carry it: with `--yes`, or without a terminal, the profile stays as it is. A re-run under Standard lists the offered repositories that are not in the list yet ("added since: their installs still ask"); typing the sentence again adds exactly those, and Enter changes nothing.
 
 Under Standard, an `env.ensure` runs the dependency installs of the listed repositories inside the same run as the tool downloads, but only when no tool was left for a local yes. A repository added later still asks, and its hold says so: `install the dependencies of api: this repository was added after the Standard profile was accepted, so its installs still ask`. Approvals on this computer lists the repositories under the trust profile, each with a **Remove** button (one click, narrowing). There is no add on the page. Switching to Strict drops the list.
+
+### Maintenance permission
+
+A per-computer, per-organization permission that lets DevOps do routine upkeep for one organization on this computer without asking each time. It is off by default on every computer, new or upgraded; an upgrade never switches it on. It is stored only in the local `policy.json` (`devops.maintenance`, one entry per organization that has it on; no entry means off), never set by a preset, the Standard sentence, `--yes`, a proposed safety change or the server.
+
+The check behind it allows an action only when the policy file reads cleanly, setup is done, the action is one of six kinds and the permission is on for that organization: writing vault documents, writing delivery files, cleaning up leftover test containers, re-running CI, running the review benchmark with the main sign-in and putting back a tool folder it changed. Anything else (off, another organization, no setting yet, an unreadable file, another kind) is refused. The check reads the policy on every call, so switching it off stops the next action at once, without a restart.
+
+Where to switch it:
+
+- `guildwise-runner setup`: one line per offered organization on the screen of choices (No by default; `--yes` keeps what it was).
+- Approvals on this computer, section "Maintenance permission": **Turn on** needs the approval passkey; **Turn off** never does and also works for an organization this computer no longer serves.
+- The terminal: `guildwise-runner maintenance list`, `guildwise-runner maintenance on <org-id>`, `guildwise-runner maintenance off <org-id>`.
+- The desktop app's setup window shows the state (Off by default) and points to Settings; it has no switch. The web app shows the state per computer in the organization's Settings, read-only, with a link to that computer's DevOps log.
+
+Each switch that changes the value writes one line to the approvals audit log beside the policy. The runner forwards it to the workstation's DevOps log and, when the computer serves that organization, to the organization's DevOps log, only to a server that announces `maintenance:1`. No secret is ever written to these lines.
+
+**Review benchmark with the main sign-in.** With the permission on, a DevOps shift of that organization can run `aom maintenance benchmark --model <id> [--samples 1 --cases edge-01]`. The runner fetches the repository itself and runs only a commit on `origin/<working branch>`, the working branch of the request card's repository as the server sends it with the request (merged code; a fix on a card branch is merged first, or the owner runs it in their own session). A request that carries no working branch (an older server) is refused; the runner never falls back to `origin/HEAD` or `main`. It makes a worktree of that commit in `<data dir>/maintenance/benchmark/by-commit/`, installs its dependencies offline, and starts the real `review-benchmark run` as the runner user with an environment built from nothing (no `CI`, no token). The harness reads the main sign-in itself; the shift never sees it. The output folder (`<data dir>/maintenance/benchmark/<run id>/out`) goes on the card at the start; before anything leaves it, every file is scanned and a file that holds the sign-in (its value or base64 form) or a secret registered in the runner, or that cannot be read, is replaced by a `.withheld.txt` note. A file that only looks like a secret (a placeholder, an example key format, `password=`) is kept and listed as flagged in `secret-scan.txt`, the status and the end note. After the scan the runner copies the output (report, result, run log, samples, staged files) off the event loop into the shift's request folder as `benchmark-<run id>/` and names the copy in the end note on the card; when that folder is gone, the end note says the output stays in the data dir. A missing request, output or staged folder is named in the DevOps log, and the run still ends with its end line and note. The worktree is reused only after its install finished; a failed install removes it. One run at a time; switching the permission off stops a running benchmark within two seconds. `aom maintenance benchmark-status <run id>` shows how it goes; with `--wait <minutes>` (at most 30, or a time like `90s`) it asks again every 10 seconds, each call answering at once, until the run has ended and its end steps (scan, copy) ran (the status says `ended: true`) or the time is up, then prints the last status.
+
+**Putting back a tool folder.** With the permission on, the runner records the state of each tool folder an approved DevOps run outside the box can write, before the run starts: its tree hash in `restore-points.json` (sealed, in the policy folder) and a copy of its content in `<data dir>/maintenance/restore/`. A folder larger than 2 GiB (runner config `maintenanceRestoreMaxBytes`) gets no copy and cannot be put back. A record whose folder did not change by the end of the run is dropped. `aom maintenance restore-points` lists the rest; `aom maintenance restore --folder <path>` puts the folder back to the recorded hash, checks it and rolls back on a mismatch. The replaced content is kept in `<data dir>/maintenance/restore/replaced/`, never deleted. A restore never pins, downloads or installs anything. Every benchmark run and every restore is written to the workstation's and the organization's DevOps log.
 
 ### Installer flags
 
@@ -978,20 +1135,29 @@ Every held item and local step arrives with the exact command, rendered by the r
 Each runner serves a local page for its instance (`guildwise-runner approvals ...` manages it). See the user guide, section 3.4c, for the page.
 
 ```sh
-guildwise-runner approvals pair <code>           # pair the browser that shows <code> (needs a terminal; asks "yes")
+guildwise-runner approvals pair <code>           # pair the browser that shows <code> (needs a terminal; asks "yes"); the whole command pasted works too
+guildwise-runner approvals installer-link        # for the installer: prints "<id> <url>", a one-time link (10 minutes, single use)
+guildwise-runner approvals pair --installer <id> # for the installer: waits for that page (3 min, Enter skips), asks "Pair the browser that shows <check text>? (yes/no)"
 guildwise-runner approvals devices               # the page address and the paired browsers (fingerprints)
 guildwise-runner approvals forget <fingerprint>  # or --all: unpair a browser
-guildwise-runner approvals port <new>            # move the page (1024-65535); forgets every browser
+guildwise-runner approvals port <new>            # move the page (1024-65535); forgets every browser and approval passkey
+guildwise-runner approvals passkey add [--json] [--name <text>]   # create the approval passkey of this computer (prints a link; --json: one state per line)
+guildwise-runner approvals passkey list [--json] # the approval passkeys (id start, name, dates; never the key)
+guildwise-runner approvals passkey remove <id>   # or --all: it can no longer approve anything
 ```
+
+**Approval passkey (the usual way in).** During setup the Guildwise app (through the running runner's app API, so it needs no password prompt of its own) or `approvals passkey add` creates a passkey on this computer (Windows Hello, Touch ID or a security key) and the page signs in with it at `http://localhost:<port>`. Terminal pairing below still works, also at the same time.
 
 Security in brief:
 
 - It listens on `127.0.0.1` (and `[::1]`) only. The first start picks a free port in 47600-47699 and stores it in `~/.config/aom-runner/window/port`; it is never re-picked.
 - Fail closed: if the port is taken the page does not start, the runner log says `approvals page not started: another program uses port N`, the Desk shows a notice and the commands keep working. `approvals port <new>` forgets all paired browsers first, then pair again.
-- Every request must have `Host: 127.0.0.1:<port>`; changes also need a matching `Origin`, same-origin and JSON. No CORS headers, no inline script, no external files.
+- Every request must have `Host: 127.0.0.1:<port>` or `Host: localhost:<port>` (any other host is refused with 421, so a rebinding page cannot reach it); changes also need an `Origin` equal to that same host, same-origin and JSON. The passkey routes (`/api/passkey/...`) answer only on `localhost`, because WebAuthn cannot run on an IP address (RP id `localhost`). No CORS headers, no inline script, no external files.
 - Pairing: the browser makes a key that cannot be exported (stored in the browser), the page shows a code and fingerprint, and `approvals pair <code>` on a terminal as the runner user moves the public key into `window/devices.json`. The code is not secret.
+- Pairing the browser the installer opened: `approvals installer-link` starts one session in `window/installer-pair/` (only the sha256 of its token is stored, 10 minutes) and prints a link `http://127.0.0.1:<port>/#pair=<token>`. The installer writes it into a private redirect file (600, in a fresh 700 folder under `$HOME`, removed when the step ends) and opens the file, so the token is never on a command line; inside WSL, where nothing can open a browser, it prints the link on its own screen. The page removes the token from the address, makes its key and posts `/api/pair {spki, install}`; the runner binds that one request to the session (exclusive create: single use; a second browser with the same link gets the plain code view). `approvals pair --installer <id>` looks only at that bound request and asks `Pair the browser that shows <check text>? (yes/no)`; the check text is the key's fingerprint, which the page computes from its own key and shows large. Only `yes` pairs; anything else, Ctrl+C or 2 minutes without an answer drops the request (exit 2) and the page says it was not paired. Enter or 3 minutes with no page: exit 3, and the installer asks for the code instead. Exit 0 also when a browser that is already paired opened the link (`/api/pair/known`, with its session). Without a waiting installer the page shows the code large with its own Copy button and, under "No installer open?", the command. Where a code is asked for (the installer, `approvals pair`), the whole pasted command works: the last word that is a whole code is taken.
+- Approval passkey: `approvals passkey add` makes a one-time registration (10 minutes) and a link `http://localhost:<port>/#passkey-new=<token>`; the page creates the credential with the operating system and the runner checks it (client data, origin `http://localhost:<port>`, rpIdHash, user presence and verification, the credential id) and stores it in `window/passkeys.json`, sealed like `window/devices.json` (a file without a good seal trusts nothing). The credential is never sent to or stored by the server, and the server never verifies it. Signing in with the passkey makes a session of its own; each approval (and every change that widens something) then needs a fresh touch over a challenge bound to the instance, the port, the credential, a single-use nonce (2 minutes) and the exact change, including the item id and its version, so an assertion for one item cannot approve another. Refusing a held item needs no second touch. Audit lines of a passkey carry `device: passkey:<first 12 characters>` and `method: setup-passkey`. Moving the port, or `approvals passkey remove`, ends passkey sessions. The setup passkey is a different, local thing from the Desk passkeys below and does not widen what the Desk can approve.
 - Each visit signs a single-use challenge. The session token lives in runner memory only, lasts 30 minutes idle and ends when the runner restarts.
-- The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, the trust profile, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
+- The page may change only a fixed allowlist (held approve/deny one at a time, DevOps grants, `devopsRequests`, the trust profile, install scripts, deploy mode and pins, formatter pin, passkey trust, vault remotes). The safety settings in it (`trust.profile`, `trust.depsRepo.remove`, `devops.grant`, `devops.revoke`, `devops.requests`, `devops.install`, `devops.toolInstall`, `devops.hygiene`, `ceiling.set`, `repo.scripts`, `deploy.mode`) and the approval of a held `safety.change` need a verified passkey touch (`/api/passkey/change`); a paired browser session alone gets 403. Docker mode, root-equivalent, unsigned updates, signing keys, CEO full power, registries and the runner user stay terminal-only and are shown with their command.
 - Every change is a JSON line in `window/audit.log` (mode 600).
 - The header shows the instance and server; a named instance other than `prod` gets a warning-coloured band.
 
@@ -1019,7 +1185,7 @@ guildwise-runner devops write-folders remove <organization-id> <path>
 
 `devops revoke <organization-id>` drops that organization's folders. A shift that is already running keeps a removed folder until it ends.
 
-**Passkey approvals from the Desk.** Some held items can also be approved with a passkey, from the Desk item of the hold or from the web page `/workstations/:id/approvals`: a redeploy at a new commit, a recipe change, internet for one exact test-services recipe, an environment setup whose every step the Standard profile would allow anyway (a checksum-verified tool download, or a dependency install with every lockfile pinned by sha256 and no install scripts), and a group made only of such items. A folder to write, a tool without a checksum, install scripts, DevOps runs outside the box, grants, deploys, reseals and release signing always need the workstation itself. Terminal and Approvals-page approvals are unchanged.
+**Passkey approvals from the Desk.** Some held items can also be approved with a passkey, from the Desk item of the hold or from the web page `/settings/computers/:id/approvals`: a redeploy at a new commit, a recipe change, internet for one exact test-services recipe, an environment setup whose every step the Standard profile would allow anyway (a checksum-verified tool download, or a dependency install with every lockfile pinned by sha256 and no install scripts), and a group made only of such items. A folder to write, a tool without a checksum, install scripts, DevOps runs outside the box, grants, deploys, reseals and release signing always need the workstation itself. A change of the safety settings (`safety.change`) is never on this list and never grouped: the Desk can only deny it. Terminal and Approvals-page approvals are unchanged.
 
 The runner makes the challenge itself: `base64url(sha256(...))` over a fixed text that names the workstation id of this pairing, the item (or group) id, its kind, the request hash (the item's version over everything shown and run, or the group hash), a fresh nonce and an expiry 5 minutes ahead. The server shows and relays only a challenge that recomputes for that workstation and request; the browser refuses to sign one that does not. Both screens show the same **request code** (the first 12 characters of the request hash), so you can compare the Desk with the computer. When an assertion arrives, the runner checks, in this order, and keeps the item held on the first refusal: the item may be approved with a passkey; a v2 challenge was published (`no passkey challenge was published for this item`); it was not used (`this challenge was already used`); it has not expired (`the challenge expired`); it was made for this workstation (`the approval was made for another workstation`); the request is unchanged (`the request changed after it was shown: look again`); the challenge recomputes over the current values; the passkey is trusted here and, when it is bound, for this workstation (`the passkey is not trusted for this workstation`); then the WebAuthn checks (type, challenge, pinned origin, no cross-origin, RP id, user presence and verification, sign count, signature). The decision is a compare-and-set on the item (or on every member of a group) that spends the challenge in the same write, so it is used at most once, and each approved step is written to the local audit log with `device: passkey`. A passkey offered by the server is remembered with the workstation it was offered for; `passkey trust` binds it to that workstation. A passkey trusted before this version approves on any workstation of its origin until you trust it again. Remember that the server serves the web page: what a passkey can approve is limited to the list above for that reason.
 
@@ -1071,7 +1237,7 @@ The runner refuses to start, with **exit code 78** (the workstation page shows i
 
 ### `guildwise-admin`
 
-A root-owned program the installer copies from the verified package to `/usr/local/lib/guildwise/`; it runs only under the bundled Node at `/usr/local/lib/guildwise/node`. The runner can never change it. Commands: `user create`, `service install|remove`, `docker rootless|host|shared|none`, `cleanup-legacy`, `readers add|remove`, `migrate-user [--finish]`, `apply`, `verify` (which also reports any sudoers file left for the runner). Every command takes `--dry-run` and `--instance <name>` (below).
+A root-owned program the installer copies from the verified package to `/usr/local/lib/guildwise/`; it runs only under the bundled Node at `/usr/local/lib/guildwise/node`. The runner can never change it. Commands: `user create`, `service install|remove`, `command install|remove` (the short command, below), `docker rootless|host|shared|none`, `cleanup-legacy`, `readers add|remove`, `migrate-user [--finish]`, `apply`, `verify` (which also reports any sudoers file left for the runner), and for the desktop app `fix <id...> | fix --needed`, `service start|stop|restart`, `app-link` and `pair` (under "Fixes and the desktop app's API"), and `uninstall` (under "Uninstalling a runner"). Every command takes `--dry-run` and `--instance <name>` (below).
 
 ### Two runners on one machine (named instances)
 
@@ -1082,7 +1248,14 @@ One machine can run several fully separate runners, for example one paired with 
 | dedicated user and HOME | `guildwise-runner` | `guildwise-runner-uat` (Linux `/home/guildwise-runner-uat`, macOS `/var/guildwise-runner-uat`) |
 | runner root, data, `policy.json`, clones | in that HOME | in that HOME (mode 0700: the other runner cannot read or write them) |
 | service | systemd `guildwise-runner`, LaunchDaemon `com.guildwisehq.runner` | systemd `guildwise-runner-uat`, LaunchDaemon `com.guildwisehq.runner.uat` |
-| CA copy (`--ca-file`) | `/etc/guildwise-runner/ca.pem` | `/etc/guildwise-runner-uat/ca.pem` |
+| merge check service (Linux) | `guildwise-runner-merge-check` | `guildwise-runner-uat-merge-check` |
+| pairings with servers | `~/.aom-runner/pairings.json` in that HOME | the same, in its own HOME |
+| lingering (Linux, rootless Docker) | `/var/lib/systemd/linger/guildwise-runner` | `/var/lib/systemd/linger/guildwise-runner-uat` |
+| settings folder with the CA copy (`--ca-file`) | `/etc/guildwise-runner/` (`ca.pem`) | `/etc/guildwise-runner-uat/` (`ca.pem`) |
+| sandbox AppArmor profile (`fix userns-bwrap`) | `/etc/apparmor.d/guildwise-runner-bwrap` | `/etc/apparmor.d/guildwise-runner-uat-bwrap` |
+| Docker Desktop access (macOS, `docker host`) | ACL entries for `guildwise-runner` on `/Users/<you>/.docker` | ACL entries for `guildwise-runner-uat` |
+| old narrow-mode app state (before 1.10.0) | `/var/lib/guildwise/apps` | `/var/lib/guildwise/apps-uat` |
+| desktop app link of the person | `~/.config/guildwise/app-link.json` (macOS `~/Library/Application Support/Guildwise/`) | `app-link-uat.json` in the same folder |
 | rootless Docker | its own daemon, `/run/user/<uid>/docker.sock`; AppArmor `/etc/apparmor.d/guildwise-runner-rootlesskit` | its own daemon; `/etc/apparmor.d/guildwise-runner-uat-rootlesskit`; its own subordinate id range |
 | readers group, migration marker | `guildwise-readers`, `/var/lib/guildwise/migrate-user.json` | `guildwise-readers-uat`, `/var/lib/guildwise/migrate-user-uat.json` |
 | root-owned tools (guildwise-admin, its Node, the rootless Docker binaries) | `/usr/local/lib/guildwise/` | `/usr/local/lib/guildwise/uat/` |
@@ -1100,9 +1273,43 @@ curl -fsSL 'https://uat.example.com/install/<token>/install.sh' | bash -s -- --i
 curl -fsSL 'https://hq.example.com/install/<token>/install.sh' | bash -s -- --instance prod
 ```
 
-Manage each one with its own copy of the tools: `sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat <command>` (every command takes it, including `service install|remove`, `docker`, `cleanup-legacy`, `readers`, `migrate-user`, `apply` and `verify`), and `sudo -u guildwise-runner-uat -H guildwise-runner setup` for its local permissions (setup prints the root steps with `--instance uat`). Without `--instance` everything is the single `guildwise-runner` as before; an existing single runner can stay next to named ones.
+Manage each one with its own copy of the tools: `sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat <command>` (every command takes it, including `service install|remove`, `docker`, `cleanup-legacy`, `readers`, `migrate-user`, `apply` and `verify`), and `guildwise-runner-uat setup` for its local permissions (before the installer has placed that command: `sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner setup`, `/var/guildwise-runner-uat/...` on macOS) (setup prints the root steps with `--instance uat`). Without `--instance` everything is the single `guildwise-runner` as before; an existing single runner can stay next to named ones.
+
+**The short command.** On Linux and macOS the installer places one command per dedicated runner in `/usr/local/bin`, named after its user: `guildwise-runner` for the single runner, `guildwise-runner-uat` for instance `uat`. It runs the runner program (`~/.local/bin/guildwise-runner` of that user) as that user, the same as `sudo -u guildwise-runner-uat -H /var/guildwise-runner-uat/.local/bin/guildwise-runner <command>`, so `guildwise-runner-uat approvals passkey add` works in a new terminal (sudo may ask for your password). Run as the runner user itself, it starts the program directly. The file is a fixed shell wrapper owned by root (root:root on Linux, root:wheel on macOS), mode 0755, with the marker line `# guildwise-runner-command v1 user=<runner user>`; it names its user and program literally and reads nothing from the environment. It adds no sudoers rule, group or setuid bit, and the runner user can neither change it nor the folder it is in. `guildwise-admin command install` places it (the installer runs it on every install, repair and update, so an existing installation gets it with the next run of the installer; it creates `/usr/local/bin` only when it is missing and never changes an existing one) and restores a changed copy; a file of the same name that is not a Guildwise command is left as it is (exit 3, and the installer warns and shows the full command). `command remove` and the uninstall remove only the command of their own runner. A runner that runs as you, and Windows (WSL), get no short command.
 
 Each instance has its own root-owned tools in `/usr/local/lib/guildwise/<name>/`, installed from its own server's verified release (only the interpreter line of guildwise-admin is changed, to that folder's Node), so a release signed with the UAT key never supplies the tools production's runner uses. An install for one instance never writes another's folder or the top-level one. The tools enforce it: the top-level `guildwise-admin` refuses `--instance`, and an instance's copy refuses any other instance (and manages its own without the flag). Both servers must be on a release that knows `--instance`.
+
+### Uninstalling a runner
+
+One command removes everything one runner owns from the computer. It needs the administrator's password: it refuses to run without root (also with `--dry-run`), as the runner user (through sudo, pkexec or doas, or below one of its processes), inside an agent's session, and without a terminal to confirm on.
+
+```sh
+# Linux, macOS: the single runner
+sudo /usr/local/lib/guildwise/guildwise-admin uninstall --dry-run   # only shows the list
+sudo /usr/local/lib/guildwise/guildwise-admin uninstall
+# a named runner, with its own copy of the tools
+sudo /usr/local/lib/guildwise/uat/guildwise-admin uninstall --instance uat
+# a runner that runs as you (installed with --runner-user current)
+sudo /usr/local/lib/guildwise/guildwise-admin uninstall --user <you> [--data-dir <dir>]
+```
+
+On Windows (the dedicated WSL distribution), in PowerShell: `wsl -d guildwise-runner -u root /usr/local/lib/guildwise/guildwise-admin uninstall`. To remove the distribution itself afterwards: `wsl --unregister guildwise-runner`, `Unregister-ScheduledTask -TaskName "Guildwise HQ runner" -Confirm:$false`, and delete the `vmIdleTimeout=-1` line from `%USERPROFILE%\.wslconfig`.
+
+**What it removes**, in this order (the table above has the names per instance): the runner service and the merge check service; its short command `/usr/local/bin/guildwise-runner[-<name>]` (only when it is the Guildwise command of this runner: another runner's command and a file of that name that is not ours stay); the pairings with servers (`pairings.json`, forgotten on this computer); the runner user's processes and its lingering; old sudo rules and the narrow-mode helper of before 1.10.0; the AppArmor profiles (`-rootlesskit` and `-bwrap`); the subordinate id range in `/etc/subuid` and `/etc/subgid`; the Docker Desktop ACL entries (macOS); the person's desktop app link file (`app-link.json`, removed with the person's own rights); the readers group; the settings folder `/etc/guildwise-runner[-<name>]/`; the migration marker (`migrate-user.json`) and old app state; the runner's home folder (runner, data, clones, worktrees, logs, its logins and Docker data); the runner user; and last its root-owned tools. The shared folders `/usr/local/lib/guildwise/` and `/var/lib/guildwise/` go only when they are empty. For a runner that runs as you, only its own files go (runner root, data folder, `~/.config/aom-runner`, its links in `~/.local/bin`, `~/guildwise-runner/src`, its user service); you, your home, groups and subordinate ids stay. While the dedicated `guildwise-runner` also exists (after `migrate-user`), the AppArmor profiles and your `app-link.json` stay too: they have the same names and that runner uses them.
+
+**Processes of the runner user**: on Linux its session is ended (`loginctl terminate-user`) and its processes are killed. On macOS the user's launchd domain is ended first (`launchctl bootout user/<uid>`; a user without one is normal and never stops the uninstall), and the kill repeats while uninstall waits, because launchd starts the user's agents again. When only macOS's own background programs are left (a program below `/usr/sbin/`, `/usr/libexec/` or `/System/`, such as `distnoted`), the uninstall prints one line saying so and goes on; it ends them again before and after the home folder and the user are removed. Any other program still running stops the uninstall with its pid and name (at most five, never its arguments) and the advice: restart the computer, then run uninstall again.
+
+**What stays**: Homebrew, Node.js, git, gh, Claude Code, Docker Engine or Docker Desktop, the Xcode command line tools and every other program you installed; your own folders and logins; every other runner with its service and files; the shared tools `guildwise-admin` and `node` in `/usr/local/lib/guildwise/` while another runner exists (the desktop app calls them); the desktop app itself.
+
+**First the list, then two typed words.** The command prints what it will remove and what stays, then asks you to type `UNINSTALL`. Before that it looks for work that exists only on this computer: agents working now, deploys running, branches with commits not pushed, files not saved and saved-work stashes in the runner's clones (git runs as the runner user, never as root). Clones are found as the runner finds them: up to three levels under the clones folder and under the `repoRoots` of the runner's config that lie in its home (no links, no dot or `node_modules` folders), plus every card worktree under each pairing's `worktrees` folder. A `--data-dir` given with `--user` must be a folder below your home that holds the runner's `config.json` or `pairings.json`. Each is named; you must then also type `LOSE WORK`. Any other answer changes nothing.
+
+**Guildwise is told.** Before it forgets a pairing (and long before the token and the signed release are removed), the command runs the runner's own `guildwise-runner leave <pairing> --json` for each server, as the runner user. The runner opens the one-shot leave socket (`/api/runner/leave`), sends a signed hello and `workstation.leave`, and the server unlinks the computer exactly as an Unpair does: its cards are released, its shifts stopped and its token refused; the unlink is recorded as "left Guildwise when its runner was uninstalled". Its agents stay listed under "Removed workstations with agents" on Settings > Computers, where you hand them over as after an Unpair. Each server is tried on its own, for at most about 45 seconds, and one failing never stops the others; the dry run tells no server. When a server cannot be reached, refuses, or is an older version without the leave socket (or the installed runner has no `leave` command yet), the command names that server and prints `retire <label> in Guildwise under Settings > Computers (<server>/settings/computers)`: do that by hand with **Retire** on Settings > Computers, so its agents are moved and its token is revoked. The servers that unlinked the computer are kept in the progress record, so a rerun after an interruption prints the retire line only for the others. Settings > Computers shows the uninstall command for each computer under "Remove Guildwise from this computer".
+
+**Interrupted?** Run the same command again: every item is checked before it is removed, and a progress record (`/var/lib/guildwise/uninstall[-<name>].json`) keeps the user, home and servers after the user is gone. When nothing is left it says so and exits 0.
+
+**Installing again** works on the same computer, also with the same `--instance` name: run the installer command from the server's **Add a workstation** page.
+
+**Removing the desktop app** is a separate step: Linux, with your package manager (for example `sudo apt remove guildwise`); macOS, drag Guildwise.app from Applications to the Bin; Windows, Settings > Apps > Guildwise > Uninstall.
 
 ### Untrusted text
 
@@ -1135,7 +1342,7 @@ Exit codes:
 - Gives up on a connection attempt that has not finished the handshake in 15 s, on a socket that gets no `welcome` within 30 s of opening, and on a ready socket that has received nothing (frames, acks or ws pongs; the runner pings every heartbeat) for three heartbeat intervals; each case goes through the normal backoff retry
 - An HTTP answer other than 101 ends the attempt and is retried. Only 401/403 stop the runner. Before 1.10.0 a 502 from the proxy during a server redeploy left the attempt open with no close, and the runner stayed offline until it was restarted (UAT finding 4).
 - A hard stall, where no attempt starts or ends for 5 minutes while offline, exits the process with code 75. `Restart=always` then starts a fresh runner. Exit 78 is never used for this, because 78 stops the service.
-- `status.json` carries the connection state (`connection`: `offlineSince`, `failedAttempts`, `lastError`, `nextAttemptAt`). `guildwise-runner doctor` warns while the runner is offline and fails after 5 minutes, naming how long, the attempts and the last error. After 5 minutes the Workstations page also says "Not connected for N minutes" in plain words.
+- `status.json` carries the connection state (`connection`: `offlineSince`, `failedAttempts`, `lastError`, `nextAttemptAt`). `guildwise-runner doctor` warns while the runner is offline and fails after 5 minutes, naming how long, the attempts and the last error. After 5 minutes the Computers page also says "Not connected for N minutes" in plain words.
 - Resends outbox (pending messages) on each reconnect
 
 Shift state is persisted in `active-shifts/` and resumed when the runner restarts, so killing and restarting within the one-hour lease keeps the card claim.
@@ -1159,7 +1366,7 @@ Says whether the projects of this workstation are ready. The running runner reco
 Without `--wait` it prints the state as it is. With `--wait` it polls every 3 s until the projects have settled: the runner is connected, nothing is cloning or preparing, nothing new happened for `--quiet-for` seconds (default 30), and at least 60 s passed since the connection (time for the server's queued commands to arrive). It prints doctor-style lines:
 
 ```
-ok    project website, api: Ready: Node.js 22.23.5, pnpm 12.8.1, Docker 29.10.0
+ok    project website, api: Ready: Node.js 22.23.5, pnpm 12.30.1, Docker 29.10.0
 wait  project website: still preparing
 held  project api: install the dependencies of api waits for your yes on Approvals on this computer (http://127.0.0.1:47650/): …
 FAIL  repository api: could not clone: authentication failed. Fix: see the Repositories tab of the project, then press Try again
@@ -1176,7 +1383,7 @@ The Linux installer (and the Windows installer through Ubuntu) runs `guildwise-r
 When a public form is submitted, the runner writes the answers as `.json`, `.html` and a `.pdf` with the same base name in the same folder. The PDF is made on this workstation from the HTML it receives; the server never renders or keeps it.
 
 - **Renderer:** Chrome Headless Shell, driven by `playwright-core` (Apache-2.0; the browser is BSD-3-Clause with the Chromium notices). It is downloaded, not shipped in the runner package: about 100 MB to download and about 250 to 300 MB on disk. It uses the same checksum-verified shared copy as tester shifts, `~/.local/share/guildwise/toolchains/playwright-browsers/chromium_headless_shell-<revision>`, downloaded once per revision. The renderer never downloads anything itself and `playwright install` is never run. It runs with scripts and network off.
-- **No verified browser, no PDF copy:** on a platform whose Chromium digest is not pinned in `toolchain/pins.ts` the renderer fails with "no verified Chromium for this platform" and downloads nothing; it never falls back to an unverified install. Chrome 158.0.8127.18 is pinned for linux-x64, linux-arm64, darwin-x64 and darwin-arm64, so PDF copies are off only on other platforms such as native Windows.
+- **No verified browser, no PDF copy:** on a platform whose Chromium digest is not pinned in `toolchain/pins.ts` (or for a runner whose bundled browser build has no pinned digest) the renderer reports that PDF copies need a Guildwise update, offers no fix ("Fix it now?" appears only when the browser is simply missing) and downloads nothing; `pdf-renderer install` exits 2 in that case. It never falls back to an unverified install. Chrome 158.0.8127.18 is pinned for linux-x64, linux-arm64, darwin-x64 and darwin-arm64, so PDF copies are off only on other platforms such as native Windows.
 - **Install:** the runner installs the verified browser itself on start when it is missing, in the background, as an environment check of the Playwright Chromium tool: it takes the same lock and the same tool folder pin as Check again, so the two never download a second copy. If it failed, run `guildwise-runner pdf-renderer install` with the runner stopped (it uses the same verified installer and reports missing system libraries once, with the command for the machine owner to run); the Linux and macOS installers run it in a step that never fails the install.
 - **Check:** `guildwise-runner pdf-renderer status` and the `PDF renderer` line of `guildwise-runner doctor`.
 - **Old folder:** an earlier runner kept its own copy in the `browsers` folder of the runner's data folder. It is no longer used and can be removed by hand; the runner never deletes it. Doctor mentions it while it exists.
@@ -1193,6 +1400,44 @@ When a public form is submitted, the runner writes the answers as `.json`, `.htm
 - **Labelled moves.** Every time the runner moves a branch (a card rebase, a merge of main, a hygiene fast-forward or rebase, a conflict-resolution fast-forward), the reflog entry reads `guildwise runner: <why> (<from> -> <to>)` and the runner logs `runner moved <branch> in <local path>: <from> -> <to> (<why>)` at INFO. Each card shift also logs its head and base at the start, and the tip recorded at the shift end.
 - **NOT PUSHED on the Desk.** When repository hygiene does not push a working-branch tip because the runner did not make or record it (a commit made while an agent session was running), the finding also goes on the Desk: one alert per repository, branch and commit, never repeated for the same commit (even after you acknowledge it). It closes on its own when a later hygiene run really checks the push and that commit is no longer the unpushed tip. An offline run, or one that waits while a card shift runs, leaves it open. If the commit is yours, push it yourself.
 
+### Fixes and the desktop app's API
+
+- **`guildwise-runner fix <id...> [--json]`** runs the fixes from the shared fix registry (`PREFLIGHT_FIXES` in `@aom/shared`) that the runner's own account runs: `install-pdf-renderer` and `install-yt-dlp`. Each prints one result; `--json` prints `{"version":1,"results":[{"id","ok","detail"}]}`. An id that is not a runner fix is refused (exit 64) and nothing runs. Fixes marked `admin` run as root through `guildwise-admin fix`; `manual` ones have no Fix button.
+- **App API.** When `<data dir>/app-link.json` exists (`{version, tokenSha256, operator, port, createdAt}`, made by `guildwise-admin app-link`), the runner serves `/app/v1/` on `127.0.0.1:<port>` (47700-47799) for the desktop app: `GET status`, `GET checks` (the doctor's records plus each named fix resolved as `{runAs, available}`), `POST fix {ids}` (runner fixes only; answers a `jobId`), `GET jobs/<id>`, and `POST pair {server, code | linkToken, name?}` (exactly one: the typed code, or the desktop download link's one-time `gwpl_…` token; the answer is `{ok, detail}` plus, when it failed, `error` (`pairing_link_refused` with `reason` used, expired or unknown, `relink_refused`, `signed_runner_required` or `pairing_failed`)). Every request needs `Host: 127.0.0.1:<port>` exactly, no `Origin` header, and `Authorization: Bearer <token>`; the body is at most 16 KB and 120 requests a minute (requests with a wrong or missing token have their own 120 a minute, so they cannot lock the app out). The token, pairing codes and link tokens are never logged (the log says only `app: pairing with a link` or `with a code`).
+- **`guildwise-admin fix <id...> [--json]`** runs the administrator fixes (`userns-bwrap`, `set-up-docker`) and prints one `{id, ok, detail}` line each. With `--json` (the desktop app) it exits 0 once every fix ran, so each line keeps its own reason; without it, a failed fix gives exit 1. Every id is checked first: an unknown one gives exit 64 and nothing runs. `userns-bwrap` writes an AppArmor profile that lets the root-owned `/usr/bin/bwrap` create user namespaces (only where `apparmor_restrict_unprivileged_userns` is 1); `set-up-docker` is `docker rootless`. The doctor names them as the fix of a failed `sandbox`/`devops-box` line (with that restriction on) and of a `docker-daemon` line when the policy chooses rootless Docker and the runner's rootless daemon is not running. `fix --needed` runs `guildwise-runner doctor --json` as the runner user, reads it as data only, and runs the administrator fixes its failing lines name.
+- **Other admin verbs for the app.** `service start|stop|restart` starts, stops or restarts the runner's system service (`systemctl`, or `launchctl bootstrap`/`kickstart -k`/`bootout` on macOS); the app asks the system prompt once for each. `app-link --for-user <name> [--port <n>]` makes a new token (running it again rotates it): the runner keeps only its SHA-256 in `app-link.json`, the person gets `{version, port, token, instance}` in `~/.config/guildwise/app-link[-<instance>].json` (macOS `~/Library/Application Support/Guildwise/`), both 0600; the port is the first free one in 47700-47799 unless given, and the service is restarted so the API starts. `pair --server <url> --code <code>` runs the runner's own `pair` as the runner user and never prints the code. `--progress-file <name>` (16-40 of `a-z0-9`) on `fix` and `service start|stop|restart` appends `{step, status, detail}` lines to a new root-owned `/var/run/guildwise-app/<name>.jsonl`, so root never writes to a path the person chose.
+- **Installer app mode.** `GET /install/app/linux.sh|macos.sh|windows.ps1` serves the installer with no pairing code and no session token (no sign-in, 30 requests a minute). The desktop app runs it once as root behind the system prompt with `--app --for-user <name> [--progress-file <name>] [--pairing-code <code>] [--server <url>]`. App mode asks no questions (as `--yes`), always gives the runner its own account (`--runner-user current` is refused), writes progress to the file above instead of the Add a workstation page, skips the Claude sign-in and the approvals page (on macOS also Homebrew and its Node and git install: the runner uses the Node of the root-owned tools and git from the Xcode tools), pairs only with `--pairing-code`, and ends with `guildwise-admin app-link --for-user <name>` and `guildwise-admin fix --needed`. It exits 0 when the install finished even while checks still fail, because the app lists and fixes them. The four app flags are refused without `--app`; the terminal installer and the `/install/<token>/` links are unchanged.
+- **Windows.** The runner and `guildwise-admin` live in the `guildwise-runner` WSL distribution. The desktop app reads the service with `wsl.exe -d guildwise-runner -u root -- systemctl show guildwise-runner`, and runs `guildwise-admin` (fixes, Start/Stop/Restart, pairing) the same way, with no prompt. Only the install itself asks UAC. Its app link comes from `guildwise-admin app-link --stdout`: the token is printed on the app's pipe and kept in `%APPDATA%\Guildwise\app-link.json`, because the person has no account inside the distribution.
+
+## Regression suite jobs
+
+A full suite or regression card does not make a tester run the end-to-end suite. The server sends the workstation a `suite.run` command (capability `suite-job:1`) and the runner runs the suite itself, outside every agent sandbox and not bound by a shift time limit:
+
+- It checks out the commit under test in a detached copy under `<data>/suite-jobs/<job id>/checkout` (never a card's or your working tree), installs the dependencies offline, builds, and lists the Playwright tests with its own reporter.
+- The tests are split into batches by Playwright project with their dependencies (about 20 minutes each, `AOM_SUITE_JOB_BATCH_MINUTES` on the server). Batches run one at a time. A batch that fails, crashes or times out does not stop the next one. Every batch records passed, failed, skipped, not run or timed out.
+- Normal batches run in the run-step sandbox with the host network. Batches that need Docker run only when the project allows Docker and the computer's ceiling does; otherwise their tests are listed as "not run: no Docker" and the rest still runs.
+- The whole job is bounded by `AOM_SUITE_JOB_TIMEOUT_MINUTES` on the server (240 by default, 30 to 1440). A job past it ends as "timed out" with the partial results kept; it is never reported as passed. A job lost to a runner restart is sent again (it skips finished batches), at most three attempts, then it is "lost".
+- Results are written to `<data>/suite-jobs/<job id>/` as `tests.json` (one entry per test: project, file, title, status, duration, message or log tail with secrets masked, batch, commit) and `summary.json` (counts, per-batch status, wall time, what did not run and why).
+- When the job is final, a tester shift starts. It gets the results in `$AOM_SUITE_RESULTS`, does not rerun the suite, and files the bug cards. `aom test pass` is refused unless the job passed; `aom test fail` is refused while a failed test is named in neither a `Test: <file> > <title>` line nor a `Not filed: <file> > <title>: <reason>` line.
+- A project with no end-to-end suite, or without a runner that has `suite-job:1`, keeps the old flow (a tester runs the suite itself); a card note says when the runner is too old.
+
+## Disk space
+
+The runner reads the free space of the drive that holds its data folder (card folders, agent folders, caches) every
+minute and before each new shift.
+
+- **Warning limit** (default 15 GB): below it the workstation's owner gets one Desk notice per low-disk episode, with the
+  free space and what uses the most (card folders, agent folders, caches, Docker). It closes by itself once 2 GB more
+  than the limit is free (17 GB by default).
+- **Stop limit** (default 5 GB): below it the runner starts no new shift. Running shifts, resumed shifts, DevOps shifts
+  and chat/CEO turns go on; waiting cards stay queued. The Computers page says why. Shifts start again by themselves
+  once 1 GB more than the limit is free (6 GB by default).
+- Change both limits per computer on the Computers page (owner only), or in `config.json` with `diskWarnGb` and
+  `diskStopGb`; the owner's setting wins. The stop limit must be at least 1 GB and lower than the warning limit.
+- A failed reading never holds a shift: the last reading counts for 5 minutes, after that shifts start.
+- The runner deletes nothing itself. The older hard floor stays: no shift starts with less than 1 GB in the data folder
+  or 512 MB in the OS temp folder.
+
 ## Troubleshooting
 
 ```sh
@@ -1207,6 +1452,78 @@ Checks prerequisites and connectivity:
 - `yt-dlp` is available (optional: only `aom transcript` for YouTube and other video sites needs it; a warning when missing, and the DevOps engineer can install it). The PDF renderer does not use it (it is Chrome Headless Shell, the `PDF renderer` line), so it is not part of the baseline. With a dedicated runner user (`guildwise-runner[-<instance>]`) the installer's optional yt-dlp step runs before that user exists and puts yt-dlp in your own `~/.local/bin`, where the runner does not look: install it into the runner user's `~/.local/bin` (or let its DevOps engineer do it: `aom devops "install yt-dlp"`) when its agents need video transcripts
 - Repos found under repoRoots
 - Server is reachable
+
+After those lines it adds five checks: `disk space`, `code hosting`, `AI account`, `approval passkey` and, on Windows
+and WSL only, `virtualization`. The lines it printed before stay exactly as they were (same text, same order); the new
+lines follow them in the same `ok    ` / `warn  ` / `FAIL  ` format. Exit code 1 when any line is `FAIL`.
+
+### `doctor --json`
+
+```sh
+guildwise-runner doctor --json [--data-dir <path>]
+```
+
+Prints one JSON document on stdout and nothing else (anything a check logs goes to stderr). The exit code is the same as
+in text mode. The setup screens, the desktop app and the Settings health page read this list.
+
+```json
+{
+  "version": 1,
+  "checks": [
+    { "id": "node", "title": "Node.js", "detail": "v22.11.0", "state": "ok" },
+    { "id": "ai-runtime-sign-in", "title": "AI account", "detail": "Claude is not signed in.", "state": "needs_you", "fixId": "sign-in-ai" }
+  ]
+}
+```
+
+The record type is `PreflightCheck` in `@aom/shared` (`packages/shared/src/preflight`), the document `PreflightReport`.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<check-id>` or `<check-id>:<instance>` (kebab-case; the instance names a test service, repository, pairing, ...). Unique within one run: a repeat gets `-2`, `-3`, ... The check ids never change. |
+| `title` | Short name, in the words of the screens. |
+| `detail` | One or two plain sentences. Never a token, key, password or file content (every detail is passed through the secret redaction). |
+| `state` | `ok`, `running`, `needs_you`, `failed` or `waiting`. |
+| `fixId` | The fix the UI can offer; absent when there is none. |
+
+States and their text lines: `ok` prints `ok`, `failed` prints `FAIL` (and sets exit code 1), `needs_you`, `waiting`
+and `running` print `warn`. `waiting` means no answer could be had (a check timed out or a host could not be reached):
+check again. Doctor never emits `running`; it is for live consumers. A check line that printed `warn` before is
+`needs_you`, one that printed `FAIL` is `failed`.
+
+Check ids: `node`, `git`, `config`, `upload-scanner`, `pdf-renderer`, `pdf-renderer-old-folder`, `server-connection`,
+`claude-cli`, `sandbox`, `sandbox-windows-steps` (the seven `windows` lines are one record), `test-service:<project>-<name>`,
+`test-services`, `handoff-check:<project>-<name>`, `handoff-check-socat`, `test-service-shm:<project>-<name>`,
+`docker-cli`, `pinned-fetch`, `yt-dlp`, `yt-dlp-unused:<n>`, `docker-daemon`, `devops-box`, `docker-server-stack`,
+`sealing-key`, `repos`, `repo-broken:<path>`, `server-ca`, `server-health`, `pairing-config:<id>`,
+`pairing-server:<id>`, and the new `free-disk`, `git-host-sign-in`, `ai-runtime-sign-in`, `approval-passkey`,
+`virtualization`.
+
+Fix ids: `install-pdf-renderer`, `install-wsl2`, `install-yt-dlp`, `free-disk-space`, `connect-code-hosting`,
+`add-ssh-key`, `sign-in-ai`, `install-ai-runtime`, `create-approval-passkey`, `trust-approval-passkey`,
+`turn-on-virtualization`, `turn-on-windows-feature`, `upgrade-to-wsl2`.
+
+The new checks (all run on this computer; none sends a credential anywhere):
+
+- **`free-disk`** (`disk space`): free space on the volume of the runner's data folder. `failed` below 1 GB (no
+  shift starts then), `needs_you` below 10 GB, else `ok`. 5 s timeout.
+- **`git-host-sign-in`** (`code hosting`): the git hosts the runner uses (its clones' remotes, saved tokens, SSH
+  settings, connected logins). `ok` when each is connected (gh/glab/az login or a token) or SSH works for it; a runner
+  set up the old way with SSH keys is `ok` (a live `ssh -T git@<host>` when no SSH check was recorded). Not connected:
+  `needs_you` with `connect-code-hosting`, or `add-ssh-key` when the host refused or found no SSH key. A changed SSH host
+  key is `failed`; an unreachable host `waiting`. 30 s timeout.
+- **`ai-runtime-sign-in`** (`AI account`): Claude, and Codex and Gemini when configured, through the Integrations
+  page status (no model call, the token is never read). Not signed in or expired: `needs_you` with `sign-in-ai`; no
+  runtime installed: `install-ai-runtime`. 20 s timeout.
+- **`approval-passkey`** (`approval passkey`): a passkey trusted for this workstation in the policy. None:
+  `needs_you` with `create-approval-passkey`, or `trust-approval-passkey` when an offered one waits for
+  `guildwise-runner passkey trust`. 5 s timeout.
+- **`virtualization`** (`virtualization`, Windows and WSL only): WSL 2 is `ok`, WSL 1 `needs_you`
+  (`upgrade-to-wsl2`). On native Windows: hypervisor and WSL present is `ok`; virtualization switched off in the
+  firmware is `needs_you` (`turn-on-virtualization`), the Windows feature missing `turn-on-windows-feature`. 20 s timeout.
+
+A new check that does not answer in time is `waiting` and prints `warn`, never `FAIL`, so a slow network cannot fail an
+installer run.
 
 ## Environment variables
 
@@ -1233,14 +1550,17 @@ The runner respects these environment variables:
 
 Inside a shift, agents use the `aom` CLI to read the card, report outcomes, ask questions, and interact with the runner.
 
+Every command and sub-command knows how many loose words (words that are not a flag or a flag's value) it takes. A word too many is refused before anything is sent, with `aom <command> does not take "<word>": give its values with their flags (quote a text with spaces)` (exit 1). The commands that take free text take any number: `devops`, `devops install`, `test run`, `git push|fetch --repo`, `browser fill|type`, `delegate`, `ledger search`, `graph query` and the CEO's `ceo show|search|route`, `ceo diag workstation` and `ceo dir add`.
+
 **Available everywhere (all shifts):**
 ```sh
 aom card [--json]                                      print the card and brief
 aom ledger search "<query>" [--scope all|feature|decision|standing_order]
                                                        search answers, decisions and standing orders
 aom comment --note "<text>"                            post a note without ending
+aom continue --note "<what is done, what is next>"     builder at Build: the card is not finished and nothing blocks; end the shift, the card stays in Build on this branch (nothing is asked; refused when nothing was committed)
 aom question --text "<q>" [--option "<a>"]... [--recommend <n, from 0>] [--doing "<x>"] [--topic <topic>] [--wait [10m]] [--non-blocking] [--force]
-aom card facts [<REF>]                                 what the server knows: environment, dependencies merged, branch, stage, blockers
+aom card facts [<REF>]                                 what the server knows: environment, dependencies merged, branch, stage, blockers, overlaps
 aom block --on dependency <REF> [--card <REF>]         architect, planner, BA: this card waits for another card
 aom devops "<request>"                                 ask the DevOps engineer
 ```
@@ -1249,10 +1569,10 @@ Agents must run `aom ledger search` before raising a question: every answer (fro
 
 **Questions (Lean Team v3).**
 - `--topic environment|sandbox|tooling|tests|dependency|order|requirements|design|code` names the problem; the server routes by topic, not by who touched the card last. Environment, sandbox, tooling and tests become a request for the workstation's DevOps engineer (an open request of the card is attached to, not asked twice) and a blocking question parks the card on it; dependency, order and design go to the card's architect, requirements to the BA, code to the card's builder. Then the previous holder, a senior of the asker's role, the BA, the organization's CEO (when it has an active one) and the manager's desk. Routine topics (environment, sandbox, tooling, tests, dependency, order, code) are answered on Sonnet; design and requirements keep the answerer's model. The answerer's brief is slim: the card summary, the question and the three best ledger matches.
-- `--wait [10m]` raises the question without ending the shift and polls the server every 15 seconds (the Bash call blocks, at most 10 minutes and never longer than the shift has left). The answer is printed and the agent carries on in the same session. If nobody answers in time, or only the manager's desk could, the question becomes a blocking one: the card is parked on it and the claim is released, and the card keeps **affinity** to the agent (4 hours): only that agent may claim it, it is offered before new work, and the shift start carries `resumeSessionId` and `resumeMessage` (the answer) so the runner resumes the session. Review findings that send a card back to its builder set the same affinity. Affinity ends at its expiry or when the card changes stage.
+- `--wait [10m]` raises the question without ending the shift and polls the server every 15 seconds (the Bash call blocks, at most 10 minutes and never longer than the shift has left). The answer is printed and the agent carries on in the same session. While the question (or the DevOps request it became) waits for a free shift on a workstation at its shift limit, it prints once `The question waits for a free shift since HH:MM UTC.` with the reason, and again only when that wait changes; a server that does not send the wait gives the output as before. If nobody answers in time, or only the manager's desk could, the question becomes a blocking one: the card is parked on it and the claim is released, and the card keeps **affinity** to the agent (4 hours): only that agent may claim it, it is offered before new work, and the shift start carries `resumeSessionId` and `resumeMessage` (the answer) so the runner resumes the session. Review findings that send a card back to its builder set the same affinity. Affinity ends at its expiry or when the card changes stage.
 - `aom answer --item <id> --text "<a>" --keep-blocked-until "<condition>"` answers a question but keeps the asker's card parked (no re-queue). The card page shows the condition; moving the card to the queue ends the park. The owner can do the same on the desk (`keepBlockedUntil`).
 - Repeat guard: the second similar question on the same card and stage with no handoff in between does not reach anybody. The card is parked with a back-off and exactly one desk item says so. Five question shifts about one card within two hours put it in loop back-off, whatever the wording. A question shift the runner refused (no agent ran) does not count, and neither does a routing hop (peer, BA, CEO, desk): one question counts once. Only questions an agent asked count; the stop-loss arbitration the system asks the architect does not (the stop-loss is its own guard).
-- `aom card facts` answers what the agent would otherwise ask: the environment status, whether each dependency has merged, the branch, the stage and the blockers. `aom card facts <REF>` does the same for another card of the project.
+- `aom card facts` answers what the agent would otherwise ask: the environment status, whether each dependency has merged, the branch, the stage, the blockers and the overlaps: open cards of the project, not landed yet, whose last build changes some of the same files (at most 5 cards and 10 paths each). They come from each card's last build handoff, so a card without a build has none. `aom card facts <REF>` does the same for another card of the project.
 - `aom block --on dependency <REF>` records that this card waits for another card (add only, any open card, no cycles, same project). Until the dependency has merged only the design stage may run; build, review and test wait. It also works in a question shift: it then records the wait on the card the question is about (the answer to "park me until X merges").
 - Stop-loss: a card is parked and goes to its architect for arbitration (the owner gets one item if the architect cannot resolve it) when it reaches its budget of build passes, review rounds or shifts: small 2 / 2 / 10, medium 3 / 2 / 15, large 4 / 3 / 25. Size follows the risk tier (large is large; a card that needs a design is medium; the rest is small). The budget is a project setting (`PUT /api/projects/:id/stop-loss`); each arbitration the architect answers with "go on" adds one pass, one round and five shifts, and an agent extends one card at most three times (the next stop-loss goes to the owner's desk, and the item shows how often the budget was extended).
 
@@ -1323,6 +1643,7 @@ aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host 
 aom git status [<provider>] | aom git connect <provider> [--host <h>]   # DevOps only: check or start this workstation's git host login
 aom git fetch|push --repo <dir> [<refspec>...]   # DevOps: the runner runs fetch or push in a registered clone (also for a git server on this computer or network)
 aom git fetch | merge-main | verify-merge   # architect only (investigate stages): the runner fetches origin, merges the latest main, checks a conflict resolution (`aom git push` is refused: agents never push)
+aom git update-branch [--resolve | --abort]   # builder (build stage): the runner brings the card branch up to date with origin's working branch outside the sandbox; use it instead of git rebase or git merge
 aom design --report <path> --summary "<text>" [--tests-only]   # architect: hand the designed card to build (outcome handoff); --tests-only: the Build stage goes to the tester
 aom design|design revise ... --size <n> --path "<folder or file>"... [--risk low|medium|high] [--seam "<title>: <folder>, <folder>"...]   # architect: size estimate in the project unit, paths touched, declared risk (only raises), split seams (2-8, needed when over budget)
 aom risk large --reason "<why>"                       # planner, architect: mark the card large (BA also small)
@@ -1338,11 +1659,8 @@ aom card attachments [<REF>]                            # copy a card's attached
 aom org ...                                            (design chat: draft roles/workflows; role/workflow drafts take --json, --file or --file - too)
 ```
 
-**DevOps shifts (repository hygiene requests):**
-```sh
-aom hygiene run [--note "<text>"]                      tidy the project repositories listed in the request, then end the request
-```
-See "Repository hygiene" below.
+**Repository hygiene requests** start no DevOps session: the runner tidies the repositories itself as a fixed routine
+(see "Repository hygiene" below).
 
 **Scout/curator shifts (Feed, Digest):**
 ```sh
@@ -1375,6 +1693,18 @@ aom fetch-pinned --url <https file> --mirror <the same file on a second host>
     [--out <path in your scratch or temp folder>] [--json] [--max-size <MiB>] [--timeout <seconds>]
 ```
 See "Pinned upstream files (`aom fetch-pinned`)" below.
+
+**A starter in an existing repository (builder shifts):**
+```sh
+aom starter add <starter>
+```
+The runner adds a catalogue starter that allows it (today only `capacitor-web-game`) to the card's worktree: it creates
+the starter in its own staging folder, copies the files a new project would commit beside the existing ones, and commits
+them. Nothing existing is changed; files in the way stop the run and are named. It takes the starter name only (no
+option, path or second word). Exit 0: added, or already present; 1: refused, files in the way, or failed (nothing was
+changed). After the commit the runner runs the locked package install (as `aom devops install pnpm`); when it fails, or
+leaves the worktree not clean, the answer says so. The result is posted on the card. See "Adding a starter to an existing repository" in
+`docs/STACK-CATALOGUE.md`.
 
 **Exit codes:**
 - `0`: recorded successfully
@@ -1620,7 +1950,7 @@ label, never a prompt, card text or client code. The server keeps one row per si
 
 The `direct-model` runtime calls a model provider's API from this workstation with the Vercel AI SDK: Anthropic's API, OpenAI, Google Gemini, and one OpenAI-compatible endpoint (OpenRouter, Ollama, LiteLLM, LM Studio). It is for conversation: Discovery and Boardroom turns (facilitator, CEO proposals, personas, the Chair, the minutes) and plain chats. It has no shell, no edit tool and no files, so it never runs a card or a shift. It announces the `direct-model:1` capability and always reports the runtime (`available: false` until a key is stored).
 
-**Setting a key.** On the Workstations page, under the workstation, **Model providers**: the owner of the workstation pastes the key (and, for an OpenAI-compatible endpoint, the base URL such as `http://localhost:11434/v1`; the key is optional for a local Ollama or LM Studio; extra model ids can be added for any provider). The browser encrypts the key with this runner's public key (RSA-OAEP, the workstation sealing key that target secrets use too, so a key longer than 190 bytes is refused) and the server only relays the ciphertext in the `provider.key.set` command and empties it once the runner has answered. **Remove** sends `provider.key.clear`. There is no command-line form on purpose: the key never needs to be typed into a shell.
+**Setting a key.** In **Settings > AI accounts > Model keys** (before GWP-813 this was under Workstations > Model providers): the owner of the workstation pastes the key (and, for an OpenAI-compatible endpoint, the base URL such as `http://localhost:11434/v1`; the key is optional for a local Ollama or LM Studio; extra model ids can be added for any provider). The browser encrypts the key with this runner's public key (RSA-OAEP, the workstation sealing key that target secrets use too, so a key longer than 190 bytes is refused) and the server only relays the ciphertext in the `provider.key.set` command and empties it once the runner has answered. **Remove** sends `provider.key.clear`. There is no command-line form on purpose: the key never needs to be typed into a shell.
 
 **Where it lives.** `secrets/providers.json` (mode 0600, in the 0700 `secrets/` folder, never readable by agents): per provider the ciphertext, the base URL and the extra model ids. The plain key is decrypted in memory when a turn needs it and registered with the redaction registry (also after a restart), so it does not appear in `logs/`, in a tool summary or in an error text. The server learns only provider names, model ids, the endpoint's host and a short problem text: `RuntimeInfo.providers` in `hello` and `runtimes.report`. Models offered: the built-in list per provider, the extra ids, and for the compatible endpoint the list from its `/models` (cached ten minutes).
 
@@ -1675,12 +2005,13 @@ codex exec --json --skip-git-repo-check --strict-config --color never --cd <work
 | Chat shell limited to `aom` | `Bash(aom:*)` | **not limited**: the chat shell is any command, in a read-only, network-less, allow-listed sandbox |
 | Web | `WebFetch`/`WebSearch` per role | Codex's hosted web search only, for roles with `web`; the shell has no network |
 | MCP servers (plugins, Jira intake) | granted per role | **none** |
-| Per-role path scopes (tester, writer) | `Edit(...)` globs | not expressible: those roles are refused |
+| Per-role path scopes (writer, architect) | `Edit(...)` globs | native profile: refused (not proven); harness sandbox: the runner's write scope (see "Path-limited edit") |
 | Browser roles (Unix sockets) | opt-in | refused |
-| DevOps guard, DevOps/CEO profiles | yes | refused |
+| DevOps guard, DevOps profile | yes | refused |
+| CEO profile | yes (restricted and full power) | restricted in the runner's harness sandbox (aom-only shell); refused in Codex's own sandbox, naming a shell limited to aom |
 | Token cost | priced from `DEFAULT_MODEL_PRICES` | **cost unknown** |
 
-**Restrictions chosen (nothing is weakened; where parity is not possible the role stays on Claude Code).** The runner refuses to start (`codex_role_refused: ...`) and the server refuses to hire or move an agent onto the runtime (`runtime_not_for_role`, from `codexRoleProblem` in shared) for: the DevOps engineer and the CEO (their own guard and full-power profiles); roles with no `shell` tool where Codex runs in its own macOS sandbox (it always has a shell there; in the runner's harness sandbox they run, Q68); roles with `browser` (the tester); roles that may edit only some paths (`writableGlobs`, the writer and the architect); the DevOps guard and read-only scans; the BA intake chat (needs the Jira MCP tool). The CEO chat never offers Codex models. The runtime is also refused whenever its sandbox self-test fails or nobody is signed in. What remains: the builder, the reviewer, the planner, the pre-reviewer, the BA's tasks and chats, and custom roles with a shell and no path or browser needs.
+**Restrictions chosen (nothing is weakened; where parity is not possible the role stays on Claude Code).** The runner refuses to start (`codex_role_refused: ...`) and the server refuses to hire or move an agent onto the runtime (`runtime_not_for_role`, from `codexRoleProblem` in shared) for: the DevOps engineer where Codex runs in its own sandbox (the runner cannot put its safety box and command guard around it, so its approval ceiling, worktree protection and grant folders cannot be held; the refusal names them and the way out: `runtimes.codex.sandbox: "harness"` or another runtime; in the harness sandbox DevOps runs in the runner's safety box, see "DevOps on every runtime and backend") and the CEO where Codex runs in its own sandbox (it cannot limit the shell to aom; in the runner's harness sandbox the CEO runs restricted); roles with no `shell` tool where Codex runs in its own macOS sandbox (it always has a shell there; in the runner's harness sandbox they run, Q68); roles with `browser` (the tester); roles that may edit only some paths (`writableGlobs`, the writer and the architect) when Codex runs in its own profile (in the runner's harness sandbox they run, see "Path-limited edit"); the DevOps guard and read-only scans; the BA intake chat (needs the Jira MCP tool). The CEO chat offers Codex models (restricted profile; full power needs Claude Code on a Claude model). The runtime is also refused whenever its sandbox self-test fails or nobody is signed in. What remains: the builder, the reviewer, the planner, the pre-reviewer, the BA's tasks and chats, and custom roles with a shell and no path or browser needs.
 
 **Usage and cost.** `turn.completed.usage` (`input_tokens` includes the cached part; `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens` is part of the output) becomes `Usage` with `inputTokens` the non-cached part and `model` `codex:<model>`. `CODEX_MODEL_PRICES` in shared is empty: a Codex turn is costed 0 and flagged `isCostUnknown` ("Cost unknown for N turns" in Discovery and the Boardroom), never priced like a Claude model. Card shifts show 0 for it (the shift ledger has no unknown flag yet).
 
@@ -1695,8 +2026,8 @@ On Linux and WSL2 the Codex runtime now runs inside the runner's own sandbox, th
 - **How it is started.** Inside the box Codex runs with `sandbox_mode = "danger-full-access"` (the box is the confinement; a second sandbox cannot nest) and `openai_base_url` pointing at the proxy's `/openai` route, which injects the API key. A ChatGPT login (`authMode: "login"`) goes to `chatgpt.com`, `auth.openai.com` and `api.openai.com` through the proxy's allow-list instead. In login mode `forced_login_method` is not set (it would break an API-key login stored in `auth.json`).
 - **Shell shim.** Codex starts `/bin/bash` by absolute path, so the box's bash is replaced by the runner's shell shim, which hides the login files from the agent's commands (`shellOverride`; the CLI itself starts through `REAL_SHELL_IN_BOX`). The agent's own Codex home with `auth.json` is therefore not readable by the commands it runs, as in the native profile.
 - **Network for the agent's commands.** Now through the proxy: `npm install`, `git fetch` and package registries work for hosts on the allow-list (a Codex agent no longer has "no network"); there is still no push (no credentials in the box, `config` and `hooks` read-only).
-- **Roles (Q68, 0.1.56).** `runtimeRoleProblem` still refuses the DevOps engineer and the CEO (their own guard and full-power profiles), roles with `browser` (Unix sockets are not opened), and roles that may write only some paths (`writableGlobs`). Roles with no `shell` tool (the read-only analyst, researcher, checker, scout and curator) now run on Codex **in the harness sandbox**, because the box's shell is limited to `aom` (see "Codex without a shell" below); Codex's own macOS profile always has a full shell, so there they stay on Claude Code (`runtimeRoleProblem(..., { harness: false })`, the runner passes where it runs; the server does not know and lets the role through). The hire dialog and the runner agree (`codex_role_refused`).
-- **Codex without a shell (Q68).** A role without the `shell` tool, and every chat, gets `aomOnlyShell` in its `HarnessLaunch`: the shim that is the box's `bash` (and `sh` where it links to bash) first checks the command. It runs only `aom` and its arguments, written as plain words or in quotes without expansion: no `;`, `&&`, `||`, `|`, `&`, redirection, `$`, backtick, subshell, glob, brace, `~`, comment or newline, no `$`, backtick, backslash or `!` inside double quotes, and not `aom-env`, `/usr/bin/aom`, `env aom` or `cd . && aom`. Any other way of starting the shell (`bash` with no command, an option such as `-x` or `--rcfile`, extra arguments, a script outside the runner's own `bin` folder) is refused with exit status 126 and the message "this agent may run only the aom command in the shell". The runner's own scripts still start (`#!/usr/bin/env bash` helpers, from a read-only folder named `bin`). This is the box's doing, not Codex's: its own rules cannot be trusted to hold (`aomOnlyShell` in `RUNTIME_GUARANTEES` is true for Codex only with `aomOnlyShellNeedsHarness`). Proved by `aom-only-shell.test.ts` in the real bubblewrap box (a Codex-style `/bin/bash -lc`, `/usr/bin/bash`, `/usr/bin/env bash`; a role with a shell keeps a full one).
+- **Roles (Q68, 0.1.56).** `runtimeRoleProblem` refuses the DevOps engineer on Codex (naming the approval ceiling, worktree protection and grant folders): in its own sandbox for that reason, and in the harness sandbox for its tool form (GWP-576, see "DevOps on every runtime and backend"), the CEO where Codex runs in its own sandbox (a shell limited to aom; in the harness sandbox it runs restricted), roles with `browser` (Unix sockets are not opened), and roles that may write only some paths (`writableGlobs`) outside the harness sandbox (inside it they run with the runner's write scope, see "Path-limited edit"). Roles with no `shell` tool (the read-only analyst, researcher, checker, scout and curator) now run on Codex **in the harness sandbox**, because the box's shell is limited to `aom` (see "Codex without a shell" below); Codex's own macOS profile always has a full shell, so there they stay on Claude Code (`runtimeRoleProblem(..., { harness: false })`, the runner passes where it runs; the server does not know and lets the role through). The hire dialog and the runner agree (`codex_role_refused`).
+- **Codex without a shell (Q68).** A role without the `shell` tool, and every chat, gets `aomOnlyShell` in its `HarnessLaunch`: the shim that is the box's `bash` (and `sh` where it links to bash) first checks the command. It runs only `aom` and its arguments, written as plain words or in quotes without expansion: no `;`, `&&`, `||`, `|`, `&`, redirection, `$`, backtick, subshell, glob, brace, `~`, comment or newline, no `$`, backtick, backslash or `!` inside double quotes, and not `aom-env`, `/usr/bin/aom`, `env aom` or `cd . && aom`. Any other way of starting the shell (`bash` with no command, an option such as `-x` or `--rcfile`, extra arguments, a script outside the runner's own `bin` folder) is refused with exit status 126 and the message "this agent may run only the aom command in the shell". The runner's own scripts still start (`#!/usr/bin/env bash` helpers, from a read-only folder named `bin`). This is the box's doing, not Codex's: its own rules cannot be trusted to hold (`aomOnlyShell` in `RUNTIME_GUARANTEES` is true for Codex only with `aomOnlyShellNeedsHarness`). Proved by `aom-only-shell.test.ts` in the real bubblewrap box (a Codex-style `/bin/bash -lc`, `/usr/bin/bash`, `/usr/bin/env bash`; a role with a shell keeps a full one). `aom file read|list` (the Codex CEO read box) is an ordinary `aom` command for the shim: nothing else is let through.
 
 Parity changes in harness mode (rows not listed are as in the table above):
 
@@ -1721,20 +2052,32 @@ The same adapter, harness and sandbox as Claude Code on a subscription; only the
 
 | Backend | Credential fields | Claude Code environment set for the process |
 | --- | --- | --- |
-| Amazon Bedrock | region; a Bedrock API key (bearer token) or access key id, secret and optional session token | `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION`, `AWS_BEARER_TOKEN_BEDROCK` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` |
+| Amazon Bedrock | region; a Bedrock API key (bearer token), or access key id, secret and optional session token, or an AWS profile of this workstation, or an IAM role to assume with the access key (see "Renewing AWS keys" below) | `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION`, `AWS_BEARER_TOKEN_BEDROCK` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_SESSION_TOKEN` |
 | Google Vertex AI | project id, region, service-account JSON | `CLAUDE_CODE_USE_VERTEX=1`, `ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS` (the JSON is written 0600 in the runner's secrets folder for that session, which no agent shell can see, under a random name, and removed when the session ends or fails to start; the runner also removes any `vertex-*.json` left in that folder when it starts) |
-| Anthropic-compatible gateway | base URL, token or API key | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` |
+| Anthropic-compatible gateway | base URL, token or API key (optional) | `ANTHROPIC_BASE_URL` (a trailing `/v1` is removed, on save and on use: Claude Code adds `/v1/messages` itself), `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`; with no token saved, `ANTHROPIC_AUTH_TOKEN=no-token` (a placeholder, never stored or reported, so Claude Code does not ask for a login); `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` |
 
 All three also set `ANTHROPIC_MODEL` and the `ANTHROPIC_DEFAULT_OPUS_MODEL`/`SONNET`/`HAIKU` pins to the chosen id (so Claude Code's own small-model calls do not name a model the backend lacks) and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`. The subscription login of the workstation is not used for such a run. Variable names are Claude Code's documented settings (code.claude.com, Amazon Bedrock, Vertex AI and LLM gateway pages), checked against the real `claude` binary talking to a fake gateway (`apps/runner/test/claude-backend-real.test.ts`, opt-in); Bedrock and Vertex themselves were **not** called (no cloud account), only their environment contract was checked.
 
-Roles: every role Claude Code can take except DevOps and the CEO (they need the owner's own login). **Warning shown in the UI:** non-Claude models behind a gateway may follow Claude Code's tools and instructions less reliably, and Anthropic does not support that setup. Cost: priced from the model id when it is a known Claude id, otherwise unknown.
+**Renewing AWS keys (GWP-561).** Besides the stored keys, a Bedrock credential can name where the runner gets temporary keys itself, on the workstation, and renews them before they expire, so a DevOps session longer than one key lifetime keeps working without pasting new keys. The source follows from the fields (Settings > AI accounts > Model keys > Amazon Bedrock):
+
+| Fields | Source | How the runner gets the keys |
+|---|---|---|
+| a Bedrock API key, or an access key pair (optional session token) | stored keys (as before) | read from the store for every request |
+| **AWS profile on this workstation** (`awsProfile`), keys and role left empty | a profile of the runner user's AWS config: static keys, `sso_session` / AWS SSO, `role_arn` + `source_profile`, `credential_process` | runs `aws configure export-credentials --profile <name> --format process` (AWS CLI v2, 2.9 or later) as a child of the runner, with an argument list, a 30-second limit and a minimal environment (never an `AWS_*` key or `AWS_PROFILE` of the runner) |
+| an access key pair and **IAM role to assume** (`roleArn`), optional **External id** (`externalId`) | the role, assumed with the stored key pair | one STS `AssumeRole` call (`https://sts.<region>.amazonaws.com/`, SigV4 service `sts`, 1 hour, session name `aom-runner-<shift>`) |
+
+Set up a profile as the user the runner runs as (`aws configure sso --profile dev`, then `aws sso login --profile dev`); the runner reads that user's `~/.aws`, never the box. An organization's credential cannot name a profile (a workstation's profile is not the organization's): use an access key with a role to assume. The keys are kept in runner memory until 5 minutes before they expire (keys without an expiry: 15 minutes), one fetch at a time, a failure is not kept (the next request tries again), and an AWS answer 401 or 403 `x-amzn-errortype: ExpiredToken…` drops them so the next request fetches new ones. The temporary keys are registered for redaction. The profile name and role ARN are inside the sealed credential, like the keys. Nothing of this enters a box: no key, profile file or SSO cache is mounted or put in its environment (`AWS_PROFILE`, `AWS_DEFAULT_PROFILE`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME` and the key variables are removed from it). The first keys are fetched before the DevOps box starts, so a source that fails stops the start with `could not start the DevOps box on Bedrock: Bedrock credentials (<source>): <reason and fix>`; during a session the route answers 502 `the runner's model route could not get the model credential: Bedrock credentials (<source>): <reason and fix>`. The reasons name the owner's fix: the AWS CLI is missing or older than 2.9; the profile is not in the runner user's AWS config; the AWS SSO login has expired (`aws sso login --profile <name>` as the runner's user); AWS refused the role (trust policy, external id, `sts:AssumeRole` permission); the stored base key is invalid or its session token expired; STS could not be reached. No message holds a key or the CLI's output (an unknown CLI failure quotes the first line of its error output, redacted, at most 200 characters). Every other role on Bedrock (unboxed or path-limited sessions) gets the source's keys once, at its start, in its process environment as stored keys are (never `AWS_PROFILE`), and they are not renewed during that session: they last as long as the source issues them (an SSO role usually 1 to 12 hours, an assumed role 1 hour). Choose a session duration longer than the longest shift. A change to the profile or role takes effect at the next shift; a change to a stored key at once, as before.
+
+Roles: every role Claude Code can take. The CEO runs here in its restricted profile only (its actions through `aom ceo ...` and the same server checks); full power needs a Claude model, since the full-power box's model route does not carry a backend model yet. The DevOps engineer runs on a gateway (a local model behind one included) or on Bedrock in the runner's safety box: the model proxy adds the gateway's token outside the box. On Bedrock the box's Claude Code skips its own Bedrock auth (`CLAUDE_CODE_SKIP_BEDROCK_AUTH=1`) and sends a one-session bearer to the route at `ANTHROPIC_BEDROCK_BASE_URL` in exactly one header (GWP-560, `BEDROCK_BOX_AUTH`): `x-api-key` through `ANTHROPIC_CUSTOM_HEADERS`, as the Claude Code gateway documentation gives for a credential in its own header, and as observed on devbox with Claude Code 2.1.332 (the fallback, `authorization: Bearer` through `ANTHROPIC_AUTH_TOKEN` with skip-auth kept, is built and tested but not shipped; `AWS_BEARER_TOKEN_BEDROCK` is never put in a box). The route admits only that header and refuses a request that also carries the other one (401, with a stderr line naming the headers, never a value); it checks the bearer, filters the request (the Bedrock body format), and signs it outside the box with AWS SigV4 (access key pair, with a session token for temporary credentials) or adds the Bedrock API key. The credential is read again from the store for every request, so a key or session token saved during a shift is used at once, without restarting the box; the region (and an own endpoint) is fixed per shift. Not carried yet: a model named by an ARN (use the model or inference profile id), and the count-tokens call (Claude Code estimates locally). The route allows the two invoke paths of the session's model with its id as is and %-encoded: Claude Code 2.1.332 sends the colon of the id as is (`…-v1:0/invoke-with-response-stream`, seen on devbox). On Vertex AI (GWP-522) the box's Claude Code skips its own Google auth (`CLAUDE_CODE_SKIP_VERTEX_AUTH=1`), gets the project and region (`ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`), `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1`, and a one-session bearer (as `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS: x-api-key: ...`) for the route at `ANTHROPIC_VERTEX_BASE_URL` (`/vertex`). The route allows only `:rawPredict` and `:streamRawPredict` of the pinned model (its id as is and %-encoded) and `count-tokens:rawPredict`, in the session's project and region; it filters the Vertex body (`anthropic_version: vertex-2023-10-16`) and adds an access token the runner mints from the service account in memory (scope cloud-platform). The token is refreshed on demand 5 minutes before it expires, so a job longer than an hour keeps working; an upstream 401 drops it. A mint failure is a 502 `the runner's model route could not get the model credential: Vertex AI access token: <reason>`, never the credential. The first token is minted before the box starts, so a refused key fails the start with that reason. A boxed Vertex session writes no key file (`writeVertexKey` serves unboxed sessions only). See "DevOps on every runtime and backend". **Warning shown in the UI:** non-Claude models behind a gateway may follow Claude Code's tools and instructions less reliably, and Anthropic does not support that setup. Cost: priced from the model id when it is a known Claude id, otherwise unknown. With the workstation override on (GWP-462), the server marks the spec with `workstationOverride`, and `backendRoleProblem` lets exactly that pair through for the CEO and DevOps. The CEO then runs restricted (no full power on a backend model). DevOps is still judged by `devopsWorkProblem` and the adapter's start and chat guards, which do not read the override. On a gateway, Bedrock or Vertex AI its requests run in the inner and outer box, and its chats, scans and release prep are refused. The override never puts a backend credential into a DevOps session outside the box. Nothing falls back to Claude.
+
+**Workstation override (GWP-462).** `workstations.model_override` (event `WorkstationModelOverrideSet`, `PUT /api/workstations/:id/model-override`, owner only) runs every agent of the workstation on one backend and model. The server applies it with `resolveRoute` (`packages/shared/src/models/workstation-override.ts`) in `agentSpecFor` for every start and with `effectiveAgentRow` in every dispatch gate; agent rows are never written. A card's or chat's model choice wins only when `accountForAgent` says the workstation can run it now. The runner refuses a plain Claude model on the main account with no Claude credential at all (`claude_not_signed_in`) before `claude` is spawned. Runner message `workstation.override.local` (installer request, applied once and only when no override is set) is accepted by the server. **Warning shown in the UI:** non-Claude models behind a gateway may follow Claude Code's tools and instructions less reliably, and Anthropic does not support that setup. Cost: priced from the model id when it is a known Claude id, otherwise unknown.
 
 ### Gemini CLI runtime
 
-The `gemini` runtime runs Google's Gemini CLI (checked against `@google/gemini-cli` 0.65.0) for card shifts and chats. It is registered **only when the `gemini` binary is found** and is `available` only where the runner's own sandbox runs (Linux or WSL2 with bubblewrap and `socat`); there is no unsandboxed mode. See "Sandbox parity of the other runtimes" below for the sandbox.
+The `gemini` runtime runs Google's Gemini CLI (checked against `@google/gemini-cli` 0.65.0) for card shifts and chats. It is registered **only when the `gemini` binary is found** and is `available` only where the runner's own sandbox runs (Linux or WSL2 with bubblewrap and `socat`, or macOS with `/usr/bin/sandbox-exec`); there is no unsandboxed mode. See "Sandbox parity of the other runtimes" below for the sandbox.
 
 ```
-gemini -p '' --output-format stream-json --approval-mode yolo --skip-trust --model <id>
+gemini -p '' --output-format stream-json --approval-mode yolo --skip-trust -e none --allowed-mcp-server-names aom-no-mcp-server --model <id>
        [--resume <session uuid>] --admin-policy <policy.toml> --include-directories <readonly dirs>      # prompt on stdin
 ```
 
@@ -1742,25 +2085,38 @@ gemini -p '' --output-format stream-json --approval-mode yolo --skip-trust --mod
 - `--admin-policy` is the policy tier above user and workspace settings, so nothing in the repository or the owner's folder can override it: the role's allowed `aom` command and the role's denied shell prefixes (`git push`, ...) as `commandPrefix` rules; a role with no shell tool gets a shell restricted to `aom`.
 - Output: one JSON event per line: `init {session_id, model}`, `message`, `tool_use`, `tool_result`, `error`, `result {status, stats}`. `stats.input` is the non-cached prompt, `cached`, `output_tokens`; usage is `gemini:<model>`. Other lines (startup notes) are ignored.
 - **Sign-in.** `login`: the owner's login (`gemini-credentials.json`, the encrypted file store whose key derives from hostname and user, or the legacy `oauth_creds.json`; the OS keychain is not read, set `GEMINI_FORCE_FILE_STORAGE` by signing in with the file store) is **copied into a private `GEMINI_CLI_HOME`** per agent and a refreshed copy (newer file) is harvested back when the session ends, so parallel agents cannot clobber each other's rotated token. Inside the box the login files are hidden from the agent's shell. `api_key`: the stored `google` key; it never enters the sandbox, the egress proxy adds `x-goog-api-key` on a route and the CLI is pointed at the proxy with `GOOGLE_GEMINI_BASE_URL`. An unsigned or expired login ends the session with `authFailed` and the runtime reports `auth: expired`. A quota message ("Your quota will reset after 3h5m20s") is a usage limit with that reset time, not a crash. **Login files and the agent's tools (0.1.56).** The admin policy has a rule at priority 990 that denies the file tools (`read_file`, `read_many_files`, `list_directory`, `glob`, `grep_search`, `write_file`, `replace`) and the shell any call whose arguments name `oauth_creds`, `gemini-credentials` or `google_accounts`; the tokens are registered with the redaction registry. A login found in the agent's home after a session goes back to the owner only if it parses, is the same account (same refresh token and id-token subject, scopes not wider), has no unexpected fields and an expiry not more than two hours ahead; the owner's file keeps its form (an encrypted `gemini-credentials.json` is sealed again in its own layout, a plain file is never put in its place) and the copy and hand-back run under a lock folder beside the owner's login (`<file>.aom-lock`, as for Codex). A private copy that fails the checks is replaced by the owner's. The policy rule uses the policy engine's `argsPattern`; it was written from the CLI's documented policy format and not run against a real gemini in this change (the opt-in `gemini-real.test.ts` still has to be run on a machine with the binary).
+- **Session settings (GWP-698).** The CLI takes a system settings or system defaults file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`) only from a folder owned by root and skips it otherwise (`Security Warning: Skipping system defaults file ...`), so the runner never hands a session its settings that way: without its auth type the CLI guessed one from the environment (`gateway` from `GOOGLE_GEMINI_BASE_URL`, none for a Google account) and ended with exit code 41. Each session's **whole** settings (the shared settings, its auth type, its own `GEMINI.aom-<key>.md` first in `context.fileName`) are written to `<GEMINI_CLI_HOME>/aom-sessions/<key>/settings.json`. On Linux/WSL that file is bound read-only over the user file `<GEMINI_CLI_HOME>/.gemini/settings.json` in the session's own bubblewrap box (`fileBinds`; a missing source or mount point refuses the box), so two sessions of one agent see two files at the same path and neither can change its own. The host's user file is the mount point and stays constant. On macOS (no mount namespace) the session's settings are written into the user file under a per-home start lock, released when the CLI prints its `init` event, exits, or after 120 s, and the file is read-only in the Seatbelt box. The runner refuses to start the CLI (normal sessions and the DevOps box) while the system policies folder (`/etc/gemini-cli/policies`, `/Library/Application Support/GeminiCli/policies` on macOS) holds `*.toml` files, because the CLI then ignores `--admin-policy`. Exit code 41 is reported as `Gemini sign-in failed (exit code 41): ...` with the cause, without the CLI's warnings; an auth type the CLI could not use is a configuration error and never marks the owner's login expired. A host administrator's root-owned `/etc/gemini-cli/settings.json` still outranks everything, by design.
 - **Instructions and skills** use the same provider-neutral renderer as `CLAUDE.md` and `AGENTS.md` (written to the agent's private home as `GEMINI.md`); granted skills are materialised into the agent's private `GEMINI_CLI_HOME/.gemini/skills`; the repository's `AGENTS.md` is read as well; the owner's `~/.gemini` is never read.
+- **macOS (Seatbelt box).** On macOS the whole CLI runs under `sandbox-exec` with a profile the runner generates (`launchMacScopedBox` / `macScopedProfile`, the box of "Path-limited edit on macOS (Seatbelt)", no second generator). The box allows writes to the agent's workspace (read-only for roles without `edit`; the write scope only for a path-limited role such as the architect or the writer), the agent's tmp and `GEMINI_CLI_HOME`, and nothing else. It reads the whole disk minus the runner's data directory, the owner's secret paths, the keychains and the login folders of the runtimes (`~/.gemini`, `~/.codex`, the named login accounts `~/.gemini-gw-*` and `~/.codex-gw-*`, opencode's folders); its only network is the runner's loopback bridge to the egress proxy. The process list shows `/usr/bin/sandbox-exec -f .../scoped.sb gemini ...` and the runner log has `[gemini] started in the runner's Seatbelt box (sandbox-exec)`. **Sign-in on macOS is a Google Gemini key only.** The key never enters the box: the proxy route adds `x-goog-api-key` and the CLI holds a per-session stand-in bearer (`GEMINI_API_KEY`) that works only on this Mac's loopback port while the session runs. The Google login cannot be hidden here: macOS cannot nest a second sandbox, so the agent's commands would inherit the CLI's read access to the token file. A workstation with only a login is refused with a clear message, reports no login accounts, and its login copies in the agent's home are masked. The CLI runs shell commands without a pseudo-terminal (`tools.shell.enableInteractiveShell: false`). No `sandbox-exec`, or a probe that fails, refuses the runtime with `the runner's macOS sandbox (Seatbelt) cannot start here (...)`. DevOps stays refused on Gemini.
+- **The session home is reset at every start (GWP-710).** The CLI loads MCP servers, hooks, commands, policies and sub-agents from `<GEMINI_CLI_HOME>/.gemini` (`extensions/`, `commands/`, `policies/`, `agents/`) and environment variables from `.gemini/.env` and `<GEMINI_CLI_HOME>/.env` (the home `.env` is read even with `advanced.ignoreLocalEnv`). Before every normal start (work, review, chat) the runner resets the home by a keep list (`GEMINI_HOME_KEEP` in `gemini.ts`; anything not on it, and any link, is removed): kept are `tmp/` (chats and session data, without `tmp/bin`), `projects.json`, the login copy (`oauth_creds.json`, `gemini-credentials.json`, `google_accounts.json`, `installation_id`), the runner's `settings.json`, the live sessions' `GEMINI.aom-*.md`, `skills/` (the skill lease) and `aom-sessions/`. A `<name>.lock` folder or `<name>.<id>.tmp` file of those data files (the CLI's proper-lockfile writes) is kept while younger than 10 minutes. `extensions/`, `commands/`, `policies/`, `agents/` and `<GEMINI_CLI_HOME>/.agents` are emptied in place and both `.env` files truncated in place, never removed: they are mount points in the boxes of other live sessions of the agent. In every box those paths are read-only binds, and `.gemini` is bound on itself so it cannot be renamed; a missing one refuses the start (`gemini_home_overlay_missing`). `skills/` is not read-only (the lease removes it when no live session holds a skill; a skill is text).
+- **Pins (GWP-710, GWP-720).** Every session, normal or DevOps box, starts with `-e none` (no extension loads, whatever the settings say) and `--allowed-mcp-server-names aom-no-mcp-server` (argv outranks every settings layer; the adapter grants no MCP server). `buildGeminiCommand` always emits both, and an empty or missing list becomes the placeholder. The settings carry the DevOps box pins (`geminiBoxSystemSettings`): hooks off, empty `tools.discoveryCommand` / `callCommand` / `mcp.serverCommand`, no `mcpServers`, `advanced.ignoreLocalEnv`, with `mcp.allowed: ["aom-no-mcp-server"]`. No runner settings carry `admin.*` (Gemini CLI 0.65.0 and 0.74.1 ignore admin settings from files) or `mcp.allowed: []` (an empty list means no allow-list, so every server is allowed).
+- **The repository's `.gemini` (GWP-710 decision).** In a normal session the runner hides `<cwd>/.gemini/settings.json` and `.gemini/.env` behind read-only stand-ins (`{}` and an empty file) and `.gemini/commands/`, `policies/`, `agents/` and `extensions/` behind empty tmpfs masks, each only when it exists; nothing is created in the worktree, and what a session writes under a mask never reaches it. Why: the workspace settings layer outranks every settings file the runner can write without root, so it would undo the pins (hooks, discovery commands, MCP servers, `.env`); the CLI reads workspace extensions not at all and hooks only through settings, so those are covered too. **Still loaded:** the repository's `GEMINI.md` and `AGENTS.md` (instructions, as before) and `.gemini/skills/`; other files in `.gemini` (for example Gemini Code Assist's `styleguide.md`, `config.yaml`) are not touched. The whole folder is not masked, because it is in a git worktree and tracked files would show as deleted. A link at `.gemini` or at one of the masked names, or an entry of the wrong kind, refuses the start (`gemini_workspace_config_link`, `gemini_workspace_config_kind`). Known side effect: a repository that tracks one of the masked names shows it changed in `git status` inside the session. macOS (Seatbelt cannot replace a file): a start is refused while any of these names exists, and they cannot be created during the session.
 - Models: built-in list plus `runtimes.gemini.models`; data-driven in the pickers.
 
 ### opencode runtime
 
-The `opencode` runtime runs the open-source opencode CLI (checked against `opencode-ai` 1.19.4) with the provider keys held on the workstation (OpenAI-compatible, Anthropic, Google, OpenRouter, ... whichever keys exist). Models are `provider/model`; global instructions are the private `opencode/AGENTS.md` and granted skills `opencode/skills/` under the agent's private XDG config. Registered only when the `opencode` binary is found; same sandbox requirement as Gemini.
+The `opencode` runtime runs the open-source opencode CLI (checked against `opencode-ai` 1.19.4) with the provider keys held on the workstation (OpenAI-compatible, Anthropic, Google, OpenRouter, ... whichever keys exist). Models are `provider/model`; global instructions are the session's own `AGENTS.md` (named in the inline `instructions`) and granted skills `opencode/skills/` in the session's own XDG config folder. Registered only when the `opencode` binary is found; same sandbox requirement as Gemini (Linux or WSL2 bubblewrap, or the macOS Seatbelt box).
 
 ```
 opencode run --format json -m <provider>/<model> [-s <ses_...>]       # prompt on stdin
 ```
 
-- Everything the runner decides is in the environment, so a repository's or the owner's own opencode files cannot loosen it: `OPENCODE_CONFIG_CONTENT` (permission table, `enabled_providers` limited to the held keys so the vendor's hosted models are unreachable, provider base URLs pointing at the egress proxy), `OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_CLAUDE_CODE` and `OPENCODE_DISABLE_EXTERNAL_SKILLS` (the repository's `.claude` and `.agents` are not read), `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_LSP_DOWNLOAD`, `OPENCODE_DISABLE_DEFAULT_PLUGINS`, `OPENCODE_PURE`, and `XDG_*` into the agent's private home.
-- Permissions are **last match wins**: `bash: {"*": "deny", "aom *": "allow", ...}` for a role restricted to `aom`; a role without `edit` has the edit and write tools denied (opencode then hides the write tool); `external_directory` is denied.
+- Everything the runner decides is in the environment, so a repository's or the owner's own opencode files cannot loosen it: `OPENCODE_CONFIG_CONTENT` (permission table, `enabled_providers` limited to the held keys so the vendor's hosted models are unreachable, provider base URLs pointing at the egress proxy), `OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_CLAUDE_CODE` and `OPENCODE_DISABLE_EXTERNAL_SKILLS` (the repository's `.claude` and `.agents` are not read), `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_LSP_DOWNLOAD`, `OPENCODE_DISABLE_DEFAULT_PLUGINS`, `OPENCODE_PURE`, and `XDG_*`: `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are the session's own (`agents/<id>/opencode/aom-sessions/<session>/xdg/{config,cache}`, GWP-719), `XDG_DATA_HOME` and `XDG_STATE_HOME` the agent's shared `opencode/data` and `opencode/state` (the session store `opencode.db`, so a session can be resumed).
+- Permissions are **last match wins**: `bash: {"*": "deny", "aom *": "allow", ...}` for a role restricted to `aom`; a role without `edit` has the edit and write tools denied (opencode then hides the write tool); `external_directory`: every path outside the working folder is denied, except reads of the session's read folders (reference repositories, vault clones), for every role. The box mounts them read-only with secret files and sign-ins masked, so this opens reads only. A card shift's other vault projects and the vault's `.git` stay denied. Without read folders `external_directory` is simply `deny`.
 - Events: `step_start`, `text`, `tool_use`, `step_finish {tokens: {input, output, cache}}` (input excludes cache), `error`. Usage is booked under the provider of the key (`keySource`, `keyProvider`).
 - API keys are never in the sandbox: each provider has an egress route that adds the key header upstream.
+- **Start reset (GWP-710).** opencode imports `tool/` and `tools/` files from its config folders whatever `OPENCODE_PURE` says, always searches `$HOME/.opencode`, merges a global `opencode.json` (and the legacy TOML `config`) under the inline config, installs the dependencies of a `package.json` in a config folder, puts `<XDG_CACHE_HOME>/opencode/bin` on PATH and looks up the tools it runs itself (ripgrep) in `<XDG_DATA_HOME>/opencode/bin`. A session of the agent that runs at the same time must not be able to put anything there either (GWP-719):
+  - **Per-session config and cache.** Each session gets a new `xdg/config` and `xdg/cache` in its own session folder, writable only in its own box (the folder of all sessions stays read-only in every box). Its skills are written there at every start, also on a resume.
+  - **Runner-owned shared paths.** `$HOME/.opencode` (only the runner's `.gitignore`, with opencode's own content, so opencode does not write it), `data/opencode/bin` (empty) and `data/opencode/auth.json` (`{}`: no well-known remote config) are rewritten before every normal start and read-only in every box. They are mount points in the boxes of live sessions, so they are emptied and written in place, never removed or renamed. Their parents `opencode/data` and `opencode/data/opencode` are writable binds of their own in every Linux box, so they are mount points too: Linux refuses to rename a mount point, so a session cannot move them aside and put its own `auth.json` or `bin` at the same path for another session. opencode's background plugin install into the read-only `$HOME/.opencode` fails with a warning only.
+  - **Legacy folders.** The old shared `opencode/config` and `opencode/cache` are removed whole at start; no session reads them.
+  - **No snapshots.** The inline config sets `snapshot: false` and the start removes `data/opencode/snapshot/`: opencode would run git in those repositories (a planted `core.fsmonitor` would run). The product uses none of what they serve (opencode's undo, revert and per-step diffs); it runs `opencode run` headless only.
+  - The reset is synchronous and comes before any `await` in the start, so two starts in the runner cannot interleave.
+  - Left open (backlog): `opencode.db` stays shared and writable, and normal sessions do not turn off opencode's formatters and language servers.
+- **macOS (Seatbelt box).** The whole CLI runs under `sandbox-exec` in the same runner-generated box as Gemini (see above): writes only to the workspace (or the write scope of a path-limited role), the agent's tmp and the agent's private opencode home; opencode's own folders (`~/.config/opencode`, `~/.local/share/opencode`, `~/Library/Application Support/opencode`) and the other runtimes' logins are unreadable. Provider keys, organization keys and keyless endpoints work as on Linux: the proxy adds the key upstream. On macOS every route also carries a per-session bearer, and the config's `apiKey` of each provider is that bearer, so another local process cannot use the routes. DevOps on opencode stays Linux only. The runner log has `opencode: started in the runner's Seatbelt box (sandbox-exec)`.
 
 ### Sandbox parity of the other runtimes
 
-Gemini CLI and opencode have no OS sandbox of their own that holds under Linux, and no split between "the CLI" and "the shell it starts", so the runner puts **the whole CLI** in bubblewrap (`sandbox/harness-sandbox.ts`) and exposes the network only through an egress proxy (`sandbox/egress-proxy.ts`). Requirements: Linux or WSL2, `bwrap`, `socat`; the runtime reports `sandbox: unavailable` with the reason otherwise and refuses every session.
+Gemini CLI and opencode have no OS sandbox of their own that holds under Linux, and no split between "the CLI" and "the shell it starts", so the runner puts **the whole CLI** in bubblewrap (`sandbox/harness-sandbox.ts`) and exposes the network only through an egress proxy (`sandbox/egress-proxy.ts`). Requirements: Linux or WSL2 with `bwrap` and `socat`, or macOS with `/usr/bin/sandbox-exec` (the runner's Seatbelt box, see "Path-limited edit on macOS (Seatbelt)"); the runtime reports `sandbox: unavailable` with the reason otherwise and refuses every session. On macOS no login exists in the box: Gemini runs on a key only and the keys of both runtimes stay in the runner.
 
 | Guarantee | Claude Code | Codex | Gemini CLI and opencode (harness sandbox) |
 | --- | --- | --- | --- |
@@ -1777,25 +2133,151 @@ Gemini CLI and opencode have no OS sandbox of their own that holds under Linux, 
 | Git: commit yes, push no | yes | yes | yes (no credentials, no network to git hosts) |
 | Denied shell patterns | permission rules | execpolicy | Gemini admin policy / opencode permission table (best effort, the structure holds) |
 | Shell limited to `aom` (roles without a shell) | `Bash(aom:*)` | harness sandbox: **yes** (the box's bash is the aom-only shim); macOS profile: not possible | **yes** |
-| Per-role path scopes (tester, writer, architect) | `Edit` globs | no | no |
+| Per-role path scopes (writer, architect) | `Edit` globs | harness sandbox: runner write scope; macOS profile: no | runner write scope |
 | Browser roles | opt-in | no | no |
-| DevOps guard, DevOps and CEO | yes | no | no |
+| DevOps guard, DevOps and CEO | yes | DevOps: on Codex 0.163.0 and 0.180.0 only (GWP-650), in the inner and the outer box with the guard shell, scans and release prep; any other or unreadable version refused; no in its own sandbox; CEO restricted in the harness sandbox (the aom-only shim), no on macOS | DevOps: opencode and the Gemini CLI (a Google key, never a login) in the runner's inner box, and in the outer box with the runner's guard shell (Linux, WSL2; on opencode Docker only through the runner's gatekeeper and new tools only in the DevOps tools folder, and release prep in the outer box narrowed for it; the same on the Gemini CLI since GWP-576; read-only scans in the inner box on both); CEO restricted on both (aom-only shell, its scratch, no web, no extra host) |
 | MCP servers | per role | none | none |
 | Token cost | priced | unknown | Gemini priced by `gemini:<model>`; opencode by key provider where priced, else unknown |
 
 Gaps, said plainly: the Gemini login files must exist inside the box for the CLI, so a prompt-injected model could use the CLI itself to call tools but cannot read them from the shell (masked); with a Google login the traffic goes straight to Google's hosts on the allow-list (`cloudcode-pa.googleapis.com`, `oauth2.googleapis.com`, `www.googleapis.com`) because the login flow cannot be routed through a key route. The proxy refuses private addresses, so a local Ollama or a self-hosted endpoint works only as a configured route target.
 
-**Roles each runtime may take** (`runtimeRoleProblem`, the same check on the server, in the hire form, in "move agent" and in the CEO raise-model action, and again in the runner at session start with `runtime_not_for_role`):
+**Roles each runtime may take** (`agentPlacementProblem` in shared: `runtimeRoleProblem` plus the Claude Code backend rule; the same check on the server, in the hire forms, in "move agent", in delegate grants and in the CEO raise-model action, and again in the runner at session start with `runtime_not_for_role`). Every refusal names the guarantee that cannot be met (`RoleGuarantee`: the runner's DevOps safety box, a shell limited to aom, writes limited to certain paths), in the form "<role> needs <guarantee>; <runtime> cannot provide it because <reason>", and never names a vendor to switch to. A browser role is never refused for its browser: the runner's browser tool serves every runtime, and whether a browser can be provided is said at shift start (see "Runner browser tool"):
 
-| Role kind | Claude Code (incl. Bedrock, Vertex, gateway) | Codex | Gemini CLI | opencode |
-| --- | --- | --- | --- | --- |
-| Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes |
-| Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes in the harness sandbox (Linux, WSL2: shell limited to `aom` by the box); no on macOS | yes (shell restricted to `aom`) | yes (same) |
-| Tester (browser) | yes | no | no | no |
-| Writer, architect (path-limited edit) | yes | no | no | no |
-| DevOps, CEO | yes on subscription; **no** on Bedrock, Vertex or a gateway | no | no | no |
+<!-- role-runtime-table: the same table is in docs/USER-GUIDE.md; change both together (a unit test checks they are equal) -->
+| Role kind | Claude Code (Claude model) | Claude Code (gateway, Bedrock, Vertex) | Codex (runner box, Linux/WSL2) | Codex (own sandbox, macOS) | Gemini CLI | opencode | Direct model |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Builder, reviewer, planner, pre-reviewer, BA tasks and chats, custom roles with a shell | yes | yes | yes | yes | yes | yes | no: shell and edit tools |
+| Read-only roles with no shell (analyst, researcher, checker, scout, curator) | yes | yes | yes (shell limited to `aom` by the box) | no: a shell limited to aom | yes (shell limited to `aom`) | yes (same) | no: shell and edit tools |
+| Business roles (office work) | yes | yes | yes | yes | yes | yes | yes |
+| Tester (browser; its E2E write scope is held by the commit guard) | yes | yes (a gateway with a local model too) | yes | yes | yes | yes | no: shell and edit tools |
+| Writer, architect (path-limited edit) | yes in the runner's box (Linux, WSL2) and its Seatbelt box (macOS) | same as a Claude model (macOS: gateway only; Bedrock and Vertex refused) | yes | yes in the runner's Seatbelt box with an API key (a ChatGPT login refused) | yes (Linux, WSL2) | yes (Linux, WSL2) | no: shell and edit tools |
+| DevOps | yes | yes on a gateway (local models too), on Bedrock and on Vertex AI (requests in the inner and outer box, release prep in the outer box narrowed for it; chats and scans refused) | yes on Codex 0.163.0 and 0.180.0 only (Linux, WSL2): inner box, and outer box with the runner's guard shell (an OpenAI API key under Model providers, never a login; the model through the audited route with the Codex profile and response gate); read-only scans in the inner box and release prep in the outer box narrowed for it, both with the guard shell. Any other Codex version, or one the runner cannot read, is refused naming the installed version (or unknown) and the two proven ones | no: approval ceiling, worktree protection, grant folders | yes (Linux, WSL2): inner box, and outer box with the runner's guard shell (an API key under Model providers, never a login; the model through the audited route; Docker only through the gatekeeper, new tools only in the DevOps tools folder); read-only scans in the inner box and release prep in the outer box narrowed for it, both with the guard shell | yes (Linux, WSL2): inner box, and outer box with the runner's guard shell (Docker only through the gatekeeper, new tools only in the DevOps tools folder); read-only scans in the inner box and release prep in the outer box narrowed for it (no git credentials, the release work its only writable folder), both with the guard shell | no: shell and edit tools |
+| CEO | yes (restricted and full power) | yes, restricted¹ | yes, restricted¹ | no: a shell limited to aom | yes, restricted¹ | yes, restricted¹ | yes, restricted¹ (its typed `aom` tool) |
+
+¹ Restricted: the CEO's actions go through `aom ceo ...` (on a direct model its `aom` tool runs the same parser and rpc) and the same server checks; it reads its scratch and the vault, its shell is `aom` only, no web and no MCP. Full power needs Claude Code on a Claude model: an owner turn elsewhere runs restricted and says so, and a standing-order turn is refused, naming "the full-power profile (Claude Code's deny floor, guard hook and permission relay)". On a gateway, Bedrock or Vertex model the CEO runs restricted only, for now: the full-power box's model route does not carry a backend model yet, so a CEO there acts end to end through `aom ceo ...` in the restricted profile, and its standing-order turns are refused.
+<!-- /role-runtime-table -->
 
 **Verified against real binaries and what was only faked.** gemini 0.65.0 and opencode 1.19.4 were installed and run in the real sandbox against fake local model APIs (`gemini-real.test.ts`, `opencode-real.test.ts`, opt-in with `AOM_GEMINI_REAL_BIN` / `AOM_OPENCODE_REAL_BIN`): argv, event format, policy enforcement (denied commands, hidden login files, no network except the proxy, key not visible), session resume. Real Google and provider accounts, real quota messages and the Google login flow were **not** exercised (a faked login file and a faked API only); Bedrock and Vertex were not called.
+
+### Path-limited edit (runner-enforced write scope)
+
+A role that may edit only some paths (`writableGlobs`: the architect, the writer, a custom role; `isPathLimitedEdit` in shared)
+is confined by the runner's own sandbox, not by the runtime's features: the whole working folder is bound **read-only** and
+only the write scope is bound writable after it (`apps/runner/src/sandbox/write-scope.ts`, `HarnessSandboxInput.writeScope`).
+
+- **The scope.** `X/**` (or `X/**/*`) with a literal `X` is a folder: created on the host before the launch (every bind target
+  must exist) and bound writable. A literal file path is that file when it exists. Any other glob (`**/*.md`, `*.md`) gives the
+  **existing** files it matches (`git ls-files --cached --others --exclude-standard`; ignored files never), bound one by one. So a
+  new Markdown file can be created only inside an allowed folder: stricter than the globs, never wider. Conflicted files of a
+  merge waiting at shift start join the scope. Never in it: a symlink, a path whose real path leaves the worktree, `.git` and
+  the git pointers the runner protects. More than 2000 files is a refusal. The globs are the guard's own
+  (`effectiveWritableGlobs`: the role's globs plus the architect's investigation folder and report path), passed by the
+  supervisor in `ShiftStartInput.writeScopeGlobs`.
+- **What fails.** A write outside the scope fails with EROFS; a write through a symlink lands on its real path and fails the
+  same way; `ln` and `mv` from an allowed folder to a read-only one fail (EXDEV); deleting or renaming over a single bound file
+  fails (EBUSY), so a tool that saves by writing a temp file and renaming it works only inside an allowed folder. That
+  failure is closed (the edit is refused, nothing outside the scope changes). In-place writes work on bound files. The edit
+  tools are expected to write in place (Claude Code's Edit/Write, Gemini CLI's `write_file`/`replace`, opencode's edit and
+  write tools, Codex's `apply_patch`): this was not run against a single-file bind for each CLI in this change, so an
+  existing Markdown file outside an allowed folder may turn out not editable on a CLI that saves by rename; the end-to-end
+  run on a workstation with bubblewrap confirms it. With `mayCommit` the git admin folder, `objects`, `refs` and `logs` are
+  writable as for a builder; `config`, `hooks` and the pointers stay read-only.
+- **Which enforcement** (`pathLimitedEnforcement`, `apps/runner/src/sandbox/path-limited.ts`, table pinned by
+  `apps/runner/test/path-limited-edit.test.ts`): Linux/WSL2 with a passing sandbox probe: the runner's box (`runner-box`).
+  macOS with a passing Seatbelt probe: the runner's Seatbelt box (`seatbelt`, every runtime, Codex's own profile replaced; see
+  "Path-limited edit on macOS"). Any other platform, a failing probe, or Codex in its own profile on Linux (`sandbox: 'native'`):
+  **refused**, never started unconfined, with `path-limited edit cannot be enforced on this workstation: <reason>` (the reason
+  never names the vendor). The CLIs' own
+  sandboxes (Codex's profile, Gemini's) are not counted as equivalent: no test proves them. The runner's sandbox mode setting
+  (`off`) does not apply to these sessions.
+- **Who is path-limited.** An edit role with a **non-empty** `writableGlobs` (not the tester, not a browser role). An edit
+  role with no write path at all (the business roles, `writableGlobs: []`, working in their scratch folder) is not: its
+  sandbox, its permissions and its runtime answers are unchanged (still refused on Codex, Gemini CLI and opencode with the
+  old write-scope message, unchanged on Claude Code on every platform).
+- **Role checks.** `RUNTIME_GUARANTEES[*].pathScopedWrites` is true for Codex, Gemini CLI and opencode, with
+  `pathScopedWritesNeedsHarness` on Codex: the server and the hire pickers offer the architect and the writer on every runtime;
+  the runner decides at session start. Claude Code backends (Bedrock, Vertex, a gateway with any model, local ones included)
+  never refused them.
+- **Reported to the server.** Each CLI runtime's entry in `hello` and `runtimes.report` carries `writeLimit` (`proven`,
+  `not_working` or `unknown`) and, for `not_working`, `writeLimitReason` (the refusal text above, at most 500 characters). The
+  value comes from the same `pathLimitedEnforcement()` call the adapter makes at shift start (one input helper per adapter), is
+  cached by `WriteLimitReport` (`sandbox/write-limit-report.ts`) and refreshed with fresh probes in the background after start
+  (the hello is never held), on every rescan and after a runtime install. `direct-model` and the mock runtime report nothing.
+  An older runner sends no field: the server reads that as `unknown`. The shift start still probes on its own and refuses as
+  before: the report is only what lets the server decide at hiring.
+- **Placement.** The server (`assertWriteLimit` in the sandbox gate: every hire, pack and crew hire, move, rehome, runtime and
+  role change, the HR junior split) refuses an architect or writer (any path-limited role, `needsWriteLimit` in shared) on a
+  runtime that reported `not_working`: `409 write_limit_not_working`, naming the computer, the runtime and the reason. `unknown`
+  never blocks (the hire pickers show a note; the shift start decides). The hire and move dialogs show the reason and block.
+- **Second layer.** The end-of-shift guard (`outOfScope`) stays: the OS layer cannot see git's index (`git update-index`).
+- **Claude Code.** On Linux and WSL2 the whole claude process of an architect or writer card shift runs in the runner's box
+  with the write scope (`claude-scoped-box.ts`), Claude Code's own sandbox off (never nested), the Edit glob rules kept as
+  defence in depth. The box gets a Claude config dir of its own, `<agent dir>/config/scoped/<shift>`, fresh at every start
+  (only the transcript of a resumed session is copied in) and removed at the end after its transcripts are copied back to the
+  agent's config dir (regular files only). The agent's shared config dir (other sessions' transcripts and settings, the
+  private login copy a chat of the same agent may hold) is never bound into the box, and nothing from the box's dir is
+  harvested back as a login. The session's own settings folder (settings, MCP config, skill and subagent guard files) is
+  read-only in the box. The login never enters the box: direct Anthropic goes through the model route (`/anthropic`, the
+  credential added outside), a gateway through a `/gateway` route (its token added outside; a workstation's local or LAN
+  endpoint is allowed as the upstream, an organization's must be public https), Bedrock and Vertex by their own hosts with the
+  credential removed from every command claude starts and the Vertex key file hidden from the shell. Vertex's host is the one
+  Claude Code picks for the region (`aiplatform.googleapis.com` for `global`, `aiplatform.us.rep.googleapis.com` and
+  `aiplatform.eu.rep.googleapis.com` for the multi-regions `us` and `eu`, `<region>-aiplatform.googleapis.com` for a single
+  region), plus `oauth2.googleapis.com` and the backend's own endpoint if it has one. Inside the box `WebFetch`
+  reaches only the allowed hosts. On macOS the same plan runs in the runner's Seatbelt box (below); Bedrock and Vertex are
+  refused there (their credential cannot be kept from the commands claude starts).
+- **Merges.** A merge of main that conflicts in a file the session cannot write is undone (`git merge --abort` in the
+  worktree, then checked: HEAD back at the pre-merge commit, no `MERGE_HEAD`, nothing unmerged, a clean status) and the paths
+  are reported; no main commit is recorded. At shift start "cannot write" means outside the scope the session will get: its
+  conflicted regular files still join the scope (the architect resolves them), so only paths that cannot be bound (a symlink,
+  a protected git path, a missing file) undo the merge; the shift's note says so and the wire result is `skipped_conflict`.
+  During a shift (`aom git merge-main`) it means outside the scope the running box started with (`RuntimeSession.writeScope`,
+  set by every runtime); the command is refused with the paths. A merge left in progress by an earlier shift is never undone
+  (it may hold uncommitted resolution work). The guard still rejects out-of-scope changes at the shift end.
+- **Chats.** On Claude Code a chat of the architect or the writer in the card worktree runs in the same box: a working
+  mention with its write scope, a read-only mention with an empty scope (the worktree read-only, its shell runs only `aom`).
+  Each start gets a config dir of its own (`config/scoped/chat-<id>-<random>`). On macOS a working mention runs in the
+  Seatbelt box; a read-only mention keeps its unboxed path there (the Seatbelt box cannot limit the shell to `aom`). Where the
+  box cannot be enforced (no Seatbelt box, a failing probe) a working mention is refused as a shift is; a read-only mention
+  keeps its unboxed path (it writes nothing).
+- **Transcripts and failed starts.** When a boxed session ends only its own transcript (the session id Claude reported) goes
+  back to the agent's config dir; nothing else leaves the box. A start that fails after the launch closes its egress proxy
+  and removes its temp folder, the scoped config dir and the session's own settings; the cleanup is safe to run twice.
+
+#### Path-limited edit on macOS (Seatbelt)
+
+On macOS the write scope is enforced by a `sandbox-exec` profile (`macScopedProfile`, `apps/runner/src/box/macos-profile.ts`)
+generated from the **same mount plan** as the Linux box (`harnessMounts`), every path resolved to its real path first
+(`/tmp`, `/var` are links to `/private/...`). `launchMacScopedBox` (`box/macos-launch.ts`) starts the egress proxy, a
+runner-side loopback bridge to it, writes the profile and wraps the command. The DevOps profile is not changed.
+
+- **Reads:** the whole filesystem, minus the runner's data directory, the owner's secret paths, `~/.claude`, `~/.claude.json`
+  and the keychains, and the login folders of the runtimes the runner drives (`MAC_RUNTIME_LOGIN_ENTRIES`: `~/.gemini`,
+  `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode`, `~/Library/Application Support/opencode`, and by pattern the
+  named accounts `~/.gemini-gw-*` and `~/.codex-gw-*`); every path the plan mounts is re-opened; the masked secret files of
+  reference repositories (and, for Gemini, the agent's login copies) stay denied.
+- **Writes:** the mounts in bubblewrap's order (parents first); a writable bind allows, a read-only bind or mask denies, and
+  the last matching rule wins. So the working folder is read-only, the scope folders and files are writable, and the
+  protected git paths, the ref fence and the session's own settings are read-only again over their writable parents. Besides
+  the mounts only `/dev/null`, `/dev/tty`, `/dev/stdout`, `/dev/stderr` and `/dev/dtracehelper`. `/tmp` is **not** writable:
+  `TMPDIR` is the session's own temp folder. A write outside fails with `EPERM`.
+- **Processes and network:** programs only from the system and developer-tool folders and the mounted paths; signals and
+  process info only inside the box; the DevOps profile's `mach-lookup` allowlist; network only to the bridge's loopback port
+  and the runner's IPC socket. The bridge port is visible to other local processes, so every route checks a per-session
+  stand-in bearer.
+- **Probe, fail closed:** `probeMacScopedBox` runs `sandbox-exec` with a one-folder scope; a write inside must work and a write
+  next to it must fail (cached ten minutes). If `sandbox-exec` is missing, the profile is rejected or the outside write works,
+  the role is refused: `the runner's macOS sandbox (Seatbelt) cannot start here (<cause>)`. No session runs without it.
+- **No shell shim:** macOS has no second sandbox for the shell, so a launch that needs a file or variable hidden from the agent's
+  commands is refused: Claude Code with Bedrock or Vertex, Codex with a ChatGPT login (an API key runs), a role without a
+  shell on Codex. Claude Code direct and gateway run. Gemini CLI and opencode run the whole CLI in this box (`wholeCli`, any
+  role, with or without a write scope) because nothing is hidden by a shim: their keys stay in the runner behind a route and a
+  per-session bearer, and the Gemini Google login is refused on macOS (a Google Gemini key runs).
+- **Shared rule:** `RuntimeEnvironment.osWriteLimit` (shared `runtimes.ts`): `false` refuses path-limited edit on every runtime
+  with `OS_WRITE_LIMIT_MISSING_REASON`; `true` lets Codex in its own sandbox on macOS run these roles (the runner's box
+  replaces its profile). The server and the web pass nothing and let the role through; the runner decides with the probe.
+- Not run on a Mac in CI: the profile text, the probe's failure paths and the selector are unit tested on Linux; Mac QA is
+  required.
 
 ### Provider keys: workstation and organization
 
@@ -1861,6 +2343,19 @@ Each agent runs with its own home directory and config, wiped when the agent is 
 On top of that, Claude Code sessions run inside Claude Code's own sandbox and permission system. Read
 [Threat model](#threat-model-and-residual-risk) for what this does and does not protect against.
 
+**Sign-in folders of the AI tools are hidden from every agent.** One list (`HOME_SECRET_ENTRIES`, `devops/home-secrets.ts`)
+feeds the Claude Code sandbox, the run sandbox, the reference-folder check, the macOS profiles and the DevOps guard. Besides
+the credential stores (`~/.ssh`, cloud tools, browsers) it holds `~/.claude`, `~/.claude-gw-*`, `~/.gemini`, `~/.gemini-gw-*`,
+`~/.codex`, `~/.codex-gw-*`, `~/.config/opencode` and `~/.local/share/opencode`. The runner also hides the folders its own
+environment moves (`CODEX_HOME`, `GEMINI_CLI_HOME`/`.gemini`, `XDG_CONFIG_HOME`/`opencode`, `XDG_DATA_HOME`/`opencode`,
+`CLAUDE_CONFIG_DIR`; a value that is the home folder or a parent of it hides only the login files), at the real path as well as
+the linked one, and the account folders you chose in the configuration. The variables are read from the runner's environment,
+never from an agent's. Each tool still signs in: a session starts from a copy of its login inside its own folder under the
+runner's data folder, never from the real folders. A new `*-gw-*` account folder made while a session runs is covered by
+Claude's permission rules and the guard, but a raw shell read in an already running Linux session is not blocked until the
+next session. The run sandbox and the DevOps guard now also hide `~/.pgpass`, `~/.my.cnf`, `~/.config/rclone` and the other
+credential files the guard already named.
+
 **Exception: the DevOps engineer.** The workstation's DevOps engineer (the agent with `isDevops`, built-in role `devops`)
 runs its shifts **and its chats** outside this sandbox by design, so that it can deploy to the local Docker stack
 (`docker compose -p myapp ... up -d --build`), to remote hosts (ssh, scp, docker contexts) and install stack tools in the runner's own home (it has no sudo).
@@ -1912,6 +2407,33 @@ The first reviewer runs as two server commands (announced as `pr-review:1`):
   `failed` with code `cancelled` and its folders are removed. A cancel that arrives before its run is remembered for 15 minutes,
   and the run then answers `cancelled` without a checkout or a model session. A runner that can do this announces
   `pr-review-pair:1`; the server starts a two-reviewer round only on such a workstation.
+
+### Drafting a project plan (`project.plan`, capability `project-plan:1`)
+
+When a user describes a new project in one sentence (web `/new`), the server sends `project.plan` to the user's computer.
+Ada (the organization's chief of staff, role `ceo`) drafts the plan **on the runner**, with her runtime and model and the
+AI sign-in of this computer. The server never calls a model for this.
+
+- Code: `apps/runner/src/plan/` (`plan.ts` runs it, `instructions.ts` holds the prompt, `mock-plans.ts` the scripted
+  answers). Payload and result types: `packages/shared/src/projects/plan-run.ts`; the plan type and its rules:
+  `packages/shared/src/projects/plan.ts`.
+- One read-only chat session in a fresh, empty working folder in Ada's sandbox (no repository, no IPC, no shift or git
+  token), with a 4-minute limit. The account gate is checked first (`signed_out`, `usage_limit`, `runtime_unavailable`).
+- The model writes JSON after `===PLAN-JSON===`: only the parts that need judgement (name, key, the stack pick with
+  exactly two alternatives, the crew, repository kind, first cards), or `{kind: 'question'}` with one question that
+  starts with "I need to know". The runner checks it with `AdaPlanAnswerSchema`, then fills in the facts with
+  `completePlan` (tools from the stack catalogue, the computer, a free key). Anything that does not pass becomes
+  `failed/bad_output`, never a part of a plan.
+- The answer is one `command.result ok:true` with `{outcome: 'plan' | 'question' | 'failed', requestId, ...}`. Runner-side
+  problems are a `failed` outcome with a code, not `ok:false`. A command sent again for a live run awaits the same run.
+- `project.plan.cancel {requestId}` stops a live run (the user threw the draft away or changed the sentence).
+- The server checks the payload with `ProjectPlanPayloadSchema` on the runner side and the result with
+  `ProjectPlanRunResultSchema` plus the plan rules on the server side, and ignores a result whose `requestId` is not the
+  draft's current one.
+- **Mock runtime:** a message carrying `<!--project-plan-->` gets a scripted answer: a booking site (Next.js, Product
+  crew), a phone app (Expo), a research digest (no code, Solo crew), a fixed plan for each starting point, and for a vague
+  sentence the question "I need to know who will use it and what they should be able to do." Test hooks: a sentence with
+  `[mock:bad-plan]` answers JSON that fails the schema; `[mock:slow]` waits `AOM_MOCK_STEP_MS` x 3.
 
 - `pr_review.notice` (announced as `pr-notice:1`) tells the author of a pull request that is over the size budget to split it. It
   looks for a review that already holds the notice marker (`<!-- size-check:<noticeId> -->`), then posts one body-only `COMMENT`
@@ -2012,6 +2534,28 @@ a full copy of the repository (often several GB), in `devops/<requestId>/clone/`
   Progress lines: `installing the dependencies for the checks before the move (offline)`, `dependencies for the checks:
   ...` or `... not fully installed: ...`, `<branch> was set aside: <why>; the resolution is kept on <ref> in <repo>`, and
   `checks that did not run before the move (review and test run them again): ...`.
+- **Format and lint first, safe fixes, findings back to the shift (GWP-634).** Between the install and the checks of the
+  bullet above: for a card target (never a working branch, whose tip must stay one merge with two parents), when the
+  install finished and the shift has a commit identity, the runner applies Biome's **safe** fixes (`biome check --write
+  --no-errors-on-unmatched --files-ignore-unknown=true --colors=off <files>`, never `--unsafe`; planned for each check
+  folder with a `biome.json(c)` whose check runs Biome directly or through a package script such as `pnpm lint` whose
+  body runs Biome; the script itself is never run) only to the files the merge produced: regular files that differ from the branch head and from every merged-in parent
+  (`resolutionOwnPaths`, at most 500). A change is committed in the check worktree as a separate commit (`Apply safe lint
+  and format fixes to the conflict resolution`, signed off when the setting is on), kept on
+  `refs/guildwise/quarantine/<shift>/autofix/<conflict branch>`, guarded again, and that commit is what is checked and
+  moved. A file the fixer changed outside that set is restored, never committed. A fix step that fails (missing linter,
+  exit other than 0 or 1, timeout) refuses the move. Then the format and lint checks run (`isFastCheck`) before every
+  other check; while they fail no other check starts, and the findings (check, file:line, message) go back to the **same
+  DevOps shift** as the answer to its `aom devops-done`. It repairs on its `conflict/*` branch and reports again (format
+  and lint first again; the same commit reported again gets the same answer without a new run), or reports `Not
+  resolved:`. At most 3 returns per shift; the next failing report, a `Not resolved:` after a return, or a shift that
+  ends without repairing sets the resolution aside with the lint finding as the reason (a server stop or cancel reports
+  nothing, as before). The other checks then run as before, with what is left of the same budget; a failing one sets
+  aside and is never returned. `conflictMove` carries `autoFix` (`sha`, `files`, `fixes`) and `returnedToShift`.
+  Progress lines: `applying the safe lint and format fixes to the files the resolution changed (N files)`, `safe fixes
+  applied automatically: N fixes in <files> (commit <sha>)`, `format and lint (before the other checks): ...`,
+  `format/lint findings returned to this shift (return n of 3); no other check was started`, and `format and lint
+  passed; the other checks start: ...`.
   The step can take minutes, so the conflict note tells DevOps to give `aom devops-done` a Bash timeout of 15 minutes
   and to run the same command again if it was cut off. Terminal reports of a conflict shift run one after another: a
   repeated `devops-done` waits for the first and then gets "already recorded", so no report leaves without `conflictMove`.
@@ -2050,6 +2594,25 @@ a full copy of the repository (often several GB), in `devops/<requestId>/clone/`
   `scratch clone failed after <ms> ms`, a warning). The accept time should stay well under 30 000 ms; tens of seconds for
   the clone are normal on a large repository. A large accept time with a small clone time points at the checks before
   the accept.
+- **Package caches in a DevOps job dir.** Each request has a private dir per box level,
+  `agents/<id>/config/<inner|outer>/<requestId>` (the job dir), with the box's HOME in `home/` and, for opencode, its XDG
+  dirs in `opencode/`. Package installs there leave the package managers' caches behind. The runner removes exactly
+  these, relative to the job dir (one list, `JOB_CACHE_DIRS` in `devops/job-home-caches.ts`): `home/.local/share/pnpm/store`,
+  `home/.pnpm-store`, `home/.cache/pnpm`, `home/Library/pnpm/store`, `home/Library/Caches/pnpm`, `home/.npm/_cacache`,
+  `home/.cache/yarn`, `home/Library/Caches/Yarn`, `home/.yarn/berry/cache`, `opencode/data/pnpm/store`,
+  `opencode/cache/pnpm` and `opencode/cache/yarn`. Everything else stays (the Claude transcript under `projects/`,
+  opencode's session data under `opencode/data`, settings, history, work files), so a resumed job starts normally and at
+  most downloads its packages again. When: at the end of every DevOps shift (both levels of its request, after the
+  session process is gone; the caches are renamed to `.cache-removing-*` at once and removed in the background, never
+  delaying or changing the shift's report), and in the DevOps sweep at runner start and every hour for what is left (a
+  runner that was down, a removal that failed, leftover `.cache-removing-*`). Kept: a job whose request has another shift
+  running, held or about to resume; in the sweep also every job of an agent with any shift, chat, delegate or held yes;
+  and every job while a persisted shift in `active-shifts/` cannot be read. Links are never followed: every folder from
+  the agent dir down to the cache is checked with `lstat`, a link anywhere on the way (or at the cache itself) is left as
+  it is and logged once, and the cache's parent must resolve to the job dir. The runner's own shared caches
+  (`<data dir>/cache`, `install-cache`) are not under `agents/` and are never touched. Logs: `job-home caches: agent <a>
+  request <r> (<level>): removed <path> <size>, ...; freed <size>` (`job-home caches (sweep)` for the sweep); a failure is
+  a warning `could not remove <path>: <error>; the next sweep tries again`.
 
 In-use cases (0.1.57): every turn that gets a sandbox through `ensureSandbox` also holds its TMPDIR (`holdAgentTmp`), and the
 scratch prune checks that hold before and during each removal: shifts of every runtime (Claude Code, Codex, Gemini, opencode,
@@ -2187,7 +2750,8 @@ Every commit the runner or an agent makes carries the owner's own name, so the w
 One resolver (`src/git/identity.ts`) picks the identity, in this order:
 
 1. the project setting **Commit as** (name and e-mail, Project settings; arrives as `commitAs` in `shift.start`,
-   `finalize.execute` and `repo.create`),
+   `finalize.execute`, `repo.create` and, per repository, in the `spec` of `housekeeping.run` and of the DevOps
+   hygiene request, which the nightly check uses for its saved-work stashes; null = none, absent = an older server),
 2. the clone's repository-level `git config user.name` / `user.email` (a card worktree shares the clone's config),
 3. the workstation user's global git config, then the system one, as the runner's OS user sees it,
 4. none: the runner refuses to commit. A shift that works in a repository is rejected (`internal`, detail
@@ -2381,6 +2945,15 @@ the server recorded for the card. They are removed after finalize (`worktree.rem
 
 #### A new card worktree is prepared (1.7.0)
 
+**Build for E2E before a Test shift.** Before a tester's card shift in a repository with an E2E suite and a root build
+script (`<pm> run build` of the detected node stack), the runner builds the worktree through the same preparation
+(run-step sandbox, network `none`, as the runner user), with its own limit (`e2eBuildTimeoutMin`, default 15; switch
+`e2eBuild`). The stamp (`<data dir>/worktree-builds/<hash of the worktree path>.json`, in `RUNNER_PRIVATE`) holds the
+commit and hashes of the tracked and changed files outside the project's E2E globs and `docs/`, and of the dependency
+files. Equal hashes: no build (`Build up to date at <commit>`). Changed sources: rebuild; changed dependency files:
+install first. A failed install or build rejects the shift with `worktree_failed` (command, exit code, output tail);
+the stamp is written only after success. Without a run-step sandbox the build is skipped and the shift says so.
+
 When a card shift's `git worktree add` creates the card worktree (not when it reuses one, and never for a resumed shift),
 the runner prepares it after it accepted the shift and before the agent starts: the project's dependency installs from the toolchain table (`pnpm install`, `npm install`, `dotnet restore`,
 `uv sync`, `go mod download`, ...; the same steps the Development environment check runs) run in the project folder, in
@@ -2427,6 +3000,51 @@ they share one total (below).
   its own limit says so. The runner logs the total and its reason at each handoff, and the Environments page shows it
   ("Total handoff budget: 20 min (sum 30 min, capped at 20)"). A cap above 20 minutes is for large suites: the checks
   come out of the card's shift.
+- **Timeout retry (GWP-454).** At a builder's, tester's or writer's handoff (`RunChecksInput.timeoutRetry`, passed only
+  by `ShiftSupervisor.handoffChecks`), a run stopped at its own limit (every check, the assistant pack check, every unit
+  and guard run) runs once more with `timeoutRetryMin(limit)` = min(2 x limit, `CHECK_TIMEOUT_MAX_MIN` = 10) minutes
+  before its result counts; a 10-minute run is retried at 10. Not retried: a run cut by the handoff budget (its "budget
+  ran out" text stays), findings, a unit run with a failure seen before the cut, a run that could not start, a stopped
+  shift. Before the retry the runner SIGKILLs the first run's process group and waits up to 5 s until it is gone
+  (`reapGroup`; it skips the retry if the group stays). The retry launches afresh (key suffix `r`, new tmp dir, run id
+  and forwarders) and writes `<check>-<sha8>-retry.log`. It moves the handoff deadline by its own limit, so it is never
+  cut by the budget and later runs lose no time; all retries of one handoff add at most the handoff budget again (worst
+  case twice the budget; without allowance left the row says "not retried"). At most one retry per run per `aom handoff`.
+  The progress line says when a retry starts; the row's `timeoutRetry` evidence field holds both limits; the summary
+  says "passed on retry" or "timed out after 5 minutes, retried with 10 minutes, timed out again" (a unit run keeps the
+  GWP-118 "not finished, no failures" prefix); the accepted summary adds "Timeout retries added up to N min". A refusal
+  for a timed-out row and the "cannot run" desk alert (`brokenCheckAlertBody`) name the limit field
+  (`checkTimeLimitHint`). The conflict pre-move step, post-merge runs, regression units, CI jobs and the pack
+  regeneration never retry.
+  An overloaded timeout (GWP-744, below) waits for the load to drop inside this same retry: a run still gets at most one
+  automatic retry per `aom handoff`, whichever reason applies.
+- **Machine load at a timeout (GWP-744).** After a run that timed out (also one cut by the budget, and in the conflict
+  pre-move step), the runner reads the machine load once (`checks/machine-load.ts`; never on a timer, capped at 5 s, a
+  probe failure never changes a verdict): `os.loadavg()` and the cores, and each process's share of the processor time.
+  On Linux that share comes from two `/proc/<pid>/stat` samples 1 s apart against the total ticks of `/proc/stat`; on
+  macOS from one `ps -A -ww -E -o pid=,ppid=,%cpu=,command=` (the recent average). No root is needed. A process whose
+  environment holds `AOM_SHIFT_ID` heads its shift's subtree (descendants by ppid); a process under a running shift is
+  labelled "<card ref> <role>" (other shift kinds: their kind and role; an unknown id: "session <id8>"); the runner's own
+  descendants are "handoff checks (runner)"; the rest is "other". The top 5 by share plus "other" are kept. Other
+  platforms record nothing. The row's evidence field `load` holds `first` (and `retry` when the retry also timed out,
+  and `waitedMs`).
+  - **Overloaded** means max(load1, load5) > `handoffOverloadFactor` (default 1.5) x cores; the last timeout of a row
+    decides. The status stays `timeout`; the summary starts with "the machine was overloaded (load 112 on 16 cores;
+    busiest: ...)". The refusal calls it an environment problem, not a failure in the code or the check, and says to wait
+    a few minutes and run `aom handoff` again; when every blocking row is an overloaded timeout it does not tell the
+    agent to ask a question. A timeout that is not overloaded keeps its text and gets one "Machine load at the timeout"
+    line.
+  - **The wait.** An overloaded first timeout that qualifies for the GWP-454 retry first waits for the load to drop:
+    load1 is read every 15 s until it is below the threshold, for at most `handoffOverloadWaitMin` (default 5 min), cut
+    to what the retry allowance has left, and ended by the shift's stop. The grant and the wait are claimed together, in
+    the same tick, and the unused part of the wait is given back. The deadline and the in-flight "at most N more
+    minutes" grow by the time waited. The progress line names the load, the busiest shifts and the wait.
+  - **Where it shows.** The refusal note on the card names the load and the busiest shifts of each timed-out row. The
+    server leaves overloaded rows out of the `handoff_check_broken` alert and its "twice in a row" rule, raises one open
+    `machine_overloaded` notice per workstation ("Workstation "x" was overloaded during handoff checks", an environment
+    item), and adds the load line to the broken-check alert of a normal timeout. An accepted handoff whose check passed
+    on its retry after an overloaded first timeout gets a system card note. A question that says "the machine was
+    overloaded" gets the environment problem key `env:<ws>:machine:overloaded`, so cards share one Desk question.
 - **One run, many short waits.** An agent's shell command is capped (15 minutes for Claude Code) and a command that is
   silent for 20 minutes trips the idle watchdog, so a total of 20 minutes or more cannot be one blocking `aom handoff`.
   The checks therefore run once in the background of the shift (`ActiveShift.checksInFlight`), and one `aom handoff` call
@@ -2507,9 +3125,18 @@ they share one total (below).
   it; the refusal groups the findings as "In files this card changed" and "In other files", both blocking. A check that
   produced no verdict refuses too: `timeout`, and `error` (missing tool or script, with the "X: not found" line quoted;
   could not start; budget used up; output incomplete with no findings; a non-zero exit naming no file). The refusal names
-  the check, its command, the last 20 output lines for an error or timeout, the fix command, the log path, and what to do:
+  the check, its command, the last 20 output lines for an error or timeout (and, when the output is longer, its first 10
+  lines too), the fix command, the log path, and what to do:
   fix it, commit and hand off again, or `aom question --topic environment` when the check itself cannot run. A project with
   no confirmed check of a kind is unaffected, except for the built-in assistant pack check below. Error and timeout results are never cached; other results are cached per head.
+  A package install through `aom devops install` in the worktree drops the cached results of the shifts working there
+  (other worktrees keep theirs); a run already in flight finishes as it is and is not cached. `aom starter add` drops
+  them too.
+  `aom checks rerun` does the same for the agent's own worktree (GWP-879): after a change outside git (an ignored folder
+  such as node_modules removed or reinstalled) the next handoff runs every check again, and its result decides as always.
+  It is refused while the checks are running. A refusal that came from the cache says so and names the command. An empty
+  commit is never needed. The "Handoff check ... cannot run" desk alert shows the first lines of the check's output (at
+  most 10 lines and 1500 characters, ANSI codes removed) when it produced any; without output the alert is unchanged.
 - **Assistant pack (GWP-120).** The assistant knowledge pack (`apps/server/src/assistant/pack`: `index.md` and `topics/*.md`) is
   generated from the in-app help articles (`apps/web/src/help/articles/`), `docs/assistant/topics/`,
   `docs/assistant/product-facts.md` and the generator itself (`pack-builder.ts`, `scripts/build-assistant-pack.ts`). A built-in
@@ -2526,6 +3153,44 @@ they share one total (below).
   no trigger, no run; a change outside the pack refuses the handoff; a generator that cannot run is only a progress line (the
   check then reports it). The writer brief asks the writer to run the generator before committing, so the pack normally lands
   in the docs commit.
+- **Guard tests (GWP-323).** Some test files check the whole codebase rather than the modules they import, so a related run
+  never selects them for a new page, a new file that pushes or a new CI trigger. They are listed in one table,
+  `HANDOFF_GUARDS` (`packages/shared/src/runs/handoff-guards.ts`): per guard its `name`, the `workspace` (a unit suite folder),
+  the `tests` (relative to the workspace), the `triggers` (repository-relative globs, picomatch with dot files), an `about`
+  line, an optional `fixIn` and an optional `timeoutMin` (default 3). The entries:
+
+  | Guard | Test file | Triggers |
+  |---|---|---|
+  | video-screens | `apps/web/src/test/video-screens.test.ts` | `apps/web/src/**`, `e2e/video/**` (fix in `e2e/video/screens.json`) |
+  | private-pushes | `apps/runner/test/private-pushes.test.ts` | `apps/runner/src/**` |
+  | mail-paths-from | `apps/server/test/mail-paths-from.test.ts` | `apps/server/src/**`, `apps/server/scripts/**` |
+  | ci-audit | `apps/server/test/ci-audit.test.ts` | `.github/**` |
+
+  `private-pushes-ops.test.ts` is not a guard: it drives real git repositories rather than scanning the code, and related
+  runs already select it. A guard exists in a repository only when all its test files do (`presentGuards`); another
+  repository gets none and no report line. Matching (`apps/runner/src/checks/guards.ts`) is on the card diff against its
+  base: added, modified and deleted files and both sides of a rename count (no "still exists" filter). A matched guard runs
+  in the confirmed unit suite of its workspace (else the deepest one containing it) with that suite's handoff command and
+  the guard file in place of `{files}`. A unit suite without a `{files}` handoff command (one that is `regression_only`,
+  such as GuildwiseHQ's apps/runner and apps/server `pnpm test`) still runs the guard: its `cmd` with the guard file
+  appended, when that command is a vitest or jest run, directly or as a package script whose text runs one (`npm` gets
+  `--` before the file; a watch or `related` command is never used; `guardArgv`). Either way it is the same toolchain,
+  sandbox launch, test services and run id as a unit run. Guard
+  jobs run first in the unit group, inside the existing unit budget, and never go through the related-scope narrowing, so
+  they run when the related run was narrowed. They are judged like unit runs (row `guard <name>`, with counts; an
+  environment problem or a missing tool is could-not-run), plus: exit 0 with no test counted is an `error` (a wrong path
+  never passes through `--passWithNoTests`), and a failure lists the failing assertions (`FAIL <file> > <test>: <first
+  line>`). The refusal names the guard, its file, what it checks and the changed path that triggered it. When the role
+  defers (a builder) and may not edit the guard's `fixIn` (video-screens: `e2e/video/screens.json`), a failure is
+  `deferred`, owed by the tester; the tester's handoff runs it again and is refused while it fails. Guards run at a
+  builder's handoff (in its unit suites) and at a tester's (in `checks.guardSuites`, the repository's unit suites the server
+  sends a tester only for this; an older server sends none and the guards are skipped with "no unit suite for its
+  workspace"). The result (`RunChecksResult.guards`) and one summary sentence, added to the handoff note and the refusal,
+  list each guard as ran (passed or failed, with counts) or skipped ("no changed path matched", "no unit suite for its
+  workspace", or "its unit suite's command cannot run one test file" when the suite's command is neither a `{files}`
+  handoff command nor a vitest or jest run). No match: no job and no extra
+  time. At shift start the runner sets `checks.guards` in a builder's or tester's brief to the guards present, and the
+  shift prompt's "Checks on handoff" lists them. Adding a guard is one table entry and its unit test.
 - **Files the role may not edit.** Each finding's paths are classified with the guard's own scope (`guard.ts` `mayEdit`).
   A builder's findings only in E2E test content are `deferred`, owed by the tester: stored, shown to the reviewers, not
   blocking. Only when every finding was seen and matched to a file: an incomplete output (cut by the tool, a recursive run
@@ -2738,6 +3403,14 @@ worktree with uncommitted changes. For a stale worktree that has some, nothing i
 finding (a BA signal in the daily report) with the paths of the changed files. A non-empty folder that is not a git
 worktree is removed only as an idle orphan (see "Scratch retention"), otherwise left alone. The result is logged to `logs/runner.log` when anything was removed or reported.
 
+Read-only checkouts (a design before the dependencies landed, planning, consult) are named per shift:
+`worktrees/<KEY>-<project id prefix>/<REF>-design-<shift id>` and `worktrees/consult-<consultation id prefix>-<shift id>`.
+Two shifts never share one (a planning shift still ending overlaps the design shift of the same card), and each shift
+removes only its own at its end. Leftovers of a crashed shift, the older names `<REF>-design` and `consult-<id prefix>`
+included, are removed at the start of the next read-only shift on the same repository: every detached checkout with
+such a name that no running or resuming shift uses. Design checkouts are also removed by the sweep above at runner
+start.
+
 Everything the server sends that ends up in git or on the filesystem is treated as untrusted:
 branch names and base branches must be valid git refs without a leading `-` (checked again on the runner, `--` is passed
 before every ref and path), vault and repository URLs must be `https://`, `ssh://` or `git@host:path` without
@@ -2785,6 +3458,65 @@ no host fallback: without bubblewrap the run answers `error` and nothing runs. O
   A release waits as **one** held item per project, CI file, job, secret and CI checks version: further runs while it
   waits do not ask again (they report "waiting for your yes"), and a newer CI checks version replaces the older waiting
   item. A denied or expired item is asked again by the next run.
+
+### Merge check service (Linux with systemd)
+
+The merge check runs the confirmed unit suites on a card merged onto the newest working branch, before the merge. It is
+plain code in its own process (`aom-runner merge-check serve`), started by a second system unit next to the runner's:
+
+- **Install and update.** `guildwise-admin service install` writes `guildwise-runner-merge-check.service` (an instance:
+  `guildwise-runner-<name>-merge-check.service`) together with the runner unit; `service remove` removes both and
+  `service start|stop|restart` controls both. The unit is `PartOf` and `WantedBy` the runner unit, so it stops, starts
+  and restarts with it. It runs `<runner root>/current/aom-runner`, so a runner update also updates it: the service
+  watches `current` and, when it moves, puts the running job back in the queue and exits; systemd starts the new
+  version. A computer installed before the merge check gets the unit with `guildwise-admin fix merge-check-unit` (also
+  through `fix --needed`; `guildwise-runner doctor` shows the "Merge check" line with that fix).
+- **Limits.** Root sets the totals in the unit: `--merge-check-cpu` (`CPUQuota`, default half of the cores, at least
+  `100%`) and `--merge-check-memory` (`MemoryMax`, default a quarter of the RAM, at least 4G), with low CPU and IO
+  weights, so shifts keep their share. Each job gets its own cgroup below them (`Delegate=cpu memory pids`); the runner
+  config block `mergeCheck` (`cpus`, `memoryMb`, `pids`, `jobMinutes`, `tmpfsMb`, `concurrency`; whole numbers,
+  checked when the config is read) narrows a job, never above the
+  totals. A job over its time is killed as a whole (`cgroup.kill`) and reported `timed_out`, never green. A job that
+  runs out of memory is killed in its own cgroup and the service goes on (`OOMPolicy=continue`).
+- **Queue.** Jobs are kept under `<data>/merge-check/jobs/`. After a stop, crash or update the queue resumes and the job
+  that was running runs again from the start (after three cut attempts it ends `interrupted`); before that, what the cut
+  run left is removed: its cgroup, the box folder, and the checkout with its worktree entry in the clone. A result is
+  written only when the job is done, so a half-run is never green. Done jobs are kept 14 days (at most 500); a pruned
+  job's `refs/merge-check/<jobId>` pin is dropped from the clone.
+- **Request jobs (`aom test run`).** During a shift an agent can run named test files of its own card:
+  `aom test run <test file>...` (at most 20 files; `--no-wait` returns at once, `aom test runs` lists the card's runs).
+  The runner checks each path at the committed card head (a relative test file that exists, no symlink), asks the
+  server, which takes the card and the repository from the shift only, maps each file to the deepest confirmed unit
+  suite whose `handoffCmd` has `{files}` and sends the runner command `testrun.request` with the suite and the files
+  relative to its folder, never a command line. The runner fetches the working branch for the base commit and submits a
+  job with purpose `request` (the job id is the run id). Request jobs are a class of their own: every waiting merge and
+  baseline job starts before them (`queueOrder` in `store.ts`; inside a class the order stays first in, first out), so
+  they never jump the merge queue. Each has its own limit of 20 minutes (`jobMinutes`), within the service's
+  processor and memory totals, and runs in the same box as a merge job. A named file that is not there after the merge
+  ends the job `could_not_run`. The runner redacts the logs again with its own secrets before they leave the computer.
+  Limits per card: one open run at a time and 30 a day; a run with no answer within 60 minutes is closed as an error.
+  The runner announces `agent-test-run:1`; when the service does not answer its health check, the command is refused
+  with that reason.
+- **The box.** Merges run outside the box with hooks off; the tested commit is kept as `refs/merge-check/<jobId>`. The
+  tests run in a bubblewrap box built from an allow-list: system folders read-only, a throw-away checkout, a throw-away
+  `/tmp` and HOME (removed after each job), the toolchains and the package cache (writable only while dependencies are
+  installed). The toolchains are the agents' list (see "Agent toolchains": detected, `toolchainPaths`, `dotnetRoot`,
+  and DevOps-registered ones once pinned; never the DevOps tool prefix): their folders are bound read-only at the same
+  path, their bin folders go on `PATH` and their variables into the environment. A toolchain folder the box may not show
+  (a credential folder, the home itself, the runner data) is left out and named in the service log; so is an approved
+  program installed in such a folder. The home folder, sign-ins, SSH keys, the runner data and secrets are not there at all, the environment
+  carries no tokens, and there is no network except the project's declared test services. Inside, tests may start a
+  nested bubblewrap, use Unix sockets, start a throw-away Postgres and nginx, and run the approved `claude`, `codex`,
+  `gemini` and `opencode` programs (no sign-in). Once the socket listens, the service probes the job limits, bubblewrap,
+  what a test in the box can do (a box with `--unshare-net`, a nested bubblewrap, a Unix socket in the box's `/tmp`; on
+  Linux with a working bubblewrap only) and each approved program (its version, run with an empty environment and a throw-away home, 10 seconds at most).
+  `guildwise-runner merge-check status` lists each program as `available` or `left_out` with the reason (not installed,
+  or a folder the box may not show); a left-out program is never bound into the box. A failed version probe is only
+  noted: the program stays available.
+- **Elsewhere** (macOS, WSL without systemd, the background launcher) the service answers every job "unavailable" and
+  the run after the merge stays the only check. It never runs a job without its limits.
+- **Real-box tests** need a host outside any sandbox:
+  `AOM_BOX_REAL=1 pnpm --filter @aom/runner exec vitest run test/merge-check-box-real.test.ts`.
 
 ### Local test services
 
@@ -2883,6 +3615,11 @@ the worktree has changes, the runner posts a card note ("The shift ended without
 in the worktree", up to 30 files with their `git status` codes, and the leftovers commit it made) before it sends
 `shift.ended`. The work itself was already kept by the shift-end auto-commit; the note makes it visible to the next shift
 and the owner. Read-only roles (reviewer, ...) leave nothing behind and get no note.
+The leftovers commit is also refused as `branch_gone` when the worktree's `HEAD` points at a card branch that is gone from
+the clone (another process removed it) while the branch had commits before: a commit then would start a branch without
+history. Nothing is touched. When the runner's own tip record (or the shift's start commit) still exists in the clone, the
+branch is put back on it first (created only while absent, no file touched) and the normal checks and commit follow. A new,
+empty repository with no commit anywhere still gets its first commit.
 The leftovers commit is refused (nothing is committed, reset, restored or deleted; the changes stay uncommitted) when it
 deletes more than 25 tracked files, or more than 10% of them from 5 deleted files on, or when its tree equals the tree
 of one of the last 1000 earlier commits. The runner then logs a WARN and posts a second card note ("The runner did not
@@ -3038,6 +3775,102 @@ without a password, Docker on TCP) is reachable from those shifts. Run the runne
 not leave unauthenticated services listening on a Mac that runs agents. A custom role that runs tests without
 `"browser": true` loses local binding on macOS; give it the browser permission or add its key to the list with a reason.
 
+### Runner browser tool (`aom browser`)
+
+A browser role's card shift (the tester, any role with `"browser": true`; never DevOps) gets a browser the runner owns, the
+same on every runtime, so tester instructions never branch per vendor. The agent runs `aom browser <action>` in its shell; every
+runtime can already run `aom` (Claude Code `Bash(aom:*)`, the Codex execpolicy rule, the harness box's IPC socket, the aom-only
+shim). Actions: `open <url>`, `snapshot [--text]`, `click <selector>`, `fill <selector> <value>`, `type <selector> <text>`,
+`press <key>`, `wait <selector>` / `wait --text "<t>"`, `screenshot [--name <n>]`, `console`, `status`, `close`.
+
+- **Where it runs: the browser box** (`apps/runner/src/browser/box.ts`). Chromium runs in bubblewrap with the harness box's
+  namespace flags (`--unshare-net`, new user, PID and IPC namespaces, `--die-with-parent`). Bound: the system folders read-only,
+  the pinned browser folder read-only and a runner-private 0700 session folder (`mkdtemp`, outside every agent folder) holding
+  the launcher, the profile and the sockets. Not bound: the worktree, the agent's home, tmp and caches, toolchains, the IPC
+  socket, the runner's data and secret folders. The launcher bridges, inside the box, the browser's own egress proxy and one
+  listener per forwarded port; its background `socat` children close fds 3 and 4 (Playwright's debugging pipe). Chromium is
+  started with loopback off the proxy (`127.0.0.1,localhost,[::1]` bypass), so it connects straight to those in-box listeners
+  (environment ports through the private forwards, test services through the bridges to the proxy), and with a minimal
+  environment (`HOME` in the session folder, `PATH`, `LANG`), never the runner's own.
+- **Where it runs on macOS: the Seatbelt browser box** (`apps/runner/src/box/macos-browser-profile.ts`,
+  `apps/runner/src/browser/mac-box.ts`). The same pinned Chromium starts as `/usr/bin/sandbox-exec -f browser.sb
+  <chrome-headless-shell>`, with a runner-generated `(deny default)` profile: read the Chromium build and the system folders
+  (`/usr`, `/bin`, `/sbin`, `/System`, `/Library/Apple`, `/Library/Fonts`, `/private/etc`, the time-zone database), write only
+  the box data folder `<session>/box` (Chromium's profile, `HOME`, `TMPDIR`), and network only to one runner-side loopback port,
+  the TCP bridge to the browser's own egress proxy. Chromium starts without a loopback bypass, so every request, loopback
+  included, goes through that proxy, which lets the shift's environment ports through while the environment still allows them
+  (asked per request, as the Linux forwards do) and refuses every other loopback port. The account home, the runner data folder
+  and the shift's agent folders are denied after the system allows (the browser build under the home is re-opened read-only);
+  writes to `~/Library/LaunchAgents` and the mach services for launchd, LaunchServices, AppleEvents, the keychain
+  (SecurityServer), the clipboard, the window server and TCC are denied last. Every path in the profile is a real path
+  (`/var` is `/private/var`). The session folder itself (launcher, profile, proxy socket) is runner-only; the screenshot is
+  written by the runner, so the evidence folder is not granted to the box. The runner logs
+  `browser of <shift>: started Chromium in the macOS browser box: /usr/bin/sandbox-exec -f <profile> <executable>` at each launch
+  (`sandbox-exec` execs Chromium, so `ps` shows no `sandbox-exec` parent: check Activity Monitor's "Sandbox" column or the
+  log line). Prerequisites: macOS with `/usr/bin/sandbox-exec` and the pinned Chromium for `darwin-x64` or `darwin-arm64`. At
+  the first status with Chromium ready the runner runs a start probe (`--dump-dom about:blank` in a throw-away box); the status
+  then gives one reason per missing prerequisite: `sandbox-exec` missing, Chromium not installed (or not trusted), or `the
+  macOS browser box did not start: <first error line>` (also recorded when a launch fails, cleared by the next successful
+  launch; a failed probe runs again five minutes later, a failed launch at the next status, so no runner restart is needed).
+  The profile lets the folders above the build and the data folder be stat-ed (Chromium resolves its own path) after the home
+  denial, since the last matching rule wins. Known differences from Linux: the loopback is shared with the host (guarded by the profile and the proxy), there is
+  no PID namespace (Chromium can list processes but signal only its own), and the bridge port is reachable by local processes
+  (it leads only to this shift's browser proxy). To see what the profile refuses on a Mac:
+  `log stream --style compact --predicate 'sender == "Sandbox"'`.
+- **Network.** Only the shift's local environment ports, its allowed local test services and a deployed target's hosts
+  (`browser/scope.ts`, `urlProblem`). Only `http`/`https` (and `about:blank`); `file:`, `chrome:` and other loopback addresses
+  are refused. A server the agent starts in its own shell is not reachable by the browser box (use in-shell Playwright for that).
+  Pages that load third-party hosts (fonts, CDNs, SSO) see those requests refused, as in the agent's shell.
+- **Files.** No action reads a host file (no uploads, no `file://`). Screenshots go to `$AOM_E2E_DIR/browser` (the shift's
+  artefacts) and are attached to the card as evidence.
+- **Provisioning.** The browser is the runner's own pinned Chromium (the PDF renderer's build for the runner's
+  `playwright-core`), installed at runner start and by `guildwise-runner setup --with-playwright-browser`, checksum verified.
+  Never `playwright install` inside a shift.
+- **Said at start.** Every browser shift's instructions carry a "Browser" section (`browser/note.ts`, `browserNote`): whether the
+  tool is available and what it reaches, or the reason it is not (also posted as a progress line), and whether browser suites
+  can run from the agent's own shell (the shared cache in `$PLAYWRIGHT_BROWSERS_PATH`) or why not. No shift finds out late that
+  Chromium is missing.
+
+Which sandbox hosts the browser, per runtime:
+
+| Runtime | `aom browser` | `playwright test` in the agent's shell |
+| --- | --- | --- |
+| Claude Code (Anthropic or gateway), Linux | the runner's browser box | Claude Code's sandbox (unchanged) |
+| Claude Code, macOS | the runner's browser box (sandbox-exec) | Claude Code's sandbox (unchanged) |
+| opencode, Gemini CLI | the runner's browser box | the runner's harness box |
+| Codex, harness (Linux default) | the runner's browser box | the runner's harness box |
+| Codex, native (macOS, or `sandbox: native`) | the runner's browser box (bubblewrap on Linux, sandbox-exec on macOS) | not possible (sockets and network blocked); said at start |
+
+`RuntimeGuarantees.shellBrowser` records the last column; it is informational and never refuses a role.
+
+#### Typed tool (MCP facade)
+
+For models that work better with a typed tool than with a shell command, the same browser can also be offered as one MCP
+tool, `browser` (`mcp__aom_browser__browser`). It is one tool with a typed `op` (one of the actions above) and the action's
+fields (`url`, `selector`, `value`, `text`, `key`, `name`, `fullPage`, `attach`, `asText`, `all`, `timeout`). Its input
+schema is generated from the browser RPC's own types (`BROWSER_OPS` / `BrowserParamsSchema` in `browser/rpc.ts`), so a new
+action or field appears in the tool without a second list.
+
+- **Same scope, results and refusals as `aom browser`.** Every call goes through the same checks as the command
+  (`browser/params.ts`, `browserCallParams`: an unknown action, a missing argument or a bad timeout is refused with the
+  same usage text; a timeout above 60 s is cut to 60) and then the same `browser` IPC request with the shift's token, to
+  the same `BrowserService` and `browserRpc`. The URL scope, the screenshot folder and cap, the card attachment and the
+  redaction are theirs. A refusal is an MCP tool error whose text is what `aom browser` prints after `aom browser: `.
+- **How it runs.** The tool is served by the runner's own `aom browser-mcp` (a hidden verb, not for the model), a stdio MCP
+  server that Claude Code starts from the session's `mcp.json` like the guard hooks: `cd <config dir>`, the path of the
+  session's 0600 env file (`AOM_SHIFT_ENV_FILE`), never the token itself. It reads no file, logs no argument and takes no
+  path or command from its input.
+- **When it is offered.** Only when all hold: the shift is a browser shift and `aom browser` is available in it (so on
+  macOS exactly when `aom browser` is); the runtime's adapter can serve it (only Claude Code for now); and the runner config
+  `browserMcp` lists the runtime (and the model, when `models` is not empty). Switch it on with
+  `"browserMcp": { "runtimes": ["claude-code"], "models": [] }` in `config.json`; it applies from the next shift. The
+  shift's instructions then name the tool in the "Browser" section. Off (the default), nothing changes for any shift.
+- **What it adds.** One entry `aom_browser` in the session's `mcp.json` and one allow rule `mcp__aom_browser__browser`.
+  It is not a plugin server: it needs no project grant or role `mcp:` permission, changes no grant, and is not in the MCP
+  report. The sandbox's file and network rules and the deny rules are unchanged.
+- **Progress.** A call shows in the shift's progress like any tool call (`mcp__aom_browser__browser` with its input), and
+  the card's "External tools used" lists `aom_browser`.
+
 ### Browser roles (testers) and Unix sockets
 
 Playwright/Chromium needs `socket(AF_UNIX)` (Chromium's profile singleton fails with `process_singleton_posix.cc:297
@@ -3096,6 +3929,16 @@ clone's root and in `projects/` are not opened to the shell (the sandbox would b
 project folder created after the shift started is not masked in that shift; the next shift masks it. Delegated
 sub-tasks of the shift get the same masks. The project's own vault clone, question, BA task and CEO shifts, and chats
 are not masked. This is hardening only: the workstation user can see every project of the organization anyway.
+
+The runner's own box applies the same list (`scopedVaultHidden`) for the runtimes it boxes: opencode, the Gemini CLI,
+Codex in the harness box and Claude Code's path-limited sessions (whose own sandbox is off there). In bubblewrap an
+other project's folder and the clone's `.git` get an empty tmpfs (a file: `/dev/null`), mounted after the vault and with
+nothing bound below them, so the CLI's own file access and every command its shell starts see them empty; a symbolic link
+into a masked folder reaches the mask. In the macOS Seatbelt box the same masks become read and write denies after the
+vault is opened. Codex's own profile (the macOS default) names the same paths `deny`. The box lists `projects/` strictly:
+if the listing fails for any reason other than a missing `projects/` (or `projects` is a symbolic link), the whole clone
+is hidden in that session (fail closed, with a `WARN sandbox:` line). Folder names stay visible in `ls projects/`; their
+contents do not. The DevOps box and launches without card scope are unchanged.
 
 ### The CEO shift (`kind: 'ceo'`) and `aom ceo`
 
@@ -3199,6 +4042,19 @@ is no config key that does: what an agent may read beyond its own work folder co
   directory, each read-only folder, and that the owner manages reference repositories in the project settings and that no
   configuration key exists for it).
 
+
+**`aom file read|list` (GWP-652).** Codex reads files only through its shell, and in the CEO read box that shell runs only
+`aom`. So `aom file read <path> [--from <line>] [--lines <1-250>]` and `aom file list [<dir>]` read inside the box the `aom`
+process runs in, where the box's masks apply (secret files are `/dev/null`, no real home, read-only binds). The folders come
+only from the runner (`file.roots` over the shift's IPC): it names them (the working folder plus `readDirs`) only to a session
+the adapter marked `inBoxReadRoots`, today only the Codex CEO read box. Every other session gets exit 2 ("available only in a
+Codex CEO read box"): on Claude Code `aom` may run outside the sandbox, so it never reads files for the agent there.
+The command refuses (exit 1, the reason on stderr, never content): a path outside the folders, a `..` or link whose real
+location is outside them, a secret file name (the scan list), anything inside a sign-in or credential folder
+(`HOME_SECRET_ENTRIES`), `.git/config`, a masked or other non-regular file, a binary file and a file above 4 MiB. One call
+shows at most 250 lines or 16 KiB, with a trailer naming the next `--from`; a listing shows at most 500 entries, refused names
+marked `[not readable]`. It writes nothing.
+
 ### Jira on the runner
 
 Agent sandboxes have no network (a shell reaches package registries and `extraAllowedDomains` only; chats reach
@@ -3244,7 +4100,7 @@ AES-256-GCM with a key derived from `secrets/runner-key.pem` (`{ v: 1, alg: 'A25
   overwriting it. Rename it back if the old key returns.
 - **Downgrade.** An older runner cannot read the sealed files and shows these integrations as not connected.
 
-The Workstations page shows a **Jira** line for the workstation: *Connected as ...*, *Not connected* (with the command
+The Computers page shows a **Jira** line for the workstation: *Connected as ...*, *Not connected* (with the command
 to run) or *Refused* (Jira rejected the saved token: connect again). The runner sends `jira.report` with the state, the
 site address and the account's display name; never the token. (The Atlassian plugin's OAuth sign-in lives inside the
 MCP client and is not available to the runner's REST calls, so the API token is the supported way.)
@@ -3311,6 +4167,9 @@ connectors are not covered yet; `discoverPluginMcpServers` is the one source to 
 refused). (3) The hired agent has the permission `mcp:<name>`: from a custom role (role builder, "What it may do") or, for any agent including built-in roles, switched on by the org Owner on the agent's card (Agents page, "External tools (MCP)"; `PATCH /api/agents/:id`, Owner only for additions). The runner gates on the hired agent's effective `allowedTools`. `mcp:*` does not exist
 (the role validator only accepts `mcp:` plus a name of letters, digits, `_`, `.` and `-`), so a role names each server.
 The DevOps engineer, question shifts and BA tasks never get plugin servers; the DevOps chat and shifts behave as before.
+The runner's own typed browser tool (`aom_browser`, see "Runner browser tool", "Typed tool") is not a plugin server and
+none of these keys applies to it: it is the runner's `aom` with fixed arguments, started by Claude Code like the guard hooks,
+it reads only the session env file and talks only to the runner's IPC, and the sandbox's file and network rules are unchanged.
 
 **Discovery** (`src/mcp/plugins.ts`, the way Claude Code does it; files are read, nothing is executed):
 
@@ -3391,7 +4250,7 @@ from the **keys** of `mcpOAuth` in `~/.claude/.credentials.json` only (`plugin:<
 token value is read into a report, a log or the server. An entry whose access token expired counts as signed in while it
 holds a refresh token (Claude Code refreshes it on use). stdio servers, and remote servers that carry their own `headers`
 or `headersHelper` (an API key), are `not_needed`; any other remote server without a stored sign-in is `needs_sign_in`.
-It is re-scanned every minute and reported when it changed. The Workstations page and the project's MCP servers panel
+It is re-scanned every minute and reported when it changed. The Computers page and the project's MCP servers panel
 then say: *Needs sign-in: On <workstation>, run `claude`, then `/mcp`, choose <server>, Authenticate.* When such a server
 is granted to a project the owner also gets a desk notice (cleared by the system once it is signed in), and an agent
 whose shift or chat starts with a granted server that needs sign-in is told so in its instructions, with the sentence to
@@ -3413,7 +4272,7 @@ The architect (built-in role `architect`, claims every `investigate*` stage) is 
   passing `checkOrgSourceFolder` (moved out of `repoRoots`, now the home directory ...) opens nothing. Other roles never
   get the folder.
 - **Setting it from the app.** The owner of the workstation (and only a member of the organization) presses *Set folder* /
-  *Clear* on the Workstations page: `PUT /api/workstations/:id/org-folder {orgId, path|null}` queues the runner command
+  *Clear* on the Computers page: `PUT /api/workstations/:id/org-folder {orgId, path|null}` queues the runner command
   `org.folder` `{orgId, path|null}`. The runner validates exactly like the CLI (`changeOrgFolder`: strictly inside a
   `repoRoots` entry, never the home directory, the data directory or a credentials folder, real paths compared), rewrites
   `config.json` atomically with mode 0600 only on success, and answers `{ok, error?}` (a refusal is an answer, not a
@@ -3453,6 +4312,54 @@ The architect (built-in role `architect`, claims every `investigate*` stage) is 
   card branch is cut normally and takes the merge inside its worktree: clean, or a conflict left for the architect, or
   aborted (`skipped_conflict`) when the shift is not the architect's. The result is reported in `shift.started.syncMain`.
   Never on reuse, never for a resumed shift; an absent `mainBranch` is resolved from `origin/HEAD`.
+- **Bring the card branch up to date before a build** (`git/update-branch.ts` `mergeWorkingIntoCard`,
+  `prepare.updateBranch`). The server asks for it on build claims (a first build on a branch the design cut earlier, a
+  rework, a branch left in the clone); never for a stacked card, a card in another card's worktree, a read-only
+  checkout, a classic card after its review verdict, or when the pre-shift rebase runs. The runner skips it for a
+  resumed shift, when another shift works in the worktree, a repair holds it, or the previous shift of the card was
+  still ending. It runs outside the box: origin's tip (ls-remote, Rule B) is merged into the card head in the private
+  merge repository, with the commit-as identity and sign-off, and the branch moves by compare-and-swap. A branch that
+  already contains the tip is left alone. A conflict touches nothing in the worktree (no merge in progress, no markers,
+  no files); the shift still starts and its text lists the files and asks the builder to resolve them first. A dirty
+  tracked tree, a merge or rebase in progress, commits only on the local working branch or a missing identity leave the
+  branch as it is (`failed`, the reason is in the shift text). After a move the shift text says from which commit to
+  which, and the "Base commit" is the merged tip. The result is reported in `shift.started.branchUpdate` (the server
+  posts a card message on a conflict). Older runners ignore the field; a runner never does this without it. During the
+  shift the builder can do the same with `aom git update-branch` (below).
+- **`aom git update-branch [--resolve | --abort]`** (rpc `git.update_branch`, `git/update-branch.ts`
+  `updateBranchInShift`, `prepare.updateBranchCommand`). The builder's one command to bring the card branch up to date
+  with origin's working branch during a shift; the builder uses it instead of `git rebase` or `git merge`, which fail in
+  the box on read-only folders (`scripts/`, `package.json`, the other `SANDBOX_STUB_NAMES`) and leave half-done files.
+  Every git step runs in the runner process, outside the box.
+  - Default: `mergeWorkingIntoCard`, the same function as the build-start update (reflog `(aom git update-branch)`).
+    A committed empty sandbox placeholder on the card branch (`.github`, `scripts`, ...) that the working branch replaces with
+    a folder is dropped by the merge itself; a file with content, or an empty file that is not a placeholder name, stays a conflict.
+    Already up to date: it says so and makes no commit. Moved: it prints the old and the new commit. A conflict changes
+    nothing (no merge in progress, no files of the working branch left) and lists the files, with `--resolve` as the next
+    step, or, when a file is one the box cannot write, says the conflict cannot be resolved in this shift. Uncommitted
+    tracked changes or a merge or rebase in progress refuse it (commit first; `--abort`).
+  - `--resolve`: `mergeMainIntoCard` with the working branch as main: the runner writes every file that merges cleanly and
+    leaves only the conflicted ones for the builder (`git add`, `git commit --no-edit`, then `aom git verify-merge`, which
+    serves this merge too). A conflict in a file the box cannot write undoes the merge (`aborted_out_of_scope`).
+  - `--abort`: undoes a merge or rebase in progress and checks nothing of it is left; untracked files are never removed.
+  - On a move the runner advances the shift's base (`baseSha`, the main SHAs the guard exempts, the base tips), so what
+    the working branch brought in (an E2E spec, for instance) never counts as the builder's change. The state
+    (`ActiveShift.inShiftUpdate`) is persisted with the shift.
+  - The server decides at claim (`claim.ts` `updateBranchCommand`): offered for a card worktree that is not read-only;
+    `refused` is `stacked` (built on another card's branch, or in another card's worktree), `reviewed` (a classic card
+    after its review verdict: the reviewed commit is the one that lands) or `stage` (not the build stage). The runner
+    answers a refusal, an absent offer (an older server) or a role that may not commit and edit with a clear message.
+  - The shift instructions name the command (`updateBranchCommandNote`) only when it is offered and allowed, and the
+    build-start conflict note then says `aom git update-branch --resolve` instead of a merge in the box. An older runner
+    drops the unknown `prepare` key and its instructions stay as they were.
+  - When the working branch adds the first file under a protected name (such as `scripts/` or `.github/`), the runner
+    takes the sandbox's empty placeholder for that name out of the way (`placeholdersInTheWay`, `setPlaceholdersAside`).
+    Placeholders for names that still do not exist stay. If the update cannot be done, it stops with one line (git's own
+    text goes to the runner log only), and the work copy, placeholders included (`putPlaceholdersBack`), is as before.
+    `--resolve` (`mergeMainIntoCard`) does the same.
+  - Texts about a merge in progress (the guard's `merge_unresolved`, the build-start note, the command's replies) name
+    `--abort` and `verify-merge` only when they work in the shift (`unfinishedMergeSteps`, `GuardInput.unfinishedMergeCommands`);
+    otherwise they name `git add`, `git commit --no-edit` and `aom question`.
 - **Reports.** `aom design` / `aom investigate` send the outcome with `InvestigationData`. The runner commits leftovers,
   then checks the report: in the repository it must be a file inside the worktree (no symlink out), committed, and free of
   obvious secrets (`scanReportForSecrets`); the commit is attached. For the vault location the file is read from the
@@ -3503,6 +4410,16 @@ sandbox stubs: untracked, empty files at the worktree root with one of the prote
 one that was modified still counts. The runner also removes such empty untracked stubs (its own and Claude Code's) when the
 shift ends, before the guard, discard and autocommit run, and `autoCommit` excludes them from `git add` for every role.
 
+Other writers' branches. The read-only rollback puts back only what its own shift changed: a ref change whose new value is a
+commit of the read-only checkout, or a tag, runner ref, main, the working or the base branch, is restored and reported as
+`readonly_ref_changed`; a branch checked out in another worktree of the clone, one the runner touched during the shift,
+another card's branch, or any branch while another session ran on the clone (or since before a runner restart) is left as
+it is and named in a card comment. The ref writes are compare-and-swap; a ref moved during the rollback is left. A
+committing session that ran without the other-branch fence (no main-clone shield: switched off, bubblewrap older than 0.9,
+WSL folders) has other cards' branches it moved, created or deleted put back at the end of the shift, with a card comment
+naming the removed value (a violation when the new tip is the shift's own commit). Codex's own profile keeps only the
+stable ref fence on Linux, shielded or not, and empty loose ref files are removed before the read-only snapshot and restore.
+
 Hotfix #78 (merges failed at Finalize with "could not create the integration worktree ... could not lock config file
 .git/config: File exists"): Claude Code's sandbox protects `<gitDir>/config` together with `config.lock`,
 `config.worktree`, `config.worktree.lock` and `commondir` (strings of the claude 2.1.300 binary). bubblewrap creates a missing
@@ -3534,10 +4451,11 @@ autocommit.
 
 ### Repository hygiene (DevOps)
 
-Once a day per workstation (the cadence is set on the Workstations page, `AOM_HYGIENE_SCHEDULE` on the server turns the
-schedule off) and on "Run hygiene now", the server sends the DevOps engineer a request listing the workstation's project
-repositories: local path, remote and working branch (the active phase's, else the repository's). The engineer runs
-`aom hygiene run`; the runner's own git code, running as your user with your git credentials, then for each repository:
+Once a day per workstation (the cadence is set on the Computers page, `AOM_HYGIENE_SCHEDULE` on the server turns the
+schedule off) and on "Run hygiene now", the server sends the workstation a repository hygiene request listing the
+project repositories: local path, remote and working branch (the active phase's, else the repository's). The runner does
+not start a DevOps session for it: its own git code, a fixed routine with its own approval ("Tidy the code folders every
+day" on Approvals on this computer), runs as your user with your git credentials, and for each repository:
 
 - fetches `origin`, lists the branches (agent branches under the project's prefix, `guildwise/...` or the legacy `aom/...`, left out);
 - **working branch not confirmed** (`project_repos.working_branch` is empty): does nothing else. It does not commit,
@@ -3589,8 +4507,8 @@ repositories: local path, remote and working branch (the active phase's, else th
 It never force-pushes, resets or discards anything. What it cannot resolve (a conflict, a branch that is not there, an
 authentication failure, a missing clone) is reported and becomes a signal in the
 BA's daily report; it closes when a later run finds the repository in order. The commands that changed something are
-logged in the request's record (`aom devops-done`). The DevOps agent may `git push` from its own shell (owner decision: it is the workstation-management agent);
-the push in `aom hygiene run` is still done by the runner, not by the model.
+logged in the request's record (`devops_done`). The DevOps agent may `git push` from its own shell (owner decision: it is the workstation-management agent);
+the pushes of the tidy-up are the runner's, not the model's.
 
 #### Builders may rebase in their own worktree
 
@@ -3813,10 +4731,11 @@ The project setting (Environments > Test copies > Tests and settings: `off`, `lo
 
 Since quiet approvals, no DevOps request runs unboxed. The runner decides where (`policy/devops-route.ts`), never the server:
 
-- **Inner box, no click.** Every DevOps request shift and DevOps chat turn starts here: the builder profile with fixed `read`, `edit`, `shell` and no web (`buildDevopsBoxSettings`), cwd `<root>/agents/<id>/devops/<requestId>`, the project's clones read-only, a private HOME, the subprocess scrub on, no guard. Only builder-equivalent runner verbs (`insideBoxRpc`); everything else answers `aom devops-outside --needs <what> --why <why>`, which ends the session and holds the same shift as one `devops.task`. `aom toolchain ensure <tool>` downloads one checksum-verified tool under the `toolInstall` tick.
+- **Inner box, no click.** Every DevOps request shift and DevOps chat turn starts here: the builder profile with fixed `read`, `edit`, `shell` and no web (`buildDevopsBoxSettings`), cwd `<root>/agents/<id>/devops/<requestId>`, the project's clones read-only, a private HOME, the subprocess scrub on, no guard (except a read-only scan on opencode, which runs here with the guard shell and the scan allowlist). Only builder-equivalent runner verbs (`insideBoxRpc`); everything else answers `aom devops-outside --needs <what> --why <why>`, which ends the session and holds the same shift as one `devops.task`. Where the outer box cannot run (a runtime or backend refused for outer work, or opencode on a computer where the guard shell cannot run; see "DevOps on every runtime and backend") the box note and the refusals never offer that way out: `aom devops-outside` answers with the guarantee that cannot be held and the reason, nothing is held, and the session goes on and reports what it could not do in `aom devops-done`. Otherwise the box messages say that the yes continues the request in the outer safety box (`outsideWay` in `devops/requests.ts`, one wording for the box note, the verb refusals, a refused approval and `aom toolchain ensure`). `aom toolchain ensure <tool>` downloads one checksum-verified tool under the `toolInstall` tick.
 - **Outer box, after a local yes.** The DevOps profile with its guard (file read-only beside the config dir), the outer mount plan, and Docker only through the gatekeeper. A local yes remembers exactly that job (`approved-requests.json`, sealed, 24 h): the identical re-dispatch runs here without asking; a resume runs here only within the C2 rule (differences only in the approval, appended history, its own session and the resume message, for commands its session asked for; the runner renders the resume text).
-- **Both boxes are built by the runner** with bubblewrap (0.8.0 or newer with `--bind-fd`; `--unshare-all --unshare-user --disable-userns --cap-drop ALL`, `--unshare-net` with the egress proxy, an empty root, `/etc/ssh` hidden) around Claude Code, whose own sandbox is off. Writable: the request folder, `config/<inner|outer>/<requestId>` (reset to the runner's files and the resumed transcript at every start) and its tmp; the outer box also `<root>/devops-tools`. Never present: the policy dir, `held/`, `window/`, `keys/`, other agents, `~/.claude*`, `/run/user/<uid>`, `~/.config/systemd`, the Docker socket. On macOS the boxes are `(deny default)` Seatbelt profiles applied with `sandbox-exec` (Mac QA required).
-- **The model proxy.** No AI login in a box: `ANTHROPIC_BASE_URL` points at a route of the egress proxy that accepts only `/v1/messages` and `/v1/messages/count_tokens` with the session's bearer and adds the API key, OAuth token or the login's current access token outside. Without a credential it can carry, the work is held: "needs an API key for DevOps on this computer".
+- **Both boxes are built by the runner** with bubblewrap (0.8.0 or newer with `--bind-fd`; `--unshare-all --unshare-user --disable-userns --cap-drop ALL`, `--unshare-net` with the egress proxy, an empty root, `/etc/ssh` hidden) around Claude Code, whose own sandbox is off, or around opencode (the outer box with the guard shell in front of the box's bash; a computer where the guard shell cannot run refuses outer work, naming the approval ceiling; opencode's DevOps box opens only the owner's private endpoints its model routes go to, and their hosts only through the route). Writable: the request folder, `config/<inner|outer>/<requestId>` (reset at every start, at every level, for every runtime: only the runner's files and the resumed session's data stay, see "Box config files between turns" below; package caches in it go at the shift end, see "DevOps request folders and scratch clones") and its tmp; the outer box also `<root>/devops-tools`. Never present: the policy dir, `held/`, `window/`, `keys/`, other agents, `~/.claude*`, `/run/user/<uid>`, `~/.config/systemd`, the Docker socket. On macOS the boxes are `(deny default)` Seatbelt profiles applied with `sandbox-exec` (Mac QA required).
+- **Box config files between turns (GWP-654).** No file a turn leaves in the box home or config dir is loaded by the CLI at the next start. At every start of every level (inner, outer, scan, prep, chat) the config dir is reset to an allowlist (`resetBoxDir`, links removed, never followed): Claude Code keeps only `projects/<key>/<resumed id>.jsonl`; Codex keeps nothing (CODEX_HOME is rebuilt and removed at exit); opencode keeps only its session store (`opencode/data/opencode/opencode.db` with its journal, or `storage/`), never `bin/`, `snapshot/`, `repos/`, plugins, tools or sign-in files; the Gemini CLI keeps only `home/.gemini/tmp/<hash>/chats/` and `home/.gemini/projects.json`. Nothing is kept without a session to resume. The box home is therefore empty at every start on every runtime: a tool a turn installs into `~` is gone at the next turn (tools that must live on belong in `devops-tools`). Beside the config dir the runner writes `<configDir>.ro` at every start, read-only in the box and removed at exit: opencode's `XDG_CONFIG_HOME` (no global config, plugin, tool, agent or command folder; only the `opencode/.gitignore` opencode would otherwise write at its start, which it must be able to find or write, or it stops) and the Gemini CLI's system settings (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`: hooks, tool discovery and call commands and the Gemma server off, `mcpServers: {}`, `mcp.allowed: ["aom-no-mcp-server"]`, `advanced.ignoreLocalEnv`). Extensions are kept off by argv `-e none`, and MCP servers by argv `--allowed-mcp-server-names aom-no-mcp-server` plus the `mcp_*` deny of the admin policy (GWP-720); user policies do not survive the reset. `admin.*` and an empty `mcp.allowed` are not used, because the CLI ignores the first from files and reads the second as no limit (0.65.0 and 0.74.1); `policyPaths: []` only drops a computer `policyPaths` in the merge with the computer's settings. Gemini CLI 0.65 skips a system settings file whose folder is not owned by root, which a runner file never is, so the same pins are also in the user `home/.gemini/settings.json` the runner rewrites at every start; with the workspace layer masked (below) nothing outranks them. Codex gets `-c notify=[]` (accepted under `--strict-config` by 0.163 and 0.180). opencode's inline config also pins `shell` (the box's bash), `mcp: {}`, `formatter: false`, `lsp: false`, `plugin: []` and `snapshot: false`; `mcp: {}` and `plugin: []` remove nothing from a lower layer (opencode merges deeply and adds plugin lists up), so they hold only because the lower layers are empty at every start and `OPENCODE_PURE` is set (GWP-719). The request folder's `.gemini` is hidden behind an empty tmpfs in the box (a link or file at that name is removed first). What stays writable, and why it is safe: the request folder (its config layers are not read: Claude Code `--setting-sources user` and `--strict-mcp-config`, opencode `OPENCODE_DISABLE_PROJECT_CONFIG`, Codex an untrusted project, Gemini masked); the config dir and box home during a turn (deleted at the next start); the per-request tmp (no CLI loads config from it); the resumed session's transcript, store or chats (conversation data, never executed). There is no sign-in file to keep: the model route adds the credential outside the box.
+- **The model proxy.** No AI login in a box: `ANTHROPIC_BASE_URL` points at a route of the egress proxy that accepts only `/v1/messages` and `/v1/messages/count_tokens` with the session's bearer and adds the API key, OAuth token or the login's current access token outside. Without a credential it can carry, the work is held: "needs an API key for DevOps on this computer". A DevOps agent on a Claude Code gateway model gets a gateway route instead (`ModelCredential` kind `gateway`): the box sees only a one-session bearer and the proxy's address, the proxy adds the gateway's token and forwards only the two model paths to the gateway's base URL (a private upstream such as a local model only for the workstation's own gateway credential). An opencode, Gemini CLI or Codex agent's provider key is added the same way on its provider route (GWP-576 for the Gemini CLI and Codex): their DevOps box (inner and outer) gets the same `modelProxyPlan` as Claude Code, with one route for its model's provider only (an Anthropic key: Claude Code's API-key route; OpenAI: `/v1/responses`; Google: the model's two `generateContent` paths with `?alt=sse`; an OpenAI-compatible endpoint: `<base path>/chat/completions` under the gateway's rules), the session's bearer as opencode's provider key, a request filter that allows function tools only (no MCP, web search, file search, code execution, stored state or URL-fetched files and images), and the model ledger that writes each `bash` call to `devops-audit.jsonl` as `proxy:requested <id>`, the same entries as Claude Code's. Other paths of the provider (`/v1/files`, other models) are refused, so a box command that used the route for another purpose stops working. A provider whose route cannot be built (no key, no or a bad endpoint, a Gemini model id that is not a plain id) or a shift without the audit is refused with the reason (`runtime_role_refused`, the approval ceiling), and `boxMissing` names it before the request is held.
 - **The local ceiling** (`policy.json` `ceiling`, setup line 10 and the approvals page `#ceiling`): Docker (default yes), extra folders (default none; checked by real path, the never-list always refused, bound through an `O_PATH` fd) and test-container internet (default no). The effective access is the server's switches intersected with it; more raises a `devops.ceiling` local step per missing folder (`devops.ceiling:folder:<sha256 of the path, 16 hex>`) or for Docker (`devops.ceiling:docker`), whatever the number of requests that ask. `Approvals.listSteps` drops the step once the ceiling covers it (`satisfied`, with the folder check injected as `ceilingCovers`); a request that asked for more still runs narrowed to the ceiling.
 - **A missing grant or a broken DevOps box parks the work.** The runner refuses such a shift with `shift.rejected` reason `devops_blocked` and a `devopsBlocked` field (cause `grant` or `box`, what is missing, the exact local command), when the server announced `devops-park:1`; an older server gets `internal` with the same text. It also pushes `devops.state` (the granted organization and agent pairs, the box state) at welcome and when it changes. The server parks the requests of that workstation, organization and agent (they stay queued and keep their place), raises one `devops_parked` Desk item, probes with a backoff (4 to 30 minutes with `devops.state`, 3 to 15 for a runner that does not push it) and resumes within about a minute of the fix; the item then closes itself. The runner's `devops.grant` local step is not shown as a second item while the park lasts.
 - **The Docker gatekeeper** (`box/docker-proxy.ts`): canonical re-serialised JSON per endpoint, the `guildwise.runner` label on everything, proxy-made networks only, binds only at exact runner roots, no privileges, host modes, devices or off-loopback ports, ambiguous framing and API versions below 1.40 refused. Fronts the policy's daemon (own rootless, shared, Desktop or installed).
@@ -3833,6 +4752,69 @@ Since quiet approvals, no DevOps request runs unboxed. The runner decides where 
 - **`env.ensure`** runs in a tool box (toolchains root and user-space tool folders writable, the clone writable for dependency steps, nothing private); the tool folders reach a PATH only while they match the runner's sealed content pins (`tree-pins.json`). A pin hashes a bin folder's own entries (a link by its target text) and is re-pinned after every `env.ensure`, so it is exactly as strong as the tool box. On macOS and Windows `env.ensure` still runs unboxed as before (a recorded gap; a Seatbelt tool profile is a follow-up).
 - **CEO full-power turns** run in the outer box with a private config dir (the owner's own Claude plugins, MCP servers and skills do not load).
 - **Doctor:** warns when the runner's Docker also runs a Guildwise server stack ("fine for a local UAT; never in production").
+
+### DevOps on every runtime and backend
+
+The DevOps engineer's three guarantees are the **approval ceiling** (work above it waits for a local yes), **worktree protection** (it never writes a card worktree or a protected repository path) and **grant folders** (it writes only in the folders granted to it, recorded as before). They are held by the runner, not by a runtime's settings, hooks or the owner's login: the routing and hold (`policy/devops-route.ts`, `gateDevopsShift`), the runner-built box (card worktrees not mounted, the project's clones read-only), the fd grants and the grant record (`box/devops-launch.ts` `openBoxGrants`, `recordGrantFolder` before the bind), the Docker gatekeeper and the card fence. So DevOps runs wherever the runner can start that box, and is refused elsewhere with a message that names the guarantees that cannot be held (`devopsGuaranteeProblem`, `DEVOPS_GUARANTEES` in shared):
+
+- **Rules in shared.** `runtimeRoleProblem` returns `devopsRuntimeProblem` for DevOps before the permission checks (a runtime with `devopsBox` runs it; `devopsBoxNeedsHarness` refuses it outside the runner's harness sandbox). `claudeBackendRoleProblem` allows DevOps on a gateway, on Bedrock and on Vertex AI (`DEVOPS_BOX_BACKENDS`); `backendRoleProblem` in the runner and `codexRoleProblem` use the same rules, so the hire dialog, the server's hire, patch and grant checks and the runner agree. `devopsWorkProblem(runtime, model, work)` says whether a kind of DevOps work (`box`, `outer`, `scan`, `prep`) can run there.
+- **Refused before anything is held.** The runner asks one outer rule, `devopsOuterProblem` (`policy/devops-route.ts`: `devopsWorkProblem` plus, for opencode, the computer's guard shell probe), before it routes a DevOps shift and again when a box session asks to work outside the box (`holdOutside`), in `aom toolchain ensure` and in the supervisor; such work ends as `shift.rejected` with `runtime_role_refused: <guarantees and why>` and no `approvals.held` item, so the owner is never asked to approve a job the runtime would refuse. In the box of such a runtime, `aom devops-outside` and the refusal of a DevOps verb name the guarantee and point to `aom devops-done`; the box note does not offer the way out.
+- **Claude Code on a Claude model (subscription, API key, login).** Unchanged: inner box, outer box after a yes, read-only scans, release prep. `devops-subscription-box-snapshot.test.ts` compares the model routes, the box environment, the inner and outer mount plans and the grant lines with a fixture taken from the code before this change.
+- **Claude Code on Bedrock (GWP-521).** The same work as on a gateway. The Bedrock route (`ModelCredential` kind `bedrock`, prefix `/bedrock`) forwards only the two invoke paths of the session's model, rebuilt by the filter's Bedrock dialect, and signs each request last (`EgressRoute.signRequest`, SigV4 service `bedrock`, or the Bedrock API key as a bearer); without a credential the request gets 503. The box's bearer arrives in one header only (GWP-560: `EgressRoute.bearerHeader`, `x-api-key` in the shipped mode, `presentedBearer`); the other bearer header, both or none get 401, and every client credential header is stripped before the filter rebuilds the request and the signer adds its own last. Startup lookups (`GET /inference-profiles…`) and count-tokens are refused (403) on purpose; Claude Code does without them. Which header the real binary sends is checked by the opt-in `bedrock-box-guard-real.test.ts` (`AOM_CLAUDE_REAL_BIN`, bubblewrap and a Unix socket, so on devbox outside any agent sandbox); it prints a `GWP-560 finding:` line with the binary version, the mode, what the route saw and what the proxy refused, and stops the session at once when a model path or the bearer is refused. Settled on devbox (GWP-560) with Claude Code 2.1.332: the box sends the bearer as `x-api-key` (`ANTHROPIC_CUSTOM_HEADERS`) and the strict route admits it; fallback used: no. The same run showed the box's `--model` still carrying the runner's `bedrock:` prefix (the model path was refused); a boxed session now gets the backend's own model id (`withBackendModel`, also for `vertex:`), as an unboxed one already did. The next run showed the model path still refused: Claude Code 2.1.332 sends the model id's colon as is, and the route held only the %-encoded form. It now allows both forms of the session's own model id (as the Vertex route does); the signer encodes whichever path goes upstream once more for the canonical request, so both sign right. `GET /inference-profiles` stays refused. The final devbox run (Claude Code 2.1.332, 31 passed) got a model reply in both modes (`x-api-key` and the `bearer` fallback); the request reached the fake Bedrock with the runner's SigV4 signature and without `x-api-key`, and both guard cases (inner and outer box) passed. The owner's devbox runs and their output are recorded on GWP-560. The ledger reads usage and the Bash audit from the AWS event stream. An expired AWS token (403) does not end the session; a Bedrock 429 parks it as a limit (5 minutes by default), as on a gateway. GWP-561: on an AWS profile or role source (`ModelCredential.renewing`, `direct/aws-credentials.ts`) the signer is async (`bedrockRouteSigner`; `EgressRoute.signRequest` may return a promise, and a `RouteCredentialError` is a 502 with its message, any other throw or null the fixed 503), the keys come from the source's cache, and the route's observer drops them on a 401 or a 403 `ExpiredToken…`; `boxCredentialReady` fetches the first keys before the box starts. Stored keys keep the synchronous signer that re-reads the store per request.
+- **Claude Code on a gateway (a local model behind one included).** Requests run in the inner box and, after a yes, the outer box with its command guard; the gateway route above carries the model calls. Refused, naming all three guarantees: DevOps chats (not boxed on a backend model yet), release prep and read-only scans (they run outside any box).
+- **The workstation override.** With the switch on, every DevOps shift and chat of that workstation runs on Claude Code with the switch's backend model (an opencode DevOps engineer too). The rules above for that backend apply. A gateway, Bedrock or Vertex AI: requests in the inner and outer box, while chats, scans and release prep are refused. The override exception in `backendRoleProblem` does not reach `devopsWorkProblem` or the adapter's start and chat guards.
+- **opencode (Linux, WSL2).** Requests and chat turns run in the runner's inner box (opencode's own permissions are opened inside it, the role's denied prefixes kept; the box is the boundary). Work outside the inner box (an approved job, a resume of one, an `aom devops-outside` ask, held for a yes as on Claude Code) runs in the outer box with the guard shell in front of opencode's bash (GWP-518), which holds a command above the approval ceiling, blocks a write in a card worktree and a write outside the grant folders, and audits each command. The outer box reaches Docker only through the runner's gatekeeper (its socket folder read-only in the box, `DOCKER_HOST` only to it, an inherited `DOCKER_HOST` or `DOCKER_CONTEXT` dropped) and writes new tools only in the DevOps tools folder (`devops` by its checked fd after the grant folders, pinned versions read-only, GitHub's download hosts only with the write), as on Claude Code: both use the same helpers (`startBoxDockerGate`, `openOuterToolchainWrite` in `box/devops-launch.ts`, GWP-565). Each is lifted only where its own protection opens: without a daemon or with Docker off in the ceiling, Docker is unavailable with that reason; without the "download tools" tick or when the tool folder fails its checks, there is no tool write. On a computer where the guard shell cannot run (`devopsGuardShellProbe`), outer work is refused before anything is held, naming the approval ceiling and the reason. Release prep (GWP-566) runs in the outer box narrowed for it (see "Release prep in the safety box"). A read-only scan (GWP-563) runs in the inner box: the request folder is its scratch, the clones read-only, no grants, no Docker, no push, no extra hosts (the proxy still allows the package registries every harness launch allows; the scan allowlist refuses every networking command). The guard shell holds the scan allowlist (`readOnlyScan`, the same classifier as Claude Code's hook) and audits each command (`untrusted:`, refusals confirmed by the runner as `runner:`). When the box cannot start, the scan is refused and parked with the reason (`routeDevopsShift`, `scanInBox`); when the guard shell cannot run, it is refused naming the approval ceiling.
+- **Release prep in the safety box (GWP-566).** A DevOps agent's release prep (`kind: 'release_prep'`) runs in the outer box with the command guard (Claude Code's hook, opencode's guard shell), narrowed for it (`BoxPlanInput.outer.releasePrep`, `ShiftStartInput.releasePrepBox`): the prep worktree (the cwd) is the box's only writable work folder, for this shift only (never recorded as a grant folder, so the runner's git keeps working there); the project's clone, its objects, refs and the worktree's admin dir are read-only, so the box can write the task's files but cannot commit, move or delete a ref; the card worktrees stay read-only. No `~/.ssh` or `~/.gitconfig`, no `GIT_SSH_COMMAND`, no grant folders, no devops-tools write, no Docker, no egress besides the model route. The guard freezes the release branch (`frozen_branch`) and refuses every `git push` and `git send-pack` (`noPush`, rule `push_through_runner`). The box id is `prep-<shiftId>`; the model-call audit is the trusted one of the box. The runner commits the files after `aom prep done` (`finishPrepTask`, unchanged) and pushes the release work itself later, as before. Fail closed: where the box cannot start, the prep is refused before any yes with the reason (`prepBoxBrokenText`); a start without its narrowed box or carrying an outer extra is refused by every adapter (`releasePrepBoxProblem`); the Gemini CLI runs it in the same narrowed box (GWP-576); Codex refuses it until its guard-shell check passes (`guardShellMissing`). On macOS (GWP-584) the Seatbelt outer profile is narrowed for a release prep (`MacProfileInput.releasePrep`, outer level only): none of the git sign-ins in the owner's home is readable (`~/.ssh`, `~/.gitconfig`, `~/.git-credentials`, `~/.config/git`, `~/.netrc`, `~/.config/gh`, an explicit deny after the read allow), the worktree's git pointer (`<worktree>/.git` and the other pointer files inside it, `macGitPointers`) is never writable, and the project's clone is read-only; every other profile is unchanged. The real Mac check is the owner's. A release prep's guard carries no DevOps access switches, so it never refuses a command
+  for a switch that is off: an `aom devops-approval --switch` from a release prep finds no recorded switch refusal and is
+  handled as an ordinary approval (`checkedSwitch`; `release-prep-switch.test.ts`). The routing hook (`prepBoxMissing`, `prepBoxNarrowText`) stays for a runtime whose box cannot narrow itself. The prep box is marked boxed in the supervisor like the other boxed shifts, so what it reports to the audit is untrusted (GWP-584). Claude Code on a workstation without a working box: release prep, which ran unboxed before, is now refused with the box reason.
+- **The Gemini CLI and Codex in the runner's harness sandbox (GWP-509, GWP-576, Linux, WSL2).** opencode, the Gemini CLI and Codex share one DevOps launcher (`box/harness-devops-box.ts` `launchHarnessDevopsBox`; each CLI gives only its binary, config writer, model route and stream parser through `HarnessBoxCli`): requests and chat turns in the inner box, approved work in the outer box with the guard shell over the box's bash, Docker only through the runner's gatekeeper and the DevOps tools-folder write (GWP-565, the same helpers and guard builder as Claude Code's outer box, so the same approval prompts and audit entries), read-only scans in the inner box with the scan guard (GWP-563) and release prep in the narrowed outer box (GWP-566); the shared rows set `devopsScanInBox` and `devopsPrepInBox` for all three. The model goes only through the audited model route of the model proxy bullet above: the Gemini CLI on the `google` route (`/google`, the session model's two generate paths, `GEMINI_API_KEY` = the session's bearer, the ledger reads `run_shell_command`), Codex on the `openai` route (`/openai/v1/responses`, `CODEX_API_KEY` = the session's bearer, the ledger reads `shell`, `shell_command` and `exec_command`, with the command from a `command` string or argv or a `cmd` string). The old `/gemini` and `/openai` key routes are gone from the DevOps box; a route that cannot be built (no key, a model id that is not a plain id, no model-call audit) refuses the session with `the runner could not set up the audited model route for <provider> (<why>), and DevOps never runs without it`, and `boxMissing` names it before anything is held. Codex in the box runs with `CODEX_BOX_OVERRIDES` (`features.code_mode` and `features.apply_patch_freeform` off; Codex 0.163 does not know `features.local_shell` or `include_apply_patch_tool`, and `--strict-config` stops on an unknown key). The Responses filter drops `client_metadata`, which Codex sends on every request, after checking it is an object (`PROVIDER_DROPPED`; it never goes upstream and the lists are unchanged). **GWP-650: DevOps on Codex runs only on Codex 0.163.0 and 0.180.0** (`devopsProvenVersions` on the shared Codex row, checked by `devopsRuntimeProblem` with `RuntimeEnvironment.runtimeVersion`): Codex sends no top-level `tools`; its tools come in an `additional_tools` input item and every command is a `custom_tool_call` to `exec`, a JavaScript tool, which the route reads since GWP-622, and the real-program proof passed with both versions on 24 December. The Codex DevOps route has a Codex profile of the Responses filter (`providerRequestFilter({ profile: 'codex' })`: the `additional_tools` item, the custom `exec` tool, `custom_tool_call` and its output, and the Lite header; every tool name must be on the allow list `exec`, `wait`, `exec_command`, `write_stdin`, `apply_patch`, `update_plan`, `view_image`, plus a direct `shell_command`; any other tool, a second custom tool, `web_search`, `mcp` or a nested namespace is refused with its name; GWP-650: every top-level namespace other than `functions` is dropped from the request whole, whatever it holds) and a response gate (`EgressRoute.responseGate`, `box/codex-exec-gate.ts`): each tool-call item of the streamed answer is held until its `done` event, checked, recorded and only then forwarded. GWP-650: a `function_call` must name a (namespace, tool) pair the request as sent offered (`codexDeclaredFunctions`; the route passes the sent body to the gate): in the code-mode form, where tools come only in `functions`, a call without a namespace is refused; in the plain form a call names a top-level tool without one. `gatedResponse` always answers with the upstream status: a 4xx or 5xx event stream keeps its status (and is still gated), never a 200. An `exec` script must be a straight-line script (top-level `const`/`let`, `await tools.<name>({literal arguments})`, data-only values; no functions, loops, `if`, `try`, aliasing, computed access or other globals) and its `exec_command` calls take no `shell`, `tty`, `login: true`, `prefix_rule` or escalation; `write_stdin` only polls (`chars` empty). Every shell command is a ledger entry `proxy:requested <id>#<n>` (script order); a refused call is `proxy:refused <id>`, the answer ends with `response.failed`, every later request on the route is refused (403), and the shift ends with `CODEX_DEVOPS_TOOL_FORM_REFUSED` and the reason (`the runner refused a Codex tool call in a DevOps box because it is not on the allow list (…), so it did not run: <why>`). Codex's own guard-shell path is unchanged: every command still starts through the box's guard bash. A Google or ChatGPT login never enters the box. Gemini's shell tool wraps each command (`_bgpids_file=... ( trap ... EXIT ... )`); the guard shell unwraps exactly that form (`unwrapCliShellForm`) so the audit entry and the approved-command match are those of the inner command, and judges the wrapper's own write; any other form is judged as a whole. Codex starts commands with the runner user's login shell: a login shell the guard shell does not cover refuses outer work (`codexShellCoverage`), and so does a Codex version that is not one of the proven ones (`codexShellCoverage` takes the binary's version; one proven version never proves another). The guard is a guardrail for an agent that follows its instructions; the boundary is the box, the egress proxy, the fd grants and the hold.
+- **What still differs from Claude Code on the Gemini CLI and Codex (each refused with its reason).** (1) Codex in its own sandbox (macOS, `sandbox: native`): all three guarantees, before routing. (2) Codex on a version other than 0.163.0 and 0.180.0, or one the runner cannot read, every DevOps session (inner box, outer box, scans, release prep, chats): all three guarantees, `Codex <version> is installed here` (or `the Codex version here is unknown (the runner could not read it)`) `, but DevOps runs only on Codex 0.163.0 and 0.180.0, the versions proven to send every command through the runner's guard: install one of them or pick another runtime for the DevOps engineer`, from the shared rule (server and runner alike; the proof is `apps/runner/test/codex-devops-guard-real.test.ts`, run with `AOM_CODEX_REAL_BIN` on a devbox, and a new version needs it first). (3) Codex with a login shell other than bash: the approval ceiling, the login-shell text. (4) The Gemini CLI and Codex DevOps on macOS: `runs only on Linux here`, the request parks. (5) Only an API key, never the Google or ChatGPT login: `boxMissing` names the missing key. (6) A model route that cannot be built: `the runner could not set up the audited model route for <provider> (<why>)`. (7) No web search in the box (Claude Code's outer box has web search on its model route): not a refusal, the box offers none. (8) A computer where the guard shell cannot run: the approval ceiling and the reason, as on opencode.
+- **Codex in its own sandbox (macOS, or `runtimes.codex.sandbox: "native"`).** Refused for every kind of DevOps work, naming all three guarantees: the runner cannot put its safety box and command guard around Codex's own sandbox. The refusal names the way out (`runtimes.codex.sandbox: "harness"` on Linux and WSL2, or another runtime). The runner asks the adapter where Codex runs (`devopsEnvironment`) and refuses before it routes the shift (`devopsRuntimeProblem`), so no setup step is asked and nothing is held.
+- **Still refused, naming all three guarantees.** Codex in its own sandbox (above).
+- **Tool config files in the DevOps box.** See the next section.
+- **Tests.** `packages/shared/test/devops-guarantees.test.ts` (every runtime and backend, each refusal names its guarantees), `apps/runner/test/devops-guard-matrix.test.ts` (every route per runtime and backend), `opencode-devops-box.test.ts` (the opencode box plan: no worktrees, an Always folder bound by fd and recorded, a folder outside the ceiling never bound, the prompt on stdin), `opencode-devops-runner.test.ts` (the runner wiring: with the guard shell an approved outside job starts in the outer box without Docker or the tool-folder write and an outside ask is held without the tool lines; without it both are refused with no hold and the in-box ask keeps the session running; the three box messages), `devops-box-messages.test.ts` (the box message texts and the narrowed private endpoints), `devops-gateway-box.test.ts` (the gateway route), `harness-devops-box.test.ts` (the Gemini and Codex boxes, run per runtime; Codex in its own sandbox and its login shell), `harness-devops-runner.test.ts` (the runner wiring on Gemini and Codex, per runtime: with the guard shell an approved job starts in the outer box and an outside ask is held; without it both are refused with no hold; Codex in its own sandbox is refused before routing, with no hold, no box step and no grant step), `devops-guard-shell.test.ts` (the guard-shell table run once per runtime form, Gemini's wrapper included).
+
+### Tool config files in the DevOps box
+
+Inside one DevOps turn, a command the guard allowed must not plant a file that makes a later command of the same turn (or the CLI itself) run code the guard never checked. The box HOME and the CLI's config dir are writable, so every file there that a program reads back as configuration is either bound read-only for the turn or outranked by an environment pin to a runner-written file. The runner writes these files outside the box, in `<configDir>.ro` (read-only in the box, removed at the session's end); the box's writable list is unchanged.
+
+**Read-only overlays** (`HarnessSandboxInput.roOverlays`: a `--ro-bind` of the path over itself, mounted after the writable config dir; `box/config-dir.ts` `roOverlay`, `claudeBoxRoOverlays`). On macOS the same paths get a Seatbelt `deny file-write*` after the write allow (`MacProfileInput.denyWrite`).
+
+| Where | Entry | Decision |
+|---|---|---|
+| Claude Code config dir | `settings.json`, `mcp.json`, `CLAUDE.md` | Read-only (the runner's files). |
+| Claude Code config dir | `shell-snapshots/` (sourced before every Bash call), `skills/`, `agents/`, `commands/`, `output-styles/`, `plugins/`, `hooks/`, `session-env/` | An empty read-only folder over each. `CLAUDE_CODE_SHELL` is a runner-written bash wrapper that drops `-l` and runs `--noprofile --norc -p`, so a Bash call without a snapshot never reads `~/.bash_profile`, `~/.bashrc` or (macOS) `~/.zshenv`. |
+| Claude Code config dir | `.claude.json` | Stays writable (the CLI rewrites it). MCP from it is ignored (`--strict-mcp-config`); permission rules never get past the guard hook. Plant-tested. |
+| Claude Code config dir | `projects/`, `todos/`, `statsig/`, `debug/`, `file-history/`, `plans/`, `paste-cache/` | Stay writable: session data, never run. |
+| Codex `CODEX_HOME` | `AGENTS.md`, `config.toml` (an empty runner file), `rules/`, `shell_snapshots/` | Read-only. At the session's end and at the next start only `sessions/**/rollout-*.jsonl` is kept (`codexRolloutKeep`), so resume works and no planted `config.toml`, `hooks.json`, `*.config.toml`, skills or MCP entry survives. |
+| Gemini | `home/.gemini/settings.json` (the computer's `/etc/gemini-cli/settings.json` merged under the runner's pins, `mergeUnderPins`), `GEMINI.md`, `aom-policy.toml` | Read-only. `<cwd>/.gemini` stays behind an empty tmpfs (GWP-654). |
+| opencode | `AGENTS.md`, `data/opencode/bin` | Read-only; its XDG config folder is the runner's (GWP-654). |
+
+**Environment pins** (`box/tool-pins.ts` `writeBoxToolPins`, set on every harness box; Codex passes them to its commands through `shell_environment_policy.set`):
+
+| Tool | What a planted file could run | Pin or reason it is safe |
+|---|---|---|
+| git | `~/.gitconfig`, `~/.config/git/config`: `core.fsmonitor`, `core.pager`, `core.sshCommand`, aliases, `core.hooksPath`, `include.path` | `GIT_CONFIG_GLOBAL=<ro>/tools/gitconfig` (the runner identity, no include, never the owner's file), `GIT_PAGER=cat`, `core.fsmonitor=false` at command scope (`GIT_CONFIG_COUNT`). |
+| npm, pnpm | `~/.npmrc`, `$XDG_CONFIG_HOME/pnpm/rc`: `script-shell`, `node-options`, `shell`, `git` | `npm_config_userconfig=<ro>/tools/npmrc`, `npm_config_script_shell`/`shell=/bin/sh`, `npm_config_node_options=`, `npm_config_git=git`, the same `pnpm_config_*`, and `XDG_CONFIG_HOME`. |
+| XDG tools (gh, go, pnpm, pip, curl) | `~/.config/*` | `XDG_CONFIG_HOME=<ro>/tools/xdg` (empty), `GH_CONFIG_DIR`. |
+| Python, pip | user site `*.pth`, `pip.conf` | `PYTHONNOUSERSITE=1`, `PIP_CONFIG_FILE=/dev/null`. |
+| curl, wget | `.curlrc`, `.wgetrc` | `CURL_HOME`, `WGETRC` to empty runner files. |
+| docker | `config.json` credential helpers, `cli-plugins/` | `DOCKER_CONFIG=<ro>/tools/docker` (`{}`), `BUILDX_CONFIG` in the box HOME (data). |
+| kubectl, aws, terraform | exec credential plugins, `credential_process`, `dev_overrides` | `KUBECONFIG`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `TF_CLI_CONFIG_FILE` to empty runner files. |
+| bash, zsh | `.bashrc`, `.bash_profile`, `.profile`, `BASH_ENV`, `ENV`, `.zshenv` | Closed by the guard shell, `CLAUDE_CODE_SHELL` and `stripShellStartupEnv`. |
+| PATH | an entry in a writable box folder would let one command plant `git` for the next | `boxPath` drops every entry inside the config dir, tmp or the request folder (the outer box's `devops-tools` stays). |
+| ssh | `~/.ssh/config` `ProxyCommand`, `LocalCommand` | Safe without a pin: OpenSSH finds `~/.ssh` through the passwd entry, not `$HOME`; in the box that is read-only or absent, and `GIT_SSH_COMMAND` is the runner's. |
+| readline | `~/.inputrc` | Safe: commands run in non-interactive shells. |
+| yarn | `.yarnrc`, `.yarnrc.yml` (`yarnPath`, plugins) | Safe while yarn is not among the box toolchains (unit test); adding it needs a `YARN_RC_FILENAME` pin first. |
+| cargo, gem, gradle, maven, composer | their HOME config files | Safe while they are not among the box toolchains; adding one needs a pin first. |
+| .NET | `NuGet.Config` | Safe: sources only, no code from HOME. |
+| Node | `~/.node_modules`, `~/.node_libraries` | Low risk: only a bare `require` of a package that is not installed reaches them. |
+
+**The guard's own node.** The Claude Code hook is `/usr/bin/env -u NODE_OPTIONS -u NODE_PATH … node aom.mjs devops-guard` (`guardCommandWords`), and the guard shell runs its check in a subshell that unsets the same `GUARD_LOADER_ENV` list (the checked command keeps its environment).
+
+**macOS.** The Seatbelt `deny file-write*` is path-based: it holds on the paths above but cannot pin an inode the way a bind does (a name recreated after a rename matches the deny again). It is unit-tested only (`devops-box-same-turn.test.ts`); the real Mac check is the owner's.
+
+**Tests.** `devops-box-same-turn.test.ts` (the pins, overlays, keep rules, the Gemini merge, real git/npm/pnpm and node on the host) and `devops-box-same-turn-real.test.ts` (the real bubblewrap: the guard with planted `NODE_OPTIONS`/`NODE_PATH`, git with a planted `~/.gitconfig`, Gemini's hidden workspace settings and read-only user settings, Codex's `CODEX_HOME` across two turns, and the real Claude Code with a planted shell snapshot and `settings.json`; each skips without bubblewrap or the binary). `codex-devops-guard-real.test.ts` resumes a real Codex DevOps shift in a second turn (`AOM_CODEX_REAL_BIN`).
 
 ### DevOps shifts are unsandboxed (before quiet approvals)
 
@@ -3883,7 +4865,7 @@ In a DevOps chat `aom devops-approval` posts the request into the conversation f
 This is a guardrail for an agent that follows its instructions, not a security boundary against one that tries to get around it
 (`python -c`, a script it wrote itself): the threat model below still applies.
 
-**Access checkboxes stay guidance (G-Q5).** The ticked rights on the Workstations page (install, Docker, administrator,
+**Access checkboxes stay guidance (G-Q5).** The ticked rights on the Computers page (install, Docker, administrator,
 paths) are instructions to the DevOps engineer and a precondition of the toolchain step, not an enforced boundary: shifts and
 chats of the DevOps engineer are unsandboxed, so a prompt-injected agent is not stopped by an unticked box. The runner's own
 toolchain code (below) does honour them.
@@ -3976,7 +4958,7 @@ with no row (everything that existed before) are never held back. The runner (`s
   adds to `PATH`; agents in the sandbox see it through the agent toolchains ("Agent toolchains": `~/.dotnet` is found automatically, `aom toolchain add` registers anything else). A missing tool's "How to fix" ends with that registration step, so the Fix-with-DevOps button asks DevOps to install and register it.
 
 **3. Ticked rights are proven.** For every right the manager ticks on a DevOps engineer the runner checks it on the
-machine (`rights.verify`, sent when the ticks change and on "Verify now") and the Workstations page shows
+machine (`rights.verify`, sent when the ticks change and on "Verify now") and the Computers page shows
 `verified` or `failed` with the reason and the fix: Docker (`docker info` as the runner user: not installed, permission
 denied -> `usermod -aG docker`, daemon stopped), sudo (root, `sudo -n true`, or the stored password with `sudo -S -v`; on
 Windows the runner must be elevated), install (a package manager usable with the rights there are) and writable paths.
@@ -4298,7 +5280,7 @@ A simulation organization (see `docs/ARCHITECTURE.md` section 33) has no worksta
 
 ## Integrations (connect from the web)
 
-The Integrations page (`/workstations/<id>/integrations`) lists every integration of a workstation as a tile (Claude Code, GitHub,
+The Integrations page (`/settings/computers/<id>/integrations`) lists every integration of a workstation as a tile (Claude Code, GitHub,
 GitLab, Bitbucket Cloud, Azure DevOps, SSH keys, Jira, MCP servers) with its status and the actions Connect, Replace, Test and
 Remove. The kinds, methods, fields, scopes and help steps come from one registry (`packages/shared/src/integrations/registry.ts`); a
 runner adapter per kind (`apps/runner/src/integrations/`) does the work. Needs runner 0.1.11 or newer; an older runner shows its
@@ -4350,6 +5332,30 @@ one place each (`claude-code.ts`, `mcp.ts`, `github.ts`) and a version bump shou
 ### Journey webhook calls
 
 The runner command `journey.webhook.call` (`apps/runner/src/outbound-delivery/journey-webhook.ts`) sends the outbound call of a journey `webhook_call` step. Header values and signing secrets are not in the journey: the step names a credential and the runner reads it from the sealed file `secrets/webhooks.json` on the workstation. The server never holds them. The call has a timeout, follows no redirects and answers the status and a short error to the server, never the response body. There is no screen yet that writes `secrets/webhooks.json`.
+
+### AI sign-in from the app (no terminal)
+
+The **Sign in to your AI** page drives these runner paths. None of them opens, copies, links or writes the logged-in user's
+`~/.claude` or `~/.codex`:
+
+- **Found sign-ins.** In `current` runner-user mode the runner runs `claude auth status --json` and `codex login status` as
+  the user (login variables removed) and reports provider, e-mail and plan on the main account's status (`found`). In
+  `dedicated` mode it reads `<data>/found-sign-ins.json`, written by a process of the logged-in user (the terminal installer
+  now, the Guildwise app later): a JSON list of `{provider: "claude-code"|"codex", label?, plan?, checkedAt, source}`. The
+  file is untrusted: at most 4 KB and 4 entries, labels of at most 120 printable characters, entries older than 30 days
+  dropped, other fields ignored.
+- **The runner's own main sign-in.** `dedicated`: Claude `claude auth login --claudeai` in the runner user's own home (its
+  `~/.claude`); Codex `codex login --device-auth` in the runner's `~/.codex`. `current`: Claude `claude setup-token` (the
+  token goes to `secrets/claude.json`); Codex logs in to the runner-owned folder `<data>/accounts/codex-main` (owner marker),
+  saved as `runtimes.codex.loginDir`. Before a Codex login the runner writes `cli_auth_credentials_store = "file"` into that
+  folder's `config.toml`, only in a folder it owns. The status names the method (`signInMethod`).
+- **Install** (`integration.install`, Claude Code or Codex, main account only): `npm install -g --prefix ~/.local <package>`
+  with the npm next to the runner's own Node, as the runner user, 10-minute limit, one at a time. Codex is pinned to the
+  version the runner was verified with; Claude Code is installed unpinned, as the terminal installer does. Never under the
+  toolchains root. Afterwards `runtimes.<runtime>.bin` points at the new program and Codex is registered at once (no
+  restart). The status of a missing runtime says `installable`.
+- **Codex API key** (`api_key`): `codex login --with-api-key` in the runner's own Codex folder, the key on stdin only. Only
+  the last 4 characters (`keyEnding`) leave the runner; Claude API keys report the same.
 
 ## Credentials and secrets
 
@@ -4446,7 +5452,7 @@ shift log: `Failed to authenticate: OAuth session expired and could not be refre
 - **The failing shift** is returned as `shift.rejected` with the reason `auth_expired`, not as a crash: the card goes back
   to the queue without penalty (not counted by the loop breaker, back-off or the digests), with a note on the card.
 - **Notice.** The server raises one desk notice for the workstation's owner and e-mails once: *Claude login expired on
-  <workstation>: run `claude` then `/login` on that machine (or `claude setup-token`)*. The Workstations page shows it too.
+  <workstation>: run `claude` then `/login` on that machine (or `claude setup-token`)*. The Computers page shows it too.
   (There is no push-notification channel yet; the e-mail is the out-of-app notification.)
 - **Probe and resume.** While expired, every 3 minutes (`authProbeMs`) the runner runs `claude auth status --json` and then
   one minimal `claude -p` call (one turn, the smallest model). When it works the runtime is reported available again,
@@ -4489,7 +5495,7 @@ A Claude subscription has a session limit (5 hours) and a weekly limit. When one
   3 minutes) runs one minimal `claude -p` call (one turn, the smallest model; `claude auth status` shows no limits). Clean: the
   runtime is available again and the server resumes. Still limited: the freshly read time extends the pause. Network trouble: the
   state stays and the probe is tried again. A real session that succeeds (a chat, for example) also ends the pause at once.
-- **Chats** that hit the limit answer *The Claude usage limit on this workstation has been reached ... work again at ...* instead
+- **Chats** that hit the limit answer *The Claude usage limit on this computer has been reached ... work again at ...* instead
   of an error. The limit is kept in `claude-accounts-state.json` across a restart. Additional accounts have their own limit:
   `guildwise-runner accounts list` shows each one (see "Claude accounts").
 
@@ -4549,3 +5555,21 @@ All additive; an older server never sends the new fields and an older runner ign
 - **Native subagent time limit.** A native Claude Code subagent (a granted target offered as a Claude subagent) has the grant's per-call time limit. The `Agent|Task` PreToolUse hook starts the clock (`aom subagent-guard` writes a deadline marker); every other tool call (hook `*`) asks `aom subagent-deadline`, and past the deadline the call is refused with "the time limit of N seconds for this call is over, answer with what you have"; the PostToolUse `Agent|Task` hook (`aom subagent-done`) clears the marker, so the parent is not held back. The limit is per call of the subagent, not a kill: a single long tool call finishes. Checked with the real Claude Code 2.1.309 against a fake API (`claude-subagents-real.test.ts`). Claude Code's own subagent types stay denied for an agent without a grant.
 - **Direct-model endpoints.** A base URL's host name is resolved by the runner (`direct/guarded-fetch.ts`, an undici `connect.lookup`) and judged on the address it resolves to: a name that points to a private address is refused unless the owner listed `host:port` under Private endpoints, so DNS cannot be used to reach the internal network.
 - **Project packs for a member's session.** A project's approved packs follow a session to its creator's workstation when the member opted in (`pack_assignments`, "follow sessions"); the existing `packs.sync` carries them.
+- **Reading an existing repository (`repo.inspect`, capability `repo-inspect:1`).** Read-only. The command carries a git address or the `localKey` of a clone in the runner's own catalogue (never a path). A git address is probed and shallow-cloned (`--depth 1`, no submodules, LFS not smudged) with this computer's own access (`repo/remote-access.ts`, shared with `repo.clone`) into `<runner data folder>/inspect/<requestId>`, never under a repository root; the folder is removed in every case and swept at start-up. Detection is `detectStacks(STACKS)` plus the stack catalogue's `identify` rules for the framework name; a stack with `role: 'support'` (Docker, Playwright) adds tools but never makes a repository "recognised". Present or missing comes from `checkTools()` (the tools' own checks in the same lock and tool box as `env.ensure`); nothing is installed. At most two run at once. A repository that cannot be read is an answer (`ok:true`, `result.ok:false`, `failure`), not an error.
+
+## Bootstrap steps (`bootstrap.step`)
+
+A runner that announces `bootstrap:1` can do the machine steps of "Start the project" (docs/USER-GUIDE.md, section 3.6): `repository`
+(create the repository on the host or the local code folder, or clone existing code; a created repository gets no first
+commit), `tools` (the same installer as `env.ensure`, tools only; the installer's report, which names tools by display
+name, is mapped to catalogue ids with `toolReportsById`, and every wanted tool gets one answer: one that is missing,
+failed, not reported at all or skipped while "waiting for" another tool fails the step with its tool id and the
+done/total counts, one that needs the owner's yes holds the step on the Desk), `starter` (the starter's create command in the deps tool
+box, in a temporary folder next to the clone, then moved into it) and `commit` (one first commit with a `Bootstrap-Job:
+<jobId>` trailer, pushed without force). Each step checks the world first: an existing clone, starter files or a commit with
+this job's trailer on origin answer "done", so the command can be delivered again after a restart. A step answers with a code
+and a few facts (tool id, counts, `~`-relative folder, sha); the runner's own error text stays in its log.
+
+## Later game uploads (`prepare.gameFiles`)
+
+A card that brings in a later upload of game files carries `prepare.gameFiles` at its build shift. Before the session starts the runner builds the upload commit: the previous upload's commit as its only parent, the confirmed removed paths taken out (only for a newer version of the whole game), the new and changed files written byte for byte under `game/` through a temporary index (mode 100644, tree checked before `commit-tree`), with the confirm time as its dates so a rebuild gives the same sha. Every stored part and file is fetched from `GET /api/runner/game-files/:versionId/parts/:n?shift=` and checked before anything is written. The commit is kept at `refs/guildwise/game-files/<version>` and merged into the card branch the same way as main (`mergeCommitIntoCard`): a clean merge moves the branch, a conflict is left for the builder (`git add`, `git commit --no-edit`, `aom git verify-merge`) and kept across shifts, and the hand-off is refused until the branch holds the upload commit. A failure rejects the shift with `internal`, detail `game_files:<upload_changed|upload_gone|parent_missing|internal>`; `shift.started.gameFiles` reports `merged`, `merging` or `in_branch` with the commit.

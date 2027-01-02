@@ -254,11 +254,9 @@ describe('discovery helpers', () => {
 
   it('puts Discovery and Documents in the navigation for every member', () => {
     const manager = buildNav({ projectKey: null, canManage: true });
-    expect(manager.sections.flatMap((s) => s.items).map((i) => i.id)).toEqual(
-      expect.arrayContaining(['discovery', 'documents']),
-    );
+    expect(manager.moved.map((i) => i.id)).toEqual(expect.arrayContaining(['discovery', 'documents']));
     const member = buildNav({ projectKey: null, canManage: false });
-    const ids = member.sections.flatMap((s) => s.items).map((i) => i.id);
+    const ids = member.moved.map((i) => i.id);
     expect(ids).toContain('discovery');
     expect(ids).toContain('documents');
   });
@@ -308,7 +306,7 @@ describe('Discovery list and the new session dialog', () => {
       'GET /api/projects': () => ({
         projects: [{ id: '0192f3a0-0000-7000-8000-0000000000aa', key: 'TOY', name: 'Toy' }],
       }),
-      'GET /api/ceo/status': () => ({ state: 'active' }),
+      'GET /api/ceo/status': () => ({ state: 'active', agent: { id: 'ceo1', name: 'Cora' } }),
       'GET /api/workstations': () => ({
         workstations: [myStation('w1', 'Laptop'), myStation('w2', 'Desk', false)],
       }),
@@ -327,11 +325,11 @@ describe('Discovery list and the new session dialog', () => {
     await user.type(within(dialog).getByLabelText('Starting idea (optional)'), 'Invoices for freelancers');
     await user.selectOptions(within(dialog).getByLabelText('How should the analyst work?'), 'partner');
     // the CEO is there, so the CEO modes are offered
-    await waitFor(() => expect(within(dialog).getByLabelText('CEO')).toBeInTheDocument());
-    await user.selectOptions(within(dialog).getByLabelText('CEO'), 'joint');
+    await waitFor(() => expect(within(dialog).getByLabelText('Cora')).toBeInTheDocument());
+    await user.selectOptions(within(dialog).getByLabelText('Cora'), 'joint');
     await user.selectOptions(within(dialog).getByLabelText('Time limit'), '30');
     // only the user's own workstations are offered, the online one first and chosen
-    expect(within(dialog).getByLabelText('Workstation')).toHaveValue('w1');
+    expect(within(dialog).getByLabelText('Computer')).toHaveValue('w1');
     expect(within(dialog).queryByTestId('prep-cap')).toBeNull();
     await user.selectOptions(within(dialog).getByLabelText('Start from'), 'prd');
     await user.selectOptions(
@@ -364,7 +362,7 @@ describe('Discovery list and the new session dialog', () => {
     await user.click(await screen.findByTestId('new-discovery'));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByLabelText('Start from')).toBeInTheDocument());
-    expect(within(dialog).queryByLabelText('CEO')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Cora')).not.toBeInTheDocument();
   });
 });
 
@@ -674,7 +672,7 @@ describe('Discovery session page', () => {
     );
     mount(`/discovery/${T}`);
     const user = userEvent.setup();
-    expect(await screen.findByText(/workstation is offline/)).toBeInTheDocument();
+    expect(await screen.findByText(/computer is offline/)).toBeInTheDocument();
     expect(screen.getByText('gave up after 3 attempts')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/continue'))).toBe(true));
@@ -1123,7 +1121,7 @@ describe('R2: ownership, limits, archive and hand-off', () => {
       ...meHandlers,
       'GET /api/sessions': () => ({ sessions: [] }),
       'GET /api/projects': () => ({ projects: [] }),
-      'GET /api/ceo/status': () => ({ state: 'active' }),
+      'GET /api/ceo/status': () => ({ state: 'active', agent: { id: 'ceo1', name: 'Cora' } }),
       'GET /api/workstations': () => ({ workstations: [myStation('w1', 'Laptop')] }),
       'POST /api/discovery': () => ({ state: state() }),
       'GET /api/discovery/': () => ({ state: state() }),
@@ -1134,9 +1132,9 @@ describe('R2: ownership, limits, archive and hand-off', () => {
     await user.click(await screen.findByTestId('new-discovery'));
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText('Title'), 'Prep');
-    await waitFor(() => expect(within(dialog).getByLabelText('CEO')).toBeInTheDocument());
+    await waitFor(() => expect(within(dialog).getByLabelText('Cora')).toBeInTheDocument());
     expect(within(dialog).queryByTestId('prep-cap')).toBeNull();
-    await user.selectOptions(within(dialog).getByLabelText('CEO'), 'ceo_prep');
+    await user.selectOptions(within(dialog).getByLabelText('Cora'), 'ceo_prep');
     const cap = within(dialog).getByTestId('prep-cap');
     expect(cap).toHaveValue(12);
     const start = within(dialog).getByRole('button', { name: 'Start' });

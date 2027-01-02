@@ -87,7 +87,7 @@ describe('Jira posting (REST with the token in the runner config)', () => {
   });
 
   it('refuses without credentials and reports what Jira refused', async () => {
-    await expect(jira(null).postApproved(draft())).rejects.toThrow(/no Jira credentials on this workstation/);
+    await expect(jira(null).postApproved(draft())).rejects.toThrow(/no Jira credentials on this computer/);
     pool()
       .intercept({ path: '/rest/api/2/issue/ABC-1/comment', method: 'POST' })
       .reply(401, { errorMessages: ['bad token'] });
@@ -260,9 +260,9 @@ describe('the outbound executor (the outbound.post command)', () => {
     agent.assertNoPendingInterceptors();
   });
 
-  it('says so when this workstation has no Jira credentials', async () => {
+  it('says so when this computer has no Jira credentials', async () => {
     const r = await executor(new ExternalAdapters([jira(null)])).run(payload());
     expect(r).toMatchObject({ ok: false });
-    expect(r.error).toMatch(/no Jira credentials/);
+    expect(r.error).toMatch(/no Jira credentials on this computer/);
   });
 });

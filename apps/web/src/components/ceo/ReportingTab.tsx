@@ -1,13 +1,15 @@
 import type { CeoSettings, NotifyChannels, NotifyKind } from '@aom/shared';
+import { withCeoName } from '@aom/shared';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useCeoSettings, useSaveCeoSettings } from '../../api/queries/ceo.ts';
 import { fromMicros, toMicros } from '../../lib/ceo.ts';
 import { Button, Callout, ErrorBox, Panel, Spinner, TextInput, useToast } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 const KINDS: Array<{ id: NotifyKind; label: string; hint: string }> = [
-  { id: 'needs_you', label: 'It needs you', hint: 'A decision the CEO may not take.' },
+  { id: 'needs_you', label: 'It needs you', hint: 'A decision Ada may not take.' },
   { id: 'urgent', label: 'Something urgent', hint: 'A loop, a budget, a hygiene problem.' },
-  { id: 'task_done', label: 'A task is done', hint: 'A task you gave the CEO finished.' },
+  { id: 'task_done', label: 'A task is done', hint: 'A task you gave Ada finished.' },
 ];
 const CHANNELS: Array<{ id: keyof NotifyChannels; label: string }> = [
   { id: 'desk', label: 'Desk' },
@@ -24,6 +26,7 @@ const SIGNALS = [
   'repo_hygiene',
   'budget',
   'high_risk_waiting',
+  'env_wait',
 ] as const;
 const SIGNAL_LABEL: Record<(typeof SIGNALS)[number], string> = {
   loop: 'A card keeps failing (loop)',
@@ -35,6 +38,7 @@ const SIGNAL_LABEL: Record<(typeof SIGNALS)[number], string> = {
   repo_hygiene: 'Repository hygiene',
   budget: 'A budget warning',
   high_risk_waiting: 'A high-risk card waiting for approval',
+  env_wait: 'A card waiting a long time for a test environment',
 };
 
 type Draft = Pick<
@@ -61,6 +65,7 @@ const pick = (s: CeoSettings): Draft => ({
 });
 
 export function ReportingTab({ owner, currency }: { owner: boolean; currency: string }) {
+  const ceoName = useCeoName();
   const q = useCeoSettings();
   const save = useSaveCeoSettings();
   const toast = useToast();
@@ -113,7 +118,7 @@ export function ReportingTab({ owner, currency }: { owner: boolean; currency: st
         </div>
       </Panel>
 
-      <Panel title="When the CEO tells you">
+      <Panel title={`When ${ceoName} tells you`}>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <caption className="sr-only">Channels per kind of notification</caption>
@@ -134,7 +139,9 @@ export function ReportingTab({ owner, currency }: { owner: boolean; currency: st
                 <tr key={k.id}>
                   <th scope="row" className="py-2 pr-3 font-medium text-fg">
                     {k.label}
-                    <span className="block text-xs font-normal text-subtle">{k.hint}</span>
+                    <span className="block text-xs font-normal text-subtle">
+                      {withCeoName(k.hint, ceoName)}
+                    </span>
                   </th>
                   {CHANNELS.map((c) => (
                     <td key={c.id} className="px-3 py-2">
@@ -198,7 +205,7 @@ export function ReportingTab({ owner, currency }: { owner: boolean; currency: st
         </div>
       </Panel>
 
-      <Panel title="What wakes the CEO at once">
+      <Panel title={`What wakes ${ceoName} at once`}>
         <fieldset className="grid gap-2 sm:grid-cols-2">
           <legend className="sr-only">Urgent signals</legend>
           {SIGNALS.map((s) => (
@@ -248,7 +255,7 @@ export function ReportingTab({ owner, currency }: { owner: boolean; currency: st
             disabled={!edit}
             value={spendText}
             onChange={(e) => setSpendText(e.target.value)}
-            hint="A soft notice when the CEO's own spend passes this in a day. Empty or 0: off."
+            hint={`A soft notice when ${ceoName}'s own spend passes this in a day. Empty or 0: off.`}
           />
           <TextInput
             label={`Organization budget per month (${currency})`}
@@ -258,7 +265,7 @@ export function ReportingTab({ owner, currency }: { owner: boolean; currency: st
             disabled={!edit}
             value={budgetText}
             onChange={(e) => setBudgetText(e.target.value)}
-            hint="Optional. At 80% you are told; at 100% the CEO continues in minimal mode (the daily report and the chat) and hires and model upgrades stop. Projects keep their own budgets. Empty or 0: no budget."
+            hint={`Optional. At 80% you are told; at 100% ${ceoName} continues in minimal mode (the daily report and the chat) and hires and model upgrades stop. Projects keep their own budgets. Empty or 0: no budget.`}
           />
         </div>
       </Panel>

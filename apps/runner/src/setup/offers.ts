@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { PlainNameSchema, type SetupOffersWire, urlHasPassword } from '@aom/shared';
+import {
+  InvolvementLevel,
+  type OrgFactsWire,
+  PlainNameSchema,
+  type SetupOffersWire,
+  SwitchValue,
+  urlHasPassword,
+} from '@aom/shared';
 import { z } from 'zod';
 import { writeFileAtomic } from '../policy/store.ts';
 
@@ -22,6 +29,19 @@ export const SetupOfferSchema = z.object({
   /** The DevOps agent the server reports for this organization on this workstation; without one nothing can be granted yet. */
   devopsAgentId: z.uuid().optional(),
   devopsAgentName: PlainNameSchema.optional(),
+  /**
+   * The involvement question: the stored level, and whether the Owner has not answered it yet; plus the organisation's
+   * effective switch 7 (read only), which decides whether a later computer is offered "Start without asking".
+   */
+  involvement: z
+    .object({ level: InvolvementLevel, ask: z.boolean(), devopsOutside: SwitchValue.optional() })
+    .optional()
+    .catch(undefined),
+  /**
+   * The name the organization gave its CEO (absent: none, shown as Ada). Plain text like the other names; replaced, or
+   * dropped, by every write from the server, so a rename arrives with the next `welcome`. A bad value drops only itself.
+   */
+  ceoName: PlainNameSchema.optional().catch(undefined),
 });
 export type SetupOffer = z.infer<typeof SetupOfferSchema>;
 
@@ -142,4 +162,60 @@ export function recordSetupOffer(pairingDir: string, offer: SetupOffer): boolean
   const orgs = [...cur.orgs.filter((o) => o.orgId !== offer.orgId), parsed.data].slice(-500);
   save(pairingDir, { ...cur, orgs });
   return true;
+}
+
+const ROLE_RANK: Record<string, number> = { Member: 0, Admin: 1, Owner: 2 };
+/** Owner above Admin above Member; any other word ranks as the lowest. */
+const roleRank = (role: string): number => ROLE_RANK[role] ?? 0;
+
+export interface OrgFactsRefusal {
+  orgId: string;
+  field: 'role' | 'devops';
+  reason: string;
+}
+
+/**
+ * The `org.facts` command: the organisation's names and level changed on the server. Merges them into this pairing's
+ * stored offers, for the organisations already stored only, and never widens anything: a higher role or a new or other
+ * DevOps helper is refused (it comes only through pairing or `welcome`, and a later local yes is what grants), `ask` and
+ * `devopsOutside` are never raised, repositories are untouched. Without a stored file it does nothing (the next
+ * `welcome` writes it). Returns what changed and what was refused.
+ */
+export function applyOrgFacts(
+  pairingDir: string,
+  facts: OrgFactsWire,
+): { updated: string[]; refused: OrgFactsRefusal[] } {
+  const cur = readFile(pairingDir);
+  const updated: string[] = [];
+  const refused: OrgFactsRefusal[] = [];
+  if (!cur) return { updated, refused };
+  const orgs = cur.orgs.map((stored) => {
+    const f = facts.orgs.find((x) => x.orgId === stored.orgId);
+    if (!f) return stored;
+    const next: SetupOffer = { ...stored, orgName: f.orgName };
+    if (f.ceoName) next.ceoName = f.ceoName;
+    else delete next.ceoName;
+    if (f.involvementLevel)
+      next.involvement = { ...(stored.involvement ?? { ask: false }), level: f.involvementLevel };
+    else delete next.involvement;
+    if (roleRank(f.role) <= roleRank(stored.role)) next.role = f.role;
+    else
+      refused.push({ orgId: stored.orgId, field: 'role', reason: `${f.role} is higher than ${stored.role}` });
+    if (stored.devopsAgentId && f.devopsAgentId === stored.devopsAgentId) {
+      if (f.devopsAgentName) next.devopsAgentName = f.devopsAgentName;
+    } else if (stored.devopsAgentId && !f.devopsAgentId) {
+      delete next.devopsAgentId;
+      delete next.devopsAgentName;
+    } else if (f.devopsAgentId) {
+      refused.push({
+        orgId: stored.orgId,
+        field: 'devops',
+        reason: stored.devopsAgentId ? 'another helper than the stored one' : 'a helper is not stored yet',
+      });
+    }
+    if (JSON.stringify(next) !== JSON.stringify(stored)) updated.push(stored.orgId);
+    return next;
+  });
+  if (updated.length > 0) save(pairingDir, { ...cur, orgs });
+  return { updated, refused };
 }

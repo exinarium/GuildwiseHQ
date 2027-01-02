@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "0d16bdeba0c7772ee135fce964de8b4a8653e334",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 14023,
+  "summary": "Extends product search to also match SKU prefixes (case-insensitive, trimmed query), with a new test covering prefix, case and non-prefix cases. The logic and tests are consistent.",
+  "findings": [],
+  "changedLines": 19,
+  "usage": {
+    "inputTokens": 10,
+    "outputTokens": 1025,
+    "cacheReadTokens": 121355,
+    "cacheWriteTokens": 12733,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0733375
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "outcome": "completed",
+  "headSha": "77fda00e5d046637641477d1d4555e70c53936f4",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 8077,
+  "summary": "Adds an optional delivery note paragraph to the receipt HTML, with tests for the case with a note and the case without one.",
+  "findings": [
+    {
+      "path": "src/notify/receipt.ts",
+      "line": 14,
+      "severity": "high",
+      "title": "Delivery note is inserted into HTML without escaping",
+      "body": "`order.note` is customer-supplied free text. It is interpolated raw into the HTML, while the neighbouring fields (`customerName`, total) go through `escapeHtml`. A note such as `<img src=x onerror=...>` or a phishing link would be rendered in the receipt e-mail. Wrap it with `escapeHtml(order.note)`. The new test should also cover a note that contains `<`, `>` and `&`.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 11,
+  "usage": {
+    "inputTokens": 6,
+    "outputTokens": 422,
+    "cacheReadTokens": 68300,
+    "cacheWriteTokens": 11451,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.05686600000000001
+  }
+}

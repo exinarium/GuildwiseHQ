@@ -1,0 +1,61 @@
+diff --git a/src/catalog/search.ts b/src/catalog/search.ts
+index 6e13e1d07..68f5eb89a 100644
+--- a/src/catalog/search.ts
++++ b/src/catalog/search.ts
+@@ -4,7 +4,10 @@ export interface SearchOptions {
+   includeInactive?: boolean;
+ }
+ 
+-/** Products whose name contains the query, case-insensitive, sorted by name. An empty query matches everything. */
++/**
++ * Products whose name or SKU contains the query, case-insensitive, sorted by name. An empty query matches
++ * everything.
++ */
+ export function searchProducts(
+   products: readonly Product[],
+   query: string,
+@@ -13,6 +16,6 @@ export function searchProducts(
+   const q = query.trim().toLowerCase();
+   return products
+     .filter((p) => options.includeInactive || p.active)
+-    .filter((p) => q === '' || p.name.toLowerCase().includes(q))
++    .filter((p) => q === '' || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q))
+     .sort((a, b) => a.name.localeCompare(b.name));
+ }
+diff --git a/src/util/dates.ts b/src/util/dates.ts
+index 3ab784335..f4b9c55c9 100644
+--- a/src/util/dates.ts
++++ b/src/util/dates.ts
+@@ -1,7 +1,9 @@
+ export const DAY_MS = 24 * 60 * 60 * 1000;
+ 
+ export function addDays(date: Date, days: number): Date {
+-  return new Date(date.getTime() + days * DAY_MS);
++  const next = new Date(date.getTime());
++  next.setUTCDate(next.getUTCDate() + days);
++  return next;
+ }
+ 
+ /** The calendar day (YYYY-MM-DD) of `date` in a time zone. */
+diff --git a/test/catalog.test.ts b/test/catalog.test.ts
+index fcd15e2a1..fb9a49ede 100644
+--- a/test/catalog.test.ts
++++ b/test/catalog.test.ts
+@@ -31,6 +31,17 @@ test('searches names case-insensitively, sorted by name', () => {
+   );
+ });
+ 
++test('searches SKUs as well as names', () => {
++  assert.deepEqual(
++    searchProducts(products, 'tea-0').map((p) => p.sku),
++    ['TEA-02', 'TEA-01'],
++  );
++  assert.deepEqual(
++    searchProducts(products, 'mug-01').map((p) => p.sku),
++    ['MUG-01'],
++  );
++});
++
+ test('leaves out inactive products unless asked', () => {
+   assert.equal(searchProducts(products, 'mug').length, 1);
+   assert.equal(searchProducts(products, 'mug', { includeInactive: true }).length, 2);

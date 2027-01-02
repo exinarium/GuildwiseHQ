@@ -116,8 +116,10 @@ describe('per-project Claude accounts', () => {
     expect(banner).toHaveTextContent(
       `Running on the main account while work is out until ${formatUntil(UNTIL)}`,
     );
+    expect(banner).toHaveTextContent("Tickets use that computer's main account until it resets");
     expect(banner).toHaveTextContent('go back by themselves');
     expect(banner).not.toHaveTextContent('Paused');
+    expect(banner.textContent).not.toMatch(/workstation/i);
   });
 
   it('a value without account or mode reads as before', () => {

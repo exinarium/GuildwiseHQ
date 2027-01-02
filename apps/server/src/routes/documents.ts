@@ -1,10 +1,12 @@
 import {
+  ApproveDocumentRequestSchema,
   ChangeDocumentStatusRequestSchema,
   CreateDocumentRequestSchema,
   DocumentTagCountDtoSchema,
   ListDocumentsQuerySchema,
   MAX_ATTACHMENT_BYTES,
   parseDocumentTagList,
+  RejectDocumentRequestSchema,
   SaveDocumentVersionRequestSchema,
   SetDocumentTagsRequestSchema,
   UploadDocumentQuerySchema,
@@ -13,15 +15,18 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
 import { whoOf } from '../auth/org-context.ts';
+import { completeDocumentUpload } from '../commands/document-filing.ts';
 import {
   changeDocumentStatus,
   createDocument,
+  decideDocumentApproval,
   getDocument,
   getDocumentVersion,
   listDocuments,
   listDocumentTags,
   readDocumentFile,
   readDocumentFileForRunner,
+  readDocumentVersionFile,
   saveDocumentVersion,
   setDocumentTags,
   uploadDocument,
@@ -81,6 +86,29 @@ export function documentRoutes(ctx: Ctx) {
       },
     );
 
+    // A document filed by a shift: the Owner or an Admin approves (then it is published) or rejects it (with a reason).
+    app.post(
+      '/api/documents/:id/approve',
+      { schema: { params: DocParams, body: ApproveDocumentRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        return {
+          document: await decideDocumentApproval(ctx, whoOf(a), req.params.id, 'approved', req.body.note),
+        };
+      },
+    );
+
+    app.post(
+      '/api/documents/:id/reject',
+      { schema: { params: DocParams, body: RejectDocumentRequestSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req);
+        return {
+          document: await decideDocumentApproval(ctx, whoOf(a), req.params.id, 'rejected', req.body.reason),
+        };
+      },
+    );
+
     app.get('/api/documents/tags', async (req) => {
       const a = await requireOrg(ctx, req);
       return { tags: (await listDocumentTags(ctx, whoOf(a))).map((t) => DocumentTagCountDtoSchema.parse(t)) };
@@ -133,12 +161,34 @@ export function documentRoutes(ctx: Ctx) {
         },
       );
 
+      raw.get(
+        '/api/documents/:id/versions/:version/file',
+        { schema: { params: VersionParams, querystring: z.object({ download: z.string().optional() }) } },
+        async (req, reply) => {
+          const a = await requireOrg(ctx, req);
+          const file = await readDocumentVersionFile(ctx, whoOf(a), req.params.id, req.params.version);
+          return serveAttachment(reply, file, req.query.download !== undefined);
+        },
+      );
+
       // The runner (Bearer runner token) fetches the bytes of a file it was told to write to a vault.
       raw.get('/api/runner/document-files/:id', { schema: { params: DocParams } }, async (req, reply) => {
         const { workstationId } = await runnerOf(ctx, req);
         const data = await readDocumentFileForRunner(ctx, workstationId, req.params.id);
         return reply.header('content-type', 'application/octet-stream').send(data);
       });
+
+      // The runner sends the bytes of an upload ticket: a file a shift filed (`aom doc file`) or a vault file to adopt.
+      raw.put(
+        '/api/runner/document-uploads/:id',
+        { schema: { params: DocParams }, bodyLimit: BODY_LIMIT },
+        async (req) => {
+          const { workstationId } = await runnerOf(ctx, req);
+          if (!Buffer.isBuffer(req.body))
+            throw badRequest('file_required', 'send the file as the request body');
+          return completeDocumentUpload(ctx, workstationId, req.params.id, req.body);
+        },
+      );
     });
   };
 }

@@ -37,7 +37,7 @@ export const BOOTSTRAP_VERIFY_JS = [
  */
 export function codespacesBootstrapScript(serverUrl: string, trustedKey: string | null = null): string {
   return `#!/usr/bin/env bash
-# Guildwise HQ: starts the runner inside this Codespace. Safe to run on every start.
+# Guildwise HQ: starts the Guildwise app inside this Codespace. Safe to run on every start.
 set -u -o pipefail
 SERVER=\${GUILDWISE_SERVER:-${shq(serverUrl)}}
 TRUSTED_KEY=${shq(trustedKey ?? '')}
@@ -54,18 +54,18 @@ if [ "\${code}" = "200" ]; then
   # The signed release of 1.10.0: verified before anything is unpacked.
   sig="$(curl -sSL --retry 3 -o "\${meta_dir}/manifest.json.minisig" -w '%{http_code}' "\${SERVER}/api/runner/releases/manifest.json.minisig")" || sig=000
   if [ -n "\${TRUSTED_KEY}" ]; then
-    [ "\${sig}" = "200" ] || { say "the runner release is not signed; not installing"; exit 1; }
-    node -e "\${VERIFY}" "\${TRUSTED_KEY}" "\${meta_dir}/manifest.json" "\${meta_dir}/manifest.json.minisig" || { say "the runner release signature does not verify; not installing"; exit 1; }
+    [ "\${sig}" = "200" ] || { say "the Guildwise app release is not signed; not installing"; exit 1; }
+    node -e "\${VERIFY}" "\${TRUSTED_KEY}" "\${meta_dir}/manifest.json" "\${meta_dir}/manifest.json.minisig" || { say "the Guildwise app release signature does not verify; not installing"; exit 1; }
   fi
   VERSION="$(json version <"\${meta_dir}/manifest.json")"; SHA="$(json sha256 <"\${meta_dir}/manifest.json")"
   URL="\${SERVER}/api/runner/releases/aom-runner-\${VERSION}.tgz"
 elif [ "\${code}" = "404" ]; then
   # A server without a signed release (dev build): the release as before, checksum only.
-  meta="$(curl -fsSL --retry 3 "\${SERVER}/api/runner/release")" || { say "this server offers no runner release"; exit 1; }
+  meta="$(curl -fsSL --retry 3 "\${SERVER}/api/runner/release")" || { say "this server offers no Guildwise app release"; exit 1; }
   VERSION="$(printf '%s' "\${meta}" | json version)"; SHA="$(printf '%s' "\${meta}" | json sha256)"
   URL="\${SERVER}/api/runner/release/aom-runner-\${VERSION}.tgz"
 else
-  say "cannot get the runner release from \${SERVER} (HTTP \${code})"; exit 1
+  say "cannot get the Guildwise app release from \${SERVER} (HTTP \${code})"; exit 1
 fi
 TARGET="\${ROOT}/\${VERSION}"
 if [ ! -x "\${TARGET}/aom-runner/aom-runner" ] || [ "$(cat "\${TARGET}/.sha256" 2>/dev/null)" != "\${SHA}" ]; then
@@ -85,9 +85,9 @@ rm -rf "\${meta_dir}"
 ln -sfn "\${TARGET}/aom-runner" "\${ROOT}/current"
 mkdir -p "\${HOME}/.local/bin"
 ln -sfn "\${ROOT}/current/aom-runner" "\${HOME}/.local/bin/aom-runner"
-if pgrep -f 'aom-runner.* up' >/dev/null 2>&1; then say "the runner is already running"; exit 0; fi
+if pgrep -f 'aom-runner.* up' >/dev/null 2>&1; then say "the Guildwise app is already running"; exit 0; fi
 export GUILDWISE_SERVER="\${SERVER}"
 nohup "\${ROOT}/current/aom-runner" up --server "\${SERVER}" --name "Codespace \${CODESPACE_NAME:-workstation}" >>"\${LOG}" 2>&1 &
-say "runner started (log: \${LOG})"
+say "the Guildwise app started (log: \${LOG})"
 `;
 }

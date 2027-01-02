@@ -540,9 +540,9 @@ export async function applyIntegrationResult(
   if (!s?.action) return;
   const parsed = IntegrationRunResultSchema.safeParse(result);
   const failure = !ok
-    ? (error ?? 'the workstation could not poll')
+    ? (error ?? 'the computer could not poll')
     : !parsed.success
-      ? 'the workstation answered something unexpected'
+      ? 'the computer answered something unexpected'
       : !parsed.data.ok
         ? (parsed.data.error ?? 'the poll failed')
         : null;

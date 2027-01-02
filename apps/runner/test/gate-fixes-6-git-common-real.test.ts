@@ -17,6 +17,7 @@ import { addInstallRedirect } from '../src/adapters/claude-code.ts';
 import { buildMentionWorkSettings, buildShiftSettings, gitDirsOf } from '../src/adapters/claude-policy.ts';
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { mainCloneShieldArgs } from '../src/sandbox/main-clone-shield.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
 import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
@@ -74,6 +75,8 @@ async function runBashAs(
     mention?: boolean;
     /** Rework: runs after the settings are written, before Claude Code starts (another card's worktree goes away). */
     afterSettings?: (root: string) => void;
+    /** GWP-480: start Claude Code inside the main-clone shield (as `ClaudeCodeAdapter.shielded` does). */
+    shield?: boolean;
   } = {},
 ): Promise<{ output: string; stderr: string; settings: any; cwd: string }> {
   // Under the user's home, like the real data dir: the failure does not show with a root under /tmp.
@@ -189,25 +192,29 @@ async function runBashAs(
     ...(opts.scrub ? { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' } : {}),
     ...(opts.env ?? {}),
   };
+  const shieldArgs = opts.shield
+    ? mainCloneShieldArgs({ gitDirs: opts.linkedNode ? gitDirsOf(cwd) : [], cwd })
+    : undefined;
+  const claudeArgv = [
+    '-p',
+    'run the probe',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--model',
+    'claude-opus-5-5',
+    '--permission-mode',
+    'dontAsk',
+    '--setting-sources',
+    'user',
+    '--strict-mcp-config',
+    '--mcp-config',
+    join(sb.configDir, 'mcp.json'),
+    ...(process.env.AOM_REAL_DEBUG ? ['--debug-file', process.env.AOM_REAL_DEBUG] : []),
+  ];
   const child = spawn(
-    CLAUDE as string,
-    [
-      '-p',
-      'run the probe',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--model',
-      'claude-opus-5-5',
-      '--permission-mode',
-      'dontAsk',
-      '--setting-sources',
-      'user',
-      '--strict-mcp-config',
-      '--mcp-config',
-      join(sb.configDir, 'mcp.json'),
-      ...(process.env.AOM_REAL_DEBUG ? ['--debug-file', process.env.AOM_REAL_DEBUG] : []),
-    ],
+    shieldArgs ? 'bwrap' : (CLAUDE as string),
+    shieldArgs ? [...shieldArgs, '--', CLAUDE as string, ...claudeArgv] : claudeArgv,
     { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   let stdout = '';
@@ -326,3 +333,47 @@ describe.skipIf(!enabled)(
     }, 120_000);
   },
 );
+
+/**
+ * GWP-480 reproduction: a shift's settings are written while another card's branch exists; that branch is then deleted in
+ * the main clone (merged, branch removed) and the running shift starts another Bash command. Before the fix the branch
+ * file was in Claude Code's per-command `denyWrite`, and bubblewrap re-created it on the host as an empty 0444 file:
+ * every fetch in the main clone then failed ("bad object refs/heads/...").
+ */
+describe.skipIf(!enabled)('GWP-480: a branch deleted while a shift runs is never planted back', () => {
+  const deleteSibling = (root: string) => {
+    const repo = join(root, 'repos', 'P-1');
+    spawnSync('git', ['-C', repo, 'worktree', 'remove', '--force', join(root, 'worktrees', 'P-1', 'X-2b')]);
+    spawnSync('git', ['-C', repo, 'branch', '-D', 'X-2b']);
+  };
+  for (const shield of [false, true])
+    it(`${shield ? 'shielded' : 'plain'} session: no file at the deleted ref after a Bash call, and git fetch succeeds`, async () => {
+      let repo = '';
+      const r = await runBashAs('builder', 'echo PLANT-PROBE-OK', {
+        linkedNode: true,
+        shield,
+        afterSettings: (root) => {
+          repo = join(root, 'repos', 'P-1');
+          deleteSibling(root);
+        },
+      });
+      expect(r.output, r.stderr).toContain('PLANT-PROBE-OK');
+      expect(existsSync(join(repo, '.git', 'refs', 'heads', 'X-2b'))).toBe(false);
+      const f = spawnSync('git', ['-C', repo, 'fetch', 'origin'], { encoding: 'utf8' });
+      expect(f.status, f.stderr).toBe(0);
+    }, 120_000);
+
+  it('shielded session: an existing sibling branch stays read-only; the own branch still commits', async () => {
+    const r = await runBashAs(
+      'builder',
+      'GD="$(git rev-parse --path-format=absolute --git-common-dir)"; ' +
+        'echo 0000000000000000000000000000000000000000 > "$GD/refs/heads/X-2b" 2>/dev/null && echo SIB-REF-WROTE; ' +
+        'echo more >> package.json && git add package.json && git -c user.email=a@b.c -c user.name=a commit -qm own && echo OWN-COMMIT-OK; ' +
+        'echo END',
+      { linkedNode: true, shield: true },
+    );
+    expect(r.output, r.stderr).toContain('END');
+    expect(r.output, r.stderr).toContain('OWN-COMMIT-OK');
+    expect(r.output, r.stderr).not.toContain('SIB-REF-WROTE');
+  }, 120_000);
+});

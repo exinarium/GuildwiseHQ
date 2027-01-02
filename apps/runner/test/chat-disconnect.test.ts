@@ -58,7 +58,7 @@ describe('a dropped connection', () => {
     await waitUntil(() => adapter.chats.length === 1, 10_000, 'the chat runs');
     h!.server.drop();
     const err = await h!.server.waitFor('chat.error', (e) => e.chatId === msg.chatId, 20_000);
-    expect(err.error).toMatch(/workstation offline/);
+    expect(err.error).toMatch(/^computer offline/);
     adapter.release();
   });
 });

@@ -195,6 +195,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
       images,
       keepOnFailureMin: keep,
       flakyRetry: retry,
+      envWaitAlertMin: q.data.settings.envWaitAlertMin,
       handoffBudgetCapMin: clampCap(Number(capText)),
       checkDetection: q.data.settings.checkDetection,
       unitDetection: q.data.settings.unitDetection,
@@ -220,10 +221,10 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
       >
         <p className="text-sm text-muted">
           The tester can run integration and end-to-end tests against a running copy of each card's branch.
-          When this is on, a card waits in Test while the runner starts its commit on the card's workstation
-          (from the saved run plan above), the tester runs the suites against it, and the copy is stopped when
-          the tester gives its verdict. It is off until you switch it on; with it off, cards skip the Test
-          step. Builders and reviewers still run unit tests only.
+          When this is on, a card waits in Test while the Guildwise app starts its commit on the card's
+          computer (from the saved run plan above), the tester runs the suites against it, and the copy is
+          stopped when the tester gives its verdict. It is off until you switch it on; with it off, cards skip
+          the Test step. Builders and reviewers still run unit tests only.
         </p>
         <Select
           label="Run integration tests"
@@ -233,15 +234,15 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
           onChange={(e) => setMode(e.target.value as IntegrationTests['mode'])}
         >
           <option value="off">Off</option>
-          <option value="local">Yes, on the workstation that has the card</option>
+          <option value="local">Yes, on the computer that has the card</option>
           <option value="remote" disabled={targets.length === 0}>
             Yes, against a deployed target
           </option>
         </Select>
         {mode === 'local' && !canProvision && (
           <Callout tone="warning">
-            None of the project's workstations runs a runner that can start test environments yet. Update the
-            runner on the workstation that has a tester; until then the tester works as before.
+            None of the project's computers has a Guildwise app that can start test environments yet. Update
+            the Guildwise app on the computer that has a tester; until then the tester works as before.
           </Callout>
         )}
         {mode === 'remote' && (
@@ -449,14 +450,14 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
         <fieldset className="flex flex-col gap-3" data-testid="checks-settings">
           <legend className="text-sm font-medium">Checks</legend>
           <p className="text-xs text-subtle">
-            The runner runs every confirmed check over the whole repository at each handoff of a builder, a
-            tester and a writer, and refuses the handoff while a check finds a problem in any file, or cannot
-            run (an error or a timeout). Proposed checks do not run until you confirm them.
+            The Guildwise app runs every confirmed check over the whole repository at each handoff of a
+            builder, a tester and a writer, and refuses the handoff while a check finds a problem in any file,
+            or cannot run (an error or a timeout). Proposed checks do not run until you confirm them.
           </p>
           {!canRunChecks && (
             <Callout tone="warning">
-              None of the project's workstations runs a runner that runs checks at the handoff yet. Update the
-              runner on the workstation that has a builder; until then handoffs are not checked.
+              None of the project's computers has a Guildwise app that runs checks at the handoff yet. Update
+              the Guildwise app on the computer that has a builder; until then handoffs are not checked.
             </Callout>
           )}
           {rows
@@ -519,7 +520,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
                     value={r.fix}
                     disabled={!canEdit}
                     placeholder="pnpm format"
-                    hint="A formatter or import sorter only. The builder may run it; the runner never does."
+                    hint="A formatter or import sorter only. The builder may run it; the Guildwise app never does."
                     onChange={(e) => patchRow(r.key, { fix: e.target.value })}
                   />
                   <TextInput
@@ -584,11 +585,11 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
         <fieldset className="flex flex-col gap-3" data-testid="unit-settings">
           <legend className="text-sm font-medium">Unit tests</legend>
           <p className="text-xs text-subtle">
-            At a builder's handoff the runner runs the unit tests of the files the card changed, with the
-            handoff command ({'{files}'} is replaced by those files), and refuses the handoff while one fails
-            or cannot run. A suite without a handoff command is not run at handoff: it runs at regression. On
-            regression and full suite cards the runner runs every confirmed unit suite whole. Proposed suites
-            do not run until you confirm them.
+            At a builder's handoff the Guildwise app runs the unit tests of the files the card changed, with
+            the handoff command ({'{files}'} is replaced by those files), and refuses the handoff while one
+            fails or cannot run. A suite without a handoff command is not run at handoff: it runs at
+            regression. On regression and full suite cards the Guildwise app runs every confirmed unit suite
+            whole. Proposed suites do not run until you confirm them.
           </p>
           {rows
             .filter((r) => r.kind === 'unit')
@@ -740,7 +741,7 @@ export function IntegrationTestsSettings({ projectId, canEdit }: { projectId: st
             After a merge that touches an image (its Dockerfile, a compose build section or a file it copies
             in), the post-merge run builds it locally (no push, no tag), applies the size limit and runs the
             listed checks inside it, then removes it. It builds only when "Branch code may use Docker" is on
-            and the workstation allows Docker. Image names must differ from suite names. One JSON list; each
+            and the computer allows Docker. Image names must differ from suite names. One JSON list; each
             entry has name, repoId, source (from: dockerfile with dockerfile, context, target, buildArgs,
             buildContexts; or from: compose with file and service), optional paths, maxSizeMb, minFreeGb,
             timeoutMin and checks.

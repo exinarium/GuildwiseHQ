@@ -22,6 +22,7 @@ import {
 } from '@aom/shared';
 import { orgRoleOf } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
+import { involvementSwitch } from '../ceo/involvement.ts';
 import { enqueueWake } from '../ceo/wakes.ts';
 import { projectScope, runnerActor, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
@@ -76,10 +77,15 @@ const COMMIT_NOT_ALLOWED =
 export const DEPLOY_RELEASE_SUBKIND = 'deploy_release';
 
 export interface DeployRequester extends DeployActor {
-  provenance?: 'owner' | 'order' | 'wake' | 'session' | 'trigger';
+  provenance?: 'owner' | 'order' | 'wake' | 'session' | 'trigger' | 'api_key';
   untrusted?: boolean;
   turnId?: string | undefined;
   wakeBatchId?: string | undefined;
+  /**
+   * Set by Ada's `release-test`: the owner handed test releases to her (switch "Release to test"). The server checks the
+   * switch again before it counts, and it never counts for production or a live environment.
+   */
+  involvement?: 'release_test' | undefined;
 }
 
 export interface RequestDeployInput {
@@ -119,6 +125,11 @@ export interface RequestDeployInput {
   ciRecheck?: boolean | undefined;
   /** The commit a preview showed. When the default now resolves to another commit the request is refused (409 `commit_moved`). */
   expectCommit?: string | undefined;
+  /**
+   * Server-internal (the dry run of a recipe written by hand): the recipe version the person looked at. When the version this
+   * request would run is another one, it is refused (409 `recipe_changed`), checked inside the request lock.
+   */
+  expectHash?: string | undefined;
 }
 
 export interface DeployRunOutcome {
@@ -138,7 +149,9 @@ export interface RequestDeployResult {
 }
 
 const actorEvent = (a: DeployActor) =>
-  a.kind === 'owner' || a.kind === 'admin' ? userActor(a.id as string) : SYSTEM_ACTOR;
+  a.kind === 'owner' || a.kind === 'admin' || (a.kind === 'operator' && a.id)
+    ? userActor(a.id as string)
+    : SYSTEM_ACTOR;
 
 const originOf = (r: DeployRequester) => ({
   ...(r.provenance ? { provenance: r.provenance } : {}),
@@ -155,7 +168,7 @@ const actorOnly = (r: DeployRequester): DeployActor => ({
 
 /** R9 (audit F4): a deploy runs only on a workstation whose user switched the organization on. */
 const NOT_SERVING =
-  'the workstation that deploys this place does not work for this organization: its owner switches it on under Works for on the Workstations page';
+  'the computer that deploys this place does not work for this organization: its owner switches it on under Works for on the Computers page';
 
 /** Where a target's deploy runs: the local vault's workstation, the remote target's, else a connected one that can read the vault. */
 export async function deployWorkstation(
@@ -170,12 +183,12 @@ export async function deployWorkstation(
   if (vault.storage === 'local') {
     if (target.workstation_id && target.workstation_id !== vault.workstationId)
       return {
-        error: `the recipe is in a local vault on another workstation than ${target.name}: give the project a git vault, or deploy from that workstation`,
+        error: `the recipe is in a local vault on another computer than ${target.name}: give the project a git vault, or deploy from that computer`,
       };
     const w = await one<{ id: string }>(db, `SELECT id FROM workstations WHERE id=$1 AND status='active'`, [
       vault.workstationId,
     ]);
-    if (!w) return { error: 'the workstation that holds the local vault is gone' };
+    if (!w) return { error: 'the computer that holds the local vault is gone' };
     return (await workstationServesOrg(db, w.id, project.org_id)) ? w : { error: NOT_SERVING };
   }
   if (target.workstation_id) {
@@ -186,7 +199,7 @@ export async function deployWorkstation(
     return (await workstationServesOrg(db, w.id, project.org_id)) ? w : { error: NOT_SERVING };
   }
   const id = await workstationForVault(db, project.id, vault, project.org_id);
-  return id ? { id } : { error: 'no workstation of the project can deploy' };
+  return id ? { id } : { error: 'no computer of the project can deploy' };
 }
 
 async function lacksCapability(db: Queryable, workstationId: string): Promise<boolean> {
@@ -328,7 +341,7 @@ export async function resolveDeployCommit(
     }
     return hit;
   };
-  const ws = a.workstationName ? `the workstation ${a.workstationName}` : 'the workstation';
+  const ws = a.workstationName ? `the computer ${a.workstationName}` : 'the computer';
   const fail = (
     ans: Exclude<ProbeAnswer, { kind: 'commit' }>,
     what: string,
@@ -340,7 +353,9 @@ export async function resolveDeployCommit(
           `${ws} that deploys ${a.envName} is offline, so ${what} could not be read; nothing was deployed`,
         );
       case 'outdated':
-        return unresolved(`the runner on ${ws} is too old to read the branch: update it, or name a commit`);
+        return unresolved(
+          `the Guildwise app on ${ws} is too old to read the branch: update it, or name a commit`,
+        );
       case 'timeout':
         return unresolved(`${ws} did not answer in time, so ${what} could not be read; nothing was deployed`);
       case 'failed':
@@ -449,6 +464,7 @@ export function releaseDecision(
   env: Pick<RecipeEnv, 'releasedBy'>,
   requester: DeployRequester,
   production: boolean,
+  live = false,
 ): { release: true; by: DeployActor } | { release: false; waitingFor: 'owner' | 'ceo' } {
   const by = actorOnly(requester);
   if (requester.kind === 'owner' || requester.kind === 'admin') return { release: true, by };
@@ -464,6 +480,15 @@ export function releaseDecision(
     if (requester.kind === 'ceo' && !(production && requester.untrusted)) return { release: true, by };
     return { release: false, waitingFor: requester.kind === 'ceo' ? 'owner' : 'ceo' };
   }
+  // The owner handed test releases to Ada: never production, never a live environment, never an untrusted wake.
+  if (
+    requester.kind === 'ceo' &&
+    requester.involvement === 'release_test' &&
+    !production &&
+    !live &&
+    !requester.untrusted
+  )
+    return { release: true, by };
   return { release: false, waitingFor: 'owner' };
 }
 
@@ -481,6 +506,7 @@ const refusedEvent = (
     trigger: string;
     requester: DeployRequester;
     trial: boolean;
+    dryRun: boolean;
     releasedBy: 'owner' | 'ceo' | 'auto';
     phaseFollowupId?: string | undefined;
     commitSource?: DeployRunCommitSource;
@@ -508,6 +534,7 @@ const refusedEvent = (
         requestedBy: actorOnly(req.requester),
         origin: originOf(req.requester),
         trial: req.trial,
+        dryRun: req.dryRun,
         releasedBy: req.releasedBy,
         ...(req.phaseFollowupId ? { phaseFollowupId: req.phaseFollowupId } : {}),
         ...(req.commitSource ? { commitSource: req.commitSource } : {}),
@@ -526,7 +553,7 @@ async function refuseAll(
   input: RequestDeployInput,
   reason: string,
   detail: string,
-  extra: { recipeId?: string | null; hash?: string } = {},
+  extra: { recipeId?: string | null; hash?: string; dryRun?: boolean } = {},
 ): Promise<RequestDeployResult> {
   const runId = randomUUID();
   await ctx.store.append([
@@ -544,6 +571,7 @@ async function refuseAll(
         trigger: input.trigger,
         requester: input.requester,
         trial: input.trial === true,
+        dryRun: extra.dryRun ?? (input.trial === true && input.dryRun === true),
         releasedBy: 'owner',
         phaseFollowupId: input.phaseFollowupId,
       },
@@ -553,6 +581,30 @@ async function refuseAll(
     runs: [{ runId, target: '', status: 'refused', refusal: reason, detail }],
     message: `Refused (${reason}): ${detail}`,
   };
+}
+
+/**
+ * For an API key's test deploy, before anything is written: does this environment exist, and would any of its targets
+ * be production? Conservative on purpose: it reads the approved AND the observed recipe and ignores removed or standby
+ * marks, so a newer recipe cannot switch a target under the key. `known` is null when there is no recipe at all.
+ */
+export async function envProductionCheck(
+  db: Queryable,
+  projectId: string,
+  envName: string,
+): Promise<{ known: boolean | null; production: boolean }> {
+  const row = await loadRecipeRow(db, projectId);
+  const recipes = [row?.approved_parsed, row?.parsed].filter(Boolean) as Recipe[];
+  if (recipes.length === 0) return { known: null, production: false };
+  const envs = recipes.flatMap((r) => r.environments.filter((e) => e.name === envName));
+  const targets = envs.flatMap((e) => e.targets);
+  if (targets.length === 0) return { known: envs.length > 0, production: false };
+  const hit = await one(
+    db,
+    `SELECT 1 AS x FROM deploy_targets WHERE project_id=$1 AND production AND lower(name) = ANY($2::text[]) LIMIT 1`,
+    [projectId, targets.map((t) => t.toLowerCase())],
+  );
+  return { known: true, production: !!hit };
 }
 
 /** Requests for one project and environment run one after the other, so a double click cannot start two runs. */
@@ -651,6 +703,13 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     hash = recipeRow.approved_hash;
     vaultCommit = recipeRow.approved_commit ?? null;
   }
+  if (input.expectHash && hash !== input.expectHash)
+    throw new HttpError(
+      409,
+      'recipe_changed',
+      'the recipe changed since you looked at it: review the new version',
+      { expected: input.expectHash, current: hash },
+    );
   const env = recipe?.environments.find((e) => e.name === input.env);
   if (!recipe || !env)
     return refuseAll(
@@ -659,7 +718,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       input,
       'unknown_env',
       `the recipe has no environment ${input.env} (it has ${recipe?.environments.map((e) => e.name).join(', ') ?? 'none'})`,
-      { recipeId: recipeRow.id, hash },
+      { recipeId: recipeRow.id, hash, dryRun: dryRun || (trial && input.dryRun === true) },
     );
   if (input.trigger !== 'request' && !env.triggers.includes(input.trigger as Trigger))
     return refuseAll(
@@ -671,11 +730,16 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       {
         recipeId: recipeRow.id,
         hash,
+        dryRun: dryRun || (trial && input.dryRun === true),
       },
     );
   const vault = await projectVault(ctx.pool, project.id);
   if (!vault)
-    return refuseAll(ctx, project, input, 'no_vault', NO_PROJECT_VAULT, { recipeId: recipeRow.id, hash });
+    return refuseAll(ctx, project, input, 'no_vault', NO_PROJECT_VAULT, {
+      recipeId: recipeRow.id,
+      hash,
+      dryRun: dryRun || (trial && input.dryRun === true),
+    });
   // an environment that is being moved to a new server is not deployed meanwhile (the move copies a version, then switches)
   const moving = await one(
     ctx.pool,
@@ -689,7 +753,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       input,
       'move_in_progress',
       `${env.name} is being moved to a new server: deploys wait until the move is finished or given up`,
-      { recipeId: recipeRow.id, hash },
+      { recipeId: recipeRow.id, hash, dryRun: dryRun || (trial && input.dryRun === true) },
     );
 
   const targetRows = await rows(
@@ -711,8 +775,17 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       {
         recipeId: recipeRow.id,
         hash,
+        dryRun: dryRun || (trial && input.dryRun === true),
       },
     );
+
+  // An API key never deploys to production (API-1 5.1), on every path that carries its requester (CI re-checks too).
+  if (input.requester.kind === 'operator' && chosen.some((t) => !('missing' in t) && t.production))
+    return refuseAll(ctx, project, input, 'never_by_key', 'an API key never deploys to a production place', {
+      recipeId: recipeRow.id,
+      hash,
+      dryRun: dryRun || (trial && input.dryRun === true),
+    });
 
   const repoRow = await envRepo(ctx.pool, project.id, env.repo);
   const live =
@@ -723,6 +796,12 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   const commands: Array<{ ws: string; payload: DeployExecPayload }> = [];
   let wakeCeo: { runId: string; target: string } | null = null;
   let notice: { runId: string; target: string } | null = null;
+  // The owner-only floor of the ready notice: any target that is production, or an environment in the live role.
+  let ownerOnlyRelease = live;
+  const releaseByInvolvement =
+    input.requester.kind === 'ceo' &&
+    input.requester.involvement === 'release_test' &&
+    (await involvementSwitch(ctx.pool, project.org_id, 'release_test')) === 'ada';
   const events: AppendInput[] = [];
   const ciHolds: Array<Parameters<typeof afterCiHold>[1]> = [];
   let ciSettled = false;
@@ -731,6 +810,9 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     const runId = randomUUID();
     const targetName = 'missing' in t ? t.missing : t.name;
     const production = !('missing' in t) && !!t.production;
+    // Trials of an unapproved recipe never touch production: only a dry run (AOM_DEPLOY_DRY_RUN=1) may.
+    if (production) ownerOnlyRelease = true;
+    const runDry = dryRun || (trial && (production || input.dryRun === true));
     const base = {
       recipeId: recipeRow.id as string,
       targetId: 'missing' in t ? null : (t.id as string),
@@ -739,6 +821,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       trigger: input.rollback ? 'rollback' : input.trigger,
       requester: input.requester,
       trial,
+      dryRun: runDry,
       releasedBy: env.releasedBy,
       phaseFollowupId: input.phaseFollowupId,
     };
@@ -771,8 +854,6 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       refuse('unknown_target', `the deploy target ${targetName} does not exist in ${project.key}`);
       continue;
     }
-    // Trials of an unapproved recipe never touch production: only a dry run (AOM_DEPLOY_DRY_RUN=1) may.
-    const runDry = dryRun || (trial && (production || input.dryRun === true));
     if (runDry) dryRuns = true;
     // Where the deploy runs comes first: the commit is read there (the workstation holds the clone).
     const ws = await deployWorkstation(ctx.pool, project, vault, t);
@@ -781,7 +862,11 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
       continue;
     }
     if (await lacksCapability(ctx.pool, ws.id)) {
-      refuse('runner_outdated', 'the workstation runner does not support recipe deploys yet: update it', []);
+      refuse(
+        'runner_outdated',
+        'the Guildwise app on that computer does not support recipe deploys yet: update it',
+        [],
+      );
       continue;
     }
     // An older runner counts delivery/ci/ into the recipe hash: it would refuse the deploy with a confusing mismatch.
@@ -941,7 +1026,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     if (!runDry && !ciWait) {
       const g = await signingGate(ctx.pool, project.id, t, commit);
       if (g.required && 'refusal' in g) {
-        refuse(RUNNER_SIGNATURE_REQUIRED, g.refusal, [`a signed runner for ${targetName}`], commit);
+        refuse(RUNNER_SIGNATURE_REQUIRED, g.refusal, [`a signed Guildwise app for ${targetName}`], commit);
         continue;
       }
       if (g.required) signing = g.signing;
@@ -961,7 +1046,12 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
     }
     const decision = trial
       ? ({ release: true, by: actorOnly(input.requester) } as const)
-      : releaseDecision(env, input.requester, production);
+      : releaseDecision(
+          env,
+          { ...input.requester, involvement: releaseByInvolvement ? 'release_test' : undefined },
+          production,
+          live,
+        );
     // A held run (release queue or CI) with the same recipe and commit is the one to go on with: the commit that
     // passed CI is the commit that deploys.
     const reuse =
@@ -1161,7 +1251,13 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
         subjectKey: noticeSubject,
         title: `${project.key}: ${env.name} is ready to release`,
         body: `${waiting.map((w) => w.target).join(', ')} can be released. Open Deploys and press Release${waiting.length > 1 ? ' for the servers you want' : ''}. The gate holds and the recipe is approved; nothing runs until someone releases it.`,
-        data: { projectId: project.id, env: env.name, runIds: waiting.map((w) => w.runId) },
+        data: {
+          projectId: project.id,
+          env: env.name,
+          runIds: waiting.map((w) => w.runId),
+          ownerOnly: ownerOnlyRelease,
+          production: ownerOnlyRelease,
+        },
         pinned: true,
       });
     if (wakeCeo)
@@ -1193,7 +1289,7 @@ async function requestDeployRunNow(ctx: Ctx, input: RequestDeployInput): Promise
   const parts: string[] = [];
   if (queued.length)
     parts.push(
-      `${env.name} on ${queued.map((q) => q.target).join(', ')} was released${trial ? ' as a trial' : ''}${dryRuns ? ' (dry run)' : ''}: the workstation runs the recipe, outside any model.`,
+      `${env.name} on ${queued.map((q) => q.target).join(', ')} was released${trial ? ' as a trial' : ''}${dryRuns ? ' (dry run)' : ''}: the computer runs the recipe step by step, and no AI model takes part.`,
     );
   if (waiting.length) {
     const who = waiting[0]?.waitingFor === 'ceo' ? 'the CEO' : 'the Owner or an Admin';
@@ -1301,14 +1397,37 @@ export async function resolveEnvDeployTarget(ctx: Ctx, projectId: string, q: Dep
 
 export async function listDeployRuns(
   db: Queryable,
-  filter: { orgId: string; projectId?: string; status?: string[]; limit?: number },
+  filter: {
+    orgId: string;
+    projectId?: string;
+    status?: string[];
+    limit?: number;
+    /** The public API's keyset page: only this environment, and only runs after this one. */
+    env?: string;
+    afterId?: string | null;
+    /** Only these runs. */
+    ids?: string[];
+  },
 ): Promise<Row[]> {
   return rows(
     db,
-    `SELECT r.*, p.key AS project_key, p.name AS project_name FROM deploy_runs r JOIN projects p ON p.id = r.project_id
+    `SELECT r.*, p.key AS project_key, p.name AS project_name, t.production AS target_production
+       FROM deploy_runs r JOIN projects p ON p.id = r.project_id
+       LEFT JOIN deploy_targets t ON t.id = r.target_id
       WHERE r.org_id=$1 AND ($2::uuid IS NULL OR r.project_id=$2) AND ($3::text[] IS NULL OR r.status = ANY($3))
+        AND ($5::text IS NULL OR r.env = $5)
+        AND ($6::uuid IS NULL OR (r.created_at, r.id) < (SELECT x.created_at, x.id FROM deploy_runs x WHERE x.id=$6 AND x.org_id=$1))
+        AND ($7::uuid[] IS NULL OR r.id = ANY($7::uuid[]))
       ORDER BY r.created_at DESC, r.id DESC LIMIT $4`,
-    [filter.orgId, filter.projectId ?? null, filter.status ?? null, filter.limit ?? 100],
+    [
+      filter.orgId,
+      filter.projectId ?? null,
+      filter.status ?? null,
+      filter.limit ?? 100,
+      filter.env ?? null,
+      filter.afterId ?? null,
+      filter.ids ?? null,
+    ],
   );
 }
 
@@ -1457,7 +1576,7 @@ export async function applyDeployResult(
     ? parsed.data
     : {
         outcome: 'failed' as const,
-        summary: error ?? 'the workstation did not answer in a form the server understands',
+        summary: error ?? 'the computer did not answer in a form the server understands',
         logTail: '',
         durationMs: 0,
       };
@@ -1509,7 +1628,7 @@ export async function applyDeployResult(
       subkind: 'deploy_secret',
       subjectKey: `deploy_secret:${run.project_id}:${r.refused}`,
       title: `${project?.key}: ${run.env} needs the secret ${r.refused.slice('missing_secret:'.length)}`,
-      body: `The deploy was refused because the workstation does not hold ${r.refused.slice('missing_secret:'.length)}. Set it in Project settings, Delivery (the value is encrypted in your browser for the runner and never reaches Guildwise).`,
+      body: `The deploy was refused because the computer does not hold ${r.refused.slice('missing_secret:'.length)}. Set it in Project settings, Delivery (the value is encrypted in your browser for the Guildwise app and never reaches the Guildwise server).`,
     }).catch(() => undefined);
   // A changed or removed own deploy script: nothing ran, and an after-merge test site would fail on every merge unseen.
   const ownRefusal =

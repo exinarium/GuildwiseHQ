@@ -4,8 +4,10 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { ToastProvider } from '../components/ui.tsx';
 import { DeskItem } from '../pages/Desk.tsx';
+import { meFor } from './ceo-fixtures.tsx';
 
 // Owner report: HR standing-order proposals could not be dismissed (phone) and did not reach the ledger. The proposal
 // offers Approve, Reject and Dismiss on both layouts, Dismiss closes it, and a refused approval says why.
@@ -61,6 +63,8 @@ const proposal = (over: Partial<DeskItemDto> = {}): DeskItemDto =>
 
 function renderItem(i: DeskItemDto) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // The signed-in user is known, so the CEO's name needs no extra request in the counted calls.
+  qc.setQueryData(meKey, meFor('owner'));
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>

@@ -33,7 +33,7 @@ export async function setTargetSecret(
       workstationId,
       user.id,
     ]);
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     if (!((target.secret_names ?? []) as string[]).includes(body.name))
       throw unprocessable(
         'unknown_secret_name',
@@ -43,7 +43,7 @@ export async function setTargetSecret(
     if (!k || k.key_id !== body.keyId)
       throw conflict(
         'sudo_key_changed',
-        "the runner's key changed: reload the page and enter the value again",
+        "the Guildwise app's key changed: reload the page and enter the value again",
       );
     // One value per name is pending at a time.
     await exec(

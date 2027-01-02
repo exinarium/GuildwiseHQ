@@ -461,7 +461,7 @@ export async function skillRpc(
   /** Set for an agent whose pack-scripts gate is on: asked before a pack's script file is handed out. */
   scriptGate?: PackScriptGate,
 ): Promise<IpcRpcResponse> {
-  if (!registry) return { ok: false, error: 'the capability registry is not available on this workstation' };
+  if (!registry) return { ok: false, error: 'the capability registry is not available on this computer' };
   if (method === 'skill.list')
     return {
       ok: true,

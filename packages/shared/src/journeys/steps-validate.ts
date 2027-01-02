@@ -5,6 +5,10 @@ import type { JourneyIssue } from './validate.ts';
 export interface WaitValidateOptions {
   /** Ids of published forms. Omitted: not checked. */
   publishedFormIds?: ReadonlySet<string> | readonly string[];
+  /** Can this server send a message to a person outside, and has the organization a verified reply address? */
+  outboundMail?: { ready: boolean; replyAddress: boolean };
+  /** The fields of the published forms that send steps name (form id → fields). Omitted: not checked. */
+  formFields?: Readonly<Record<string, ReadonlyArray<{ id: string; type: string }>>>;
 }
 
 const has = (s: ReadonlySet<string> | readonly string[], k: string): boolean =>
@@ -20,6 +24,8 @@ export function allowedOn(kind: JourneyStep['kind']): readonly string[] {
     case 'gate':
       return ['approved', 'rejected', 'done', 'cancelled', 'any'];
     case 'webhook_call':
+    case 'pr_review':
+    case 'send_message':
       return ['done', 'failed', 'cancelled', 'any'];
   }
 }
@@ -125,7 +131,7 @@ export function validateJourneyWaitsAndGates(
           s.id,
         );
       if (!s.workstationId)
-        err('no_workstation', `Step "${s.label}" needs the workstation that sends it.`, s.id);
+        err('no_workstation', `Step "${s.label}" needs the computer that sends it.`, s.id);
       for (const t of unknownBodyTokens(s.body))
         err('unknown_token', `Step "${s.label}": {${t}} is not a known value.`, s.id);
       if (!leaving.some((h) => h.on === 'done' || h.on === 'any') && leaving.length > 0)
@@ -137,6 +143,86 @@ export function validateJourneyWaitsAndGates(
           stepId: s.id,
         });
     }
+  }
+
+  // Review on GitHub: a branch needs its repository and branch; the previous card needs a workflow step before it.
+  for (const s of def.steps) {
+    if (s.kind !== 'pr_review') continue;
+    const leaving = def.handoffs.filter((h) => h.from === s.id);
+    if (s.source.from === 'branch') {
+      if (!s.source.repoId) err('no_repo', `Step "${s.label}" needs the repository to review.`, s.id);
+      if (!s.source.branch)
+        err('no_branch', `Step "${s.label}" needs the branch whose merge it reviews.`, s.id);
+    } else if (!workflowBefore(def, s.id)) {
+      err(
+        'no_previous_card',
+        `Step "${s.label}" reviews the change of the previous card: put a workflow step before it.`,
+        s.id,
+      );
+    }
+    if (!leaving.some((h) => h.on === 'done' || h.on === 'any') && leaving.length > 0)
+      err('no_done_handoff', `Step "${s.label}" needs a handoff for when the review was posted.`, s.id);
+    if (!leaving.some((h) => h.on === 'failed' || h.on === 'cancelled' || h.on === 'any'))
+      warnings.push({
+        code: 'no_failed_handoff',
+        message: `Step "${s.label}" has no handoff for a review that could not run or post: the journey would stop there.`,
+        stepId: s.id,
+      });
+  }
+
+  for (const s of def.steps) {
+    if (s.kind !== 'send_message') continue;
+    const leaving = def.handoffs.filter((h) => h.from === s.id);
+    if (!s.formId) err('no_form', `Step "${s.label}" needs the form whose e-mail field it writes to.`, s.id);
+    else if (opts.publishedFormIds && !has(opts.publishedFormIds, s.formId))
+      warnings.push({
+        code: 'form_not_published',
+        message: `The form of step "${s.label}" is not published.`,
+        stepId: s.id,
+      });
+    if (!s.emailField)
+      err('no_email_field', `Step "${s.label}" needs the e-mail field of the form to send to.`, s.id);
+    const fields = s.formId ? opts.formFields?.[s.formId] : undefined;
+    if (fields) {
+      const byId = new Map(fields.map((f) => [f.id, f.type] as const));
+      if (s.emailField && byId.get(s.emailField) !== 'email')
+        err(
+          'email_field_invalid',
+          `Step "${s.label}": the field to send to is not an e-mail field of the form.`,
+          s.id,
+        );
+      for (const f of s.fields) {
+        const t = byId.get(f);
+        if (!t || t === 'file' || t === 'long_text')
+          err(
+            'field_invalid',
+            `Step "${s.label}": the answer "${f}" is not a short answer of the form.`,
+            s.id,
+          );
+      }
+    }
+    if (!s.subject.trim()) err('no_subject', `Step "${s.label}" needs a subject.`, s.id);
+    if (!s.body.trim()) err('no_body', `Step "${s.label}" needs a text.`, s.id);
+    if (opts.outboundMail && !opts.outboundMail.ready)
+      err(
+        'mail_not_configured',
+        `Step "${s.label}": this server cannot send mail to people outside yet. Ask the administrator to set up outbound mail.`,
+        s.id,
+      );
+    if (opts.outboundMail && !opts.outboundMail.replyAddress)
+      err(
+        'no_reply_address',
+        `Step "${s.label}": set and confirm the organization's reply address first, so answers reach you.`,
+        s.id,
+      );
+    if (!leaving.some((h) => h.on === 'done' || h.on === 'any') && leaving.length > 0)
+      err('no_done_handoff', `Step "${s.label}" needs a handoff for when the message went out.`, s.id);
+    if (!leaving.some((h) => h.on === 'failed' || h.on === 'cancelled' || h.on === 'any'))
+      warnings.push({
+        code: 'no_failed_handoff',
+        message: `Step "${s.label}" has no handoff for a message that was not sent: the journey would stop there.`,
+        stepId: s.id,
+      });
   }
 
   // {wait.link} only after a form wait that sends through a webhook step.
@@ -192,4 +278,21 @@ export function serverStepCycle(def: JourneyDefinition): string | null {
   };
   for (const id of server) if (!color.get(id) && !found) visit(id);
   return found;
+}
+
+/** Is there a workflow step from which `stepId` can be reached (walking the handoffs backwards)? */
+function workflowBefore(def: JourneyDefinition, stepId: string): boolean {
+  const kinds = new Map(def.steps.map((s) => [s.id, s.kind] as const));
+  const seen = new Set<string>();
+  const queue = [stepId];
+  while (queue.length) {
+    const cur = queue.pop() as string;
+    for (const h of def.handoffs)
+      if (h.to === cur && !seen.has(h.from)) {
+        if (kinds.get(h.from) === 'workflow') return true;
+        seen.add(h.from);
+        queue.push(h.from);
+      }
+  }
+  return false;
 }

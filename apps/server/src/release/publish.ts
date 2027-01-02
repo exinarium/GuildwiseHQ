@@ -125,7 +125,7 @@ export async function enqueueReleasePublish(tx: Tx, ship: Row, now: Date): Promi
   if (!workstationId) {
     await exec(tx, `UPDATE release_ships SET step_message=$2, publish_checked_at=$3 WHERE id=$1`, [
       ship.id,
-      'Waiting for a workstation with an up-to-date runner and this repository',
+      'Waiting for a computer with an up-to-date Guildwise app and this repository',
       now,
     ]);
     return null;
@@ -193,7 +193,7 @@ export async function planReleasePublish(ctx: Ctx, tx: Tx, shipId: string): Prom
 async function requestReleasePrForShip(ctx: Ctx, tx: Tx, ship: Row): Promise<void> {
   const repo = await one(tx, 'SELECT * FROM project_repos WHERE id=$1', [ship.repo_id]);
   const project = await one(tx, 'SELECT working_branch FROM projects WHERE id=$1', [ship.project_id]);
-  if (!repo || !ship.workstation_id) return;
+  if (!repo || !ship.workstation_id || repo.local_workstation_id) return;
   const head: string = repo.working_branch ?? project?.working_branch;
   if (!head || (repo.main_branch && repo.main_branch === head)) return;
   const requestId = randomUUID();
@@ -290,7 +290,7 @@ export async function applyReleasePublishResult(
 
     if (!ok || !r || r.stage === 'failed') {
       const step = r?.failedStep ?? 'land';
-      const message = (r?.error ?? error ?? 'the workstation could not publish the release').slice(0, 4000);
+      const message = (r?.error ?? error ?? 'the computer could not publish the release').slice(0, 4000);
       // what finished before the failure still counts
       if (r?.land && !ship.merge_sha && r.land.mergeSha)
         await append('ReleaseLanded', {

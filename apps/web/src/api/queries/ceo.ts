@@ -7,9 +7,14 @@ import type {
   CeoSettingsDto,
   CeoStatusDto,
   CeoTaskDtoApi,
+  ChooseFirstInvolvementRequest,
+  ChooseFirstInvolvementResponse,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, del, get, patch, post, put, qs } from '../client.ts';
+
+import { meKey } from './auth.ts';
+import { setupKey } from './setup.ts';
 
 export const ceoKey = ['ceo'] as const;
 
@@ -79,6 +84,8 @@ function useCeoMutation<V, R>(fn: (v: V) => Promise<R>, extra: string[] = []) {
     mutationFn: fn,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ceoKey });
+      // The CEO's name is shown in texts everywhere and comes with `me`: a rename shows at once.
+      void qc.invalidateQueries({ queryKey: meKey });
       for (const key of extra) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
@@ -86,6 +93,9 @@ function useCeoMutation<V, R>(fn: (v: V) => Promise<R>, extra: string[] = []) {
 
 export const usePauseCeo = () =>
   useCeoMutation((v: { reason?: string }) => post('/ceo/pause', v), ['org-chart']);
+/** The owner gives the CEO another name; `me` is refreshed by `useCeoMutation`, so every place that shows it follows at once. */
+export const useRenameCeo = () =>
+  useCeoMutation((v: { name: string }) => put<{ name: string }>('/ceo/name', v), ['hr', 'org-chart']);
 export const useResumeCeo = () => useCeoMutation(() => post('/ceo/resume', {}), ['org-chart']);
 export const useMoveCeo = () =>
   useCeoMutation((v: { workstationId: string; acknowledgeUnsandboxed?: boolean }) =>
@@ -97,14 +107,27 @@ export const useSaveCeoPolicy = () =>
   useCeoMutation((b: { policy: CeoPolicy; confirmDelegation?: boolean; note?: string }) =>
     put<CeoPolicyDto>('/ceo/policy', b),
   );
-export const useResetCeoPolicy = () => useCeoMutation(() => post<CeoPolicyDto>('/ceo/policy/reset', {}));
+/** The Owner's first answer in setup; the hub follows because the setup checklist is refreshed. */
+export const useChooseFirstInvolvement = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (b: ChooseFirstInvolvementRequest) =>
+      post<ChooseFirstInvolvementResponse>('/ceo/involvement/first', b),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ceoKey });
+      void qc.invalidateQueries({ queryKey: setupKey });
+    },
+  });
+};
+export const useResetCeoPolicy = () =>
+  useCeoMutation(() => post<CeoPolicyDto>('/ceo/policy/reset', { confirmDelegation: true }));
 
-/** Undo an action of the CEO; refreshes the desk too. */
+/** Undo an action of the CEO; refreshes the desk too (and the backlog: an undone drop reopens an item). */
 export const useUndoCeoAction = () =>
   useCeoMutation(
     (id: string) =>
       post<{ kind: 'inverse' | 'compensating'; message: string }>(`/ceo/actions/${id}/undo`, {}),
-    ['desk', 'board', 'card', 'agents'],
+    ['desk', 'board', 'card', 'agents', 'backlog'],
   );
 
 export const useAddCeoMemory = () =>
@@ -147,8 +170,9 @@ export const useNewCeoChat = () => {
 /** The server refused a new CEO chat because a turn is running or queued. */
 export const isTurnInFlight = (e: unknown): boolean => e instanceof ApiError && e.code === 'turn_in_flight';
 
-export const TURN_IN_FLIGHT_TEXT =
-  'The CEO is still answering. Wait for the reply, or press Stop, then try again.';
+/** The notice for a 409 `turn_in_flight`, naming the CEO by its name. */
+export const turnInFlightText = (ceoName: string): string =>
+  `${ceoName} is still answering. Wait for the reply, or press Stop, then try again.`;
 
 /**
  * "New chat" from the plus button or the page. The server returns the standing chat itself while it is still empty (no

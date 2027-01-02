@@ -1,8 +1,12 @@
 import { feedMaxItems } from '../cards/fields.ts';
 import type { CheckEvidence } from '../cards/lean-v6.ts';
+import { DEFAULT_CEO_NAME, withCeoName } from '../ceo/ceo-name.ts';
+import { renderCardConsultations } from '../consultations/index.ts';
 import { NO_SIZE_BUDGET, SIZE_UNIT_WORDS } from '../projects/size-verdict.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
+import { guardTestPath, HANDOFF_GUARDS } from '../runs/handoff-guards.ts';
 import { commandForOutcome } from './commands.ts';
+import { renderOwnerNotes, renderThreadMessage, SEE_THREAD_READ, threadMoreLine } from './thread-notes.ts';
 import {
   hasOrgTextBlock,
   ORG_TEXT_NOTICE,
@@ -55,6 +59,10 @@ const section = (title: string, body: string): string | null =>
   body.trim() ? `## ${title}\n${body.trim()}` : null;
 
 type Handoff = ShiftBrief['handoffs'][number];
+
+/** The one fixed sentence in the brief of a card made by a filled-in form. Constant text: no form content. */
+export const FORM_MADE_CARD_NOTE =
+  'This card was made by a filled-in form. The answers of the form are not available to agents: ask the owner for what is needed.';
 
 /** Handoffs kept in full in the prompt; older ones collapse to one line each. */
 export const HANDOFFS_FULL = 4;
@@ -137,7 +145,14 @@ export function renderE2eChanges(brief: ShiftBrief): string {
   return lines.join('\n\n');
 }
 
-export function renderHandoffs(handoffs: Handoff[], opts: { full?: number; budget?: number } = {}): string {
+export function renderHandoffs(
+  handoffs: Handoff[],
+  opts: {
+    full?: number;
+    budget?: number /** Filled with the notes printed in full. */;
+    shownInFull?: string[];
+  } = {},
+): string {
   if (handoffs.length === 0) return '';
   const full = Math.max(1, opts.full ?? HANDOFFS_FULL);
   const budget = opts.budget ?? HANDOFFS_BUDGET;
@@ -168,12 +183,55 @@ export function renderHandoffs(handoffs: Handoff[], opts: { full?: number; budge
     fullFrom.v += 1;
     out = build();
   }
+  let latestCut = false;
   if (out.length > budget) {
     const over = out.length - budget;
     const latest = handoffs[handoffs.length - 1] as Handoff;
-    out = build(Math.max(500, latest.note.trim().length - over - TRUNCATED.length - 1));
+    const max = Math.max(500, latest.note.trim().length - over - TRUNCATED.length - 1);
+    latestCut = latest.note.trim().length > max;
+    out = build(max);
   }
+  opts.shownInFull?.push(
+    ...handoffs
+      .slice(fullFrom.v)
+      .filter((_, i, fulls) => !(latestCut && i === fulls.length - 1))
+      .map((h) => h.note),
+  );
   return out;
+}
+
+const normalizeNote = (s: string): string => s.trim().replace(/\s+/g, ' ');
+
+/**
+ * The thread with each handoff told once: a trusted thread message that records a handoff (`handoff`, `review`,
+ * `test`, ...) whose text is a handoff printed in full under "Previous handoffs" becomes a one-line pointer to it. A cut
+ * thread copy matches when the note starts with it. Thread copies of a handoff only shortened to one line there stay in
+ * full; a person's `comment` and an outside (untrusted) message are never replaced.
+ */
+export function threadWithoutShownHandoffs<
+  T extends {
+    authorName: string;
+    kind: string;
+    body: string;
+    at: string;
+    cut?: boolean | undefined;
+    untrusted?: boolean | undefined;
+  },
+>(thread: readonly T[], shownInFull: readonly string[]): Array<T & { shownAbove?: true }> {
+  const notes = shownInFull.map(normalizeNote).filter(Boolean);
+  if (notes.length === 0) return [...thread];
+  return thread.map((m) => {
+    if (m.untrusted || m.kind === 'comment') return m;
+    const body = normalizeNote(m.cut ? m.body.replace(/\.\.\.$/, '') : m.body);
+    if (!body) return m;
+    const shown = notes.some((n) => (m.cut ? n.startsWith(body) : n === body));
+    return shown ? { ...m, shownAbove: true as const } : m;
+  });
+}
+
+/** The one line that stands for a thread handoff printed in full under "Previous handoffs". */
+export function shownHandoffLine(m: { authorName: string; kind: string; at: string }): string {
+  return `- ${oneLineText(m.authorName, 80)} (${oneLineText(m.kind, 40)}, ${m.at}): shown in full under Previous handoffs.`;
 }
 
 /** Feed cards (M5): topic, description, window, preferred sites, maximum number of items, seen-list, candidates and taste rules. */
@@ -339,18 +397,58 @@ function workRefSection(card: ShiftBrief['card']): string | null {
 }
 
 /**
+ * The hand-off checklist block about the guard tests (`HANDOFF_GUARDS`) present in the card's repository (the runner fills
+ * `checks.guards` at shift start), for a builder or a tester; empty otherwise.
+ */
+export function guardChecklist(brief: Pick<ShiftBrief, 'role' | 'checks'>): string[] {
+  const role = brief.role.key;
+  if (role !== 'builder' && role !== 'tester') return [];
+  const names = new Set(brief.checks?.guards ?? []);
+  const guards = HANDOFF_GUARDS.filter((g) => names.has(g.name));
+  if (!guards.length) return [];
+  return [
+    'Guard tests: these check the whole codebase, not only the files you changed, so the related unit run never picks them. A card that adds or changes a web page, a file that pushes, a mail send or a CI trigger must pass them before hand-off. The runner runs each one at your hand-off when your diff touches its paths, and refuses while it fails. Run the matching ones yourself first:',
+    ...guards.map(
+      (g) =>
+        `- ${g.name}: \`${g.tests.map((t) => guardTestPath(g, t)).join(' ')}\` (in ${g.workspace}), when ${g.triggers.join(' or ')} changed: ${g.about}`,
+    ),
+    role === 'builder'
+      ? guards.some((g) => g.fixIn)
+        ? `A guard failure whose fix is in ${guards
+            .filter((g) => g.fixIn)
+            .map((g) => g.fixIn)
+            .join(
+              ', ',
+            )} (a file you may not edit) is owed by the tester and does not block you: name the page in your handoff note. Every other guard failure refuses your handoff.`
+        : 'A failing guard refuses your handoff.'
+      : `Run the guards that match the card's diff and report the result in \`aom test pass\` or \`aom test fail\`; a failing guard refuses your handoff.${
+          guards.some((g) => g.fixIn)
+            ? ` A failure owed by the builder's handoff is yours to fix: ${guards
+                .filter((g) => g.fixIn)
+                .map((g) => `${g.name} in ${g.fixIn}`)
+                .join(', ')}.`
+            : ''
+        }`,
+  ];
+}
+
+/**
  * Renders the card as a markdown prompt (`-p`): ref, title, type, risk tier, rework round; the card fields;
  * dependencies; all prior handoffs; latest review comments; last thread messages; then the job for this shift
  * (docs/ARCHITECTURE.md section 13.2). Pure and deterministic.
  */
-export function renderShiftPrompt(brief: ShiftBrief): string {
+export function renderShiftPrompt(
+  brief: ShiftBrief,
+  /** `ceoName`: the organization's name for its CEO, in the fixed words only (default Ada). */
+  opts: { ceoName?: string } = {},
+): string {
   const { card, shift } = brief;
   const f = card.fields;
   const parts: Array<string | null> = [];
   const mail = card.untrusted;
   const outside = new Set(mail?.fields ?? []);
   const from = mail?.from ? ` from ${mail.from}` : '';
-  const what = mail?.kind === 'webhook' ? 'Webhook' : 'E-mail';
+  const what = mail?.label ?? (mail?.kind === 'webhook' ? 'Webhook' : 'E-mail');
   /**
    * A text field that came from an outside e-mail goes inside the untrusted block; every other field was written by
    * people or agents of the organisation and goes inside an ORG TEXT block (1.10.0, R18-T).
@@ -369,6 +467,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       `- Risk tier: ${card.riskTier ?? 'not yet assessed'}`,
       `- Rework round: ${card.reworkRound}`,
       ...(card.parent ? [`- Parent card: ${card.parent.ref} ${oneLineText(card.parent.title)}`] : []),
+      ...(card.fromForm ? [`- Made by a form: ${FORM_MADE_CARD_NOTE}`] : []),
     ].join('\n'),
   );
   parts.push(workRefSection(card));
@@ -405,13 +504,26 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
   parts.push(section('Constraints', renderOrgText('Constraints', constraintLines.join('\n'))));
   if (brief.ledger.length > 0) {
     const more = (brief.ledgerTotal ?? brief.ledger.length) - brief.ledger.length;
+    // An entry written through a public API key is outside content: its own untrusted block, never org text.
+    const own = brief.ledger.filter((l) => !l.untrusted);
+    const outsideEntries = brief.ledger.filter((l) => l.untrusted);
     parts.push(
       section(
         'Decisions on this card',
         [
-          renderOrgText(
-            'Decisions on this card',
-            brief.ledger.map((l) => `- (${l.scope}) ${l.title}: ${l.body.trim()}`).join('\n'),
+          ...(own.length
+            ? [
+                renderOrgText(
+                  'Decisions on this card',
+                  own.map((l) => `- (${l.scope}) ${l.title}: ${l.body.trim()}`).join('\n'),
+                ),
+              ]
+            : []),
+          ...outsideEntries.map((l) =>
+            renderUntrusted(
+              `Decision written through an API key (${l.scope})`,
+              `${l.title}: ${l.body.trim()}`,
+            ),
           ),
           ...(more > 0
             ? [
@@ -485,12 +597,13 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
           .join('\n') || 'None.',
       ),
     );
-  if (brief.checks?.suites.length || brief.checks?.units?.length)
+  const guardLines = guardChecklist(brief);
+  if (brief.checks?.suites.length || brief.checks?.units?.length || guardLines.length)
     parts.push(
       section(
         'Checks on handoff',
         [
-          'The runner runs these repository checks over the whole repository on your committed change when you hand off, and refuses the handoff while any of them finds a problem in any file (also in files you did not change) or cannot run (an error or a timeout). Run them yourself first. The checks can take minutes: give the handoff command a Bash timeout of 15 minutes. When it answers that the checks are still running, run the same command again; it waits for the same run. What the runner measured is the evidence; your own results are only your note.',
+          'The runner runs these repository checks over the whole repository on your committed change when you hand off, and refuses the handoff while any of them finds a problem in any file (also in files you did not change) or cannot run (an error or a timeout). Run them yourself first. The checks can take minutes: give the handoff command a Bash timeout of 15 minutes. When it answers that the checks are still running, run the same command again; it waits for the same run. What the runner measured is the evidence; your own results are only your note. A result is kept for the commit it ran on: when something outside git changed since a refusal (for example node_modules was removed or reinstalled), run `aom checks rerun` and hand off again; never make an empty commit to get a new result.',
           ...(brief.checks?.suites ?? []).map(
             (c) =>
               `- ${c.name}: \`${c.cmd.join(' ')}\` in ${c.cwd}${c.fix ? ` (fix: \`${c.fix.join(' ')}\`)` : ''}`,
@@ -506,6 +619,7 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
                 "A unit run that runs out of time with no failing test is 'not finished, no failures': the first time on a card it refuses the handoff so you can try again; the second time the handoff goes on and the suite runs in full in Test. A failing test always refuses.",
               ]
             : []),
+          ...guardLines,
         ].join('\n'),
       ),
     );
@@ -540,6 +654,8 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   }
+  if (brief.consultations?.length)
+    parts.push(section('Consultations about this card', renderCardConsultations(brief.consultations)));
   if (brief.testGaps?.length)
     parts.push(
       section(
@@ -588,7 +704,15 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   if (brief.investigation) parts.push(section('Investigation', investigationContext(brief)));
-  parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs)));
+  if (brief.ownerNotes && (brief.ownerNotes.notes.length || brief.ownerNotes.omitted))
+    parts.push(
+      section(
+        withCeoName('Notes from the owner and Ada', opts.ceoName ?? DEFAULT_CEO_NAME),
+        renderOwnerNotes(brief.ownerNotes.notes, brief.ownerNotes.omitted, opts.ceoName),
+      ),
+    );
+  const handoffsInFull: string[] = [];
+  parts.push(section('Previous handoffs', renderHandoffs(brief.handoffs, { shownInFull: handoffsInFull })));
   if (brief.reviewRisk) parts.push(section("Reviewer's risk analysis", renderReviewRisk(brief)));
   if (brief.e2eChanges?.length)
     parts.push(
@@ -617,18 +741,22 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
       ),
     );
   }
-  parts.push(
-    section(
-      'Recent thread',
-      brief.thread
-        .map((m) =>
-          m.untrusted
-            ? `- ${m.authorName} (${m.kind}, ${m.at}):\n${renderUntrusted(`E-mail reply from ${m.authorName}`, m.body)}`
-            : `- ${oneLineText(m.authorName, 80)} (${m.kind}, ${m.at}):\n${renderOrgText(`Message from ${oneLineText(m.authorName, 80)}`, m.body)}`,
-        )
-        .join('\n'),
-    ),
-  );
+  {
+    const more =
+      brief.threadTotal === undefined
+        ? null
+        : threadMoreLine(brief.threadTotal, brief.thread.length + (brief.ownerNotes?.notes.length ?? 0));
+    // Each handoff once: the thread copy of a handoff shown in full above is a pointer to it.
+    const thread = threadWithoutShownHandoffs(brief.thread, handoffsInFull);
+    const lines = [
+      thread.map((m) => (m.shownAbove ? shownHandoffLine(m) : renderThreadMessage(m))).join('\n'),
+      ...(thread.some((m) => m.cut && !m.shownAbove)
+        ? [`Some messages above are cut. ${SEE_THREAD_READ}`]
+        : []),
+      ...(more ? [more] : []),
+    ].filter((l) => l !== '');
+    parts.push(section('Recent thread', lines.join('\n')));
+  }
 
   parts.push(
     [
@@ -652,6 +780,89 @@ export function renderShiftPrompt(brief: ShiftBrief): string {
  * gate-fixes-4 F2: the "Base commit" section of a card shift's instructions. The base is origin's tip as a sha (Rule B),
  * never the name of the local branch: the clone's local `<base>` can hold commits that are not on origin.
  */
+/** What bringing the card branch up to date before the shift did (`shift.started.branchUpdate`). */
+export interface BranchUpdateNoteInput {
+  result: 'merged' | 'up_to_date' | 'conflict' | 'skipped' | 'failed';
+  from?: string;
+  to?: string;
+  tip?: string;
+  files?: string[];
+  reason?: string;
+}
+
+/** How the builder resolves a branch that conflicts with origin's working branch (one place for this sentence). */
+export function branchUpdateResolveText(tip: string): string {
+  return `merge \`${tip}\` into the branch, fix the conflicted files so both sides keep their intent, commit the merge`;
+}
+
+/**
+ * The shift text about the card branch being brought up to date with origin's `base` before the shift: the move
+ * (`merged`), the conflict to resolve first, or why it could not be done. Empty for `up_to_date` and `skipped`.
+ */
+export function branchUpdateNote(
+  u: BranchUpdateNoteInput,
+  base: string,
+  o: { command?: boolean; merge?: UnfinishedMergeCommands } = {},
+): string {
+  const s = (sha?: string) => (sha ?? '').slice(0, 7);
+  if (u.result === 'merged' && u.from && u.to)
+    return [
+      '## Branch brought up to date',
+      `Before this shift the runner merged origin's \`${base}\`${u.tip ? ` (\`${s(u.tip)}\`)` : ''} into your card branch: the branch was moved from commit \`${s(u.from)}\` to commit \`${s(u.to)}\`. The code that landed on \`${base}\` since your branch was cut is in it now; read the changes that touch your card before you build on them.`,
+    ].join('\n');
+  if (u.result === 'conflict') {
+    const files = (u.files ?? []).slice(0, 50).map((f) => `- \`${f}\``);
+    const more = (u.files?.length ?? 0) > 50 ? [`- and ${(u.files?.length ?? 0) - 50} more`] : [];
+    const tip = s(u.tip) || `origin/${base}`;
+    return [
+      `## Your branch is behind origin's \`${base}\``,
+      `Merging origin's \`${base}\`${u.tip ? ` (\`${tip}\`)` : ''} into your card branch conflicts in:`,
+      ...files,
+      ...more,
+      `The runner left the branch as it was${u.from ? ` (\`${s(u.from)}\`)` : ''}, with nothing half done. Resolve the conflict first: ${o.command ? UPDATE_BRANCH_RESOLVE_STEPS : branchUpdateResolveText(tip)}, then do the card's work.`,
+    ].join('\n');
+  }
+  if (u.result === 'failed') {
+    const text = `The runner could not bring your branch up to date with origin's \`${base}\`: ${u.reason ?? 'unknown reason'}.`;
+    if (!/merge is in progress/.test(u.reason ?? '')) return text;
+    return `${text} A merge is in progress in your work copy: ${unfinishedMergeSteps(o.merge ?? { abort: false, verify: false })}.`;
+  }
+  return '';
+}
+
+/** The commands this shift offers for a merge in progress (the runner computes them per shift). */
+export interface UnfinishedMergeCommands {
+  /** `aom git update-branch --abort` works (the server offered the command, not refused). */
+  abort: boolean;
+  /** `aom git verify-merge` finishes it (the merge is the runner's `aom git update-branch --resolve` merge). */
+  verify: boolean;
+}
+
+/** What the builder can do about a merge in progress, naming only commands that work in this shift. */
+export function unfinishedMergeSteps(o: UnfinishedMergeCommands): string {
+  const finish = `fix the conflicted files so both sides keep their intent, \`git add\` them, \`git commit --no-edit\`${o.verify ? ', then `aom git verify-merge`' : ''}`;
+  return o.abort
+    ? `finish it (${finish}) or undo it with \`aom git update-branch --abort\``
+    : `finish it: ${finish}. If you cannot finish it in this shift, say what blocks you with \`aom question\``;
+}
+
+/** How the builder resolves a conflict with the working branch when `aom git update-branch` is offered. */
+const UPDATE_BRANCH_RESOLVE_STEPS =
+  'run `aom git update-branch --resolve`, fix the conflicted files so both sides keep their intent, `git add` them, `git commit --no-edit`, `aom git verify-merge`';
+
+/**
+ * The shift text naming `aom git update-branch` (`prepare.updateBranchCommand` offered and not refused). The runner adds
+ * it, so an older runner never names the command.
+ */
+export function updateBranchCommandNote(base: string): string {
+  return [
+    '## Bringing the branch up to date',
+    `- To bring the card branch up to date with origin's \`${base}\` during this shift, commit your work and run \`aom git update-branch\`. The runner merges it outside your sandbox, so folders that are read-only for you (such as \`scripts/\`) are no problem, and it prints the old and new commit.`,
+    `- Use it instead of \`git rebase\` or \`git merge\` with \`${base}\`: those fail in the sandbox on read-only folders and leave half-done files behind.`,
+    '- On a conflict nothing is changed and the conflicting files are listed. `aom git update-branch --resolve` starts the merge with only the conflicts left for you: fix them, `git add` them, `git commit --no-edit`, then `aom git verify-merge`. `aom git update-branch --abort` undoes any merge or rebase in progress.',
+  ].join('\n');
+}
+
 export function baseCommitNote(sha: string, base: string): string {
   return [
     '## Base commit',

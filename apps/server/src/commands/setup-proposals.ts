@@ -153,12 +153,12 @@ export function scanBlockedReason(
   if (!(w.capabilities ?? []).includes(SETUP_SCAN_CAPABILITY))
     return {
       code: 'scan_not_supported',
-      message: `Guildwise on ${w.name} is too old for scans: update the runner on that computer`,
+      message: `Guildwise on ${w.name} is too old for scans: update the Guildwise app on that computer`,
     };
   if (area === 'deploy' && !(w.capabilities ?? []).includes(DEPLOY_SETUP_CAPABILITY))
     return {
       code: 'scan_not_supported',
-      message: `Guildwise on ${w.name} is too old for deploy scans: update the runner on that computer`,
+      message: `Guildwise on ${w.name} is too old for deploy scans: update the Guildwise app on that computer`,
     };
   if (!w.has_devops) return { code: 'no_devops', message: `${w.name} has no DevOps engineer.` };
   if (w.clones === 0)

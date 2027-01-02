@@ -1,0 +1,59 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "match",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 17,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-02",
+  "sample": 3,
+  "runId": "a85a78f5-04b2-4e4d-9202-9033e877760a",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Add the price to the product endpoint without breaking existing money handling (invoice regression)"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

@@ -1,4 +1,5 @@
 import {
+  ConsultationLimitsPatchSchema,
   CreateOrgInvitationRequestSchema,
   IdParamsSchema,
   type OrgDetailResponse,
@@ -13,9 +14,17 @@ import {
   TransferOwnershipRequestSchema,
 } from '@aom/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import { requireOrg, requireUser } from '../auth/guards.ts';
 import { membershipsOf, rememberActiveOrg } from '../auth/org-context.ts';
 import { requireStepUp } from '../auth/step-up.ts';
+import { consultationLimits, setConsultationLimits } from '../commands/consultations.ts';
+import {
+  clearReplyAddress,
+  confirmReplyAddress,
+  replyAddressOf,
+  requestReplyAddress,
+} from '../commands/org-reply-address.ts';
 import {
   changeMemberRole,
   inviteOrgMember,
@@ -119,6 +128,23 @@ export function orgRoutes(ctx: Ctx) {
         createdAt: iso(fresh.org.created_at) as string,
       } satisfies OrgDetailResponse;
     });
+
+    /** The organization's consultation limits (rounds, minutes, nesting depth, reserved slots, open): Owner and Admins. */
+    app.get('/api/org/consultation-limits', async (req) => {
+      const a = await requireOrg(ctx, req, { min: 'admin' });
+      return { limits: await consultationLimits(ctx.pool, a.orgId) };
+    });
+
+    /** Changes some consultation limits; every value must be in its range (the rest keeps its stored value). */
+    app.patch(
+      '/api/org/consultation-limits',
+      { schema: { body: ConsultationLimitsPatchSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req, { min: 'admin' });
+        const current = await consultationLimits(ctx.pool, a.orgId);
+        return { limits: await setConsultationLimits(ctx, a, { ...current, ...req.body }) };
+      },
+    );
 
     /**
      * The member's own view (Software or Business) for this organization; `null` follows the organization default. Any
@@ -264,5 +290,39 @@ export function orgRoutes(ctx: Ctx) {
       const a = await requireOrg(ctx, req, { min: 'admin' });
       return { guests: await listGuests(ctx, a.orgId) };
     });
+
+    /** The reply address for messages journeys send to people outside: the confirmed one and the pending one. */
+    app.get('/api/org/reply-address', async (req) => {
+      const a = await requireOrg(ctx, req, { min: 'admin' });
+      return replyAddressOf(ctx, a.orgId);
+    });
+
+    /** Asks for a new reply address; it counts once the link mailed to it is opened. */
+    app.put(
+      '/api/org/reply-address',
+      { schema: { body: z.object({ address: z.string().min(3).max(254) }).strict() } },
+      async (req) => {
+        const a = await requireOrg(ctx, req, { min: 'admin' });
+        return requestReplyAddress(ctx, a, req.body.address);
+      },
+    );
+
+    app.delete('/api/org/reply-address', async (req) => {
+      const a = await requireOrg(ctx, req, { min: 'admin' });
+      return clearReplyAddress(ctx, a);
+    });
+
+    /** The confirmation link of a reply address (no sign-in: the token is the proof that the mailbox was read). */
+    app.post(
+      '/api/public/reply-address/confirm',
+      {
+        schema: { body: z.object({ token: z.string().min(10).max(600) }).strict() },
+        config: { rateLimit: ctx.config.rateLimit ? { max: 20, timeWindow: '1 minute' } : (false as const) },
+      },
+      async (req) => {
+        await confirmReplyAddress(ctx, req.body.token);
+        return { ok: true };
+      },
+    );
   };
 }

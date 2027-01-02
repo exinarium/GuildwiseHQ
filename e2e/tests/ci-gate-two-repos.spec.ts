@@ -16,6 +16,7 @@ import { answerKey, receivedCiRuns, type ScriptedAnswer, setCiAnswers } from '..
 import { pool, q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, CIGATE, E2E_DIR } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startScriptedCiRunner } from '../support/runner.ts';
+import { expectNotOnDesk, openDeskItem } from '../support/ui.ts';
 
 // The automatic CI gate (`checksPassed: ci`) end to end for a project with two repositories: a hosting repository that pins
 // a core repository as a git submodule. UAT requires passing CI on every repository going into it; preview requires nothing.
@@ -460,6 +461,7 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     itemId = items[0]?.id as string;
 
     const page = await openPage(browser, '/desk');
+    await openDeskItem(page, /is blocked: CI fails in core on/);
     const articles = page.getByRole('article', { name: /is blocked: CI fails in core on/ });
     await expect(articles).toHaveCount(1);
     const item = articles.first();
@@ -479,7 +481,7 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     browser,
   }) => {
     const page = await openPage(browser, '/desk');
-    const item = page.getByRole('article', { name: /is blocked: CI fails in core on/ }).first();
+    const item = await openDeskItem(page, /is blocked: CI fails in core on/);
     await expect(item.getByTestId('desk-ci-repo')).toContainText(s7(c1));
     await expect(item.getByTestId('desk-ci-link')).toHaveAttribute(
       'href',
@@ -531,6 +533,7 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     expect(item[0]?.title).not.toContain(s7(c1));
 
     const page = await openPage(browser, '/desk');
+    await openDeskItem(page, /is blocked: CI fails in core on/);
     const articles = page.getByRole('article', { name: /is blocked: CI fails in core on/ });
     await expect(articles).toHaveCount(1);
     const block = articles.first();
@@ -592,6 +595,7 @@ echo "$AOM_DEPLOY_ENV $AOM_DEPLOY_COMMIT $core" >> "${LEDGER}"
     expect(await resolvedNote(itemId)).toBe('CI passes again');
     const page = await openPage(browser, '/desk');
     await expect(page.getByRole('heading', { name: /Desk/i }).first()).toBeVisible();
+    await expectNotOnDesk(page, /is blocked: CI fails in core on/);
     await expect(page.getByRole('article', { name: /is blocked: CI fails in core on/ })).toHaveCount(0);
     await page.context().close();
   });

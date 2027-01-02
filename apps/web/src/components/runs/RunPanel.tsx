@@ -1,10 +1,12 @@
 import {
+  hasStopProblem,
   isLiveRunState,
   RUN_STOP_TIMEOUT_REASON,
   type RunEnvironmentDto,
   type RunEnvState,
   type RunServiceState,
   runDockerLine,
+  runSourceReasonText,
   stopCauseText,
   stopProblemText,
 } from '@aom/shared';
@@ -19,8 +21,12 @@ import {
   useStopRun,
 } from '../../api/queries/runs.ts';
 import { Badge, Button, ConfirmDialog, ErrorBox, Panel, useToast } from '../ui.tsx';
+import { runnerCommandHelp, runnerCommandString, useWorkstationCli } from '../workstations/RunnerCommand.tsx';
 import { RunLogs } from './RunLogs.tsx';
 import { useRunKeepAlive } from './useRunKeepAlive.ts';
+
+/** The Docker switches whose place names a runner command (the project switch is changed in the app). */
+const RUNNER_COMMAND_OFF: ReadonlySet<string> = new Set(['ceiling', 'docker_none', 'setup']);
 
 /** What the environment is for: a card's test copy, a try of the run steps, or a manual run. */
 export function purposeLabel(env: Pick<RunEnvironmentDto, 'purpose' | 'cardRef' | 'origin'>): string {
@@ -32,7 +38,7 @@ export function purposeLabel(env: Pick<RunEnvironmentDto, 'purpose' | 'cardRef' 
 type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger' | 'info';
 
 export const ENV_STATE_LABEL: Record<RunEnvState, string> = {
-  requested: 'Waiting for the workstation',
+  requested: 'Waiting for the computer',
   preparing: 'Preparing',
   queued: 'Queued',
   starting: 'Starting',
@@ -109,12 +115,20 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
   const toast = useToast();
   const [logs, setLogs] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  // the run's workstation's own runner command, for the Docker line's "change it in" places
+  const ws = useWorkstationCli(env.workstationId);
+  const dockerLine = runDockerLine(env.docker, (sub) => runnerCommandString(ws, sub));
+  // the help line when the line names a runner command of a workstation whose command is not known
+  const dockerHelp =
+    env.docker && !env.docker.allowed && env.docker.off.some((k) => RUNNER_COMMAND_OFF.has(k))
+      ? runnerCommandHelp(ws).trim()
+      : '';
   const live = isLiveRunState(env.state);
   const remote =
     typeof location !== 'undefined' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   const ports = env.servicesStatus.flatMap((s) => s.ports.map((p) => p.port));
   useRunKeepAlive(env);
-  const problem = env.stopProblem && env.stopProblem.ports.length > 0 ? env.stopProblem : null;
+  const problem = env.stopProblem && hasStopProblem(env.stopProblem) ? env.stopProblem : null;
 
   return (
     <Panel
@@ -284,7 +298,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             {env.devopsRequestId && (
               <p className="mt-2">
                 <Link
-                  to={`/workstations?devopsRequest=${env.devopsRequestId}`}
+                  to={`/settings/computers?devopsRequest=${env.devopsRequestId}`}
                   className="text-brand-text underline-offset-2 hover:underline"
                   data-testid="run-devops-link"
                 >
@@ -303,7 +317,7 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
             {env.devopsRequestId && (
               <p className="mt-2">
                 <Link
-                  to={`/workstations?devopsRequest=${env.devopsRequestId}`}
+                  to={`/settings/computers?devopsRequest=${env.devopsRequestId}`}
                   className="text-brand-text underline-offset-2 hover:underline"
                   data-testid="run-devops-link"
                 >
@@ -348,18 +362,18 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
                   <Badge
                     tone="warning"
                     data-testid="run-unsandboxed"
-                    title="Docker is allowed for this project; this service is not in the sandbox"
+                    title="Docker is allowed for this project; this service is not in the private space"
                   >
-                    Docker: outside the sandbox
+                    Docker: outside the private space
                   </Badge>
                 )}
                 {s.sandbox === 'off' && (
                   <Badge
                     tone="warning"
                     data-testid="run-unsandboxed"
-                    title="The runner could not sandbox this service (bubblewrap missing or the sandbox is off)"
+                    title="The Guildwise app could not put this service in the private space (bubblewrap missing or the private space is off)"
                   >
-                    No sandbox
+                    No private space
                   </Badge>
                 )}
                 {s.ports.map((p) => (
@@ -395,20 +409,38 @@ export function RunPanel({ env, showProject = false }: { env: RunEnvironmentDto;
         )}
 
         <ul className="text-xs text-muted" data-testid="run-commits">
-          {env.sources.map((s) => (
-            <li key={s.repoId}>
-              {s.repoName}: <span className="font-mono">{s.branch}</span> at{' '}
-              <span className="font-mono">{short(s.commit)}</span>
-            </li>
-          ))}
+          {env.sources.map((s) => {
+            // A submodule of the card's repository runs at its pin, not at its branch: the branch is not shown.
+            const pinned = s.reason?.kind === 'pinned' || s.reason?.kind === 'pin_changed';
+            return (
+              <li key={s.repoId}>
+                {s.repoName}:{' '}
+                {pinned ? null : (
+                  <>
+                    <span className="font-mono">{s.branch}</span>{' '}
+                  </>
+                )}
+                at{' '}
+                <span className="font-mono" title={s.commit ?? undefined}>
+                  {short(s.commit)}
+                </span>
+                {s.reason && <span data-testid="run-commit-reason"> · {runSourceReasonText(s.reason)}</span>}
+              </li>
+            );
+          })}
         </ul>
 
-        {runDockerLine(env.docker) && (
+        {dockerLine && (
           <p
             className={env.docker?.allowed ? 'text-xs text-muted' : 'text-xs text-warning'}
             data-testid="run-docker"
           >
-            {runDockerLine(env.docker)}
+            {dockerLine}
+            {dockerHelp && (
+              <span className="block text-xs text-muted" data-testid="run-docker-help">
+                {dockerHelp}
+              </span>
+            )}
           </p>
         )}
 

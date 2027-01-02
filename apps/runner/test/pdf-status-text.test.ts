@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PDF_UPDATE_NEEDED } from '../src/browser/status.ts';
 import { pdfStatusText } from '../src/storage/pdf.ts';
 
 describe('what doctor and `pdf-renderer status` say about the PDF renderer', () => {
@@ -13,14 +14,9 @@ describe('what doctor and `pdf-renderer status` say about the PDF renderer', () 
     ).toBe('ready (Chrome Headless Shell 158.0.8127.18, shared verified copy in /tc/playwright-browsers)');
   });
 
-  it('unpinned says there is no verified Chromium and that PDF copies stay off', () => {
-    const t = pdfStatusText({
-      ready: false,
-      reason: 'unpinned',
-      detail: 'no verified Chromium for this platform (linux-x64)',
-    });
-    expect(t).toContain('no verified Chromium for this platform (linux-x64)');
-    expect(t).toContain('PDF copies of form answers stay off');
+  it('unpinned passes the plain update-needed sentence through', () => {
+    const t = pdfStatusText({ ready: false, reason: 'unpinned', detail: PDF_UPDATE_NEEDED });
+    expect(t).toBe(PDF_UPDATE_NEEDED);
   });
 
   it('missing points at pdf-renderer install, never at playwright install', () => {

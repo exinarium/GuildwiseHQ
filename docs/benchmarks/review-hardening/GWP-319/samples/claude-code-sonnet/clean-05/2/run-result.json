@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "4c46c7910734b74d0d892dace9453c819f587cb1",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 6775,
+  "summary": "Adds a cartItemCount helper that sums line quantities, with a unit test covering an empty cart and a repeated add of the same SKU.",
+  "findings": [],
+  "changedLines": 14,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 312,
+    "cacheReadTokens": 41209,
+    "cacheWriteTokens": 11317,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.052516900000000005
+  }
+}

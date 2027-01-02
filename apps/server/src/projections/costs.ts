@@ -16,7 +16,7 @@ export const costProjectors: Record<string, Projector> = {
     const s = await one(
       tx,
       `SELECT s.org_id, s.agent_id, CASE WHEN s.kind = 'chat' AND ag.role_key = 'ceo' THEN 'ceo_chat' ELSE s.kind END AS kind, s.card_id, s.model,
-              COALESCE(s.project_id, c.project_id, bt.project_id) AS project_id, bt.phase_id
+              s.start_model, COALESCE(s.project_id, c.project_id, bt.project_id) AS project_id, bt.phase_id
          FROM shifts s
          LEFT JOIN agents ag ON ag.id = s.agent_id
          LEFT JOIN cards c ON c.id = s.card_id
@@ -25,7 +25,7 @@ export const costProjectors: Record<string, Projector> = {
       [p.shiftId],
     );
     if (!s) return;
-    const model = p.usage.model ?? s.model;
+    const model = p.usage.model ?? s.start_model ?? s.model;
     const cost = p.costMicros ?? costUsdMicros(model, { ...p.usage });
     await exec(
       tx,

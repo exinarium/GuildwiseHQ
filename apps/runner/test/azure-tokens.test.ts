@@ -152,3 +152,19 @@ describe('Integrations adapter for Azure DevOps', () => {
     expect(await a.test('other')).toMatchObject({ state: 'connected' });
   });
 });
+
+describe('Integrations adapter for Azure DevOps: a refused saved token', () => {
+  it('reaches the integration status as refused', async () => {
+    const tokens = new MemoryTokenStore();
+    tokens.set({ provider: 'azure-devops', host: HOST, token: 'PAT-BAD', organization: 'acme' });
+    const forge = forgeEnv(tokens, {
+      fetch: (async () => new Response('{"message":"nope"}', { status: 401 })) as typeof fetch,
+    });
+    const env = {
+      forge,
+      now: () => new Date('2026-10-14T08:00:00Z'),
+      touchRecheck: () => {},
+    } as unknown as AdapterEnv;
+    expect(await new AzureDevOpsIntegration(env).status('acme')).toMatchObject({ state: 'refused' });
+  });
+});

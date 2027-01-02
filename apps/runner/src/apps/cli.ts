@@ -59,7 +59,7 @@ export async function appsConnect(
   return {
     ok: true,
     lines: [
-      `Connected ${id?.appName ?? 'the app'} (${r.instance}) on this workstation; the key is sealed with this runner's key.`,
+      `Connected ${id?.appName ?? 'the app'} (${r.instance}) on this computer; the key is sealed with the Guildwise app's own key.`,
       `Acts as ${id?.botLogin}; commits as "${id?.commitName} <${id?.commitEmail}>".`,
       ...(id?.missingPermissions.length
         ? [`The installation does not grant: ${id.missingPermissions.join(', ')}.`]
@@ -80,7 +80,7 @@ export async function appsList(adapters: AutomatedAppIntegration[]): Promise<str
         `${a.kind} ${i}: ${st.state}${app ? ` as ${app.identity.botLogin} (${app.identity.account})` : ''}${app?.local ? ', connected here' : ''}${st.detail ? `. ${st.detail}` : ''}`,
       );
     }
-  return lines.length ? lines : ['No automated apps on this workstation.'];
+  return lines.length ? lines : ['No automated apps on this computer.'];
 }
 
 /** Reads a PEM without echoing it: lines until the `-----END … PRIVATE KEY-----` line. */

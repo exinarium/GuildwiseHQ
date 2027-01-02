@@ -84,13 +84,60 @@ describe('unread badges', () => {
           counts={{ open: 0, blocking: 0 } as never}
           intake={{ to: '/cards/new', label: 'New' }}
           chatsOpen={false}
-          moreOpen={false}
           onChats={() => {}}
-          onMore={() => {}}
         />,
       ),
     );
     expect(await screen.findByTestId('tab-chats-badge')).toHaveTextContent('7');
+  });
+
+  it("the Owner's Ada tab opens the CEO chat with the unread count of the CEO's chats only, and a working dot", async () => {
+    const CEO = '0192f3a0-0000-7000-8000-0000000000c1';
+    const running = { since: '2026-10-03T10:00:00.000Z', purpose: 'chat' };
+    const chats = [
+      chat({ agentId: CEO, unreadCount: 2 }),
+      chat({ threadId: '0192f3a0-0000-7000-8000-0000000000d2', unreadCount: 5 }),
+      chat({
+        threadId: '0192f3a0-0000-7000-8000-0000000000d3',
+        agentId: CEO,
+        unreadCount: 9,
+        archived: true,
+      }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        const body =
+          u === '/api/auth/me'
+            ? { user: { id: CEO }, activeOrg: { id: CEO, role: 'owner' } }
+            : u === '/api/ceo/status'
+              ? { hired: true, state: 'active', agent: { id: CEO, name: 'Ada' }, running }
+              : u.startsWith('/api/chats')
+                ? { chats }
+                : {};
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    const bar = (
+      <MobileTabBar
+        counts={{ open: 0, blocking: 0 }}
+        intake={{ to: '/cards/new', label: 'New' }}
+        chatsOpen={false}
+        onChats={() => {}}
+      />
+    );
+    const view = render(wrap(bar));
+    const ada = await screen.findByTestId('tab-ada');
+    await waitFor(() => expect(ada).toHaveAttribute('href', '/ceo-chat'));
+    expect(await screen.findByTestId('tab-ada-badge')).toHaveTextContent('2');
+    expect(screen.queryByTestId('tab-chats')).not.toBeInTheDocument();
+    view.unmount();
+    // nothing unread: the dot says Ada is working
+    chats[0] = chat({ agentId: CEO });
+    render(wrap(bar));
+    expect(await screen.findByTestId('tab-ada-working')).toHaveAccessibleName('Ada is working');
+    expect(screen.queryByTestId('tab-ada-badge')).not.toBeInTheDocument();
   });
 });
 

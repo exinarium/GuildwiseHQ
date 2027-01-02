@@ -181,6 +181,12 @@ export class RelayHub {
     return this.liveServers(integrationId).length;
   }
 
+  /** The organization of an integration when this connection serves it right now; otherwise undefined. */
+  servedOrgOf(integrationId: string, conn: RunnerConn): string | undefined {
+    if (!this.liveServers(integrationId).includes(conn)) return undefined;
+    return this.orgOf.get(integrationId);
+  }
+
   private liveServers(integrationId: string): RunnerConn[] {
     const m = this.serving.get(integrationId);
     if (!m) return [];

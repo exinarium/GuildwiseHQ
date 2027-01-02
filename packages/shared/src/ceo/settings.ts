@@ -40,6 +40,17 @@ export const CeoModelsSchema = z.object({
 });
 export type CeoModels = z.infer<typeof CeoModelsSchema>;
 export type CeoModelPurpose = keyof CeoModels;
+
+/**
+ * The CEO's models after the CEO agent moved to another runtime (or a backend model): every purpose runs on the agent's new
+ * model, since a Claude alias (`sonnet`) cannot run on opencode, the Gemini CLI, Codex or a direct model. Efforts are kept.
+ */
+export const ceoModelsOnAgentModel = (models: CeoModels, model: string): CeoModels => ({
+  wake: { ...models.wake, model },
+  review: { ...models.review, model },
+  chat: { ...models.chat, model },
+  handover: { ...models.handover, model },
+});
 /** What organizations had before Lean Team v3: the data migration moves only settings that still equal these. */
 export const OLD_CEO_MODELS = {
   wake: { model: 'sonnet', effort: 'medium' },

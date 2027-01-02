@@ -187,7 +187,7 @@ function DocBlock({
       </div>
       {doc.status === 'approved' && full && full.publishState !== 'queued' && (
         <p className="text-xs text-subtle">
-          <Reword>{'It will be copied to your vault as soon as a workstation is available.'}</Reword>
+          <Reword>{'It will be copied to your vault as soon as a computer is available.'}</Reword>
         </p>
       )}
       <ErrorBox error={err} />

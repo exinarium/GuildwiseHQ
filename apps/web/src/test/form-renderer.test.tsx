@@ -143,3 +143,35 @@ describe('FormRenderer', () => {
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
   });
 });
+
+describe('FormRenderer read only', () => {
+  const d = def(
+    field('short_text', 'f_name0001', { label: 'Full name', required: true }),
+    field('long_text', 'f_note0001', { label: 'Note', required: false }),
+    field('dropdown', 'f_type0001', { label: 'Type', required: true, options: ['Flat', 'House'] }),
+    field('checkbox', 'f_amen0001', { label: 'Extras', required: false, options: ['Parking', 'Storage'] }),
+  );
+
+  it('shows the fields disabled, with (optional), the choices, and no header, errors or Submit', () => {
+    render(<FormRenderer definition={d} mode="readonly" />);
+    const form = screen.getByTestId('form-readonly');
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.queryByTestId('form-submit')).toBeNull();
+    expect(screen.getByLabelText('Full name')).toBeDisabled();
+    expect(screen.getByLabelText(/Note/)).toBeDisabled();
+    expect(screen.getByLabelText('Type')).toBeDisabled();
+    expect(screen.getByLabelText('Parking')).toBeDisabled();
+    expect(screen.getAllByText('(optional)', { exact: false })).toHaveLength(2);
+    expect(screen.getByTestId('choices-f_type0001')).toHaveTextContent('Choices: Flat, House');
+    expect(form.querySelector('[aria-hidden="true"].text-danger')).toBeNull();
+  });
+
+  it('keeps the star and Submit of the preview, with no (optional) or choices line', () => {
+    render(<FormRenderer definition={d} mode="preview" />);
+    expect(screen.getByTestId('form-submit')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Full name/)).not.toBeDisabled();
+    expect(screen.getByText('Full name').textContent).toContain('*');
+    expect(screen.queryByText('(optional)', { exact: false })).toBeNull();
+    expect(screen.queryByTestId('choices-f_type0001')).toBeNull();
+  });
+});

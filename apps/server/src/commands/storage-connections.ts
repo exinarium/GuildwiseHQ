@@ -41,7 +41,7 @@ async function ownWorkstation(ctx: Ctx, userId: string, workstationId: string) {
     `SELECT id, name FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, userId],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   return w;
 }
 
@@ -79,9 +79,15 @@ async function gate(ctx: Ctx, user: AuthSession['user'], orgId: string, id: stri
   const c = await ownConnection(ctx, orgId, id);
   await ownWorkstation(ctx, user.id, c.workstation_id);
   if (!ctx.services.runners.isOnline(c.workstation_id))
-    throw conflict('workstation_offline', 'this workstation is offline: start its runner and try again');
+    throw conflict(
+      'workstation_offline',
+      'this computer is offline: start the Guildwise app on it and try again',
+    );
   if (!(await supportsStorage(ctx, c.workstation_id)))
-    throw conflict('runner_too_old', 'update the runner on this workstation to connect storage from here');
+    throw conflict(
+      'runner_too_old',
+      'update the Guildwise app on this computer to connect storage from here',
+    );
   return c;
 }
 
@@ -120,7 +126,7 @@ export async function listStorageConnections(
         : {
             state: 'runner_offline' as const,
             errorCode: 'runner_offline' as const,
-            message: 'The workstation is offline.',
+            message: 'The computer is offline.',
             checkedAt: iso(r.checked_at),
             lastOkAt: iso(r.last_ok_at),
           },
@@ -141,7 +147,7 @@ export async function createStorageConnection(
 ): Promise<StorageConnectionDto> {
   await ownWorkstation(ctx, user.id, body.workstationId);
   if (!(await supportsStorage(ctx, body.workstationId)))
-    throw conflict('runner_too_old', 'update the runner on this workstation to use storage connections');
+    throw conflict('runner_too_old', 'update the Guildwise app on this computer to use storage connections');
   const id = randomUUID();
   await withAppendTx(ctx.pool, async (tx) => {
     await ctx.store.append(
@@ -422,13 +428,14 @@ export async function applyStorageReport(
   for (const h of list) {
     await exec(
       ctx.pool,
-      `INSERT INTO storage_connection_health (connection_id, state, error_code, message, checked_at, last_ok_at)
+      `INSERT INTO storage_connection_health (connection_id, state, error_code, message, checked_at, last_ok_at, scan_state)
        SELECT c.id, $2::text, $3::text, $4::text, $5::timestamptz,
-              CASE WHEN $2::text='connected' THEN $5::timestamptz ELSE NULL END
+              CASE WHEN $2::text='connected' THEN $5::timestamptz ELSE NULL END, $7::text
          FROM storage_connections c WHERE c.id=$1 AND c.workstation_id=$6 AND c.status='active'
        ON CONFLICT (connection_id) DO UPDATE SET state=EXCLUDED.state, error_code=EXCLUDED.error_code,
          message=EXCLUDED.message, checked_at=EXCLUDED.checked_at,
-         last_ok_at=COALESCE(EXCLUDED.last_ok_at, storage_connection_health.last_ok_at)`,
+         last_ok_at=COALESCE(EXCLUDED.last_ok_at, storage_connection_health.last_ok_at),
+         scan_state=EXCLUDED.scan_state`,
       [
         h.connectionId,
         h.state,
@@ -436,6 +443,8 @@ export async function applyStorageReport(
         clip(h.message, 300),
         new Date(h.checkedAt),
         workstationId,
+        // An older runner reports no scan state: unknown, which the scan-required warning treats as not on.
+        h.scan ?? null,
       ],
     );
   }
@@ -519,7 +528,7 @@ export async function applyStorageCommandResult(
     health?: StorageHealthReport;
     prompt?: { userCode: string; verificationUri: string; expiresAt: string };
   };
-  const failure = r.error?.message ?? (!ok ? (error ?? 'the workstation could not do this') : undefined);
+  const failure = r.error?.message ?? (!ok ? (error ?? 'the computer could not do this') : undefined);
   const now = ctx.clock.now();
   const req = await one(
     ctx.pool,

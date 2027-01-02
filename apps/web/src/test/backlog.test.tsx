@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useUndoCeoAction } from '../api/queries/ceo.ts';
 import { Backlog } from '../pages/Backlog.tsx';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -91,8 +92,10 @@ function stub(opts: { role?: string; items?: unknown[]; sendResults?: unknown[] 
   return calls;
 }
 
-function renderPage() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+function renderPage(qc = newClient()) {
   render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/p/TOY/backlog']}>
@@ -114,6 +117,81 @@ describe('the project backlog', () => {
     expect(screen.getByText('Starred')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Backlog' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Board' })).toBeInTheDocument();
+  });
+
+  it('shows why Ada dropped an item and the triage verdict of an open one', async () => {
+    stub({
+      items: [
+        item(1, { status: 'dropped', dropReason: 'Duplicate of "Dark mode"', droppedBy: 'ceo' }),
+        item(2, {
+          title: 'Rare crash',
+          triage: {
+            verdict: 'park',
+            state: 'acted',
+            reason: 'A rare case: it waits until it happens again or you ask for it.',
+            why: null,
+            releaseLabel: 'TOY v1.4.0',
+            at: '2026-10-11T10:00:00.000Z',
+          },
+        }),
+        item(3, {
+          title: 'Plan names',
+          triage: {
+            verdict: 'drop',
+            state: 'with_owner',
+            reason: 'Low priority',
+            why: 'billing is always yours',
+            releaseLabel: null,
+            at: '2026-10-11T10:00:00.000Z',
+          },
+        }),
+      ],
+    });
+    renderPage();
+    expect(await screen.findByTestId('backlog-drop-reason')).toHaveTextContent(
+      'Dropped by Ada: Duplicate of "Dark mode"',
+    );
+    const triage = screen.getAllByTestId('backlog-triage');
+    expect(triage[0]).toHaveTextContent('Parked');
+    expect(triage[0]).toHaveTextContent('A rare case');
+    expect(triage[1]).toHaveTextContent('Waiting for you');
+    expect(triage[1]).toHaveTextContent('billing is always yours');
+  });
+
+  it('a reopened item without a verdict shows no Drop badge, also after the list refreshes', async () => {
+    const dropped = item(1, {
+      title: 'Retry login',
+      triage: {
+        verdict: 'drop',
+        state: 'suggested',
+        reason: 'Same as an item you dropped',
+        why: null,
+        releaseLabel: 'TOY v1.4.0',
+        at: '2026-10-11T10:00:00.000Z',
+      },
+    });
+    const items: unknown[] = [dropped, item(2, { title: 'No verdict', triage: null })];
+    stub({ items });
+    const qc = newClient();
+    renderPage(qc);
+    expect(await screen.findByTestId('backlog-triage')).toHaveTextContent('Same as an item you dropped');
+    expect(screen.getAllByTestId('backlog-triage')).toHaveLength(1);
+    // the undo of Ada's drop reopens the item; the server returns it without a verdict
+    items[0] = { ...dropped, triage: null };
+    await qc.invalidateQueries({ queryKey: ['backlog'] });
+    await waitFor(() => expect(screen.queryByTestId('backlog-triage')).toBeNull());
+    expect(screen.getByText('Retry login')).toBeInTheDocument();
+  });
+
+  it('undoing an action of Ada refreshes the backlog', async () => {
+    stub();
+    const qc = newClient();
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    const { result } = renderHook(() => useUndoCeoAction(), {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    await act(() => result.current.mutateAsync(ITEM(1)));
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['backlog'] });
   });
 
   it('asks for Open items only by default', async () => {

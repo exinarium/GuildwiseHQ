@@ -18,8 +18,8 @@ describe('settleWithin', () => {
     return box;
   };
 
-  it('the bound is the checks before a move: submodules 2 + install 5 + checks 6 = 13 minutes', () => {
-    expect(CONFLICT_SUBMIT_WAIT_MS).toBe(13 * 60_000);
+  it('the bound is the checks before a move: submodules 2 + install 5 + safe fixes 2 + checks 6 = 15 minutes', () => {
+    expect(CONFLICT_SUBMIT_WAIT_MS).toBe(15 * 60_000);
   });
 
   it('a promise that settles in time: settled', async () => {

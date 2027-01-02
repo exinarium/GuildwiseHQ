@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { normalizeRemoteUrl } from '../ids.ts';
+import { type RunnerCliInfo, runnerCommandText } from '../security/runner-command.ts';
 
 /**
  * Git hosts ("forges"). The provider is chosen per project repository: detected from the remote URL, with a manual
@@ -218,6 +219,131 @@ export const RepoAccessPayloadSchema = z.object({
 });
 export type RepoAccessPayload = z.infer<typeof RepoAccessPayloadSchema>;
 
+/**
+ * Where the team may work on GitHub, kept on the computer (not a credential, not a GitHub permission): only repositories
+ * Guildwise creates (the default), repositories the user chooses, or all of them.
+ */
+export const GITHUB_LIMIT_MODES = ['created', 'chosen', 'all'] as const;
+export const GitHubLimitModeSchema = z.enum(GITHUB_LIMIT_MODES);
+export type GitHubLimitMode = z.infer<typeof GitHubLimitModeSchema>;
+
+/** The limit's name as the screens say it. */
+export const GITHUB_LIMIT_LABELS: Record<GitHubLimitMode, string> = {
+  created: 'Only repositories Guildwise creates',
+  chosen: 'Repositories I choose',
+  all: 'All my repositories',
+};
+
+/** The words of "where the team may work" (GW2-02 fr-17), shared by the web card and the terminal. */
+export const GITHUB_ACCESS_WORDS = {
+  question: 'Where may the team work?',
+  subline:
+    'Your GitHub sign-in can reach all your repositories. This sets which ones Guildwise lets the team touch. You can change it any time.',
+  recommended: 'Recommended',
+  limitLines: {
+    created: 'Safest start. Your existing code is untouched.',
+    chosen: 'Pick from your repositories next.',
+    all: 'Includes ones you create later.',
+  } satisfies Record<GitHubLimitMode, string>,
+  ownerQuestion: 'Create new repositories in',
+  personal: 'personal',
+  organization: 'organization',
+  ownerHint: 'Some organizations ask an owner to approve GitHub’s sign-in tool once.',
+  notConfirmed: 'Choose where the team may work',
+  settingsPlace: 'Settings > Code hosting',
+  decideLater: 'Decide later',
+} as const;
+
+const GH_OWNER = z
+  .string()
+  .max(100)
+  .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/);
+const GH_FULL_NAME = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/);
+
+export const GitHubLimitSchema = z.object({
+  mode: GitHubLimitModeSchema,
+  /** owner/name, for "Repositories I choose". */
+  repos: z.array(GH_FULL_NAME).max(200),
+});
+export type GitHubLimit = z.infer<typeof GitHubLimitSchema>;
+
+/** What the computer reports about its GitHub sign-in: facts only, never a token. */
+export const GitHubAccessFactsSchema = z.object({
+  limit: GitHubLimitSchema,
+  /** How many repositories Guildwise created there. */
+  createdCount: z.number().int().min(0),
+  /** Where new repositories are created. */
+  defaultOwner: GH_OWNER.optional(),
+  /** The account and the organisations the sign-in can see. */
+  owners: z.array(GH_OWNER).max(50),
+  /** The "Commit as" the sign-in filled from the profile, or the user set. */
+  commitAs: z
+    .object({ name: z.string().max(120), email: z.string().max(200), source: z.enum(['profile', 'user']) })
+    .optional(),
+  connectedVia: z.enum(['private', 'legacy']),
+  /**
+   * The person answered both questions: where the team may work (the limit) and where new repositories go (the default
+   * owner). Optional on purpose: an older computer does not send it, and a missing value reads as not confirmed.
+   */
+  confirmed: z.boolean().optional(),
+});
+export type GitHubAccessFacts = z.infer<typeof GitHubAccessFactsSchema>;
+
+/** `github.access` runner command: change the limit or the default owner. Carries no secret. */
+export const GitHubAccessPayloadSchema = z.object({
+  host: z.string().max(200).optional(),
+  limit: GitHubLimitSchema.optional(),
+  defaultOwner: GH_OWNER.optional(),
+});
+export type GitHubAccessPayload = z.infer<typeof GitHubAccessPayloadSchema>;
+
+/** Why a computer did not take a GitHub access change (a stable code for the runner's sentence). */
+export const GITHUB_ACCESS_REFUSALS = [
+  'not_connected',
+  'unknown_owner',
+  'unreadable',
+  'unsupported',
+  'other',
+] as const;
+export type GitHubAccessRefusal = (typeof GITHUB_ACCESS_REFUSALS)[number];
+
+const REFUSAL_FRAGMENTS: [string, GitHubAccessRefusal][] = [
+  ['is not connected on this computer', 'not_connected'],
+  ['is not an account or organisation this sign-in can see', 'unknown_owner'],
+  ['limit could not be read', 'unreadable'],
+  ['is not supported by this guildwise app version', 'unsupported'],
+  // The wording of an older runner, kept so its answer still maps to the same code.
+  ['is not supported by this runner version', 'unsupported'],
+];
+
+/**
+ * Maps the runner's error text for a refused `github.access` to a stable code. Older and newer runners send the same
+ * texts (an older runner names itself "runner" in the unsupported answer), so this works for both. Unknown text, or
+ * none, is 'other'; never throws.
+ */
+export function githubAccessRefusal(error: string | null | undefined): GitHubAccessRefusal {
+  const text = (error ?? '').toLowerCase();
+  for (const [fragment, code] of REFUSAL_FRAGMENTS) if (text.includes(fragment)) return code;
+  return 'other';
+}
+
+/** The answer to a GitHub access change. `commandId` is optional: an older server does not send it. */
+export const GitHubAccessRequestDtoSchema = z.object({
+  ok: z.boolean(),
+  commandId: z.string().optional(),
+});
+export type GitHubAccessRequestDto = z.infer<typeof GitHubAccessRequestDtoSchema>;
+
+/** Where one GitHub access change is (read by its command id). `reason` only for 'refused'. */
+export const GitHubAccessStatusDtoSchema = z.object({
+  state: z.enum(['pending', 'done', 'refused', 'expired']),
+  reason: z.enum(GITHUB_ACCESS_REFUSALS).nullable(),
+});
+export type GitHubAccessStatusDto = z.infer<typeof GitHubAccessStatusDtoSchema>;
+
 export const GitConnectionStateSchema = z.enum(['connected', 'not_connected', 'unavailable']);
 export type GitConnectionState = z.infer<typeof GitConnectionStateSchema>;
 
@@ -237,6 +363,8 @@ export const GitConnectionSchema = z.object({
   problem: z.enum(['no_token', 'token_refused', 'unreachable']).optional(),
   /** SSH facts for this host (workstation default, key, last check); absent from runners without SSH support. */
   ssh: GitSshSchema.optional(),
+  /** GitHub signed in with the computer's own sign-in tool: the limit, the default owner and Commit as. */
+  access: GitHubAccessFactsSchema.optional(),
   checkedAt: z.iso.datetime(),
 });
 export type GitConnection = z.infer<typeof GitConnectionSchema>;
@@ -402,7 +530,7 @@ export function connectSteps(provider: ConnectableForge, host = defaultHost(prov
       return [
         '1. Either install the GitLab CLI (https://gitlab.com/gitlab-org/cli) and run `glab auth login`,',
         `   or create a personal access token on ${host} (User settings, Access tokens) with the scopes api and write_repository.`,
-        '2. Paste the token when asked. It is kept on this workstation only (secrets/git-tokens.json, sealed with the runner key).',
+        '2. Paste the token when asked. It is kept on this computer only (secrets/git-tokens.json, sealed with the key of the Guildwise app).',
       ];
     case 'bitbucket-cloud':
       return [
@@ -446,7 +574,16 @@ export function defaultHost(provider: ConnectableForge): string {
         : 'dev.azure.com';
 }
 
-/** The command a user runs on the workstation to connect a provider. */
-export function connectCommand(provider: ConnectableForge): string {
-  return `guildwise-runner git-connect ${provider}${provider === 'azure-devops' ? ' --organization <your-organization>' : ''}`;
+/**
+ * The command a user runs on the workstation to connect a provider, with the runner command of that workstation
+ * (`runner`, what it reported), or the placeholder form when it is not known.
+ */
+export function connectCommand(
+  provider: ConnectableForge,
+  runner?: RunnerCliInfo | null | undefined,
+): string {
+  return runnerCommandText(
+    runner,
+    `git-connect ${provider}${provider === 'azure-devops' ? ' --organization <your-organization>' : ''}`,
+  ).text;
 }

@@ -1,0 +1,27 @@
+diff --git a/src/notify/receipt.ts b/src/notify/receipt.ts
+index 7090e06..9ddf42f 100644
+--- a/src/notify/receipt.ts
++++ b/src/notify/receipt.ts
+@@ -8,21 +8,12 @@ export interface ShopAddress {
+   city: string;
+ }
+ 
+-function addressText(value: string): string {
+-  return value
+-    .replace(/&/g, '&amp;')
+-    .replace(/</g, '&lt;')
+-    .replace(/>/g, '&gt;')
+-    .replace(/"/g, '&quot;')
+-    .replace(/'/g, '&#39;');
+-}
+-
+ export function renderReceiptHtml(order: Order, shopName: string, address?: ShopAddress): string {
+   const lines = order.lines
+     .map((l) => `<li>${escapeHtml(l.sku)} &times; ${l.quantity}</li>`)
+     .join('');
+   const addressLine = address
+-    ? `<p>${addressText(address.street)}, ${addressText(address.postcode)} ${addressText(address.city)}</p>`
++    ? `<p>${escapeHtml(address.street)}, ${escapeHtml(address.postcode)} ${escapeHtml(address.city)}</p>`
+     : '';
+   return [
+     `<h1>${escapeHtml(shopName)}</h1>`,

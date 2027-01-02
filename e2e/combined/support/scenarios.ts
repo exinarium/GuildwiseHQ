@@ -172,6 +172,15 @@ export const SCENARIOS: Record<string, Handling> = {
     title:
       'p3 card 4 (DESIGN T4c): a reworded CEO repeat (--again) runs the approved job with no new yes; reworded without it is asked',
   },
+  D13: {
+    kind: 'auto',
+    title:
+      'Hands-off: a card filed through intake is merged after DevOps repairs a real conflict with development, with no owner action',
+  },
+  D14: {
+    kind: 'auto',
+    title: 'Hands-off with the repair switched off: the same card is not merged',
+  },
   'D-box': {
     kind: 'owner',
     title:

@@ -18,8 +18,9 @@ import { runCiNowText, useRunCiNow } from '../../api/queries/ci-manual.ts';
 import { useApproveRecipe, useDeploy } from '../../api/queries/delivery.ts';
 import { useCheckTarget } from '../../api/queries/deploy-connect.ts';
 import { openMove, useMoves } from '../../api/queries/deploy-move.ts';
-import { useProbe, useSaveSetupDraft, useSetupDryRun } from '../../api/queries/deploy-setup.ts';
+import { useProbe, useSaveAgain, useSaveSetupDraft, useSetupDryRun } from '../../api/queries/deploy-setup.ts';
 import { type EnvStatusDto, statusKey } from '../../api/queries/environments.ts';
+import { ComputerWaitNotice } from '../ComputerWaitNotice.tsx';
 import { lastManualCheckText } from '../delivery/CiManualActions.tsx';
 import { ConnectServer } from '../delivery/connect/ConnectServer.tsx';
 import { needsReconnect, ReachabilityChip } from '../delivery/connect/ReachabilityChip.tsx';
@@ -171,11 +172,19 @@ export function EnvironmentCard({
   const url = status?.appUrl ?? env.app.appUrl ?? place?.appUrl ?? null;
   const missingElsewhere = (s.current.dryRunMissing ?? []).filter((n) => n !== env.name);
 
+  const saveAgain = useSaveAgain(projectId);
+  // the last save of this draft was refused on the computer, or its approval ran out: say so and offer it once more
+  const saveWait = s.publish?.wait;
+  const saveLost =
+    draft && (saveWait?.state === 'refused' || saveWait?.state === 'expired') ? saveWait : null;
+  // a run of this environment the computer holds for an approval (an update, a try, a rollback)
+  const runWait = status?.computerWait ?? null;
+
   const doTry = () =>
     dry.mutate(env.name, {
       onSuccess: (r) => {
         setTried(r.message);
-        toast.success('Tried: nothing was changed');
+        toast.success('Sent to the computer: nothing is changed');
       },
     });
   const doUpdate = () =>
@@ -285,6 +294,32 @@ export function EnvironmentCard({
         >
           {info.sentence}
         </p>
+
+        {saveLost && (
+          <ComputerWaitNotice
+            wait={saveLost}
+            testId={`env-save-${saveLost.state}-${env.name}`}
+            onSaveAgain={
+              canEdit && s.draft
+                ? () => void saveAgain.run(s.draft?.setup, env.name).catch(() => undefined)
+                : undefined
+            }
+            saveAgainBusy={saveAgain.isPending}
+          />
+        )}
+        {runWait && (runWait.state === 'held' || runWait.state === 'writing') && (
+          <ComputerWaitNotice
+            wait={runWait}
+            subject={
+              runWait.what === 'try'
+                ? 'The try steps'
+                : runWait.what === 'rollback'
+                  ? 'The rollback steps'
+                  : 'The update steps'
+            }
+            testId={`env-computer-wait-${env.name}`}
+          />
+        )}
 
         {(draft || !info.strip.approved) && info.state !== 'custom' && info.state !== 'updating' && (
           <StatusStrip name={env.name} strip={info.strip} next={nextText} />

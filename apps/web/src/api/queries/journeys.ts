@@ -5,9 +5,11 @@ import type {
   JourneyRecordDto,
   JourneyTemplate,
   JourneyValidation,
+  SubmissionOpeningDto,
+  SubmissionViewDto,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { get, post, put, qs } from '../client.ts';
+import { get, patch, post, put, qs } from '../client.ts';
 
 export interface JourneyListItem {
   id: string;
@@ -28,6 +30,15 @@ export interface JourneyView {
   canEdit: boolean;
   definition: JourneyDefinition;
   validation: JourneyValidation;
+  /** Forms whose public link starts this journey; absent from an older server. */
+  startedByForms?: Array<{ formId: string; title: string }>;
+  /** The journey needs the virus check but a storage of its forms has it off; absent from an older server. */
+  warnings?: JourneyWarning[];
+}
+export interface JourneyWarning {
+  code: 'upload_scan_off';
+  formId: string;
+  connectionId: string;
 }
 export interface InstanceListItem {
   id: string;
@@ -70,7 +81,31 @@ export interface InstanceView {
     enteredAt: string | null;
     startedAt: string | null;
     endedAt: string | null;
+    /** The outcome the step ended with (`failed`, `approved`, ...); absent from an older server. */
+    outcome?: string | null;
+    /** The step failed (a 'Review on GitHub' step that could not run or post). */
+    failed?: boolean;
+    /** Why it failed, redacted by the server; null when no reason was stored (a step that failed before it was). */
+    failureReason?: string | null;
+    /** The message of a Send a message step: what became of it, the address masked; absent from an older server. */
+    message?: InstanceMessage | null;
   }>;
+  /** The journey needs the virus check but a storage of its forms has it off; absent from an older server. */
+  warnings?: JourneyWarning[];
+}
+export interface InstanceMessage {
+  mode: 'review' | 'automatic';
+  /** review, queued, held, sending, sent, refused, failed, stopped or unknown. */
+  status: string;
+  holdReason: string | null;
+  failReason: string | null;
+  maskedTo: string | null;
+  smtpCode: number | null;
+  smtpStatus: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  stoppedBy: string | null;
+  at: string | null;
 }
 export type { JourneyIssue };
 
@@ -160,6 +195,11 @@ export function useStartJourneyInstance() {
   });
 }
 
+/** Renames the record of an instance (`id` is the instance, so its page refreshes). */
+export const useRenameJourneyRecord = (id: string, recordId: string) =>
+  useInstanceMutation(id, (v: { displayName: string }) =>
+    patch<JourneyRecordDto>(`/journey-records/${recordId}`, v),
+  );
 export const useContinueJourneyStep = (id: string) =>
   useInstanceMutation(id, (v: { visit: number }) => post(`/journey-instances/${id}/continue`, v));
 export const useCancelJourneyInstance = (id: string) =>
@@ -185,6 +225,8 @@ export interface InstanceWait {
   linkUrl: string | null;
   linkExpiresAt: string | null;
   fellBack: boolean;
+  /** A form wait the submission that started the run already filled: no link, deadline or reminders. */
+  filledAtStart?: boolean;
   resolution: string | null;
   resolvedAt: string | null;
   events: Array<{ at: string; type: string; text: string }>;
@@ -196,6 +238,8 @@ export interface InstanceWait {
     linkSentAt: string | null;
     linkExpiresAt: string | null;
   };
+  /** An open gate of a form-started run whose submission this viewer may read (its approver or a project owner). */
+  submissionReadable?: boolean;
 }
 export interface InstanceCall {
   id: string;
@@ -275,3 +319,87 @@ export function useRotateJourneyHook(journeyId: string) {
       post<{ id: string; url: string; secret: string }>(`/journeys/${journeyId}/hooks/${hookId}/rotate`, {}),
   });
 }
+
+/**
+ * The form submission that started a run, at its gate. Each fetch is a history entry, so it is fetched once per view:
+ * no refetch on focus, never stale, no retry of a refusal.
+ */
+export const useGateSubmission = (waitId: string | undefined) =>
+  useQuery({
+    queryKey: ['gate-submission', waitId],
+    queryFn: () => get<SubmissionViewDto>(`/journey-gates/${waitId}/submission`),
+    enabled: !!waitId,
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+/** The address of one file of that submission: shown in the page (`view`) or saved (`download`). */
+export const gateSubmissionFileUrl = (waitId: string, fileId: string, mode: 'view' | 'download') =>
+  `/api/journey-gates/${encodeURIComponent(waitId)}/submission/files/${encodeURIComponent(fileId)}?mode=${mode}`;
+
+/** Who opened the submission of a run (project owners). */
+export const useSubmissionOpenings = (instanceId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: ['submission-openings', instanceId],
+    queryFn: () =>
+      get<{ openings: SubmissionOpeningDto[] }>(`/journey-instances/${instanceId}/submission-openings`),
+    enabled: !!instanceId && enabled,
+    retry: false,
+  });
+
+// ---------------------------------------------------------------------------- Send a message steps
+
+/** A message of a Send a message step as its reviewer sees it; the preview is rendered on request by the server. */
+export interface JourneyMessageView {
+  id: string;
+  status: string;
+  mode: 'review' | 'automatic';
+  stepId: string;
+  stepLabel?: string;
+  maskedTo: string | null;
+  approvedBy: string | null;
+  result: { smtpCode: number; smtpStatus: string | null } | null;
+  canDecide?: boolean;
+  /** Why the message cannot be sent (the run's address is gone, ...). */
+  problem?: string;
+  preview?: {
+    fromName: string;
+    replyTo: string;
+    subject: string;
+    text: string;
+    /** The step's one fixed https link, with the label the mail shows next to it. */
+    link: { url: string; label: string } | null;
+    contentHash: string;
+  } | null;
+}
+
+const messageKey = (id: string) => ['journey-message', id] as const;
+
+export const useJourneyMessage = (id: string | undefined) =>
+  useQuery({
+    enabled: !!id,
+    queryKey: messageKey(id ?? ''),
+    // the preview holds answers of the person outside: never keep it after the item is closed
+    gcTime: 0,
+    queryFn: () => get<JourneyMessageView>(`/journey-messages/${id}`),
+  });
+
+function useMessageAction<V>(id: string, fn: (v: V) => Promise<JourneyMessageView>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: messageKey(id) });
+      void qc.invalidateQueries({ queryKey: ['desk'] });
+    },
+  });
+}
+
+/** Sends the message the person read: the content hash makes the server refuse a message that changed since. */
+export const useSendJourneyMessage = (id: string) =>
+  useMessageAction(id, (v: { contentHash: string }) =>
+    post<JourneyMessageView>(`/journey-messages/${id}/send`, v),
+  );
+export const useStopJourneyMessage = (id: string) =>
+  useMessageAction(id, () => post<JourneyMessageView>(`/journey-messages/${id}/stop`, {}));

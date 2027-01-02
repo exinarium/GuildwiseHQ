@@ -8,6 +8,7 @@ import {
 } from '@aom/shared';
 import type { AuditEntry } from '../integrations/audit-log.ts';
 import type { AutomatedAppIntegration } from '../integrations/automated-app.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { redact } from '../secrets/redact.ts';
 
 /** Opens a sealed envelope (AAD rebuilt from the outer fields), claims its ref and registers the values for redaction. */
@@ -27,8 +28,7 @@ export interface AppCommandDeps {
   report: () => void;
 }
 
-const ALLOW_WEB_OFF =
-  'Turned off on this workstation. Run `guildwise-runner integrations allow-web on` there to allow it.';
+const ALLOW_WEB_OFF = `Turned off on this computer. Run \`${cliHint('integrations allow-web on')}\` there to allow it.`;
 
 /**
  * The runner's side of Settings > Automated apps: `app.connect` (a sealed key from the organization Owner), `app.test`,
@@ -64,7 +64,7 @@ export class AppCommands {
           return {
             ok: false,
             code: 'unexpected',
-            message: 'This command is not supported by this runner version.',
+            message: 'This version of the Guildwise app does not support this command.',
           };
       }
     } catch (err) {
@@ -101,7 +101,7 @@ export class AppCommands {
       return {
         ok: false,
         code: 'runner_too_old',
-        message: 'This runner does not support this app provider.',
+        message: 'This version of the Guildwise app does not support this app provider.',
       };
     }
     if (!this.deps.allowWeb()) {

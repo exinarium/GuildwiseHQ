@@ -20,7 +20,7 @@
 #
 # Signing is a separate step on the machine that holds the secret key (scripts/sign-runner-release.sh, or the release-flow
 # `release.sign`): this script never signs and never reads a secret key. Any machine may run it.
-# Requires: pnpm, node >= 22, npm and network access (to install production dependencies).
+# Requires: pnpm, node >= 22 and network access (to install production dependencies from pnpm-lock.yaml).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
@@ -81,10 +81,16 @@ fi
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
+# package.json and pnpm-lock.yaml must agree (every workspace importer). Nothing is written. (deploy --frozen-lockfile alone
+# does not notice a mismatch: it quietly uses the lockfile's versions.)
+pnpm install --frozen-lockfile --lockfile-only --ignore-scripts \
+  || { echo "package-runner: package.json and pnpm-lock.yaml disagree (see above): nothing was packaged. Update the lockfile with pnpm install, commit it, and package again." >&2; exit 1; }
+
 AOM_RUNNER_BUILD_PUBKEY="$BUILD_PUBKEY" pnpm --filter @aom/runner build
 PKG="$STAGE/aom-runner"
 mkdir -p "$PKG"
 cp -r apps/runner/dist "$PKG/dist"
+rm -f "$PKG/dist/.build-stamp.json"
 cp apps/runner/README.md "$PKG/README.md"
 # Licences of the tree-sitter parser and grammars in dist/grammars (docs/design/project-graphs.md owner decision 7).
 cp apps/runner/THIRD_PARTY_NOTICES "$PKG/THIRD_PARTY_NOTICES"
@@ -103,7 +109,17 @@ const out = {
 };
 require("fs").writeFileSync(process.argv[2], JSON.stringify(out, null, 2) + "\n");
 ' "$VERSION" "$PKG/package.json"
-(cd "$PKG" && npm install --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
+
+# The runtime dependencies exactly as pnpm-lock.yaml has them, direct and indirect; a range is never resolved again.
+pnpm --filter @aom/runner deploy --prod --frozen-lockfile --ignore-scripts --node-linker hoisted "$STAGE/deploy"
+mv "$STAGE/deploy/node_modules" "$PKG/node_modules"
+# pnpm's own bookkeeping (it names this machine's paths) and the workspace package that is bundled into dist/
+rm -rf "$PKG/node_modules/.pnpm" "$PKG/node_modules/.modules.yaml" "$PKG/node_modules/.pnpm-workspace-state-v1.json" \
+  "$PKG/node_modules/@aom" "$STAGE/deploy"
+
+# The packaged tree must be the lockfile's, and its playwright-core must have a pinned Chromium on every system.
+pnpm --filter @aom/runner exec tsx scripts/check-package.ts "$PKG" "$ROOT/pnpm-lock.yaml" \
+  || { echo "package-runner: nothing was packaged" >&2; exit 1; }
 
 cat > "$PKG/aom-runner" <<'LAUNCH'
 #!/bin/sh

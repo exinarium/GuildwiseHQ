@@ -132,7 +132,7 @@ export async function startPersonaChat(
         ORDER BY connected DESC, last_seen_at DESC NULLS LAST, paired_at LIMIT 1`,
       [who.userId, req.workstationId ?? null],
     );
-    if (!me) throw badRequest('no_workstation', 'pair one of your own workstations to chat with a persona');
+    if (!me) throw badRequest('no_workstation', 'pair one of your own computers to chat with a persona');
     const workstationId = me.id as string;
     await assertWorkstation(ctx, tx, who.orgId, workstationId, {
       actorId: who.userId,
@@ -151,7 +151,7 @@ export async function startPersonaChat(
       if (!holds)
         throw conflict(
           'persona_not_on_workstation',
-          'that workstation does not hold the pack this persona is in',
+          'that computer does not hold the pack this persona is in',
         );
     }
     let choice: ModelChoice | undefined;

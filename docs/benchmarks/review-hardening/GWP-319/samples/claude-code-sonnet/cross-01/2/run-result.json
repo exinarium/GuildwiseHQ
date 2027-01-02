@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "f698fb95d5941b0580e14078b10e4406556b39cd",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 13869,
+  "summary": "Makes Catalog.findBySku throw NotFoundError for unknown SKUs so the product endpoint returns 404 instead of 200 with a null product; unitPrice is simplified to rely on it. The change is consistent with the existing error-to-status mapping and has a test.",
+  "findings": [],
+  "changedLines": 20,
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 1048,
+    "cacheReadTokens": 152247,
+    "cacheWriteTokens": 13119,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0782047
+  }
+}

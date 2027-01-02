@@ -270,3 +270,101 @@ describe('the runner picks the profile', () => {
     expect(on.capabilities).toContain('ceo-full-power:1');
   });
 });
+
+describe('the runner reports the profile of an owner turn (GWP-729)', () => {
+  const FEATURES = ['chat-profile:1', 'chat-activity:1'];
+  async function reporting(fullPower: boolean, features: string[] = FEATURES) {
+    h = await startHarness({ features });
+    const adapter = new FakeChatAdapter();
+    h.runner.chat.deps.adapters.set('mock', adapter);
+    (h.runner as unknown as { opts: { config: { ceo: { fullPower: boolean } } } }).opts.config.ceo = {
+      fullPower,
+    };
+    return adapter;
+  }
+  const profiles = (chatId: string) => h!.server.of('chat.profile').filter((p) => p.chatId === chatId);
+
+  it('reports full before the first tool and before the turn ends', async () => {
+    const adapter = await reporting(true);
+    adapter.tools = [{ name: 'Bash', summary: 'ls' }];
+    const msg = ceoChatStart('do it', { ceoMode: 'owner', cwd: '/tmp' });
+    h!.server.send('chat.start', msg);
+    await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    expect(profiles(msg.chatId)).toHaveLength(1);
+    expect(profiles(msg.chatId)[0]).toMatchObject({ threadId: msg.threadId, profile: 'full' });
+    const types = h!.server.received.filter((m) => (m as { chatId?: string }).chatId === msg.chatId);
+    const at = (type: string) => types.findIndex((m) => m.type === type);
+    expect(at('chat.activity')).toBeGreaterThan(-1);
+    expect(at('chat.profile')).toBeLessThan(at('chat.activity'));
+    expect(at('chat.profile')).toBeLessThan(at('chat.done'));
+  });
+
+  it('sends the report before the runtime is started', async () => {
+    const adapter = await reporting(true);
+    const send = h!.runner.chat.deps.send.bind(h!.runner.chat.deps);
+    let sent = false;
+    h!.runner.chat.deps.send = (type, payload) => {
+      if (type === 'chat.profile') sent = true;
+      return send(type, payload);
+    };
+    let seenAtStart: boolean | undefined;
+    const start = adapter.startOwnerTurn.bind(adapter);
+    adapter.startOwnerTurn = async (input) => {
+      seenAtStart = sent;
+      return start(input);
+    };
+    const msg = ceoChatStart('do it', { ceoMode: 'owner', cwd: '/tmp' });
+    h!.server.send('chat.start', msg);
+    await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    expect(seenAtStart).toBe(true);
+  });
+
+  it('reports restricted for a turn that runs without full power', async () => {
+    await reporting(false);
+    const msg = ceoChatStart('hello', { ceoMode: 'owner' });
+    h!.server.send('chat.start', msg);
+    await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    expect(profiles(msg.chatId).map((p) => p.profile)).toEqual(['restricted']);
+  });
+
+  it('reports restricted for a web turn on a full-power workstation (no local action)', async () => {
+    const adapter = await reporting(true);
+    h!.runner.chat.deps.takeOwnerTurn = () => false;
+    const msg = ceoChatStart('from the web', { ceoMode: 'owner' });
+    h!.server.send('chat.start', msg);
+    const done = await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    expect(adapter.ownerTurns).toHaveLength(0);
+    expect(done.degraded).toBe('full_power_off');
+    expect(profiles(msg.chatId).map((p) => p.profile)).toEqual(['restricted']);
+  });
+
+  it('reports nothing for an order turn, a non-CEO chat or a server that did not announce it', async () => {
+    await reporting(true);
+    const m1 = ceoChatStart('run the order', { ceoMode: 'order', order: order() });
+    const m2 = ceoChatStart('hi', { agent: ceoAgent({ roleKey: 'builder' }) });
+    for (const m of [m1, m2]) {
+      h!.server.send('chat.start', m);
+      await h!.server.waitFor('chat.done', (d) => d.chatId === m.chatId);
+    }
+    expect(h!.server.of('chat.profile')).toHaveLength(0);
+    await h!.stop();
+    await reporting(true, []);
+    const m3 = ceoChatStart('old server', { ceoMode: 'owner', cwd: '/tmp' });
+    h!.server.send('chat.start', m3);
+    await h!.server.waitFor('chat.done', (d) => d.chatId === m3.chatId);
+    expect(h!.server.of('chat.profile')).toHaveLength(0);
+  });
+
+  it('a report that cannot be sent does not fail the turn', async () => {
+    const adapter = await reporting(true);
+    const send = h!.runner.chat.deps.send.bind(h!.runner.chat.deps);
+    h!.runner.chat.deps.send = (type, payload) => {
+      if (type === 'chat.profile') throw new Error('socket closed');
+      return send(type, payload);
+    };
+    const msg = ceoChatStart('do it', { ceoMode: 'owner', cwd: '/tmp' });
+    h!.server.send('chat.start', msg);
+    await h!.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+    expect(adapter.ownerTurns).toHaveLength(1);
+  });
+});

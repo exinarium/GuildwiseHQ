@@ -21,6 +21,22 @@ export function enterSends(
 }
 
 /**
+ * The ranges of `body` that hold text pasted into the box: every place each pasted text still stands (marking too much
+ * only narrows what counts as the owner's own words). At most 50.
+ */
+export function pastedRangesOf(
+  body: string,
+  pasted: readonly string[],
+): Array<{ start: number; end: number }> {
+  const out: Array<{ start: number; end: number }> = [];
+  for (const raw of new Set(pasted.map((p) => p.trim()).filter(Boolean))) {
+    for (let at = body.indexOf(raw); at >= 0 && out.length < 50; at = body.indexOf(raw, at + raw.length))
+      out.push({ start: at, end: at + raw.length });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/**
  * The message box: auto-sizing (1 to 8 rows), Enter sends on desktop / newline on touch, Stop while the agent answers.
  * The textarea is never disabled while streaming (disabling it closes the on-screen keyboard); only Send is.
  */
@@ -34,9 +50,12 @@ export function Composer({
   tools,
   autoFocus,
   slash,
+  onPaste,
 }: {
   value: string;
   onChange: (v: string) => void;
+  /** Text pasted into the box (the CEO chat marks it, so it never counts as the owner's own words). */
+  onPaste?: (text: string) => void;
   onSend: () => void;
   onStop: () => void;
   busy: boolean;
@@ -86,6 +105,7 @@ export function Composer({
           placeholder={placeholder}
           enterKeyHint={isTouchDevice() ? 'enter' : 'send'}
           onChange={(e) => onChange(e.target.value)}
+          onPaste={onPaste ? (e) => onPaste(e.clipboardData.getData('text')) : undefined}
           onKeyDown={(e) => {
             if (slashKeys.current?.(e)) {
               e.preventDefault();

@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, constants, existsSync, lstatSync, rmSync } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { commitEnv } from '../git/identity.ts';
 import type { Logger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { PNPM_NO_SWITCH_ENV } from '../toolchain/pnpm.ts';
 
 export interface Sandbox {
   agentId: string;
@@ -286,6 +287,47 @@ export function sandboxFor(paths: RunnerPaths, agentId: string, account?: string
 }
 
 /**
+ * An empty or half-made `.git` folder at the root of an agent folder makes Claude Code's sandbox fail every Bash call
+ * (it binds `.git` read-only and must create a `.git/hooks` mount point inside it). Best effort, never throws:
+ * a `.git` without HEAD or without config is removed when empty or moved aside; a repository without `hooks` gets an
+ * empty one. A `git init` or clone cut off by the sandbox (which denies writing `.git/config`) leaves HEAD without
+ * config; the sandbox then fails every Bash call because it cannot create the `.git/config` mount point in the
+ * read-only `.git`, so such a folder is not a repository to keep. Files and symlinks are left alone; git is never run.
+ */
+async function repairBrokenGit(roots: string[], log?: Logger): Promise<void> {
+  const exists = (p: string) =>
+    lstat(p).then(
+      () => true,
+      () => false,
+    );
+  for (const root of roots) {
+    const dotGit = join(root, '.git');
+    try {
+      const st = await lstat(dotGit).catch(() => null);
+      if (!st || !st.isDirectory()) continue;
+      const complete = (await exists(join(dotGit, 'HEAD'))) && (await exists(join(dotGit, 'config')));
+      if (!complete) {
+        const entries = await readdir(dotGit);
+        if (entries.length === 0) {
+          await rmdir(dotGit);
+          log?.warn(`removed an empty .git folder at ${root}`);
+        } else {
+          const moved = `${dotGit}.broken-${Date.now()}`;
+          await rename(dotGit, moved);
+          log?.warn(`moved a broken .git folder at ${root} to ${moved}`);
+        }
+      } else {
+        await mkdir(join(dotGit, 'hooks'), { recursive: true });
+      }
+    } catch (e) {
+      const msg = `could not repair .git at ${root}: ${e instanceof Error ? e.message : String(e)}`;
+      if (log) log.warn(msg);
+      else process.stderr.write(`${msg}\n`);
+    }
+  }
+}
+
+/**
  * Creates `agents/<id>/{home,claude,scratch,tmp}` and the agent's `.gitconfig` (idempotent; rewritten every time).
  * Commits made in the sandbox carry `identity`, the one the runner resolved for the project (backlog #65: the owner's
  * own name, never the agent's or the product's). Without an identity the file has no `[user]` section, so git refuses
@@ -299,11 +341,19 @@ export async function ensureSandbox(
   /** The Claude account of the shift (absent: main). */
   account?: string,
   /** Where a pnpm lock folder that cannot be granted is reported (default: stderr). */
-  opts: { log?: Logger } = {},
+  opts: {
+    log?: Logger;
+    /**
+     * The caller deals with a `.git` in scratch itself (the shift start's stub check), or a live shift, chat or delegate
+     * of the agent uses the folder: it is left as it is here. Every caller in the product passes it explicitly.
+     */
+    keepScratchGit?: boolean;
+  } = {},
 ): Promise<Sandbox> {
   const sb = sandboxFor(paths, agentId, account);
   await Promise.all([sb.home, sb.configDir, sb.scratch].map((d) => mkdir(d, { recursive: true })));
   await mkdir(sb.tmp, { recursive: true, mode: 0o700 });
+  await repairBrokenGit(opts.keepScratchGit ? [sb.home, sb.tmp] : [sb.home, sb.scratch, sb.tmp], opts.log);
   if (process.platform !== 'win32') await writeTmpOwner(sb.tmp, paths, agentId);
   if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot);
   await ensureDotnetShm();
@@ -340,6 +390,8 @@ export function sandboxEnv(
     ...(identity ? commitEnv(identity) : {}),
     // read-only: packages already restored for the user are found without a download
     ...(nugetFallback ? { NUGET_FALLBACK_PACKAGES: nugetFallback } : {}),
+    // the workstation's checked pnpm runs as it is; a repository pin never makes it fetch another version
+    ...PNPM_NO_SWITCH_ENV,
     HOME: sb.home,
     USERPROFILE: sb.home,
     GIT_CONFIG_GLOBAL: join(sb.home, '.gitconfig'),
@@ -476,19 +528,20 @@ export async function cleanAgentTmp(tmp: string): Promise<number> {
 /**
  * Runner start: cleans the TMPDIR of every agent that has a directory under `<data dir>/agents`. The naming scheme
  * `/tmp/aom-<hash of data dir + agent id>` makes other runners' and other agents' dirs unreachable from here.
- * `skipAgentIds`: agents whose shift is about to be resumed.
+ * `skipAgentIds`: agents whose shift is about to be resumed (a function is read after the listing, so an agent named
+ * in a review benchmark's lease before its folder was made is always seen).
  */
 export async function sweepAgentTmps(
   paths: RunnerPaths,
-  skipAgentIds: Iterable<string> = [],
+  skipAgentIds: Iterable<string> | (() => Iterable<string>) = [],
 ): Promise<{ agents: number; removed: number }> {
-  const skip = new Set(skipAgentIds);
   let ids: string[] = [];
   try {
     ids = await readdir(paths.agents);
   } catch {
     return { agents: 0, removed: 0 };
   }
+  const skip = new Set(typeof skipAgentIds === 'function' ? skipAgentIds() : skipAgentIds);
   let agents = 0;
   let removed = 0;
   for (const id of ids) {
@@ -513,10 +566,9 @@ export async function sweepAgentTmps(
  */
 export async function removeOrphanAgentTmps(
   paths: RunnerPaths,
-  skipAgentIds: Iterable<string> = [],
+  skipAgentIds: Iterable<string> | (() => Iterable<string>) = [],
 ): Promise<number> {
   if (process.platform === 'win32') return 0;
-  const skip = new Set(skipAgentIds);
   const root = agentTmpRoot();
   const uid = process.getuid?.();
   let names: string[] = [];
@@ -525,6 +577,8 @@ export async function removeOrphanAgentTmps(
   } catch {
     return 0;
   }
+  // read after the listing (see sweepAgentTmps)
+  const skip = new Set(typeof skipAgentIds === 'function' ? skipAgentIds() : skipAgentIds);
   let removed = 0;
   for (const name of names) {
     if (!/^aom-[0-9a-f]{10}$/.test(name)) continue;

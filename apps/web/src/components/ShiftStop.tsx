@@ -70,7 +70,7 @@ export function ShiftStopControls({
         data-testid="kill-tools"
         loading={kill.isPending}
         title="Kills the commands the agent is running and lets it go on. Use it when a test run or build hangs."
-        onClick={() => kill.mutate(shift.id, done('Asked the runner to stop the running command'))}
+        onClick={() => kill.mutate(shift.id, done('Asked the Guildwise app to stop the running command'))}
       >
         Stop the running command
       </Button>

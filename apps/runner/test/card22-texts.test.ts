@@ -39,7 +39,7 @@ describe('T22d: the texts name where each switch lives', () => {
     const d = gateDevopsShift(DEFAULT_POLICY, { orgId: ORG, agentId: AGENT, shiftId: 's1' }, false);
     expect(d.action).toBe('refuse');
     const reason = (d as { reason: string }).reason;
-    expect(reason).toContain('a one-time step in a terminal on the workstation');
+    expect(reason).toContain('a one-time step in a terminal on the computer');
     expect(reason).toMatch(new RegExp(`guildwise-runner devops grant ${ORG} --agent ${AGENT}\``));
   });
 

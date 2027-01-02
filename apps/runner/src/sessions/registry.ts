@@ -1,10 +1,12 @@
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -131,8 +133,7 @@ export class SessionRegistry {
   /** May this agent resume this session? Says why not (and which limit) otherwise. */
   decide(sessionId: string, agentId: string, configDir: string, accountKey = 'main'): ResumeDecision {
     const r = this.get(sessionId);
-    if (!r)
-      return { state: 'fresh_unknown_session', detail: 'this workstation has no record of that session' };
+    if (!r) return { state: 'fresh_unknown_session', detail: 'this computer has no record of that session' };
     if (r.agentId !== agentId)
       return {
         state: 'fresh_other_agent',
@@ -185,13 +186,37 @@ export class SessionRegistry {
   }
 }
 
-/** The transcript of a session in any project folder of the config dir (`projects/*\/<id>.jsonl`), if there is one. */
+/** `p` is a regular file itself (a symlink, a fifo or a folder is not; never followed). */
+function isRegularFile(p: string): boolean {
+  try {
+    return lstatSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** `p` is a real folder (a symlink to one is not). */
+function isRealDir(p: string): boolean {
+  try {
+    return lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The transcript of a session in any project folder of the config dir (`projects/*\/<id>.jsonl`), if there is one. A project
+ * folder that is a symlink, or a transcript that is not a regular file, does not count: a config dir the agent can write must
+ * never make the runner read a file elsewhere.
+ */
 export function findTranscriptAnywhere(configDir: string, sessionId: string): string | undefined {
   try {
     const projects = join(configDir, 'projects');
+    if (!isRealDir(projects)) return undefined;
     for (const d of readdirSync(projects)) {
+      if (!isRealDir(join(projects, d))) continue;
       const f = join(projects, d, `${sessionId}.jsonl`);
-      if (existsSync(f)) return f;
+      if (isRegularFile(f)) return f;
     }
   } catch {
     // no projects folder yet
@@ -212,13 +237,20 @@ export function copySessionTranscript(
   fromCwd?: string,
 ): 'present' | 'copied' | 'missing' {
   const dest = transcriptFile(configDir, toCwd, sessionId);
-  if (existsSync(dest)) return 'present';
+  const projects = join(configDir, 'projects');
+  if (existsSync(projects) && !isRealDir(projects)) return 'missing';
+  if (isRegularFile(dest) && isRealDir(dirname(dest))) return 'present';
   const src =
-    (fromCwd && existsSync(transcriptFile(configDir, fromCwd, sessionId))
+    (fromCwd &&
+    isRealDir(dirname(transcriptFile(configDir, fromCwd, sessionId))) &&
+    isRegularFile(transcriptFile(configDir, fromCwd, sessionId))
       ? transcriptFile(configDir, fromCwd, sessionId)
       : undefined) ?? findTranscriptAnywhere(configDir, sessionId);
   if (!src) return 'missing';
+  // a symlink (or anything but a real folder) where the destination folder goes is removed, never written through
+  if (!isRealDir(dirname(dest))) rmSync(dirname(dest), { recursive: true, force: true });
   mkdirSync(dirname(dest), { recursive: true });
+  if (!isRegularFile(dest)) rmSync(dest, { recursive: true, force: true });
   copyFileSync(src, dest);
   return 'copied';
 }

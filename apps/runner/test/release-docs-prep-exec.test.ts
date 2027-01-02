@@ -251,7 +251,7 @@ describe('docs-prep exec: fails closed', () => {
     }).catch((e) => e);
     expect(err).toBeInstanceOf(DocsPrepSandboxError);
     expect(err.message).toContain("release prep step 'guide/apply'");
-    expect(err.message).toContain('bubblewrap sandbox is not available');
+    expect(err.message).toContain('private space (bubblewrap) is not available');
     expect(err.message).toContain('The command was not run');
     expect(t.calls).toHaveLength(0);
   });
@@ -263,7 +263,7 @@ describe('docs-prep exec: fails closed', () => {
     const err = await exec('corepack', ['pnpm'], { cwd: w.worktree, timeoutMs: 1000 }).catch((e) => e);
     expect(err).toBeInstanceOf(DocsPrepSandboxError);
     expect(err.message).toMatch(
-      /release prep step 'assistant-pack' needs the Linux bubblewrap sandbox.*darwin/,
+      /release prep step 'assistant-pack' needs the private space \(Linux bubblewrap\).*darwin/,
     );
     expect(t.calls).toHaveLength(0);
     expect(t.probes()).toBe(0);
@@ -286,7 +286,7 @@ describe('docs-prep exec: fails closed', () => {
       timeoutMs: 1000,
     }).catch((e) => e);
     expect(err).toBeInstanceOf(DocsPrepSandboxError);
-    expect(err.message).toContain("could not start node in the sandbox: bwrap: Can't mkdir /x");
+    expect(err.message).toContain("could not start node in the private space: bwrap: Can't mkdir /x");
   });
 
   it('bwrap that cannot be spawned at all is a sandbox error', async () => {
@@ -298,7 +298,7 @@ describe('docs-prep exec: fails closed', () => {
     );
     await expect(
       sandboxedDocsPrepExec(t.d)(scopeOf(w))('node', ['a'], { cwd: w.worktree, timeoutMs: 1000 }),
-    ).rejects.toThrow(/could not start the bubblewrap sandbox for node: spawn bwrap ENOENT/);
+    ).rejects.toThrow(/could not start the private space \(bubblewrap\) for node: spawn bwrap ENOENT/);
   });
 
   it("a command's own failure and timeout are returned as they are", async () => {

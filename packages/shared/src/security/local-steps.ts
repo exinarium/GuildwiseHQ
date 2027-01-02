@@ -5,7 +5,8 @@
  * (R18): the command is pasted on the machine, where the CLI shows the item and asks again.
  *
  * The grammar is strict on purpose [S3]: an anchored CLI part (an absolute `guildwise-runner` path, optionally behind
- * `sudo -u guildwise-runner[-<instance>] -H ` or `wsl -d <distro> [-u guildwise-runner[-<instance>]] -- `), then a verb from a fixed table whose arguments
+ * `sudo -u guildwise-runner[-<instance>] -H ` or `wsl -d <distro> [-u guildwise-runner[-<instance>]] -- `, or the per-runner short command `guildwise-runner[-<instance>]`
+ * from /usr/local/bin on its own), then a verb from a fixed table whose arguments
  * are typed per verb. No argument may start with `-` (the literal `--agent` of `devops grant` is the only option token).
  * Nothing a shell would interpret (quotes, `;`, `|`, `$`, backticks, redirections) can pass.
  */
@@ -15,12 +16,16 @@ const PATH_RE = /^\/[A-Za-z0-9._/-]*\/guildwise-runner$/;
 const RUNNER_USER_RE = /^guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)?$/;
 const WSL_DISTRO_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
+/** The per-runner short command in /usr/local/bin: the same name as the runner user (`guildwise-runner[-<instance>]`). */
+export const SHORT_CLI_RE = RUNNER_USER_RE;
+
 /**
  * The CLI part of a local command: `[sudo -u <runner user> -H |wsl -d <distro> -- ]<absolute path>/guildwise-runner`,
- * or the bare `guildwise-runner` (the fallback when the path is not known).
+ * or the short command `guildwise-runner[-<instance>]` on its own. After sudo or wsl only an absolute path is accepted:
+ * sudo's `secure_path` never finds the program by its bare name.
  */
 export const LOCAL_CLI_RE =
-  /^(?:(?:sudo -u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? -H )|(?:wsl -d [A-Za-z0-9._-]{1,64} (?:-u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? )?-- ))?(?:\/[A-Za-z0-9._/-]*\/guildwise-runner|guildwise-runner)$/;
+  /^(?:(?:(?:sudo -u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? -H )|(?:wsl -d [A-Za-z0-9._-]{1,64} (?:-u guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)? )?-- ))?\/[A-Za-z0-9._/-]*\/guildwise-runner|guildwise-runner(?:-[a-z0-9](?:[a-z0-9-]{0,13}[a-z0-9])?)?)$/;
 
 const HELD_ID_RE = /^[a-z0-9]{6,32}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,6 +33,19 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const B64URL_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,1023}$/;
 /** `K7M2-Q9`: no 0/O, 1/I. */
 export const PAIR_CODE_RE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{2}$/;
+/**
+ * The pairing code in what a person typed or pasted: the bare code, or the whole command the page shows. Quotes are
+ * dropped, the words uppercased, and the last word that is a whole code wins (the code is the command's last word; an
+ * instance name never is a whole code). Null when there is none.
+ */
+export function pairCodeFrom(input: string): string | null {
+  let last: string | null = null;
+  for (const w of input.replace(/["'`]/g, '').split(/\s+/)) {
+    const u = w.toUpperCase();
+    if (PAIR_CODE_RE.test(u)) last = u;
+  }
+  return last;
+}
 /**
  * An `https://` or `ssh://` repository URL with no characters a shell would interpret. A user part may be a bare name
  * (`ssh://git@host/...`); a `user:password@` part is refused ([`urlHasPassword`]).
@@ -104,7 +122,8 @@ function splitCli(tokens: readonly string[]): { cli: string; rest: string[] } | 
     else return null;
   } else n = 1;
   const path = tokens[n - 1] ?? '';
-  if (path !== 'guildwise-runner' && !PATH_RE.test(path)) return null;
+  // the short command stands alone; behind sudo or wsl only an absolute path works
+  if (!PATH_RE.test(path) && !(n === 1 && SHORT_CLI_RE.test(path))) return null;
   if (path.split('/').some((s) => s === '..' || s === '.')) return null;
   const cli = tokens.slice(0, n).join(' ');
   if (!LOCAL_CLI_RE.test(cli)) return null;
@@ -153,6 +172,8 @@ export const LOCAL_STEP_KINDS = [
   'devops.ceiling',
   // quiet-approvals Rework 1 (REVIEW S4): the safety box cannot start here (old bubblewrap, no model credential)
   'devops.box',
+  // a scratch folder holds a .git with real content (not a scrub stub): the runner left it alone
+  'scratch.git',
 ] as const;
 export type LocalStepKind = (typeof LOCAL_STEP_KINDS)[number];
 
@@ -161,29 +182,36 @@ export type LocalStepKind = (typeof LOCAL_STEP_KINDS)[number];
  * allows, and that it is typed on the workstation.
  */
 export const LOCAL_STEP_TEXT: Readonly<Record<LocalStepKind | 'held', string>> = {
-  held: 'This waits for your yes on the workstation. Paste the command there; it shows exactly what will run and asks you once more. Not needed any more? Press Cancel on this item, or run the deny command shown here on that computer.',
+  held: 'This waits for your yes on the computer. Paste the command there; it shows exactly what will run and asks you once more. Not needed any more? Press Cancel on this item, or run the deny command shown here on that computer.',
   'devops.grant':
-    'This lets the DevOps helper of this organisation install tools and run commands on the workstation, outside the safety box.',
+    'This lets the DevOps helper of this organisation install tools and run commands on the computer, outside the safety box.',
   'repo.scripts':
-    'This lets this code project run its own install scripts on the workstation. They run outside the safety box.',
-  'formatter.pin': 'This approves the release formatting settings of this project on the workstation.',
+    'This lets this code project run its own install scripts on the computer. They run outside the safety box.',
+  'formatter.pin': 'This approves the release formatting settings of this project on the computer.',
   'passkey.trust':
-    'This lets your passkey approve routine items from the website, after you trust it once on the workstation.',
-  setup: 'The workstation has not finished its first-time questions. Run this once on the workstation.',
+    'This lets your passkey approve routine items from the website, after you trust it once on the computer.',
+  setup: 'The computer has not finished its first-time questions. Run this once on the computer.',
   'signing.key':
-    'This registers your release signing key on the workstation. Replace <key-file> with the path of the key file.',
-  'extras.ytdlp': 'This installs the video transcript tool (yt-dlp) in the runner’s own folder.',
+    'This registers your release signing key on the computer. Replace <key-file> with the path of the key file.',
+  'extras.ytdlp': 'This installs the video transcript tool (yt-dlp) in the Guildwise app’s own folder.',
   'toolchain.approve':
-    'The DevOps helper installed a tool for the other helpers. Run this on the workstation to see exactly what it adds and allow it.',
+    'The DevOps helper installed a tool for the other helpers. Run this on the computer to see exactly what it adds and allow it.',
   'toolchain.trust':
-    "A tool folder changed outside Guildwise's own installs, so the helpers stopped using it. Run this on the workstation to see what changed and allow it again.",
+    "A tool folder changed outside Guildwise's own installs, so the helpers stopped using it. Run this on the computer to see what changed and allow it again.",
   'devops.ceiling':
     'DevOps asked for more than the limit you set on this computer (Docker, a folder, or internet for test containers). It runs without it. This needs a change on your computer: open Approvals on this computer, section “The most DevOps may get”, and raise the limit there. Only that page changes it.',
   'devops.box':
     'DevOps cannot work on this computer yet, because its safety box cannot start here. Nothing was run. The line above says why (often: bubblewrap is too old; Ubuntu 24.04 and newer have a recent enough one). Fix that on the computer, then run this there.',
+  'scratch.git':
+    'An agent’s scratch folder holds a .git with real content, so the Guildwise app did not remove it. It can stop that agent’s shifts. Check the folder named above on the computer, then move or delete it.',
   'devops.install':
-    'This lets the DevOps helpers install the tools your projects need, in the runner’s own folder. It turns on “Install packages and tools” for this workstation.',
+    'This lets the DevOps helpers install the tools your projects need, in the Guildwise app’s own folder. It turns on “Install packages and tools” for this computer.',
 };
+
+/** The reason a runner gives when a held command was refused on the computer (the server recognises it). */
+export const HELD_DENIED_REASON = 'denied on the computer';
+/** The reason a runner gives when a held command was not approved in time (the server recognises it). */
+export const HELD_EXPIRED_REASON = 'not approved on the computer within 24 hours';
 
 /** The section of the local approvals page that sets the most DevOps may get (the only place that changes it). */
 export const CEILING_SECTION = 'Approvals on this computer > The most DevOps may get';
@@ -196,7 +224,10 @@ export function ceilingPageUrl(port: number | null | undefined): string | null {
 }
 
 /** Local step kinds with no copy-paste command: they are done on a page, not in a terminal. */
-export const PAGE_ONLY_STEP_KINDS: ReadonlySet<string> = new Set<LocalStepKind>(['devops.ceiling']);
+export const PAGE_ONLY_STEP_KINDS: ReadonlySet<string> = new Set<LocalStepKind>([
+  'devops.ceiling',
+  'scratch.git',
+]);
 
 /** The sentence for a held item or a step kind (unknown kinds get the held sentence). */
 export function localStepText(kind: string): string {

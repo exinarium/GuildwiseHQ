@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { OFFBOARDING_GRACE_DAYS, type OffboardingReport, type OffboardingStep, streamId } from '@aom/shared';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import { orgScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { queueClear } from '../commands/org-provider-keys.ts';
 import { unlinkWorkstationIn } from '../commands/workstations.ts';
@@ -7,6 +8,8 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { revokePhoneKeysOf } from '../phone/keys.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 
 /** What the offboarding of one member would touch, counted without changing anything (the removal dialog shows it). */
 export interface OffboardingFacts {
@@ -164,18 +167,18 @@ function buildSteps(
       'tokens',
       'Links, codes and tokens',
       f.deskLinks + (o.last ? f.pairingCodes : 0),
-      `${tense('Revoked', 'Will revoke')} ${plural(f.deskLinks, 'notification link')}${o.last ? ` and ${plural(f.pairingCodes, 'pairing code')}` : ''}. Runner tokens end with the workstation. There are no personal API tokens.`,
+      `${tense('Revoked', 'Will revoke')} ${plural(f.deskLinks, 'notification link')}${o.last ? ` and ${plural(f.pairingCodes, 'pairing code')}` : ''}. The Guildwise app's tokens end with the computer. There are no personal API tokens.`,
     ),
     o.last
       ? step(
           'workstations',
-          'Workstation pairings',
+          'Computer pairings',
           f.workstations.length,
-          `${tense('Unlinked', 'Will unlink')} ${plural(f.workstations.length, 'workstation')}${f.workstations.length ? `: ${f.workstations.map((w) => w.name).join(', ')}` : ''}.`,
+          `${tense('Unlinked', 'Will unlink')} ${plural(f.workstations.length, 'computer')}${f.workstations.length ? `: ${f.workstations.map((w) => w.name).join(', ')}` : ''}.`,
         )
       : step(
           'workstations',
-          'Workstation pairings',
+          'Computer pairings',
           f.workstations.length,
           'Kept: they are still used for the other organization or a shared project. Nothing of this organization stays on them (see packs and keys).',
           'kept',
@@ -190,13 +193,13 @@ function buildSteps(
       'pack_assignments',
       'Pack assignments',
       f.orgPacksHeld.length,
-      `${tense('Taken', 'Will take')} ${plural(f.orgPacksHeld.length, 'organization pack')} off their workstations${f.authoredOnTheirStation.length ? `; kept where the files are authored on their workstation: ${f.authoredOnTheirStation.join(', ')}` : ''}.`,
+      `${tense('Taken', 'Will take')} ${plural(f.orgPacksHeld.length, 'organization pack')} off their computers${f.authoredOnTheirStation.length ? `; kept where the files are authored on their computer: ${f.authoredOnTheirStation.join(', ')}` : ''}.`,
     ),
     step(
       'org_key_shares',
       'Organization key copies',
       f.keyShares.length,
-      `${tense('Cleared', 'Will clear')} ${plural(f.keyShares.length, 'copy', 'copies')} of the organization key on their workstations.`,
+      `${tense('Cleared', 'Will clear')} ${plural(f.keyShares.length, 'copy', 'copies')} of the organization key on their computers.`,
     ),
     step(
       'agents',
@@ -279,11 +282,23 @@ export async function runOffboardingIn(
 
   // 1. sessions + 2. tokens + push devices
   await exec(tx, 'DELETE FROM desk_action_tokens WHERE user_id=$1 AND org_id=$2', [userId, orgId]);
+  // answers held for their undo window are never sent for a person who left
+  await exec(
+    tx,
+    `UPDATE desk_pending_answers SET state='failed', settled_at=now(), reason='offboarded'
+      WHERE user_id=$1 AND org_id=$2 AND state='pending'`,
+    [userId, orgId],
+  );
+  // The person's watch answer key for this organization ends (every time, not only for the last organization).
+  await revokeWatchKeysOf(tx, userId, { orgId }, 'offboarded');
+  // So do the person's phone keys for this organization.
+  await revokePhoneKeysOf(tx, userId, { orgId }, 'offboarded');
   const signOut = last;
   if (signOut) await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
   if (last) {
     await exec(tx, 'DELETE FROM pairing_codes WHERE user_id=$1 AND used_at IS NULL', [userId]);
     await exec(tx, 'DELETE FROM push_subscriptions WHERE user_id=$1', [userId]);
+    await revokeUserPasskeys(tx, userId);
   }
 
   // 4. org packs off their workstations (credentials and pending assignments go with them)
@@ -385,7 +400,7 @@ export async function runOffboardingIn(
           kind: 'alert',
           subkind: 'org_key_rotate',
           title: `Rotate the organization ${provider} key`,
-          body: `${name ?? 'A removed member'} had a copy of the organization ${provider} key on a workstation that was unlinked, so it could not be told to forget it. Create a new key at the provider, revoke the old one there, and enter the new key on the Integrations page (the old copy is refused by the server from now on).`,
+          body: `${name ?? 'A removed member'} had a copy of the organization ${provider} key on a computer that was unlinked, so it could not be told to forget it. Create a new key at the provider, revoke the old one there, and enter the new key under Settings, Model providers (the old copy is refused by the server from now on).`,
           options: [],
           blocking: false,
           pinned: true,
@@ -435,11 +450,11 @@ export async function runOffboardingIn(
   const notes: string[] = [];
   if (strandedProviders.length)
     notes.push(
-      `The organization key (${strandedProviders.join(', ')}) was stored on workstations of this person. The clear commands are queued, but a workstation that is unlinked never receives them: the key generation was raised so it must be entered again, and a notice asks the Owner and Admins to rotate it at the provider.`,
+      `The organization key (${strandedProviders.join(', ')}) was stored on computers of this person. The clear commands are queued, but a computer that is unlinked never receives them: the key generation was raised so it must be entered again, and a notice asks the Owner and Admins to rotate it at the provider.`,
     );
   else if (f.keyShares.some((s) => s.status === 'stored'))
     notes.push(
-      'Clear commands for the organization key are queued for their workstations; they run when the workstation next connects.',
+      'Clear commands for the organization key are queued for their computers; they run when the computer next connects.',
     );
   if (f.orgKeysSet.length)
     notes.push(
@@ -447,13 +462,13 @@ export async function runOffboardingIn(
     );
   if (f.authoredOnTheirStation.length)
     notes.push(
-      `The pack${f.authoredOnTheirStation.length === 1 ? '' : 's'} ${f.authoredOnTheirStation.join(', ')} ${f.authoredOnTheirStation.length === 1 ? 'is' : 'are'} authored on their workstation and stay${f.authoredOnTheirStation.length === 1 ? 's' : ''} there: copy ${f.authoredOnTheirStation.length === 1 ? 'it' : 'them'} to another workstation.`,
+      `The pack${f.authoredOnTheirStation.length === 1 ? '' : 's'} ${f.authoredOnTheirStation.join(', ')} ${f.authoredOnTheirStation.length === 1 ? 'is' : 'are'} authored on their computer and stay${f.authoredOnTheirStation.length === 1 ? 's' : ''} there: copy ${f.authoredOnTheirStation.length === 1 ? 'it' : 'them'} to another computer.`,
     );
   if (!last)
     notes.push(
       f.guestOrgs > 0 && f.otherOrgs === f.guestOrgs
-        ? 'They are still a guest on a project another organization shared with them, so their account, workstations and notification devices stay.'
-        : 'They are still a member of another organization, so their account, workstations and notification devices stay.',
+        ? 'They are still a guest on a project another organization shared with them, so their account, computers and notification devices stay.'
+        : 'They are still a member of another organization, so their account, computers and notification devices stay.',
     );
   const report: OffboardingReport = {
     orgId,

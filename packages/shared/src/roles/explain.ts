@@ -89,7 +89,7 @@ export function explainRoleIssue(issue: RoleIssueLike): ExplainedRoleIssue {
       return at(`The department "${q}" does not exist yet. Create it first, or pick another.`, 'basics');
     case 'reads_org_repos':
       return at(
-        'This role can read every repository of the organization on the workstation (read only). Only switch this on when the role needs it; the Owner approves it.',
+        'This role can read every repository of the organization on the computer (read only). Only switch this on when the role needs it; the Owner approves it.',
         'permissions',
       );
     default:

@@ -71,8 +71,7 @@ export function CommitAsPanel({ projectId, canEdit }: { projectId: string; canEd
       <form onSubmit={submit} className="flex flex-col gap-3" aria-label="Commit as">
         <p className="text-sm text-muted">
           Every commit and merge made for this project carries this name and e-mail address, so the work reads
-          as yours. Leave it empty to use the repository's git config, then the workstation's global git
-          config.
+          as yours. Leave it empty to use the repository's git config, then the computer's global git config.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <TextInput
@@ -133,7 +132,7 @@ export function CommitAsPanel({ projectId, canEdit }: { projectId: string; canEd
           <li className="text-subtle">
             {d.commitAs
               ? `Commits are made as ${d.commitAs.name} <${d.commitAs.email}> (from ${COMMIT_IDENTITY_SOURCE_LABEL.project}).`
-              : 'No workstation has a clone of this project yet.'}
+              : 'No computer has a clone of this project yet.'}
           </li>
         )}
         {(d.clones ?? []).map((c) => (

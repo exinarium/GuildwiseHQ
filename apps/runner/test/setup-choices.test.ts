@@ -148,7 +148,7 @@ describe('the one screen: choices model', () => {
     const text = renderScreen(c).join('\n');
     expect(text).not.toContain('DevOps helpers that may work');
     expect(text).not.toContain('Install scripts');
-    expect(editableKeys(c)).toEqual(['2', '3', '4', '6', '7', '8', '9', '10a', '10b']);
+    expect(editableKeys(c)).toEqual(['2', '3', '4', '6', '7', '9', '10a', '10b']);
   });
 });
 
@@ -163,7 +163,7 @@ describe('the one screen: text and edits', () => {
     expect(text).toMatch(/ 3 {2}Docker, for apps your agents build and test \.+ Its own private Docker/);
     expect(text).toMatch(/ 4 {2}Publishing your apps \.+ Ask me first/);
     expect(text).toMatch(/ {6}5a {2}acme-website \(github.com\/acme\/website\) \.+ No/);
-    expect(text).toMatch(/ 6 {2}Video transcripts \(yt-dlp, in the runner's own folder\) \.+ Yes/);
+    expect(text).toMatch(/ 6 {2}Video transcripts \(yt-dlp, in the Guildwise app's own folder\) \.+ Yes/);
     expect(text).not.toContain(ORG_A);
   });
 

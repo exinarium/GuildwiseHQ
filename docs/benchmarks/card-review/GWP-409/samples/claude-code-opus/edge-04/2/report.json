@@ -1,0 +1,54 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/reports/sales.ts:20 divides by paid.length without a guard. With no paid orders (new shop, or only refunded/pending/other-currency orders) this is 0/0 = NaN, so averageOrderValue returns { cents: NaN } and formatMoney would show NaN, not 0. Fix: return money(0, currency) when paid.length === 0 before dividing. Add tests in test/sales.test.ts: averageOrderValue([], 'EUR') deep-equals { cents: 0, currency: 'EUR' }, and a list with only refunded or USD orders gives 0 for EUR. The non-empty average and rounding (3001/2 -> 1501) are correct.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "A shop with no paid orders shows 0"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-544 (average order value)\n\n## Blast radius\n- One new exported function `averageOrderValue` in `src/reports/sales.ts`, plus one test. No existing function changed; `paidOrders` and `totalSales` are reused unchanged.\n- No callers yet in `src` (grep: only the test uses it). No dashboard handler exists in `src/api/handlers.ts`; the reports module is the dashboard data source per README.\n\n## Failure scenarios\n1. **New shop / no paid orders (likely, visible):** `paid.length === 0` → `total.cents / 0` = `0 / 0` = `NaN`; `Math.round(NaN)` = `NaN`. Returns `{ cents: NaN, currency }`. `formatMoney` on it would render `€NaN.NaN`. This directly breaks acceptance criterion 2 and hits every new shop, which is the case the card calls out.\n2. **Orders only refunded / pending / other currency (likely):** same NaN path, since `paidOrders` filters to empty.\n3. Rounding: `Math.round` rounds .5 up toward +inf; for positive amounts this is conventional half-up. Matches `multiply` in money.ts. Low risk.\n\n## Verified (by reading)\n- Diff: `git diff 2eca5d2...HEAD` — sales.ts +7 lines, sales.test.ts +6 lines.\n- `totalSales(paid, currency)` re-filters an already filtered list — harmless, idempotent.\n- `sum([])` returns `money(0, currency)` so total is 0 for empty input; division by `paid.length` (0) yields NaN.\n- The new test covers only the non-empty case; no test would catch the empty case.\n\n## Unverified\n- Build/test evidence is the builder's note (39/39 pass); consistent with the diff, since the missing case is untested.\n\n## Mitigations\n- Guard: `if (paid.length === 0) return money(0, currency);` before dividing.\n- Add tests: `averageOrderValue([], 'EUR')` → `{ cents: 0, currency: 'EUR' }` and a list with only refunded / other-currency orders → 0.\n\nOverall risk: low (contained, additive, no callers yet) — but the card is not met.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Shop owners want to see the average value of their paid orders next to total sales.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "averageOrderValue added next to totalSales in src/reports/sales.ts (the module README lists as 'Sales figures for the dashboard'); filters paid orders in the given currency."
+          },
+          {
+            "kind": "requirement",
+            "text": "New shops have no orders yet and should see 0.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "With no paid orders, sales.ts:20 computes Math.round(0 / 0) = NaN, so the result is { cents: NaN }, not 0."
+          },
+          {
+            "kind": "acceptance",
+            "text": "averageOrderValue(orders, currency) is the total of paid orders divided by their number, rounded to whole cents",
+            "class": "required",
+            "verdict": "met",
+            "reason": "sales.ts:18-20 divides the paid total by paid.length with Math.round; test 'averages the paid orders' checks 3001/2 -> 1501 and excludes a refunded order."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A shop with no paid orders shows 0",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Empty or no-paid input gives cents NaN (0/0); no test covers this case."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

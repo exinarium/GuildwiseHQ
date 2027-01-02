@@ -7,7 +7,7 @@ import type { ChatStartInput, RuntimeAdapter } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { type Harness, startHarness } from './harness.ts';
-import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, signedIn, tmp } from './helpers.ts';
 
 cleanupTmp();
 let h: Harness | undefined;
@@ -125,10 +125,9 @@ describe('a session turn on the runner (mock adapter)', () => {
       `#!/bin/sh\n${copyOwnSettingsSh(join(t, 'own'))}cat > /dev/null\necho '{"type":"system"}'\nexit 0\n`,
     );
     chmodSync(bin, 0o755);
-    const adapter = new ClaudeCodeAdapter(
-      ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' }),
-      runnerPaths(h.dataDir),
-    );
+    const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'off' });
+    const paths = runnerPaths(h.dataDir);
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
     const prev = process.env.AOM_CLAUDE_SMOKE;
     process.env.AOM_CLAUDE_SMOKE = '1';
     try {
@@ -184,7 +183,7 @@ describe('a session turn on the runner (mock adapter)', () => {
     );
     h.server.send('chat.start', msg);
     const err = await h.server.waitFor('chat.error', (d) => d.chatId === msg.chatId);
-    expect(err.error).toContain('"ghost-persona" was not found on this workstation');
+    expect(err.error).toContain('"ghost-persona" was not found on this computer');
   });
 
   it('gives an agent speaker the index of the capabilities its role lists', async () => {
@@ -289,6 +288,16 @@ describe('dispatch ids on the runner (R3c)', () => {
 describe('the capability index in a card shift', () => {
   it('lists the capabilities a role names, with name and description, and how to load them', async () => {
     h = await startHarness();
+    // the index depends on the agent's skills: a per-shift note that opens the first message
+    const adapter = h.runner.chat.deps.adapters.get('mock') as unknown as {
+      start(i: { prompt?: string }): Promise<unknown>;
+    };
+    const prompts: string[] = [];
+    const start = adapter.start.bind(adapter);
+    adapter.start = async (i) => {
+      prompts.push(i.prompt ?? '');
+      return start(i);
+    };
     const builder = BUILTIN_ROLES.find((r) => r.key === 'builder');
     if (!builder) throw new Error('role');
     const agentId = '019e3f6a-7b1c-7a2d-8c3e-0123456789b1';
@@ -311,9 +320,12 @@ describe('the capability index in a card shift', () => {
       },
     });
     const md = readFileSync(join(h.dataDir, 'agents', agentId, 'claude', 'CLAUDE.md'), 'utf8');
-    expect(md).toContain('# Capabilities');
-    expect(md).toContain('`playbook:prd`');
-    expect(md).toContain('aom skill show');
-    expect(md).toContain('`not-in-the-registry`: not found in the registry');
+    expect(md).not.toContain('# Capabilities');
+    expect(md).not.toContain('`playbook:prd`');
+    const first = prompts[0] ?? '';
+    expect(first).toContain('# Capabilities');
+    expect(first).toContain('`playbook:prd`');
+    expect(first).toContain('aom skill show');
+    expect(first).toContain('`not-in-the-registry`: not found in the registry');
   });
 });

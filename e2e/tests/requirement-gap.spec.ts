@@ -3,6 +3,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, GAPPER, paths, shotPath } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import { git } from '../support/vault.ts';
 
 // The requirement checklist gate at finalize: the reviewer records the checklist with its approval; a card whose checklist
@@ -295,7 +296,7 @@ test('a required item not met: Finalize is refused, the card waits, and the owne
 
   // the Desk shows it with the two decisions and no Dismiss
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: title });
+  const el = await openDeskItem(page, title);
   await expect(el).toBeVisible();
   await expect(el.getByTestId('desk-kind')).toContainText('Requirement gap');
   await expect(el).toContainText(`[requirement] ${LINUX}: not met, no owner-approved value to use`);
@@ -377,7 +378,7 @@ test('"Keep it open" on the Desk: the card is not finalized, goes back to Build,
   const before = await card(gapRef);
   const main = originMain();
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: held.title });
+  const el = await openDeskItem(page, held.title);
   await el.getByRole('button', { name: 'Keep it open', exact: true }).click();
   await expect(el).toHaveCount(0);
   const back = await waitCard(gapRef, 'back in Build', (c) => c?.stage === 'build', 30_000);
@@ -417,7 +418,7 @@ test('"Finish anyway" on the Desk: agreement recorded, one linked follow-up per 
   );
 
   await page.goto('/desk');
-  const el = page.getByRole('article', { name: open.title });
+  const el = await openDeskItem(page, open.title);
   await el.getByTestId('desk-approve').click();
   await expect(el).toHaveCount(0);
   await waitCard(gapRef, 'done', (c) => c?.status === 'done', 120_000);
@@ -547,4 +548,84 @@ test('a required item deferred without the owner agreement is refused; deferred 
   // the earlier gap item holds no card any more: it is not on the open desk
   const desk = (await (await api.get('/api/desk')).json()).items as Array<{ id: string }>;
   expect(desk.map((d) => d.id)).not.toContain(held[0]?.id);
+});
+
+test('an item the CEO annotated stays in Waiting on you (computer and phone) and "Go with Ada\'s recommendation" finishes the card', async () => {
+  const c = await createCard('Pin the digests, annotated', {
+    requirements: `${LINUX} (linux64 is required).`,
+    acceptanceCriteria: [LINUX_AC],
+  });
+  const at = await reviewedAtFinalize(c.ref);
+  await recordChecklist(at.id, [
+    item('requirement', LINUX, 'not_met'),
+    item('acceptance', LINUX_AC, 'not_met'),
+  ]);
+  const before = originMain();
+  await pressFinalize(c.ref);
+  await waitCard(c.ref, 'held for the owner', (x) => x?.finalize_state === 'awaiting_approval', 30_000);
+  const open = (await gapItems(c.id)).find((i) => i.status === 'open') as DeskRow;
+  expect(open).toBeTruthy();
+
+  // the CEO annotates the open item: her action, her recommendation, and the decision block the old code wrote with it
+  const org = (await q<{ org_id: string }>('SELECT org_id FROM cards WHERE id=$1', [c.id]))[0]?.org_id;
+  const actionId = (await q<{ id: string }>('SELECT gen_random_uuid() AS id'))[0]?.id;
+  await q(
+    `INSERT INTO ceo_actions (id, org_id, class, action, mode, status, subject_kind, subject_id, reason, confidence, idem_key, created_at, event_seq)
+     VALUES ($1,$2,'desk.triage','annotate','recommended','recommended','desk',$3,'Only a nit is left.',0.8,$4,now(),1)`,
+    [actionId, org, open.id, `e2e-${actionId}`],
+  );
+  await q(
+    `UPDATE desk_items SET ceo_action_id=$2, ceo_recommendation=$3::jsonb,
+       data = COALESCE(data,'{}'::jsonb) || $4::jsonb WHERE id=$1`,
+    [
+      open.id,
+      actionId,
+      JSON.stringify({
+        actionId,
+        option: null,
+        text: 'Finish anyway',
+        reason: 'Only a nit is left.',
+        confidence: 0.8,
+      }),
+      JSON.stringify({
+        ceoDecision: { question: 'q', decision: 'Annotated', reason: 'r', questionItemId: open.id },
+      }),
+    ],
+  );
+
+  // the API lists it as waiting on the owner, with the recommendation mapped to a choice
+  const listed = ((await (await api.get('/api/desk')).json()).items as Array<any>).find(
+    (i) => i.id === open.id,
+  );
+  expect(listed, 'annotated item is on the open Desk').toBeTruthy();
+  expect(listed.ceoDecision).toBeUndefined();
+  expect(listed.ceo.recommendation.choice).toBe('approved');
+
+  for (const size of [
+    { width: 1280, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto('/desk');
+    const waiting = page.getByRole('list', { name: 'Waiting on you items' });
+    await expect(waiting).toBeVisible();
+    await expect(waiting).toContainText(`${c.ref} would finish without`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/desk');
+  const el = await openDeskItem(page, open.title);
+  await expect(el).toContainText('Finish anyway');
+  await expect(el).toContainText('Only a nit is left.');
+  await expect(el.getByTestId('desk-approve')).toHaveText('Finish anyway');
+  await expect(el.getByRole('button', { name: 'Keep it open', exact: true })).toBeVisible();
+  await page.screenshot({ path: shotPath('requirement-gap-annotated.png'), fullPage: true });
+  await el.getByTestId('desk-go-with-ada').click();
+  await expect(el).toHaveCount(0);
+  await waitCard(c.ref, 'done', (x) => x?.status === 'done', 120_000);
+  expect(originMain()).not.toBe(before);
+  expect((await gapItems(c.id)).find((i) => i.id === open.id)).toMatchObject({
+    status: 'answered',
+    answer_option: 'approved',
+  });
+  expect((await eventTypes(c.id)).includes('RequirementGapAccepted')).toBe(true);
 });

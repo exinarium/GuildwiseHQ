@@ -5,6 +5,7 @@ import { useCeoTasks, useCreateCeoTask, usePatchCeoTask } from '../../api/querie
 import { ceoChatPath } from '../../lib/openCeoChat.ts';
 import { formatDateTime } from '../../lib/time.ts';
 import { Badge, Button, ErrorBox, Panel, Spinner, TextArea, TextInput } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 const STATUS: Record<string, { label: string; tone: 'neutral' | 'blue' | 'amber' | 'green' | 'red' }> = {
   open: { label: 'Open', tone: 'blue' },
@@ -18,6 +19,7 @@ const STATUS: Record<string, { label: string; tone: 'neutral' | 'blue' | 'amber'
 const CLOSED = ['done', 'failed', 'cancelled'];
 
 function TaskRow({ t }: { t: CeoTaskDtoApi }) {
+  const ceoName = useCeoName();
   const patch = usePatchCeoTask();
   const [note, setNote] = useState('');
   const st = STATUS[t.status] ?? { label: t.status, tone: 'neutral' as const };
@@ -70,7 +72,7 @@ function TaskRow({ t }: { t: CeoTaskDtoApi }) {
             value={note}
             maxLength={4000}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Add a note for the CEO"
+            placeholder={`Add a note for ${ceoName}`}
           />
           <Button size="sm" type="submit" disabled={!note.trim()} loading={patch.isPending}>
             Add note
@@ -87,6 +89,7 @@ function TaskRow({ t }: { t: CeoTaskDtoApi }) {
 
 /** Tasks you give the CEO; it works them between its other duties and reports back. */
 export function TasksTab() {
+  const ceoName = useCeoName();
   const q = useCeoTasks();
   const create = useCreateCeoTask();
   const [title, setTitle] = useState('');
@@ -111,7 +114,7 @@ export function TasksTab() {
   };
   return (
     <div className="flex flex-col gap-4" data-testid="ceo-tasks">
-      <Panel title="Give the CEO a task">
+      <Panel title={`Give ${ceoName} a task`}>
         <form onSubmit={submit} className="flex flex-col gap-3" aria-label="New task">
           <TextInput label="Title" maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} />
           <TextArea
@@ -120,7 +123,7 @@ export function TasksTab() {
             maxLength={4000}
             value={request}
             onChange={(e) => setRequest(e.target.value)}
-            hint="The CEO works it between its other duties and tells you when it is done."
+            hint={`${ceoName} works on it between other duties and tells you when it is done.`}
           />
           <ErrorBox error={create.error} />
           <div>

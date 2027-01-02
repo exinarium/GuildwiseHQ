@@ -106,7 +106,7 @@ describe('the hold of a planned environment preparation', () => {
     expect(h.decision.commandHash).toBe(commandHashOf('env.ensure', { ...p, requestId: undefined }));
     expect(h.decision.commandHash).toBe(base.commandHash);
     // Strict labels stay plain
-    expect(h.actions.some((a) => a.label.includes('Standard'))).toBe(false);
+    expect(h.actions.some((a) => a.label.includes('Balanced'))).toBe(false);
   });
 
   it('Strict with the download tick: checksum downloads run on the yes without being in the set', () => {
@@ -134,12 +134,12 @@ describe('the hold of a planned environment preparation', () => {
     // no checksum-verified tool in the held actions; deps are always held; only the outside folder
     expect(h.actions.map((a) => a.kind)).toEqual(['tool.install', 'deps.install', 'path.write']);
     expect(h.actions[0]?.fields.tool).toBe('foo');
-    expect(h.actions[0]?.label).toContain('not part of the Standard profile');
-    expect(h.actions[1]?.label).toContain('a dependency install: not part of the Standard profile');
+    expect(h.actions[0]?.label).toContain('not covered by Balanced');
+    expect(h.actions[1]?.label).toContain('a dependency install: not covered by Balanced');
     expect(h.actions[2]).toMatchObject({ fields: { path: '/opt/foo' } });
-    expect(h.actions[2]?.label).toContain('outside the runner code folder');
-    expect(h.ranWithout).toContain(`${NODE.label}, already ran (inside the Standard profile)`);
-    expect(h.ranWithout).toContain(`${PNPM.label}, already ran (inside the Standard profile)`);
+    expect(h.actions[2]?.label).toContain("outside the Guildwise app's code folder");
+    expect(h.ranWithout).toContain(`${NODE.label}, already ran (covered by Balanced)`);
+    expect(h.ranWithout).toContain(`${PNPM.label}, already ran (covered by Balanced)`);
     // labels are not hashed: the action a yes covers is the same exact step
     expect(h.actions[1]?.hash).toBe(DEPS.hash);
     expect(h.decision.commandHash).toBe(base.commandHash);
@@ -158,7 +158,7 @@ describe('the hold of a planned environment preparation', () => {
     });
     expect(h.actions.map((a) => a.kind)).toEqual(['tool.install', 'path.write']);
     expect(h.ranWithout).toContain(
-      `${DEPS.label} (inside the Standard profile: this repository was accepted at setup)`,
+      `${DEPS.label} (covered by Balanced: this repository was accepted at setup)`,
     );
     // another repository's step is still held
     const other = act('deps.install', 'install dependencies of Other (pnpm install)', {
@@ -208,10 +208,13 @@ describe('the hold of a planned environment preparation', () => {
       toolDownloadsOk: false,
       paths: [],
       planError: 'no network',
+      setupPending: false,
     });
     expect(h.actions).toEqual([]);
     expect(h.decision.detail).toContain('the plan could not be made (no network)');
     expect(h.decision.detail).toContain('nothing to install');
+    // held as before: a planning error never runs without a yes
+    expect(h.nothingToApprove).toBe(false);
   });
 
   it('a changed version, path or repository is another action (another hash)', () => {
@@ -221,5 +224,159 @@ describe('the hold of a planned environment preparation', () => {
       actionHash('path.write', { path: '/opt/foo' }),
     );
     expect(actionHash('deps.install', { ...DEPS.fields, repo: 'x/other' })).not.toBe(DEPS.hash);
+  });
+});
+
+describe('the hold with the tool manager deciding tool installs', () => {
+  it('Strict: tool installs are left out, dependency installs and paths are held as before, commandHash unchanged', () => {
+    const p = env({ allowedPaths: ['/opt/foo'] });
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    const h = envPlanHold(base, p, PLAN, {
+      standard: false,
+      toolDownloadsOk: toolDownloadsAllowed(STRICT),
+      paths: [{ path: '/opt/foo', line: 'write to /opt/foo' }],
+      toolsByManager: true,
+    });
+    expect(h.actions.map((a) => a.kind)).toEqual(['deps.install', 'path.write']);
+    expect(h.ranWithout.filter((l) => l.includes('tool manager'))).toHaveLength(3);
+    expect(h.decision.commandHash).toBe(base.commandHash);
+  });
+
+  it('only dependency steps still hold exactly as without the manager', () => {
+    const p = env();
+    const only = { actions: [DEPS], ranWithout: [], problems: [] };
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    const a = envPlanHold(base, p, only, { standard: false, toolDownloadsOk: false, paths: [] });
+    const b = envPlanHold(base, p, only, {
+      standard: false,
+      toolDownloadsOk: false,
+      paths: [],
+      toolsByManager: true,
+    });
+    expect(b.actions).toEqual(a.actions);
+  });
+});
+
+describe('a plan with nothing to approve runs without a hold', () => {
+  const EMPTY = { actions: [], ranWithout: ['GuildwiseHQ cloned at ~/code/guildwise-hq'], problems: [] };
+  const strictOpts = { standard: false, toolDownloadsOk: toolDownloadsAllowed(STRICT), paths: [] };
+
+  // This replaces the old way: an empty plan was held and waited for a yes that approved nothing (the bug).
+  it('Strict with the install right: an empty plan made without an error is not held', () => {
+    const p = env();
+    expect(p.access.allowInstall).toBe(true);
+    const h = envPlanHold(hold(gateEnvEnsure(STRICT, p, ctx)), p, EMPTY, {
+      ...strictOpts,
+      setupPending: false,
+    });
+    expect(h.nothingToApprove).toBe(true);
+    expect(h.actions).toEqual([]);
+    // the run may do only this
+    expect(h.ranWithout).toEqual(['GuildwiseHQ cloned at ~/code/guildwise-hq']);
+  });
+
+  it('a problem a yes cannot fix does not keep the hold', () => {
+    const p = env();
+    const h = envPlanHold(
+      hold(gateEnvEnsure(STRICT, p, ctx)),
+      p,
+      { ...EMPTY, problems: ['the Docker daemon is not running'] },
+      { ...strictOpts, setupPending: false },
+    );
+    expect(h.nothingToApprove).toBe(true);
+  });
+
+  it('one tool without a checksum is held, the yes covers exactly that install', () => {
+    const p = env();
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    const h = envPlanHold(base, p, { ...EMPTY, actions: [RECIPE] }, { ...strictOpts, setupPending: false });
+    expect(h.nothingToApprove).toBe(false);
+    expect(h.actions).toEqual([RECIPE]);
+    expect(h.decision.summary).toBe('Set up GuildwiseHQ: install Foo {}; runs without your yes: 1 step');
+    expect(h.decision.commandHash).toBe(base.commandHash);
+  });
+
+  it('one dependency install is held, the yes covers exactly that install', () => {
+    const p = env();
+    const h = envPlanHold(
+      hold(gateEnvEnsure(STRICT, p, ctx)),
+      p,
+      { ...EMPTY, actions: [DEPS] },
+      { ...strictOpts, setupPending: false },
+    );
+    expect(h.nothingToApprove).toBe(false);
+    expect(h.actions).toEqual([DEPS]);
+    expect(h.actions[0]?.hash).toBe(DEPS.hash);
+  });
+
+  it('the held actions and text of an empty plan are the same whether it is held or not', () => {
+    const p = env();
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    const quiet = envPlanHold(base, p, EMPTY, { ...strictOpts, setupPending: false });
+    const pending = envPlanHold(base, p, EMPTY, { ...strictOpts, setupPending: true });
+    expect(quiet.decision).toEqual(pending.decision);
+    expect(quiet.decision.detail).toContain('nothing to install: a yes runs the check only');
+  });
+
+  it('setup pending (or not said) keeps the hold for an empty plan', () => {
+    const p = env();
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    expect(envPlanHold(base, p, EMPTY, { ...strictOpts, setupPending: true }).nothingToApprove).toBe(false);
+    expect(envPlanHold(base, p, EMPTY, strictOpts).nothingToApprove).toBe(false);
+  });
+
+  it('a planning error keeps the hold, also when it comes with an empty plan', () => {
+    const p = env();
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    expect(
+      envPlanHold(base, p, null, { ...strictOpts, setupPending: false, planError: 'tool box down' })
+        .nothingToApprove,
+    ).toBe(false);
+    expect(
+      envPlanHold(base, p, EMPTY, { ...strictOpts, setupPending: false, planError: 'tool box down' })
+        .nothingToApprove,
+    ).toBe(false);
+    expect(envPlanHold(base, p, null, { ...strictOpts, setupPending: false }).nothingToApprove).toBe(false);
+  });
+
+  it('an empty plan with a folder to write is held', () => {
+    const p = env({ allowedPaths: ['/opt/foo'] });
+    const h = envPlanHold(hold(gateEnvEnsure(STRICT, p, ctx)), p, EMPTY, {
+      ...strictOpts,
+      paths: [{ path: '/opt/foo', line: 'write to /opt/foo' }],
+      setupPending: false,
+    });
+    expect(h.nothingToApprove).toBe(false);
+    expect(h.actions.map((a) => a.kind)).toEqual(['path.write']);
+  });
+
+  it('something that installs without a held action still keeps the hold (tool manager, download tick)', () => {
+    const p = env();
+    const base = hold(gateEnvEnsure(STRICT, p, ctx));
+    const byManager = envPlanHold(
+      base,
+      p,
+      { ...EMPTY, actions: [RECIPE] },
+      {
+        ...strictOpts,
+        toolsByManager: true,
+        setupPending: false,
+      },
+    );
+    expect(byManager.actions).toEqual([]);
+    expect(byManager.nothingToApprove).toBe(false);
+    const tick = envPlanHold(
+      base,
+      p,
+      { ...EMPTY, actions: [NODE] },
+      {
+        standard: false,
+        toolDownloadsOk: toolDownloadsAllowed(STRICT_TICK),
+        paths: [],
+        setupPending: false,
+      },
+    );
+    expect(tick.actions).toEqual([]);
+    expect(tick.nothingToApprove).toBe(false);
   });
 });

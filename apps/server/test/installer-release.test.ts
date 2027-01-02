@@ -144,7 +144,7 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     const r = runSh(setup, STAGE, { params: off });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(
-      'The runner release signature did not verify: the signature does not match the file.',
+      'The signature of the Guildwise app release did not verify: the signature does not match the file.',
     );
     expect(r.log).not.toContain('.tgz');
   });
@@ -171,12 +171,12 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     const refused = runSh(setup, STAGE, { params: on });
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain(
-      'This server requires signed runners, but its runner release is not signed.',
+      'This server requires signed releases of the Guildwise app, but its release is not signed.',
     );
     const accepted = runSh(setup, STAGE, { params: off });
     expect(accepted.status, accepted.stderr).toBe(0);
     expect(accepted.stdout).toContain('SIGNED=0 VERSION=1.10.0');
-    expect(accepted.stdout).toContain('"Only signed runners" is off here');
+    expect(accepted.stdout).toContain('this server does not require signed releases');
   });
 
   it('a server without the 1.10.0 paths is refused, and the old download path is never used', () => {
@@ -184,12 +184,12 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     serve(setup.www, { manifest: null, minisig: null });
     const refused = runSh(setup, STAGE, { params: on });
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('offers no runner release manifest');
+    expect(refused.stderr).toContain('offers no release manifest');
     const off2 = runSh(setup, STAGE, {
       params: { ...off, release: { version: '1.10.0', sha256: rel.tgzSha } },
     });
     expect(off2.status).toBe(1);
-    expect(off2.stderr).toContain('offers no 1.10.0 runner release (no release manifest)');
+    expect(off2.stderr).toContain('offers no 1.10.0 release of the Guildwise app (no release manifest)');
     for (const r of [refused, off2]) expect(r.log).not.toContain('/api/runner/release/');
   });
 
@@ -208,11 +208,11 @@ describe.skipIf(!canSign)('downloading and verifying the runner', () => {
     const without = runSh(setup, STAGE, { params: on });
     expect(without.status).toBe(1);
     expect(without.stderr).toContain(
-      'Could not fetch the runner release manifest from https://hq.example.com',
+      'Could not fetch the Guildwise app release manifest from https://hq.example.com',
     );
     expect(without.stderr).toContain('the server certificate is not trusted');
     expect(without.stderr).toContain('--ca-file');
-    expect(without.stderr).not.toContain('offers no runner release manifest');
+    expect(without.stderr).not.toContain('offers no release manifest');
   });
 
   it('the offline route (--from-file) uses local files and still checks the signature', () => {
@@ -297,7 +297,7 @@ manifest_get() { echo "https://nodejs.example/n.tgz ${'a'.repeat(64)}"; }
 install_admin_tools`,
     );
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('The runner release has no guildwise-admin.');
+    expect(r.stderr).toContain('The Guildwise app release has no guildwise-admin.');
   });
 
   it('a Node runtime that does not match the signed manifest is refused', () => {
@@ -323,7 +323,7 @@ install_admin_tools`,
       },
     );
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('installed only from a signed runner release');
+    expect(refused.stderr).toContain('installed only from a signed release of the Guildwise app');
     expect(refused.log).not.toContain('as_root');
     const other = runSh(
       setup,
@@ -428,6 +428,8 @@ runner() {
 as_root() { echo "as_root $*" >> "$STUB_LOG"; case "$1" in test) return 1 ;; esac; return 0; }
 install_docker_binaries() { echo "install_docker_binaries" >> "$STUB_LOG"; }
 setup_runner_docker() { echo "setup_runner_docker" >> "$STUB_LOG"; }
+# the runner user has no uid here, so a rootless Docker of whoever runs the tests (/run/user/<uid>/docker.sock) is not "own"
+as_runner() { if [ "$1" = id ]; then return 1; fi; "$@"; }
 ${extra}
 set_local_permissions`;
 
@@ -526,7 +528,13 @@ detect_docker; echo "B=$DOCKER_FOUND $DOCKER_SOCKET"`,
 
   it('stops the dedicated runner service before setup writes policy.json', () => {
     setup = shHome();
-    const r = runSh(setup, PERMS('{"docker":"none"}', 'RUNNER_AS=guildwise-runner; as_runner() { "$@"; }'));
+    const r = runSh(
+      setup,
+      PERMS(
+        '{"docker":"none"}',
+        'RUNNER_AS=guildwise-runner; as_runner() { if [ "$1" = id ]; then return 1; fi; "$@"; }',
+      ),
+    );
     expect(r.status, r.stderr).toBe(0);
     const stop = r.log.indexOf('as_root systemctl stop guildwise-runner.service');
     expect(stop).toBeGreaterThanOrEqual(0);
@@ -539,6 +547,19 @@ detect_docker; echo "B=$DOCKER_FOUND $DOCKER_SOCKET"`,
     expect(r.status, r.stderr).toBe(0);
     expect(r.log).toContain('runner setup --runner-user dedicated --yes --docker-found none stdin=');
     expect(r.log).not.toMatch(/guildwise-admin (docker (rootless|host|shared)|sudo|approve-app)/);
+  });
+
+  it('a DOCKER_HOST in the environment does not steer what was detected', () => {
+    setup = shHome();
+    // whatever the shell running the tests exports never reaches the script
+    const clean = runSh(setup, 'echo "DH=[${DOCKER_HOST-unset}]"');
+    expect(clean.status, clean.stderr).toBe(0);
+    expect(clean.stdout).toContain('DH=[unset]');
+    for (const host of ['unix:///run/user/1000/docker.sock', 'tcp://localhost:2375']) {
+      const r = runSh(setup, PERMS('{"docker":"none"}'), { env: { DOCKER_HOST: host } });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.log).toContain('runner setup --runner-user dedicated --yes --docker-found none stdin=');
+    }
   });
 
   it('runs nothing for a policy value outside the known list', () => {
@@ -570,7 +591,7 @@ detect_docker; echo "B=$DOCKER_FOUND $DOCKER_SOCKET"`,
     setup = shHome();
     const r = runSh(setup, `runner() { return 1; }\nset_local_permissions`);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('has no guildwise-runner setup');
+    expect(r.stdout).toContain('has no setup command');
   });
 });
 
@@ -603,7 +624,7 @@ id() { if [ "$1" = -u ]; then echo 1000; else command id "$@"; fi; }
     const r = runSh(setup, `${SUDO}\nauthorize_once`, { env: { NO_TIMESTAMP: '1' } });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(
-      'sudo keeps no authorization on this computer: run the installer as root (sudo bash <installer>)',
+      'sudo keeps no authorization on this computer: run the setup command as root (sudo bash <installer>)',
     );
   });
 
@@ -709,32 +730,206 @@ manifest_get "$HOME/m.json" docker:darwin-arm64:docker; echo "rc=$?"`,
 });
 
 describe('macOS: Docker Desktop and the Command Line Tools (not yet tested on hardware)', () => {
-  it('waits for Docker Desktop: shows the link, rechecks on Enter until _ping answers', () => {
+  // The keyboard is faked: a question reads one line of stdin, the Enter prompt reads one line too.
+  const KEYBOARD = `interactive() { return 0; }
+read_answer() { ANSWER=""; printf '%s' "$1"; read -r ANSWER; }
+wait_enter() { read -r _; }
+read_skip_key() { return 1; }`;
+  const QUESTION = '1) Install Docker Desktop now';
+  const countOf = (text: string, part: string) => text.split(part).length - 1;
+
+  it('Docker Desktop not found: one question with both choices and the one-sentence explanation; Enter goes on without Docker', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin: '\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(
+      'Docker lets agents run their work in isolated containers; you can add it later.',
+    );
+    expect(r.stdout).toContain('2) Go on without Docker');
+    expect(countOf(r.stdout, QUESTION)).toBe(1);
+    expect(r.stdout).toContain('Going on without Docker');
+    expect(r.stdout).not.toContain('Docker Desktop is needed');
+    expect(r.stdout).toContain('rc=0 docker=[]');
+  });
+
+  it.each([
+    ['2 chooses going on', '2\n'],
+    ['end of input (no answer at all) goes on and does not hang', ''],
+  ])('%s', (_name, stdin) => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Going on without Docker');
+    expect(r.stdout).toContain('rc=0 docker=[]');
+  });
+
+  it('a wrong answer asks again; the question never accepts anything but 1, 2 or Enter', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$?"`,
+      { os: 'macos', stdin: 'x\n\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Type 1 or 2');
+    expect(countOf(r.stdout, QUESTION)).toBe(2);
+    expect(r.stdout).toContain('rc=0');
+  });
+
+  it('install Docker Desktop now: shows the link, waits with a limit and the skip key, then the running Docker path', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `n=0
+desktop_docker_answers() { n=$((n+1)); [ "$n" -ge 3 ]; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin: '1\n\n1\n\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('https://www.docker.com/products/docker-desktop/');
+    expect(r.stdout).toContain('Waiting for Docker Desktop to start (at most 10 minutes). Press S to skip.');
+    expect(countOf(r.stdout, QUESTION)).toBe(1);
+    expect(r.stdout).toContain('Docker Desktop is running');
+    expect(r.stdout).toContain('rc=0 checks=3 docker=[]');
+  });
+
+  it('install, still not answering at the time limit: goes on without Docker and lists it as skipped', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+parse_flags "$@"; CURRENT_STEP="Checking Docker"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}] result=\${WAIT_RESULT}"; printf '%s\n' "\${SKIPPED[@]}"`,
+      { os: 'macos', stdin: '1\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(countOf(r.stdout, QUESTION)).toBe(1);
+    expect(r.stdout).toContain('Skipped (nothing came within 10 minutes)');
+    expect(r.stdout).toContain('rc=0 docker=[] result=timeout');
+    expect(r.stdout).toContain('Checking Docker: install and start Docker Desktop');
+  });
+
+  it('Docker Desktop already running: no question, the same running path as before', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 0; }
+${KEYBOARD}
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$?"`,
+      { os: 'macos', stdin: '' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Docker Desktop is running');
+    expect(r.stdout).not.toContain('Go on without Docker');
+    expect(r.stdout).toContain('rc=0');
+  });
+
+  it('--docker none skips the wait and the question; without a keyboard it never loops (host stops with the link)', () => {
+    setup = shHome();
+    const W =
+      'desktop_docker_answers() { echo CHECKED; return 1; }\nparse_flags "$@"; wait_for_docker_desktop; echo done';
+    const n = runSh(setup, W, { os: 'macos', args: ['--docker', 'none'] });
+    expect(n.stdout).toContain('done');
+    expect(n.stdout).not.toContain('CHECKED');
+    expect(n.stdout).not.toContain('Go on without Docker');
+    const y = runSh(setup, W, { os: 'macos' });
+    expect(y.status, y.stderr).toBe(0);
+    expect(y.stdout).toContain('the Guildwise app gets no Docker');
+    expect(y.stdout).not.toContain('Go on without Docker');
+    const h = runSh(setup, W, { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] });
+    expect(h.status).toBe(1);
+    expect(h.stderr).toContain('https://www.docker.com/products/docker-desktop/');
+    expect(h.stdout).not.toContain('Go on without Docker');
+  });
+
+  it('--docker host at the keyboard keeps the wait for Docker Desktop, with no question', () => {
     setup = shHome();
     const r = runSh(
       setup,
       `n=0
 desktop_docker_answers() { n=$((n+1)); [ "$n" -ge 3 ]; }
 interactive() { return 0; }
-wait_enter() { return 0; }
-parse_flags "$@"; wait_for_docker_desktop; echo "checks=$n"`,
-      { os: 'macos' },
+read_skip_key() { return 1; }
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? checks=$n docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] },
     );
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('https://www.docker.com/products/docker-desktop/');
-    expect(r.stdout).toContain('checks=3');
+    expect(r.stdout).toContain('Docker Desktop is needed');
+    expect(r.stdout).toContain('Waiting for Docker Desktop to start (at most 10 minutes). Press S to skip.');
+    expect(r.stdout).not.toContain('Go on without Docker');
+    expect(r.stdout).toContain('rc=0 checks=3 docker=[host]');
   });
 
-  it('--docker none skips the wait; without a keyboard it never loops (host stops with the link)', () => {
+  it('--docker host: S skips the wait and the install goes on without Docker (no root-equivalence kept)', () => {
     setup = shHome();
-    const W = 'desktop_docker_answers() { return 1; }\nparse_flags "$@"; wait_for_docker_desktop; echo done';
-    expect(runSh(setup, W, { os: 'macos', args: ['--docker', 'none'] }).stdout).toContain('done');
-    const y = runSh(setup, W, { os: 'macos' });
-    expect(y.status, y.stderr).toBe(0);
-    expect(y.stdout).toContain('the runner gets no Docker');
-    const h = runSh(setup, W, { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] });
-    expect(h.status).toBe(1);
-    expect(h.stderr).toContain('https://www.docker.com/products/docker-desktop/');
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+interactive() { return 0; }
+read_skip_key() { return 0; }
+parse_flags "$@"; wait_for_docker_desktop; echo "rc=$? docker=[\${OPT_DOCKER}] eq=\${OPT_ACCEPT_ROOT_EQ} result=\${WAIT_RESULT}"`,
+      { os: 'macos', args: ['--docker', 'host', '--accept-root-equivalent'] },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Skipped (you pressed S)');
+    expect(r.stdout).toContain('rc=0 docker=[] eq=0 result=skipped');
+  });
+
+  it('going on sets the runner up with no Docker choice: setup gets --docker-found none and no --docker', () => {
+    setup = shHome();
+    const r = runSh(
+      setup,
+      `desktop_docker_answers() { return 1; }
+${KEYBOARD}
+setup_supported() { return 0; }
+as_runner() { return 1; }
+detect_docker() { DOCKER_FOUND=none; }
+runner() { echo "runner $*"; }
+apply_root_choices() { :; }
+parse_flags "$@"; wait_for_docker_desktop
+interactive() { return 1; }
+set_local_permissions; echo "docker=[\${OPT_DOCKER}]"`,
+      { os: 'macos', stdin: '\n' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    const setupLine = r.stdout.split('\n').find((l) => l.startsWith('runner setup')) ?? '';
+    expect(setupLine).toContain('--docker-found none');
+    expect(setupLine.split(' ')).not.toContain('--docker');
+    expect(r.stdout).toContain('docker=[]');
+  });
+
+  it('the end summary says how to add Docker later when the runner has none, and is quiet otherwise', () => {
+    setup = shHome();
+    const hint = (policy: string, app: string) =>
+      runSh(
+        setup,
+        `app_install() { ${app}; }
+policy_value() { ${policy}; }
+docker_later_hint; echo "warnings=\${#WARNINGS[@]}"`,
+        { os: 'macos' },
+      );
+    const none = hint('echo none', 'return 1');
+    expect(none.stdout).toContain('--docker host --accept-root-equivalent');
+    expect(none.stdout).toContain('https://www.docker.com/products/docker-desktop/');
+    expect(none.stdout).toContain('warnings=1');
+    expect(hint('echo host', 'return 1').stdout).toContain('warnings=0');
+    expect(hint('echo none', 'return 0').stdout).toContain('warnings=0');
+    expect(hint('return 1', 'return 1').stdout).toContain('warnings=0');
   });
 });
 

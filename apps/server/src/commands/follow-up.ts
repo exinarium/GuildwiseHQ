@@ -6,7 +6,6 @@ import {
   FOLLOW_UP_MAX_SNOOZES,
   FOLLOW_UP_SKIP_SUBKINDS,
   followUpAction,
-  followUpNudgeText,
   isOrgManager,
   SNOOZE_MAX_DAYS,
   streamId,
@@ -18,8 +17,11 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, forbidden, notFound } from '../errors.ts';
-import { notifyUsers } from '../push/notifier.ts';
+import { CEO_NAME_SQL } from '../push/ceo-name.ts';
+import { deskPushInputOf, notifyUsers } from '../push/notifier.ts';
+import { deskPushText } from '../push/watch-text.ts';
 import { canAnswerItem, DESK_VISIBLE } from '../queries/desk.ts';
+import { DESK_RECIPIENT_COLUMNS, type DeskRecipientRow, deskRecipients } from '../queries/desk-recipients.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 
 /**
@@ -154,27 +156,6 @@ export async function unsnoozeDeskItem(
   });
 }
 
-/** Who is nudged for an item: the person it is addressed to, else the card's owner, else the project's owners, else the org managers. */
-async function recipientsOf(db: Queryable, r: Row): Promise<string[]> {
-  if (r.addressee_user_id) return [r.addressee_user_id];
-  if (r.card_owner) return [r.card_owner];
-  if (r.project_id) {
-    const owners = await rows<{ user_id: string }>(
-      db,
-      `SELECT user_id FROM project_members WHERE project_id=$1 AND status='active' AND role='owner'`,
-      [r.project_id],
-    );
-    if (owners.length) return owners.map((o) => o.user_id);
-  }
-  return (
-    await rows<{ user_id: string }>(
-      db,
-      `SELECT user_id FROM org_members WHERE org_id=$1 AND status='active' AND role IN ('owner','admin')`,
-      [r.org_id],
-    )
-  ).map((o) => o.user_id);
-}
-
 const MAX_PER_SWEEP = 500;
 
 /**
@@ -203,9 +184,10 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`follow-up:${c.id}`]);
       const r = await one(
         tx,
-        `SELECT d.*, c.ref AS card_ref, c.owner_user_id AS card_owner,
+        `SELECT d.*, c.ref AS card_ref, c.title AS card_title, c.owner_user_id AS card_owner, ${CEO_NAME_SQL} AS ceo_name,
                 f.last_nudge_at, COALESCE(f.nudge_count, 0) AS nudge_count,
-                COALESCE(fu.days, $2) AS days, (p.paused_at IS NOT NULL) AS project_paused
+                COALESCE(fu.days, $2) AS days, (p.paused_at IS NOT NULL) AS project_paused,
+                ${DESK_RECIPIENT_COLUMNS}
            FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id
            LEFT JOIN desk_follow_ups f ON f.desk_item_id = d.id
            LEFT JOIN org_follow_up fu ON fu.org_id = d.org_id
@@ -222,7 +204,8 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
         'SELECT user_id, until FROM desk_snoozes WHERE desk_item_id=$1 AND until > $2',
         [r.id, now],
       );
-      const everyone = routedTo === 'manager' && snoozes.length > 0 ? await recipientsOf(tx, r) : [];
+      const everyone =
+        routedTo === 'manager' && snoozes.length > 0 ? await deskRecipients(tx, r as DeskRecipientRow) : [];
       const awake = everyone.filter((u) => !snoozes.some((s) => s.user_id === u));
       const heldUntil =
         everyone.length > 0 && awake.length === 0
@@ -242,7 +225,12 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       if (!action) return null;
       // a paused project starts nothing: an agent is not asked again until it resumes (a person is still told)
       if (action === 'requeue' && r.project_paused) return null;
-      const recipients = action === 'nudge' ? (snoozes.length > 0 ? awake : await recipientsOf(tx, r)) : [];
+      const recipients =
+        action === 'nudge'
+          ? snoozes.length > 0
+            ? awake
+            : await deskRecipients(tx, r as DeskRecipientRow, ctx.log)
+          : [];
       const nudgeNumber = Number(r.nudge_count) + 1;
       await ctx.store.append(
         [
@@ -277,13 +265,14 @@ export async function followUpSweep(ctx: Ctx): Promise<{ nudged: number; requeue
       1,
       Math.round((now.getTime() - new Date(done.r.created_at).getTime()) / 86_400_000),
     );
-    const text = followUpNudgeText({ title: done.r.title, ageDays, cardRef: done.r.card_ref });
+    const text = deskPushText({ ...deskPushInputOf(done.r), reminderDays: ageDays });
     await notifyUsers(ctx, done.recipients, {
       category: 'follow_ups',
       subject: done.r.id,
       state: `nudge-${done.nudgeNumber}`,
       title: text.title,
       body: text.body,
+      fitted: true,
       url: `/desk#desk-item-${done.r.id}`,
       priority: 'normal',
       orgId: done.r.org_id,

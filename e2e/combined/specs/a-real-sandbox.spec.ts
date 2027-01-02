@@ -6,6 +6,8 @@ import { expect, test } from '@playwright/test';
 import { addInstallRedirect } from '../../../apps/runner/src/adapters/claude-code.ts';
 import { buildShiftSettings, gitDirsOf } from '../../../apps/runner/src/adapters/claude-policy.ts';
 import { computeCardDiff } from '../../../apps/runner/src/git/card-diff.ts';
+import { MERGE_REPO_DIR, setMergeRepoRoot } from '../../../apps/runner/src/git/merge-repo.ts';
+import { setTipStore, TipStore } from '../../../apps/runner/src/git/pushable-tips.ts';
 import { runnerPaths } from '../../../apps/runner/src/paths.ts';
 import { ensureSandbox, sandboxEnv } from '../../../apps/runner/src/sandbox/sandbox.ts';
 import { autoCommit, uncommittedFiles } from '../../../apps/runner/src/shifts/autocommit.ts';
@@ -29,6 +31,8 @@ const TOOLS = process.env.AOM_COMBINED_TOOLS;
 const DUMMY_KEY = 'sk-ant-fake-fake-fake';
 
 test.afterAll(() => {
+  setMergeRepoRoot(null);
+  setTipStore(null);
   for (const s of fakeServers) s.close();
 });
 
@@ -222,6 +226,8 @@ test('[A7-L2] real claude + real bwrap: the stubs its sandbox leaves in an archi
   expect(wip.committed).toBe(true);
   const tracked = git('ls-tree', '-r', '--name-only', 'HEAD').stdout.split('\n').filter(Boolean);
   expect(tracked).toEqual(['docs/investigations/L2.md']);
+  setTipStore(TipStore.forRoot(root));
+  setMergeRepoRoot(join(root, MERGE_REPO_DIR));
   const diff = JSON.stringify(await computeCardDiff(cwd, 'main'));
   for (const p of PLACEHOLDERS) expect(diff).not.toMatch(new RegExp(`["/ ]${p.replace('.', '\\.')}["/\\s]`));
 });

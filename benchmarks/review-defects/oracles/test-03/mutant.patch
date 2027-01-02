@@ -1,0 +1,11 @@
+diff --git a/src/payments/cards.ts b/src/payments/cards.ts
+index bd9ac8f..0f08eaa 100644
+--- a/src/payments/cards.ts
++++ b/src/payments/cards.ts
+@@ -2,5 +2,5 @@
+ export function maskCardNumber(cardNumber: string): string {
+   const digits = cardNumber.replace(/\D/g, '');
+   if (digits.length <= 4) return digits;
+-  return `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`;
++  return digits;
+ }

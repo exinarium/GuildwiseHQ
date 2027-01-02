@@ -243,6 +243,18 @@ describe('approvedActions at run time', () => {
     expect(r.tools.find((t) => t.tool === 'Nock')?.detail).toBe(CHANGED_SINCE_APPROVAL);
   });
 
+  it('Strict run with nothing approved: a checksum-verified download that was not planned is refused', async () => {
+    const m = new Machine();
+    const inst = new Installer(m);
+    const r = await ensureEnvironment(
+      payload(),
+      deps(repo(), m, inst, ['fake'], { approvedActions: new Set(), toolDownloadsOk: false }),
+    );
+    expect(inst.installed).toHaveLength(0);
+    expect(m.calls).not.toContain('pnpm install --frozen-lockfile');
+    expect(r.tools.find((t) => t.tool === 'Fake')?.detail).toBe(CHANGED_SINCE_APPROVAL);
+  });
+
   it('runs checksum-verified downloads without the set when the profile allows them, never a dependency step', async () => {
     const m = new Machine();
     const inst = new Installer(m);

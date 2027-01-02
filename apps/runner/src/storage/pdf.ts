@@ -1,11 +1,6 @@
-import { existsSync } from 'node:fs';
-import {
-  chromiumPlatformPinned,
-  type RunnerChromiumStatus,
-  runnerChromiumStatus,
-} from '../toolchain/playwright.ts';
-import type { Platform } from '../toolchain/types.ts';
-import { toolchainsRoot } from '../toolchain/user-install.ts';
+import { resolveRunnerBrowser } from '../browser/status.ts';
+import { cliHint } from '../policy/local-command.ts';
+import type { RunnerChromiumStatus } from '../toolchain/playwright.ts';
 
 /** Why a PDF copy could not be made. The code is all that is ever logged or returned: never the HTML. */
 export type PdfFailure = 'pdf_unavailable' | 'pdf_failed' | 'pdf_timeout';
@@ -27,7 +22,17 @@ export class PdfError extends Error {
 
 export type PdfStatus =
   | { ready: true; version?: string; executablePath: string; browsersPath: string; browserVersion?: string }
-  | { ready: false; reason: 'unpinned' | 'missing' | 'untrusted'; detail: string; browsersPath?: string };
+  | {
+      ready: false;
+      reason: 'unpinned' | 'missing' | 'untrusted';
+      detail: string;
+      /** Why, for the runner log only. */
+      internal?: string;
+      browsersPath?: string;
+    };
+
+/** The one rule for offering a repair: only a missing verified copy can be installed here. */
+export const pdfRepairable = (st: PdfStatus): boolean => !st.ready && st.reason === 'missing';
 
 export interface PdfRenderer {
   /** HTML in, PDF bytes out. Throws PdfError. Never logs or returns the HTML in an error. */
@@ -42,7 +47,8 @@ export function pdfStatusText(st: PdfStatus): string {
   if (st.ready)
     return `ready (Chrome Headless Shell${st.browserVersion ? ` ${st.browserVersion}` : ''}, shared verified copy in ${st.browsersPath})`;
   if (st.reason === 'missing')
-    return 'missing — run guildwise-runner pdf-renderer install (the runner also installs it on start); PDF copies of form answers stay off until then';
+    return `missing — run ${cliHint('pdf-renderer install')} (the runner also installs it on start); PDF copies of form answers stay off until then`;
+  if (st.reason === 'unpinned') return st.detail; // already a full sentence: a Guildwise update is needed
   return `${st.detail}: PDF copies of form answers stay off`;
 }
 
@@ -100,7 +106,7 @@ const FOOTER =
   '<div style="font-size:8px;width:100%;text-align:center"><span class="pageNumber"></span> / <span class="totalPages"></span></div>';
 
 /** Loads playwright-core on demand so a runner without a browser never pays for it. */
-async function loadPlaywright(browsersPath: string): Promise<PwModule> {
+export async function loadPlaywright(browsersPath: string): Promise<PwModule> {
   // playwright-core reads the variable when it loads; keep it out of the runner-wide environment
   // so child processes (other Playwright runs, toolchain commands) are not redirected.
   const had = Object.hasOwn(process.env, 'PLAYWRIGHT_BROWSERS_PATH');
@@ -159,38 +165,14 @@ export function chromiumPdfRenderer(o: ChromiumPdfOptions = {}): PdfRenderer {
     idle.unref?.();
   };
 
-  /** The one place that decides where the browser is: the verified shared copy, or why there is none. */
+  /** Where the browser is: the verified shared copy, or why there is none (browser/status.ts, shared with the browser tool). */
   function resolveBrowser(): PdfStatus {
-    const root = o.toolchainsRoot ?? toolchainsRoot();
-    if (o.executablePath)
-      return existsSync(o.executablePath)
-        ? { ready: true, executablePath: o.executablePath, browsersPath: root }
-        : { ready: false, reason: 'missing', detail: 'the browser binary is missing' };
-    const s = (o.locate ?? (() => runnerChromiumStatus({ root })))();
-    if (!s.supported) {
-      return {
-        ready: false,
-        reason: 'unpinned',
-        detail: chromiumPlatformPinned(process.platform as Platform, process.arch)
-          ? `no verified Chromium for this runner: ${s.reason}`
-          : `no verified Chromium for this platform (${process.platform}-${process.arch})`,
-      };
-    }
-    if (!s.installed || !existsSync(s.executablePath))
-      return {
-        ready: false,
-        reason: 'missing',
-        detail: `the verified Chromium ${s.browserVersion} (revision ${s.revision}) is not in ${s.browsersPath} yet`,
-        browsersPath: s.browsersPath,
-      };
-    const bad = o.untrusted?.();
-    if (bad) return { ready: false, reason: 'untrusted', detail: bad, browsersPath: s.browsersPath };
-    return {
-      ready: true,
-      executablePath: s.executablePath,
-      browsersPath: s.browsersPath,
-      browserVersion: s.browserVersion,
-    };
+    return resolveRunnerBrowser({
+      ...(o.toolchainsRoot ? { toolchainsRoot: o.toolchainsRoot } : {}),
+      ...(o.untrusted ? { untrusted: o.untrusted } : {}),
+      ...(o.locate ? { locate: o.locate } : {}),
+      ...(o.executablePath ? { executablePath: o.executablePath } : {}),
+    });
   }
 
   async function launch(): Promise<PwBrowser> {

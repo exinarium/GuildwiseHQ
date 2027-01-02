@@ -4,8 +4,16 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths, TESTER } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, TESTER } from '../support/env.ts';
+import { addPasskeyInPage, addVirtualAuthenticator } from '../support/passkey.ts';
+import {
+  addRepoRoot,
+  approveHeld,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 
 // M4: tester and bug loop (docs/PLAN.md M4 AC). One user, one runner (mock runtime), project TST on the toy repo.
 // Refs are deterministic because the cards are created in order: see the comments at each test.
@@ -98,8 +106,8 @@ const deskItems = (subkind: string) =>
     kind: string;
     card_id: string | null;
   }>(
-    `SELECT id, status, title, pinned, blocking, kind, card_id FROM desk_items WHERE subkind=$1 ORDER BY created_at`,
-    [subkind],
+    `SELECT id, status, title, pinned, blocking, kind, card_id FROM desk_items WHERE subkind=$1 AND project_id=$2 ORDER BY created_at`,
+    [subkind, projectId],
   );
 
 test.beforeAll(async ({ browser }) => {
@@ -113,6 +121,22 @@ test('setup: a paired mock runner, project TST on the toy repo, a builder, a sen
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Test Box', HOME);
+  if (!IN_AGENT_SESSION) {
+    // The owner's grant for the DevOps engineer the pairing hired, before the runner's first start: without it the runner
+    // refuses every DevOps shift and the "app not deployed" request below stays queued. Written only outside an agent session.
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Test Box'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(paths.repoRoot, HOME);
   startRunner({}, HOME);
   const ws = await waitFor(
@@ -194,6 +218,11 @@ test('AC bottleneck: E2E work waits 5 min while every tester is busy -> one pinn
   expect(await deskItems('tester_bottleneck')).toHaveLength(1);
 
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /waiting for a tester/ })
+    .first()
+    .click();
   const item = page.getByRole('article', { name: /waiting for a tester/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('urgent-badge')).toBeVisible();
@@ -324,7 +353,9 @@ test('AC finalize merge (small): the runner merges to the working branch without
   const notices = await deskItems('bug_reported');
   expect(notices).toHaveLength(1);
   expect(notices[0]).toMatchObject({ kind: 'alert', blocking: false, status: 'open', card_id: bug.id });
-  const blocked = await q(`SELECT ref FROM cards WHERE status IN ('blocked','waiting')`);
+  const blocked = await q(`SELECT ref FROM cards WHERE project_id=$1 AND status IN ('blocked','waiting')`, [
+    projectId,
+  ]);
   expect(blocked).toEqual([]);
   expect((await card('TST-2'))!.status).toBe('done');
   const runs = await q<{ kind: string; result: string }>(
@@ -334,6 +365,11 @@ test('AC finalize merge (small): the runner merges to the working branch without
   expect(runs).toEqual([{ kind: 'full_suite', result: 'failed' }]);
 
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /Full-suite failure/ })
+    .first()
+    .click();
   const item = page.getByRole('article', { name: /Full-suite failure/ });
   await expect(item).toBeVisible();
   await page.screenshot({ path: join(paths.vaults, 'test-loop-suite-notice.png') });
@@ -382,10 +418,27 @@ test('AC finalize merge (large): waits for the manager on the desk; approving me
   );
 
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /Approve merge of TST-5/ })
+    .first()
+    .click();
   const item = page.getByRole('article', { name: /Approve merge of TST-5/ });
   await expect(item).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Merge approval');
-  await item.getByTestId('desk-approve').click();
+  // a merge needs the person's passkey (no password or code): a virtual platform authenticator, registered on the
+  // workstation's approvals page, signs the exact version in the sheet
+  await addVirtualAuthenticator(page);
+  await addPasskeyInPage(page, workstationId);
+  await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /Approve merge of TST-5/ })
+    .first()
+    .click();
+  const passkeyItem = page.getByRole('article', { name: /Approve merge of TST-5/ });
+  await passkeyItem.getByTestId('desk-approve').click();
+  await page.getByTestId('passkey-use').click();
   await waitCard(ref, 'done', (c) => c?.status === 'done');
   expect(originMain()).not.toBe(before);
   expect(originLog().split('\n')[0]).toMatch(/^Merge A large change/);
@@ -450,6 +503,11 @@ test('AC rebase conflict: changing the working branch so the card conflicts -> R
   // free the tester: the conflicted card is next in the queue
   const rel = await api.post(`/api/cards/${hanging}/release`, { data: { reason: 'e2e: free the tester' } });
   expect(rel.ok(), await rel.text()).toBeTruthy();
+  // A reviewed card is not rebased before Test or Finalize (the reviewed commit is the one that is tested and landed): the
+  // clash with the working branch shows when the merge itself rebases.
+  await atFinalize(ref);
+  const fin = await api.post(`/api/cards/${ref}/finalize`, { data: {} });
+  expect(fin.ok(), await fin.text()).toBeTruthy();
   const c = (await card(ref))!;
   const ev = await waitFor(
     'RebaseConflict event',
@@ -461,7 +519,7 @@ test('AC rebase conflict: changing the working branch so the card conflicts -> R
     (r) => r.length > 0,
     120_000,
   );
-  expect(ev[0]?.payload.stage).toBe('test');
+  expect(ev[0]?.payload.stage).toBe('finalize');
   expect(ev[0]?.payload.conflictedFiles).toEqual([`.guildwise-mock/${ref}.txt`]);
   const t = await q<{ to_stage: string; to_status: string }>(
     `SELECT to_stage, to_status FROM card_transitions WHERE card_id=$1 AND reason='RebaseConflict'`,
@@ -482,22 +540,24 @@ test('AC rebase conflict: changing the working branch so the card conflicts -> R
 });
 
 // TST-20 (app not deployed), TST-21 (docker missing)
-test('AC test environment: app not deployed -> an aom devops request for the card and the card parks until it is done', async () => {
-  const ref = await createCard('Needs the app', { fields: { mockEnv: 'app_not_deployed' } });
-  const c = await waitCard(
-    ref,
-    'parked on a DevOps request',
-    (x) => (x?.env_parks ?? 0) >= 1 || x?.stage === 'finalize',
+// The mock runtime has no safety box, so the DevOps request is held on the workstation for the owner's local yes. Part A (the
+// card parks on a system request) needs no local write and runs everywhere; part B (the request completes) needs the
+// grant and the local yes, which the runner never accepts from an agent session, so it runs outside one (e2e/README.md).
+let notDeployed: { ref: string; cardId: string } | undefined;
+const requestOf = (cardId: string) =>
+  q<{ id: string; status: string; requested_by_kind: string; summary: string }>(
+    'SELECT id, status, requested_by_kind, summary FROM devops_requests WHERE card_id=$1',
+    [cardId],
   );
+
+test('AC test environment: app not deployed -> a system aom devops request for the card and the card parks', async () => {
+  const ref = await createCard('Needs the app', { fields: { mockEnv: 'app_not_deployed' } });
+  const c = await waitCard(ref, 'parked on a DevOps request', (x) => (x?.env_parks ?? 0) >= 1, 60_000);
   const req = await waitFor(
     'devops request for the card',
-    () =>
-      q<{ status: string; requested_by_kind: string; summary: string }>(
-        'SELECT status, requested_by_kind, summary FROM devops_requests WHERE card_id=$1',
-        [c.id],
-      ),
-    (r) => r.length === 1 && r[0]?.status === 'done',
-    90_000,
+    () => requestOf(c.id),
+    (r) => r.length === 1,
+    30_000,
   );
   expect(req[0]?.requested_by_kind).toBe('system');
   expect(req[0]?.summary).toMatch(/start the app/i);
@@ -506,6 +566,32 @@ test('AC test environment: app not deployed -> an aom devops request for the car
     [c.id],
   );
   expect(parked).toHaveLength(1);
+  expect((await card(ref))!.stage).not.toBe('finalize');
+  notDeployed = { ref, cardId: c.id };
+});
+
+test('AC test environment: app not deployed -> once the DevOps request is done the card goes on to finalize', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+  expect(notDeployed, 'the previous test parked the card').toBeDefined();
+  const { ref, cardId } = notDeployed!;
+  const hold = await waitFor(
+    'the workstation hold of the DevOps request',
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT h.hold_id FROM workstation_holds h JOIN devops_requests r ON r.id=h.devops_request_id
+         WHERE r.card_id=$1 AND h.closed_at IS NULL`,
+        [cardId],
+      ),
+    (r) => r.length === 1,
+    60_000,
+  );
+  approveHeld(HOME, hold[0]!.hold_id);
+  await waitFor(
+    'the DevOps request is done',
+    () => requestOf(cardId),
+    (r) => r[0]?.status === 'done',
+    60_000,
+  );
   await atFinalize(ref);
 });
 
@@ -517,6 +603,11 @@ test('AC test environment: Docker missing and not installable -> a hard stop on 
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ kind: 'escalation', blocking: true, pinned: true, status: 'open' });
   await page.goto('/desk');
+  await page
+    .getByTestId(/^desk-card-/)
+    .filter({ hasText: /cannot be tested: docker/i })
+    .first()
+    .click();
   await expect(page.getByRole('article', { name: /cannot be tested: docker/i })).toBeVisible();
   await page.screenshot({ path: join(paths.vaults, 'test-loop-docker-blocker.png') });
 
@@ -546,12 +637,19 @@ test('AC regression: the manager starts a web regression run from the board; a t
     [c.id],
   );
   expect(runs).toEqual([{ kind: 'regression', platform: 'web', result: 'passed' }]);
-  const events = await q('SELECT 1 FROM events WHERE type=$1', ['RegressionRequested']);
+  const events = await q(`SELECT 1 FROM events WHERE type=$1 AND payload->>'projectId'=$2`, [
+    'RegressionRequested',
+    projectId,
+  ]);
   expect(events).toHaveLength(1);
 });
 
 test('AC regression schedule: a due regression schedule creates a regression card that a tester runs', async () => {
-  const before = (await q<{ n: string }>(`SELECT count(*) AS n FROM cards WHERE origin='regression'`))[0]!.n;
+  const before = (
+    await q<{ n: string }>(`SELECT count(*) AS n FROM cards WHERE origin='regression' AND project_id=$1`, [
+      projectId,
+    ])
+  )[0]!.n;
   const created = await api.post('/api/schedules', {
     data: {
       projectId,
@@ -580,7 +678,10 @@ test('AC regression schedule: a due regression schedule creates a regression car
     expect(adv.ok).toBeTruthy();
     const cards = await waitFor(
       'the scheduled regression card',
-      () => q<CardRow>(`SELECT * FROM cards WHERE origin='regression' ORDER BY number DESC`),
+      () =>
+        q<CardRow>(`SELECT * FROM cards WHERE origin='regression' AND project_id=$1 ORDER BY number DESC`, [
+          projectId,
+        ]),
       (r) => r.length === Number(before) + 1,
       30_000,
     );

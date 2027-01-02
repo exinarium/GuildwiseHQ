@@ -4,7 +4,7 @@ import { type APIRequestContext, expect, test } from '@playwright/test';
 import { q, waitFor } from '../../support/db.ts';
 import { E2E_DIR } from '../../support/env.ts';
 import { stepUp } from '../../support/step-up.ts';
-import { git, makeRemote, type Remote } from '../fixtures/remotes.ts';
+import { git, makeRemote, pushToMain, type Remote } from '../fixtures/remotes.ts';
 import { ApprovalsPage } from '../support/approvals-page.ts';
 import {
   addRepo,
@@ -35,7 +35,7 @@ let host: Host;
 let remote: Remote;
 let page: ApprovalsPage;
 let projectId: string;
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 const scratch = join(E2E_DIR, 'combined', 'd-scratch');
 
 test.afterAll(async () => {
@@ -54,6 +54,9 @@ test('[D1] setup: "Ask me first", a runner whose box can start, the tidy-up rout
     password: OWNER.password,
     name: 'd6-box',
     repoRoot: remote.repoRoot,
+    // [D7] this host's own, empty tool folder: the account's real one may already hold the pinned Chromium, which would leave
+    // the environment plan empty (nothing to approve) and D7 would never be asked
+    extraEnv: { AOM_COMBINED_TOOLCHAINS_ROOT: join(scratch, 'toolchains') },
     policy: {
       devopsRequests: 'ask',
       extra: {
@@ -146,10 +149,15 @@ test('[D3] a changed job asks again, a local No ends it, and a stale yes is refu
   const stale = await page.approve(again[0]?.id as string, 'f'.repeat(64));
   expect(stale.status, JSON.stringify(stale.json)).toBe(409);
   expect((await waiting()).length, 'the item still waits after a stale yes').toBe(1);
-  // a local No ends the request: no retry, no second hold
+  // a local No ends the request the way a Cancel on the website does (51c58eb43): cancelled, by the workstation; no retry,
+  // no second hold
   const r = await page.deny(again[0]?.id as string);
   expect(r.status, JSON.stringify(r.json)).toBe(200);
-  expect((await waitRequest(req, 'refused', (x) => TERMINAL(x?.status), 60_000))?.status).toBe('failed');
+  expect((await waitRequest(req, 'refused', (x) => TERMINAL(x?.status), 60_000))?.status).toBe('cancelled');
+  expect(
+    (await q<{ cancel_source: string }>(`SELECT cancel_source FROM devops_requests WHERE id=$1`, [req]))[0]
+      ?.cancel_source,
+  ).toBe('workstation');
   const shifts = (await shiftsOfRequest(req)).length;
   await advanceClock(10 * 60_000);
   const sentinel = await sendDevopsRequest(api, host.workstationId, 'look at the load');
@@ -241,10 +249,20 @@ test('[D5] the local limit caps every Desk grant: Docker and a folder above it a
     60_000,
   );
   expect(`${stepItems[0]?.title} ${stepItems[0]?.body}`).toMatch(/Docker/);
-  // the page refuses the owner's private folders and the runner's own folder as extra folders
+  // the limit is a safety setting: a paired browser alone cannot change it, the approval passkey of this computer can
+  const plain = await page.change({
+    action: 'ceiling.set',
+    docker: true,
+    containerEgress: false,
+    mountRoots: [],
+  });
+  expect(plain.status, JSON.stringify(plain.json)).toBe(403);
+  expect(JSON.stringify(plain.json)).toContain('Confirm this with your approval passkey.');
+  expect((await page.state()).allows.ceiling.docker).toBe(false);
+  // the page refuses the owner's private folders and the runner's own folder as extra folders, even with the touch
   const home = join(E2E_DIR, 'home-d6-box');
   for (const bad of [home, host.home, host.policyDir]) {
-    const r = await page.change({
+    const r = await page.changeWithPasskey({
       action: 'ceiling.set',
       docker: false,
       containerEgress: false,
@@ -254,11 +272,14 @@ test('[D5] the local limit caps every Desk grant: Docker and a folder above it a
     expect(JSON.stringify(r.json)).toMatch(/cannot be given to DevOps/);
   }
   expect((await page.state()).allows.ceiling.mountRoots).toEqual([]);
-  // raising the limit for Docker (a local click) lets the same Desk switch through
-  expect(
-    (await page.change({ action: 'ceiling.set', docker: true, containerEgress: false, mountRoots: [] }))
-      .status,
-  ).toBe(200);
+  // raising the limit for Docker (a local click with the passkey touch) lets the same Desk switch through
+  const raised = await page.changeWithPasskey({
+    action: 'ceiling.set',
+    docker: true,
+    containerEgress: false,
+    mountRoots: [],
+  });
+  expect(raised.status, JSON.stringify(raised.json)).toBe(200);
   const id2 = await sendDevopsRequest(api, host.workstationId, 'report what you were given now [scn:access]');
   await waitRequest(id2, 'done', (r) => TERMINAL(r?.status), 120_000);
   const said2 = await progressOfRequest(id2);
@@ -308,8 +329,11 @@ test('[C1] [D4] the tidy-up is a fixed routine: it runs with no question and it 
     .filter(Boolean)
     .sort();
   expect(after, 'no branch on the git host was deleted').toEqual(before);
-  // with the row unticked the same request asks once
-  expect((await page.change({ action: 'devops.hygiene', mode: 'ask' })).status).toBe(200);
+  // with the row unticked (a safety setting: the passkey touch) the same request asks once
+  expect((await page.change({ action: 'devops.hygiene', mode: 'ask' })).status).toBe(403);
+  expect((await page.state()).allows.hygiene).toBe(true);
+  const unticked = await page.changeWithPasskey({ action: 'devops.hygiene', mode: 'ask' });
+  expect(unticked.status, JSON.stringify(unticked.json)).toBe(200);
   await advanceClock(60_000);
   const again = await api.post(`/api/workstations/${host.workstationId}/hygiene/run`, { data: {} });
   expect(again.status(), await again.text()).toBeLessThan(300);
@@ -328,6 +352,23 @@ const prepared = async (): Promise<number> =>
   )[0]?.n ?? 0;
 
 test('[D7] the tool-download tick (row 8): without it an environment prepare with installs waits for one yes, with it nothing asks', async () => {
+  // The project needs something a yes can approve: a Playwright suite, whose Chromium is a checksum-verified download with no
+  // dependency step (a dependency install would be held again under the tick, by design). `never` for the organization's tool
+  // policy isolates the row-8 gate from the tool manager's own questions (a Desk item and a local `tool.approve` hold for an
+  // off-list tool); it stays set, since D2 runs after this test and no later prepare may raise such a hold.
+  expect(
+    process.arch,
+    'the Chromium build is pinned for linux-x64; another platform plans nothing to download',
+  ).toBe('x64');
+  expect((await api.put('/api/tools/policy', { data: { policy: 'never' } })).status()).toBeLessThan(300);
+  pushToMain(remote, 'playwright.config.ts', 'export default {};\n', 'Add a Playwright suite');
+  pushToMain(
+    remote,
+    'pnpm-lock.yaml',
+    "lockfileVersion: '9.0'\n\npackages:\n\n  '@playwright/test@1.65.0':\n    resolution: {integrity: sha512-d7}\n",
+    'Pin Playwright',
+  );
+  git(remote.clone, 'pull', '-q', '--ff-only', 'origin', 'main');
   // count this project's prepares from here: its repo's own earlier prepares (the clone queued one) are in the number already
   const base = await prepared();
   // the earlier test left a folder on the website's paths switch: a request for extra paths always asks, so clear it first
@@ -339,8 +380,8 @@ test('[D7] the tool-download tick (row 8): without it an environment prepare wit
       })
     ).status(),
   ).toBeLessThan(300);
-  // Install on from the machine's own page (the website switch follows), then a fresh environment check
-  expect((await page.change({ action: 'devops.install', on: true })).status).toBe(200);
+  // Install on from the machine's own page with the passkey touch (the website switch follows), then a fresh environment check
+  expect((await page.changeWithPasskey({ action: 'devops.install', on: true })).status).toBe(200);
   await waitFor(
     'the Install switch follows',
     async () => (await (await api.get('/api/workstations')).json()).workstations[0].devopsAccess.allowInstall,
@@ -358,10 +399,12 @@ test('[D7] the tool-download tick (row 8): without it an environment prepare wit
     90_000,
   );
   const mine = held.find((x) => x.kind === 'env.ensure');
-  expect(mine?.summary).toMatch(/with installs/);
+  // (the old `/with installs/` summary check is out of date: the held summary is the grouped one since 9c1259181)
+  expect(mine?.detail, 'the held prepare has installs on').toMatch(/installs\s+yes/i);
+  expect(mine?.detail, 'the held prepare covers the Chromium download').toMatch(/Chromium/);
   expect((await page.approve(mine?.id as string)).status).toBe(200);
   // tick row 8; then a DIFFERENT prepare (Docker on, so not the job that was approved: the exact-job memory cannot silence it)
-  expect((await page.change({ action: 'devops.toolInstall', on: true })).status).toBe(200);
+  expect((await page.changeWithPasskey({ action: 'devops.toolInstall', on: true })).status).toBe(200);
   expect((await page.state()).allows.toolInstall).toBe(true);
   // the APPROVED prepare finished: one more than at the start
   await waitFor('the approved prepare finished', prepared, (n) => n >= base + 1, 90_000);

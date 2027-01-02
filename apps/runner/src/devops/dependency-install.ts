@@ -15,11 +15,13 @@ import { basename, delimiter, dirname, isAbsolute, join, posix, resolve, sep } f
 import { type IpcRpcResponse, parseYamlDocumentsLimited, parseYamlLimited } from '@aom/shared';
 import { underRoot } from '../box/folder-check.ts';
 import { allowScriptsHint } from '../policy/installs.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { maskedPaths, SERVICE_HOME, sandboxCommand } from '../runs/sandbox.ts';
 import { HOST_LOCALE_CA_ENV } from '../runs/sandbox-env.ts';
 import { startEgressProxy } from '../sandbox/egress-proxy.ts';
 import { cacheEnv, ensureSharedCaches } from '../sandbox/sandbox.ts';
 import { BREW_BIN_DIRS, type Executor, userBinDirs } from '../toolchain/exec.ts';
+import { pnpmRefusal, pnpmVersionAt, pnpmVulnerable } from '../toolchain/pnpm.ts';
 import { NO_PM_SWITCH } from './install-env.ts';
 
 /**
@@ -640,6 +642,12 @@ export async function sweepInstallCaches(
 /** One install per worktree at a time. */
 const running = new Set<string>();
 
+/** Does an `aom devops install` run in `dir` (or a folder inside it) right now? */
+export function installRunning(dir: string): boolean {
+  const key = resolve(dir);
+  return [...running].some((r) => r === key || r.startsWith(`${key}${sep}`));
+}
+
 /** What an install may leave behind besides the staged files: Yarn PnP state (node_modules go back per package folder). */
 const PNP_OUTPUTS = ['.pnp.cjs', '.pnp.loader.mjs', join('.yarn', 'install-state.gz')];
 
@@ -742,6 +750,16 @@ function toolDirAllowed(candDir: string, real: string, gate: ToolGate): Skip | n
 const OPEN_GATE: ToolGate = { waiting: [], treeOk: () => true, guardedRootOf: () => null };
 
 /**
+ * GHSA-jg5c-8mvg-5wph: why the package manager found at `real` must not run (a vulnerable pnpm), else null. An unknown
+ * version is not refused.
+ */
+export function vulnerablePackageManager(cmd: string, real: string): string | null {
+  const v = cmd === 'pnpm' ? pnpmVersionAt(real) : null;
+  if (!v || !pnpmVulnerable(v)) return null;
+  return `${pnpmRefusal(v)} (${real}): run aom toolchain ensure pnpm, or check the environment again on the Desk`;
+}
+
+/**
  * Where the package manager is, and which Node runs it: the registered agent toolchains first (a tool DevOps installed
  * at user level and registered with `aom toolchain add`; its own Node, from the same bin folder or another toolchain bin
  * folder, then runs it), else the user bin folders, the runner's PATH and Homebrew with the runner's own Node.
@@ -801,12 +819,12 @@ export function findPackageManager(
       .map((w): Skip => ({ kind: 'waiting', name: w.name, hash: w.hash }))[0];
   if (waiting?.kind === 'waiting')
     return {
-      refusal: `\`${cmd}\` is in the tool "${waiting.name}" DevOps registered, which waits for your yes on this computer: run \`guildwise-runner toolchain approve ${waiting.hash}\` (it is on the Desk), then ask again`,
+      refusal: `\`${cmd}\` is in the tool "${waiting.name}" DevOps registered, which waits for your yes on this computer: run \`${cliHint(`toolchain approve ${waiting.hash}`)}\` (it is on the Desk), then ask again`,
     };
   const changed = skipped.find((x) => x.kind === 'changed');
   if (changed?.kind === 'changed')
     return {
-      refusal: `\`${cmd}\` in ${changed.dir} changed since it was installed; approve it on this computer (\`guildwise-runner pending\`) or ask DevOps to reinstall it`,
+      refusal: `\`${cmd}\` in ${changed.dir} changed since it was installed; approve it on this computer (\`${cliHint('pending')}\`) or ask DevOps to reinstall it`,
     };
   return null;
 }
@@ -1092,6 +1110,8 @@ export async function runDependencyChange(o: {
     });
     if (!found) return refuse(`${plan.cmd} is not installed on this workstation`);
     if ('refusal' in found) return refuse(found.refusal);
+    const vulnerable = vulnerablePackageManager(plan.cmd, found.real);
+    if (vulnerable) return refuse(vulnerable);
     // the checked real path is what runs (and what is re-opened in the box)
     const toolPath = found.real;
     const nodeExec = found.nodeExec ?? process.execPath;

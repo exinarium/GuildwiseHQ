@@ -782,7 +782,7 @@ describe('DevOps queue: a request held on the workstation does not block the oth
     const p = await pos(c.request.id);
     expect(p).toMatchObject({ state: 'queued', behind: { requestId: a.id } });
     expect(devopsQueueText(p)).toContain(`waiting for DevOps request ${a.id.slice(0, 8)}`);
-    expect(devopsQueueText(await pos(a.id))).toContain('held on the workstation');
+    expect(devopsQueueText(await pos(a.id))).toContain('held on the computer');
     // The unrelated request is counted without the one that waits for the hold.
     await accept(sD);
     await q(`UPDATE devops_requests SET status='queued', shift_id=NULL WHERE id=$1`, [d.request.id]);

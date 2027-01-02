@@ -1,0 +1,9 @@
+[
+  {
+    "url": "https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.js",
+    "package": "canvas-confetti",
+    "version": "1.9.4",
+    "file": "dist/confetti.browser.js",
+    "licence": "ISC"
+  }
+]

@@ -121,7 +121,7 @@ export async function setDeploySecret(
     ]);
     if (!ws) {
       await assertNoRemovedPlaceOn(tx, project.id, workstationId);
-      throw notFound('workstation not found');
+      throw notFound('computer not found');
     }
     const rec = await one(tx, 'SELECT parsed, approved_parsed FROM delivery_recipes WHERE project_id=$1', [
       project.id,
@@ -143,7 +143,7 @@ export async function setDeploySecret(
     if (!k || k.key_id !== body.keyId)
       throw conflict(
         'sudo_key_changed',
-        "the runner's key changed: reload the page and enter the value again",
+        "the Guildwise app's key changed: reload the page and enter the value again",
       );
     await exec(
       tx,

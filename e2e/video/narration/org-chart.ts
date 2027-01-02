@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Org chart in the sidebar. You are at the top as the manager, with your CEO and your business analyst below you, and the teams grouped by department.',
+        text: 'Open Org chart from Settings, under More pages. You are at the top as the manager, with your CEO and your business analyst below you, and the teams grouped by department.',
       },
       {
         id: 'c1-l',

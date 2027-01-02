@@ -3,10 +3,11 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useSetProjectMcpServers } from '../api/queries/mcp.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf } from '../lib/integrations.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { Badge, Button, Callout, ErrorBox, Panel, Select } from './ui.tsx';
 
-const TRANSPORT: Record<string, string> = { stdio: 'runs on the workstation', http: 'remote', sse: 'remote' };
+const TRANSPORT: Record<string, string> = { stdio: 'runs on the computer', http: 'remote', sse: 'remote' };
 
 /**
  * "MCP servers": external tools from the Claude Code plugins on the Owner's workstations that this project's agents may
@@ -48,10 +49,10 @@ export function McpServersPanel({
       <h2 className="mb-3 text-lg font-semibold text-fg">MCP servers</h2>
       <p className="text-sm text-muted">
         External tools this project's agents may use, such as Jira or Confluence, taken from the Claude Code
-        plugins installed on your workstation. Two things are needed: you grant the server to this project
-        here, and a role must also have it in its tool permissions (Organization, Roles). Agents work with the
-        same access you have: they use your signed-in plugin, so what they can reach is what you can reach.
-        Only the organization Owner can grant a server.
+        plugins installed on your computer. Two things are needed: you grant the server to this project here,
+        and a role must also have it in its tool permissions (Organization, Roles). Agents work with the same
+        access you have: they use your signed-in plugin, so what they can reach is what you can reach. Only
+        the organization Owner can grant a server.
       </p>
       <Callout tone="warning" className="mt-3" data-testid="mcp-advice">
         Prefer read-only use. A server whose tools can write, send or delete lets an agent change data in the
@@ -104,7 +105,7 @@ export function McpServersPanel({
                       const w = mine.find((m) => m.name === ws);
                       return w ? (
                         <Link
-                          to={integrationsLink(w.id, focusOf('mcp', name))}
+                          to={serviceLink(w.id, focusOf('mcp', name))}
                           className="font-medium underline"
                           data-testid={`mcp-sign-in-link-${name}`}
                         >
@@ -127,8 +128,8 @@ export function McpServersPanel({
         (available.length === 0 ? (
           <p className="mt-3 text-xs text-subtle" data-testid="mcp-servers-none-left">
             {candidates.length === 0
-              ? 'No plugin MCP servers found. Install and enable a Claude Code plugin that provides one on a connected workstation (the runner reports them every few minutes).'
-              : 'Every server your workstations offer is already granted.'}
+              ? 'No plugin MCP servers found. Install and enable a Claude Code plugin that provides one on a connected computer (the Guildwise app reports them every few minutes).'
+              : 'Every server your computers offer is already granted.'}
           </p>
         ) : (
           <form

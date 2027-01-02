@@ -125,6 +125,7 @@ describe('GWP-95: the server setting decides, the runner reports what it enforce
   it('announces that it reports its limit (shift-limit:2)', async () => {
     h = await startHarness();
     expect(h.server.of('hello')[0]?.capabilities).toContain('shift-limit:2');
+    expect(h.server.of('hello')[0]?.capabilities).toContain('reject-limit:1');
   });
 
   it('(a) config 4 + Unlimited: the platform cap applies and a 5th and 6th card shift start without a restart', async () => {
@@ -231,12 +232,13 @@ describe('GWP-95: the server setting decides, the runner reports what it enforce
     h.server.send('shift.start', c);
     const rej = await h.server.waitFor('shift.rejected', (m) => m.shiftId === c.shiftId);
     expect(rej.reason).toBe('busy');
+    expect(rej.atLimit).toBe('shifts');
     expect(rej.capacity).toMatchObject({ limit: 1, source: 'workstation_setting', running: 2 });
     expect(rej.capacity?.holders.map((x) => [x.cardRef, x.agentName]).sort()).toEqual([
       ['TOY-1', 'Ada'],
       ['TOY-2', 'Ken'],
     ]);
-    expect(rej.detail).toContain('(limit 1), source: workstation setting');
+    expect(rej.detail).toContain('(limit 1), source: computer setting');
     expect(rej.detail).toContain('TOY-1 (Ada)');
     // nothing that was running was stopped
     expect(h.server.of('shift.ended')).toHaveLength(0);
@@ -294,7 +296,7 @@ describe('GWP-95: busy rejection text', () => {
       '2 shifts already running (limit 4), source: shared with other pairings; held by GWP-94 (Ada), devops (Anvil)',
     );
     expect(busyDetail({ ...capacity, limit: 100_000, source: 'workstation_setting' })).toContain(
-      '(limit none), source: workstation setting',
+      '(limit none), source: computer setting',
     );
   });
 });

@@ -27,7 +27,7 @@ import {
 } from '../support/guide.ts';
 import { waitForMail } from '../support/mail.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import { expandWorkstation, openDeskItem } from '../support/ui.ts';
 import { approveVaultsBeforeStart, git, makeVault, registeredVaults } from '../support/vault.ts';
 import { addLocalStorage, createClientLink, createRentalForm, submitPublicForm } from '../video/seed.ts';
 
@@ -1748,7 +1748,7 @@ step('platform: the administrator, other organizations, support requests', async
   await staff.goto('/login');
   await staff.getByLabel('Email').fill(SUPER_DEMO.email);
   await staff.getByLabel('Password').fill(SUPER_DEMO.password);
-  await staff.getByRole('button', { name: 'Sign in' }).click();
+  await staff.getByRole('button', { name: 'Sign in', exact: true }).click();
   await staff.getByLabel('Your password').fill(SUPER_DEMO.password);
   await staff.getByRole('button', { name: 'Continue' }).click();
   const secret = (await staff.locator('code').first().innerText()).trim();
@@ -1841,7 +1841,7 @@ step('the daily report of the next morning (the test clock moves; keep this step
   const ZONE = 'Africa/Johannesburg';
   const ctx = await browser.newContext({ storageState: await p.storageState(), timezoneId: ZONE });
   const page = await ctx.newPage();
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await waitFor(
     'the browser time zone is stored',
     async () => q<any>(`SELECT timezone FROM users WHERE email=$1`, [PIETER.email]),
@@ -2302,7 +2302,7 @@ cap('sign-in, invitations, two-factor code', async () => {
   await snap(a, 'login', { maxH: 720 });
   await a.getByLabel('Email').fill('pieter@demo.local');
   await a.getByLabel('Password').fill('not-the-password');
-  await a.getByRole('button', { name: 'Sign in' }).click();
+  await a.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(a.getByRole('alert').first()).toBeVisible();
   await snap(a, 'login-error', { maxH: 720 });
   await open(a, `/invite/${S.ids.samToken}`);
@@ -2313,7 +2313,7 @@ cap('sign-in, invitations, two-factor code', async () => {
   await open(a, '/login');
   await a.getByLabel('Email').fill(SUPER_DEMO.email);
   await a.getByLabel('Password').fill(SUPER_DEMO.password);
-  await a.getByRole('button', { name: 'Sign in' }).click();
+  await a.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(a.getByTestId('login-code')).toBeVisible();
   await snap(a, 'login-2fa', { maxH: 720 });
   // the landing page that visitors see
@@ -2373,7 +2373,6 @@ cap('cards', async () => {
 cap('the desk and the ledger', async () => {
   await open(pPage, '/desk');
   await snap(pPage, 'desk', { maxH: 1500, content: true });
-  const item = (title: string | RegExp) => pPage.getByRole('article', { name: title }).first();
   const shots: Array<[string, string | RegExp]> = [
     ['desk-question', /How long may we keep the personal data/],
     ['desk-outbound', /Approve resolution for Jira SUP-231/],
@@ -2384,7 +2383,7 @@ cap('the desk and the ledger', async () => {
     ['desk-daily-report', /^Daily report /],
   ];
   for (const [name, title] of shots) {
-    const el = item(title);
+    const el = await openDeskItem(pPage, title);
     await expect(el, name).toBeVisible();
     await snap(pPage, name, { sel: el });
   }
@@ -2404,9 +2403,9 @@ cap('agents', async () => {
   await form.getByLabel('Role', { exact: true }).selectOption({ label: 'Builder' });
   await form.getByLabel('Name theme').selectOption('birds');
   await snap(pPage, 'dlg-hire', { sel: pPage.getByRole('dialog') });
-  const ws = await form.getByLabel('Workstation').locator('option').allInnerTexts();
+  const ws = await form.getByLabel('Computer').locator('option').allInnerTexts();
   const mini = ws.find((t) => t.startsWith('Build mini-PC'));
-  if (mini) await form.getByLabel('Workstation').selectOption({ label: mini });
+  if (mini) await form.getByLabel('Computer').selectOption({ label: mini });
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Name', { exact: true }).fill('Tom');
   await form.getByRole('button', { name: 'Hire', exact: true }).click();
@@ -2421,7 +2420,7 @@ cap('agents', async () => {
 cap('projects, settings, phases, conversion', async () => {
   await open(pPage, '/projects');
   await snap(pPage, 'projects-ranked', { maxH: 900, content: true });
-  await pPage.getByRole('button', { name: 'New project' }).click();
+  await open(pPage, '/projects?new=1');
   await snap(pPage, 'dlg-new-project', { sel: pPage.getByRole('dialog') });
   await pPage.keyboard.press('Escape');
   await pPage.setViewportSize({ width: 1280, height: 1000 });
@@ -2481,6 +2480,7 @@ cap('workstations and the installer', async () => {
   await pPage.setViewportSize({ width: 1280, height: 1800 });
   await pPage.getByTestId('add-workstation-button').click();
   const wiz = pPage.getByRole('dialog');
+  await wiz.getByTestId('get-install-command').click();
   await expect(wiz.getByTestId('install-command')).toBeVisible();
   await snap(pPage, 'installer-choose', { sel: wiz, crop: { top: 0, height: 330 } });
   const command = (await pPage.getByTestId('install-command').innerText()).trim();
@@ -2534,6 +2534,8 @@ cap('organization', async () => {
   await pPage.getByRole('button', { name: 'View support v1' }).click();
   await snap(pPage, 'org-workflows', { maxH: 1500, content: true });
   await open(pPage, '/settings');
+  await snap(pPage, 'settings-overview', { maxH: 1300, content: true });
+  await open(pPage, '/settings/account');
   await snap(pPage, 'settings', { maxH: 1300, content: true });
   await pPage.getByRole('button', { name: 'Set up', exact: true }).click();
   await snap(pPage, 'security-2fa', { sel: pPage.getByRole('dialog') });
@@ -2596,7 +2598,7 @@ cap('the platform area', async () => {
   await s.goto('/login');
   await s.getByLabel('Email').fill(SUPER_DEMO.email);
   await s.getByLabel('Password').fill(SUPER_DEMO.password);
-  await s.getByRole('button', { name: 'Sign in' }).click();
+  await s.getByRole('button', { name: 'Sign in', exact: true }).click();
   await s.getByTestId('login-code').fill(await freshTotp(S.ids.superSecret as string));
   await s.getByRole('button', { name: 'Verify' }).click();
   await expect(s).toHaveURL(/\/platform/);
@@ -2679,6 +2681,14 @@ cap(
     await expect(pPage.getByTestId('qa-panel')).toBeVisible();
     await snap(pPage, 'qa-panel', { sel: pPage.getByTestId('qa-panel') });
     await open(pPage, '/desk');
+    const qaTitle = (
+      await q<{ title: string }>(
+        `SELECT title FROM desk_items WHERE status='open' AND subkind='manual_qa' AND card_id=(SELECT id FROM cards WHERE ref=$1) ORDER BY created_at DESC LIMIT 1`,
+        [S.ids['card:qa']],
+      )
+    )[0]?.title;
+    expect(qaTitle, 'a manual QA desk item for the QA card').toBeTruthy();
+    await openDeskItem(pPage, qaTitle as string);
     const qaItem = pPage.getByTestId('qa-desk-item').first().locator('xpath=ancestor::article[1]');
     await snap(pPage, 'desk-qa', { sel: qaItem });
     await open(pPage, '/p/WEB/board');
@@ -2767,35 +2777,24 @@ cap('release 1.5.0 screens', async () => {
   await snap(pPage, 'journey-instance', { maxH: 1300, content: true });
 
   await open(pPage, '/desk');
-  const gate = (
-    await q<{ id: string }>(
-      `SELECT id FROM desk_items WHERE status='open' AND data->>'instanceId'=$1 ORDER BY created_at DESC LIMIT 1`,
-      [S.ids['instance:gate']],
-    )
-  )[0]?.id;
-  const link = (
-    await q<{ id: string }>(
-      `SELECT id FROM desk_items WHERE status='open' AND data->>'instanceId'=$1 ORDER BY created_at DESC LIMIT 1`,
-      [S.ids['instance:wait']],
-    )
-  )[0]?.id;
+  const openItemOfInstance = async (instanceId: string) =>
+    (
+      await q<{ title: string }>(
+        `SELECT title FROM desk_items WHERE status='open' AND data->>'instanceId'=$1 ORDER BY created_at DESC LIMIT 1`,
+        [instanceId],
+      )
+    )[0]?.title;
+  const gate = await openItemOfInstance(S.ids['instance:gate'] as string);
+  const link = await openItemOfInstance(S.ids['instance:wait'] as string);
   expect(gate, 'a desk item for the approval gate').toBeTruthy();
-  const items = [pPage.getByTestId(`desk-item-${gate}`)];
-  if (link) items.push(pPage.getByTestId(`desk-item-${link}`));
-  for (const it of items) await expect(it).toBeVisible();
-  await pPage.evaluate(() => window.scrollTo(0, 0));
-  const boxes = (await Promise.all(items.map((it) => it.boundingBox()))).filter(
-    (b): b is { x: number; y: number; width: number; height: number } => !!b,
-  );
-  const x = Math.min(...boxes.map((b) => b.x)) - 8;
-  const y = Math.min(...boxes.map((b) => b.y)) - 8;
-  const x2 = Math.max(...boxes.map((b) => b.x + b.width)) + 8;
-  const y2 = Math.max(...boxes.map((b) => b.y + b.height)) + 8;
-  await snap(pPage, 'desk-journey', { clip: { x, y, width: x2 - x, height: y2 - y } });
+  // the Desk shows one open item: open the second journey item (if there is one), then show the gate
+  if (link && link !== gate) await openDeskItem(pPage, link);
+  const gateItem = await openDeskItem(pPage, gate as string);
+  await snap(pPage, 'desk-journey', { sel: gateItem });
 
   await open(pPage, '/workstations');
   await pPage.getByRole('button', { name: "Retire Pieter's studio laptop", exact: true }).click();
-  const retire = pPage.getByRole('form', { name: 'Retire workstation' });
+  const retire = pPage.getByRole('form', { name: 'Retire computer' });
   await expect(retire.getByTestId('retire-agents')).toContainText('3 agents');
   await expect(retire.getByLabel('Move to', { exact: true })).toBeVisible();
   await snap(pPage, 'ws-retire', { sel: pPage.getByRole('dialog') });

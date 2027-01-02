@@ -28,6 +28,11 @@ export interface ArchitectGitContext {
   recordMainSha: (sha: string) => void;
   /** The `origin/<main>` SHA the "merge latest main first" step recorded before the shift (may be unset). */
   startMainSha?: () => string | undefined;
+  /**
+   * Path-limited edit: of a merge's conflicted files, the ones the running session cannot write (outside the write scope its
+   * box started with). Any: the merge is undone. Absent: a session without a write scope (a conflict is left in place).
+   */
+  scopeCheck?: (conflicted: string[]) => string[];
 }
 
 export type GitReply = { ok: true; message: string } | { ok: false; error: string };
@@ -82,6 +87,7 @@ export async function architectMergeMain(ctx: ArchitectGitContext): Promise<GitR
       ref: ctx.ref,
       ...(ctx.postAs ? { postAs: ctx.postAs } : {}),
       ...(ctx.auth ? { auth: ctx.auth } : {}),
+      ...(ctx.scopeCheck ? { scopeCheck: ctx.scopeCheck } : {}),
     });
   } catch (err) {
     const wire = identityErrorWire(err);
@@ -89,6 +95,12 @@ export async function architectMergeMain(ctx: ArchitectGitContext): Promise<GitR
     throw err;
   }
   if ('error' in r) return { ok: false, error: r.error };
+  // undone: nothing of main came in, so nothing is recorded for the post-shift guard
+  if (r.result === 'aborted_out_of_scope')
+    return {
+      ok: false,
+      error: `The merge conflicts in files this session cannot write (${r.outOfScope.join(', ')}); it was undone and the card branch is as before. It is merged again at the start of the next shift.`,
+    };
   ctx.recordMainSha(r.main);
   if (r.result === 'up_to_date')
     return { ok: true, message: 'The card branch already contains the latest main.' };

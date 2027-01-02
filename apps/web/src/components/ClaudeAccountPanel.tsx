@@ -8,9 +8,17 @@ import {
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useClaudeAccount, useSetClaudeAccount } from '../api/queries/projects.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { useWorkstations } from '../api/queries/workstations.ts';
+import { focusOf } from '../lib/integrations.ts';
+import { serviceLink } from '../lib/service-home.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { formatUntil } from './UsageLimitBanner.tsx';
 import { Badge, Button, ErrorBox, Panel, Select, TextInput } from './ui.tsx';
+import {
+  type RunnerCliSource,
+  runnerCommandHelp,
+  runnerCommandString,
+} from './workstations/RunnerCommand.tsx';
 
 const MAIN = '';
 const NEW = '__new__';
@@ -23,9 +31,14 @@ const minRunner = INTEGRATION_KINDS.find((k) => k.id === 'claude-code')?.minRunn
 export function stationStatus(
   w: Station,
   key: string,
+  /** That workstation from the workstation list (what it reported), for its own runner command. */
+  cli: RunnerCliSource = null,
 ): { tone: 'ok' | 'warn' | 'bad'; text: string; signIn?: boolean } {
   if (!w.supportsAccounts)
-    return { tone: 'bad', text: `Runner too old: update it to ${minRunner} or later to use this account.` };
+    return {
+      tone: 'bad',
+      text: `Guildwise app too old: update it to ${minRunner} or later to use this account.`,
+    };
   const a = w.account;
   if (a) {
     if (a.login !== 'ok')
@@ -48,12 +61,12 @@ export function stationStatus(
     case 'needs_owner':
       return {
         tone: 'bad',
-        text: `Needs setup on the machine: run "guildwise-runner accounts add ${key}" and then "guildwise-runner accounts login ${key}".`,
+        text: `Needs setup on the machine: run "${runnerCommandString(cli, `accounts add ${key}`)}" and then "${runnerCommandString(cli, `accounts login ${key}`)}".${runnerCommandHelp(cli)}`,
       };
     case 'failed':
       return {
         tone: 'bad',
-        text: `Could not be set up. Run "guildwise-runner accounts add ${key}" on the machine.`,
+        text: `Could not be set up. Run "${runnerCommandString(cli, `accounts add ${key}`)}" on the machine.${runnerCommandHelp(cli)}`,
       };
     case 'awaiting_login':
       return {
@@ -62,7 +75,7 @@ export function stationStatus(
         signIn: true,
       };
     default:
-      return { tone: 'warn', text: 'Provisioning: the workstation is setting this account up.' };
+      return { tone: 'warn', text: 'Provisioning: the computer is setting this account up.' };
   }
 }
 
@@ -94,8 +107,10 @@ export function ClaudeAccountPanel({
   project: ProjectDetailResponse['project'];
   canChange: boolean;
 }) {
+  const ceoName = useCeoName();
   const view = useClaudeAccount(projectId);
   const set = useSetClaudeAccount(projectId);
+  const all = useWorkstations();
   const current = project.claudeAccount ?? { key: null, fallbackToMain: false };
   const [choice, setChoice] = useState<string>(current.key ?? MAIN);
   const [newKey, setNewKey] = useState('');
@@ -127,9 +142,9 @@ export function ClaudeAccountPanel({
       </h2>
       <p className="text-sm text-muted">
         Choose the Claude subscription this project's tickets run on. Every card, question and specification
-        task about one of its tickets uses it; the CEO, the DevOps engineer and chats always use each
-        workstation's main account. Each workstation's runner sets a new account up by itself; you only sign
-        in once.
+        task about one of its tickets uses it; {ceoName}, the DevOps engineer and chats always use each
+        computer's main account. The Guildwise app on each computer sets a new account up by itself; you only
+        sign in once.
       </p>
       <form
         aria-label="Claude account"
@@ -147,7 +162,7 @@ export function ClaudeAccountPanel({
             data-testid="claude-account-select"
             onChange={(e) => setChoice(e.target.value)}
           >
-            <option value={MAIN}>Main account (each workstation's own)</option>
+            <option value={MAIN}>Main account (each computer's own)</option>
             {options.map((k) => (
               <option key={k} value={k}>
                 {k}
@@ -165,7 +180,7 @@ export function ClaudeAccountPanel({
               disabled={!canChange}
               onChange={(e) => setNewKey(e.target.value)}
               error={keyError}
-              hint="A short name, the same on every workstation. Tickets of this project will use that account."
+              hint="A short name, the same on every computer. Tickets of this project will use that account."
               data-testid="claude-account-new"
             />
           </div>
@@ -180,7 +195,7 @@ export function ClaudeAccountPanel({
             onChange={(e) => setFallback(e.target.checked)}
           />
           <span>
-            If this account is out (usage limit or login), use the workstation's main account. Otherwise this
+            If this account is out (usage limit or login), use the computer's main account. Otherwise this
             project's tickets pause.
           </span>
         </label>
@@ -204,13 +219,17 @@ export function ClaudeAccountPanel({
       <ErrorBox error={set.error} />
       {current.key && view.data && (
         <div className="mt-4 border-t border-line pt-3" data-testid="claude-account-stations">
-          <h3 className="mb-2 text-sm font-medium text-fg">Workstations</h3>
+          <h3 className="mb-2 text-sm font-medium text-fg">Computers</h3>
           {(view.data.workstations ?? []).length === 0 && (
-            <p className="text-sm text-muted">No workstation has an agent for this project yet.</p>
+            <p className="text-sm text-muted">No computer has an agent for this project yet.</p>
           )}
           <ul className="flex flex-col gap-1.5">
             {(view.data.workstations ?? []).map((w) => {
-              const st = stationStatus(w, current.key as string);
+              const st = stationStatus(
+                w,
+                current.key as string,
+                all.data?.find((x) => x.id === w.workstationId) ?? null,
+              );
               return (
                 <li
                   key={w.workstationId}
@@ -238,7 +257,7 @@ export function ClaudeAccountPanel({
                       <Link
                         className="text-brand-text underline"
                         data-testid="claude-account-signin"
-                        to={integrationsLink(w.workstationId, focusOf('claude-code', current.key as string), {
+                        to={serviceLink(w.workstationId, focusOf('claude-code', current.key as string), {
                           connect: true,
                         })}
                       >

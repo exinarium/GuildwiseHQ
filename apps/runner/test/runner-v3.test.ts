@@ -376,6 +376,20 @@ describe('grace before the process is killed once the claim is released', () => 
     const ended = await h!.server.waitFor('shift.ended', (m) => m.shiftId === shiftId, 20_000);
     expect(ended.outcome).toBe('stopped');
   });
+
+  it('a hung shift stopped for its agent and then told its claim is lost ends as stopped, not reported', async () => {
+    await start(async (_i, ctl) => {
+      await new Promise<void>((r) => ctl.signal.addEventListener('abort', () => r()));
+    });
+    const shiftId = send();
+    await h!.server.waitFor('shift.started', (m) => m.shiftId === shiftId, 20_000);
+    // the member-removal stop, then a heartbeat's claim_lost while the shift is still stopping
+    h!.server.send('shift.stop', { shiftId, reason: 'agent_retired' });
+    h!.server.send('shift.stop', { shiftId, reason: 'claim_lost' });
+    const ended = await h!.server.waitFor('shift.ended', (m) => m.shiftId === shiftId, 20_000);
+    expect(ended.outcome).toBe('stopped');
+    expect(h!.server.of('shift.report').filter((m) => m.shiftId === shiftId)).toHaveLength(0);
+  });
 });
 
 describe('login expiry is caught before the shift starts', () => {
@@ -486,12 +500,16 @@ describe('prompt cache, shell timeout and kind of shift reach the agent', () => 
     expect(adapter.inputs[1]!.promptCacheTtl).toBe('5m');
   });
 
-  it('the instructions file ends with who the agent is', async () => {
-    const { adapter } = await start(async () => {});
+  it('who the agent is opens the first message; the instructions file names no agent', async () => {
+    const prompts: string[] = [];
+    const { adapter } = await start(async (i) => {
+      prompts.push(i.prompt);
+    });
     await h!.runShift({ stage: 'build', agentName: 'Ada' });
     const md = adapter.instructions[0]!;
-    expect(md.trimEnd()).toMatch(/# Who you are\n\nYou are Ada, a senior Builder[^#]*$/);
-    expect(md.indexOf('# Role instructions')).toBeLessThan(md.indexOf('# Who you are'));
+    expect(md).not.toContain('# Who you are');
+    expect(md).not.toContain('You are Ada');
+    expect(prompts[0]).toMatch(/# Who you are\n\nYou are Ada, a senior Builder/);
     expect(md.indexOf('# Boundaries')).toBeLessThan(md.indexOf('# How to report'));
     // the runner-side environment help is stable text: it comes before the stage-specific outcomes
     expect(md.indexOf('# Environment help')).toBeLessThan(md.indexOf('# How to report'));

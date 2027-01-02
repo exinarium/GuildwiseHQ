@@ -1,3 +1,4 @@
+import { RUNNER_COMMAND_HELP } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -158,6 +159,85 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-expiry')).toHaveTextContent(/in 7 h 2\d min|in 7 h 30 min/);
   });
 
+  it('shows the commit and why it was chosen for every repository of a test environment', () => {
+    const CORE = '22222222-2222-4222-8222-222222222222';
+    const TOOLS = '33333333-3333-4333-8333-333333333333';
+    wrap(
+      <RunPanel
+        env={
+          env({
+            purpose: 'test',
+            sources: [
+              {
+                repoId: WEB,
+                repoName: 'web',
+                branch: 'feature/login',
+                commit: 'abcdef0123456789',
+                reason: { kind: 'card_branch' },
+              },
+              {
+                repoId: CORE,
+                repoName: 'core',
+                branch: 'development',
+                commit: '1234567890abcdef1234567890abcdef12345678',
+                reason: { kind: 'pinned', byRepoId: WEB, byRepoName: 'web', path: 'core' },
+              },
+              {
+                repoId: TOOLS,
+                repoName: 'tools',
+                branch: 'main',
+                commit: 'fedcba9876543210',
+                reason: { kind: 'working_branch', branch: 'main' },
+              },
+            ],
+          }) as never
+        }
+      />,
+    );
+    const commits = screen.getByTestId('run-commits');
+    expect(commits).toHaveTextContent('web: feature/login at abcdef01 · card branch');
+    expect(commits).toHaveTextContent('core: at 12345678 · pinned by web at core');
+    expect(commits).not.toHaveTextContent('core: development');
+    expect(commits).toHaveTextContent('tools: main at fedcba98 · working branch main');
+    expect(screen.getByTitle('1234567890abcdef1234567890abcdef12345678')).toHaveTextContent('12345678');
+    expect(screen.getAllByTestId('run-commit-reason')).toHaveLength(3);
+  });
+
+  it('shows a pin the card changed', () => {
+    const CORE = '22222222-2222-4222-8222-222222222222';
+    wrap(
+      <RunPanel
+        env={
+          env({
+            sources: [
+              {
+                repoId: CORE,
+                repoName: 'core',
+                branch: 'development',
+                commit: '9999999990abcdef',
+                reason: {
+                  kind: 'pin_changed',
+                  byRepoId: WEB,
+                  byRepoName: 'web',
+                  path: 'core',
+                  basePin: null,
+                },
+              },
+            ],
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-commits')).toHaveTextContent(
+      'core: at 99999999 · pin changed by this card (web at core)',
+    );
+  });
+
+  it('shows no reason for a manual environment', () => {
+    wrap(<RunPanel env={env() as never} />);
+    expect(screen.queryByTestId('run-commit-reason')).toBeNull();
+  });
+
   it('the Docker line says allowed, or not allowed with the switch that is off and where to change it', () => {
     const line = (docker: unknown) => {
       const { unmount } = wrap(<RunPanel env={env({ docker }) as never} />);
@@ -178,6 +258,44 @@ describe('environment panel', () => {
     const both = line({ allowed: false, off: ['project', 'ceiling'] });
     expect(both).toContain('Branch code may use Docker');
     expect(both).toContain('--ceiling-docker');
+  });
+
+  it("the Docker line names the command of the environment's own workstation, with no help line", async () => {
+    routes['GET /api/workstations'] = () =>
+      json({
+        workstations: [
+          workstation({ id: ID(21), name: 'Other', localAuthority: { shortCli: 'guildwise-runner-other' } }),
+          workstation({ localAuthority: { shortCli: 'guildwise-runner-uat' } }),
+        ],
+      });
+    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['ceiling'] } }) as never} />);
+    await waitFor(() =>
+      expect(screen.getByTestId('run-docker')).toHaveTextContent(
+        '`guildwise-runner-uat setup --ceiling-docker on`',
+      ),
+    );
+    expect(screen.getByTestId('run-docker')).not.toHaveTextContent('guildwise-runner-other');
+    expect(screen.queryByTestId('run-docker-help')).toBeNull();
+    expect(within(screen.getByTestId('run-docker')).queryByRole('button')).toBeNull();
+  });
+
+  it('the Docker line shows the placeholder and the help line when that workstation has reported no command', async () => {
+    routes['GET /api/workstations'] = () =>
+      json({
+        workstations: [workstation({ id: ID(21), localAuthority: { shortCli: 'guildwise-runner-uat' } })],
+      });
+    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['project', 'docker_none'] } }) as never} />);
+    expect(await screen.findByTestId('run-docker-help')).toHaveTextContent(RUNNER_COMMAND_HELP);
+    expect(screen.getByTestId('run-docker')).toHaveTextContent('`<runner command> setup --docker <mode>`');
+    expect(screen.getByTestId('run-docker')).not.toHaveTextContent('guildwise-runner-uat');
+    expect(within(screen.getByTestId('run-docker')).queryByRole('button')).toBeNull();
+  });
+
+  it('the Docker line has no help line when only the project switch is off', async () => {
+    wrap(<RunPanel env={env({ docker: { allowed: false, off: ['project'] } }) as never} />);
+    await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/workstations'))).toBe(true));
+    expect(screen.getByTestId('run-docker')).toHaveTextContent('Branch code may use Docker');
+    expect(screen.queryByTestId('run-docker-help')).toBeNull();
   });
 
   it('while it starts it says who is working on it, with no links', () => {
@@ -286,7 +404,7 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-error')).not.toHaveTextContent('DevOps gave up');
     expect(screen.getByTestId('run-devops-link')).toHaveAttribute(
       'href',
-      `/workstations?devopsRequest=${ID(60)}`,
+      `/settings/computers?devopsRequest=${ID(60)}`,
     );
     expect(screen.queryByTestId('run-stop')).toBeNull();
     await user.click(screen.getByTestId('run-retry'));
@@ -384,7 +502,10 @@ describe('environment panel', () => {
     expect(screen.getByTestId('run-working')).toHaveTextContent('saved run plan (version 4)');
     expect(screen.getByTestId('run-working')).not.toHaveTextContent('working out how to run');
     const flags = screen.getAllByTestId('run-unsandboxed');
-    expect(flags.map((f) => f.textContent)).toEqual(['Docker: outside the sandbox', 'No sandbox']);
+    expect(flags.map((f) => f.textContent)).toEqual([
+      'Docker: outside the private space',
+      'No private space',
+    ]);
   });
 
   it('hides the buttons the viewer may not use and for a finished environment', () => {
@@ -575,7 +696,7 @@ describe('run branch dialog', () => {
     const user = userEvent.setup();
     const { unmount } = wrap(<RunBranchDialog projectId={PROJECT} />);
     await user.click(screen.getByTestId('run-branch-open'));
-    expect(await screen.findByText(/No workstation is ready/)).toBeInTheDocument();
+    expect(await screen.findByText(/No computer is ready/)).toBeInTheDocument();
     expect(screen.getByTestId('run-branch-start')).toBeDisabled();
     unmount();
 
@@ -719,6 +840,8 @@ describe('run and test settings', () => {
     const user = userEvent.setup();
     wrap(<RunSettingsTechnical projectId={PROJECT} canEdit />);
     await screen.findByTestId('run-instructions');
+    // the service rows render after the instructions: wait for them under load
+    await waitFor(() => expect(screen.getAllByLabelText('Ports').length).toBeGreaterThan(1));
     const ports = screen.getAllByLabelText('Ports')[1] as HTMLElement;
     await user.clear(ports);
     await user.type(ports, 'nonsense');
@@ -871,14 +994,18 @@ describe('a stop the runner does not confirm', () => {
             stopReason: 'failed',
             stopCause: 'card_left_test',
             stopTimedOut: true,
-            failureReason: 'no stop confirmation from the runner',
-            lastError: 'no stop confirmation from the runner',
+            failureReason: 'no stop confirmation from the Guildwise app',
+            lastError: 'no stop confirmation from the Guildwise app',
           }) as never
         }
       />,
     );
-    expect(screen.getByTestId('run-stopped')).toHaveTextContent('(no stop confirmation from the runner)');
+    expect(screen.getByTestId('run-stopped')).toHaveTextContent(
+      '(no stop confirmation from the Guildwise app)',
+    );
     expect(screen.getByTestId('run-stopped')).not.toHaveTextContent('the card left Test');
-    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent('no stop confirmation from the runner');
+    expect(screen.getAllByTestId('run-error')[0]).toHaveTextContent(
+      'no stop confirmation from the Guildwise app',
+    );
   });
 });

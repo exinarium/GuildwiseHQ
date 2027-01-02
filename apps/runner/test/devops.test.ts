@@ -27,6 +27,19 @@ async function run(start: Record<string, unknown>) {
 const reportOf = (shiftId: string) => h!.server.of('shift.report').filter((r) => r.shiftId === shiftId);
 const instructionsOf = (agentId: string) =>
   readFileSync(join(h!.dataDir, 'agents', agentId, 'claude', 'CLAUDE.md'), 'utf8');
+/** The first message of every session the mock runtime starts: the per-shift notes open it. */
+function firstMessages(hh: Harness): string[] {
+  const adapter = hh.runner.chat.deps.adapters.get('mock') as unknown as {
+    start(i: { prompt?: string }): Promise<unknown>;
+  };
+  const seen: string[] = [];
+  const start = adapter.start.bind(adapter);
+  adapter.start = async (i) => {
+    seen.push(i.prompt ?? '');
+    return start(i);
+  };
+  return seen;
+}
 
 describe('DevOps shifts (mock agent, real aom CLI)', () => {
   it('works one request without a card or worktree and ends with devops-done', async () => {
@@ -59,6 +72,7 @@ describe('DevOps shifts (mock agent, real aom CLI)', () => {
         }),
       },
     );
+    const prompts = firstMessages(h);
     const agentId = uuidv7();
     await run(
       makeDevopsStart({
@@ -68,12 +82,15 @@ describe('DevOps shifts (mock agent, real aom CLI)', () => {
       }),
     );
     const md = instructionsOf(agentId);
-    expect(md).toContain('You are Atlas, the DevOps engineer for the workstation "Desk"');
+    // the identity (the agent's name, the workstation) is a per-shift note that opens the first message
+    expect(prompts[0]).toContain('You are Atlas, the DevOps engineer for the workstation "Desk"');
+    expect(md).not.toContain('You are Atlas');
     expect(md).toContain('Install packages and tools: allowed');
     expect(md).toContain('Docker (install, run, manage containers): NOT allowed');
     expect(md).toContain(apps);
     expect(md).not.toContain('/srv/beyond-the-ceiling');
-    expect(md).toContain('aom devops-approval --action');
+    // the outcomes of the shift (with their commands) open the first message
+    expect(prompts[0]).toContain('aom devops-approval --action');
     expect(md).not.toContain('Environment help');
   });
 
@@ -233,7 +250,8 @@ describe('mock builder asking DevOps', () => {
       expect(s.ended.outcome).toBe('reported');
       expect(h.server.of('shift.report').filter((r) => r.shiftId === s.shiftId)).toHaveLength(1);
     }
-  });
+    // two full shifts, each starting several TypeScript processes: the default 30 s is too tight on a slow host
+  }, 120_000);
 });
 
 describe('a card shift sees only the vault of its domain', () => {

@@ -8,6 +8,7 @@ import {
   type FetchLike,
   PROBE_BODY,
   PROBE_NAME,
+  type ReadHandle,
   type Spooled,
   STAGING_FOLDER,
   type StagedInfo,
@@ -210,13 +211,13 @@ export class GDriveConnector implements StorageConnector, DirectCapable {
   }
 
   /**
-   * Strict delete of one file below the base folder. Drive has no paths, so the file id is required, and the file is
-   * only removed when its name and its parent chain match the stored path up to the base folder.
+   * Checks that the file id names a file (not a folder) whose name and parent chain match the stored path up to the
+   * base folder. 'not_found' when the file is gone; throws 'invalid' for anything outside the base.
    */
-  async deleteFile(
+  private async confined(
     ref: { path: string; providerId?: string },
     signal: AbortSignal,
-  ): Promise<'deleted' | 'not_found'> {
+  ): Promise<{ id: string } | 'not_found'> {
     const outside = () => new StorageError('invalid', 'The file is outside the storage destination.');
     const segs = storedPathSegments(ref.path);
     if (!segs || !ref.providerId || !this.cfg.baseFolderId) throw outside();
@@ -231,11 +232,51 @@ export class GDriveConnector implements StorageConnector, DirectCapable {
       parent = folder.parents[0];
     }
     if (!parent || parent !== this.cfg.baseFolderId) throw outside();
+    return { id: ref.providerId };
+  }
+
+  /** Reads one file below the base folder, with the same confinement as deleteFile. */
+  async openRead(
+    ref: { path: string; providerId?: string },
+    signal: AbortSignal,
+  ): Promise<ReadHandle | 'not_found'> {
+    const file = await this.confined(ref, signal);
+    if (file === 'not_found') return 'not_found';
     const res = await authed(
       this.fetchFn,
       'google_drive',
       this.token,
-      `${API}/files/${encodeURIComponent(ref.providerId)}`,
+      `${API}/files/${encodeURIComponent(file.id)}?alt=media`,
+      { method: 'GET' },
+      signal,
+    );
+    if (res.status === 404) {
+      await res.arrayBuffer().catch(() => undefined);
+      return 'not_found';
+    }
+    if (!res.ok || !res.body) throw await httpError('google_drive', res);
+    const len = Number(res.headers.get('content-length'));
+    return {
+      size: Number.isFinite(len) && len >= 0 ? len : -1,
+      stream: res.body as ReadableStream<Uint8Array>,
+    };
+  }
+
+  /**
+   * Strict delete of one file below the base folder. Drive has no paths, so the file id is required, and the file is
+   * only removed when its name and its parent chain match the stored path up to the base folder.
+   */
+  async deleteFile(
+    ref: { path: string; providerId?: string },
+    signal: AbortSignal,
+  ): Promise<'deleted' | 'not_found'> {
+    const file = await this.confined(ref, signal);
+    if (file === 'not_found') return 'not_found';
+    const res = await authed(
+      this.fetchFn,
+      'google_drive',
+      this.token,
+      `${API}/files/${encodeURIComponent(file.id)}`,
       { method: 'DELETE' },
       signal,
     );

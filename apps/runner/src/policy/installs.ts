@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { NO_PM_SWITCH } from '../devops/install-env.ts';
+import { cliHint } from './local-command.ts';
 
 /**
  * Installs that run no repository code (R18-S [rv3-2, rv4-3]): `env.ensure` and worktree preparation run a dependency
@@ -17,7 +18,7 @@ export type InstallPlan =
   | { ok: false; reason: string };
 
 export const allowScriptsHint = (repo: string): string =>
-  `allow scripts for ${repo} on the workstation: \`guildwise-runner repo allow-scripts ${repo}\``;
+  `allow scripts for ${repo} on this computer:\`${cliHint(`repo allow-scripts ${repo}`)}\``;
 
 const withFlags = (args: string[], flags: string[]): string[] => [
   ...args,

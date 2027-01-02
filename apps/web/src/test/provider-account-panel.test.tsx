@@ -194,7 +194,7 @@ describe('project settings: accounts for other providers', () => {
     await user.click(screen.getByTestId('pa-toggle-codex'));
     await user.selectOptions(
       await screen.findByTestId('pa-select-codex'),
-      'Main account (each workstation’s own)',
+      'Main account (each computer’s own)',
     );
     await user.click(screen.getByTestId('pa-save-codex'));
     await waitFor(() => expect(puts()).toHaveLength(1));
@@ -225,7 +225,7 @@ describe('project settings: accounts for other providers', () => {
     expect(await screen.findByTestId('pa-status-codex')).toHaveTextContent('Sign-in needed');
     expect(screen.getByTestId('pa-fix-codex')).toHaveAttribute(
       'href',
-      expect.stringContaining(`/workstations/${WS}/integrations?focus=codex%3Awork&connect=1`),
+      expect.stringContaining(`/settings/ai?computer=${WS}&service=codex%3Awork&connect=1`),
     );
   });
 
@@ -278,7 +278,7 @@ describe('station status lines', () => {
     ).toMatchObject({ fix: 'key' });
     expect(stationStatus(w({ supportsAccounts: false }), login)).toMatchObject({
       tone: 'bad',
-      text: expect.stringContaining('Runner too old'),
+      text: expect.stringContaining('Guildwise app too old'),
     });
     expect(choiceLabel(null)).toBe('Main account');
     expect(choiceLabel('org')).toBe('Organization key');
@@ -353,7 +353,7 @@ describe('the desk notice for an account that needs a sign-in or a key', () => {
     );
     expect(screen.getByTestId('desk-sign-in-web')).toHaveAttribute(
       'href',
-      `/workstations/${WS}/integrations?focus=codex%3Awork&connect=1`,
+      `/settings/ai?computer=${WS}&service=codex%3Awork&connect=1`,
     );
   });
 });

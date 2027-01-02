@@ -1,13 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useWorkstations } from '../api/queries/workstations.ts';
 import { AddRepoForm } from '../components/AddRepoForm.tsx';
+import { ConnectHelper, connectionOf, SshPanel } from '../components/GitConnections.tsx';
 import { RepoAccessControl } from '../components/RepoAccessControl.tsx';
 import { RepoProjectPathControl } from '../components/RepoProjectPathControl.tsx';
 import { RepoProviderControl } from '../components/RepoProviderControl.tsx';
-import { Workstations } from '../pages/Workstations.tsx';
+import { CHECK_ANSWER_TIMEOUT_MS, CHECK_POLL_MS } from '../lib/useAnswerWait.ts';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const json = (body: unknown, status = 200) =>
@@ -29,6 +32,15 @@ const station = (git: unknown) => ({
   pairedAt: AT,
   shifts: { running: 0, limit: 4 },
   git,
+  // The short command is in place on this computer: the pages show it.
+  localAuthority: {
+    localPolicy: true,
+    setupPending: false,
+    startupRefused: null,
+    held: [],
+    cli: 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner',
+    shortCli: 'guildwise-runner',
+  },
 });
 
 const connectedGithub = {
@@ -48,10 +60,13 @@ const connectedGithub = {
 
 const calls: Array<{ method: string; url: string; body?: unknown }> = [];
 let gitState: unknown = connectedGithub;
+/** The state the repository list request is in when the page reads it. */
+let pickerState = 'done';
 
 beforeEach(() => {
   calls.length = 0;
   gitState = connectedGithub;
+  pickerState = 'done';
   localStorage.clear();
   vi.stubGlobal(
     'fetch',
@@ -86,7 +101,7 @@ beforeEach(() => {
         return json({
           requestId: ID(77),
           provider: 'github',
-          state: 'done',
+          state: pickerState,
           repos: [
             {
               provider: 'github',
@@ -130,19 +145,31 @@ const repoDto = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('Workstations page: git hosts', () => {
-  it('shows connected / not connected per provider, with a Connect helper that never asks for a secret', async () => {
+describe('Computers page: code hosts', () => {
+  it('the card shows a Code hosting status with a link to Settings, and no git-host setup of its own', async () => {
     const user = userEvent.setup();
     wrap(<Workstations />);
     await user.click(await screen.findByTestId('workstation-toggle'));
-    const panel = await screen.findByTestId('git-connections');
-    expect(within(panel).getByTestId('git-github')).toHaveTextContent('Connected as octo');
-    expect(within(panel).getByTestId('git-azure-devops')).toHaveTextContent('Not connected');
-    await user.click(
-      within(within(panel).getByTestId('git-azure-devops')).getByRole('button', { name: 'Connect' }),
+    const block = await screen.findByTestId('setup-lives-in-code');
+    expect(block).toHaveAttribute('data-state', 'connected');
+    expect(block).toHaveTextContent('Connected: GitHub.');
+    expect(within(block).getByTestId('setup-lives-in-code-link')).toHaveAttribute(
+      'href',
+      `/settings/code?computer=${station(gitState).id}`,
     );
+    for (const gone of ['git-connections', 'git-github', 'github-connect', 'ssh-bitbucket-cloud'])
+      expect(screen.queryByTestId(gone)).toBeNull();
+  });
+
+  it('the Connect helper (Settings, Code hosting) never asks for a secret', async () => {
+    const user = userEvent.setup();
+    wrap(<ConnectHelper provider="azure-devops" workstationId={station(gitState).id} />);
     const helper = await screen.findByTestId('connect-azure-devops');
-    expect(helper).toHaveTextContent('guildwise-runner git-connect azure-devops');
+    await waitFor(() =>
+      expect(within(helper).getByText(/git-connect azure-devops/).textContent).toBe(
+        'guildwise-runner git-connect azure-devops --organization <your-organization>',
+      ),
+    );
     expect(helper).toHaveTextContent('2026-12-01');
     expect(within(helper).queryByLabelText(/token|password/i)).toBeNull();
     await user.click(within(helper).getByRole('button', { name: 'Check again' }));
@@ -340,23 +367,27 @@ describe('SSH instead of a token', () => {
     checkedAt: AT,
   });
 
-  it('the Git hosts section shows the public key and where to add it, and asks the workstation to prepare and check', async () => {
+  /** The panel as Settings, Code hosting shows it: fed with the workstation as the list query has it now. */
+  function LiveSshPanel() {
+    const w = useWorkstations().data?.[0];
+    return w ? <SshPanel w={w} provider="bitbucket-cloud" c={connectionOf(w, 'bitbucket-cloud')} /> : null;
+  }
+  const sshPanel = () => wrap(<LiveSshPanel />);
+
+  it('the SSH panel shows the public key and where to add it, and asks the workstation to prepare and check', async () => {
     gitState = sshState({
       check: { state: 'not_authorized', detail: 'bitbucket.org refused the key.', checkedAt: AT },
     });
     const user = userEvent.setup();
-    wrap(<Workstations />);
-    await user.click(await screen.findByTestId('workstation-toggle'));
-    const row = await screen.findByTestId('git-bitbucket-cloud');
-    expect(row).toHaveTextContent('Default: SSH');
-    await user.click(within(row).getByRole('button', { name: 'SSH' }));
+    sshPanel();
     const panel = await screen.findByTestId('ssh-bitbucket-cloud');
     expect(within(panel).getByTestId('ssh-public-key-bitbucket-cloud')).toHaveTextContent(
       'ssh-ed25519 AAAAC3 guildwise-bitbucket-cloud',
     );
     expect(panel).toHaveTextContent('Personal settings, SSH keys');
     expect(within(panel).getByTestId('ssh-detail-bitbucket-cloud')).toHaveTextContent('refused the key');
-    expect(panel).toHaveTextContent('guildwise-runner git-connect bitbucket-cloud --ssh');
+    expect(panel).toHaveTextContent('Run guildwise-runner git-connect bitbucket-cloud --ssh on the computer');
+    expect(panel).not.toHaveTextContent('Settings › Computers');
     // The page never offers a field for the private key itself.
     expect(within(panel).queryByLabelText(/passphrase|private key content/i)).toBeNull();
 
@@ -369,6 +400,14 @@ describe('SSH instead of a token', () => {
         key: 'generated',
       }),
     );
+    // Saving shows the indicator, and the success text only once the workstation's next report arrived.
+    const status = within(panel).getByTestId('ssh-status-bitbucket-cloud');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toHaveTextContent('Saving…');
+    expect(status).not.toHaveTextContent(/Saved on/);
+    expect(within(panel).getByRole('button', { name: 'Check SSH' })).toBeDisabled();
+    gitState = { ...(gitState as object), checkedAt: '2026-12-28T10:00:00.000Z' } as typeof gitState;
+    await waitFor(() => expect(status).toHaveTextContent(/Saved on/), { timeout: 5000 });
     calls.length = 0;
     await user.type(
       within(panel).getByLabelText('Check against a repository (optional)'),
@@ -386,14 +425,11 @@ describe('SSH instead of a token', () => {
   it('a key file of your own is sent as a path', async () => {
     gitState = sshState();
     const user = userEvent.setup();
-    wrap(<Workstations />);
-    await user.click(await screen.findByTestId('workstation-toggle'));
-    const row = await screen.findByTestId('git-bitbucket-cloud');
-    await user.click(within(row).getByRole('button', { name: 'SSH' }));
+    sshPanel();
     const panel = await screen.findByTestId('ssh-bitbucket-cloud');
     await user.selectOptions(within(panel).getByLabelText('SSH key of Bitbucket Cloud'), 'path');
     await user.type(
-      within(panel).getByLabelText('Private key file on the workstation'),
+      within(panel).getByLabelText('Private key file on the computer'),
       '/home/u/.ssh/id_ed25519',
     );
     await user.click(within(panel).getByRole('button', { name: 'Save' }));
@@ -413,7 +449,7 @@ describe('SSH instead of a token', () => {
     wrap(<RepoAccessControl projectId={ID(2)} repo={repo as never} isOwner />);
     const row = await screen.findByTestId('repo-access-shop');
     await waitFor(() => expect(row).toHaveTextContent('SSH key'));
-    expect(row).toHaveTextContent('workstation default for bitbucket.org');
+    expect(row).toHaveTextContent('computer default for bitbucket.org');
     expect(row).toHaveTextContent('SSH works');
     expect(await screen.findByTestId('repo-access-rest-shop')).toHaveTextContent(
       'the branch is pushed and the manager opens the pull request',
@@ -452,5 +488,61 @@ describe('SSH instead of a token', () => {
     await user.click(screen.getByRole('button', { name: 'Add repository' }));
     await waitFor(() => expect(calls.find((c) => c.url.endsWith('/repos'))).toBeTruthy());
     expect(calls.find((c) => c.url.endsWith('/repos'))?.body).toMatchObject({ accessMethod: 'ssh' });
+  });
+});
+
+describe('waiting for the workstation: indicator, answer and time-out', () => {
+  const passTimeOut = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_ANSWER_TIMEOUT_MS);
+    });
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it('Check again shows Checking… until the next git report, then "Checked just now."; no report means not answered + Try again', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const recheck = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/git/recheck'));
+    wrap(<ConnectHelper provider="azure-devops" workstationId={station(gitState).id} />);
+    const helper = await screen.findByTestId('connect-azure-devops');
+    // the name of the computer is known before the check starts
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/workstations')).toBe(true));
+    await user.click(within(helper).getByRole('button', { name: 'Check again' }));
+    const wait = within(helper).getByTestId('git-check-status-azure-devops');
+    expect(wait).toHaveAttribute('role', 'status');
+    expect(wait).toHaveTextContent('Checking…');
+    expect(within(wait).getByTestId('checking-indicator')).toBeInTheDocument();
+    await waitFor(() => expect(recheck()).toHaveLength(1));
+    expect(within(helper).queryByText(/Checked just now|Asked the workstation/)).toBeNull();
+
+    gitState = { ...connectedGithub, checkedAt: '2026-10-10T08:01:00.000Z' };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_POLL_MS);
+    });
+    await waitFor(() => expect(wait).toHaveTextContent('Checked just now.'));
+
+    await user.click(within(helper).getByRole('button', { name: 'Check again' }));
+    await passTimeOut();
+    expect(wait).toHaveTextContent('Desk has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(recheck()).toHaveLength(3));
+    expect(wait).toHaveTextContent('Checking…');
+  });
+
+  it('List repositories waits with the indicator; a list that never comes says so and Try again asks again', async () => {
+    pickerState = 'pending';
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const asks = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/git/repos'));
+    wrap(<AddRepoForm projectId={ID(2)} />, { expert: true });
+    await user.click(await screen.findByRole('button', { name: 'Pick from my repositories' }));
+    await user.click(screen.getByRole('button', { name: 'List repositories' }));
+    const wait = await screen.findByTestId('repo-picker-status');
+    await waitFor(() => expect(wait).toHaveTextContent(/Asking GitHub/));
+    expect(screen.getByRole('button', { name: 'List repositories' })).toBeDisabled();
+    await passTimeOut();
+    expect(wait).toHaveTextContent('has not answered yet.');
+    await user.click(within(wait).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(asks()).toHaveLength(2));
+    pickerState = 'done';
+    expect(await screen.findByText('acme/barcode-camera', {}, { timeout: 4000 })).toBeInTheDocument();
   });
 });

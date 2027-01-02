@@ -39,3 +39,16 @@ test('the Docker and local-approval projects are present by default and left out
     onNames.filter((n) => !outside.includes(n)),
   );
 });
+
+test('the projects that need no intake data depend on auth; architect and phases stay on intake; timeout and retries are unchanged', async () => {
+  const { default: config } = (await load(true)) as unknown as {
+    default: { timeout?: number; retries?: number; projects: { name: string; dependencies?: string[] }[] };
+  };
+  const deps = (n: string) => config.projects.find((p) => p.name === n)?.dependencies;
+  for (const n of ['hr', 'workability', 'sandbox', 'outbox', 'org-designer']) {
+    assert.deepEqual(deps(n), ['auth'], `${n} depends on auth only`);
+  }
+  for (const n of ['architect', 'phases']) assert.deepEqual(deps(n), ['intake'], `${n} stays on intake`);
+  assert.equal(config.timeout, 120_000);
+  assert.equal(config.retries, 0);
+});

@@ -7,6 +7,8 @@ import {
   type SignedReleaseProof,
 } from '@aom/shared';
 import { loadConfig, saveConfig } from './config.ts';
+import type { InstanceCa } from './health/instance-ca.ts';
+import { postToServer } from './pair-request.ts';
 import { addPairing, entryConfigPath, entryDir, loadIndex, normalizeServerUrl } from './pairings.ts';
 import { resolveDataDir } from './paths.ts';
 import { writeOffers } from './setup/offers.ts';
@@ -33,7 +35,10 @@ export interface UpOptions {
   dataDir?: string;
   mock?: boolean;
   env?: NodeJS.ProcessEnv;
+  /** Test seam: the fetch for the pair or enroll request (used as it is, no instance CA). */
   fetchImpl?: typeof fetch;
+  /** The instance CA of this computer (default: `loadInstanceCa`), for the pair or enroll request only. */
+  instanceCa?: () => InstanceCa;
   /** The signed-release proof sent at pairing and enrollment (R18-U, R27). Default: the one the install kept. */
   releaseProof?: () => SignedReleaseProof | null;
 }
@@ -49,7 +54,15 @@ export async function preparePairing(opts: UpOptions): Promise<UpResult> {
   const env = opts.env ?? process.env;
   const server = normalizeServerUrl(opts.server ?? env.GUILDWISE_SERVER ?? '');
   const root = resolveDataDir(opts.dataDir);
-  const f = opts.fetchImpl ?? fetch;
+  const send = (path: string, body: unknown, stillUsable?: string) =>
+    post({
+      server,
+      url: `${server}${path}`,
+      body,
+      ...(opts.fetchImpl ? { fetch: opts.fetchImpl } : {}),
+      ...(opts.instanceCa ? { instanceCa: opts.instanceCa } : {}),
+      ...(stillUsable ? { stillUsable } : {}),
+    });
   const name = (opts.name ?? env.GUILDWISE_NAME ?? '').trim() || hostname();
   const code = (opts.code ?? env.GUILDWISE_PAIR_CODE ?? '').trim();
   // Required where "Only signed runners" is on: without it the pairing or the codespace enrollment gets 403.
@@ -77,7 +90,7 @@ export async function preparePairing(opts: UpOptions): Promise<UpResult> {
         hostname: hostname(),
         runnerVersion: RUNNER_VERSION,
       });
-      paired = await post(f, `${server}/api/runner/pair`, withRelease(body));
+      paired = await send('/api/runner/pair', withRelease(body), 'the pairing code');
       how = 'code';
     } else if (env.CODESPACE_NAME && env.GITHUB_TOKEN) {
       const body = RunnerEnrollRequestSchema.parse({
@@ -89,11 +102,11 @@ export async function preparePairing(opts: UpOptions): Promise<UpResult> {
         runnerVersion: RUNNER_VERSION,
       });
       // added after parsing: older schemas without `release` would strip it (the server accepts it additively)
-      paired = await post(f, `${server}/api/runner/enroll`, withRelease(body));
+      paired = await send('/api/runner/enroll', withRelease(body));
       how = 'enroll';
     } else {
       throw new Error(
-        'Not paired yet and no pairing code: set GUILDWISE_PAIR_CODE (a code from the Workstations page) or run inside a Codespace the server created.',
+        'Not paired yet and no pairing code: set GUILDWISE_PAIR_CODE (a code from the Computers page) or run inside a Codespace the server created.',
       );
     }
     addPairing(root, {
@@ -136,15 +149,9 @@ export async function preparePairing(opts: UpOptions): Promise<UpResult> {
 }
 
 async function post(
-  f: typeof fetch,
-  url: string,
-  body: unknown,
+  o: Parameters<typeof postToServer>[0],
 ): Promise<{ workstationId: string; runnerToken: string; setupOffers?: SetupOffersWire }> {
-  const res = await f(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`pairing failed (HTTP ${res.status}): ${(await res.text()).slice(0, 300)}`);
-  return RunnerPairResponseSchema.parse(await res.json());
+  const res = await postToServer(o);
+  if (!res.ok) throw new Error(`pairing failed (HTTP ${res.status}): ${res.text.slice(0, 300)}`);
+  return RunnerPairResponseSchema.parse(JSON.parse(res.text));
 }

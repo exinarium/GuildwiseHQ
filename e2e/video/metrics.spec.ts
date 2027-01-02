@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/metrics.ts';
 import { demoApi } from './seed.ts';
@@ -42,14 +42,14 @@ test('record the metrics video', async ({ browser }) => {
 
   // ---- the walk-through: starts on the Board, then opens Metrics from the sidebar --------------------------------------
   await page.goto('/p/SHOP/board');
-  const nav = page.locator('[data-tour="nav-metrics"]');
+  const nav = page.getByTestId('nav-settings');
   await expect(nav).toBeVisible();
   await narrate('intro-1');
 
   const h = (name: string) => page.getByRole('heading', { name, exact: true });
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, nav);
+    await openFromSettings(page, 'metrics');
     await expect(page.getByTestId('metrics')).toBeVisible();
     await expect(page.getByTestId('metric-throughput-total')).not.toHaveText('0');
     await pause(600);

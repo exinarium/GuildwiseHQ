@@ -1,0 +1,7 @@
+I requested changes on SHOP-479, rated low risk with a score of 3/5. The code works, but the tests never check that a hold ends after 15 minutes, and the card requires that.
+
+- **Met:** `reserve(sku, quantity)` holds stock and `reservedQuantity(sku)` reports it, returning 0 for unknown SKUs. A hold ends exactly 15 minutes after it was made, using an injectable clock (`src/catalog/reservations.ts:18,24`).
+- **Not met:** "Tests cover the new behaviour, including the expiry." The only test moves the clock forward 1 minute. If the expiry check at `reservations.ts:24-27` were deleted, every test would still pass. I asked for two tests: one showing the hold is still there just before 15 minutes, and one showing it returns 0 at exactly 15 minutes.
+- **Not blocking:** calling `reserve()` again for the same SKU replaces the existing hold. If two carts reserve the same item, the second overwrites the first's quantity and restarts its timer. I asked the builder to decide whether holds should add up instead and to cover the chosen behaviour with a test.
+
+Risk is low because this is a new, standalone module: nothing in the repo uses it yet, and it touches no stored data, API routes or auth code. I didn't build or run anything; the builder reports 39 of 39 tests passing. The checklist and risk analysis are in my scratch directory (`checklist-SHOP-479.json`, `risk-SHOP-479.md`).

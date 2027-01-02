@@ -11,6 +11,7 @@ import {
 } from '../api/queries/ledger.ts';
 import { useProjects } from '../api/queries/projects.ts';
 import { FullPowerControl } from '../components/ceo/FullPowerControl.tsx';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { EnforcedByBadge } from '../components/EnforcedByBadge.tsx';
 import { IndustryBundlesDialog } from '../components/IndustryBundlesDialog.tsx';
 import { LedgerForm } from '../components/LedgerForm.tsx';
@@ -49,6 +50,7 @@ type LedgerEntry = NonNullable<ReturnType<typeof useLedger>['data']>[number];
 
 /** Edit form of a standing order: the earlier wording stays in the history. */
 function EditForm({ e, onDone }: { e: LedgerEntry; onDone: () => void }) {
+  const ceoName = useCeoName();
   const toast = useToast();
   const t = useOrgTerms();
   const edit = useEditLedgerEntry(e.id);
@@ -89,7 +91,7 @@ function EditForm({ e, onDone }: { e: LedgerEntry; onDone: () => void }) {
       {hasPower && (
         <div className="flex flex-col gap-1" data-testid="fp-edit-note">
           <p className="text-sm text-muted">
-            The CEO enforces this order with full power. Changing the wording voids that, unless the Owner
+            {ceoName} enforces this order with full power. Changing the wording voids that, unless the Owner
             keeps it.
           </p>
           {isOwner && (
@@ -265,7 +267,7 @@ function Entry({ e }: { e: LedgerEntry }) {
       data-testid="ledger-entry"
       data-scope={e.scope}
       data-retired={retired ? 'true' : undefined}
-      className={`px-4 py-4 ${retired ? 'opacity-60' : ''} ${linked ? 'bg-brand-soft ring-2 ring-brand' : ''}`}
+      className={`px-4 py-4 ${linked ? 'bg-brand-soft ring-2 ring-brand' : ''}`}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
         <Badge tone={e.scope === 'standing_order' ? 'amber' : e.scope === 'decision' ? 'blue' : 'violet'}>
@@ -277,6 +279,15 @@ function Entry({ e }: { e: LedgerEntry }) {
         {e.cardRef && (
           <Link to={`/cards/${e.cardRef}`} className="font-mono text-brand-text hover:underline">
             {e.cardRef}
+          </Link>
+        )}
+        {e.consultationId && (
+          <Link
+            to={`/consultations/${e.consultationId}`}
+            className="text-brand-text hover:underline"
+            data-testid="ledger-consultation-link"
+          >
+            from a consultation
           </Link>
         )}
         <span>

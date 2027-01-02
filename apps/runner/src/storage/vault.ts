@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { isSafeVaultPath, STORAGE_MAX_CLASH, storageClashName, storedPathSegments } from '@aom/shared';
 import { removeVaultBinary, VaultWriteError, writeVaultBinary } from '../vaults/write.ts';
 import { fromNodeError } from './errors.ts';
+import { openLocalFile } from './local.ts';
 import {
   PROBE_BODY,
   PROBE_NAME,
+  type ReadHandle,
   type Spooled,
   type StorageConnector,
   StorageError,
@@ -42,7 +44,7 @@ export class VaultConnector implements StorageConnector {
     } catch (err) {
       if (err instanceof StorageError) throw err;
       if (/not configured|not here/i.test(String((err as Error)?.message)))
-        throw new StorageError('not_found', 'The vault is not set up on this workstation.');
+        throw new StorageError('not_found', 'The vault is not set up on this computer.');
       throw fromNodeError(err);
     }
   }
@@ -105,6 +107,14 @@ export class VaultConnector implements StorageConnector {
     });
     if (removed) await this.vaults.push?.(this.vaultId).catch(() => undefined);
     return removed ? 'deleted' : 'not_found';
+  }
+
+  async openRead(ref: { path: string }): Promise<ReadHandle | 'not_found'> {
+    const segs = storedPathSegments(ref.path, this.folder);
+    if (!segs || !isSafeVaultPath(ref.path))
+      throw new StorageError('invalid', 'The file is outside the storage destination.');
+    // The file is opened while no sync runs; the open stream keeps reading the same file afterwards.
+    return this.withDir((dir) => openLocalFile(dir, ref.path));
   }
 }
 void mkdir;

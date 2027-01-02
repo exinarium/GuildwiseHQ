@@ -15,13 +15,14 @@ export const SESSION_METHODS = [
   'invitation',
   'email_verification',
   'demo',
+  'passkey',
 ] as const;
 export const SessionMethodSchema = z.enum(SESSION_METHODS);
 export type SessionMethod = z.infer<typeof SessionMethodSchema>;
 
 /**
  * Only a sign-in that proved the password (and the second factor, when the account has one) makes the session fresh for
- * step-up (`auth_sessions.second_factor_at`). Invitation, email verification and demo sessions never do [rv 9].
+ * step-up (`auth_sessions.second_factor_at`). Invitation, email verification, demo and passkey sessions never do [rv 9].
  */
 export const sessionMethodProvesFactor = (m: SessionMethod): boolean => m.startsWith('password');
 
@@ -292,6 +293,8 @@ export const PASSKEY_APPROVABLE_KINDS = [
   // CI runs: release one granted secret to one job of one exact CI checks version (sha256)
   'ci.secret_release',
   'group',
+  // mirrors the runner's PASSKEY_KINDS: a tool off the trusted list, approved with the passkey on that computer
+  'tool.approve',
 ] as const;
 /** How long a passkey challenge published by the runner stays valid. */
 export const PASSKEY_CHALLENGE_TTL_SEC = 300;
@@ -332,3 +335,5 @@ export function parseMinisignPublicKey(line: string): { keyId: string; publicKey
 }
 export * from './approval-challenge.ts';
 export * from './local-steps.ts';
+export * from './redact-shapes.ts';
+export * from './runner-command.ts';

@@ -3,9 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type ChatVault,
+  dedupeStandingOrders,
   isSafeVaultFolder,
+  normalizeOrderBody,
   type ShiftBrief,
   type ShiftVault,
+  splitVaultOrderBlocks,
   stripManagedSection,
   TASTE_FILE,
 } from '@aom/shared';
@@ -74,13 +77,17 @@ export async function readVaultContext(
   };
 }
 
-/** Merges vault content into the brief the instructions are rendered from. */
+/**
+ * Merges vault content into the brief the instructions are rendered from. The vault copy of a standing order that the
+ * ledger also carries is left out (the ledger copy wins, `dedupeStandingOrders`), so each order is told once.
+ */
 export function withVaultContext(brief: ShiftBrief, ctx: VaultShiftContext | null): ShiftBrief {
   if (!ctx) return brief;
+  const orders = dedupeStandingOrders(ctx.standingOrders, brief.standingOrders);
   return {
     ...brief,
     project: { ...brief.project, ...(ctx.projectDoc ? { projectDoc: ctx.projectDoc } : {}) },
-    standingOrders: [...ctx.standingOrders, ...brief.standingOrders],
+    standingOrders: [...orders.vault, ...orders.ledger],
     ...(brief.feed && ctx.taste ? { feed: { ...brief.feed, taste: ctx.taste } } : {}),
   };
 }
@@ -100,7 +107,7 @@ const relabel = (title: string, kind: ShiftVault['kind'] | undefined): string =>
  */
 export async function readVaultContexts(
   vaultsDir: string,
-  vaults: ShiftVault[],
+  vaults: ReadonlyArray<ShiftVault | ChatVault>,
 ): Promise<VaultShiftContext[]> {
   const seen = new Set<string>();
   const out: VaultShiftContext[] = [];
@@ -123,16 +130,41 @@ export async function readVaultContexts(
  * and taste.md from the first vault that has them. One vault gives the same result as `withVaultContext`.
  */
 export function withVaultContexts(brief: ShiftBrief, ctxs: VaultShiftContext[]): ShiftBrief {
-  if (ctxs.length === 0) return brief;
-  if (ctxs.length === 1) return withVaultContext(brief, ctxs[0]!);
+  return withVaultContext(brief, mergeVaultContexts(ctxs));
+}
+
+/** The vaults a chat reads (read-only): every one the server named (`vaults`); an older server sends only `vault`. */
+export function chatVaultsOf(context: { vault?: ChatVault; vaults?: ChatVault[] }): ChatVault[] {
+  return context.vaults?.length ? context.vaults : context.vault ? [context.vault] : [];
+}
+
+/**
+ * Several vault contexts as one: standing orders of all (first vault first; an order block an earlier vault already
+ * holds is left out, whatever its date lines), PROJECT.md and taste.md from the first vault that has them. One context
+ * is returned as is; none gives null.
+ */
+export function mergeVaultContexts(ctxs: VaultShiftContext[]): VaultShiftContext | null {
+  if (ctxs.length === 0) return null;
+  if (ctxs.length === 1) return ctxs[0]!;
+  const standingOrders: VaultShiftContext['standingOrders'] = [];
   const bodies = new Set<string>();
-  const standingOrders = ctxs.flatMap((c) =>
-    c.standingOrders.filter((o) => (bodies.has(o.body) ? false : (bodies.add(o.body), true))),
-  );
-  return withVaultContext(brief, {
+  for (const c of ctxs) {
+    const fresh = c.standingOrders.filter((o) => {
+      const body = normalizeOrderBody(o.body);
+      if (bodies.has(body)) return false;
+      bodies.add(body);
+      return true;
+    });
+    const earlier = standingOrders.flatMap((o) => {
+      const { head, blocks } = splitVaultOrderBlocks(o.body);
+      return [...(head.trim() ? [{ title: o.title, body: head }] : []), ...blocks];
+    });
+    standingOrders.push(...dedupeStandingOrders(fresh, earlier).vault);
+  }
+  return {
     addDir: ctxs[0]!.addDir,
     standingOrders,
     ...(ctxs.find((c) => c.projectDoc) ? { projectDoc: ctxs.find((c) => c.projectDoc)!.projectDoc } : {}),
     ...(ctxs.find((c) => c.taste) ? { taste: ctxs.find((c) => c.taste)!.taste } : {}),
-  });
+  };
 }

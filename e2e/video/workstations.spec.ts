@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
 import { paths, ROOT } from '../support/env.ts';
 import { killRunner } from '../support/runner.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/workstations.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -47,7 +47,7 @@ test('record the workstations video', async ({ browser }) => {
 
   // ---- the walk-through: starts on the Board, then opens Workstations from the sidebar ---------------------------------
   await page.goto('/p/SHOP/board');
-  const nav = page.locator('[data-tour="nav-workstations"]');
+  const nav = page.getByTestId('nav-settings');
   await expect(nav).toBeVisible();
   await narrate('intro-1');
 
@@ -56,7 +56,7 @@ test('record the workstations video', async ({ browser }) => {
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, nav);
+    await openFromSettings(page, 'workstations');
     await expect(laptop).toBeVisible();
     await expect(studio).toBeVisible();
     await expect(studio.getByTestId('connection-dot')).toHaveAttribute('data-connected', 'false');
@@ -72,6 +72,7 @@ test('record the workstations video', async ({ browser }) => {
   });
   await narrate('c1-c', async () => {
     await click(page, page.getByTestId('os-linux'));
+    await click(page, page.getByTestId('get-install-command'));
     await expect(page.getByTestId('install-command')).toBeVisible();
     await pause(1200);
     const progress = page.getByTestId('stage-started');
@@ -118,7 +119,7 @@ test('record the workstations video', async ({ browser }) => {
     await click(page, limit);
     await page.keyboard.press('Escape');
     await pause(1500);
-    const git = laptop.getByTestId('git-connections');
+    const git = laptop.getByTestId('setup-lives-in-code').first();
     await git.scrollIntoViewIfNeeded();
     const gb = await git.boundingBox();
     if (gb) await page.mouse.move(gb.x + 60, gb.y + 12, { steps: 25 });
@@ -152,7 +153,7 @@ test('record the workstations video', async ({ browser }) => {
     const cb = await copy.boundingBox();
     if (cb) await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2, { steps: 20 });
     await pause(1500);
-    await click(page, nav);
+    await openFromSettings(page, 'workstations');
     await expect(laptop).toBeVisible();
   });
 
@@ -170,11 +171,11 @@ test('record the workstations video', async ({ browser }) => {
   await narrate('c5-a', async () => {
     await laptop.scrollIntoViewIfNeeded();
     await click(page, laptop.getByRole('button', { name: "Retire Alex's laptop", exact: true }));
-    const form = page.getByRole('form', { name: 'Retire workstation' });
+    const form = page.getByRole('form', { name: 'Retire computer' });
     await expect(form).toBeVisible();
     await expect(form.getByTestId('retire-agents')).toContainText('Max');
     await pause(2500);
-    await click(page, form.getByRole('radio', { name: /Move its agents to another workstation/ }));
+    await click(page, form.getByRole('radio', { name: /Move its agents to another computer/ }));
     await expect(form.getByLabel('Move to', { exact: true })).toBeVisible();
     await pause(2500);
     await click(page, form.getByRole('button', { name: 'Cancel' }));

@@ -28,17 +28,17 @@ describe('the CEO page: overview', () => {
         () =>
           ceoStatus({
             state: 'offline',
-            offlineReason: 'the CEO has no workstation',
+            offlineReason: 'the CEO has no computer',
             agent: { ...ceoStatus().agent!, workstationId: null, workstationName: null },
           }),
       ],
     ]);
     renderCeoPage();
     expect(await screen.findByTestId('ceo-pair-workstation')).toHaveTextContent(
-      'Add a workstation to talk to Cora',
+      'Add a computer to talk to Cora',
     );
     expect(screen.getByRole('tab', { name: 'Authority' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Workstations' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Computers' })).toBeInTheDocument();
     expect(screen.getByTestId('ceo-pause')).toBeInTheDocument();
   });
 
@@ -55,9 +55,7 @@ describe('the CEO page: overview', () => {
       ],
     ]);
     renderCeoPage();
-    expect(await screen.findByTestId('ceo-pair-workstation')).toHaveTextContent(
-      'the Owner adds a workstation',
-    );
+    expect(await screen.findByTestId('ceo-pair-workstation')).toHaveTextContent('the Owner adds a computer');
   });
 
   it('an Admin can pause the CEO (the emergency stop) and nothing else', async () => {
@@ -126,6 +124,6 @@ describe('the CEO page: members', () => {
   it('a Member has no page', async () => {
     stubApi('member', []);
     renderCeoPage();
-    expect(await screen.findByText('The CEO page is for Owners and Admins')).toBeInTheDocument();
+    expect(await screen.findByText("Cora's page is for Owners and Admins")).toBeInTheDocument();
   });
 });

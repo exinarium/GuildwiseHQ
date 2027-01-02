@@ -316,16 +316,8 @@ describe('boardroom helpers', () => {
   });
 
   it('puts Boardroom in the navigation for every member', () => {
-    expect(
-      buildNav({ projectKey: null, canManage: true })
-        .sections.flatMap((s) => s.items)
-        .map((i) => i.id),
-    ).toContain('boardroom');
-    expect(
-      buildNav({ projectKey: null, canManage: false })
-        .sections.flatMap((s) => s.items)
-        .map((i) => i.id),
-    ).toContain('boardroom');
+    expect(buildNav({ projectKey: null, canManage: true }).moved.map((i) => i.id)).toContain('boardroom');
+    expect(buildNav({ projectKey: null, canManage: false }).moved.map((i) => i.id)).toContain('boardroom');
   });
 });
 
@@ -900,7 +892,7 @@ describe('Boardroom session', () => {
     const calls = mountSession(s, [message()], { 'POST /api/board/': () => ({ state: s }) });
     const user = userEvent.setup();
     expect(await screen.findByText('This boardroom reached its budget')).toBeInTheDocument();
-    expect(screen.getByText(/workstation is offline/)).toBeInTheDocument();
+    expect(screen.getByText(/computer is offline/)).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Resume' })[0] as HTMLElement);
     await waitFor(() => expect(calls.some((c) => c.url === `/api/board/${T}/resume`)).toBe(true));
   });

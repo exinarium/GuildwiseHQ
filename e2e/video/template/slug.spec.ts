@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool } from '../../support/db.ts';
-import { click } from '../captions.ts';
+import { click, openFromSettings } from '../captions.ts';
 import { pause, prepareVideo, startRecording } from '../harness.ts';
 import { allCues, CHAPTERS } from '../narration/slug.ts';
 import { createProject, demoApi } from '../seed.ts';
@@ -45,7 +45,7 @@ test('record the SLUG video', async ({ browser }) => {
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-backlog')); // click() and type() move a visible pointer
+    await openFromSettings(page, 'backlog'); // click() and type() move a visible pointer
     await expect(page.getByTestId('backlog-list')).toBeVisible();
     await pause(1000);
   });

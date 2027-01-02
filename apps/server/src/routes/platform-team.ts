@@ -96,7 +96,7 @@ export function platformTeamRoutes(ctx: Ctx) {
         const a = await access(req, true);
         const b = req.body;
         if (!b.projectId && !b.workflowKey && !b.stageId && !b.workstationId)
-          throw forbidden('a pause needs a project, workflow, stage or workstation');
+          throw forbidden('a pause needs a project, workflow, stage or computer');
         const r = await startPause(ctx, {
           scope: {
             projectId: b.projectId ?? null,

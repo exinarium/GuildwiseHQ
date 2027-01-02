@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "2021d7cc0174f5be71f417820650f8d00c1adb7a",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 11284,
+  "summary": "Changes allocate() to give leftover cents to the largest remainders, but sorts the shares array in place, so results no longer follow the order of the weights.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 26,
+      "severity": "high",
+      "title": "Sorting shares in place scrambles output order",
+      "body": "`shares.sort(...)` reorders the entries, and the function then returns `shares.map(...)` in the sorted order. The documented contract is one entry per weight, in the order of the weights. For example, allocate(5,[2,1]) returns [2,3] instead of [3,2]. The new test only passes because its weights are already in the order the sort produces. Keep the original indices (or sort an array of indices) and write the extra cents back to the original positions. Add a test with descending weights.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 27,
+      "severity": "medium",
+      "title": "Loop is unsafe for negative totals and float error",
+      "body": "The loop stops only when `rest === 0`. If `totalCents` is negative, `rest` is negative and every part gets +1, which makes the result worse. Floating-point error in the exact shares can also leave `rest` at an unexpected value. The old code used `rest > 0`. Use `rest > 0` as the condition, or handle negative totals explicitly. Compute the remainders with integer arithmetic if exactness matters.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 24,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 999,
+    "cacheReadTokens": 41216,
+    "cacheWriteTokens": 11572,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.060407600000000006
+  }
+}

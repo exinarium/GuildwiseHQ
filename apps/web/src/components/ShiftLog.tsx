@@ -31,15 +31,15 @@ export function ShiftLog({ shift }: { shift: ShiftDto }) {
       aria-label="Live shift log"
       aria-live="polite"
       data-testid="shift-log"
-      className="max-h-64 overflow-y-auto rounded-control bg-side p-2 font-mono text-xs leading-relaxed text-side-fg"
+      className="max-h-64 overflow-y-auto rounded-control bg-ink p-2 font-mono text-xs leading-relaxed text-ink-fg"
     >
-      {items.length === 0 && <p className="text-side-label">Waiting for output...</p>}
+      {items.length === 0 && <p className="text-ink-label">Waiting for output...</p>}
       {items.map((i) => (
         <p
           key={`${i.at}|${i.text}`}
           className={i.kind === 'tool' ? 'text-[#8fc7ff]' : i.kind === 'status' ? 'text-[#f2b544]' : ''}
         >
-          <span className="text-side-label">{new Date(i.at).toLocaleTimeString()} </span>
+          <span className="text-ink-label">{new Date(i.at).toLocaleTimeString()} </span>
           {i.text}
         </p>
       ))}

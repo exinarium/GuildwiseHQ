@@ -8,6 +8,7 @@ const ev = <
     | 'IntakeStarted'
     | 'TicketMapped'
     | 'QuestionShiftDispatched'
+    | 'QuestionWaiting'
     | 'QuestionRaised'
     | 'QuestionEscalated'
     | 'QuestionMerged'
@@ -87,6 +88,8 @@ export const intakeProjectors: Record<string, Projector> = {
   // The shift row of a question shift (like a DevOps shift it has no card claim).
   QuestionShiftDispatched: async (tx, e) => {
     const p = ev<'QuestionShiftDispatched'>(e).payload;
+    // The question's shift started: it no longer waits for a free shift.
+    await exec(tx, `UPDATE desk_items SET wait_reason=NULL, wait_since=NULL WHERE id=$1`, [p.deskItemId]);
     const a = await one<{ org_id: string; runtime: string; model: string }>(
       tx,
       'SELECT org_id, runtime, model FROM agents WHERE id=$1',
@@ -95,8 +98,8 @@ export const intakeProjectors: Record<string, Projector> = {
     if (!a) return;
     await exec(
       tx,
-      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at, desk_item_id, account_key)
-       VALUES ($1,$2,$3,$4,NULL,'question',NULL,'starting',$5,$6,false,$7,$8,$9)
+      `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at, desk_item_id, account_key, reserved)
+       VALUES ($1,$2,$3,$4,NULL,'question',NULL,'starting',$5,$6,false,$7,$8,$9,$10)
        ON CONFLICT (id) DO NOTHING`,
       [
         p.shiftId,
@@ -108,7 +111,21 @@ export const intakeProjectors: Record<string, Projector> = {
         e.createdAt,
         p.deskItemId,
         p.accountKey ?? null,
+        p.reserved === true,
       ],
+    );
+  },
+
+  // Why an open question routed to an agent waits, and since when (kept while the reason stays the same). Only these
+  // two columns: updated_at is the question's stall clock.
+  QuestionWaiting: async (tx, e) => {
+    const p = ev<'QuestionWaiting'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE desk_items SET wait_reason=$2::text,
+              wait_since = CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(wait_since, $3) END
+        WHERE id=$1`,
+      [p.deskItemId, p.reason, e.createdAt],
     );
   },
 

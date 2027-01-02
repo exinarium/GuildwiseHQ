@@ -65,7 +65,7 @@ async function workGrant(
     [agent.workstation_id],
   );
   if (!((caps?.capabilities as string[] | undefined) ?? []).includes(MENTION_WORK_CAPABILITY))
-    return none('the runner on its workstation is too old to work from a comment');
+    return none('the Guildwise app on its computer is too old to work from a comment');
   if (card.claim_id)
     return none('a shift holds this card right now, so its working folder cannot be changed from a comment');
   const busy = await one(

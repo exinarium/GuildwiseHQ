@@ -58,14 +58,14 @@ describe('the Windows installer script', () => {
   });
 
   it('looks for an older runner right after WSL2 is on, with the Linux rules (--legacy-only), before any Ubuntu set-up', () => {
-    const at = ps.indexOf("Start-Step 'Looking for an older runner'");
+    const at = ps.indexOf("Start-Step 'Looking for an older Guildwise app'");
     expect(at).toBeGreaterThan(ps.indexOf("Complete-Step 'WSL2 is on'"));
     expect(at).toBeLessThan(ps.indexOf("Start-Step 'Installing Ubuntu'"));
     const step = ps.slice(at, ps.indexOf("Start-Step 'Installing Ubuntu'"));
     expect(step).toContain('exec bash "$GUILDWISE_SCRIPT" --legacy-only');
     expect(step).toContain("$env:WSLENV = 'GUILDWISE_SCRIPT/p:GUILDWISE_LEGACY/u'");
     expect(step).toContain("'LEGACY_RESULT=(none|kept|quarantined|removed)'");
-    expect(step).toContain('Stop-Install "Could not deal with the older runner');
+    expect(step).toContain('Stop-Install "Could not deal with the older Guildwise app');
     // a quarantined runner loses its keep-alive tasks and its distribution is stopped
     expect(step).toContain('Test-OurKeepAliveTask $task $LegacyDistro');
     expect(step).toContain('Unregister-ScheduledTask -TaskName $t');
@@ -84,7 +84,7 @@ describe('the Windows installer script', () => {
     expect(ps).toContain('set GUILDWISE_LEGACY=quarantine');
     // the default distribution gets the plain warning, before Ubuntu is set up
     const warnAt = ps.indexOf(
-      "Write-Warn 'No isolation from Windows: the runner can start Windows programs and write your Windows profile",
+      "Write-Warn 'No isolation from Windows: the Guildwise app can start Windows programs and write your Windows profile",
     );
     expect(warnAt).toBeGreaterThan(ps.indexOf("if ($WslMode -eq 'dedicated') { Install-DedicatedDistro }"));
     expect(warnAt).toBeLessThan(ps.indexOf("Start-Step 'Installing Ubuntu'"));
@@ -122,7 +122,7 @@ describe('the Windows installer script', () => {
       fn.indexOf('exec bash /root/guildwise-install.sh'),
     );
     expect(fn).toContain(
-      'The runner has no sudo inside $DedicatedDistro; its Docker is its own rootless engine there',
+      'The Guildwise app has no sudo inside its private space ($DedicatedDistro); its Docker is its own rootless engine there',
     );
   });
 

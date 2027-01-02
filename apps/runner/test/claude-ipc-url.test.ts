@@ -7,7 +7,7 @@ import type { RuntimeEvent } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, tmp } from './helpers.ts';
+import { cleanupTmp, copyOwnSettingsSh, ownSettingsCopy, signedIn, tmp } from './helpers.ts';
 
 cleanupTmp();
 
@@ -36,10 +36,8 @@ describe('the claude-code adapter writes the runner endpoint into the sandbox al
       const paths = runnerPaths(join(t, 'data'));
       const sandbox = await ensureSandbox(paths, A, 'Ada');
       // `best_effort`: the settings carry the sandbox block whether or not bubblewrap is on this machine
-      const adapter = new ClaudeCodeAdapter(
-        ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' }),
-        paths,
-      );
+      const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
+      const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
       const run = async (env: Record<string, string>) => {
         const s = await adapter.start({
           shiftId: 'zz',

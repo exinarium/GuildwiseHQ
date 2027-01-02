@@ -3,6 +3,7 @@ import {
   type DeliverySetup,
   type ProbeReport,
   planChanges,
+  runnerCommandText,
   SETUP_GENERATOR,
 } from '@aom/shared';
 import { HttpResponse, http } from 'msw';
@@ -49,6 +50,70 @@ const op = (kind: string, ok: boolean, result: unknown, errorText: string | null
 
 let probes: Array<Record<string, unknown>> = [];
 let published: Record<string, unknown> | null = null;
+/**
+ * What the computer does with a save (`localStorage['aom-mock-publish-wait']`): unset or `written` writes at once; `held`,
+ * `held_setup` (first-time questions open), `refused`, `expired`, `not_connected`, `silent` (no answer: `no_answer` after a
+ * minute by `Date.now()`, so fake timers drive it). Switching to `written` later applies the held save on the next read.
+ */
+const waitScenario = () =>
+  (typeof localStorage !== 'undefined' && localStorage.getItem('aom-mock-publish-wait')) || 'written';
+let heldSave: { apply: () => void; at: number; commandId: string } | null = null;
+const MOCK_HOLD_ID = 'k7m2q9x4';
+const MOCK_DESK_ITEM = '00000000-0000-4000-8000-0000000000d1';
+const waitComputer = (held: boolean, setup = false) => ({
+  workstationId: WS,
+  name: 'Office PC',
+  online: true,
+  holdId: held ? MOCK_HOLD_ID : null,
+  reason: setup ? ('setup' as const) : null,
+  approveCommand: held ? runnerCommandText(null, `approve ${MOCK_HOLD_ID}`).text : null,
+  deskItemId: held ? MOCK_DESK_ITEM : null,
+  expiresAt: held ? new Date(Date.now() + 86_400_000).toISOString() : null,
+});
+/** The publish as the setup state shows it now (a held save moves on when the scenario changes). */
+function publishNow(): Record<string, unknown> | null {
+  if (!heldSave) return published;
+  const sc = waitScenario();
+  const since = new Date(heldSave.at).toISOString();
+  const base = { setupHash: 'a'.repeat(64), commandId: heldSave.commandId, at: since };
+  if (sc === 'written') {
+    heldSave.apply();
+    heldSave = null;
+    published = { ...base, status: 'written', error: null, wait: null };
+    return published;
+  }
+  if (sc === 'refused' || sc === 'expired')
+    return {
+      ...base,
+      status: 'failed',
+      error: sc === 'refused' ? 'The save was refused on the computer.' : 'The approval ran out.',
+      wait: { state: sc, since, computer: waitComputer(true) },
+    };
+  if (sc === 'not_connected')
+    return {
+      ...base,
+      status: 'pending',
+      error: null,
+      wait: { state: 'not_connected', since, computer: { ...waitComputer(false), online: false } },
+    };
+  if (sc === 'silent')
+    return {
+      ...base,
+      status: 'pending',
+      error: null,
+      wait: {
+        state: Date.now() - heldSave.at >= 60_000 ? 'no_answer' : 'sending',
+        since,
+        computer: waitComputer(false),
+      },
+    };
+  return {
+    ...base,
+    status: 'pending',
+    error: null,
+    wait: { state: 'held', since, computer: waitComputer(true, sc === 'held_setup') },
+  };
+}
 // ---- moving to a new server (v3): `localStorage['aom-mock-move']` is none | connected | preparing | failed | ready | moving | domain | done | standby | retired
 const T3 = '00000000-0000-4000-8000-0000000000f3';
 const MOVE_ID = '00000000-0000-4000-8000-0000000000e1';
@@ -260,7 +325,7 @@ function state() {
       envNames: names,
       custom: false,
     },
-    publish: published,
+    publish: publishNow(),
     targets: [...moveTargets(), ...st.targets.filter((t) => !(moving && t.id === T2)).map(targetDto)],
     workstations: [
       {
@@ -612,17 +677,25 @@ export const deploySetupHandlers = [
   http.post(`${A}/projects/:id/delivery/setup/publish`, async ({ request }) => {
     const b = (await request.json()) as { setup: DeliverySetup; removeFiles?: string[] };
     const r = compileBody(b.setup);
-    update((s) => {
-      const wasApproved = s.status === 'approved' || s.status === 'changed_unapproved';
-      s.setup = r.ok ? r.setup : b.setup;
-      s.status = wasApproved ? 'changed_unapproved' : 'observed';
-      s.hash = newHash();
-      s.tried = [];
-      s.draft = null;
-      s.unmodelled = s.unmodelled.filter((f) => !(b.removeFiles ?? []).includes(f));
-      for (const e of s.setup.environments)
-        if (!s.runs[e.name]) s.runs[e.name] = { version: '', commit: '', sinceMin: 0, health: 'unknown' };
-    });
+    const apply = () =>
+      update((s) => {
+        const wasApproved = s.status === 'approved' || s.status === 'changed_unapproved';
+        s.setup = r.ok ? r.setup : b.setup;
+        s.status = wasApproved ? 'changed_unapproved' : 'observed';
+        s.hash = newHash();
+        s.tried = [];
+        s.draft = null;
+        s.unmodelled = s.unmodelled.filter((f) => !(b.removeFiles ?? []).includes(f));
+        for (const e of s.setup.environments)
+          if (!s.runs[e.name]) s.runs[e.name] = { version: '', commit: '', sinceMin: 0, health: 'unknown' };
+      });
+    if (waitScenario() !== 'written') {
+      const commandId = `c${newId()}`;
+      heldSave = { apply, at: Date.now(), commandId };
+      return HttpResponse.json({ commandId, hash: 'a'.repeat(64) }, { status: 202 });
+    }
+    heldSave = null;
+    apply();
     published = { setupHash: 'a'.repeat(64), commandId: 'c1', status: 'written', error: null, at: ago(0) };
     return HttpResponse.json({ commandId: 'c1', hash: 'a'.repeat(64) }, { status: 202 });
   }),

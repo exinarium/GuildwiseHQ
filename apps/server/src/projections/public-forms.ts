@@ -8,7 +8,8 @@ type T =
   | 'FormPublicLinkReset'
   | 'FormClientLinkCreated'
   | 'FormClientLinkRevoked'
-  | 'FormClientLinkUsed';
+  | 'FormClientLinkUsed'
+  | 'FormStartTargetSet';
 const ev = <K extends T>(e: StoredEvent) => e.event as EventOf<K>;
 
 /** Public hosting of forms and the per-client links. No answers, no tokens: the link id and its expiry only. */
@@ -71,6 +72,33 @@ export const publicFormProjectors: Record<string, Projector> = {
       tx,
       `UPDATE form_client_links SET used_at=COALESCE(used_at,$2), used_by_submission=COALESCE(used_by_submission,$3) WHERE id=$1`,
       [p.linkId, e.createdAt, p.submissionId],
+    );
+  },
+  FormStartTargetSet: async (tx, e) => {
+    const p = ev<'FormStartTargetSet'>(e).payload;
+    const t = p.target;
+    if (t.kind === 'none') {
+      await exec(tx, 'DELETE FROM form_start_targets WHERE form_id=$1', [p.formId]);
+      return;
+    }
+    await exec(
+      tx,
+      `INSERT INTO form_start_targets (form_id, org_id, kind, journey_id, project_id, workflow_key, card_type, set_by, set_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       ON CONFLICT (form_id) DO UPDATE SET kind=EXCLUDED.kind, journey_id=EXCLUDED.journey_id,
+         project_id=EXCLUDED.project_id, workflow_key=EXCLUDED.workflow_key, card_type=EXCLUDED.card_type,
+         set_by=EXCLUDED.set_by, set_at=EXCLUDED.set_at`,
+      [
+        p.formId,
+        p.orgId,
+        t.kind,
+        t.kind === 'journey' ? t.journeyId : null,
+        t.projectId,
+        t.kind === 'workflow' ? t.workflowKey : null,
+        t.kind === 'workflow' ? t.cardType : null,
+        p.by,
+        e.createdAt,
+      ],
     );
   },
 };

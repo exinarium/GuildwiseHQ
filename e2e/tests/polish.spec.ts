@@ -96,12 +96,12 @@ test('Ctrl+K jumps to a card, g d goes to the desk, ? lists the shortcuts', asyn
   await expect(palette).toBeVisible();
   await palette.getByRole('combobox').fill('hotfix');
   await expect(palette.getByText('Urgent hotfix')).toBeVisible();
-  await page.keyboard.press('Enter');
+  await palette.getByRole('option', { name: /Urgent hotfix/ }).click();
   await expect(page).toHaveURL(/\/cards\/POL-1$/);
 
   await page.keyboard.press('Control+k');
   await page.getByTestId('command-palette').getByRole('combobox').fill('Pia');
-  await expect(page.getByTestId('command-palette').getByText('Pia')).toBeVisible();
+  await expect(page.getByTestId('command-palette').getByText('Pia', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('command-palette')).toHaveCount(0);
 
@@ -140,7 +140,7 @@ test('agents have generated faces and "Re-roll face" changes one', async () => {
 });
 
 test('you pick a cartoon picture on Settings and it shows in the sidebar', async () => {
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await expect(page.getByTestId('change-picture')).toBeVisible();
   await page.getByTestId('change-picture').click();
   const dlg = page.getByRole('dialog', { name: 'Your picture' });
@@ -160,7 +160,7 @@ test('you pick a cartoon picture on Settings and it shows in the sidebar', async
 });
 
 test('the camera tab offers the camera and the phone-camera fallback; an upload goes through the circular crop', async () => {
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await page.getByTestId('change-picture').click();
   const dlg = page.getByRole('dialog', { name: 'Your picture' });
   await dlg.getByRole('tab', { name: 'Take a photo' }).click();
@@ -183,7 +183,7 @@ test('the camera tab offers the camera and the phone-camera fallback; an upload 
   const body = await img.body();
   expect(body.readUInt32BE(16)).toBe(256);
   expect(body.readUInt32BE(20)).toBe(256);
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await expect(page.getByTestId('user-photo').first()).toBeVisible();
 });
 
@@ -232,13 +232,13 @@ test('Unpair: asks first, then the workstation is gone, its runner stops by itse
   const exited = new Promise<number | null>((resolve) => runner.once('exit', (code) => resolve(code)));
   await page.getByRole('button', { name: 'Unpair Polish Box' }).click();
   const confirm = page.getByRole('dialog', { name: 'Unpair Polish Box?' });
-  await expect(confirm).toContainText('runner token stops working');
+  await expect(confirm).toContainText('access key stops working');
   expect((await (await api.get('/api/workstations')).json()).workstations).toHaveLength(1);
   await confirm.getByRole('button', { name: 'Unpair' }).click();
   await expect(page.getByTestId('workstation-Polish Box')).toHaveCount(0);
   expect((await (await api.get('/api/workstations')).json()).workstations).toHaveLength(0);
   expect(await exited).toBe(0);
-  expect(readFileSync(`${HOME}.out.log`, 'utf8')).toContain('this workstation was unpaired');
+  expect(readFileSync(`${HOME}.out.log`, 'utf8')).toContain('this computer was unpaired');
 });
 
 test('after Unpair: its DevOps engineers are retired with an audit entry, other agents stay active and are flagged', async () => {
@@ -277,6 +277,6 @@ test('after Unpair: its DevOps engineers are retired with an audit entry, other 
   expect(pia).toMatchObject({ status: 'active', isDevops: false, workstationRemoved: true });
   await page.goto('/agents');
   await expect(page.getByTestId('agent-Pia').getByTestId('agent-workstation-removed')).toHaveText(
-    'Workstation removed – needs a new workstation',
+    'Computer removed – needs a new computer',
   );
 });

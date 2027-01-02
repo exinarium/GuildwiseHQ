@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { useWorkstationIntegrations } from '../../api/queries/integrations.ts';
 import { emptyOutput, type OutputDraft, WEBHOOK_FORMAT_LABEL } from '../../lib/schedules.ts';
+import { serviceLink } from '../../lib/service-home.ts';
 import { Button, Select, TextInput } from '../ui.tsx';
 
 const KIND_LABEL: Record<OutputDraft['kind'], string> = {
@@ -29,12 +30,12 @@ function ConnectionPicker({
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       <Select
-        label="Workstation"
+        label="Computer"
         value={d.workstationId}
         onChange={(e) => set({ workstationId: e.target.value, instance: '' })}
         hint="The message is sent from this machine, with the account you connected there."
       >
-        <option value="">Choose a workstation</option>
+        <option value="">Choose a computer</option>
         {workstations.map((w) => (
           <option key={w.id} value={w.id}>
             {w.name}
@@ -48,7 +49,7 @@ function ConnectionPicker({
         onChange={(e) => set({ instance: e.target.value })}
         hint={
           d.workstationId && connected.length === 0 && !data.isLoading
-            ? `Nothing connected on this workstation yet. Connect ${d.kind === 'whatsapp' ? 'WhatsApp' : 'Google Sheets'} on its Integrations page; the key is typed there, never here.`
+            ? `Nothing connected on this computer yet. Connect ${d.kind === 'whatsapp' ? 'WhatsApp' : 'Google Sheets'} on its Integrations page; the key is typed there, never here.`
             : undefined
         }
       >
@@ -60,7 +61,13 @@ function ConnectionPicker({
         ))}
       </Select>
       {d.workstationId && connected.length === 0 && !data.isLoading && (
-        <Link className="text-sm text-accent underline sm:col-span-2" to="/integrations">
+        <Link
+          className="text-sm text-accent underline sm:col-span-2"
+          to={serviceLink(d.workstationId, d.kind === 'whatsapp' ? 'whatsapp' : 'google-sheets', {
+            connect: true,
+          })}
+          data-testid="output-connect-link"
+        >
           Open the Integrations page
         </Link>
       )}

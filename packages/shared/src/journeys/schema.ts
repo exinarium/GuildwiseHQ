@@ -5,9 +5,12 @@ export const JourneyRecordTypeSchema = z.enum(RECORD_TYPES);
 export type JourneyRecordType = z.infer<typeof JourneyRecordTypeSchema>;
 
 import { Position, StepIdSchema } from './step-base.ts';
+import { type JourneySendMessageStep, JourneySendMessageStepSchema } from './steps-message.ts';
 import {
   type JourneyGateStep,
   JourneyGateStepSchema,
+  type JourneyPrReviewStep,
+  JourneyPrReviewStepSchema,
   type JourneyWaitStep,
   JourneyWaitStepSchema,
   type JourneyWebhookCallStep,
@@ -39,6 +42,11 @@ export const WorkflowStepSchema = z.object({
     .default([]),
   playbook: z.object({ key: z.string().min(1).max(130), name: z.string().max(200) }).optional(),
   position: Position.optional(),
+  /**
+   * The step's agent gets a read-only copy of the form submission that started the run, for one shift. Optional (not
+   * `.default(false)`) so a definition without it parses to the identical object; absent means off.
+   */
+  readsSubmission: z.boolean().optional(),
 });
 export type WorkflowStep = z.infer<typeof WorkflowStepSchema>;
 
@@ -47,8 +55,16 @@ export const JourneyStepSchema = z.discriminatedUnion('kind', [
   JourneyWaitStepSchema,
   JourneyGateStepSchema,
   JourneyWebhookCallStepSchema,
+  JourneyPrReviewStepSchema,
+  JourneySendMessageStepSchema,
 ]);
-export type JourneyStep = WorkflowStep | JourneyWaitStep | JourneyGateStep | JourneyWebhookCallStep;
+export type JourneyStep =
+  | WorkflowStep
+  | JourneyWaitStep
+  | JourneyGateStep
+  | JourneyWebhookCallStep
+  | JourneyPrReviewStep
+  | JourneySendMessageStep;
 export const JourneyHandoffSchema = z.object({
   id: StepIdSchema,
   from: StepIdSchema,
@@ -69,6 +85,8 @@ export const JourneyDefinitionSchema = z.object({
   steps: z.array(JourneyStepSchema).min(1).max(50),
   /** Order matters: for one from-step the first handoff whose `on` and condition match is taken. */
   handoffs: z.array(JourneyHandoffSchema).max(200).default([]),
+  /** What the journey needs from the firm's computer. `uploadScan`: uploaded files must be checked for viruses. */
+  requires: z.object({ uploadScan: z.boolean().optional() }).optional(),
 });
 export type JourneyDefinition = z.infer<typeof JourneyDefinitionSchema>;
 export type JourneyDefinitionInput = z.input<typeof JourneyDefinitionSchema>;

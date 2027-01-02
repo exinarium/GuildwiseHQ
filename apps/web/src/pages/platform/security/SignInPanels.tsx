@@ -47,6 +47,7 @@ const METHOD: Record<string, string> = {
   invitation: 'Invitation',
   email_verification: 'Email verification',
   demo: 'Demo',
+  passkey: 'Passkey',
 };
 
 function Filter({ value, onChange }: { value: string; onChange: (v: string) => void }) {

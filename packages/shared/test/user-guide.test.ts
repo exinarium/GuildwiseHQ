@@ -334,3 +334,31 @@ describe('the guide step in the registry', () => {
     ).toBe(true);
   });
 });
+
+describe('fenced code blocks in the guide', () => {
+  const md = [
+    '# Guide',
+    '',
+    '## 4. Delivery',
+    '',
+    '### 4.1 Calls',
+    '',
+    '```sh',
+    '# 4.9 Not a heading',
+    'curl https://example.com/[x](#nowhere)',
+    '```',
+    '',
+    'See [the call](#41-calls).',
+    '',
+  ].join('\n');
+
+  it('never reads a fenced line as a heading', () => {
+    const doc = parseGuide(md);
+    expect(doc.headings.map((h) => h.raw)).toEqual(['## 4. Delivery', '### 4.1 Calls']);
+  });
+
+  it('does not check the links inside a fence', () => {
+    const r = checkGuideUpdate(null, md, { assetExists: () => true } as never);
+    expect(r.errors.filter((e) => e.includes('nowhere'))).toEqual([]);
+  });
+});

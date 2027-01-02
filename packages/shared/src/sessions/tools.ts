@@ -75,7 +75,34 @@ export interface SessionToolDef {
   input: z.ZodType;
   /** Fixed rpc parameters merged into the input (`{op: 'add'}` for `session.note`). */
   fixed?: Record<string, unknown>;
+  /**
+   * `cli`: the input is an `aom` command line (`{verb, args}`) that the runner runs through the `aom` CLI's own parser and rpc
+   * builder, in-process with no shell or files, so the rpc body is exactly the shell's (the CEO's actions).
+   */
+  via?: 'cli';
 }
+
+/** The `aom` verbs the CEO's `aom` tool runs (what its restricted profile's shell allows on the other runtimes). */
+export const CEO_AOM_VERBS = ['ceo', 'deploy', 'runner'] as const;
+
+/**
+ * The CEO's actions on the direct-model runtime: one `aom` command, run by the runner through the same parser and rpc as
+ * `aom ceo ...` in a shell, so it reaches the same IPC handler and the same server checks. No new rpc, no side channel.
+ */
+export const CEO_AOM_TOOL: SessionToolDef = {
+  name: 'aom',
+  cli: 'aom',
+  rpc: 'ceo',
+  family: 'any',
+  via: 'cli',
+  description:
+    'Run one aom command for the CEO: verb is ceo, deploy or runner; args are the words after the verb, exactly as on the ' +
+    'command line (one array item per word or quoted value). Text goes inline (--summary, --text); there are no files on this runtime.',
+  input: z.object({
+    verb: z.enum(CEO_AOM_VERBS),
+    args: z.array(z.string().max(20_000)).min(1).max(64),
+  }),
+};
 
 const NoteIdSchema = z
   .string()
@@ -365,7 +392,10 @@ export const PLAYBOOK_RUN_TOOL: SessionToolDef = {
 };
 
 /** Tools for a plain chat (no session purpose): reading the registry and the ledger, and what the agent was granted. */
-export const chatToolsFor = (opts: { playbook?: boolean; delegate?: boolean } = {}): SessionToolDef[] => [
+export const chatToolsFor = (
+  opts: { playbook?: boolean; delegate?: boolean; ceo?: boolean } = {},
+): SessionToolDef[] => [
+  ...(opts.ceo ? [CEO_AOM_TOOL] : []),
   ...COMMON_TOOLS,
   ...(opts.playbook ? [PLAYBOOK_RUN_TOOL] : []),
   ...(opts.delegate ? SESSION_TOOLS.filter((t) => t.verb === 'delegate') : []),

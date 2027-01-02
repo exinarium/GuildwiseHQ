@@ -37,14 +37,17 @@ describe('devopsGuardFor: the guard settings of a shift', () => {
     });
   });
 
-  it('freezes the release branch of a release prep shift and pre-approves nothing', () => {
+  it('freezes the release branch of a release prep shift, refuses every push and pre-approves nothing', () => {
     expect(devopsGuardFor(prep())).toEqual({
       sessionRef: 'shift-1',
       shiftKind: 'release_prep',
       protectedBranches: ['release/1.6.0'],
       frozenBranches: ['release/1.6.0'],
       approvedCommands: [],
+      noPush: true,
     });
+    // a DevOps request never gets the no-push rule
+    expect(devopsGuardFor(msg('devops', true))?.noPush).toBeUndefined();
   });
 
   it('takes the release branch from the release prep, not from the brief, and ignores stray approvals', () => {

@@ -1,7 +1,7 @@
 import { DevopsCommandLogQuerySchema, IdParamsSchema } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireOrg, requireUser } from '../auth/guards.ts';
-import { orgDevopsAudit, workstationDevopsAudit } from '../commands/runner-telemetry.ts';
+import { orgDevopsAudit, orgMaintenance, workstationDevopsAudit } from '../commands/runner-telemetry.ts';
 import type { Ctx } from '../context.ts';
 import { one } from '../db/sql.ts';
 import { notFound } from '../errors.ts';
@@ -30,13 +30,20 @@ export function devopsAuditRoutes(ctx: Ctx) {
       },
     );
 
+    // read-only: the maintenance permission is switched only on the computer itself (there is no write route)
+    app.get('/api/org/maintenance', async (req) => {
+      const a = await requireOrg(ctx, req);
+      if (a.role !== 'owner') throw notFound();
+      return { computers: await orgMaintenance(ctx, a.orgId, a.session.user.id) };
+    });
+
     app.get(
       '/api/workstations/:id/devops-audit',
       { schema: { params: IdParamsSchema, querystring: DevopsCommandLogQuerySchema } },
       async (req) => {
         const s = await requireUser(ctx, req);
         const w = await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [req.params.id]);
-        if (w?.user_id !== s.user.id) throw notFound('workstation not found');
+        if (w?.user_id !== s.user.id) throw notFound('computer not found');
         return {
           entries: await workstationDevopsAudit(ctx, req.params.id, {
             limit: req.query.limit,

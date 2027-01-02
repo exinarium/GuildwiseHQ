@@ -66,7 +66,7 @@ describe('item 11: the end-to-end test browser on the setup screen', () => {
   it('renders No / Yes, with the size and the runner folder; the edit flips it', () => {
     const c = choices({ e2e: SUPPORTED });
     expect(screenLine(c)).toMatch(
-      /Browser for end-to-end tests \(Playwright Chromium, about 100 MB, runner's own folder\) \.+ No$/,
+      /Browser for end-to-end tests \(Playwright Chromium, about 100 MB, the Guildwise app's own folder\) \.+ No$/,
     );
     expect(editableKeys(c)).toContain(E2E_BROWSER_KEY);
     const yes = applyEdit(c, E2E_BROWSER_KEY, true);
@@ -104,7 +104,7 @@ describe('item 11: the end-to-end test browser on the setup screen', () => {
     const c = await editItem(choices({ e2e: SUPPORTED }), E2E_BROWSER_KEY, p, () => {});
     expect(c.e2eBrowser).toBe(true);
     expect(asked[0]).toContain('about 100 MB');
-    expect(asked[0]).toContain("runner's own folder");
+    expect(asked[0]).toContain("the Guildwise app's own folder");
     expect(asked[0]).toContain('the environment check installs it later');
   });
 });

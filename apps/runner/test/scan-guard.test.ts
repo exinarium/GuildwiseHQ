@@ -238,6 +238,11 @@ describe('a read-only scan', () => {
     'npm outdated',
     'npm ls --prefix /tmp',
     'cat a | tee b',
+    // GWP-636: subshells, groups and shell keywords, and lines the guard cannot read
+    '(ls)',
+    '{ ls; }',
+    'if true; then ls; fi',
+    '(ls',
   ];
   it.each(bypasses)('refuses the bypass %s', (command) => {
     const v = run(command, cfg({ secretRoots: ['/home/u/.aom-runner/secrets', '/home/u/.aom-runner/keys'] }));
@@ -467,4 +472,35 @@ describe('the scan runs inside the OS sandbox (v2 review)', () => {
     }
   }, 60_000);
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
+});
+
+describe('a read-only scan and `aom repair`', () => {
+  it.each([
+    'aom repair list',
+    'aom repair worktree-reattach --dry-run',
+    'aom repair branch-restore --to abc123 --dry-run',
+    'aom repair clean-stray-files --path build/out --dry-run',
+    'aom repair remove-stale-lock --lock=index --dry-run',
+  ])('lists and plans: %s', (command) => {
+    expect(run(command).decision, command).toBe('allowed');
+  });
+
+  it.each([
+    'aom repair worktree-reattach',
+    'aom repair branch-restore --to abc123',
+    'aom repair undo --id rp-20261224-0123abcd',
+    'aom repair nonsense --dry-run',
+    'aom repair',
+    'aom repair list extra',
+    'aom repair worktree-reattach --dry-run --force',
+  ])('never acts: refuses %s', (command) => {
+    const v = run(command);
+    expect(v.decision, command).toBe('refused');
+    expect(v.rule).toBe('scan_read_only');
+  });
+
+  it('a value naming a secret is refused like any other aom value', () => {
+    const v = run('aom repair clean-stray-files --path ~/.ssh/id_rsa --dry-run');
+    expect(v.decision).toBe('refused');
+  });
 });

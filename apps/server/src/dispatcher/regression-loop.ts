@@ -119,7 +119,7 @@ async function redeployDueStep(ctx: Ctx): Promise<void> {
       const summary = await redeploySummary(tx, project, run, merged);
       let requestId: string;
       try {
-        if (!l.workstation_id) throw new Error('the workstation of the run is unknown');
+        if (!l.workstation_id) throw new Error('the computer of the run is unknown');
         ({ requestId } = await createDevOpsRequestIn(ctx, tx, {
           workstationId: l.workstation_id,
           orgId: project.org_id,
@@ -220,7 +220,7 @@ async function redeploySummary(
     : `The last run of ${run.ref} found the app running an older build than the one it tested.`;
   const text = [
     `Redeploy the app under test for ${project.key} so the ${platform} regression can run again. ${fixes}`,
-    `Rebuild and restart the app that ${run.ref} tested on this workstation${url ? `, at ${url}` : ''}, from the head of ${branch}, and check that it answers.`,
+    `Rebuild and restart the app that ${run.ref} tested on this computer${url ? `, at ${url}` : ''}, from the head of ${branch}, and check that it answers.`,
     'Then report with `aom devops-done --summary` stating the deployed commit as `Deployed commit: <full sha>` and the URL you verified. The regression starts again only after you report done.',
   ].join('\n\n');
   return { text, baseBranch, mergeCommit };

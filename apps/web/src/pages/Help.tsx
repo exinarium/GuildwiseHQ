@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { BlogSearchHits, HelpBlog } from '../components/blog/HelpBlog.tsx';
 import { GettingStartedVideo } from '../components/help/GettingStartedVideo.tsx';
 import { SectionVideo } from '../components/help/SectionVideo.tsx';
-import { SetupHelpCard, useSetupChecklistUi } from '../components/setup/SetupChecklist.tsx';
+import { FinishSetupCard } from '../components/setup/FinishSetupCard.tsx';
 import { useTour } from '../components/tour/TourContext.tsx';
 import { panelId, Tabs, tabId } from '../components/ui/Tabs.tsx';
 import { Badge, Button, EmptyState, PageHeader, Panel } from '../components/ui.tsx';
@@ -23,7 +23,7 @@ import { Markdown } from '../help/Markdown.tsx';
 import { useBusinessView } from '../lib/orgMode.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
-import { videosForArticle } from '../lib/videos.ts';
+import { hiddenHelpSections, isHiddenHelpRef, videosForArticle } from '../lib/videos.ts';
 
 /** Whether this build has a "Contact us" form (a hosted extension adds it; the open-source app has none). Read lazily: the extension may import this page. */
 const contactAvailable = () => !!ext.helpTabs?.some((t) => t.id === 'contact');
@@ -80,16 +80,6 @@ export function PlatformHelp() {
       <PageHeader title="Help" sub="Articles, the glossary, the blog and the tour." />
       {blog ? <HelpBlog slug={pathname.split('/')[4]} /> : <HelpCentre />}
     </div>
-  );
-}
-
-function SetupCard() {
-  const { data } = useSetupChecklistUi();
-  if (!data || data.steps.length === 0) return null;
-  return (
-    <Panel>
-      <SetupHelpCard />
-    </Panel>
   );
 }
 
@@ -229,7 +219,10 @@ function HelpCentre() {
 function Results({ q, base }: { q: string; base: string }) {
   const business = useBusinessView();
   const t = useOrgTerms();
-  const hits = useMemo(() => searchHelp(q, helpArticlesFor(business)), [q, business]);
+  const hits = useMemo(
+    () => searchHelp(q, helpArticlesFor(business)).filter((h) => !isHiddenHelpRef(h.to)),
+    [q, business],
+  );
   return (
     <section aria-label="Search results" data-testid="help-results">
       <p className="mb-2 text-sm text-muted" role="status">
@@ -281,7 +274,7 @@ function Home({ base }: { base: string }) {
   return (
     <>
       <GettingStartedVideo />
-      <SetupCard />
+      <FinishSetupCard />
       <TourCard />
       <WhatsNewCard />
       <section aria-labelledby="help-articles-h">
@@ -362,7 +355,9 @@ function ArticleView({ article, base }: { article: ReturnType<typeof articleBySl
         }
       />
     );
-  const toc = article.headings.filter((h) => h.level === 2);
+  // sections that only talk about videos that are not shown now are left out, with their place in the list
+  const hidden = hiddenHelpSections(article.slug);
+  const toc = article.headings.filter((h) => h.level === 2 && !hidden.has(h.id));
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_14rem]" data-testid="help-article">
       <article className="min-w-0 rounded-card border border-line bg-surface p-5 sm:p-7">
@@ -384,6 +379,7 @@ function ArticleView({ article, base }: { article: ReturnType<typeof articleBySl
         )}
         <Markdown
           blocks={article.blocks}
+          hide={hidden}
           afterHeading={(id) =>
             videosForArticle(article.slug)
               .filter((v) => v.anchor === id)
@@ -432,6 +428,10 @@ function ArticleView({ article, base }: { article: ReturnType<typeof articleBySl
   );
 }
 
+/** "a", "a or b", "a, b or c": the earlier names of a glossary term. */
+const orList = (words: string[]): string =>
+  words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+
 function Glossary({ base }: { base: string }) {
   const t = useOrgTerms();
   const terms = [...GLOSSARY].sort((a, b) => t.reword(a.term).localeCompare(t.reword(b.term)));
@@ -456,6 +456,11 @@ function Glossary({ base }: { base: string }) {
               {g.aka && g.aka.length > 0 && (
                 <span className="ml-2 text-sm font-normal text-subtle">
                   also: {t.reword(g.aka.join(', '))}
+                </span>
+              )}
+              {g.formerly && g.formerly.length > 0 && (
+                <span className="ml-2 text-sm font-normal text-subtle" data-testid="glossary-formerly">
+                  earlier called {orList(g.formerly)}
                 </span>
               )}
             </dt>

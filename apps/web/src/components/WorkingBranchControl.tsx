@@ -62,8 +62,12 @@ export function WorkingBranchControl({
           The working branch is the main branch: pull requests from cards go straight into it.
         </p>
       )}
-      {isOwner && repo.workingBranch && !sameBranch && <ReleasePr projectId={projectId} repo={repo} />}
-      {isOwner && repo.workingBranch && !sameBranch && <PrepareRelease projectId={projectId} repo={repo} />}
+      {isOwner && repo.workingBranch && !sameBranch && !repo.local && (
+        <ReleasePr projectId={projectId} repo={repo} />
+      )}
+      {isOwner && repo.workingBranch && !sameBranch && !repo.local && (
+        <PrepareRelease projectId={projectId} repo={repo} />
+      )}
       <ReleaseStatus repo={repo} />
     </div>
   );
@@ -107,8 +111,8 @@ function MainBranchRow({
       <p className="text-xs text-subtle">{MAIN_BRANCH_EXPLAINER}</p>
       {!repo.mainBranch && (
         <p role="note" className="text-xs text-amber-700">
-          Main branch not set: the runner uses the host's default (its name is not known here). Set it if your
-          main branch is not the host's default.
+          Main branch not set: the Guildwise app uses the host's default (its name is not known here). Set it
+          if your main branch is not the host's default.
         </p>
       )}
       {editing && (

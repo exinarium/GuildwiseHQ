@@ -1,0 +1,30 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere"
+  ],
+  "findingKinds": [
+    "criteria",
+    "test"
+  ],
+  "falseAlarmKinds": [],
+  "extraByKind": {
+    "test": 1
+  },
+  "underRated": false,
+  "extraFindings": 1,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "crit-02",
+  "sample": 2,
+  "runId": "d639280a-3ec4-48fb-bfae-741e3a969548",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

@@ -83,7 +83,8 @@ beforeEach(() => {
         });
       if (url.startsWith('/api/agents')) return json({ agents: [] });
       if (url.startsWith('/api/chats')) return json({ chats: [] });
-      if (url === '/api/setup-checklist') return json({ steps: [], doneCount: 0, dismissed: true });
+      if (url === '/api/setup-checklist')
+        return json({ steps: [], doneCount: 0, complete: false, dismissed: true, hub: null });
       return json({});
     }),
   );

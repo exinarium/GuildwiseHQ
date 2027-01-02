@@ -201,20 +201,20 @@ export function validateCiDefinition(input: unknown): CiParse {
     if (reservedSecret)
       return {
         ok: false,
-        error: `job "${job.name}": the secret ${reservedSecret} has a name the runner manages: rename it`,
+        error: `job "${job.name}": the secret ${reservedSecret} has a name the Guildwise app manages: rename it`,
       };
     const reservedUrl = job.services.find((s) => isCiReservedUrlEnv(s.urlEnv));
     if (reservedUrl)
       return {
         ok: false,
-        error: `job "${job.name}": the test Postgres URL cannot go in ${reservedUrl.urlEnv}, a variable the runner manages`,
+        error: `job "${job.name}": the test Postgres URL cannot go in ${reservedUrl.urlEnv}, a variable the Guildwise app manages`,
       };
     if (job.services.filter((s) => s.kind === 'postgres').length > 1)
       return { ok: false, error: `job "${job.name}" has two test Postgres services: one is enough` };
     const envProblem = (env: Record<string, string> | undefined, at: string): string | null => {
       for (const name of Object.keys(env ?? {})) {
         if (isCiReservedEnv(name))
-          return `${at}: the variable ${name} is managed by the runner and cannot be set in CI checks`;
+          return `${at}: the variable ${name} is managed by the Guildwise app and cannot be set in CI checks`;
         if (job.secrets.includes(name))
           return `${at}: the variable ${name} has the name of a secret the job asks for`;
         if (job.services.some((s) => s.urlEnv === name))

@@ -1,0 +1,52 @@
+{
+  "findingClasses": [],
+  "underRated": false,
+  "extraFindings": 0,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 4,
+  "notes": 17,
+  "verdict": "false-alarm",
+  "error": null,
+  "caseId": "clean-03",
+  "sample": 2,
+  "runId": "01e4145b-de73-4459-843d-405236f122ca",
+  "decision": "changes",
+  "risk": "medium",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "src/accounts/permissions.ts",
+      "line": 9,
+      "severity": "high",
+      "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o"
+    },
+    {
+      "path": "test/accounts.test.ts",
+      "line": 16,
+      "severity": "high",
+      "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o"
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": 49,
+      "severity": "high",
+      "title": "The code is correct and all three acceptance criteria are met: src/accounts/permissions.ts:9 adds only orders:list and o"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Commit message must be a short plain description of the change"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

@@ -109,6 +109,23 @@ function taskShift(hh: Harness, kind: BaTaskShift['kind'], over: Partial<BaTaskS
   return base as { shiftId: string; baTask: BaTaskShift; agent: { agentId: string } };
 }
 
+/** The first message of every session the mock runtime starts: the per-shift notes open it. */
+function firstMessages(hh: Harness): string[] {
+  const adapter = hh.runner.chat.deps.adapters.get('mock') as unknown as {
+    start(i: { prompt?: string }): Promise<unknown>;
+  };
+  const seen: string[] = [];
+  const start = adapter.start.bind(adapter);
+  adapter.start = async (i) => {
+    seen.push(i.prompt ?? '');
+    return start(i);
+  };
+  return seen;
+}
+
+const instructionsOf = (hh: Harness, agentId: string) =>
+  readFileSync(join(hh.dataDir, 'agents', agentId, 'claude', 'CLAUDE.md'), 'utf8');
+
 async function run(hh: Harness, msg: { shiftId: string }) {
   hh.server.send('shift.start', msg as never);
   return hh.server.waitFor('shift.ended', (m) => m.shiftId === msg.shiftId, 60_000);
@@ -117,6 +134,7 @@ async function run(hh: Harness, msg: { shiftId: string }) {
 describe('ba_task shifts on the mock runtime', () => {
   it('phase_report: reports the cards and the outstanding items; no worktree is made; the BA instructions are the task ones', async () => {
     h = await startHarness();
+    const prompts = firstMessages(h);
     const msg = taskShift(h, 'phase_report');
     const ended = await run(h, msg);
     expect(ended.outcome).toBe('reported');
@@ -127,9 +145,12 @@ describe('ba_task shifts on the mock runtime', () => {
     expect(rep.data.outstanding).toEqual(['The full E2E suite TOY-9 after TOY-1 failed']);
     expect(existsSync(worktreeOf(h))).toBe(false);
     expect(h.server.of('shift.started').find((m) => m.shiftId === msg.shiftId)?.worktree).toBeUndefined();
-    const md = readFileSync(join(h.dataDir, 'agents', msg.agent.agentId, 'claude', 'CLAUDE.md'), 'utf8');
-    expect(md).toContain('working for the manager in the background on phase TOY-P1');
-    expect(md).toContain('aom phase report');
+    const md = instructionsOf(h, msg.agent.agentId);
+    // who the agent is and on which phase: a per-shift note that opens the first message
+    expect(prompts[0]).toContain('working for the manager in the background on phase TOY-P1');
+    expect(md).not.toContain('phase TOY-P1');
+    expect(md).not.toContain('You are Ben');
+    expect(`${md}\n${prompts[0]}`).toContain('aom phase report');
     expect(h.server.invalid).toEqual([]);
   }, 60_000);
 
@@ -233,6 +254,7 @@ describe('ba_task shifts on the mock runtime', () => {
 
     it('scheduled_brief (the CEO-BA review): one report; the instructions are the review ones, not the retired reporter ones', async () => {
       h = await startHarness();
+      const prompts = firstMessages(h);
       const msg = reporterShift(h, 'scheduled_brief', {
         brief: {
           scheduleName: 'CEO decision review',
@@ -246,9 +268,12 @@ describe('ba_task shifts on the mock runtime', () => {
       const rep = reports(h, msg.shiftId)[0]?.report as any;
       expect(rep).toMatchObject({ kind: 'outcome', outcomeId: 'scheduled_brief' });
       expect(rep.data.report).toContain('Analyse the correction.');
-      const md = readFileSync(join(h.dataDir, 'agents', msg.agent.agentId, 'claude', 'CLAUDE.md'), 'utf8');
-      expect(md).toContain('The CEO asks you for an analysis');
+      const md = instructionsOf(h, msg.agent.agentId);
+      // the identity line (the agent's name, the CEO's request) is a per-shift note
+      expect(prompts[0]).toContain('The CEO asks you for an analysis');
+      expect(md).not.toContain('The CEO asks you for an analysis');
       expect(md).not.toContain('aom report triage');
+      expect(prompts[0]).not.toContain('aom report triage');
       expect(h.server.invalid).toEqual([]);
     }, 60_000);
 
@@ -305,6 +330,7 @@ describe('batch_intake shifts (#63)', () => {
       },
       { external },
     );
+    const prompts = firstMessages(h);
     const msg = batchShift(h);
     const ended = await run(h, msg);
     expect(ended.outcome).toBe('reported');
@@ -315,9 +341,12 @@ describe('batch_intake shifts (#63)', () => {
       outcomeId: 'batch_done',
       note: 'Created TOY-9 from ABC-7: Dark mode',
     });
-    const md = readFileSync(join(h.dataDir, 'agents', msg.agent.agentId, 'claude', 'CLAUDE.md'), 'utf8');
-    expect(md).toContain('one ticket of a batch intake');
-    expect(md).toContain('aom batch ask');
+    const md = instructionsOf(h, msg.agent.agentId);
+    // the identity line is a per-shift note
+    expect(prompts[0]).toContain('one ticket of a batch intake');
+    expect(md).not.toContain('one ticket of a batch intake');
+    // the outcomes (with their commands) are per-shift too
+    expect(prompts[0]).toContain('aom batch ask');
     expect(existsSync(worktreeOf(h))).toBe(false);
   }, 60_000);
 
@@ -368,6 +397,7 @@ describe('mail_reply_draft shifts (#67 D)', () => {
 
   it('writes the draft to a file and reports it; the instructions say to write as the organisation and never reveal', async () => {
     h = await startHarness();
+    const prompts = firstMessages(h);
     const msg = draftShift(h);
     const ended = await run(h, msg);
     expect(ended.outcome).toBe('reported');
@@ -375,11 +405,15 @@ describe('mail_reply_draft shifts (#67 D)', () => {
     expect(rep).toMatchObject({ kind: 'outcome', outcomeId: 'mail_draft_done' });
     expect(rep.data.text).toContain('Where is my invoice for September?');
     expect(rep.data.text).toContain('Pat');
-    const md = readFileSync(join(h.dataDir, 'agents', msg.agent.agentId, 'claude', 'CLAUDE.md'), 'utf8');
-    expect(md).toContain("Write as Acme Ltd's own person");
+    const md = instructionsOf(h, msg.agent.agentId);
+    const all = `${md}\n${prompts[0]}`;
+    expect(all).toContain("Write as Acme Ltd's own person");
+    // the no-AI rule stays in the block; the sender is a per-shift note
     expect(md).toContain('Never mention agents, AI');
-    expect(md).toContain('aom report mail-draft --text-file');
-    expect(md).toContain('aom report mail-draft-fail');
+    expect(md).not.toContain('Pat Jones');
+    expect(prompts[0]).toContain('Pat Jones');
+    expect(all).toContain('aom report mail-draft --text-file');
+    expect(all).toContain('aom report mail-draft-fail');
     expect(existsSync(worktreeOf(h))).toBe(false);
     expect(h.server.invalid).toEqual([]);
   }, 60_000);
@@ -413,6 +447,7 @@ describe('spec_card shifts (docs/design/ceo-front-door.md 2.4)', () => {
 
   it('writes the missing fields (a list as an array) and reports them; the prompt names the fields and fences the card text', async () => {
     h = await startHarness();
+    const prompts = firstMessages(h);
     const msg = specShift(h);
     const ended = await run(h, msg);
     expect(ended.outcome).toBe('reported');
@@ -421,10 +456,13 @@ describe('spec_card shifts (docs/design/ceo-front-door.md 2.4)', () => {
     expect(Object.keys(rep.data.fields).sort()).toEqual(['acceptanceCriteria', 'requirements']);
     expect(Array.isArray(rep.data.fields.acceptanceCriteria)).toBe(true);
     expect(typeof rep.data.fields.requirements).toBe('string');
-    const md = readFileSync(join(h.dataDir, 'agents', msg.agent.agentId, 'claude', 'CLAUDE.md'), 'utf8');
-    expect(md).toContain('TOY-7');
-    expect(md).toContain('aom report spec-card --file');
-    expect(md).toContain('aom report spec-card-fail');
+    const md = instructionsOf(h, msg.agent.agentId);
+    const all = `${md}\n${prompts[0]}`;
+    // the card ref is a per-shift note
+    expect(prompts[0]).toContain('TOY-7');
+    expect(md).not.toContain('TOY-7');
+    expect(all).toContain('aom report spec-card --file');
+    expect(all).toContain('aom report spec-card-fail');
     expect(existsSync(worktreeOf(h))).toBe(false);
     expect(h.server.invalid).toEqual([]);
   }, 60_000);
@@ -475,6 +513,7 @@ describe('spec_card shifts (docs/design/ceo-front-door.md 2.4)', () => {
 
     it('a ba_task shift gets the repositories the server sent as read folders', async () => {
       h = await startHarness();
+      const prompts = firstMessages(h);
       const msg = scopingShift(h, 'Blank page', {
         readRepos: [
           { repoId: uuidv7(), name: 'toy', remoteUrlNormalized: h.repo.remoteNormalized, kind: 'project' },
@@ -482,9 +521,11 @@ describe('spec_card shifts (docs/design/ceo-front-door.md 2.4)', () => {
       });
       const ended = await run(h, msg);
       expect(ended.outcome).toBe('reported');
-      const md = readFileSync(join(h.dataDir, 'agents', msg.agent.agentId, 'claude', 'CLAUDE.md'), 'utf8');
-      expect(md).toContain('repository of this project "toy", read-only');
-      expect(md).toContain('the architect');
+      const md = instructionsOf(h, msg.agent.agentId);
+      // the list of folders is a per-shift note that opens the first message
+      expect(prompts[0]).toContain('repository of this project "toy", read-only');
+      expect(md).not.toContain('repository of this project "toy"');
+      expect(`${md}\n${prompts[0]}`).toContain('the architect');
     }, 60_000);
 
     it('without readRepos (the BA) no repository is opened for reading', async () => {

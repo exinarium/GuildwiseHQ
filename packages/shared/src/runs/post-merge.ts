@@ -123,6 +123,8 @@ export const PostMergeReasonKindSchema = z.enum([
   'checkout',
   'runner_error',
   'setting_off',
+  /** The merge check already ran every unit suite of these merges before they landed. */
+  'merge_check',
 ]);
 export type PostMergeReasonKind = z.infer<typeof PostMergeReasonKindSchema>;
 
@@ -212,6 +214,9 @@ export type PostMergeRunsResponse = z.infer<typeof PostMergeRunsResponseSchema>;
 
 export const SetPostMergeUnitsRequestSchema = z.object({ enabled: z.boolean() });
 export type SetPostMergeUnitsRequest = z.infer<typeof SetPostMergeUnitsRequestSchema>;
+/** "Test before the merge" (the merge check) on or off; only the project owner may change it. */
+export const SetMergeCheckRequestSchema = z.object({ enabled: z.boolean() });
+export type SetMergeCheckRequest = z.infer<typeof SetMergeCheckRequestSchema>;
 
 // ------------------------------------------------------------------------------- failures that need work
 

@@ -109,9 +109,9 @@ export async function applyHolders(
   const wanted = [...new Set(newIds)];
   for (const id of wanted)
     if (!known.has(id))
-      throw badRequest('unknown_workstation', 'choose workstations of this organization that can hold packs');
+      throw badRequest('unknown_workstation', 'choose computers of this organization that can hold packs');
   if (pack.visibility === 'private' && wanted.some((id) => known.get(id)?.user_id !== pack.owner_user_id))
-    throw badRequest('private_pack_own_workstation', 'a private pack lives on its owner’s workstation only');
+    throw badRequest('private_pack_own_workstation', 'a private pack lives on its owner’s computer only');
   const current = ((pack.workstation_ids as string[] | null) ?? []) as string[];
   const added = wanted.filter((id) => !current.includes(id));
   const removed = current.filter((id) => !wanted.includes(id));
@@ -127,27 +127,27 @@ export async function applyHolders(
       if (!have.has(id))
         throw badRequest(
           'credential_share_missing',
-          `${known.get(id)?.name ?? 'a workstation'} needs the deploy key or token sealed for it`,
+          `${known.get(id)?.name ?? 'a computer'} needs the deploy key or token sealed for it`,
         );
     for (const sh of credential?.shares ?? [])
       if (!wanted.includes(sh.workstationId))
         throw badRequest(
           'credential_share_unknown',
-          'a key was sealed for a workstation that does not hold the pack',
+          'a key was sealed for a computer that does not hold the pack',
         );
     for (const id of need) {
       const w = known.get(id);
       if (!w?.authoring)
         throw badRequest(
           'runner_too_old',
-          `update the runner on ${w?.name ?? 'the workstation'} to use private packs and deploy keys`,
+          `update the Guildwise app on ${w?.name ?? 'the computer'} to use private packs and deploy keys`,
         );
       const k = await one(tx, 'SELECT key_id FROM workstation_keys WHERE workstation_id=$1', [id]);
       const sh = have.get(id);
       if (!k || !sh || k.key_id !== sh.keyId)
         throw conflict(
           'sudo_key_changed',
-          `the runner key of ${w.name} changed: reload the page and seal the key again`,
+          `the key of the Guildwise app on ${w.name} changed: reload the page and seal the key again`,
         );
     }
   }
@@ -156,7 +156,7 @@ export async function applyHolders(
       if (pack.source !== 'git' && !known.get(id)?.authoring)
         throw badRequest(
           'runner_too_old',
-          `update the runner on ${known.get(id)?.name} to hold authored packs`,
+          `update the Guildwise app on ${known.get(id)?.name} to hold authored packs`,
         );
   }
 
@@ -233,7 +233,7 @@ export async function applyHolders(
           payload: {
             deskItemId: a.desk_item_id,
             resolution: 'dismissed',
-            note: 'The pack was taken off this workstation.',
+            note: 'The pack was taken off this computer.',
             by: { kind: 'system' },
           },
         },
@@ -299,17 +299,17 @@ const isPending = async (db: Queryable, packId: string, workstationId: string): 
     [packId, workstationId],
   ));
 
-function assignmentBody(pack: Pack, adminName?: string, why?: string): string {
+export function assignmentBody(pack: Pack, adminName?: string, why?: string): string {
   const from = pack.source === 'authored' ? 'an authored capability pack' : `the git repository ${pack.url}`;
   return [
     why
-      ? `${why} It uses the capability pack "${pack.name}" (${from}), which is not on your workstation yet.`
-      : `${adminName ?? 'An organization admin'} wants to put the capability pack "${pack.name}" (${from}) on your workstation.`,
-    'A pack adds skills, personas and playbooks that agents and sessions on this workstation can load. Nothing is downloaded until you accept.',
+      ? `${why} It uses the capability pack "${pack.name}" (${from}), which is not on your computer yet.`
+      : `${adminName ?? 'An organization admin'} wants to put the capability pack "${pack.name}" (${from}) on your computer.`,
+    'A pack adds skills, personas and playbooks that agents and sessions on this computer can load. Nothing is downloaded until you accept.',
     pack.credential_kind
-      ? 'The repository is private: the admin sealed a deploy key or token to this workstation. It stays on the workstation and is only used to fetch this pack.'
+      ? 'The repository is private: the admin sealed a deploy key or token to this computer. It stays on the computer and is only used to fetch this pack.'
       : '',
-    'You can also decline: the pack is then not placed on this workstation.',
+    'You can also decline: the pack is then not placed on this computer.',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -336,7 +336,7 @@ export async function decideAssignmentIn(
     [packId, workstationId],
   );
   if (a?.status !== 'pending') throw notFound('this request is already answered');
-  if (a.user_id !== userId) throw forbidden('only the owner of that workstation can answer');
+  if (a.user_id !== userId) throw forbidden('only the owner of that computer can answer');
   const events: AppendInput[] = [
     packEvent(
       'PackAssignmentDecided',
@@ -481,7 +481,7 @@ export async function applyPackCredentialResult(
   const stored = parsed?.success ? parsed.data.stored : false;
   const error = stored
     ? null
-    : ((parsed?.success ? parsed.data.error : undefined) ?? 'the workstation could not store the credential');
+    : ((parsed?.success ? parsed.data.error : undefined) ?? 'the computer could not store the credential');
   // the ciphertext is emptied whatever the answer was
   await exec(
     ctx.pool,

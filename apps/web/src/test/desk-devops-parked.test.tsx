@@ -47,6 +47,8 @@ describe('Desk: parked DevOps work', () => {
 
   it('the other fix places show a link or the approvals sentence', () => {
     show({ cause: 'grant', missing: 'x', fixPlace: 'workstations_page', workstationId: 'w1' });
-    expect(screen.getByTestId('desk-devops-parked-link').getAttribute('href')).toBe('/workstations?open=w1');
+    expect(screen.getByTestId('desk-devops-parked-link').getAttribute('href')).toBe(
+      '/settings/computers?open=w1',
+    );
   });
 });

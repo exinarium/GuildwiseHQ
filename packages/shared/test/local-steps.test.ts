@@ -99,6 +99,28 @@ describe('local command grammar [S3]', () => {
     expect(localCliOk(`${CLI} setup`)).toBe(false);
   });
 
+  it('accepts the per-runner short command and refuses sudo or wsl with a bare program name', () => {
+    for (const c of ['guildwise-runner', 'guildwise-runner-uat']) {
+      expect(localCliOk(c), c).toBe(true);
+      expect(LOCAL_CLI_RE.test(c), c).toBe(true);
+      expect(localCommandOk(`${c} approve a1b2c3d4e5`), c).toBe(true);
+    }
+    for (const c of [
+      'sudo -u guildwise-runner -H guildwise-runner',
+      'sudo -u guildwise-runner-uat -H guildwise-runner',
+      'sudo -u guildwise-runner-uat -H guildwise-runner-uat',
+      'wsl -d Ubuntu -- guildwise-runner',
+      'guildwise-runner-UAT',
+      'guildwise-runner-',
+      'guildwise-runner-uat-',
+      'other-runner',
+    ]) {
+      expect(localCliOk(c), c).toBe(false);
+      expect(LOCAL_CLI_RE.test(c), c).toBe(false);
+    }
+    expect(localCommandOk('sudo -u guildwise-runner-uat -H guildwise-runner approve a1b2c3d4e5')).toBe(false);
+  });
+
   it('has a plain sentence for each kind and falls back to the held one', () => {
     expect(localStepText('devops.grant')).toMatch(/DevOps helper/);
     expect(localStepText('deploy.exec')).toBe(localStepText('held'));
@@ -199,5 +221,25 @@ describe('the devops.ceiling step is done on the approvals page, not by a comman
     for (const s of ['done', 'failed', 'cancelled']) expect(isDevopsRequestTerminal(s)).toBe(true);
     for (const s of ['queued', 'running', 'needs_approval', '', undefined, 3])
       expect(isDevopsRequestTerminal(s)).toBe(false);
+  });
+});
+
+describe('setup offers: switch 7 next to the involvement level (read only)', () => {
+  const org = { orgId: '11111111-1111-4111-8111-111111111111', orgName: 'Acme', role: 'Admin' };
+  it('accepts devopsOutside, still accepts an entry without it, and drops only involvement on a bad value', () => {
+    const parse = (involvement: unknown) =>
+      SetupOffersWireSchema.parse({ orgs: [{ ...org, involvement }], repos: [] }).orgs[0];
+    expect(parse({ level: 'hands_off', ask: false, devopsOutside: 'ada' })?.involvement).toEqual({
+      level: 'hands_off',
+      ask: false,
+      devopsOutside: 'ada',
+    });
+    expect(parse({ level: 'check_ins', ask: false })?.involvement).toEqual({
+      level: 'check_ins',
+      ask: false,
+    });
+    const bad = parse({ level: 'check_ins', ask: false, devopsOutside: 'yes' });
+    expect(bad).toMatchObject(org);
+    expect(bad?.involvement).toBeUndefined();
   });
 });

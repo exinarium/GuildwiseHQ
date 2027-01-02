@@ -12,6 +12,7 @@ import {
   seal,
   writeSealMarker,
 } from './integrity.ts';
+import { cliHint } from './local-command.ts';
 import { DEFAULT_POLICY, POLICY_FILE, POLICY_FILE_MODE, type Policy, PolicySchema } from './schema.ts';
 
 /**
@@ -130,14 +131,14 @@ export class PolicyStore {
   private sealError(check: SealCheck, body: Record<string, unknown> | null): string | null {
     if (check === 'ok') return null;
     if (check === 'bad')
-      return 'the policy was changed outside the runner (its seal does not match): everything asks until `guildwise-runner policy accept`';
+      return `the policy was changed outside the Guildwise app (its seal does not match): everything asks until \`${cliHint('policy accept')}\``;
     if (check === 'unsealed')
-      return 'the policy has no seal: everything asks until `guildwise-runner policy accept`';
+      return `the policy has no seal: everything asks until \`${cliHint('policy accept')}\``;
     // no key: only a policy from before the seal may be adopted, once
     const pinned = !!body && 'toolchainPins' in body;
     const sealedBefore = (!!this.opts.sealMarker && existsSync(this.opts.sealMarker)) || keyLost(this.dir);
     if (pinned || sealedBefore)
-      return 'the policy key is missing although this policy was sealed: everything asks until `guildwise-runner policy accept`';
+      return `the policy key is missing although this policy was sealed: everything asks until \`${cliHint('policy accept')}\``;
     return null;
   }
 
@@ -197,7 +198,7 @@ export class PolicyStore {
     // the workstation's Docker choice is never changed by another change; only an accepted one (setup, record-shared-docker)
     if (!opts.dockerChange && dockerKey(next) !== dockerKey(cur.policy))
       throw new Error(
-        'this change would alter the Docker choice (docker, dockerHost, sharedDocker): change Docker with guildwise-runner setup',
+        `this change would alter the Docker choice (docker, dockerHost, sharedDocker): change Docker with ${cliHint('setup')}`,
       );
     this.write(next);
     return next;
@@ -222,7 +223,7 @@ export class PolicyStore {
     } else {
       if (body.toolchainPins.length > 0)
         throw new Error(
-          'toolchain approvals need a sealed policy: start the runner once, then approve again',
+          'toolchain approvals need a sealed policy: start the Guildwise app once, then approve again',
         );
       const { toolchainPins: _none, ...legacy } = body;
       writeFileAtomic(this.file, `${JSON.stringify(legacy, null, 2)}\n`, POLICY_FILE_MODE);

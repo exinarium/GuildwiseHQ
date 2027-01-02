@@ -25,6 +25,7 @@ export const STORAGE_ERROR_CODES = [
   'malware_detected',
   'scan_unavailable',
   'type_refused',
+  'changed',
 ] as const;
 export const StorageErrorCodeSchema = z.enum(STORAGE_ERROR_CODES);
 export type StorageErrorCode = z.infer<typeof StorageErrorCodeSchema>;
@@ -44,6 +45,7 @@ export const STORAGE_RETRYABLE: Record<StorageErrorCode, boolean> = {
   malware_detected: false,
   scan_unavailable: true,
   type_refused: false,
+  changed: false,
 };
 
 /** Announced in `hello.capabilities` by a runner that holds storage connections. */
@@ -51,6 +53,12 @@ export const STORAGE_CAPABILITY = 'storage:1';
 /** Announced in `hello.capabilities` by a runner that handles `storage.delete`. */
 export const STORAGE_DELETE_CAPABILITY = 'storage-delete:1';
 export const STORAGE_DELETE_TIMEOUT_MS = 30_000;
+/** Announced in `hello.capabilities` by a runner that handles `storage.read.*` (reading a stored file back). */
+export const STORAGE_READ_CAPABILITY = 'storage-read:1';
+/** Read deadlines: until the verified meta arrives, between chunks, and for the whole transfer. */
+export const STORAGE_READ_TIMEOUTS = { openMs: 15_000, idleMs: 30_000, totalMs: 300_000 } as const;
+export const STORAGE_READ_PURPOSES = ['view', 'download', 'agent_copy'] as const;
+export type StorageReadPurpose = (typeof STORAGE_READ_PURPOSES)[number];
 export type StorageDeleteOutcome = 'deleted' | 'not_found';
 /** Raw bytes per chunk frame. */
 export const STORAGE_CHUNK_BYTES = 256 * 1024;
@@ -82,6 +90,8 @@ export const StorageReferenceSchema = z.object({
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   contentType: z.string().max(200),
   writtenAt: z.iso.datetime(),
+  /** The virus check at upload: `clean` when it ran and passed. Absent (older writes) means not scanned. */
+  scan: z.enum(['clean', 'not_scanned']).optional(),
 });
 export type StorageReference = z.infer<typeof StorageReferenceSchema>;
 
@@ -104,6 +114,8 @@ export const StorageHealthReportSchema = z.object({
   errorCode: StorageErrorCodeSchema.optional(),
   message: z.string().max(300).optional(),
   checkedAt: z.iso.datetime(),
+  /** The runner's upload scanner: `off` (not enabled), `on` (clamd answers), `unreachable` (enabled, not answering). */
+  scan: z.enum(['off', 'on', 'unreachable']).optional(),
 });
 export type StorageHealthReport = z.infer<typeof StorageHealthReportSchema>;
 
@@ -362,3 +374,5 @@ export interface StorageRequestDto {
   errorCode: StorageErrorCode | null;
   message: string | null;
 }
+
+export * from './inline.ts';

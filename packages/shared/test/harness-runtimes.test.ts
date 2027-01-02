@@ -31,25 +31,25 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
     expect(runtimeRoleProblem('codex', analyst, { harness: true })).toBeNull();
     // Codex's own sandbox (macOS) always has a full shell
     expect(runtimeRoleProblem('codex', analyst, { harness: false })).toMatch(/cannot limit to aom/);
-    // everything else stays refused in the harness
+    // the tester runs (the runner's browser tool); DevOps and the CEO stay refused
     expect(
       runtimeRoleProblem(
         'codex',
         { roleKey: 'tester', permissions: perms({ browser: true }) },
         { harness: true },
       ),
-    ).toMatch(/browsers/);
+    ).toBeNull();
     expect(
       runtimeRoleProblem(
         'codex',
         { roleKey: 'ceo', permissions: perms({ allowedTools: ['read'] }) },
         { harness: true },
       ),
-    ).toMatch(/guard/);
+    ).toBeNull();
   });
 
   for (const runtime of [GEMINI_RUNTIME, OPENCODE_RUNTIME]) {
-    it(`${runtime}: builder and reviewer run, DevOps/CEO/browser/path-limited writers do not`, () => {
+    it(`${runtime}: builder, reviewer, architect and writer run; the tester too (the runner's browser); the CEO too; DevOps in the safety box`, () => {
       expect(runtimeRoleProblem(runtime, { roleKey: 'builder', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
@@ -57,17 +57,25 @@ describe('runtimeRoleProblem: the rule every harness runtime shares', () => {
           permissions: perms({ allowedTools: ['read', 'shell'] }),
         }),
       ).toBeNull();
-      expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toMatch(/guard/);
-      expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toMatch(/guard/);
+      // GWP-443/509: opencode and the Gemini CLI run DevOps in the runner's safety box
+      expect(runtimeRoleProblem(runtime, { roleKey: 'devops', permissions: perms() })).toBeNull();
+      expect(runtimeRoleProblem(runtime, { roleKey: 'ceo', permissions: perms() })).toBeNull();
       expect(
         runtimeRoleProblem(runtime, { roleKey: 'tester', permissions: perms({ browser: true }) }),
-      ).toMatch(/browsers/);
+      ).toBeNull();
       expect(
         runtimeRoleProblem(runtime, {
           roleKey: 'writer',
           permissions: perms({ writableGlobs: ['docs/**'] }),
         }),
-      ).toMatch(/certain paths/);
+      ).toBeNull();
+      expect(
+        runtimeRoleProblem(
+          runtime,
+          { roleKey: 'architect', permissions: perms({ writableGlobs: ['docs/**', '**/*.md'] }) },
+          { harness: true },
+        ),
+      ).toBeNull();
     });
     it(`${runtime}: a shell-less role runs, with a shell that only runs aom`, () => {
       expect(

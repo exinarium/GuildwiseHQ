@@ -1,16 +1,21 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type PrReviewRunPayload, PrReviewRunPayloadSchema, ReviewerRunSpecSchema } from '@aom/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatStartInput, RuntimeAdapter, RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { BASELINE_PROMPT } from '../src/review/benchmark/baseline-prompt.ts';
+import { numberDiffForReviewer } from '../src/review/diff-lines.ts';
 import { PrReviewCommands } from '../src/review/pr-review-commands.ts';
 import { ReviewHeadMovedError, SymlinkNeutralisationError } from '../src/review/review-checkout.ts';
 import type { ReviewerRun } from '../src/review/reviewer-sandbox.ts';
 import { MemoryReviewerTokenStore } from '../src/review/reviewer-tokens.ts';
 import { anchoredLines, parseReviewerOutput, runPrReview } from '../src/review/run.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
+import { FIXTURE } from './review-diff-fixture.ts';
 
+/** The real timer, for a real delay while the time-limit cases run on a fake clock. */
+const realSetTimeout = globalThis.setTimeout;
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
 const RUN = '019e3f6a-7b1c-7a2d-8c3e-0123456789a1';
@@ -203,6 +208,52 @@ describe('the run payload and the diff', () => {
   });
 });
 
+describe('new-file line numbers in the reviewer diff', () => {
+  const scratchDiff = () =>
+    readFileSync(join((fx.prepared[0] as ReviewerRun).sandbox.scratch, 'pr.diff'), 'utf8');
+
+  it('the reviewer reads the numbered diff, and findings on new-file lines stay on those lines, anchored', async () => {
+    fx.deps.diff = async () => FIXTURE;
+    fx.setScript(async function* () {
+      yield {
+        kind: 'final',
+        text: answer([f('src/cart.ts', 55, 'Quantity zero'), f('src/cart.ts', 136, 'Odd line')]),
+      } as RuntimeEvent;
+      yield { kind: 'exit', code: 0 } as RuntimeEvent;
+    });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(scratchDiff()).toBe(numberDiffForReviewer(FIXTURE));
+    expect(scratchDiff()).toContain('    55 | +  if (quantity <= 0) {');
+    expect(out.outcome).toBe('completed');
+    if (out.outcome !== 'completed') return;
+    expect(out.findings.map((x) => [x.line, x.anchored])).toEqual([
+      [55, true],
+      [136, true],
+    ]);
+  });
+
+  it('a line that is a diff-file position, not a new-file line, keeps its number and is not anchored (never moved)', async () => {
+    fx.deps.diff = async () => FIXTURE;
+    fx.setScript(async function* () {
+      // position 10 of the diff file is the `quantity <= 0` row; the file has no changed line 10
+      yield { kind: 'final', text: answer([f('src/cart.ts', 10, 'Diff position')]) } as RuntimeEvent;
+      yield { kind: 'exit', code: 0 } as RuntimeEvent;
+    });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(out.outcome).toBe('completed');
+    if (out.outcome !== 'completed') return;
+    expect(out.findings).toHaveLength(1);
+    expect(out.findings[0]).toMatchObject({ path: 'src/cart.ts', line: 10, anchored: false });
+  });
+
+  it('the baseline renderers still get the raw diff', async () => {
+    fx.deps.diff = async () => FIXTURE;
+    fx.deps.renderers = BASELINE_PROMPT.renderers;
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(scratchDiff()).toBe(FIXTURE);
+  });
+});
+
 describe('AC1: a completed run hands its findings back (and never posts)', () => {
   it('completes with the commits it reviewed, anchored flags and the run time', async () => {
     fx.setScript(async function* () {
@@ -245,6 +296,38 @@ describe('AC1: a completed run hands its findings back (and never posts)', () =>
     expect(s.message).toContain('<untrusted>');
   });
 
+  it('passes the configured effort to the session; none without it', async () => {
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000, model: 'opus', effort: 'high' }));
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(fx.starts[0]?.agent).toMatchObject({ model: 'opus', effort: 'high' });
+    expect(fx.starts[1]?.agent.effort).toBeUndefined();
+  });
+
+  it('gives the reviewer REVIEW.md and reports what it read, never the text', async () => {
+    fx.deps.houseRules = async () => ({
+      text: 'Never flag generated files.',
+      source: 'base',
+      bytes: 27,
+      truncated: false,
+      changed: false,
+    });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(fx.starts[0]?.message).toContain('<house-rules>\nNever flag generated files.\n</house-rules>');
+    expect(out).toMatchObject({
+      outcome: 'completed',
+      houseRules: { source: 'base', bytes: 27, truncated: false, changed: false },
+    });
+    expect(JSON.stringify(out)).not.toContain('Never flag generated files.');
+  });
+
+  it('runs normally without REVIEW.md', async () => {
+    fx.deps.houseRules = async () => null;
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(out.outcome).toBe('completed');
+    expect(out).not.toHaveProperty('houseRules');
+    expect(fx.starts[0]?.message).not.toContain('<house-rules>');
+  });
+
   it('builds a spec that passes the run spec schema from the looked-up commits', async () => {
     let seen: unknown;
     fx.setPrepare(async (spec) => {
@@ -265,12 +348,63 @@ describe('AC1: a completed run hands its findings back (and never posts)', () =>
 });
 
 describe('AC2: a run that hits its time limit posts nothing and reports a timeout', () => {
+  /** Resolves once the reviewer session was started: the run is past its checkout and setup steps. */
+  let started: Promise<void>;
+  beforeEach(() => {
+    // no git process before the reviewer starts: the setup steps answer at once
+    fx.deps.numstat = async () => '1\t1\tsrc/a.ts\n2\t0\tsrc/new.ts\n';
+    fx.deps.guide = async () => ({ file: null, reason: 'missing' });
+    fx.deps.houseRules = async () => null;
+    fx.deps.changedPaths = async () => ['src/a.ts', 'src/new.ts'];
+    const adapter = fx.deps.adapter;
+    const startChat = adapter.startChat?.bind(adapter);
+    started = new Promise<void>((resolve) => {
+      adapter.startChat = async (input) => {
+        const session = await (startChat as NonNullable<typeof startChat>)(input);
+        resolve();
+        return session;
+      };
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /**
+   * Runs `runPrReview` on a fake clock that moves only once the reviewer started, so however long the checkout and
+   * setup take, the whole limit is left for the reviewer. Asserts the run is not stopped one millisecond before the
+   * limit and is stopped at the limit.
+   */
+  const runToLimit = async (timeoutMs: number) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const p = runPrReview(fx.deps, payload({ timeoutMs }));
+    await started;
+    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+    expect(fx.stops).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    return p;
+  };
+
   it('a session that never ends is stopped and the run answers timeout (review phase)', async () => {
     fx.setScript(async function* () {
       yield { kind: 'delta', text: 'working' } as RuntimeEvent;
       await new Promise(() => undefined);
     });
-    const out = await runPrReview(fx.deps, payload({ timeoutMs: 50 }));
+    const out = await runToLimit(50);
+    expect(out).toMatchObject({ outcome: 'timeout', phase: 'review' });
+    expect(fx.stops).toEqual(['pr_review.timeout']);
+    expect(fx.disposed).toHaveLength(1);
+  });
+
+  it('a slow checkout does not use up the time limit of the reviewer in this test', async () => {
+    const original = fx.deps.prepare;
+    fx.setPrepare(async (spec, ctx) => {
+      await new Promise((r) => realSetTimeout(r, 500));
+      return original(spec, ctx);
+    });
+    fx.setScript(async function* () {
+      yield { kind: 'delta', text: 'working' } as RuntimeEvent;
+      await new Promise(() => undefined);
+    });
+    const out = await runToLimit(50);
     expect(out).toMatchObject({ outcome: 'timeout', phase: 'review' });
     expect(fx.stops).toEqual(['pr_review.timeout']);
     expect(fx.disposed).toHaveLength(1);
@@ -301,7 +435,7 @@ describe('AC2: a run that hits its time limit posts nothing and reports a timeou
       yield { kind: 'final', text: answer([f('src/a.ts', 2)]) } as RuntimeEvent;
       yield { kind: 'exit', code: 0 } as RuntimeEvent;
     });
-    const out = await runPrReview(fx.deps, payload({ timeoutMs: 40 }));
+    const out = await runToLimit(40);
     expect(out.outcome).toBe('timeout');
     expect('findings' in out).toBe(false);
   });
@@ -437,5 +571,71 @@ describe('a command sent again while its run is live', () => {
     // the real heads lookup has no host here: the run fails the same way for both, and no session was started twice
     expect(fx.starts.length).toBeLessThanOrEqual(1);
     expect(cmds.liveRunIds()).toEqual([]);
+  });
+});
+
+describe('intent in context: the run passes the sources and returns an assessment', () => {
+  it('a card work item, the fetched description and the guide reach the prompt; the answer becomes the assessment', async () => {
+    fx.deps.intent = async () => ({ prBody: { state: 'present', text: 'Adds the thing.' }, issue: null });
+    fx.deps.guide = async () => ({ file: 'CLAUDE.md', text: 'House rules.' });
+    fx.deps.changedPaths = async () => ['src/a.ts', 'src/new.ts'];
+    fx.setScript(async function* () {
+      yield {
+        kind: 'final',
+        text: `===REVIEW-JSON===\n${JSON.stringify({
+          summary: 's',
+          criteria: [{ id: 'C1', status: 'met', evidence: 'src/a.ts:2' }],
+          files: [{ path: 'src/a.ts', role: 'needed', reason: 'the change' }],
+          findings: [{ ...f('src/a.ts', 2), kind: 'scope' }, f('src/a.ts', 3)],
+        })}`,
+      } as RuntimeEvent;
+      yield { kind: 'exit', code: 0 } as RuntimeEvent;
+    });
+    const out = await runPrReview(
+      fx.deps,
+      payload({
+        timeoutMs: 5000,
+        workItem: {
+          source: 'card',
+          title: 'The thing',
+          description: 'Why',
+          criteria: ['It works', 'It is fast'],
+        },
+      }),
+    );
+    const msg = (fx.starts[0] as ChatStartInput).message;
+    expect(msg).toContain('Adds the thing.');
+    expect(msg).toContain('C1. It works');
+    expect(msg).toContain('House rules.');
+    expect(out.outcome).toBe('completed');
+    if (out.outcome !== 'completed') return;
+    expect(out.findings.map((x) => x.kind)).toEqual(['scope', 'defect']);
+    expect(out.assessment?.goal).toBe('criteria');
+    expect(out.assessment?.workItem).toBe('card');
+    expect(out.assessment?.criteria.map((c) => c.status)).toEqual(['met', 'unclear']);
+    expect(out.assessment?.files.map((x) => x.role)).toEqual(['needed', 'unclassified']);
+  });
+
+  it('a description fetch that fails never fails the run: the prompt says it is not available', async () => {
+    fx.deps.intent = async () => {
+      throw new Error('gh down');
+    };
+    fx.deps.guide = async () => ({ file: null, reason: 'missing' });
+    const out = await runPrReview(fx.deps, payload({ timeoutMs: 5000 }));
+    expect(out.outcome).toBe('completed');
+    const msg = (fx.starts[0] as ChatStartInput).message;
+    expect(msg).toContain('Pull request description: not available');
+    expect(msg).toContain('Linked card or issue: missing');
+  });
+
+  it('the payload description (benchmark) wins over fetching', async () => {
+    let fetched = false;
+    fx.deps.intent = async () => {
+      fetched = true;
+      return { prBody: { state: 'empty' } };
+    };
+    await runPrReview(fx.deps, payload({ timeoutMs: 5000, prBody: 'From the payload.' }));
+    expect(fetched).toBe(false);
+    expect((fx.starts[0] as ChatStartInput).message).toContain('From the payload.');
   });
 });

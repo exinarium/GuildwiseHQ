@@ -182,6 +182,11 @@ export function PostMergeUnitsPanel({
         merged commit. Merges that land during a run are folded into one more run on the newest commit. It
         waits while the computer is busy and never holds a card.
       </p>
+      {project.mergeCheck !== false && (
+        <p className="mt-2 text-sm text-muted" data-testid="post-merge-units-merge-check">
+          The merge check is on: suites it already ran before a merge are not run again here.
+        </p>
+      )}
       {!canChange && (
         <p className="mt-2 text-sm text-subtle" data-testid="post-merge-units-readonly">
           Only the project Owner and the organization's Owners and Admins can change this setting.

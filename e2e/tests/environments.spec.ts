@@ -58,7 +58,7 @@ async function openAs(browser: Browser, o: Opts = {}): Promise<Page> {
   await page.goto('/login');
   await page.getByLabel('Email').fill('admin@example.com');
   await page.getByLabel('Password').fill('password123456');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.waitForURL((u) => !u.pathname.startsWith('/login'));
   return page;
 }
@@ -521,7 +521,7 @@ test.describe('Environments: user journeys (mocked world)', () => {
     await settings.getByText('Build settings').click();
     // a place that does not take only signed runners: the step is disabled and says why
     await expect(tid(page, 'runner-release-copy')).toBeDisabled();
-    await expect(tid(page, 'runner-release-unavailable')).toContainText('Runner signing');
+    await expect(tid(page, 'runner-release-unavailable')).toContainText('Guildwise app signing');
     // each reserved name is refused with a message that names it
     for (const [i, name] of ['TAG', 'CHECKOUT', 'PATH', 'DOCKER_HOST'].entries()) {
       await tid(page, 'build-app-arg-add').click();

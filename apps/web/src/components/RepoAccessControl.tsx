@@ -15,7 +15,7 @@ import { Badge, Button, ErrorBox } from './ui.tsx';
 
 /**
  * How the workstation reaches one repository: an API token or CLI login (https) or an SSH key. "Workstation default"
- * follows the choice made per git host in Workstations, Git hosts. The owner can override it per repository; the clone's
+ * follows the choice made per git host in Settings, Code hosting. The owner can override it per repository; the clone's
  * `origin` follows on every workstation that holds one.
  */
 export function RepoAccessControl({
@@ -50,7 +50,7 @@ export function RepoAccessControl({
         {repo.accessMethod ? (
           <Badge tone="blue">chosen by you</Badge>
         ) : (
-          <span className="text-xs text-subtle">workstation default{host ? ` for ${host}` : ''}</span>
+          <span className="text-xs text-subtle">computer default{host ? ` for ${host}` : ''}</span>
         )}
         {effective === 'ssh' && check && (
           <Badge
@@ -80,7 +80,7 @@ export function RepoAccessControl({
               );
             }}
           >
-            <option value="default">Workstation default ({GIT_ACCESS_LABELS[hostDefault]})</option>
+            <option value="default">Computer default ({GIT_ACCESS_LABELS[hostDefault]})</option>
             <option value="https">{GIT_ACCESS_LABELS.https}</option>
             <option value="ssh">{GIT_ACCESS_LABELS.ssh}</option>
           </select>
@@ -93,14 +93,14 @@ export function RepoAccessControl({
       )}
       {effective === 'ssh' && !check && (
         <p className="mt-1 text-xs text-subtle">
-          SSH is not checked yet: open Workstations, Git hosts, SSH and press Check SSH.
+          SSH is not checked yet: open Settings, Code hosting, SSH and press Check SSH.
         </p>
       )}
       {needsToken && (
         <p className="mt-1 text-xs text-subtle" data-testid={`repo-access-rest-${repo.name}`}>
           SSH clones, fetches and pushes. Pull requests, branch rules and the repository list need the API
-          token or CLI login, and this workstation has none for this host: the branch is pushed and the
-          manager opens the pull request.
+          token or CLI login, and this computer has none for this host: the branch is pushed and the manager
+          opens the pull request.
         </p>
       )}
       <ErrorBox error={set.error} />

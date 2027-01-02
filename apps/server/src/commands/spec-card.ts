@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   type CreateCardRequest,
+  type DependencyKind,
+  dependencyKindOf,
   emptyFields,
   fieldCatalogue,
   graphRepoKey,
@@ -14,6 +16,7 @@ import {
   SpecCardDataSchema,
   type SpecCardSplitChild,
   type SpecCardTask,
+  splitDependsOn,
   streamId,
   workflowHasDesignStage,
   workflowSupportsInvestigationOnly,
@@ -24,6 +27,7 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { BA_TASK_AGENT_FROM, baTaskAgentEligibleSql } from '../dispatcher/ba-agent-sql.ts';
+import { cardOutsideOf } from '../runner-gateway/brief.ts';
 import { copyBacklogLinksIn } from './backlog.ts';
 import { needsRepoScoping, resolveRepo } from './card-repo.ts';
 import {
@@ -40,6 +44,7 @@ import { graphsEnabled } from './graph.ts';
 import { needsSplitBaFailedIn, needsSplitRecord } from './needs-split.ts';
 import { boardPriorityScale } from './priority-scale.ts';
 import type { ReportResult } from './shifts.ts';
+import { specReturnCount } from './spec-return.ts';
 import { vaultForProject } from './vaults.ts';
 
 /**
@@ -87,6 +92,11 @@ export async function cardMissing(db: Queryable, card: Row): Promise<string[]> {
   return wf ? missingForSpecify(wf.definition, cardView(card)) : [];
 }
 
+/**
+ * Whether the organization has a BA hired (active, not devops): the test for queueing a BA task at all. It means "hired",
+ * not "can work now": a paused BA or one whose computer is offline still counts, because the BA task dispatcher waits for
+ * it. Whether a BA can take a task now is decided there (`baTaskPass`).
+ */
 export async function hasActiveBa(db: Queryable, orgId: string): Promise<boolean> {
   return !!(await one(
     db,
@@ -151,6 +161,8 @@ export async function scopingPlan(
   if (bas.length && graphsEnabled(ctx)) {
     const graphOk = (await scopingRepos(db, card.project_id)).every((r) => r.indexed);
     let vaultOk = false;
+    // Only a reachability check: a BA that reaches any vault of the project. The shift itself reads the full set a card
+    // shift reads (`shiftVaults`: the project's own vault and, for managers, the organization vault).
     if (graphOk)
       for (const a of bas)
         if (a.user_id && (await vaultForProject(db, card.project_id, a.user_id))) {
@@ -211,17 +223,31 @@ export async function buildSpecCardTask(
   );
   if (!card) return null;
   const split = await splitMissing(db, card, await cardMissing(db, card));
+  const needsSplit = await needsSplitTaskPart(db, card);
+  // Nothing is missing and nothing to scope or split: the BA reviews a complete draft (a call from outside) and confirms it.
+  const reviewMode =
+    split.fields.length === 0 && !split.scoping && split.other.length === 0 && !needsSplit.needsSplit;
   const fields: Record<string, string> = {};
   for (const [k, v] of Object.entries((card.fields ?? {}) as Record<string, unknown>)) {
     if (typeof v === 'string') fields[k] = v;
     else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) fields[k] = v.join('\n');
   }
+  const outside = await cardOutsideOf(db, card.id, card.org_id);
   return {
     cardId: card.id,
     ref: card.ref,
     title: card.title,
     cardType: card.card_type,
     projectKey: card.project_key,
+    ...(outside
+      ? {
+          outside: {
+            label: outside.label ?? (outside.kind === 'webhook' ? 'Webhook' : 'E-mail'),
+            fields: outside.fields,
+            title: outside.title,
+          },
+        }
+      : {}),
     fields,
     missing: split.fields,
     listFields: split.lists,
@@ -229,7 +255,8 @@ export async function buildSpecCardTask(
     ...(typeof card.priority === 'number' ? { priority: card.priority } : {}),
     docsNeeded: card.docs_needed === true,
     ...(split.scoping ? { chooseRepo: true, repos: await scopingRepos(db, card.project_id), by } : {}),
-    ...(await needsSplitTaskPart(db, card)),
+    ...needsSplit,
+    ...(reviewMode ? { review: true } : {}),
   };
 }
 
@@ -272,15 +299,19 @@ const completed = (task: Row, status: 'done' | 'failed' | 'fallback' | 'cancelle
  * the CEO's: the alert is not pinned, so the CEO (when it is active and reachable) triages it and the owner sees it only
  * if the CEO cannot decide. Any other card pins the alert for the owner. Appends in `tx`.
  */
-async function needsSpecifyingItem(
+export async function needsSpecifyingItem(
   ctx: Ctx,
   tx: Tx,
   task: Row,
   card: Row,
   why: string,
   scoping = false,
+  returned = false,
 ): Promise<void> {
   const deskItemId = randomUUID();
+  const returnNote = returned
+    ? '\n\nIt came back from planning because it lacked fields the planner needs, and it already went to the BA once.'
+    : '';
   await ctx.store.append(
     [
       {
@@ -294,10 +325,10 @@ async function needsSpecifyingItem(
             title: `${card.ref} ${scoping ? 'needs a repository' : 'needs specifying'}: ${why}`.slice(0, 280),
             body: scoping
               ? `${card.ref} "${card.title}" is still a draft. Nobody could tell which of the project's repositories it touches: ${why}\n\nAdd what is missing to the card and send it to the BA again, set the repository by hand, or cancel it.`
-              : `${card.ref} "${card.title}" is still a draft. ${why}\n\nSpecify it by hand (add the missing text, then Specify), or cancel it.`,
+              : `${card.ref} "${card.title}" is still a draft. ${why}\n\nSpecify it by hand (add the missing text, then Specify), or cancel it.${returnNote}`,
             options: [],
             blocking: false,
-            pinned: !scoping,
+            pinned: !scoping && !returned,
             cardId: card.id,
             projectId: card.project_id,
             affectedCardIds: [card.id],
@@ -367,7 +398,7 @@ async function planSplit(
       problems.push(`${at}: ${err instanceof Error ? err.message : String(err)}`);
       continue;
     }
-    for (const d of child.dependsOn ?? [])
+    for (const { child: d } of splitDependsOn(child))
       if (d > i) problems.push(`${at}: dependsOn ${d} is not an earlier child (children before it: ${i})`);
     const cardType = child.cardType ?? card.card_type;
     const sameType = cardType === card.card_type;
@@ -438,6 +469,13 @@ async function planSplit(
   return problems.length ? { problems } : { plans };
 }
 
+/** The 'only the order' entries of a list of orders, for `dependencyKinds` (a missing entry is 'code'). */
+function kindsOf(orders: Array<[string, unknown]>): Record<string, DependencyKind> {
+  return Object.fromEntries(
+    orders.filter(([, k]) => dependencyKindOf(k) === 'order').map(([id]) => [id, 'order']),
+  );
+}
+
 /** Origins that mean something to the code that reads `parent_card_id`: a split child is a plain card of its parent's origin. */
 const PARENT_LINK_ORIGINS = new Set(['test_failure', 'full_suite', 'regression', 'subworkflow']);
 
@@ -455,7 +493,7 @@ export async function splitOwner(tx: Tx, card: Row): Promise<AuthSession['user']
   if (!member) {
     const po = await one(
       tx,
-      `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' LIMIT 1`,
+      `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') LIMIT 1`,
       [card.project_id],
     );
     if (po) id = po.user_id as string;
@@ -491,13 +529,23 @@ async function applySplit(
   // The parent's own prerequisites move to the children that start the work (the roots), and what waited on the parent
   // waits on the children that end it (the leaves): a cancelled card counts as landed, so without this a split would
   // start the children early and free the parent's dependents at once.
-  const parentDeps = (
-    await rows(tx, 'SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1', [card.id])
-  ).map((d) => d.depends_on_card_id as string);
+  const parentOrders = await rows(
+    tx,
+    'SELECT depends_on_card_id, kind FROM card_dependencies WHERE card_id=$1',
+    [card.id],
+  );
+  const parentDeps = parentOrders.map((d) => d.depends_on_card_id as string);
+  const parentKinds = kindsOf(parentOrders.map((d) => [d.depends_on_card_id as string, d.kind]));
   await tx.query('SAVEPOINT spec_split');
   try {
     const made: Array<{ id: string; ref: string; title: string; repo: string }> = [];
     for (const [i, plan] of planned.plans.entries()) {
+      const own = splitDependsOn(plan.child).map((d) => ({
+        id: (made[d.child - 1] as { id: string }).id,
+        kind: d.kind,
+      }));
+      // A root inherits the parent's orders with their kinds; a child that waits on earlier children has the BA's kinds.
+      const dependencyKinds = own.length ? kindsOf(own.map((d) => [d.id, d.kind])) : parentKinds;
       const made1 = await createCardIn(
         ctx,
         tx,
@@ -517,9 +565,8 @@ async function applySplit(
             : {}),
           ...(card.completion_action ? { completionAction: card.completion_action } : {}),
           ...(plan.workflowKey ? { workflowKey: plan.workflowKey } : {}),
-          dependencies: (plan.child.dependsOn ?? []).length
-            ? [...new Set(plan.child.dependsOn ?? [])].map((d) => (made[d - 1] as { id: string }).id)
-            : parentDeps,
+          dependencies: own.length ? own.map((d) => d.id) : parentDeps,
+          ...(Object.keys(dependencyKinds).length ? { dependencyKinds } : {}),
           specify: true,
         },
         {
@@ -540,11 +587,11 @@ async function applySplit(
       );
       made.push({ id: made1.cardId, ref: made1.ref, title: plan.child.title, repo: plan.child.repo });
     }
-    const dependedOn = new Set(planned.plans.flatMap((p) => p.child.dependsOn ?? []));
+    const dependedOn = new Set(planned.plans.flatMap((p) => splitDependsOn(p.child).map((d) => d.child)));
     const leaves = made.filter((_, i) => !dependedOn.has(i + 1)).map((c) => c.id);
     const downstream = await rows(
       tx,
-      `SELECT c.id, c.org_id, c.project_id FROM card_dependencies d JOIN cards c ON c.id = d.card_id
+      `SELECT c.id, c.org_id, c.project_id, d.kind FROM card_dependencies d JOIN cards c ON c.id = d.card_id
         WHERE d.depends_on_card_id=$1 AND c.status NOT IN ('done','cancelled')`,
       [card.id],
     );
@@ -552,6 +599,8 @@ async function applySplit(
       const current = (
         await rows(tx, 'SELECT depends_on_card_id FROM card_dependencies WHERE card_id=$1', [down.id])
       ).map((d) => d.depends_on_card_id as string);
+      // Each leaf takes the kind the downstream card had on the parent (a leaf it already waited on keeps its own row).
+      const leafKinds = kindsOf(leaves.filter((l) => !current.includes(l)).map((l) => [l, down.kind]));
       await ctx.store.append(
         [
           {
@@ -560,7 +609,10 @@ async function applySplit(
               type: 'CardUpdated',
               payload: {
                 cardId: down.id,
-                changes: { dependencies: [...new Set([...current.filter((d) => d !== card.id), ...leaves])] },
+                changes: {
+                  dependencies: [...new Set([...current.filter((d) => d !== card.id), ...leaves])],
+                  ...(Object.keys(leafKinds).length ? { dependencyKinds: leafKinds } : {}),
+                },
               },
             },
             actor,
@@ -670,7 +722,7 @@ export async function applySpecCardReport(
       (scoping
         ? 'the repository could not be worked out from what the card says'
         : 'the BA could not specify the card from what it says');
-    await needsSpecifyingItem(ctx, tx, task, card, why, scoping);
+    await needsSpecifyingItem(ctx, tx, task, card, why, scoping, (await specReturnCount(tx, card.id)) > 0);
     await ctx.store.append([completed(task, 'done', why)], { tx });
     return { accepted: true };
   }
@@ -720,7 +772,7 @@ export async function applySpecCardReport(
         error: `${card.ref} needs no repository from you: write its fields only`,
       };
   }
-  if (!scoping && !data.fields)
+  if (!scoping && !data.fields && !data.confirm)
     return {
       accepted: false,
       error: 'write at least one field, or report that the card cannot be specified',
@@ -732,19 +784,14 @@ export async function applySpecCardReport(
   // rejection rolls back: a repository-only report must not leave the repository set on a card that is still incomplete.
   await tx.query('SAVEPOINT spec_report');
   try {
-    await patchCardIn(
-      ctx,
-      tx,
-      owner,
-      card.id,
-      {
-        ...(data.fields ? { fields: data.fields } : {}),
-        ...(data.docsNeeded !== undefined ? { docsNeeded: data.docsNeeded } : {}),
-        ...(reportedPriority !== undefined ? { priority: reportedPriority } : {}),
-        ...(scoping && data.repo ? { repoId: await resolveRepo(tx, card.project_id, data.repo) } : {}),
-      },
-      acting,
-    );
+    const patch = {
+      ...(data.fields ? { fields: data.fields } : {}),
+      ...(data.docsNeeded !== undefined ? { docsNeeded: data.docsNeeded } : {}),
+      ...(reportedPriority !== undefined ? { priority: reportedPriority } : {}),
+      ...(scoping && data.repo ? { repoId: await resolveRepo(tx, card.project_id, data.repo) } : {}),
+    };
+    // A confirmation of a complete card changes nothing: an empty patch is not sent.
+    if (Object.keys(patch).length > 0) await patchCardIn(ctx, tx, owner, card.id, patch, acting);
   } catch (err) {
     await tx.query('ROLLBACK TO SAVEPOINT spec_report');
     return {
@@ -767,7 +814,10 @@ export async function applySpecCardReport(
   return { accepted: true };
 }
 
-/** No BA took the task in time, or it failed twice: the card stays a draft and an alert says so. */
+/**
+ * No BA could work the task for the fallback wait (none hired, all paused or offline), or it failed twice: the card stays
+ * a draft and an alert says so. A BA busy with other tasks never gets here.
+ */
 export async function runSpecCardFallback(ctx: Ctx, tx: Tx, task: Row): Promise<void> {
   const card = await one(tx, 'SELECT * FROM cards WHERE id=$1', [task.card_id]);
   if (card && card.status === 'draft' && needsSplitRecord(card)?.state === 'with_ba')
@@ -783,6 +833,7 @@ export async function runSpecCardFallback(ctx: Ctx, tx: Tx, task: Row): Promise<
         ? 'no BA or architect was available to find its repository'
         : 'no BA was available to complete it',
       scoping,
+      (await specReturnCount(tx, card.id)) > 0,
     );
   }
   await ctx.store.append([completed(task, 'fallback', 'no BA was available to complete the card')], { tx });

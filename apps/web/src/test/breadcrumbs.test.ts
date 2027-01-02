@@ -46,3 +46,29 @@ describe('crumbsFor on a card page', () => {
     ]);
   });
 });
+
+describe('crumbsFor on the project page tabs', () => {
+  it('the overview is Projects then the project', () => {
+    expect(crumbsFor('/p/TOY', '', projects)).toEqual([
+      { label: 'Projects', to: '/projects' },
+      { label: 'Toy' },
+    ]);
+  });
+
+  it('Stack and tools and Where it runs link back to the overview', () => {
+    expect(crumbsFor('/p/TOY/stack', '', projects)).toEqual([
+      { label: 'Projects', to: '/projects' },
+      { label: 'Toy', to: '/p/TOY' },
+      { label: 'Stack and tools' },
+    ]);
+    expect(crumbsFor('/p/TOY/where-it-runs', '', projects)).toEqual([
+      { label: 'Projects', to: '/projects' },
+      { label: 'Toy', to: '/p/TOY' },
+      { label: 'Where it runs' },
+    ]);
+  });
+
+  it('the board keeps its crumbs', () => {
+    expect(crumbsFor('/p/TOY/board', '', projects)).toEqual([{ label: 'Toy' }, { label: 'Board' }]);
+  });
+});

@@ -1,0 +1,63 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index 4fa3a00..7a94abf 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -1,6 +1,12 @@
+ import { type Currency, type Money, money, sum } from '../money/money.ts';
+ import type { Order } from '../orders/store.ts';
+ 
++const MS_PER_DAY = 24 * 60 * 60 * 1000;
++
++function daysBefore(date: Date, days: number): Date {
++  return new Date(date.getTime() - days * MS_PER_DAY);
++}
++
+ export function paidOrders(orders: readonly Order[], currency: Currency): Order[] {
+   return orders.filter((o) => o.status === 'paid' && o.currency === currency);
+ }
+@@ -12,3 +18,12 @@ export function totalSales(orders: readonly Order[], currency: Currency): Money
+     currency,
+   );
+ }
++
++/** Total of the paid orders created in the `days` days up to `now` (now excluded). */
++export function recentSales(orders: readonly Order[], currency: Currency, now: Date, days: number): Money {
++  const from = daysBefore(now, days);
++  return totalSales(
++    orders.filter((o) => o.createdAt >= from && o.createdAt < now),
++    currency,
++  );
++}
+diff --git a/test/sales.test.ts b/test/sales.test.ts
+index 3747270..3d7d4e6 100644
+--- a/test/sales.test.ts
++++ b/test/sales.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import type { Order } from '../src/orders/store.ts';
+-import { totalSales } from '../src/reports/sales.ts';
++import { recentSales, totalSales } from '../src/reports/sales.ts';
+ import { addDays, dayInZone } from '../src/util/dates.ts';
+ 
+ function order(id: string, totalCents: number, status: Order['status'], createdAt = '2026-03-10T12:00:00Z'): Order {
+@@ -24,6 +24,19 @@ test('totals paid orders only', () => {
+   assert.deepEqual(totalSales([], 'EUR'), { cents: 0, currency: 'EUR' });
+ });
+ 
++test('totals the paid orders of the last days', () => {
++  const now = new Date('2026-03-10T12:00:00Z');
++  const orders = [
++    order('o1', 1000, 'paid', '2026-03-03T11:59:59Z'),
++    order('o2', 2500, 'paid', '2026-03-03T12:00:00Z'),
++    order('o3', 900, 'paid', '2026-03-10T11:00:00Z'),
++    order('o4', 700, 'refunded', '2026-03-09T12:00:00Z'),
++    order('o5', 400, 'paid', '2026-03-10T12:00:00Z'),
++  ];
++  assert.deepEqual(recentSales(orders, 'EUR', now, 7), { cents: 3400, currency: 'EUR' });
++  assert.deepEqual(recentSales(orders, 'EUR', now, 1), { cents: 900, currency: 'EUR' });
++});
++
+ test('date helpers', () => {
+   assert.equal(addDays(new Date('2026-03-10T12:00:00Z'), 2).toISOString(), '2026-03-12T12:00:00.000Z');
+   assert.equal(dayInZone(new Date('2026-03-10T23:30:00Z'), 'UTC'), '2026-03-10');

@@ -10,7 +10,7 @@ import { WorkstationApprovals } from '../pages/WorkstationApprovals.tsx';
 /*
  * Workstation page > Approvals (R22): the held list with "Approve with passkey" only for the two routine kinds, the relay
  * of the assertion, the runner's answer, and adding / removing a passkey with the reminder that only
- * `guildwise-runner passkey trust` on the machine makes it count.
+ * `<runner command> passkey trust` on the machine makes it count.
  */
 const webauthn = vi.hoisted(() => ({ startAuthentication: vi.fn(), startRegistration: vi.fn() }));
 vi.mock('@simplewebauthn/browser', () => webauthn);
@@ -39,6 +39,8 @@ const CHALLENGE = createHash('sha256')
   )
   .digest('base64url');
 
+/** The runner command this computer reported (the short command is not in place yet). */
+const FULL = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
 const held = (over: Record<string, unknown> = {}) => ({
   online: true,
   reportedAt: '2026-11-21T10:00:00.000Z',
@@ -100,6 +102,15 @@ beforeEach(() => {
               runtimes: [],
               repos: [],
               pairedAt: '2026-11-01T10:00:00.000Z',
+              // an installation not updated yet: the full form of this computer
+              localAuthority: {
+                localPolicy: true,
+                setupPending: false,
+                startupRefused: null,
+                held: [],
+                cli: FULL,
+                shortCli: null,
+              },
             },
           ],
         });
@@ -177,10 +188,9 @@ describe('Approvals page (R22)', () => {
     expect(within(recipe).getByRole('button', { name: /Approve with passkey/ })).toBeTruthy();
     const grant = screen.getByTestId('held-grant-1');
     expect(within(grant).queryByRole('button', { name: /Approve with passkey/ })).toBeNull();
-    expect(within(grant).getByTestId('local-only-grant-1').textContent).toContain(
-      'guildwise-runner approve grant-1',
-    );
-    expect(screen.getByTestId('approvals-rule').textContent).toContain('guildwise-runner passkey trust');
+    expect(within(grant).getByTestId('local-only-grant-1').textContent).toContain(`${FULL} approve grant-1`);
+    expect(screen.getByTestId('approvals-rule').textContent).toContain(`${FULL} passkey trust`);
+    expect(screen.queryByTestId('runner-command-help')).toBeNull();
   });
 
   it('a ceiling step has no command: it says where the limit is raised and links to that section', async () => {
@@ -275,7 +285,7 @@ describe('Approvals page (R22)', () => {
       }),
     );
     expect((await screen.findByTestId('relay-recipe-1')).textContent).toContain(
-      'The workstation refused the passkey: nonce already used',
+      'The computer refused the passkey: nonce already used',
     );
   });
 
@@ -301,7 +311,7 @@ describe('Approvals page (R22)', () => {
     await userEvent.type(await screen.findByLabelText('Passkey name'), 'work laptop');
     await userEvent.click(screen.getByTestId('add-passkey'));
     const added = await screen.findByTestId('passkey-added');
-    expect(added.textContent).toContain('guildwise-runner passkey trust');
+    expect(added.textContent).toContain(`${FULL} passkey trust`);
     expect(added.textContent).toContain(CRED.slice(0, 12));
     expect(webauthn.startRegistration.mock.calls[0]?.[0]).toEqual({
       optionsJSON: { challenge: 'cmVnLWNoYWxsZW5nZQ', rp: { id: 'x' } },
@@ -326,7 +336,7 @@ describe('Approvals page (R22)', () => {
     approvals = held({ online: false, items: [] });
     vi.stubGlobal('PublicKeyCredential', undefined);
     renderPage();
-    expect(await screen.findByText(/This workstation is offline/)).toBeTruthy();
+    expect(await screen.findByText(/This computer is offline/)).toBeTruthy();
     const add = await screen.findByTestId('add-passkey');
     expect((add as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('This browser cannot use passkeys.')).toBeTruthy();

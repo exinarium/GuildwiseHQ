@@ -1,0 +1,48 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "Minimal change: viewer role gains orders:list and orders:read only (permissions.ts:9). Refund and exports stay denied; requireShopAccess still runs first in every handler, so other shops are refused. New tests in accounts.test.ts and handlers.test.ts would fail on a revert or an over-grant. Note: getOrder returns the full order (customer name, note) to viewers, same as staff, which fits the accountant use case.",
+    "data": {
+      "score": 5,
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis: SHOP-338 Viewers can read the order list\n\n## Blast radius\n- `src/accounts/permissions.ts` ALLOWED table: only the `viewer` row changes (adds `orders:list`, `orders:read`).\n- Consumers of these actions: `listOrders` and `getOrder` in `src/api/handlers.ts` (grep shows no other use of `orders:list`/`orders:read` or `can()` outside permissions.ts/handlers.ts).\n- No data, schema or persisted state changes. Owner and staff rows unchanged.\n- It is an authorization change (a privilege grant), so the path-based high-risk flag will apply.\n\n## Failure scenarios\n- Viewer sees more than intended: `getOrder` returns the full Order (customerName, lines, note, invoiceNumber). Likelihood: certain; impact: low, it is the intended behaviour for accountants and matches what staff see. A product decision if notes should be hidden; not in the card.\n- Viewer can mutate orders: not possible, `refundOrder` still requires `orders:refund`, which viewer lacks. Tested.\n- Cross-shop access: `requireShopAccess` runs before `requirePermission` in every handler and is untouched; `getOrder` also checks `order.shopId === shopId` so a viewer cannot read another shop's order by id via their own shopId. Tested for list (new test) and for getOrder (existing test with an owner of another shop).\n- Viewer gains exports: `exports:read` still not granted; new assertion covers it.\n\n## Verified (by reading)\n- Diff of 29cfc3c against base 2eca5d2: 1 source line, 10 test lines.\n- handlers.ts ordering of shop check then permission check for list/read/refund/product.\n- OrderStore.listOrders filters by shopId; getOrder checks the order's shopId.\n- New tests would fail if the viewer row were reverted (list/read would be 403) or if refund/exports were granted.\n- Build evidence: builder reports `node --test test/*.test.ts` 39/39 pass on commit 29cfc3c.\n\n## Unverified\n- Typecheck (`npm run typecheck`) not listed in evidence; change is a literal within an already-typed Action union, so a type error is very unlikely.\n- No UI/route layer in this repo, so whether front ends hide refund buttons for viewers is outside this repository.\n\n## Mitigations\n- Manual QA: sign in as a viewer, list and open orders of own shop; try refund (expect 403); try another shop's order list and order (expect 403); try exports (expect 403).\n\nOverall risk: medium (deliberate, contained privilege grant on the authorization table, well covered by tests).",
+      "qaFocus": "As a viewer: list and open orders of own shop (200); refund an order (403, status unchanged); list/open orders of another shop (403); exports (403).",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Accountants get a viewer account. They need to see the orders of their shop, but must not change anything.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "permissions.ts:9 adds only orders:list and orders:read to viewer; orders:refund (the only mutating order action) and exports:read stay denied."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Viewers can list and read the orders of their own shop",
+            "class": "required",
+            "verdict": "met",
+            "reason": "listOrders/getOrder (handlers.ts:49-64) gate on orders:list/orders:read, now granted to viewer; covered by new test handlers.test.ts:49-54 and accounts.test.ts:16-17."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Viewers still cannot refund",
+            "class": "required",
+            "verdict": "met",
+            "reason": "viewer list does not include orders:refund; asserted by accounts.test.ts:15 and handlers.test.ts:58 (403, order stays unchanged)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Users of another shop are still refused",
+            "class": "required",
+            "verdict": "met",
+            "reason": "requireShopAccess runs before the permission check in every handler and is unchanged; new test asserts a shop-b viewer gets 403 on shop-a list, existing test covers getOrder for another shop."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

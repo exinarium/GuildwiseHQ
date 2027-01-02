@@ -31,6 +31,8 @@ export interface Transcript {
   /** Clean text printed after the last paste was written. */
   sinceInput: string;
   inputs: number;
+  /** The process has ended: a token at the very end of the output is complete (set only in the last look). */
+  ended?: boolean;
 }
 
 export interface LoginSpec {
@@ -45,11 +47,15 @@ export interface LoginSpec {
   /** Called when the login ended: save the result and return the new status, or the reason it failed. */
   finish(r: {
     exitCode: number | null;
+    /** The signal that ended the process, when the spawner knows it. */
+    signal?: string | undefined;
     transcript: Transcript;
     secrets: string[];
   }): Promise<IntegrationStatus | { error: string }>;
   /** Command line for "use the terminal" in a failure message. */
   terminalHint: string;
+  /** Runs once the process has ended (any outcome: done, failed, cancelled, expired), before `finish`. Never throws. */
+  afterExit?(): Promise<void>;
 }
 
 export const SESSION_LIMIT_MS = 10 * 60_000;
@@ -66,6 +72,8 @@ const isStatus = (r: IntegrationStatus | { error: string }): r is IntegrationSta
 export class LoginSession {
   state: IntegrationSessionState = 'starting';
   private proc: LoginProcess | undefined;
+  /** The process's end, after `afterExit` ran. */
+  private done: Promise<number> | undefined;
   private prompt: IntegrationPrompt | undefined;
   private error: string | undefined;
   private status: IntegrationStatus | undefined;
@@ -110,15 +118,20 @@ export class LoginSession {
         timeoutMs: (this.opts.limitMs ?? SESSION_LIMIT_MS) + 5000,
       });
     } catch {
+      void this.after();
       return void this.fail(`The sign-in could not start. Use the terminal: ${this.spec.terminalHint}`);
     }
+    this.done = this.proc.done.then(async (code) => {
+      await this.after();
+      return code;
+    });
     this.timer = setTimeout(
       () => this.end('expired', 'The sign-in took too long. Start it again.'),
       this.opts.limitMs ?? SESSION_LIMIT_MS,
     );
     this.timer.unref();
     this.proc.onOutput(() => this.onOutput());
-    void this.proc.done.then((code) => void this.onExit(code));
+    void this.done.then((code) => void this.onExit(code));
     this.onOutput();
   }
 
@@ -169,7 +182,15 @@ export class LoginSession {
     }, this.opts.settleMs ?? 3000);
     settle.unref();
     void this.proc?.done.then(() => clearTimeout(settle));
-    void this.proc?.done.then((code) => void this.complete(code));
+    void this.done?.then((code) => void this.complete(code));
+  }
+
+  private async after(): Promise<void> {
+    try {
+      await this.spec.afterExit?.();
+    } catch {
+      // the spec's own step logs what it could not do
+    }
   }
 
   private async onExit(code: number): Promise<void> {
@@ -181,18 +202,24 @@ export class LoginSession {
   private async complete(code: number | null): Promise<void> {
     if (this.settled) return;
     this.state = 'completing';
-    const t = this.transcript();
+    const t: Transcript = { ...this.transcript(), ended: true };
     // the token may have been printed after the first look: parse once more
     let secrets = this.secrets;
     try {
-      const again = this.spec.parse(this.transcript());
+      const again = this.spec.parse(t);
       secrets = [...new Set([...secrets, ...(again.secrets ?? [])])];
       if (again.failed && code !== 0) return void this.fail(again.failed);
     } catch {
       // keep what was found
     }
     try {
-      const res = await this.spec.finish({ exitCode: code, transcript: t, secrets });
+      const signal = this.proc?.signal?.();
+      const res = await this.spec.finish({
+        exitCode: code,
+        ...(signal ? { signal } : {}),
+        transcript: t,
+        secrets,
+      });
       if (isStatus(res)) {
         this.status = res;
         this.end('connected');

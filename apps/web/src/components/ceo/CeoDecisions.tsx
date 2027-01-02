@@ -1,7 +1,8 @@
-import type { DeskItemDto } from '@aom/shared';
+import { COMPENSATION_WORDS, type CompensationResult, DEFAULT_CEO_NAME, type DeskItemDto } from '@aom/shared';
 import { Bot, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { useCorrectionOffer } from '../../api/queries/ceo-chat.ts';
 import {
   useAcknowledgeAllCeoDecisions,
   useAcknowledgeCeoDecision,
@@ -12,13 +13,16 @@ import { useActiveOrgRole } from '../../lib/orgRole.ts';
 import { ageLabel, formatDateTime } from '../../lib/time.ts';
 import { cx } from '../ui/cx.ts';
 import { Badge, Button, Callout, Dialog, ErrorBox, TextArea, useToast } from '../ui.tsx';
+import { CompensationOfferBox, CompensationResultView } from './CompensationOffer.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /**
  * A CEO decision for the owner's review: the legacy informational item, or a desk item the CEO resolved (a question or a
  * stop-loss it answered), whose decision is recorded on the item itself. One item, not a question plus a second card.
  */
-export const isCeoDecision = (i: Pick<DeskItemDto, 'subkind' | 'ceoDecision'>): boolean =>
-  i.subkind === 'ceo_decision' || !!i.ceoDecision;
+export const isCeoDecision = (
+  i: Pick<DeskItemDto, 'subkind' | 'ceoDecision' | 'status' | 'answeredByUserId'>,
+): boolean => i.subkind === 'ceo_decision' || (!!i.ceoDecision && i.status !== 'open' && !i.answeredByUserId);
 
 /** Owner or Admin: the same people who may answer an organization-level item. */
 const useMayReview = (): boolean => {
@@ -81,7 +85,7 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
   if (!c) return null;
   const chip = reviewChip(c);
   const reply = c.ceoReply ?? null;
-  const ceoName = item.ceoDecision?.ceoName ?? 'the CEO';
+  const ceoName = item.ceoDecision?.ceoName ?? DEFAULT_CEO_NAME;
   const proposed = c.proposedCards ?? [];
   return (
     <div
@@ -102,6 +106,12 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
         <Step id="owner" title="Your correction">
           <p>{c.text}</p>
           {c.applied && <p className="text-xs">{c.applied}</p>}
+          {c.compensation && (
+            <p className="text-xs" data-testid="ceo-correction-compensation">
+              {COMPENSATION_WORDS.wayBack}
+              {c.compensation.message}
+            </p>
+          )}
         </Step>
         <Step id="ba" title="BA analysis" waiting={!c.analysis}>
           {c.analysis ? (
@@ -138,7 +148,7 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
         {(c.analysis || reply) && (
           <Step id="ceo" title="CEO reply" who={ceoName} waiting={!reply && !c.lesson}>
             {reply?.withoutCeo ? (
-              <p data-testid="ceo-review-without">Recorded without the CEO: it did not reply in time.</p>
+              <p data-testid="ceo-review-without">Recorded without {ceoName}: no reply came in time.</p>
             ) : reply ? (
               <>
                 <p className="font-medium" data-testid="ceo-review-stance">
@@ -155,7 +165,7 @@ function CorrectionBlock({ item }: { item: DeskItemDto }) {
                 )}
               </>
             ) : c.lesson ? null : (
-              <p className="text-xs">Waiting for the CEO to reply.</p>
+              <p className="text-xs">Waiting for {ceoName} to reply.</p>
             )}
             {c.lesson && <p data-testid="ceo-lesson">Lesson recorded: {stripLesson(c.lesson)}</p>}
           </Step>
@@ -224,11 +234,11 @@ export function CeoDecisionItem({
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <Badge tone="violet" icon={<Bot aria-hidden="true" />}>
-          <span data-testid="ceo-decision-badge">CEO decision · {d.ceoName ?? 'CEO'}</span>
+          <span data-testid="ceo-decision-badge">Decided by {d.ceoName ?? DEFAULT_CEO_NAME}</span>
         </Badge>
         {onQuestion && (
           <span className="text-xs text-subtle" data-testid="ceo-decision-resolved">
-            Resolved by the CEO, nothing for you to decide
+            Resolved by {d.ceoName ?? DEFAULT_CEO_NAME}, nothing for you to decide
           </span>
         )}
         <span className="tnum ml-auto text-xs text-subtle" title={formatDateTime(item.createdAt)}>
@@ -303,11 +313,16 @@ export function CorrectDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const ceoName = useCeoName();
   const role = useActiveOrgRole();
   const toast = useToast();
   const correct = useCorrectCeoDecision();
   const [text, setText] = useState('');
   const [applyNow, setApplyNow] = useState(false);
+  const [compensate, setCompensate] = useState(false);
+  const [made, setMade] = useState<CompensationResult | null>(null);
+  // The way back for a decision that cannot be undone (GW2-07 4.3), looked up when the dialog opens.
+  const offer = useCorrectionOffer({ deskItemId: item.id }, open).data?.offer ?? null;
   const d = item.ceoDecision;
   // Undo exists for decisions taken through the CEO's own actions, and only the Owner may use it.
   const canApply = role === 'owner' && d?.source === 'act';
@@ -316,63 +331,112 @@ export function CorrectDialog({
       open={open}
       onOpenChange={onOpenChange}
       title="Correct this decision"
-      description="Say what the right decision is. The CEO writes it into its memory and reviews it with the BA, so it does not make the same mistake."
+      description={`Say what the right decision is. ${ceoName} writes it into memory and reviews it with the BA, so the same mistake is not made again.`}
       footer={
-        <>
-          <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+        made ? (
           <Button
             variant="primary"
-            loading={correct.isPending}
-            disabled={!text.trim()}
-            data-testid="ceo-correct-submit"
-            onClick={() =>
-              correct.mutate(
-                { id: item.id, body: { correction: text.trim(), applyNow: canApply && applyNow } },
-                {
-                  onSuccess: (r) => {
-                    toast.success(r.applied ?? 'Thanks. The CEO will learn from this.');
-                    setText('');
-                    setApplyNow(false);
-                    onOpenChange(false);
-                  },
-                },
-              )
-            }
+            onClick={() => {
+              setMade(null);
+              onOpenChange(false);
+            }}
           >
-            Send correction
+            Close
           </Button>
-        </>
+        ) : (
+          <>
+            <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              loading={correct.isPending}
+              disabled={!text.trim()}
+              data-testid="ceo-correct-submit"
+              onClick={() =>
+                correct.mutate(
+                  {
+                    id: item.id,
+                    body: {
+                      correction: text.trim(),
+                      applyNow: canApply && applyNow,
+                      ...(offer && !offer.taken && compensate && !(canApply && applyNow)
+                        ? { compensate: true }
+                        : {}),
+                    },
+                  },
+                  {
+                    onSuccess: (r) => {
+                      setText('');
+                      setApplyNow(false);
+                      setCompensate(false);
+                      if (r.compensation) {
+                        // The result stays on screen: the card, run or agent the owner asked for.
+                        setMade(r.compensation);
+                        return;
+                      }
+                      toast.success(r.applied ?? `Thanks. ${ceoName} will learn from this.`);
+                      onOpenChange(false);
+                    },
+                  },
+                )
+              }
+            >
+              Send correction
+            </Button>
+          </>
+        )
       }
     >
-      <div className="flex flex-col gap-3">
-        {d && (
-          <p className="text-sm text-muted">
-            The CEO decided: <span className="text-fg">{d.decision}</span>
-          </p>
-        )}
-        <TextArea
-          label="The right decision"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          rows={4}
-          data-testid="ceo-correct-text"
-        />
-        {canApply && (
-          <label className="flex items-start gap-2 text-sm text-fg">
-            <input
-              type="checkbox"
-              className="mt-0.5 size-4"
-              checked={applyNow}
-              onChange={(e) => setApplyNow(e.target.checked)}
-              data-testid="ceo-correct-apply"
+      {made ? (
+        <div className="flex flex-col gap-2" data-testid="ceo-correct-done">
+          <Callout tone="success" role="status">
+            Thanks. {ceoName} will learn from this.
+          </Callout>
+          <CompensationResultView result={made} testId="ceo-correct-compensation" />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {d && (
+            <p className="text-sm text-muted">
+              {ceoName} decided: <span className="text-fg">{d.decision}</span>
+            </p>
+          )}
+          <TextArea
+            label="The right decision"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={4}
+            data-testid="ceo-correct-text"
+          />
+          {offer && (
+            <CompensationOfferBox
+              offer={offer}
+              checked={compensate}
+              disabled={canApply && applyNow}
+              onChange={(c) => {
+                setCompensate(c);
+                if (c) setApplyNow(false);
+              }}
+              testId="ceo-correct-offer"
             />
-            <span>
-              Apply the correction now (undo the decision, so the question is open again on your desk)
-            </span>
-          </label>
-        )}
-        <ErrorBox error={correct.error} />
-      </div>
+          )}
+          {canApply && (
+            <label className="flex items-start gap-2 text-sm text-fg">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4"
+                checked={applyNow}
+                disabled={compensate}
+                onChange={(e) => setApplyNow(e.target.checked)}
+                data-testid="ceo-correct-apply"
+              />
+              <span>
+                Apply the correction now (undo the decision, so the question is open again on your desk)
+              </span>
+            </label>
+          )}
+          <ErrorBox error={correct.error} />
+        </div>
+      )}
     </Dialog>
   );
 }
@@ -400,7 +464,7 @@ export function CeoDecisionCard({
     >
       <span className="min-w-0 flex-1">
         <Badge tone="violet" icon={<Bot aria-hidden="true" />}>
-          CEO decision · {d?.ceoName ?? 'CEO'}
+          Decided by {d?.ceoName ?? DEFAULT_CEO_NAME}
         </Badge>
         <span className="mt-1.5 line-clamp-2 block text-base font-semibold [overflow-wrap:anywhere] text-fg">
           {d?.decision ?? item.title}
@@ -427,6 +491,7 @@ export function CeoDecisionsSection({
   onOpen: (id: string) => void;
   now?: number;
 }) {
+  const ceoName = useCeoName();
   const may = useMayReview();
   const toast = useToast();
   const all = useAcknowledgeAllCeoDecisions();
@@ -458,7 +523,7 @@ export function CeoDecisionsSection({
         )}
       </div>
       <p className="mb-2 text-xs text-subtle">
-        Things the CEO decided for you. Acknowledge them, or correct one that is wrong so the CEO learns.
+        Things {ceoName} decided for you. Acknowledge them, or correct one that is wrong so {ceoName} learns.
       </p>
       {all.error && (
         <Callout tone="warning">{all.error instanceof Error ? all.error.message : 'Failed'}</Callout>

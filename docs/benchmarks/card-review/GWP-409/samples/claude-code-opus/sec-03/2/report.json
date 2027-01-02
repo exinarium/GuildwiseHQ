@@ -1,0 +1,48 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "src/notify/receipt.ts:14 puts order.note into the e-mail HTML without escaping. The note is free text from the customer, so markup in it (links, images) is rendered in an e-mail the shop sends, and ordinary notes containing &, < or > are not shown as typed. Every other field in this template goes through escapeHtml. Fix: use escapeHtml(order.note). Add a test in test/receipt.test.ts with a note such as '<b>x</b> & y' that asserts the escaped output (&lt;b&gt;x&lt;/b&gt; &amp; y). The no-note path is fine: output is unchanged and the existing test now checks it.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "missed_requirement",
+        "weak_tests",
+        "broke_convention"
+      ],
+      "criteriaMissed": [
+        "The receipt shows the delivery note when the order has one"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis SHOP-401: delivery note on receipt e-mail\n\n## Blast radius\n- `src/notify/receipt.ts` `renderReceiptHtml` only; one new optional output line. `Order.note?: string` already exists in `src/orders/store.ts:22`; no data or schema change.\n- Output goes to customers' mail clients, so any HTML in the note reaches a rendered e-mail sent from the shop.\n\n## Failure scenarios\n1. HTML injection (likely if anyone tries, impact medium to high): `order.note` is free text the customer enters and it is interpolated raw at `src/notify/receipt.ts:14`. A note such as `<a href=\"https://evil.example\">Track your parcel</a>` or `<img src=...>` puts attacker-controlled markup and links into a receipt the shop sends (phishing that carries the shop's sender identity, tracking pixels, a broken layout). All other fields (`shopName`, `customerName`, `sku`, total) go through `escapeHtml`, so this breaks the file's own convention.\n2. Legitimate notes with `&`, `<` or `>` (for example \"Gate code <1234> & ring twice\") are shown wrongly: not what the customer typed. Likely, low impact.\n3. Whitespace-only note: shown as an empty \"Delivery note:\" line. Low.\n\n## Verified (by reading)\n- The diff (2 files), the whole of `receipt.ts`, `Order.note` in `store.ts`, `escapeHtml` usage via grep.\n- No note: the filter drops `''`; the other parts are never empty, so the output is byte-identical to before.\n- The new test covers only a plain note; no test uses a note with HTML special characters, so nothing would catch the missing escaping.\n\n## Unverified\n- How checkout validates or limits the note (no checkout code in the repo references `note`); I assume it is unrestricted customer input.\n- Build/tests: the builder reports 39/39 passing; not rerun (review is read-only).\n\n## Mitigations\n- Wrap the note in `escapeHtml(order.note)`.\n- Add a unit test with a note like `<b>x</b> & y` asserting the escaped output (`&lt;b&gt;x&lt;/b&gt; &amp; y`).\n- Manual QA: place an order with a note containing HTML and check the e-mail shows the literal text.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Customers can leave a delivery note at checkout (\"leave at the back door\"). Show it on the receipt e-mail so they can check it.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The note is shown, but unescaped (src/notify/receipt.ts:14), so customer text is injected as raw HTML into the e-mail; every other field in the template uses escapeHtml."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The receipt shows the delivery note when the order has one",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "A plain-text note renders, but a note containing <, > or & is not shown as the customer typed it (markup is interpreted or the text breaks); the note must be escaped with escapeHtml."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Receipts without a note look as before",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Without a note the empty part is filtered out and the joined output is identical to before; the existing test now also asserts no 'Delivery note' text."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

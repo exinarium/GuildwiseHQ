@@ -450,6 +450,8 @@ export interface Answers {
   ownScript?: OwnScriptAnswers;
   /** Copy the signed runner release into the build context (a place that takes only signed runners; built on this computer). */
   runnerRelease?: { on: boolean; dest: string };
+  /** This computer: the other services started when they are not running. Absent: every service outside a profile. */
+  companions?: string[];
 }
 
 /**
@@ -469,7 +471,7 @@ export function releaseCopyUnavailable(
   if (a.hosting === 'ssh' && a.method === 'build_on_server')
     return 'The release is copied into the build on this computer: choose Build here and copy it.';
   if (!signedRunner)
-    return `Available for a place that takes only signed runners: turn on Runner signing for ${a.targetName || 'this place'} under Places.`;
+    return `Available for a place that takes only a signed Guildwise app: turn on Guildwise app signing for ${a.targetName || 'this place'} under Places.`;
   return null;
 }
 
@@ -485,6 +487,16 @@ function withReleaseCopy(env: SetupEnv, a: Answers, signedRunner: boolean): Setu
       { kind: 'copy_runner_release', dest: a.runnerRelease.dest.trim() || DEFAULT_RELEASE_DEST },
       ...env.steps,
     ],
+  };
+}
+
+/** This computer: record the chosen companion services on the restart step (absent: the default stays). */
+function withCompanions(env: SetupEnv, a: Answers): SetupEnv {
+  if (!a.companions || a.hosting !== 'this_computer') return env;
+  const companions = a.companions;
+  return {
+    ...env,
+    steps: env.steps.map((s) => (s.kind === 'compose_up_local' ? { ...s, companions } : s)),
   };
 }
 
@@ -748,7 +760,7 @@ export function buildEnv(a: Answers, homeDir?: string, opts: { signedRunner?: bo
   const shaped =
     a.updateBy === 'own' && a.ownScript && a.hosting === 'this_computer'
       ? withOwnScript(env, a.ownScript)
-      : withReleaseCopy(withBuildSettings(env, a), a, opts.signedRunner === true);
+      : withReleaseCopy(withCompanions(withBuildSettings(env, a), a), a, opts.signedRunner === true);
   return {
     ...shaped,
     ...(a.role !== 'test' || (env as { role?: string }).role ? { role: a.role } : { role: a.role }),
@@ -919,6 +931,10 @@ export function answersFromEnv(env: SetupEnv, target: { production: boolean }): 
     ...(() => {
       const s = env.steps.find((x) => x.kind === 'copy_runner_release');
       return s?.kind === 'copy_runner_release' ? { runnerRelease: { on: true, dest: s.dest } } : {};
+    })(),
+    ...(() => {
+      const s = env.steps.find((x) => x.kind === 'compose_up_local');
+      return s?.kind === 'compose_up_local' && s.companions ? { companions: s.companions } : {};
     })(),
     ...(env.app.build ? { appBuild: buildAnswersOf(env.app.build) } : {}),
     ...(env.app.alsoRebuild

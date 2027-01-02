@@ -103,7 +103,7 @@ describe('PublishPanel', () => {
       }),
       false,
     );
-    expect(screen.getByTestId('warning-destination_offline')).toHaveTextContent(/workstation .* offline/);
+    expect(screen.getByTestId('warning-destination_offline')).toHaveTextContent(/computer .* offline/);
     expect(screen.getByTestId('warning-unsupported_file_types')).toBeInTheDocument();
     expect(screen.queryByTestId('unpublish-form')).toBeNull();
     expect(screen.queryByTestId('reset-link')).toBeNull();

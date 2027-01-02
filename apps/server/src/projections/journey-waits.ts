@@ -75,14 +75,14 @@ export const journeyWaitProjectors: Record<string, Projector> = {
       p.via === 'desk'
         ? 'Link shown on the desk'
         : p.via === 'offline_email'
-          ? 'Secure link emailed (runner back online)'
+          ? 'Secure link emailed (Guildwise app back online)'
           : 'Link passed to a webhook step',
     );
   },
 
   JourneyWaitOfflinePending: async (tx, e) => {
     const p = ev<'JourneyWaitOfflinePending'>(e).payload;
-    await note(tx, p.waitId, p.attemptedAt, 'offline_pending', 'Documents pending, runner offline');
+    await note(tx, p.waitId, p.attemptedAt, 'offline_pending', 'Documents pending, computer offline');
   },
 
   JourneyWaitTimedOut: async (tx, e) => {
@@ -260,6 +260,105 @@ export const journeyWaitProjectors: Record<string, Projector> = {
     );
   },
 
+  // Send a message steps: one row per message. Each update applies only from the states it can follow, so a replay or a
+  // second event changes nothing.
+  JourneyMessageCreated: async (tx, e) => {
+    const p = ev<'JourneyMessageCreated'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO journey_messages (id, org_id, project_id, journey_id, instance_id, visit, step_id, idem_key, mode, status,
+         fail_reason, masked_to, desk_item_id, next_attempt_at, finished_at, created_at, updated_at)
+       SELECT $1, i.org_id, i.project_id, $3, i.id, $4, $5, $6, $7, $8, $9, $10, $11,
+              CASE WHEN $8 = 'queued' THEN $12::timestamptz END, CASE WHEN $8 = 'failed' THEN $12::timestamptz END, $12, $12
+         FROM journey_instances i WHERE i.id=$2
+       ON CONFLICT DO NOTHING`,
+      [
+        p.messageId,
+        p.instanceId,
+        p.journeyId,
+        p.visit,
+        p.stepId,
+        p.idemKey,
+        p.mode,
+        p.status,
+        p.failReason ?? null,
+        p.maskedTo ?? null,
+        p.deskItemId ?? null,
+        e.createdAt,
+      ],
+    );
+  },
+
+  JourneyMessageApproved: async (tx, e) => {
+    const p = ev<'JourneyMessageApproved'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE journey_messages SET status='queued', approved_by=$2, approved_at=$3, next_attempt_at=$3, updated_at=$3
+        WHERE id=$1 AND status='review'`,
+      [p.messageId, p.by, e.createdAt],
+    );
+  },
+
+  JourneyMessageStopped: async (tx, e) => {
+    const p = ev<'JourneyMessageStopped'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE journey_messages SET status='stopped', stopped_by=$2, stop_reason=$3, next_attempt_at=NULL, finished_at=$4,
+         updated_at=$4 WHERE id=$1 AND status IN ('review','queued','held')`,
+      [p.messageId, p.by ?? null, p.reason, e.createdAt],
+    );
+  },
+
+  JourneyMessageHeld: async (tx, e) => {
+    const p = ev<'JourneyMessageHeld'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE journey_messages SET status='held', hold_reason=$2, next_attempt_at=$3, updated_at=$4
+        WHERE id=$1 AND status IN ('queued','held')`,
+      [p.messageId, p.reason, p.until, e.createdAt],
+    );
+  },
+
+  JourneyMessageClaimed: async (tx, e) => {
+    const p = ev<'JourneyMessageClaimed'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE journey_messages SET status='sending', tries=$2, claimed_at=COALESCE(claimed_at, $3::timestamptz),
+         hold_reason=NULL, next_attempt_at=NULL, updated_at=$3 WHERE id=$1 AND status IN ('queued','held')`,
+      [p.messageId, p.try, p.at],
+    );
+  },
+
+  JourneyMessageRetry: async (tx, e) => {
+    const p = ev<'JourneyMessageRetry'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE journey_messages SET status='queued', next_attempt_at=$2, smtp_code=COALESCE($3, smtp_code), updated_at=$4
+        WHERE id=$1 AND status='sending'`,
+      [p.messageId, p.nextAttemptAt, p.smtpCode ?? null, e.createdAt],
+    );
+  },
+
+  JourneyMessageSent: async (tx, e) => {
+    const p = ev<'JourneyMessageSent'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE journey_messages SET status=$2, smtp_code=$3, smtp_status=$4, finished_at=$5, updated_at=$5
+        WHERE id=$1 AND status='sending'`,
+      [p.messageId, p.result, p.smtpCode ?? null, p.smtpStatus ?? null, e.createdAt],
+    );
+  },
+
+  JourneyMessageFailed: async (tx, e) => {
+    const p = ev<'JourneyMessageFailed'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE journey_messages SET status='failed', fail_reason=$2, next_attempt_at=NULL, finished_at=$3, updated_at=$3
+        WHERE id=$1 AND status IN ('review','queued','held')`,
+      [p.messageId, p.reason, e.createdAt],
+    );
+  },
+
   JourneyHookTriggerCreated: async (tx, e) => {
     const p = ev<'JourneyHookTriggerCreated'>(e).payload;
     await exec(
@@ -307,6 +406,32 @@ export const journeyWaitProjectors: Record<string, Projector> = {
       tx,
       `UPDATE journey_hook_triggers SET token_hash=$2, secret_enc=$3, rotated_at=$4 WHERE id=$1`,
       [p.triggerId, p.tokenHash, p.secretEnc, e.createdAt],
+    );
+  },
+
+  /** The "Opened" list of a run (docs/investigations/APP-5, 4.4): ids, action and outcome only. */
+  FormSubmissionOpened: async (tx, e) => {
+    const p = ev<'FormSubmissionOpened'>(e).payload;
+    await exec(
+      tx,
+      `INSERT INTO form_submission_openings (event_seq, org_id, instance_id, submission_id, actor_kind, actor_id,
+         shift_id, wait_id, action, outcome, file_id, field_id, at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`,
+      [
+        e.seq.toString(),
+        e.scope.orgId,
+        p.instanceId,
+        p.submissionId,
+        e.actor.kind,
+        String(e.actor.id ?? ''),
+        p.shiftId ?? null,
+        p.waitId ?? null,
+        p.action,
+        p.outcome,
+        p.fileId ?? null,
+        p.fieldId ?? null,
+        e.createdAt,
+      ],
     );
   },
 

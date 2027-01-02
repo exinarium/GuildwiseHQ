@@ -29,6 +29,7 @@ import {
 } from '../src/delegate/delegate.ts';
 import type { ShiftIpcHandler } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { agentTmpDir, agentTmpHeld, holdAgentTmp } from '../src/sandbox/sandbox.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -40,6 +41,8 @@ interface ScriptOpts {
   reply?: string;
   usage?: Usage;
   exitCode?: number;
+  /** The exit event to end on instead of the one `exitCode` builds (a lapsed sign-in, the usage limit). */
+  exit?: RuntimeEvent;
   hang?: boolean;
   /** Tool calls streamed before the reply (a looping CLI agent), then it hangs until stopped. */
   toolCalls?: number;
@@ -88,7 +91,8 @@ function scripted(o: ScriptOpts = {}): RuntimeAdapter & {
         yield { kind: 'usage', usage: o.usage ?? USAGE };
         yield { kind: 'final', text: o.reply ?? 'delegate says hi' };
         trace.push(`end:${name}`);
-        yield o.exitCode ? { kind: 'exit', code: o.exitCode, error: 'boom' } : { kind: 'exit', code: 0 };
+        yield o.exit ??
+          (o.exitCode ? { kind: 'exit', code: o.exitCode, error: 'boom' } : { kind: 'exit', code: 0 });
       },
       async stop() {
         release();
@@ -527,6 +531,28 @@ describe('aom delegate on the runner', () => {
     expect(r.error).toBe('boom');
     const cost = s.calls.find((c) => c.method === 'delegate.cost');
     expect(cost?.params).toMatchObject({ outcome: 'failed', summary: 'boom' });
+  });
+
+  it.each([
+    [
+      'an expired sign-in',
+      { kind: 'exit', code: 1, authFailed: true } as RuntimeEvent,
+      'the Claude sign-in on this computer has expired (sign in again under Settings > AI accounts, on that computer)',
+    ],
+    [
+      'the usage limit',
+      { kind: 'exit', code: 1, usageLimit: { until: '2026-12-30T18:00:00Z' } } as RuntimeEvent,
+      'the Claude usage limit on this computer has been reached',
+    ],
+    ['an exit without a text', { kind: 'exit', code: 2 } as RuntimeEvent, 'Mock exited with code 2'],
+  ])('books a delegate that failed on %s with a summary in plain words', async (_what, exit, text) => {
+    const s = setup([scripted({ exit })]);
+    const r = await run(s, { target: 'security', task: 'x' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe(text);
+    const cost = s.calls.find((c) => c.method === 'delegate.cost');
+    expect(cost?.params).toMatchObject({ outcome: 'failed', summary: text });
+    expect(String(cost?.params.summary)).not.toMatch(/workstation|machine|runtime/);
   });
 
   it("passes the server's refusal on and starts nothing", async () => {
@@ -1455,5 +1481,58 @@ describe('the commit identity of a child', () => {
     expect((await run(s, { target: 'pk:coder', task: 'x' }, { ...base, identity: BOT })).ok).toBe(true);
     expect(configs).toHaveLength(2);
     for (const c of configs) expect(c).not.toContain(BOT.name);
+  });
+});
+
+describe("a delegate holds its caller agent's TMPDIR while it runs", () => {
+  /** Records, when the child starts, whether the caller agent's TMPDIR is held. */
+  const watching = (o: ScriptOpts, agentTmp: () => string) => {
+    const a = scripted(o);
+    const seen: boolean[] = [];
+    const startChat = a.startChat?.bind(a);
+    a.startChat = async (input: ChatStartInput) => {
+      seen.push(agentTmpHeld(agentTmp()));
+      const session = await startChat?.(input);
+      if (!session) throw new Error('no chat session');
+      return session;
+    };
+    return { a, seen };
+  };
+
+  it.each([
+    ['ends normally', {}, {}],
+    ['fails', { exitCode: 3 }, {}],
+    ['times out', { hang: true }, { timeoutMs: 80 }],
+  ] as const)('held during the run, released when it %s', async (_n, script, over) => {
+    let agentTmp = '';
+    const { a, seen } = watching(script, () => agentTmp);
+    const s = setup([a], over);
+    agentTmp = agentTmpDir(s.paths, 'caller-agent');
+    expect(agentTmpHeld(agentTmp)).toBe(false);
+    await run(s, { target: 'security', task: 'x' }, { ...CALLER, agentTmp });
+    expect(seen).toEqual([true]);
+    expect(agentTmpHeld(agentTmp)).toBe(false);
+  });
+
+  it('keeps a hold the caller still has', async () => {
+    let agentTmp = '';
+    const { a } = watching({}, () => agentTmp);
+    const s = setup([a]);
+    agentTmp = agentTmpDir(s.paths, 'caller-agent');
+    const release = holdAgentTmp({ tmp: agentTmp });
+    try {
+      await run(s, { target: 'security', task: 'x' }, { ...CALLER, agentTmp });
+      expect(agentTmpHeld(agentTmp)).toBe(true);
+    } finally {
+      release();
+    }
+    expect(agentTmpHeld(agentTmp)).toBe(false);
+  });
+
+  it('without agentTmp nothing of the caller is held', async () => {
+    const s = setup([scripted()]);
+    const agentTmp = agentTmpDir(s.paths, 'caller-agent');
+    await run(s, { target: 'security', task: 'x' });
+    expect(agentTmpHeld(agentTmp)).toBe(false);
   });
 });

@@ -227,7 +227,7 @@ describe('hire dialog with a draft', () => {
     expect(screen.queryByRole('combobox', { name: 'Role' })).toBeNull();
     await waitFor(() => expect(screen.getByLabelText('Name')).toHaveValue('Penny'));
     expect(screen.getByLabelText('Skills')).toHaveValue('interview-techniques');
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Workstation' })).toHaveValue(WS));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Computer' })).toHaveValue(WS));
     await user.click(screen.getByRole('button', { name: 'Hire' }));
     await waitFor(() => expect(sent().some((c) => c.url === '/api/agents/hire-from-draft')).toBe(true));
     const body = sent().find((c) => c.url === '/api/agents/hire-from-draft')?.body;

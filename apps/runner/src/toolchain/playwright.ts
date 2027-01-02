@@ -208,7 +208,7 @@ export function chromiumRequestFor(params: Params, platform: Platform, arch: str
       : {
           kind: 'skip',
           message:
-            "no Playwright version applies: no E2E suite pins one and the runner's own playwright-core version is unknown",
+            "no Playwright version applies: no E2E suite pins one and the Guildwise app's own playwright-core version is unknown",
         };
   const b = chromiumBuildFor(version, platform, arch);
   if (b.ok) return { kind: 'build', version, build: b };
@@ -229,7 +229,7 @@ export function chromiumBuildFor(version: string, platform: Platform, arch: stri
     return {
       ok: false,
       reason: 'version',
-      message: `Playwright ${version} uses a Chromium build this runner version has no checksum for: update the runner, or keep @playwright/test at a version this runner knows (${known})`,
+      message: `Playwright ${version} uses a Chromium build this Guildwise app version has no checksum for: update the Guildwise app, or keep @playwright/test at a version this Guildwise app knows (${known})`,
     };
   }
   const file = build.files[key];
@@ -285,7 +285,13 @@ export function completeChromiumMarkers(browsersPath: string, revision: string):
 }
 
 export type RunnerChromiumStatus =
-  | { supported: false; reason: string }
+  | {
+      supported: false;
+      /** version: no verified Chromium for the bundled Playwright; platform: none for this computer. */
+      cause: 'version' | 'platform';
+      /** Internal, for the runner log only (never shown to a person). */
+      reason: string;
+    }
   | {
       supported: true;
       version: string;
@@ -305,9 +311,21 @@ export function runnerChromiumStatus(
   o: { root?: string; platform?: Platform; arch?: string; version?: string | null } = {},
 ): RunnerChromiumStatus {
   const version = o.version === undefined ? runnerPlaywrightVersion() : o.version;
-  if (!version) return { supported: false, reason: "the runner's playwright-core version is unknown" };
+  if (!version)
+    return {
+      supported: false,
+      cause: 'version',
+      reason: "the Guildwise app's playwright-core version is unknown",
+    };
   const b = chromiumBuildFor(version, o.platform ?? (process.platform as Platform), o.arch ?? process.arch);
-  if (!b.ok) return { supported: false, reason: b.message };
+  if (!b.ok)
+    return b.reason === 'platform'
+      ? { supported: false, cause: 'platform', reason: b.message }
+      : {
+          supported: false,
+          cause: 'version',
+          reason: `playwright-core ${version} has no pinned Chromium build in this Guildwise app version`,
+        };
   const browsersPath = playwrightBrowsersPath(o.root);
   return {
     supported: true,

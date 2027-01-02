@@ -1,0 +1,15 @@
+I sent SHOP-727 back for changes (score 2/5, medium risk). Both acceptance criteria are met, but the change breaks the cart.
+
+**The endpoint itself is right:**
+- `getProduct` now answers 404 with `No product with SKU NOPE-1` for an unknown SKU, and a new test in `test/handlers.test.ts:56-60` checks the exact status and message.
+- Known SKUs still answer 200; the existing "reads a product" test is unchanged.
+
+**The problem:** the builder made `Catalog.findBySku` (`src/catalog/products.ts:24-28`) throw an error when a SKU is missing, where it used to return "nothing". The cart code depends on the old behaviour:
+- **Adding an unknown SKU to a cart** (`src/orders/cart.ts:24-25`): `addLine` now crashes instead of returning its "unknown SKU" result, and the line that handled that case can no longer run.
+- **Cart totals** (`src/orders/cart.ts:37-38`): a cart holding a product that was later removed from the catalogue used to skip that line. Now the whole total fails.
+
+No cart test uses an unknown SKU, which is why all 39 tests still pass.
+
+**Fix I asked for:** leave `findBySku` as it was and raise the "not found" error inside the product endpoint, the same way `getOrder` already does at `handlers.ts:62`. Also add cart tests for an unknown SKU in `addLine` and a removed product in `cartTotal`, and keep the new 404 test.
+
+The review files are in the scratch directory: `risk-SHOP-727.md` and `checklist-SHOP-727.json`.

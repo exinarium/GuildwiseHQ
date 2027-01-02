@@ -110,7 +110,7 @@ export function checkEnvVar(key: string, value: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key))
     throw new ToolchainError(`"${key}" is not a valid variable name`);
   if (RESERVED.test(key) || isGlibcUnsafeEnv(key))
-    throw new ToolchainError(`${key} is managed by the runner and cannot be set by a toolchain`);
+    throw new ToolchainError(`${key} is managed by the Guildwise app and cannot be set by a toolchain`);
   if (value.length > 1000 || /[\r\n\0]/.test(value))
     throw new ToolchainError(`the value of ${key} must be one line of at most 1000 characters`);
   if (!ENV_ALLOW.has(key) && SECRETISH.test(key))
@@ -149,7 +149,7 @@ function realDir(raw: string, what: string, c: ValidateContext): string {
   }
   if (forbiddenReadPath(real, c.runnerRoot, c.home))
     throw new ToolchainError(
-      `${what} "${raw}" is not allowed: it is the root, the home folder (or a parent of it), the runner's data folder or a credential store`,
+      `${what} "${raw}" is not allowed: it is the root, the home folder (or a parent of it), the Guildwise app's data folder or a credential store`,
     );
   return real;
 }
@@ -623,9 +623,17 @@ export function formatToolchainList(entries: ToolchainEntry[], home: string = ho
     .join('\n');
 }
 
-/** The instruction line for sandboxed agents (appended by the supervisor). */
+/** The rule for sandboxed agents on a missing tool: the same for every shift, so it stays in the instruction block. */
+export const TOOLCHAIN_INSTALL_RULE =
+  'If a tool is missing, do not install it yourself: ask DevOps (`aom devops`) to install it and register it with `aom toolchain add`.';
+
+/** The per-shift list of toolchains (a `# This shift` note); `toolchainNote` is the list and the rule in one line. */
+export const toolchainListNote = (available: string, offNote?: string): string =>
+  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''}`;
+
+/** The instruction line for sandboxed agents: the list and the rule together. */
 export const toolchainNote = (available: string, offNote?: string): string =>
-  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`.`;
+  `${toolchainListNote(available, offNote)} ${TOOLCHAIN_INSTALL_RULE}`;
 
 /** `aom toolchain list|add|remove` over the IPC: anyone may list, only the DevOps engineer changes the list. */
 export function toolchainRpc(
@@ -634,7 +642,7 @@ export function toolchainRpc(
   params: Record<string, unknown>,
   isDevops: boolean,
 ): { ok: true; result: unknown } | { ok: false; error: string } {
-  if (!registry) return { ok: false, error: 'toolchains are not available on this runner' };
+  if (!registry) return { ok: false, error: 'toolchains are not available on this Guildwise app' };
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
   try {
     if (method === 'toolchain.list')

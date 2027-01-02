@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, rmdirSync, rmSync, writeSyn
 import { homedir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import {
+  ENV_LIMIT_CODE,
   envPortVariables,
   envUrls,
   fixedPorts,
@@ -24,6 +25,8 @@ import {
   type RunService,
   RunServiceSchema,
   type RunSetupStep,
+  type RunSourceReason,
+  type RunStartAnswer,
   type RunStartPayload,
   type RunStatus,
   type RunStopPayload,
@@ -32,13 +35,33 @@ import {
   runDockerLine,
   runDockerOffText,
   runOrder,
+  runSourceReasonText,
   servicePortVariables,
   signOffFor,
+  stopProblemText,
   validateRunPlan,
   withDependencies,
 } from '@aom/shared';
 import picomatch from 'picomatch';
 import { z } from 'zod';
+import type { DockerCall, ListedContainer } from '../devops/containers.ts';
+import {
+  dockerNames,
+  ownerOf,
+  RUN_CARD_LABEL,
+  RUN_ENV_LABEL,
+  RUN_RUNNER_LABEL,
+  type RunOwner,
+  removeRunContainers,
+  withRunLabels,
+} from './run-containers.ts';
+
+/** How long the record of an ended environment that ran Docker is kept (the devops keep limit, 14 days). */
+const RUN_DOCKER_RECORD_DAYS = 14;
+
+/** A container of the environment that could not be removed when it stopped. */
+type ContainerProblem = { name: string; error: string };
+
 import type { SandboxMode } from '../adapters/claude-policy.ts';
 import { offlineArgv, offlineEnv } from '../checks/offline-env.ts';
 import { git, hasCommit, hasRemote, revParse } from '../git/git.ts';
@@ -51,9 +74,11 @@ import { fillSubmodules, redactGitError } from '../git/submodule-fill.ts';
 import { type GitAuth, removeWorktree } from '../git/worktrees.ts';
 import type { Logger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { agentTmpRoot, cacheEnv, ensureSharedCaches, sharedCacheRoot } from '../sandbox/sandbox.ts';
 import { CHECK_BRIDGE_SCRIPT } from '../shims.ts';
 import { checkEnvVar } from '../toolchain/registry.ts';
+import { checkEnv } from './check-env.ts';
 import { discoverExtraGuides, type ExtraGuide, findBuildDoc, guidesHash } from './discovery.ts';
 import { type ServiceForwards, startServiceForwards } from './forward.ts';
 import { probeHttp, probeTcp } from './health.ts';
@@ -77,7 +102,6 @@ import {
   sandboxHostEnv,
   scopeCommand,
   scrubEnv,
-  TEST_ROOT_ENV,
 } from './sandbox.ts';
 import { sandboxEnvArgs, writeFdArgs } from './sandbox-env.ts';
 import {
@@ -88,6 +112,7 @@ import {
   type SourceState,
   type StepState,
 } from './state.ts';
+import { resolveSubmodulePins } from './submodule-pins.ts';
 import { readEnvFile, redactValues, rewriteLoopbackPorts, substitute } from './text.ts';
 
 /**
@@ -175,6 +200,13 @@ export interface RunManagerDeps {
   gitAuth?: GitAuth;
   /** card 22: the https retry of a failed ssh submodule fill (the runner's `httpsRetryFor`); absent: no retry. */
   submoduleHttpsRetry?: (url: string, auth: GitAuth) => Promise<string | undefined>;
+  /**
+   * GWP-277: the Docker daemon the run commands use (Engine API client) and this runner's instance label. Null: Docker
+   * is not reachable. Absent: containers are neither labelled nor removed (tests without Docker).
+   */
+  docker?: () => { api: DockerCall; instance: string } | null;
+  /** Whether a DevOps request is still worked here (its own teardown then handles its containers). */
+  activeRequest?: (requestId: string) => boolean;
 }
 
 interface ReplayCtx {
@@ -192,13 +224,13 @@ export interface RunCaller {
 
 /** `checkLaunch({ requireSandbox: true })` when the step would run outside the sandbox. */
 export const CI_SANDBOX_REQUIRED =
-  'CI checks run only in the sandbox, and the sandbox (bubblewrap) is not available on this workstation';
+  'CI checks run only in the private space, and the private space (bubblewrap) is not available on this computer';
 
 const DOCKER_CMDS = new Set(['docker', 'docker-compose', 'podman', 'podman-compose']);
 /** The user-bus variables `systemd-run --user` needs and a sandboxed service must not inherit. */
 const SCOPE_ONLY_ENV = ['XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
 const sandboxNote = (k: 'sandboxed' | 'docker' | 'off'): string =>
-  k === 'sandboxed' ? '' : k === 'docker' ? ' (outside the sandbox: Docker)' : ' (no sandbox)';
+  k === 'sandboxed' ? '' : k === 'docker' ? ' (outside the private space: Docker)' : ' (no private space)';
 const isDockerCommand = (cmd: string[]): boolean =>
   DOCKER_CMDS.has(basename(cmd[0] ?? '')) || (cmd[1] === 'compose' && basename(cmd[0] ?? '') === 'docker');
 
@@ -286,7 +318,7 @@ export class RunManager {
           this.watch(env, svc);
         } else if (svc.state !== 'stopped' && svc.state !== 'failed') {
           svc.state = 'exited';
-          svc.lastError = 'the process was gone when the runner restarted';
+          svc.lastError = 'the process was gone when the Guildwise app restarted';
         }
       }
       if (env.state === 'stopping') {
@@ -295,7 +327,7 @@ export class RunManager {
         // the runner went down while the plan was being replayed: hand over to the DevOps engineer
         await this.replayFailed(
           env,
-          'The runner restarted while the saved plan was being replayed.',
+          'The Guildwise app restarted while the saved plan was being replayed.',
           '',
           false,
         );
@@ -304,10 +336,10 @@ export class RunManager {
           env,
           'stopped',
           'runner_restarted',
-          'The runner restarted and the services were not running any more.',
+          'The Guildwise app restarted and the services were not running any more.',
         );
       } else {
-        env.activity = alive ? 'runner restarted: services re-adopted' : env.activity;
+        env.activity = alive ? 'the Guildwise app restarted: services re-adopted' : env.activity;
         this.recompute(env);
         this.save(env);
       }
@@ -357,10 +389,44 @@ export class RunManager {
     return [...this.envs.values()].filter(isLiveEnv).map((e) => e.envId);
   }
 
+  /**
+   * GWP-277: hygiene's view of the run environments. `envOf` names the environment a container belongs to: one this
+   * runner still has a record of (labels, compose folder, its request, an exact name), or a labelled one of this
+   * runner whose record is gone.
+   */
+  hygieneRunEnvs(instance: string): {
+    envOf(c: ListedContainer): { envId: string; cardRef?: string } | null;
+    liveEnvIds(): ReadonlySet<string>;
+  } {
+    const owners = [...this.envs.values()].map((e) => this.runOwner(e));
+    return {
+      envOf: (c) => {
+        const own = ownerOf(c, owners, instance);
+        if (own)
+          return { envId: own.owner.envId, ...(own.owner.cardRef ? { cardRef: own.owner.cardRef } : {}) };
+        const envId = c.labels[RUN_ENV_LABEL];
+        if (
+          envId &&
+          c.labels[RUN_RUNNER_LABEL] === instance &&
+          !c.labels['guildwise.project'] &&
+          !c.labels['guildwise.role']
+        ) {
+          const card = c.labels[RUN_CARD_LABEL];
+          return { envId, ...(card ? { cardRef: card } : {}) };
+        }
+        return null;
+      },
+      liveEnvIds: () => new Set(this.liveEnvIds()),
+    };
+  }
+
   private async cleanOld(): Promise<void> {
     const cutoff = Date.now() - 3 * 24 * 3600_000;
+    // an environment that ran Docker keeps its record longer: it is what proves a leftover container is its own
+    const dockerCutoff = Date.now() - RUN_DOCKER_RECORD_DAYS * 24 * 3600_000;
     for (const env of [...this.envs.values()]) {
-      if (!isLiveEnv(env) && env.reportedFinal && (env.endedAt ?? 0) < cutoff) {
+      const before = this.usedDocker(env) ? dockerCutoff : cutoff;
+      if (!isLiveEnv(env) && env.reportedFinal && (env.endedAt ?? 0) < before) {
         this.store.remove(env.envId);
         this.envs.delete(env.envId);
       }
@@ -369,8 +435,25 @@ export class RunManager {
 
   // ----------------------------------------------------------------------------------------- commands
 
+  /**
+   * The refusal when the workstation already runs its limit of environments: a code, the count and the limit and the
+   * environments it counts, next to the text. The server decides on the code only.
+   */
+  private limitRefusal(): RunStartAnswer {
+    const live = [...this.envs.values()].filter(isLiveEnv);
+    const limit = this.deps.maxEnvironments();
+    return {
+      ok: false,
+      error: `this computer already runs ${live.length} environment${live.length === 1 ? '' : 's'} (limit ${limit}); stop one first`,
+      code: ENV_LIMIT_CODE,
+      live: live.length,
+      limit,
+      liveEnvIds: live.map((e) => e.envId).slice(0, 50),
+    };
+  }
+
   /** `run.start`: creates the environment and its run worktrees. Idempotent (a redelivered command changes nothing). */
-  async startEnv(p: RunStartPayload): Promise<{ ok: boolean; error?: string }> {
+  async startEnv(p: RunStartPayload): Promise<RunStartAnswer> {
     if (this.envs.has(p.envId)) return { ok: true };
     // An environment that is being stopped here (a sweep before this start) frees its slot first.
     if (this.stopping.size > 0)
@@ -379,12 +462,8 @@ export class RunManager {
         sleep(this.timing.stopGraceMs + 5000),
       ]);
     if (this.envs.has(p.envId)) return { ok: true };
-    const live = [...this.envs.values()].filter(isLiveEnv).length;
-    if (live >= this.deps.maxEnvironments())
-      return {
-        ok: false,
-        error: `this workstation already runs ${live} environment${live === 1 ? '' : 's'} (limit ${this.deps.maxEnvironments()}); stop one first`,
-      };
+    if ([...this.envs.values()].filter(isLiveEnv).length >= this.deps.maxEnvironments())
+      return this.limitRefusal();
     const docker = runDockerAccess(p.allowDocker, this.deps.localDockerOff?.() ?? ['ceiling']);
     const env: EnvState = {
       envId: p.envId,
@@ -401,6 +480,7 @@ export class RunManager {
       allowDocker: docker.allowed,
       dockerOff: docker.off,
       ...(p.buildGuides?.length ? { buildGuides: p.buildGuides } : {}),
+      ...(p.cardRepo ? { cardRepo: p.cardRepo } : {}),
       state: 'preparing',
       activity: 'creating the worktrees',
       reportedFinal: false,
@@ -450,15 +530,19 @@ export class RunManager {
     );
     mkdirSync(base, { recursive: true });
     if (p.rebaseCard) await this.rebaseCardBranch(env, p.rebaseCard);
+    // A test environment of a card: the commits of the card's repository and of its submodules are chosen before any
+    // worktree is cut, so a pin that cannot be found starts nothing (never a run at another commit).
+    const chosen = p.cardRepo ? await this.cardCommits(p.sources, p.cardRepo) : null;
     const used = new Set<string>();
     for (const s of p.sources) {
       const repo = await this.deps.findRepo(s.remoteUrlNormalized);
       if (!repo)
-        throw new Error(
-          `there is no local clone of ${s.name} (${s.remoteUrlNormalized}) on this workstation`,
-        );
-      const commit = await this.resolveCommit(repo.localPath, s.branch);
+        throw new Error(`there is no local clone of ${s.name} (${s.remoteUrlNormalized}) on this computer`);
+      const picked = chosen?.get(s.repoId);
+      const commit = picked?.commit ?? (await this.resolveCommit(repo.localPath, s.branch));
       if (!commit) throw new Error(`branch "${s.branch}" does not exist in the local clone of ${s.name}`);
+      const reason: RunSourceReason | undefined =
+        picked?.reason ?? (p.cardRepo ? { kind: 'working_branch', branch: s.branch } : undefined);
       let dir = slug(s.name);
       for (let i = 2; used.has(dir); i++) dir = `${slug(s.name)}-${i}`;
       used.add(dir);
@@ -481,9 +565,53 @@ export class RunManager {
         clonePath: repo.localPath,
         commit,
         ...(submoduleWarning ? { submoduleWarning } : {}),
+        ...(reason ? { reason } : {}),
       });
       this.save(env);
     }
+  }
+
+  /**
+   * The commit of the card's repository (its branch, resolved once) and of every repository of the environment that is
+   * a submodule of it at that commit (the pin, `resolveSubmodulePins`), with their reasons. Repositories that are not
+   * submodules are not in the map (they run at their branch). Throws when a pin is missing from its clone.
+   */
+  private async cardCommits(
+    sources: ReadonlyArray<{ repoId: string; name: string; remoteUrlNormalized: string; branch: string }>,
+    cardRepo: { repoId: string; baseBranch: string },
+  ): Promise<Map<string, { commit: string; reason: RunSourceReason }>> {
+    const out = new Map<string, { commit: string; reason: RunSourceReason }>();
+    const card = sources.find((s) => s.repoId === cardRepo.repoId);
+    if (!card) return out;
+    const cardClone = await this.deps.findRepo(card.remoteUrlNormalized);
+    if (!cardClone) return out; // the loop names the missing clone
+    const commit = await this.resolveCommit(cardClone.localPath, card.branch);
+    if (!commit) return out; // the loop names the missing branch
+    out.set(card.repoId, { commit, reason: { kind: 'card_branch' } });
+    const others: Array<{ repoId: string; name: string; remoteUrlNormalized: string; clone: string }> = [];
+    for (const s of sources) {
+      if (s.repoId === card.repoId) continue;
+      const clone = await this.deps.findRepo(s.remoteUrlNormalized);
+      if (clone)
+        others.push({
+          repoId: s.repoId,
+          name: s.name,
+          remoteUrlNormalized: s.remoteUrlNormalized,
+          clone: clone.localPath,
+        });
+    }
+    const baseCommit = await this.resolveCommit(cardClone.localPath, cardRepo.baseBranch).catch(() => null);
+    const pins = await resolveSubmodulePins({
+      cardClone: cardClone.localPath,
+      cardRepoId: card.repoId,
+      cardRepoName: card.name,
+      cardCommit: commit,
+      baseCommit,
+      sources: others,
+      ...(this.deps.gitAuth ? { auth: this.deps.gitAuth } : {}),
+    });
+    for (const [repoId, pin] of pins) out.set(repoId, pin);
+    return out;
   }
 
   /**
@@ -544,8 +672,8 @@ export class RunManager {
     const root = resolve(this.deps.paths.worktrees);
     const wt = resolve(rc.cardWorktreePath);
     if (wt !== root && !wt.startsWith(`${root}/`) && !wt.startsWith(`${root}\\`))
-      throw new Error("the card worktree is not inside this runner's worktrees folder");
-    if (!existsSync(wt)) throw new Error('the card worktree does not exist on this workstation');
+      throw new Error("the card worktree is not inside this Guildwise app's worktrees folder");
+    if (!existsSync(wt)) throw new Error('the card worktree does not exist on this computer');
     env.activity = 'rebasing the card branch';
     this.save(env);
     this.report(env);
@@ -627,21 +755,21 @@ export class RunManager {
     this.report(env);
     // A manual environment that has a plan keeps its worktrees for a day: Restart revives it with the build outputs.
     const keep = env.purpose === 'manual' && !!env.plan && reason !== 'failed';
-    const { held } = await this.teardown(env, keep);
+    const { held, containers } = await this.teardown(env, keep);
     if (keep) env.keptUntil = Date.now() + RUN_WORKTREE_KEEP_HOURS * 3600_000;
-    if (held.length > 0) {
-      await this.finishHeld(env, reason, held);
+    if (held.length > 0 || containers.length > 0) {
+      await this.finishHeld(env, reason, held, containers);
       return;
     }
     await this.finish(env, reason === 'failed' ? 'failed' : 'stopped', reason);
   }
 
-  /** "Stop again" on an environment that could not free its ports: services once more, then the port check. */
+  /** "Stop again" on an environment that could not free its ports or remove its containers: the teardown once more. */
   private async stopAgain(env: EnvState): Promise<void> {
-    const { held } = await this.teardown(env, !!env.keptUntil);
-    if (held.length > 0) {
-      env.stopProblem = { ports: held, checkedAt: Date.now() };
-      env.error = `could not stop: ${heldPortsText(held)}`;
+    const { held, containers } = await this.teardown(env, !!env.keptUntil);
+    if (held.length > 0 || containers.length > 0) {
+      env.stopProblem = { ports: held, ...(containers.length ? { containers } : {}), checkedAt: Date.now() };
+      env.error = `could not stop: ${stopProblemText(env.stopProblem)}`;
       env.reportedFinal = false;
       this.save(env);
       this.report(env, true);
@@ -662,9 +790,14 @@ export class RunManager {
   }
 
   /** The services stopped but ports are still held: failed (never stopped), with the ports and their holders. */
-  private async finishHeld(env: EnvState, reason: RunEndReason, held: PortHeld[]): Promise<void> {
-    env.stopProblem = { ports: held, checkedAt: Date.now() };
-    const msg = `could not stop: ${heldPortsText(held)}`;
+  private async finishHeld(
+    env: EnvState,
+    reason: RunEndReason,
+    held: PortHeld[],
+    containers: ContainerProblem[] = [],
+  ): Promise<void> {
+    env.stopProblem = { ports: held, ...(containers.length ? { containers } : {}), checkedAt: Date.now() };
+    const msg = `could not stop: ${stopProblemText(env.stopProblem)}`;
     env.error = env.error && env.state === 'failed' ? `${env.error}; ${msg}` : msg;
     env.state = 'failed';
     env.endReason = reason;
@@ -691,7 +824,10 @@ export class RunManager {
    * Stops every service and step, closes follow, removes the run worktrees (unless they are kept for a restart), then
    * checks (read-only) that the environment's own ports are free again. Returns the ports that are still held.
    */
-  private async teardown(env: EnvState, keepWorktrees = false): Promise<{ held: PortHeld[] }> {
+  private async teardown(
+    env: EnvState,
+    keepWorktrees = false,
+  ): Promise<{ held: PortHeld[]; containers: ContainerProblem[] }> {
     this.unfollow(env.envId);
     for (const s of env.steps) if (s.status === 'running') this.killStep(env, s);
     const order =
@@ -701,12 +837,14 @@ export class RunManager {
       const svc = env.services.find((s) => s.def.name === o.name);
       if (svc) await this.stopService(env, svc);
     }
+    // GWP-277: the environment's containers go before the port check (their published ports are its ports too)
+    const containers = await this.removeContainers(env);
     const held = await this.checkPorts(this.envPorts(env)).catch((e) => {
       this.deps.log.warn(`run ${env.envId}: the port check failed: ${String(e)}`);
       return [] as PortHeld[];
     });
     if (env.runTmp) rmSync(env.runTmp, { recursive: true, force: true });
-    if (keepWorktrees) return { held };
+    if (keepWorktrees) return { held, containers };
     for (const src of env.sources) {
       await removeWorktree({ path: src.path, deleteBranch: false, roots: [this.deps.paths.worktrees] }).catch(
         (e) => this.deps.log.warn(`could not remove the run worktree ${src.path}: ${String(e)}`),
@@ -721,7 +859,59 @@ export class RunManager {
         // not empty or gone
       }
     }
-    return { held };
+    return { held, containers };
+  }
+
+  /** Whether the environment ran a Docker command (a step or a service): only then are containers looked for. */
+  private usedDocker(env: EnvState): boolean {
+    if (!env.allowDocker) return false;
+    return (
+      env.steps.some((s) => isDockerCommand(s.cmd)) ||
+      env.services.some((s) => s.sandbox === 'docker' || isDockerCommand(s.def.cmd))
+    );
+  }
+
+  /** What identifies the environment's containers (labels, compose folders, its request, exact names). */
+  runOwner(env: EnvState): RunOwner {
+    const names = [
+      ...new Set([
+        ...env.steps.flatMap((s) => dockerNames(s.cmd)),
+        ...env.services.flatMap((s) => dockerNames(s.def.cmd)),
+      ]),
+    ];
+    return {
+      envId: env.envId,
+      createdAt: env.createdAt,
+      ...(env.endedAt ? { endedAt: env.endedAt } : {}),
+      worktrees: env.sources.map((s) => s.path),
+      names,
+      requestId: env.requestId,
+      ...(env.cardRef ? { cardRef: env.cardRef } : {}),
+    };
+  }
+
+  /** Removes the environment's containers; what could not be removed (or checked) comes back. Never throws. */
+  private async removeContainers(env: EnvState): Promise<ContainerProblem[]> {
+    if (!this.deps.docker || !this.usedDocker(env)) return [];
+    let d: { api: DockerCall; instance: string } | null = null;
+    try {
+      d = this.deps.docker();
+    } catch {
+      d = null;
+    }
+    if (!d)
+      return [{ name: '(all)', error: "Docker is not available to check the environment's containers" }];
+    const r = await removeRunContainers(d.api, this.runOwner(env), {
+      instance: d.instance,
+      log: this.deps.log,
+      ...(this.deps.activeRequest ? { activeRequest: this.deps.activeRequest } : {}),
+    });
+    if (r.listError)
+      return [{ name: '(all)', error: `listing containers failed: ${r.listError}`.slice(0, 300) }];
+    return r.failed.slice(0, 20).map((f) => ({
+      name: f.name.slice(0, 200),
+      error: (f.error ?? 'unknown error').slice(0, 300),
+    }));
   }
 
   private async finish(
@@ -733,11 +923,14 @@ export class RunManager {
     if (!isLiveEnv(env) && env.state === state && env.endedAt) return;
     if ((error && state === 'failed') || (error && reason === 'runner_restarted')) {
       // cleanup also on a failed start; the ports must be proved free like on any stop
-      const r = await this.teardown(env).catch(() => ({ held: [] as PortHeld[] }));
-      if (r.held.length > 0) {
+      const r = await this.teardown(env).catch(() => ({
+        held: [] as PortHeld[],
+        containers: [] as ContainerProblem[],
+      }));
+      if (r.held.length > 0 || r.containers.length > 0) {
         if (error) env.error = error;
         env.state = 'failed';
-        await this.finishHeld(env, reason, r.held);
+        await this.finishHeld(env, reason, r.held, r.containers);
         return;
       }
     }
@@ -974,12 +1167,12 @@ export class RunManager {
    * stopped manual environment whose worktrees are still kept. The answer says whether it was accepted; the rest runs
    * in the background and reports through `run.status` (and, when the plan fails, `run.replay.failed`).
    */
-  async restart(p: RunRestartPayload): Promise<{ ok: boolean; error?: string }> {
+  async restart(p: RunRestartPayload): Promise<RunStartAnswer> {
     const env = this.envs.get(p.envId);
     if (!env)
       return {
         ok: false,
-        error: 'this workstation does not know the environment (any more): start it again',
+        error: 'this computer does not know the environment (any more): start it again',
       };
     if (!env.plan)
       return {
@@ -994,28 +1187,39 @@ export class RunManager {
         return { ok: false, error: 'the run worktrees were removed: start the branch again' };
       if (env.sources.some((s) => !existsSync(s.path)))
         return { ok: false, error: 'the run worktrees are gone: start the branch again' };
-      const live = [...this.envs.values()].filter(isLiveEnv).length;
-      if (live >= this.deps.maxEnvironments())
-        return {
-          ok: false,
-          error: `this workstation already runs ${live} environment${live === 1 ? '' : 's'} (limit ${this.deps.maxEnvironments()}); stop one first`,
-        };
+      if ([...this.envs.values()].filter(isLiveEnv).length >= this.deps.maxEnvironments())
+        return this.limitRefusal();
     } else if (env.state === 'stopping' || env.state === 'preparing' || env.state === 'requested') {
       return { ok: false, error: `the environment is ${env.state}` };
     }
     // Update: look first, change nothing until it is known to be a fast-forward.
-    const updates: Array<{ src: SourceState; to: string }> = [];
+    const updates: Array<{ src: SourceState; to: string; reason?: RunSourceReason }> = [];
     if (p.update) {
+      // A test environment of a card: a submodule of the card's repository moves to the pin of the card's new head,
+      // not to its branch head (a pin that is missing refuses the update).
+      let chosen: Map<string, { commit: string; reason: RunSourceReason }> | null = null;
+      if (env.cardRepo) {
+        try {
+          chosen = await this.cardCommits(env.sources, env.cardRepo);
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      }
       for (const src of env.sources) {
         const repo = await this.deps.findRepo(src.remoteUrlNormalized);
         if (!repo) return { ok: false, error: `there is no local clone of ${src.name} any more` };
-        const to = await this.resolveCommit(repo.localPath, src.branch);
+        const picked = chosen?.get(src.repoId);
+        const reason: RunSourceReason | undefined =
+          picked?.reason ?? (env.cardRepo ? { kind: 'working_branch', branch: src.branch } : undefined);
+        const to = picked?.commit ?? (await this.resolveCommit(repo.localPath, src.branch));
         if (!to)
           return {
             ok: false,
             error: `branch "${src.branch}" does not exist in the local clone of ${src.name}`,
           };
-        if (src.commit && to !== src.commit) {
+        // A pin can move back: no fast-forward check for a source that runs (or ran) at a pin.
+        const atPin = isPinReason(reason) || isPinReason(src.reason);
+        if (src.commit && to !== src.commit && !atPin) {
           const anc = await git(src.path, ['merge-base', '--is-ancestor', src.commit, to]);
           if (anc.exitCode !== 0)
             return {
@@ -1023,7 +1227,8 @@ export class RunManager {
               error: `branch "${src.branch}" of ${src.name} was rewritten (it is not a fast-forward of ${src.commit.slice(0, 10)}): use Restart, or stop it and start the branch again`,
             };
         }
-        if (to !== src.commit) updates.push({ src, to });
+        if (to !== src.commit || (reason && !sameReason(reason, src.reason)))
+          updates.push({ src, to, ...(reason ? { reason } : {}) });
       }
     }
     this.restarting.add(env.envId);
@@ -1040,23 +1245,31 @@ export class RunManager {
     env.state = 'starting';
     env.ttlAt = p.ttlAt;
     env.readyAt = undefined;
-    env.activity = updates.length ? 'updating and restarting' : 'restarting';
+    env.activity = updates.some((u) => u.to !== u.src.commit) ? 'updating and restarting' : 'restarting';
     this.save(env);
     this.report(env, true);
     void this.doRestart(env, updates).finally(() => this.restarting.delete(env.envId));
     return { ok: true };
   }
 
-  private async doRestart(env: EnvState, updates: Array<{ src: SourceState; to: string }>): Promise<void> {
+  private async doRestart(
+    env: EnvState,
+    updates: Array<{ src: SourceState; to: string; reason?: RunSourceReason }>,
+  ): Promise<void> {
     try {
       await this.dismantle(env);
       const changed = new Map<string, string[]>();
       for (const u of updates) {
+        if (u.reason) u.src.reason = u.reason;
+        if (u.to === u.src.commit) {
+          this.save(env);
+          continue;
+        }
         const from = u.src.commit;
         const co = await git(u.src.path, ['checkout', '--detach', u.to]);
         if (co.exitCode !== 0)
           throw new Error(
-            `could not move the worktree of ${u.src.name} to the branch head: ${co.stderr.trim().slice(0, 300)}`,
+            `could not move the worktree of ${u.src.name} to ${isPinReason(u.reason) ? 'its pinned commit' : 'the branch head'}: ${co.stderr.trim().slice(0, 300)}`,
           );
         const diff = from ? await git(u.src.path, ['diff', '--name-only', from, u.to]) : null;
         changed.set(
@@ -1096,7 +1309,11 @@ export class RunManager {
         ...(s.pid ? { pid: s.pid } : {}),
         sandbox: s.sandbox ?? 'off',
       })),
-      sources: env.sources.map((s) => ({ repoId: s.repoId, commit: s.commit })),
+      sources: env.sources.map((s) => ({
+        repoId: s.repoId,
+        commit: s.commit,
+        ...(s.reason ? { reason: s.reason } : {}),
+      })),
       ...(env.activity ? { activity: env.activity.slice(0, 300) } : {}),
       ...(env.error ? { error: env.error.slice(0, 4000) } : {}),
       ...(env.endReason && !isLiveEnv(env) ? { endReason: env.endReason } : {}),
@@ -1202,7 +1419,7 @@ export class RunManager {
     caller: RunCaller,
   ): Promise<IpcRpcResponse> {
     const env = this.envs.get(envId);
-    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this workstation' };
+    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this computer' };
     if (env.requestId && env.requestId !== caller.requestId)
       return { ok: false, error: 'this environment belongs to another DevOps request' };
     // After a failed replay the environment has no request yet: the DevOps engineer the server filed for it takes over
@@ -1219,7 +1436,7 @@ export class RunManager {
       if (env.replaying)
         return {
           ok: false,
-          error: 'the runner is replaying the saved plan; wait until it has finished or failed',
+          error: 'the Guildwise app is replaying the saved plan; wait until it has finished or failed',
         };
       if (!isLiveEnv(env) || env.state === 'stopping')
         return {
@@ -1259,12 +1476,12 @@ export class RunManager {
       `Environment ${env.envId} of ${env.projectName} (${env.projectKey}): ${env.state}`,
       `Expires: ${env.ttlAt}`,
       `Port range for allocated ports: ${env.portRange.from}-${env.portRange.to} (a service's default port is used when it is free)`,
-      runDockerLine(dockerOf(env)) ?? 'Docker: not allowed',
-      'Steps and services run in the runner sandbox: host network, writes only to the worktrees below, the shared package caches and a private /tmp (HOME is /tmp/home); credential folders and the runner data are unreadable.',
+      runDockerLine(dockerOf(env), cliHint) ?? 'Docker: not allowed',
+      "Steps and services run in the Guildwise app's private space: host network, writes only to the worktrees below, the shared package caches and a private /tmp (HOME is /tmp/home); credential folders and the Guildwise app data are unreadable.",
       'Repositories (detached run worktrees, no branch; your own commands may read and build there):',
       ...env.sources.map(
         (s) =>
-          `- ${s.name} (--repo ${s.name}): ${s.path}  branch ${s.branch} @ ${s.commit?.slice(0, 10) ?? '?'}${s.projectPath ? `  project folder ${s.projectPath}` : ''}${s.clonePath ? `  (the user's own checkout: ${s.clonePath})` : ''}${s.submoduleWarning ? `  WARNING: the submodules could not be initialised: ${s.submoduleWarning}` : ''}`,
+          `- ${s.name} (--repo ${s.name}): ${s.path}  branch ${s.branch} @ ${s.commit?.slice(0, 10) ?? '?'}${s.reason ? `  (${runSourceReasonText(s.reason)})` : ''}${s.projectPath ? `  project folder ${s.projectPath}` : ''}${s.clonePath ? `  (the user's own checkout: ${s.clonePath})` : ''}${s.submoduleWarning ? `  WARNING: the submodules could not be initialised: ${s.submoduleWarning}` : ''}`,
       ),
     ];
     if (env.wanted.length) lines.push(`Services wanted: ${env.wanted.join(', ')}`);
@@ -1325,7 +1542,7 @@ export class RunManager {
       // an environment saved by an older runner has no reason: name both places
       const off: readonly RunDockerOff[] = env.dockerOff?.length ? env.dockerOff : ['project', 'ceiling'];
       throw new Error(
-        `this command uses Docker, which is not allowed here: ${runDockerOffText(off)}. End with \`aom run fail --reason\` if it cannot run without it`,
+        `this command uses Docker, which is not allowed here: ${runDockerOffText(off, cliHint)}. End with \`aom run fail --reason\` if it cannot run without it`,
       );
     }
   }
@@ -1388,7 +1605,7 @@ export class RunManager {
     if (await this.launcher.sandboxAvailable()) return 'sandboxed';
     if (cfg.mode === 'best_effort' && cfg.allowUnsandboxed) return 'off';
     throw new Error(
-      'the service sandbox (bubblewrap) is not available on this workstation: install bubblewrap (apt install bubblewrap), or allow unsandboxed runs in the runner config (sandbox "best_effort" with allowUnsandboxed)',
+      'the private space for services (bubblewrap) is not available on this computer: install bubblewrap (`apt install bubblewrap`), or allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)',
     );
   }
 
@@ -1544,13 +1761,13 @@ export class RunManager {
       }
     }
     // unsandboxed: still without the runner's credentials (scrubEnv), plus the registered toolchains on PATH
-    const env: Record<string, string> = kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv();
-    Object.assign(env, offlineEnv(this.deps.realHome ?? homedir()), o.extraEnv ?? {});
-    env.NO_COLOR = '1';
-    env.FORCE_COLOR = '0';
-    if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
-    if (testRoot) env[TEST_ROOT_ENV] = testRoot.inside;
-    else delete env[TEST_ROOT_ENV];
+    const env = checkEnv({
+      base: kind === 'sandboxed' ? this.baseEnv(true) : this.scrubbedEnv(),
+      realHome: this.deps.realHome ?? homedir(),
+      ...(o.extraEnv ? { extra: o.extraEnv } : {}),
+      ...(o.runId ? { runId: o.runId } : {}),
+      ...(testRoot ? { testRoot: testRoot.inside } : {}),
+    });
     const testRootOut = testRoot ? { testRoot: testRoot.inside } : {};
     if (kind === 'sandboxed') {
       let fdArgs: string[];
@@ -1584,6 +1801,50 @@ export class RunManager {
     };
   }
 
+  /**
+   * One command of a regression suite job (`checks/suite-jobs.ts`), never through the agent's sandbox (`sandboxFor`,
+   * `ensureSandbox`). `sandbox`: the run-step sandbox with the host network and a private test root (checkLaunch).
+   * `docker`: outside the sandbox like a Docker run step, only with the project's and the computer's Docker switches on
+   * (the caller checks them); still the scrubbed environment (no runner credentials, no `AOM_*`) and a tmp dir of its own.
+   */
+  async suiteLaunch(o: {
+    key: string;
+    worktree: string;
+    argv: string[];
+    runsIn: 'sandbox' | 'docker';
+    runId?: string;
+    extraEnv?: Record<string, string>;
+  }): Promise<{
+    cmd: string;
+    args: string[];
+    env: Record<string, string>;
+    fdArgs?: string[];
+    sandbox: 'sandboxed' | 'off';
+    tmp: string;
+    network: 'host' | 'none';
+  }> {
+    if (o.runsIn === 'sandbox')
+      return this.checkLaunch({
+        key: o.key,
+        worktree: o.worktree,
+        argv: o.argv,
+        network: 'host',
+        testRoot: true,
+        ...(o.runId ? { runId: o.runId } : {}),
+        ...(o.extraEnv ? { extraEnv: o.extraEnv } : {}),
+      });
+    const argv = offlineArgv(o.argv);
+    const tmp = `${agentTmpRoot()}/aom-suite-${slug(o.key).slice(0, 16)}`;
+    mkdirSync(join(tmp, 'home'), { recursive: true, mode: 0o700 });
+    const env = this.scrubbedEnv();
+    Object.assign(env, offlineEnv(this.deps.realHome ?? homedir()), o.extraEnv ?? {});
+    env.NO_COLOR = '1';
+    env.FORCE_COLOR = '0';
+    env.TMPDIR = tmp;
+    if (o.runId) env.AOM_TEST_RUN_ID = o.runId;
+    return { cmd: argv[0] as string, args: argv.slice(1), env, sandbox: 'off', tmp, network: 'host' };
+  }
+
   /** Logs a sandbox warning (for example DNS unavailable) once per distinct message. */
   private warnSandbox(w: string | undefined): void {
     if (!w || this.sandboxWarned.has(w)) return;
@@ -1606,8 +1867,18 @@ export class RunManager {
     sandbox: 'sandboxed' | 'docker' | 'off';
   }> {
     const sandbox = await this.sandboxKind(argv, o.docker);
-    let cmd = argv[0] as string;
-    let args = argv.slice(1);
+    // GWP-277: a container this command creates carries the environment's labels (only the launched copy: the
+    // recorded command and the saved plan stay as they were), so the stop finds and removes it.
+    const instance = sandbox === 'docker' ? this.deps.docker?.()?.instance : undefined;
+    const launched = instance
+      ? withRunLabels(argv, {
+          [RUN_ENV_LABEL]: env.envId,
+          [RUN_RUNNER_LABEL]: instance,
+          ...(env.cardRef ? { [RUN_CARD_LABEL]: env.cardRef } : {}),
+        })
+      : argv;
+    let cmd = launched[0] as string;
+    let args = launched.slice(1);
     let fdArgs: string[] | undefined;
     if (sandbox === 'sandboxed') {
       this.ensureRunTmp(env);
@@ -1718,7 +1989,7 @@ export class RunManager {
       return {
         ok: true,
         result: {
-          message: `Step "${s.name}" is still running (the runner keeps going). Check with \`aom run status\` or wait with \`aom run step --name "${s.name}" --wait\`.${tail ? `\nLast output:\n${tail}` : ''}`,
+          message: `Step "${s.name}" is still running (the Guildwise app keeps going). Check with \`aom run status\` or wait with \`aom run step --name "${s.name}" --wait\`.${tail ? `\nLast output:\n${tail}` : ''}`,
           exitCode: 3,
         },
       };
@@ -2258,7 +2529,7 @@ export class RunManager {
       return {
         ok: true,
         result: {
-          message: `Service "${svc.def.name}" is still starting (the runner keeps checking, up to ${svc.def.startTimeoutSec} s). Check with \`aom run status\`.${tail ? `\nLast output:\n${tail}` : ''}`,
+          message: `Service "${svc.def.name}" is still starting (the Guildwise app keeps checking, up to ${svc.def.startTimeoutSec} s). Check with \`aom run status\`.${tail ? `\nLast output:\n${tail}` : ''}`,
           exitCode: 3,
         },
       };
@@ -2617,7 +2888,7 @@ export class RunManager {
     return {
       ok: true,
       result: {
-        message: `Ready. The plan was saved for this project on this workstation.${urls.length ? `\n${urls.join('\n')}` : ''}\nNow end the request with \`aom devops-done\`; the services keep running.`,
+        message: `Ready. The plan was saved for this project on this computer.${urls.length ? `\n${urls.join('\n')}` : ''}\nNow end the request with \`aom devops-done\`; the services keep running.`,
         exitCode: 0,
       },
     };
@@ -2655,7 +2926,13 @@ export class RunManager {
     state: string;
     purpose: string;
     expiresAt: string;
-    sources: Array<{ repoId: string; name: string; branch: string; commit: string | null }>;
+    sources: Array<{
+      repoId: string;
+      name: string;
+      branch: string;
+      commit: string | null;
+      reason?: RunSourceReason;
+    }>;
     services: Array<{
       name: string;
       state: string;
@@ -2677,6 +2954,7 @@ export class RunManager {
         name: s.name,
         branch: s.branch,
         commit: s.commit,
+        ...(s.reason ? { reason: s.reason } : {}),
       })),
       services: env.services.map((s) => ({
         name: s.def.name,
@@ -2696,7 +2974,7 @@ export class RunManager {
     params: Record<string, unknown>,
   ): Promise<IpcRpcResponse> {
     const env = this.envs.get(envId);
-    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this workstation' };
+    if (!env) return { ok: false, error: 'this environment does not exist (any more) on this computer' };
     if (method === 'env.logs') return this.logs(env, params);
     if (!isLiveEnv(env)) return { ok: false, error: `the environment is ${env.state}` };
     const r = await this.restart({ envId, update: false, ttlAt: env.ttlAt, revive: false });
@@ -2807,9 +3085,15 @@ export class RunManager {
           const ports = env.stopProblem.ports.map((p) => p.port);
           const held = await this.checkPorts(ports).catch(() => env.stopProblem?.ports ?? []);
           if (!env.stopProblem) continue;
-          if (held.length === 0) this.portsFreed(env);
+          // containers that could not be removed stay a problem until "Stop again" removes them
+          const containers = env.stopProblem.containers;
+          if (held.length === 0 && !containers?.length) this.portsFreed(env);
           else {
-            env.stopProblem = { ports: held, checkedAt: Date.now() };
+            env.stopProblem = {
+              ports: held,
+              ...(containers?.length ? { containers } : {}),
+              checkedAt: Date.now(),
+            };
             this.save(env);
           }
         }
@@ -2847,6 +3131,13 @@ export const STOP_PROBLEM_RECHECK_MS = 30_000;
 
 /** Running setup steps (process handles are not part of the saved state). */
 const stepProcs = new Map<string, import('node:child_process').ChildProcess>();
+
+/** The source runs at the commit another repository pins (not at its branch). */
+const isPinReason = (r: RunSourceReason | undefined): boolean =>
+  r?.kind === 'pinned' || r?.kind === 'pin_changed';
+
+const sameReason = (a: RunSourceReason, b: RunSourceReason | undefined): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The commit a run starts from for `branch`: the local branch, else origin's tip read with ls-remote from the runner's

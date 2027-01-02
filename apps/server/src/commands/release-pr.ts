@@ -9,6 +9,7 @@ import { conflict, forbidden, notFound } from '../errors.ts';
 import { requestReleaseFacts } from '../release/facts.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { postAsFieldFor } from './commit-as.ts';
+import { LOCAL_REPO_REFUSAL } from './local-repo.ts';
 
 /**
  * "Open a pull request from the working branch to the main branch" (project settings, owner only). The pull request
@@ -32,6 +33,7 @@ export async function requestReleasePr(
       [repoId, projectId],
     );
     if (!repo) throw notFound('repository not found');
+    if (repo.local_workstation_id) throw conflict('local_repo', LOCAL_REPO_REFUSAL);
     const head: string = repo.working_branch ?? p.working_branch;
     if (repo.main_branch && repo.main_branch === head)
       throw conflict(
@@ -49,7 +51,7 @@ export async function requestReleasePr(
     if (!ws)
       throw conflict(
         'no_clone',
-        'No workstation has this repository yet. Wait for the clone to finish (see the repository status above), then try again.',
+        'No computer has this repository yet. Wait for the clone to finish (see the repository status above), then try again.',
       );
     const requestId = randomUUID();
     await exec(
@@ -89,7 +91,7 @@ export async function applyReleasePrResult(
   const state = !r || !r.ok ? 'failed' : r.url ? 'opened' : r.nothingToDo ? 'nothing' : 'opened';
   const message = r
     ? (r.error ?? r.notice ?? null)
-    : (error ?? 'the workstation could not open the pull request');
+    : (error ?? 'the computer could not open the pull request');
   await exec(
     ctx.pool,
     `UPDATE repo_pr_requests SET state=$2, url=$3, message=$4, base=COALESCE($5, base), updated_at=$6 WHERE request_id=$1`,

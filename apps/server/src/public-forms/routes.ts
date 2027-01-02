@@ -34,12 +34,13 @@ import {
 } from '@aom/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { orgScope, SYSTEM_ACTOR } from '../commands/common.ts';
+import { processFormStart, queueFormStartIn } from '../commands/form-starts.ts';
 import { readFormLogo } from '../commands/forms.ts';
 import { destinationWorkstations } from '../commands/forms-offline.ts';
 import { deliver } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { afterCommit, withAppendTx } from '../db/tx.ts';
 import { getFormVersion } from '../queries/forms.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { buildAnswersHtml, buildAnswersJson } from './answers-doc.ts';
@@ -1553,6 +1554,29 @@ export function publicFormRoutes(
               })),
               { tx },
             );
+            // What this submission starts (a journey run or a card) is queued in this same transaction: exactly once.
+            const queued = await queueFormStartIn(
+              tx,
+              {
+                orgId: pub.orgId,
+                formId: pub.formId,
+                version: pub.version,
+                submissionId: sid,
+                linkId: (row.link_id as string | null) ?? null,
+                sessionNonce: (row.session_nonce as string | null) ?? null,
+                at: ctx.clock.now(),
+              },
+              { ctx, answers: body.data.answers as Record<string, unknown> },
+            );
+            if (queued)
+              afterCommit(tx, () => {
+                void processFormStart(ctx, sid).catch((err) =>
+                  ctx.log.warn(
+                    { err, publicForm: { op: 'form_start', submissionId: sid } },
+                    'form start failed',
+                  ),
+                );
+              });
             if (!refs.pdf) {
               // One notice per submission (this runs once, inside the rowCount check). No answer text in it.
               const deskItemId = randomUUID();
@@ -1569,7 +1593,7 @@ export function publicFormRoutes(
                         subkind: DESK_SUBKIND.formPdfMissing,
                         title: `PDF copy missing: ${def.settings.title}`,
                         body: [
-                          "The answers were saved as JSON and HTML, but the PDF copy could not be made on the firm's workstation.",
+                          "The answers were saved as JSON and HTML, but the PDF copy could not be made on the firm's computer.",
                           `Open the HTML copy (${html.path}) and print it if you need a PDF.`,
                           ...(ref ? [`Client reference: ${ref}`] : []),
                           `Submission ${sid.slice(0, 8)}`,

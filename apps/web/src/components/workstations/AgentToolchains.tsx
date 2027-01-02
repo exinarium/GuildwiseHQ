@@ -21,10 +21,12 @@ export function AgentToolchains({ w }: { w: WorkstationDto }) {
     <div className="mt-4 border-t border-line pt-3 text-sm" data-testid="agent-toolchains">
       <p className="mb-1 text-xs font-medium text-subtle">Agent toolchains</p>
       <p className="mb-2 text-muted">
-        Tools the sandboxed agents can use. If one is missing, ask the DevOps engineer to install it and
-        register it.
+        Tools the agents can use in their private space. If one is missing, ask the DevOps engineer to install
+        it and register it.
       </p>
-      {!checkedAt && <p className="mb-2 text-subtle">Not reported yet (needs a current runner).</p>}
+      {!checkedAt && (
+        <p className="mb-2 text-subtle">Not reported yet (needs a current version of the Guildwise app).</p>
+      )}
       {checkedAt && items.length === 0 && <p className="text-subtle">None detected or registered.</p>}
       <ul className="flex flex-col gap-1.5">
         {items.map((t) => (

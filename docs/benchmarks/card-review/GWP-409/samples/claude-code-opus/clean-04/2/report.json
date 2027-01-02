@@ -1,0 +1,47 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "All three criteria met. saveInvoice in the storage files module writes each invoice under the shop's invoices folder as invoice-000042.json style names, through safeJoin. It refuses non-integer or below-1 numbers with RangeError and non-plain shop ids (lowercase letters, digits and hyphens only) with ForbiddenError before writing. The test checks the path, the content and that rejected calls write nothing. Its traversal cases stay inside the base folder, so they really exercise the new id check rather than safeJoin. Additive, no callers, no existing tests changed. Nits for later: Number.isSafeInteger would refuse numbers like 1e21; saving the same number twice overwrites. The only build evidence is the builder's note (39 of 39 pass); no typecheck reported. Details in the risk file.",
+    "data": {
+      "score": 4,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-957 Save invoices under their invoice number\n\nDiff: `src/storage/files.ts` (+10, new `SHOP_ID` const and `saveInvoice`), `test/files.test.ts` (+1 test, import extended). No existing code or test changed.\n\n## Blast radius\n- Additive only: a new exported function in `src/storage/files.ts`. Grep shows no callers yet (handlers, `orders/invoice.ts` do not call it). `saveExport`, `readExport` and `safeJoin` are untouched.\n- `SHOP_ID` is module-private; nothing else changes behaviour.\n- Writes go through the injected `FileSystem` under `<base>/invoices/`, a new subfolder. No migrations, no persisted-format changes for existing data.\n\n## Failure scenarios\n1. Invoice number >= 1,000,000 gives a 7-digit name (`invoice-1000000.json`) that sorts before `invoice-999999.json`. Likelihood: low for a small shop. Impact: low (sort order only; the card fixes the 6-digit format).\n2. Invoice number >= 1e21 (or an unsafe integer above 2^53) passes `Number.isInteger`; `String()` gives `1e+21`, so the name is `invoice-1e+21.json`. The path stays inside the shop's folder (no `/`), so it's not a security problem. Likelihood: very low. Impact: low. `Number.isSafeInteger` would be stricter (nit).\n3. Saving the same number twice silently overwrites the earlier invoice file. That's the same behaviour as `saveExport`, and the card does not ask for no-overwrite. Likelihood: depends on future callers (`nextInvoiceNumber` uses the last order, not the maximum). Impact: medium for accounting if it happens. Outside this card; future callers should take care.\n4. Shop ids with capital letters or underscores would be refused (403). Every shop id in the repository and its tests is lowercase/hyphen (`shop-a`, `shop-b`). Likelihood: low. Impact: an invoice save fails loudly, with no data corruption.\n5. RangeError for a bad number would map to 500 in `api/handlers.ts errorStatus`. There's no handler caller today, so it has no effect now.\n\n## Verified (by reading)\n- Path traversal: `'../shop-b'` and `'shop-a/../../etc'` resolve inside `/data`, so `safeJoin` alone would let them through. The regex check refuses them first. `$` without the `m` flag matches only at the end of input in JS, so a trailing newline can't get past it. An empty id is refused (`+`). Defence in depth: `safeJoin` still applies.\n- Validation happens before `fs.write`. The test checks `fs.files.size === 1` after the rejected calls.\n- NaN, Infinity, negatives and -0 are refused by `isInteger || < 1`.\n- ForbiddenError matches the existing convention for storage refusals (`safeJoin`) and maps to 403.\n- No existing test was edited, so there's no out-of-scope test change.\n- The tests would fail if the padding, folder, number check or shop-id check were removed.\n\n## Unverified\n- Build evidence has only the builder's note (`node --test test/*.test.ts`: 39/39 pass). No runner-recorded check output is attached, and `npm run typecheck` (`tsc --noEmit`) isn't reported. I did not run anything. The code looks type-correct when read.\n\n## Mitigations\n- Optional follow-ups: use `Number.isSafeInteger`; decide on no-overwrite for issued invoices when a caller is added; widen the padding if numbers could pass 999999.\n- No manual QA needed beyond the unit test. When a caller is added, check the stored path for a real shop.\n\n## Overall risk: low\nAdditive, contained, no callers, well tested for the card's criteria.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Save each invoice in the invoices folder of its shop, named after the invoice number with leading zeros so the files sort correctly.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "saveInvoice (src/storage/files.ts:36-42) writes to <base>/invoices/<shopId>/invoice-<number padded to 6>.json via safeJoin; numbers up to 999999 sort lexically."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Invoices are saved as invoices/<shop>/invoice-000042.json",
+            "class": "required",
+            "verdict": "met",
+            "reason": "padStart(6,'0') on the number; test/files.test.ts:19-20 asserts '/data/invoices/shop-a/invoice-000042.json' and the stored content."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Invoice numbers must be whole numbers of at least 1",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Number.isInteger && >= 1 check throws RangeError before any write (also refuses NaN, Infinity, -0); tests cover 0 and 1.5 and that no extra file was written."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A shop id that is not a plain id is refused",
+            "class": "required",
+            "verdict": "met",
+            "reason": "/^[a-z0-9-]+$/ check throws ForbiddenError (403 in handlers) before the path is built; tests use '../shop-b' and 'shop-a/../../etc', which safeJoin alone would NOT refuse, so the tests really exercise the new check."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

@@ -22,7 +22,13 @@ import {
 import { orgRoleOf, type Who } from '../auth/org-context.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import { loadRole } from '../catalogue/loader.ts';
-import { agentScope, fireAgent, manageableAgent, suggestNames } from '../commands/agents.ts';
+import {
+  agentScope,
+  assertWriteLimit,
+  fireAgent,
+  manageableAgent,
+  suggestNames,
+} from '../commands/agents.ts';
 import { orgScope, projectScope, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { isNearDuplicate } from '../commands/ledger-checks.ts';
 import type { Ctx } from '../context.ts';
@@ -264,7 +270,7 @@ export async function applyRecommendation(
       return withAppendTx(ctx.pool, async (tx) => {
         const a = await manageableAgent(tx, user, action.agentId);
         if (a.status !== 'active') throw conflict('agent_inactive', 'agent is not active');
-        if (!a.workstation_id) throw conflict('needs_rehome', 'the agent has no workstation to hire onto');
+        if (!a.workstation_id) throw conflict('needs_rehome', 'the agent has no computer to hire onto');
         const role = await loadRole(tx, a.org_id, a.role_key);
         const levels = role?.definition.seniorityLevels ?? [a.seniority];
         let name = action.juniorName;
@@ -272,6 +278,16 @@ export async function applyRecommendation(
           name = (await suggestNames(ctx, a.org_id, undefined, 1))[0] ?? `${name} 2`;
         const juniorId = randomUUID();
         const perms = a.permissions ?? {};
+        // the junior is placed on the same computer and runtime: a write limit that stopped working since is refused here too
+        assertWriteLimit(
+          await one(tx, 'SELECT name, runtimes FROM workstations WHERE id=$1', [a.workstation_id]),
+          a.runtime,
+          {
+            roleKey: a.role_key,
+            isDevops: a.is_devops === true,
+            ...(a.permissions ? { permissions: a.permissions } : {}),
+          },
+        );
         const effect = `${a.name} now takes large cards (${action.seniorModel}); ${name} was hired for small ones (${action.juniorModel})`;
         await ctx.store.append(
           [

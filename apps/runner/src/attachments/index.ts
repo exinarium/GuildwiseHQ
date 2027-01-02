@@ -24,9 +24,11 @@ import {
   parseExternalRef,
   safeAttachmentName,
 } from '@aom/shared';
+import { UploadGoneError } from '../bootstrap/upload-commit.ts';
 import { SourceReadError } from '../external/github.ts';
 import type { JiraAdapter, JiraAttachmentInfo } from '../external/jira.ts';
 import { confineAny } from '../fs-safe.ts';
+import type { SubmissionAnswersReply } from './form-submission.ts';
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -60,6 +62,70 @@ export class ServerHttp {
     });
     if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the download'));
     return Buffer.from(await res.arrayBuffer());
+  }
+
+  /** One stored part of a web-game upload, for the job that puts the game in place. 404/410: the upload is gone. */
+  async gameUploadPart(uploadId: string, n: number, jobId: string): Promise<Buffer> {
+    const url = new URL(`/api/runner/game-uploads/${uploadId}/parts/${n}`, this.opts.base());
+    url.searchParams.set('job', jobId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status === 404 || res.status === 410) throw new UploadGoneError('the game files are gone');
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the download'));
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  /** One stored part of a later game upload, for the shift of the card that brings it in. 404/410: the upload is gone. */
+  async gameFilesPart(versionId: string, n: number, shiftId: string): Promise<Buffer> {
+    const url = new URL(`/api/runner/game-files/${versionId}/parts/${n}`, this.opts.base());
+    url.searchParams.set('shift', shiftId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status === 404 || res.status === 410) throw new UploadGoneError('the game files are gone');
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the download'));
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  /** The bytes of a document upload ticket (`aom doc file`, or a vault file to adopt); the server's answer. */
+  async uploadDocument(uploadId: string, bytes: Buffer): Promise<unknown> {
+    const res = await this.f()(
+      new URL(`/api/runner/document-uploads/${uploadId}`, this.opts.base()).toString(),
+      {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${this.opts.token()}`, 'content-type': 'application/octet-stream' },
+        body: new Uint8Array(bytes),
+      },
+    );
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'filing the document'));
+    return res.json();
+  }
+
+  /** The answers and file list of the form submission a shift's step may read (ids, labels, types, sizes). */
+  async submissionAnswers(shiftId: string): Promise<SubmissionAnswersReply> {
+    const url = new URL('/api/runner/submission/answers', this.opts.base());
+    url.searchParams.set('shift', shiftId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the form answers'));
+    return (await res.json()) as SubmissionAnswersReply;
+  }
+
+  /** The bytes of one file of that submission, with the checksum the server verified. */
+  async submissionFile(fileId: string, shiftId: string): Promise<{ bytes: Buffer; sha256: string | null }> {
+    const url = new URL(`/api/runner/submission/files/${fileId}`, this.opts.base());
+    url.searchParams.set('shift', shiftId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the file'));
+    return { bytes: Buffer.from(await res.arrayBuffer()), sha256: res.headers.get('x-content-sha256') };
   }
 
   /** The bytes of an uploaded document that a queued `vault.write_file` command names. */

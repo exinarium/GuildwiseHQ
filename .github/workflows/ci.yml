@@ -13,6 +13,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Start CI by hand on any branch: Actions > CI > Run workflow, or gh workflow run ci.yml --ref <branch>.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -85,8 +87,11 @@ jobs:
       - name: Typecheck
         run: pnpm -r --if-present typecheck
 
-      - name: Lint and format check (Biome)
+      - name: Lint, format and plain-words check
         run: pnpm lint
+
+      - name: Plain-words check tests
+        run: pnpm test:plain-words
 
   shared-web:
     name: Shared and web tests
@@ -112,6 +117,9 @@ jobs:
 
       - name: Shared package tests
         run: pnpm --filter @aom/shared test
+
+      - name: Review benchmark set
+        run: pnpm --filter @aom/review-benchmark test
 
       - name: Web app tests
         run: pnpm --filter @aom/web test
@@ -154,6 +162,117 @@ jobs:
           AOM_SKIP_DOTNET_SANDBOX: '1'
         run: pnpm --filter @aom/runner test
 
+  desktop:
+    # Unsigned development packages of the desktop app on each system (signed releases: desktop-release.yml).
+    name: Desktop app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm (version from packageManager in package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js from .nvmrc
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm --filter @aom/desktop typecheck
+
+      - name: Unit tests
+        run: pnpm --filter @aom/desktop test
+
+      - name: Install rpm (the Linux rpm package)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      # Fails without the app icons: a configured icon file is missing (electron-builder would silently fall back to
+      # another file), or electron-builder found none and used the Electron icon.
+      - name: Build and package (unsigned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node apps/desktop/scripts/check-icons.mjs
+          pnpm --filter @aom/desktop build
+          pnpm --filter @aom/desktop package 2>&1 | tee "$RUNNER_TEMP/desktop-package.log"
+          if grep -Eq 'application icon is not set|default Electron icon' "$RUNNER_TEMP/desktop-package.log"; then
+            echo "::error::electron-builder packaged the app without the Guildwise icon (application icon is not set)"
+            exit 1
+          fi
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Linux packages are named guildwise (what the updater checks)
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in *.deb; do
+            n="$(dpkg-deb -f "$f" Package)"
+            [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
+          done
+          for f in *.rpm; do
+            n="$(rpm -qp --qf '%{NAME}' "$f")"
+            [ "$n" = guildwise ] || { echo "$f is named '$n', expected guildwise" >&2; exit 1; }
+          done
+
+      # Electron links libasound.so.2 and libgbm.so.1; without their entries a trimmed system installs the package and
+      # the app does not start. Prints what the packages declare and what the executable links, for the record.
+      - name: Linux packages depend on the ALSA and gbm libraries
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in *.deb; do
+            d="$(dpkg-deb -f "$f" Depends)"
+            echo "$f Depends: $d"
+            grep -Fq 'libasound2t64 | libasound2' <<<"$d" || { echo "::error::$f does not depend on ALSA"; exit 1; }
+            grep -Eq '(^|, )libgbm1(,|$)' <<<"$d" || { echo "::error::$f does not depend on libgbm1"; exit 1; }
+          done
+          for f in *.rpm; do
+            r="$(rpm -qpR "$f")"
+            echo "$f Requires:"; echo "$r"
+            grep -Fqx 'libasound.so.2()(64bit)' <<<"$r" || { echo "::error::$f does not require ALSA"; exit 1; }
+            grep -Fqx 'libgbm.so.1()(64bit)' <<<"$r" || { echo "::error::$f does not require libgbm"; exit 1; }
+          done
+          ldd linux-unpacked/guildwise
+
+      - name: Install the deb and a virtual display (smoke start)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb
+          sudo apt-get install -y ./apps/desktop/release/guildwise_*_amd64.deb
+
+      - name: Start the packaged app (smoke)
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux)   exe=/opt/Guildwise/guildwise ;;
+            macOS)   exe="$(ls -d apps/desktop/release/mac*/Guildwise.app | head -n1)/Contents/MacOS/Guildwise" ;;
+            Windows) exe=apps/desktop/release/win-unpacked/Guildwise.exe ;;
+          esac
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a dbus-run-session -- node apps/desktop/scripts/smoke-start.mjs --exe "$exe"
+          else
+            node apps/desktop/scripts/smoke-start.mjs --exe "$exe"
+          fi
+
   server:
     name: Server tests (Postgres 18)
     runs-on: ubuntu-24.04
@@ -168,7 +287,10 @@ jobs:
           POSTGRES_DB: aom_test
         ports:
           - 5433:5432
+        # --init: an init process as PID 1 reaps a health check left behind by its timeout; Postgres as PID 1 would
+        # treat it as a crash and restart every connection.
         options: >-
+          --init
           --health-cmd "pg_isready -U aom -d aom_test"
           --health-interval 3s
           --health-timeout 3s

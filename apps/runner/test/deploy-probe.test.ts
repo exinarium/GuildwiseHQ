@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildServices,
   markUnsupportedStacks,
+  parseComposeStructure,
   parseContainerLine,
   parsePorts,
   parseSshConfigHosts,
@@ -716,5 +717,57 @@ describe('parsers', () => {
       statePaths: [`${dir}${TAB}.env,logs.log,shop.sqlite,uploads`],
     });
     expect(built.services[0]?.statePaths).toEqual(['.env', 'logs.log', 'shop.sqlite', 'uploads']);
+  });
+});
+
+describe('parseComposeStructure: restart and depends_on', () => {
+  const TEXT = [
+    'services:',
+    '  app:',
+    '    image: shop-app',
+    '    restart: unless-stopped',
+    '    environment:',
+    '      DATABASE_URL: postgres://shop:secret@db/shop',
+    '    depends_on:',
+    '      migrate:',
+    '        condition: service_completed_successfully',
+    '      db:',
+    '        condition: service_healthy',
+    '      cache: {}',
+    '  migrate:',
+    '    image: shop-app',
+    '    restart: no',
+    '  proxy:',
+    '    image: caddy:2',
+    '    depends_on: [app]',
+    '  db:',
+    '    image: postgres:17',
+    '    restart: "no"',
+    '  cache:',
+    '    image: redis:7',
+    '',
+  ].join('\n');
+
+  it('returns restart as written and depends_on in the short and the long form, and still drops environment values', () => {
+    const f = parseComposeStructure('/srv/shop/compose.yaml', TEXT);
+    const by = Object.fromEntries(f.services.map((s) => [s.name, s]));
+    expect(by.app?.restart).toBe('unless-stopped');
+    expect(by.app?.dependsOn).toEqual([
+      { service: 'migrate', condition: 'service_completed_successfully' },
+      { service: 'db', condition: 'service_healthy' },
+      { service: 'cache' },
+    ]);
+    expect(by.migrate?.restart).toBe('no');
+    expect(by.db?.restart).toBe('no');
+    expect(by.proxy?.dependsOn).toEqual([{ service: 'app' }]);
+    expect(by.proxy?.restart).toBeUndefined();
+    expect(by.cache?.restart).toBeUndefined();
+    expect(by.cache?.dependsOn).toBeUndefined();
+    expect(JSON.stringify(f)).not.toContain('secret');
+  });
+
+  it('reads a YAML 1.1 style boolean restart as "no"', () => {
+    const f = parseComposeStructure('/x/compose.yaml', 'services:\n  job:\n    restart: false\n');
+    expect(f.services[0]?.restart).toBe('no');
   });
 });

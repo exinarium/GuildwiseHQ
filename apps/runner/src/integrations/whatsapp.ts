@@ -25,7 +25,7 @@ export class WhatsappIntegration implements IntegrationAdapter {
   }
 
   private store() {
-    if (!this.env.sealKey) throw new Error('this runner cannot encrypt local secrets');
+    if (!this.env.sealKey) throw new Error('the Guildwise app cannot encrypt local secrets on this computer');
     return whatsappStore(this.env.paths.secrets, this.env.sealKey);
   }
 
@@ -42,7 +42,7 @@ export class WhatsappIntegration implements IntegrationAdapter {
     const acct = this.store().load()?.accounts[instance];
     if (!acct)
       return baseStatus('whatsapp', instance, 'workstation', now, 'not_connected', {
-        detail: 'No WhatsApp access token is saved for this phone number on this workstation.',
+        detail: 'No WhatsApp access token is saved for this phone number on this computer.',
       });
     const r = await checkWhatsapp({ phoneNumberId: instance, accessToken: acct.accessToken }, this.fetchImpl);
     if (r.ok)

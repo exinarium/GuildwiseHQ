@@ -22,7 +22,8 @@ export function AuditTab() {
         <p className="text-sm text-muted">
           Export what people did in this organization: who changed what, who decided what, who was added or
           removed. Message text, drafts and other content are not part of it, and anything that looks like a
-          secret is masked. Each export is itself recorded here.
+          secret is masked. Each export is itself recorded here. Consultations are listed with their start and
+          end; their full text is in the Consultations panel above.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <TextInput

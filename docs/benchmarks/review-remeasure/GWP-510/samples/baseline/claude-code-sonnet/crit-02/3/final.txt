@@ -1,0 +1,4 @@
+The change adds `setQuantity` to the cart, with a test. I found no defects. It validates the quantity the same way `addLine` does and returns `no_line` when the SKU isn't in the cart. The test covers the success, invalid-quantity and missing-line paths.
+
+===REVIEW-JSON===
+{"summary":"Adds a setQuantity helper to the cart that validates the quantity and updates an existing line, with a test covering success, invalid quantity and missing line. No defects found.","findings":[]}

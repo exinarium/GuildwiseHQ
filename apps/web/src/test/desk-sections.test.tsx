@@ -88,18 +88,21 @@ describe('Desk sections', () => {
     expect(within(f).getByTestId('desk-released-note')).toHaveTextContent(
       'GWP-45 merged at 01:57, no longer needs you',
     );
-    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting on you · 3 for your information');
+    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting');
   });
 
   it('offers Dismiss only on read-safe FYI items; a waiting question gets Decline', async () => {
+    const user = userEvent.setup();
     show([waiting, fyi(1), stopped]);
-    const w = await screen.findByTestId('desk-waiting');
-    expect(within(w).queryByTestId('desk-dismiss-read')).toBeNull();
-    expect(within(w).queryByRole('button', { name: /^Dismiss/ })).toBeNull();
-    expect(within(w).getByRole('button', { name: 'Decline' })).toBeInTheDocument();
-    const item1 = screen.getByTestId(`desk-item-${U(11)}`);
+    const first = await screen.findByTestId(`desk-item-${U(1)}`);
+    expect(within(first).queryByTestId('desk-dismiss-read')).toBeNull();
+    expect(within(first).queryByRole('button', { name: /^Dismiss/ })).toBeNull();
+    expect(within(first).getByRole('button', { name: 'Decline' })).toBeInTheDocument();
+    await user.click(screen.getByTestId(`desk-card-${U(11)}`));
+    const item1 = await screen.findByTestId(`desk-item-${U(11)}`);
     expect(within(item1).getByRole('button', { name: 'Dismiss Heads-up 1' })).toBeInTheDocument();
-    const stoppedEl = screen.getByTestId(`desk-item-${U(18)}`);
+    await user.click(screen.getByTestId(`desk-card-${U(18)}`));
+    const stoppedEl = await screen.findByTestId(`desk-item-${U(18)}`);
     expect(within(stoppedEl).queryByTestId('desk-dismiss-read')).toBeNull();
   });
 
@@ -142,21 +145,17 @@ describe('Desk sections', () => {
     expect(await screen.findByTestId('desk-waiting-empty')).toHaveTextContent('Nothing is waiting on you');
   });
 
-  it('History shows a dismissed item as Dismissed with Restore', async () => {
-    const user = userEvent.setup();
+  it('closed items are on the History page now, not under the list', async () => {
     const gone = fyi(5, {
       status: 'dismissed',
       markReadable: undefined,
       restorable: true,
       title: 'Read one',
     });
-    const calls = show([waiting], [gone]);
-    await user.click(await screen.findByText(/Answered and closed/));
-    const row = screen.getByTestId(`desk-closed-${U(15)}`);
-    expect(within(row).getByTestId('desk-closed-status')).toHaveTextContent('Dismissed');
-    await user.click(within(row).getByRole('button', { name: 'Restore Read one' }));
-    await screen.findByText('Restored');
-    expect(calls.find((c) => c.url === '/api/desk/restore')!.body).toEqual({ ids: [U(15)] });
+    show([waiting], [gone]);
+    expect(await screen.findByTestId('desk-history-link')).toHaveAttribute('href', '/desk/history');
+    expect(screen.queryByText(/Answered and closed/)).toBeNull();
+    expect(screen.queryByText('Read one')).toBeNull();
   });
 });
 

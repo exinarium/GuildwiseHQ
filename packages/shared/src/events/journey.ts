@@ -43,6 +43,11 @@ export const journeyEvents = [
     }),
   ),
   defineEvent('JourneyRecordClosed', z.object({ recordId: Id })),
+  /** A person gave the record a new name (a record started by a form gets a value-free name first). */
+  defineEvent(
+    'JourneyRecordRenamed',
+    z.object({ recordId: Id, displayName: z.string().min(1).max(200), by: Id }),
+  ),
   defineEvent(
     'JourneyInstanceStarted',
     z.object({
@@ -63,7 +68,9 @@ export const journeyEvents = [
       visit: Visit,
       stepId: z.string().min(1),
       /** `workflow`: a card will be started; otherwise a placeholder that waits for 'Continue'. */
-      kind: z.enum(['workflow', 'wait', 'gate', 'webhook_call']).default('workflow'),
+      kind: z
+        .enum(['workflow', 'wait', 'gate', 'webhook_call', 'pr_review', 'send_message'])
+        .default('workflow'),
       fromVisit: Visit.optional(),
       handoffId: z.string().optional(),
     }),
@@ -90,6 +97,8 @@ export const journeyEvents = [
         'invalid_mapping',
         'visit_limit',
         'not_published',
+        'mail_not_configured',
+        'no_reply_address',
       ]),
       detail: z.string().max(1000),
       deskItemId: Id.optional(),
@@ -103,6 +112,8 @@ export const journeyEvents = [
       result: z.enum(['done', 'cancelled', 'skipped']),
       outcome: z.enum(['approved', 'rejected', 'failed']).optional(),
       cardId: Id.optional(),
+      /** Why the step failed, when the step knows (a review that could not run or post). */
+      reason: z.string().max(500).optional(),
     }),
   ),
   defineEvent(

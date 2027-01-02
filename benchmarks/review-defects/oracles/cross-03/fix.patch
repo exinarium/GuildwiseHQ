@@ -1,0 +1,16 @@
+diff --git a/src/orders/invoice.ts b/src/orders/invoice.ts
+index b86bba6..f2babe0 100644
+--- a/src/orders/invoice.ts
++++ b/src/orders/invoice.ts
+@@ -49,9 +49,6 @@ export function buildInvoice(order: Order, catalog: Catalog): Invoice {
+ 
+ /** The number for the next invoice of a shop: one more than the latest invoice issued. */
+ export function nextInvoiceNumber(store: OrderStore, shopId: string): number {
+-  const latest = store
+-    .listOrders(shopId)
+-    .filter((o) => o.invoiceNumber !== undefined)
+-    .at(-1);
+-  return (latest?.invoiceNumber ?? 0) + 1;
++  const numbers = store.listOrders(shopId).map((o) => o.invoiceNumber ?? 0);
++  return Math.max(0, ...numbers) + 1;
+ }

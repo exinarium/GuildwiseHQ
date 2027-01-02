@@ -2,7 +2,8 @@ import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { redactSecrets } from '../redact.ts';
-import { git } from './git.ts';
+import { git, hasCommit } from './git.ts';
+import { gitlinks } from './gitlinks.ts';
 import { withRepoLock } from './repo-lock.ts';
 import { readSubmodules } from './submodule-pin.ts';
 import type { GitAuth } from './worktrees.ts';
@@ -85,8 +86,21 @@ export function isSafeSubmodulePath(path: string): boolean {
   return !path.split(/[\\/]/).some((seg) => seg === '..');
 }
 
-const hasCommit = async (dir: string, commit: string): Promise<boolean> =>
-  (await git(dir, ['cat-file', '-e', `${commit}^{commit}`])).exitCode === 0;
+/**
+ * Makes sure a registered local clone holds `commit`: when it lacks it, under the clone's lock, `fetch origin` and then
+ * `fetch origin <commit>` with its origin's auth. True when the commit is there afterwards; never throws.
+ */
+export async function ensureCommitInClone(clone: string, commit: string, auth?: GitAuth): Promise<boolean> {
+  return withRepoLock(clone, async () => {
+    if (await hasCommit(clone, commit)) return true;
+    const origin = (await git(clone, ['remote', 'get-url', 'origin'])).stdout.trim();
+    const a = auth && origin ? await auth(origin) : { args: [], env: {} };
+    await git(clone, [...a.args, 'fetch', 'origin'], { env: a.env, timeoutMs: 300_000 });
+    if (await hasCommit(clone, commit)) return true;
+    await git(clone, [...a.args, 'fetch', 'origin', commit], { env: a.env, timeoutMs: 300_000 });
+    return hasCommit(clone, commit);
+  }).catch(() => false);
+}
 
 /**
  * The ONE place a submodule url is chosen (card worktrees, run worktrees, deploy checkouts): the registered local clone of
@@ -123,15 +137,7 @@ export async function resolveSubmoduleSource(
   }
   if (local && isAbsolute(local.localPath)) {
     const mirror = local.localPath;
-    const ready = await withRepoLock(mirror, async () => {
-      if (await hasCommit(mirror, pinned)) return true;
-      const origin = (await git(mirror, ['remote', 'get-url', 'origin'])).stdout.trim();
-      const a = deps.auth && origin ? await deps.auth(origin) : { args: [], env: {} };
-      await git(mirror, [...a.args, 'fetch', 'origin'], { env: a.env, timeoutMs: 300_000 });
-      if (await hasCommit(mirror, pinned)) return true;
-      await git(mirror, [...a.args, 'fetch', 'origin', pinned], { env: a.env, timeoutMs: 300_000 });
-      return hasCommit(mirror, pinned);
-    }).catch(() => false);
+    const ready = await ensureCommitInClone(mirror, pinned, deps.auth);
     if (ready)
       return {
         args: ['-c', 'protocol.file.allow=always', ...active, '-c', `submodule.${sub.name}.url=${mirror}`],
@@ -145,20 +151,6 @@ export async function resolveSubmoduleSource(
     env: a.env,
     via: 'remote',
   };
-}
-
-/** The gitlinks of the worktree's index (mode 160000, stage 0): path -> pinned commit. */
-async function gitlinks(worktree: string): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const r = await git(worktree, ['ls-files', '-s', '-z']);
-  if (r.exitCode !== 0) return out;
-  for (const entry of r.stdout.split('\0')) {
-    const tab = entry.indexOf('\t');
-    if (tab < 0) continue;
-    const [mode, sha, stage] = entry.slice(0, tab).split(' ');
-    if (mode === '160000' && sha && stage === '0') out.set(entry.slice(tab + 1), sha);
-  }
-  return out;
 }
 
 /** An existing path of any kind (a dangling symbolic link counts). */

@@ -12,7 +12,7 @@ export const STATUS_META: Record<OrgChartStatus, StatusMeta> = {
   blocked: { label: 'Blocked', ring: 'ring-danger-fill', tone: 'danger' },
   idle: { label: 'Idle', ring: 'ring-line', tone: 'neutral' },
   offline: { label: 'Offline', ring: 'ring-line', tone: 'neutral' },
-  needs_rehome: { label: 'Needs a new workstation', ring: 'ring-warning-fill', tone: 'warning' },
+  needs_rehome: { label: 'Needs a new computer', ring: 'ring-warning-fill', tone: 'warning' },
 };
 
 /** "Working on TOY-4", "Blocked on TOY-7", "Idle": the one line under a name. */
@@ -37,7 +37,7 @@ export function escalationText(a: OrgChartAgent, chart: OrgChart): string {
   if (a.escalatesTo.level === 'peer')
     return `${names(a.escalatesTo.agentIds)} (senior ${a.roleLabel.toLowerCase()})`;
   if (a.escalatesTo.level === 'ba') return `the BA (${names(a.escalatesTo.agentIds)})`;
-  if (a.escalatesTo.level === 'ceo') return `the CEO (${names(a.escalatesTo.agentIds)})`;
+  if (a.escalatesTo.level === 'ceo') return `${names(a.escalatesTo.agentIds)} (CEO)`;
   return `${chart.owner.name}, on the desk`;
 }
 

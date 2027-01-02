@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir, hostname, platform, userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   APP_ERROR_TEXT,
   ClaudeAccountKeySchema,
@@ -11,6 +11,7 @@ import {
   devcontainerText,
   FORGE_LABELS,
   INTEGRATION_STATE_LABELS,
+  mergeCheckVerdict,
   RunnerPairRequestSchema,
 } from '@aom/shared';
 import { Command } from 'commander';
@@ -25,7 +26,11 @@ import {
   unregisterAccount,
 } from './adapters/claude-account-provision.ts';
 import { displayDir, expandHome } from './adapters/claude-accounts.ts';
-import { sandboxDoctorLines, sandboxState } from './adapters/claude-policy.ts';
+import { withLock } from './adapters/claude-auth.ts';
+import { removeAccountCopiesLocked } from './adapters/login-copies.ts';
+import { fixPlatformOf, readOsRelease, startAppApiFromLink } from './app-api/link.ts';
+import { pairForApp } from './app-api/pair.ts';
+import { registerAppleCommands } from './apple/cli.ts';
 import {
   type AppsConnectOptions,
   appProviderOf,
@@ -34,15 +39,28 @@ import {
   readAppKey,
   readHiddenPem,
 } from './apps/cli.ts';
-import { probeBwrap } from './box/bwrap.ts';
-import { t12Warning } from './box/t12.ts';
-import { declaredPorts, readShmContainers, shmDoctorLines, shmSockets } from './box/test-service-shm.ts';
-import { loadConfig, type RunnerConfig, RunnerConfigSchema, saveConfig } from './config.ts';
+import { loadConfig, saveConfig } from './config.ts';
 import { toWsUrl, UNPAIRED_MESSAGE } from './connection/client.ts';
-import { requestRotatedToken } from './connection/rotate.ts';
+import { rotateTokenByHand } from './connection/rotate.ts';
+import { listGatewayModels, setGatewayBackend, writeOverrideRequest } from './direct/backend-cli.ts';
+import { ProviderStore } from './direct/store.ts';
+import { realDoctorProbes } from './doctor/probes.ts';
+import {
+  buildReport,
+  evaluateDoctor,
+  exitCodeOf,
+  renderJson,
+  renderLines,
+  renderText,
+  statesOf,
+} from './doctor/run.ts';
 import { JiraCredentialStore, jiraFile } from './external/jira-store.ts';
 import { connectSteps, describeConnection, sshUploadHelp, touchRecheck } from './forge/connect.ts';
-import { AzureDevOpsForge, defaultHost, FileTokenStore, gitConnections } from './forge/index.ts';
+import { gitCredential } from './forge/git-credential.ts';
+import { fileAccessStore } from './forge/github-access.ts';
+import { AzureDevOpsForge, defaultHost, FileTokenStore, GitHubForge, gitConnections } from './forge/index.ts';
+import { privateGhPaths } from './forge/private-gh.ts';
+import { bindRepoLimit } from './forge/repo-limit.ts';
 import { runSshAction, SshSettingsStore } from './forge/ssh.ts';
 import {
   STATUS_TOKEN_SETTINGS_LINES,
@@ -50,10 +68,8 @@ import {
   statusTokenStatusLines,
 } from './forge/status-token-cli.ts';
 import { FileStatusTokenStore } from './forge/status-tokens.ts';
-import { gitVersion } from './git/git.ts';
 import { scanAllRepos, withRemote } from './git/repo-scan.ts';
-import { connectionLine } from './health/connection.ts';
-import { caLine, healthFetch, loadInstanceCa, tlsHint } from './health/instance-ca.ts';
+import { caLine, caPem, loadInstanceCa, serverFetch } from './health/instance-ca.ts';
 import { readReadiness, SETTLE_DEFAULTS, waitReady } from './health/readiness.ts';
 import { installErrorHandlers } from './health/runner-error.ts';
 import { RunnerHost } from './host.ts';
@@ -62,9 +78,22 @@ import { ClaudeCredentialStore, claudeAccountFile, claudeFile } from './integrat
 import { headlessAdapters, headlessEnv } from './integrations/headless.ts';
 import { JiraIntegration } from './integrations/jira.ts';
 import { isFailure, type Outcome } from './integrations/types.ts';
+import { leaveCommand, MAX_LEAVE_TIMEOUT_SEC } from './leave-command.ts';
 import { createLogger } from './log.ts';
+import { MergeCheckClient } from './merge-check/client.ts';
+import { createMergeCheckService } from './merge-check/main.ts';
+import { mergeCheckSocket } from './merge-check/service.ts';
 import { changeOrgFolder, ORG_ID_RE } from './org-folder.ts';
-import { NEW_WORKSTATION_CONSEQUENCES, pairWithServer, RelinkRefusedError } from './pair-request.ts';
+import {
+  exportPairingProof,
+  NEW_WORKSTATION_CONSEQUENCES,
+  pairCredential,
+  pairNextStep,
+  pairWithServer,
+  parseOfficeFlags,
+  RelinkRefusedError,
+  serviceRunsHere,
+} from './pair-request.ts';
 import {
   entryConfigPath,
   entryDir,
@@ -80,27 +109,28 @@ import { defaultAuthority } from './policy/authority.ts';
 import { ceoTurn, defaultCliDeps, registerPolicyCommands } from './policy/cli.ts';
 import {
   applyDockerEnv,
-  daemonSocket,
   dockerChoiceNotice,
   missingDockerSocket,
   readDockerChoice,
   writeDockerChoice,
 } from './policy/docker-env.ts';
 import { HeldStore } from './policy/held.ts';
+import { cliHint } from './policy/local-command.ts';
 import { PasskeyStore } from './policy/passkey-store.ts';
-import {
-  daemonIsRootless,
-  decideStartup,
-  probeHost,
-  STARTUP_REFUSED_EXIT,
-  trustedDockerCli,
-} from './policy/startup.ts';
+import { decideStartup, probeHost, STARTUP_REFUSED_EXIT } from './policy/startup.ts';
 import { NarrowingStore, PolicyStore, policyDir } from './policy/store.ts';
+import { type RunnerFixDeps, renderFixJson, runRunnerFixes } from './preflight/fixes.ts';
 import { addRelayIntegration, removeRelayIntegration } from './relay/config.ts';
 import { WhatsAppSecretStore } from './relay/whatsapp/store.ts';
+// Types only: a value import from the benchmark would bundle benchmarks/ into the release (see load.ts).
+import type {
+  CompareArgs as CompareBenchmarkArgs,
+  RunArgs as RunBenchmarkArgs,
+} from './review/benchmark/cli.ts';
+import { DEFAULT_SET as DEFAULT_BENCHMARK_SET } from './review/benchmark/default-set.ts';
+import { loadReviewBenchmark } from './review/benchmark/load.ts';
 import { reviewerTokenStatusLines, setReviewerToken } from './review/reviewer-token-cli.ts';
 import { FileReviewerTokenStore } from './review/reviewer-tokens.ts';
-import { probeLocalPort, type TestServicesSeen } from './sandbox/test-services.ts';
 import { fileKeyOf, RunnerKeys } from './secrets/keys.ts';
 import { legacyDockerNote, removeLegacySudoVault } from './secrets/legacy-sudo.ts';
 import { registerSecret } from './secrets/redact.ts';
@@ -112,14 +142,22 @@ import {
   instanceStartupPaths,
 } from './setup/admin-command.ts';
 import { installE2eBrowserNow, registerSetupCommand } from './setup/command.ts';
+import {
+  aiSignInMethod,
+  type ConnectTarget,
+  runTerminalLogin,
+  terminalOwnsSignIn,
+} from './setup/connect-terminal.ts';
+import { githubAfterSignIn } from './setup/github-choice.ts';
+import { involvementService } from './setup/involvement-service.ts';
 import { writeOffers } from './setup/offers.ts';
-import { chromiumPdfRenderer, pdfStatusText } from './storage/pdf.ts';
-import { clamdClient } from './storage/scan.ts';
+import { devopsOfferService, type SafetyServiceDeps, safetyService } from './setup/safety-service.ts';
+import { pairingDirsOf } from './setup/setup.ts';
+import { chromiumPdfRenderer, pdfRepairable, pdfStatusText } from './storage/pdf.ts';
 import { detectStacks, viewOf } from './toolchain/detect.ts';
 import { holdForRestart } from './toolchain/ensure-lock.ts';
 import { realExecutor } from './toolchain/exec.ts';
-import { EXTRAS, installExtra, isExtraId, keepingToolPin, ytDlpDoctorLines } from './toolchain/extras.ts';
-import { PgpTool } from './toolchain/pgp-verify.ts';
+import { EXTRAS, installExtra, isExtraId, keepingToolPin } from './toolchain/extras.ts';
 import { preparePairing } from './up.ts';
 import { detectServiceMode, scheduleRestart } from './update/apply.ts';
 import { readInstalledBuild } from './update/build.ts';
@@ -129,18 +167,22 @@ import { Updater } from './update/updater.ts';
 import { RUNNER_VERSION } from './version.ts';
 import { localWindowOffers } from './window/api.ts';
 import { audit } from './window/audit.ts';
-import { registerApprovalsCommands } from './window/cli.ts';
-import { startApprovalsWindow } from './window/server.ts';
+import {
+  passkeyRegistrationState,
+  registerApprovalsCommands,
+  startPasskeyRegistration,
+} from './window/cli.ts';
+import { type OfficeWindowDeps, startApprovalsWindow } from './window/server.ts';
 
 const dataDirOpt = [
   '--data-dir <path>',
-  'runner data directory (default: $AOM_RUNNER_HOME or ~/.aom-runner)',
+  'data folder of the Guildwise app (default: $AOM_RUNNER_HOME or ~/.aom-runner)',
 ] as const;
 const mockEnabled = (flag?: boolean) => flag === true || process.env.AOM_RUNNER_MOCK === '1';
 
 const pairingOpt = [
   '--pairing <id|name>',
-  'which pairing of this machine (see `guildwise-runner pairings`); default: the first, or all for `repos add`',
+  `which pairing of this machine (see \`${cliHint('pairings')}\`); default: the first, or all for \`repos add\``,
 ] as const;
 
 /** The pairings a command works on: the one named by --pairing, else all of them. */
@@ -151,7 +193,9 @@ function selectPairings(opts: { dataDir?: string; pairing?: string }): {
   const root = resolveDataDir(opts.dataDir);
   const index = loadIndex(root);
   if (index.pairings.length === 0)
-    throw new Error(`No runner config at ${runnerPaths(root).config}. Run \`guildwise-runner pair\` first.`);
+    throw new Error(
+      `No config of the Guildwise app at ${runnerPaths(root).config}. Run \`${cliHint('pair')}\` first.`,
+    );
   return { root, entries: opts.pairing ? [findPairing(index, opts.pairing)] : index.pairings };
 }
 
@@ -164,16 +208,32 @@ function pairingPaths(opts: { dataDir?: string; pairing?: string }) {
 
 async function pair(opts: {
   server: string;
-  code: string;
+  code?: string;
+  linkTokenStdin?: boolean;
   name?: string;
   dataDir?: string;
   mock?: boolean;
   newWorkstation?: boolean;
+  office?: boolean;
+  officeReason?: string;
+  previousFile?: string;
 }): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   const name = opts.name ?? hostname();
+  const office = parseOfficeFlags(opts);
+  if (office && platform() !== 'win32')
+    throw new Error('Office work only is for Windows PCs that cannot run the Linux feature.');
+  const credential = await pairCredential(opts, async () => {
+    const { createInterface } = await import('node:readline');
+    const rl = createInterface({ input: process.stdin });
+    for await (const line of rl) {
+      rl.close();
+      return line;
+    }
+    return '';
+  });
   const body = RunnerPairRequestSchema.parse({
-    code: opts.code,
+    ...credential,
     name,
     platform: platform(),
     hostname: hostname(),
@@ -189,11 +249,13 @@ async function pair(opts: {
     out = await pairWithServer({
       root,
       server: opts.server,
-      code: opts.code,
+      ...('code' in credential ? { code: credential.code } : {}),
       name,
       body,
       mock: mockEnabled(opts.mock),
       ...(opts.newWorkstation ? { newWorkstation: true } : {}),
+      ...(office ? { office } : {}),
+      ...(opts.previousFile ? { previousFile: opts.previousFile } : {}),
     });
   } catch (err) {
     if (err instanceof RelinkRefusedError) {
@@ -201,7 +263,7 @@ async function pair(opts: {
       console.error(`relink_refused (${err.reason}): ${err.message}`);
       console.error(NEW_WORKSTATION_CONSEQUENCES);
       console.error(
-        "Nothing was changed. To keep this computer's workstation, use a link made while signed in to the same account. To create a new workstation anyway, run the same command again with --new-workstation.",
+        'Nothing was changed. To keep this computer as it is in Guildwise, use a link made while signed in to the same account. To add it as a new computer anyway, run the same command again with --new-workstation.',
       );
       process.exitCode = 4;
       return;
@@ -218,15 +280,15 @@ async function pair(opts: {
     }
   console.log(
     paired.relinked
-      ? `Re-linked the same workstation ${paired.workstationId}: its agents, DevOps engineer and switches stay. Config written to ${r.configPath} (mode 0600).`
-      : `Paired as workstation ${paired.workstationId}. Config written to ${r.configPath} (mode 0600).`,
+      ? `Re-linked the same computer ${paired.workstationId}: its agents, DevOps engineer and switches stay. Config written to ${r.configPath} (mode 0600).`
+      : `Paired as computer ${paired.workstationId}. Config written to ${r.configPath} (mode 0600).`,
   );
   if (r.count > 1 && !paired.relinked)
     console.log(
-      `${r.replaced ? 'Replaced the earlier pairing for' : 'Added next to the existing pairings:'} ${r.entry.id} (${r.count} pairing${r.count === 1 ? '' : 's'} on this machine; the others are untouched). A running runner starts it within a few seconds.`,
+      `${r.replaced ? 'Replaced the earlier pairing for' : 'Added next to the existing pairings:'} ${r.entry.id} (${r.count} pairing${r.count === 1 ? '' : 's'} on this machine; the others are untouched). The Guildwise app, when running, starts it within a few seconds.`,
     );
   console.log(
-    'Next: `guildwise-runner repos add <path>` for your code folders, then `guildwise-runner start`.',
+    pairNextStep({ office: !!office, serviceRuns: serviceRunsHere(root, runnerAlive), cmd: cliHint }),
   );
 }
 
@@ -241,8 +303,8 @@ async function up(opts: {
   const r = await preparePairing(opts);
   console.log(
     r.paired === 'already'
-      ? `Already paired (workstation ${r.workstationId}); starting.`
-      : `Paired as workstation ${r.workstationId} (${r.paired}); starting.`,
+      ? `Already paired (computer ${r.workstationId}); starting.`
+      : `Paired as computer ${r.workstationId} (${r.paired}); starting.`,
   );
   if (r.authApplied)
     console.log(`Claude credential from the environment stored in this machine's config (${r.authApplied}).`);
@@ -258,7 +320,7 @@ async function authSet(
   for await (const chunk of process.stdin) value += String(chunk);
   value = value.trim();
   if (!value)
-    throw new Error(`Pipe the ${kind} in: \`read -rs K; printf %s "$K" | guildwise-runner auth ${kind}\``);
+    throw new Error(`Pipe the ${kind} in: \`read -rs K; printf %s "$K" | ${cliHint(`auth ${kind}`)}\``);
   const { root, entries } = selectPairings(opts);
   for (const e of entries) {
     // secrets/claude.json (mode 0600): a running runner reads it at the next session start, so no restart is needed
@@ -271,7 +333,7 @@ async function authSet(
     touchRecheck(runnerPaths(entryDir(root, e)).secrets);
   }
   console.log(
-    'Saved on this machine only (mode 0600, secrets/claude.json). A running runner uses it from the next session; no restart is needed.',
+    'Saved on this computer only (mode 0600, secrets/claude.json). The Guildwise app uses it from the next session; no restart is needed.',
   );
 }
 
@@ -280,8 +342,54 @@ function devcontainer(path: string | undefined, opts: { server: string; name?: s
   const dir = resolve(path ?? '.');
   const stacks = detectStacks(viewOf(dir)).map((d) => ({ id: d.id, params: d.params }));
   process.stdout.write(
-    devcontainerText({ name: opts.name ?? 'Guildwise workstation', serverUrl: opts.server, stacks }),
+    devcontainerText({ name: opts.name ?? 'Guildwise computer', serverUrl: opts.server, stacks }),
   );
+}
+
+/** `merge-check serve`: the service process (its own system unit; exits 0 when `current` moves to another version). */
+async function mergeCheckServe(opts: { dataDir?: string }): Promise<void> {
+  const { root, entries } = selectPairings(opts);
+  const paths = runnerPaths(root);
+  const log = createLogger(join(paths.logs, 'merge-check.log'));
+  const config = loadConfig(entryConfigPath(root, entries[0] as PairingEntry));
+  const layout = detectLayout(process.argv[1]);
+  const service = createMergeCheckService({
+    dataDir: root,
+    config,
+    version: RUNNER_VERSION,
+    packageDir: layout?.packageDir ?? resolve(dirname(process.argv[1] ?? '.'), '..'),
+    ...(layout ? { currentLink: layout.current } : {}),
+    log,
+  });
+  await service.recover();
+  await service.listen();
+  service.watchUpdates();
+  log.info(`merge-check ${RUNNER_VERSION} serving (${service.healthView().unavailable ?? 'ready'})`);
+  void service.runProbes();
+  const stop = () => void service.stop().then(() => process.exit(0));
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+}
+
+async function mergeCheckStatus(opts: { dataDir?: string }): Promise<void> {
+  const root = resolveDataDir(opts.dataDir);
+  try {
+    const h = await new MergeCheckClient(mergeCheckSocket(root), 5_000).health();
+    console.log(JSON.stringify(h, null, 2));
+  } catch (err) {
+    console.error(
+      `the merge-check service does not answer: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exitCode = 1;
+  }
+}
+
+async function mergeCheckRun(opts: { dataDir?: string; job: string }): Promise<void> {
+  const root = resolveDataDir(opts.dataDir);
+  const job = JSON.parse(readFileSync(resolve(opts.job), 'utf8'));
+  const view = await new MergeCheckClient(mergeCheckSocket(root)).run(job);
+  console.log(JSON.stringify(view, null, 2));
+  process.exitCode = view.result && mergeCheckVerdict(view.result) === 'passed' ? 0 : 1;
 }
 
 async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> {
@@ -295,6 +403,12 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
   let finish: (code: number) => void = () => undefined;
   const layout = mock ? null : detectLayout(process.argv[1]);
   const serviceMode = layout ? detectServiceMode(layout) : null;
+  // A hand run trusts the instance CA on its own connections to the server only; the service has NODE_EXTRA_CA_CERTS
+  // ('env': nothing to add, everything as before).
+  const instanceCa = mock ? null : loadInstanceCa();
+  if (instanceCa?.kind === 'refused') log.warn(`Server certificate: ${caLine(instanceCa)?.detail}`);
+  const serverCa = instanceCa ? caPem(instanceCa) : undefined;
+  const updaterFetch = serverFetch(serverCa);
   if (layout && ensureGuildwiseAlias(layout))
     log.info('added the guildwise-runner command next to aom-runner');
   /** The safe-mode pin the server sent before the updater existed (welcome comes first). */
@@ -372,7 +486,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       if (dockerNotices.includes(r)) log.warn(`start-up check: ${r}`);
       else
         log.warn(
-          `start-up check: ${r}. Run \`guildwise-runner setup\` on this workstation (it shows up in every approve prompt until then).`,
+          `start-up check: ${r}. Run \`${cliHint('setup')}\` on this computer (it shows up in every approve prompt until then).`,
         );
   if (first.action === 'refuse')
     log.error(`start-up refused (exit ${STARTUP_REFUSED_EXIT} after telling the server): ${first.reason}`);
@@ -414,16 +528,120 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
           policy: policyStore,
           passkeys: new PasskeyStore(policyDir()),
           offers: () => localWindowOffers(paths.root),
+          safetyInputs: () => ({
+            pairingDirs: pairingDirsOf(paths.root),
+            home: homedir(),
+            runnerRoot: paths.root,
+            policyFile: policyStore.file,
+            platform: platform(),
+          }),
           blocked: () => [...(hostRef?.running.values() ?? [])].flatMap((r) => r.runner.blockedDevops()),
           log,
           decide: (id, state, extra, expectedVersion) =>
             new HeldStore(policyDir()).decide(id, state, 'local', extra, expectedVersion),
+          ...(officePaired(paths.root)
+            ? {
+                office: {
+                  enterKey: async (input) => {
+                    const o = officeRunner(hostRef);
+                    return o
+                      ? o.enterKey(input)
+                      : { state: 'failed' as const, message: 'This PC did not connect.' };
+                  },
+                  state: () =>
+                    officeRunner(hostRef)?.state() ?? {
+                      pc: hostname(),
+                      connected: false,
+                      keyStored: false,
+                      officeReason: null,
+                    },
+                },
+              }
+            : {}),
         }).catch((err: unknown) => {
           log.warn(`approvals page not started: ${err instanceof Error ? err.message : String(err)}`);
           return undefined;
         });
   if (window)
     windowState = { port: window.port, ...(window.windowError ? { error: window.windowError } : {}) };
+  // The desktop app's loopback API: only when `guildwise-admin app-link` made a link for this runner.
+  const safetyDeps: SafetyServiceDeps = {
+    root: paths.root,
+    store: policyStore,
+    inputs: () => ({
+      pairingDirs: pairingDirsOf(paths.root),
+      home: homedir(),
+      runnerRoot: paths.root,
+      policyFile: policyStore.file,
+      platform: platform(),
+    }),
+    log: (l) => log.info(l),
+  };
+  if (!mock && first.action !== 'refuse')
+    await startAppApiFromLink({
+      root: paths.root,
+      platform: fixPlatformOf(platform(), process.env, readOsRelease()),
+      status: () => {
+        const running = [...(hostRef?.running.values() ?? [])];
+        let pairings: PairingEntry[] = [];
+        try {
+          pairings = loadIndex(paths.root).pairings;
+        } catch {
+          // not paired yet
+        }
+        return {
+          version: RUNNER_VERSION,
+          instance: instanceOfUser(userInfo().username),
+          runnerUser: userInfo().username,
+          paired: pairings.length > 0,
+          computerName: hostname(),
+          organizations: pairings.map((e) => ({
+            name: new URL(e.serverUrl).host,
+            connected: running.some((r) => r.serverUrl === e.serverUrl && r.runner.client.isReady),
+            server: e.serverUrl,
+            computerId: e.workstationId,
+          })),
+        };
+      },
+      report: async () => {
+        const entries = (() => {
+          try {
+            return loadIndex(paths.root).pairings;
+          } catch {
+            return [];
+          }
+        })();
+        const firstEntry = entries[0];
+        const probes = realDoctorProbes({
+          root: paths.root,
+          paths: firstEntry ? runnerPaths(entryDir(paths.root, firstEntry)) : runnerPaths(paths.root),
+          others: entries.slice(1),
+        });
+        return JSON.parse(renderJson(await evaluateDoctor(probes)));
+      },
+      fix: async (ids) =>
+        (
+          await runRunnerFixes(
+            ids,
+            realRunnerFixDeps((l) => log.info(l)),
+          )
+        ).results,
+      pair: (req) => pairForApp(paths.root, req),
+      pairLink: (req) => pairForApp(paths.root, req),
+      passkeyStart: (name) => startPasskeyRegistration(policyDir(), name),
+      passkeyState: (id) => passkeyRegistrationState(policyDir(), id),
+      ...safetyService(safetyDeps),
+      ...involvementService({
+        devopsOffer: devopsOfferService(safetyDeps),
+        pairingDirs: () => pairingDirsOf(paths.root),
+        policyDir: () => policyDir(),
+        nudge: () => {
+          for (const r of hostRef?.running.values() ?? []) r.runner.sendInvolvementChoice();
+        },
+        log: (l) => log.info(l),
+      }),
+      log: (l) => log.info(l),
+    });
   const host = new RunnerHost({
     root: paths.root,
     log,
@@ -460,6 +678,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       },
       ...(mock ? {} : { startupCheck }),
       ...(first.action === 'refuse' ? { startupRefused: first.reason } : {}),
+      ...(serverCa ? { serverCa } : {}),
     },
   });
   // Unhandled errors go to the server (sanitised) so the platform team can see them; see health/runner-error.ts.
@@ -500,6 +719,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
       mode: serviceMode,
       disabled: process.env.AOM_RUNNER_AUTO_UPDATE === '0',
       policy: () => policyStore.get(),
+      ...(serverCa ? { fetch: updaterFetch.fetch } : {}),
     });
     host.setUpdateStatus(updater.current);
     updater.start();
@@ -518,6 +738,7 @@ async function start(opts: { dataDir?: string; mock?: boolean }): Promise<void> 
   updater?.stop();
   removeErrorHandlers();
   await host.stop();
+  await updaterFetch.close();
   await Promise.resolve(window?.close()).catch(() => undefined);
   if (host.unpaired) console.log(`aom-runner: ${UNPAIRED_MESSAGE}`);
   process.exit(code);
@@ -532,9 +753,9 @@ function printStatus(root: string, entry: PairingEntry, heading: boolean): void 
     );
   console.log(`data dir:     ${paths.root}`);
   console.log(`server:       ${config.serverUrl}`);
-  console.log(`workstation:  ${config.workstationId}`);
+  console.log(`computer:     ${config.workstationId}`);
   console.log(
-    `repo roots:   ${config.repoRoots.join(', ') || '(none; use `guildwise-runner repos add <path>`)'}`,
+    `repo roots:   ${config.repoRoots.join(', ') || `(none; use \`${cliHint('repos add <path>')}\`)`}`,
   );
   console.log(`mock runtime: ${config.runtimes.mock?.enabled ? 'enabled' : 'disabled'}`);
   if (existsSync(paths.status)) {
@@ -573,7 +794,7 @@ function pairingsList(opts: { dataDir?: string }): void {
   const root = resolveDataDir(opts.dataDir);
   const index = loadIndex(root);
   if (index.pairings.length === 0) {
-    console.log('Not paired. Pair with `guildwise-runner pair --server <url> --code <code>`.');
+    console.log(`Not paired. Pair with \`${cliHint('pair --server <url> --code <code>')}\`.`);
     return;
   }
   for (const e of index.pairings) {
@@ -596,24 +817,12 @@ function unpair(selector: string, opts: { dataDir?: string; purge?: boolean }): 
   const root = resolveDataDir(opts.dataDir);
   const e = removePairing(root, selector, opts.purge === true);
   console.log(
-    `Forgot pairing ${e.id} (${e.label}) on this machine. A running runner stops it within a few seconds. ` +
-      `The workstation stays listed on ${e.serverUrl} until you unlink it in the web app.` +
+    `Forgot pairing ${e.id} (${e.label}) on this computer. The Guildwise app, when running, stops it within a few seconds. ` +
+      `The computer stays listed on ${e.serverUrl} until you unlink it in the web app.` +
       (opts.purge
         ? ' Its data was deleted.'
         : ` Its data stays in ${entryDir(root, e)} (use --purge to delete it).`),
   );
-}
-
-/** The local test services the running runner recorded in its status file (none: an old or stopped runner). */
-function recordedTestServices(statusFile: string): Record<string, TestServicesSeen> | undefined {
-  try {
-    const s = JSON.parse(readFileSync(statusFile, 'utf8')) as {
-      testServices?: Record<string, TestServicesSeen>;
-    };
-    return s.testServices && typeof s.testServices === 'object' ? s.testServices : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** Whether the runner of this status file is alive and connected. */
@@ -665,7 +874,14 @@ async function ready(opts: {
   process.exitCode = code;
 }
 
-async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<void> {
+async function doctor(opts: {
+  dataDir?: string;
+  pairing?: string;
+  json?: boolean;
+  lines?: boolean;
+  only?: string;
+  states?: string;
+}): Promise<void> {
   const root = resolveDataDir(opts.dataDir);
   let paths = runnerPaths(root);
   let others: PairingEntry[] = [];
@@ -676,224 +892,31 @@ async function doctor(opts: { dataDir?: string; pairing?: string }): Promise<voi
   } catch {
     // not paired: the config check below reports it
   }
-  let failed = false;
-  const line = (ok: boolean | 'warn', name: string, detail: string) => {
-    if (ok === false) failed = true;
-    console.log(`${ok === true ? 'ok  ' : ok === 'warn' ? 'warn' : 'FAIL'}  ${name}: ${detail}`);
-  };
-  const nodeMajor = Number(process.versions.node.split('.')[0]);
-  line(nodeMajor >= 22, 'node', process.version);
-  const g = await gitVersion();
-  line(
-    !!g && (g.major > 2 || (g.major === 2 && g.minor >= 40)),
-    'git',
-    g ? `${g.raw} (need >= 2.40)` : 'not found',
-  );
-
-  let config: RunnerConfig | undefined;
+  const probes = realDoctorProbes({ root, paths, others });
+  const fixPlatform = fixPlatformOf(platform(), process.env, readOsRelease());
+  if (!opts.json && !opts.lines) {
+    const evals = await evaluateDoctor(probes);
+    for (const l of renderText(evals, fixPlatform)) console.log(l);
+    if (exitCodeOf(evals) === 1) process.exitCode = 1;
+    return;
+  }
+  // --json: one JSON document on stdout; anything the checks print on the way goes to stderr
+  const saved = { log: console.log, info: console.info, debug: console.debug };
+  const toStderr = (...a: unknown[]) => console.error(...a);
+  console.log = toStderr;
+  console.info = toStderr;
+  console.debug = toStderr;
+  let evals: Awaited<ReturnType<typeof evaluateDoctor>>;
   try {
-    config = loadConfig(paths.config);
-    line(true, 'config', paths.config);
-  } catch (err) {
-    line(false, 'config', err instanceof Error ? err.message : String(err));
+    evals = await evaluateDoctor(probes);
+  } finally {
+    Object.assign(console, saved);
   }
-  if (config?.uploadScan.enabled) {
-    const addr = config.uploadScan.clamd;
-    let up = false;
-    try {
-      up = await clamdClient(addr).ping(3000);
-    } catch {
-      // an address that does not parse is reported as not reachable
-    }
-    line(up, 'clamd', up ? `clamd reachable at ${addr}` : `clamd not reachable at ${addr}`);
-  }
-  {
-    const r = chromiumPdfRenderer();
-    const st = await r.status();
-    await r.close();
-    line(st.ready ? true : 'warn', 'PDF renderer', pdfStatusText(st));
-    const old = join(paths.root, 'browsers');
-    if (existsSync(old)) line(true, 'PDF renderer', `${old} is no longer used and can be removed`);
-  }
-  {
-    const conn = connectionLine(paths.status);
-    if (conn) line(conn.ok, 'server connection', conn.detail);
-  }
-  const claudeBin = config?.runtimes['claude-code'].bin ?? 'claude';
-  const c = await execa(claudeBin, ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
+  const states = statesOf(opts.states);
+  process.stdout.write(
+    opts.lines ? renderLines(buildReport(evals, states), fixPlatform, opts.only) : renderJson(evals, states),
   );
-  line(
-    c && c.exitCode === 0 ? true : 'warn',
-    'claude',
-    c && c.exitCode === 0
-      ? String(c.stdout).trim()
-      : `\`${claudeBin}\` not found (only needed for the claude-code runtime)`,
-  );
-  const sbCfg = config?.runtimes['claude-code'] ?? RunnerConfigSchema.shape.runtimes.parse({})['claude-code'];
-  // Handoff checks (GWP-248): probe each declared loopback service now, from outside any sandbox (1 s each).
-  const recorded = recordedTestServices(paths.status);
-  const live = recorded
-    ? Object.fromEntries(
-        await Promise.all(
-          Object.entries(recorded).map(async ([k, v]) => [
-            k,
-            {
-              ...v,
-              decisions: await Promise.all(
-                (v.decisions ?? []).map(async (d) => ({
-                  ...d,
-                  answering: await probeLocalPort(d.host, d.port).catch(() => false),
-                })),
-              ),
-            },
-          ]),
-        ),
-      )
-    : undefined;
-  const socat = await execa('socat', ['-V'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
-  );
-  for (const l of sandboxDoctorLines(sandboxState(sbCfg), platform(), live, {
-    socat: !!socat && socat.exitCode === 0,
-  }))
-    line(l.ok, l.name, l.detail);
-  // Shared memory of a Postgres test service (docs/RUNNER.md "Local test services"): read-only, 2 s per request.
-  if (recorded && process.platform !== 'win32') {
-    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-    let policySocket: string | null = null;
-    try {
-      policySocket = daemonSocket(new PolicyStore().get(), uid);
-    } catch {
-      // no policy: the operator's sockets only
-    }
-    const sockets = shmSockets({ policySocket, env: process.env, uid });
-    const containers = await readShmContainers(sockets, declaredPorts(recorded), 2000).catch(() => null);
-    for (const l of shmDoctorLines(recorded, containers)) line(l.ok, l.name, l.detail);
-  }
-  const d = await execa('docker', ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-    () => undefined,
-  );
-  line(
-    d && d.exitCode === 0 ? true : 'warn',
-    'docker',
-    d && d.exitCode === 0 ? String(d.stdout).trim() : 'not found (optional)',
-  );
-  // `aom fetch-pinned` checks OpenPGP signatures with the host's gpg and gpgv (minisign needs no binary)
-  line(
-    PgpTool.discover() ? true : 'warn',
-    'pinned fetch',
-    PgpTool.discover()
-      ? 'gpg and gpgv found (OpenPGP checks of aom fetch-pinned work)'
-      : 'gpg/gpgv not found: OpenPGP checks of aom fetch-pinned are refused (apt install gnupg gpgv / brew install gnupg)',
-  );
-  // [S5] the toolchains yt-dlp only (never PATH); leftover copies on PATH are named as not used.
-  for (const l of await ytDlpDoctorLines()) line(l.ok, l.name, l.detail);
-  // The runner's Docker (deps-without-sudo §4): its own rootless daemon, the accepted installed or shared one, or none.
-  if (process.platform !== 'win32') {
-    const pol = new PolicyStore().get();
-    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
-    if (pol.docker === 'rootless' && uid !== null) {
-      const sockPath = `/run/user/${uid}/docker.sock`;
-      (await daemonIsRootless(
-        sockPath,
-        trustedDockerCli([
-          join(adminDirOf(instanceOfUser(currentUser())), 'docker', 'docker'),
-          '/usr/bin/docker',
-        ]),
-      ))
-        ? line(true, 'docker', `the runner's own rootless daemon (${sockPath})`)
-        : line(
-            'warn',
-            'docker',
-            `the runner's rootless daemon is not running: as this user run \`systemctl --user start docker\`, or run the installer again`,
-          );
-    } else if (pol.docker === 'shared')
-      line(
-        'warn',
-        'docker',
-        `the shared rootless daemon ${pol.sharedDocker?.socket ?? pol.dockerHost ?? '?'} (accepted at install: runners that share it can each control the other's containers)`,
-      );
-    else if (pol.docker === 'host')
-      line('warn', 'docker', 'the installed Docker daemon (root-equivalent, accepted)');
-    else line(true, 'docker', 'none for this runner');
-    // quiet-approvals Rework 1 (REVIEW S4): DevOps needs its safety box; say plainly when it cannot start here
-    if (process.platform === 'linux') {
-      const bw = probeBwrap();
-      line(
-        bw.ok ? true : 'warn',
-        'devops box',
-        bw.ok
-          ? `${bw.reason} (the DevOps safety box can start)`
-          : `DevOps cannot work on this computer yet: ${bw.reason}`,
-      );
-    }
-    // quiet-approvals T12: the runner's daemon also runs a Guildwise server stack (accepted for a local UAT only)
-    if (pol.docker !== 'none') {
-      const t12 = t12Warning({
-        ...process.env,
-        ...(pol.dockerHost ? { DOCKER_HOST: pol.dockerHost } : {}),
-      });
-      if (t12) line('warn', 'docker', t12);
-    }
-  }
-  // The workstation sealing key (provider keys, target secrets are sealed with it): the Workstations page shows its id.
-  try {
-    const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
-    line(true, 'sealing key', `${keys.publicKey.keyId} (the Workstations page shows the same id)`);
-  } catch (err) {
-    line('warn', 'sealing key', err instanceof Error ? err.message : String(err));
-  }
-  if (config) {
-    const scanned = await scanAllRepos(config.repoRoots);
-    const repos = withRemote(scanned);
-    line(
-      repos.length > 0 ? true : 'warn',
-      'repos',
-      `${repos.length} found under ${config.repoRoots.length} root(s)`,
-    );
-    for (const b of scanned.filter((r) => r.broken))
-      line(
-        false,
-        'repo',
-        `${b.localPath} is broken: ${b.broken} (remove the empty placeholder files in its .git, or re-clone it)`,
-      );
-    // runner-bare-bin: a hand run has no NODE_EXTRA_CA_CERTS; the instance CA the unit passes is trusted for these fetches only
-    const ca = loadInstanceCa();
-    const caPem = ca.kind === 'ok' ? ca.pem : undefined;
-    const cl = caLine(ca);
-    if (cl) line(cl.ok, 'server CA', cl.detail);
-    try {
-      const res = await healthFetch(new URL('/api/health', config.serverUrl), caPem);
-      line(res.ok, 'server', `${config.serverUrl} /api/health -> HTTP ${res.status}`);
-    } catch (err) {
-      line(false, 'server', `${config.serverUrl} unreachable: ${tlsHint(err, ca)}`);
-    }
-    for (const o of others) {
-      const oc = (() => {
-        try {
-          return loadConfig(entryConfigPath(root, o));
-        } catch {
-          return undefined;
-        }
-      })();
-      if (!oc) {
-        line(false, `pairing ${o.id}`, `no readable config in ${entryDir(root, o)}`);
-        continue;
-      }
-      try {
-        const res = await healthFetch(new URL('/api/health', oc.serverUrl), caPem);
-        line(
-          res.ok,
-          `server (${o.label})`,
-          `${oc.serverUrl} /api/health -> HTTP ${res.status}${o.disabled ? `; ${o.disabled} by the server` : ''}`,
-        );
-      } catch (err) {
-        line(false, `server (${o.label})`, `${oc.serverUrl} unreachable: ${tlsHint(err, ca)}`);
-      }
-    }
-  }
-  if (failed) process.exitCode = 1;
+  if (exitCodeOf(evals) === 1) process.exitCode = 1;
 }
 
 function runnerAlive(statusFile: string): boolean {
@@ -922,15 +945,16 @@ async function pdfRendererCmd(action: string, opts: { dataDir?: string; pairing?
         console.log('PDF renderer: already installed');
         return;
       }
-      if (st.reason === 'unpinned') {
-        console.log(`PDF renderer: ${st.detail}; nothing was downloaded`);
-        process.exitCode = 1;
+      if (!pdfRepairable(st)) {
+        // exit 2: cannot be repaired here (a Guildwise update is needed); 1 stays "the install failed"
+        console.log(`PDF renderer: ${st.detail} Nothing was downloaded.`);
+        process.exitCode = 2;
         return;
       }
       const sel = selectPairings(opts);
       if (sel.entries.some((e) => runnerAlive(runnerPaths(entryDir(sel.root, e)).status))) {
         console.log(
-          'PDF renderer: the runner is running: it installs the verified browser itself (restart it, or use Check again)',
+          'PDF renderer: the Guildwise app is running: it installs the verified browser itself (restart it, or use Check again)',
         );
         process.exitCode = 1;
         return;
@@ -962,12 +986,16 @@ async function rotateToken(opts: { dataDir?: string; pairing?: string }): Promis
   const config = loadConfig(paths.config);
   if (runnerAlive(paths.status))
     throw new Error(
-      'the runner is running: stop it first (`guildwise-runner rotate-token` replaces its credentials)',
+      `the Guildwise app is running: stop it first (\`${cliHint('rotate-token')}\` replaces its credentials)`,
     );
-  const token = await requestRotatedToken({ url: toWsUrl(config.serverUrl), token: config.runnerToken });
+  const token = await rotateTokenByHand({
+    serverUrl: config.serverUrl,
+    url: toWsUrl(config.serverUrl),
+    token: config.runnerToken,
+  });
   saveConfig(paths.config, { ...config, runnerToken: token });
   console.log(
-    `Runner token rotated. The new token is stored in ${paths.config} (mode 0600); start the runner again.`,
+    `Token of the Guildwise app rotated. The new token is stored in ${paths.config} (mode 0600); start the Guildwise app again.`,
   );
 }
 
@@ -999,7 +1027,7 @@ function orgFolderSet(orgId: string, path: string, opts: { dataDir?: string; pai
     if (!changed.ok) throw new Error(changed.error);
     saveConfig(file, changed.config);
     console.log(
-      `Organization ${orgId}: ${changed.path} (read-only for its architect). Restart the runner to apply.`,
+      `Organization ${orgId}: ${changed.path} (read-only for its architect). Restart the Guildwise app to apply.`,
     );
   }
 }
@@ -1011,7 +1039,7 @@ function orgFolderClear(orgId: string, opts: { dataDir?: string; pairing?: strin
     const changed = changeOrgFolder(loadConfig(file), orgId, null, root);
     if (changed.ok) saveConfig(file, changed.config);
   }
-  console.log(`Organization ${orgId}: source folder cleared. Restart the runner to apply.`);
+  console.log(`Organization ${orgId}: source folder cleared. Restart the Guildwise app to apply.`);
 }
 
 function orgFolderList(opts: { dataDir?: string; pairing?: string }): void {
@@ -1019,7 +1047,7 @@ function orgFolderList(opts: { dataDir?: string; pairing?: string }): void {
   const list = Object.entries(config.orgSourceFolders);
   if (list.length === 0)
     console.log(
-      'No organization source folder is set. Use `guildwise-runner org-folder set <organization-id> <path>`.',
+      `No organization source folder is set. Use \`${cliHint('org-folder set <organization-id> <path>')}\`.`,
     );
   for (const [org, folder] of list) console.log(`${org}\t${folder}`);
 }
@@ -1036,7 +1064,7 @@ function relayAdd(
     if (!changed.ok) throw new Error(changed.error);
     saveConfig(file, changed.config);
   }
-  console.log(`Serving ${id} (${opts.kind}). Restart the runner to apply.`);
+  console.log(`Serving ${id} (${opts.kind}). Restart the Guildwise app to apply.`);
 }
 
 function relayRemove(id: string, opts: { dataDir?: string; pairing?: string }): void {
@@ -1047,14 +1075,14 @@ function relayRemove(id: string, opts: { dataDir?: string; pairing?: string }): 
     if (!changed.ok) throw new Error(changed.error);
     saveConfig(file, changed.config);
   }
-  console.log(`No longer serving ${id}. Restart the runner to apply.`);
+  console.log(`No longer serving ${id}. Restart the Guildwise app to apply.`);
 }
 
 function relayList(opts: { dataDir?: string; pairing?: string }): void {
   const config = loadConfig(pairingPaths(opts).config);
   if (config.relay.integrations.length === 0)
     console.log(
-      'No relay integration is served. Use `guildwise-runner relay add <integration-id> --kind <kind>`.',
+      `No relay integration is served. Use \`${cliHint('relay add <integration-id> --kind <kind>')}\`.`,
     );
   for (const i of config.relay.integrations) console.log(`${i.id}\t${i.kind}\t${i.label ?? ''}`);
 }
@@ -1082,7 +1110,7 @@ async function whatsappConnect(idArg: string | undefined, opts: WhatsAppConnectO
   const store = new WhatsAppSecretStore({ file: join(paths.secrets, 'relay-whatsapp.json'), keys });
   if (opts.status) {
     const rows = store.list().filter((r) => !idArg || r.id === idArg.toLowerCase());
-    if (rows.length === 0) console.log('No WhatsApp secrets are bound on this workstation.');
+    if (rows.length === 0) console.log('No WhatsApp secrets are bound on this computer.');
     for (const r of rows)
       console.log(
         `${r.id}\t${r.readable ? 'bound' : 'unreadable: bind it again'}\t${r.phoneNumberId ?? ''}\t${r.setAt}`,
@@ -1090,14 +1118,14 @@ async function whatsappConnect(idArg: string | undefined, opts: WhatsAppConnectO
     if (rows.length === 0 || rows.some((r) => !r.readable)) process.exitCode = 1;
     return;
   }
-  if (!idArg) throw new Error('give the integration id: guildwise-runner whatsapp-connect <integration-id>');
+  if (!idArg) throw new Error(`give the integration id: ${cliHint('whatsapp-connect <integration-id>')}`);
   const id = WhatsAppSecretStore.normalizeId(idArg);
   if (opts.disconnect) {
     const had = store.remove(id);
     touchRecheck(paths.secrets);
     console.log(
       had
-        ? 'Removed. A running runner stops serving this integration within about 10 seconds; Meta will get 503 and keep the messages for up to 7 days.'
+        ? 'Removed. The Guildwise app stops serving this integration within about 10 seconds; Meta will get 503 and keep the messages for up to 7 days.'
         : `No WhatsApp secrets are bound for ${id}.`,
     );
     return;
@@ -1113,7 +1141,9 @@ async function whatsappConnect(idArg: string | undefined, opts: WhatsAppConnectO
     opts.phoneNumberId ?? ((await promptLine('Phone number id (optional): ')) || undefined);
   await store.set(id, { appSecret, verifyToken, phoneNumberId });
   touchRecheck(paths.secrets);
-  console.log(`Saved for ${id}. A running runner picks it up within about 10 seconds; no restart is needed.`);
+  console.log(
+    `Saved for ${id}. The running Guildwise app picks it up within about 10 seconds; no restart is needed.`,
+  );
   if (generated) console.log(`Verify token (shown once, enter it in Meta's dashboard): ${verifyToken}`);
   console.log(
     'In the Meta App Dashboard > WhatsApp > Configuration: set Callback URL to the relay URL of this integration, Verify token to the token above, verify and save, then subscribe the "messages" field.',
@@ -1126,7 +1156,7 @@ async function reposList(opts: { dataDir?: string; pairing?: string }): Promise<
   const repos = withRemote(scanned);
   const broken = scanned.filter((r) => r.broken);
   if (repos.length === 0 && broken.length === 0)
-    console.log('No repositories found. Add a folder with `guildwise-runner repos add <path>`.');
+    console.log(`No repositories found. Add a folder with \`${cliHint('repos add <path>')}\`.`);
   for (const r of repos) console.log(`${r.localPath}\t${r.remoteUrl}\t${r.headBranch ?? '(detached)'}`);
   for (const r of broken) console.log(`${r.localPath}\tBROKEN\t${r.broken}`);
 }
@@ -1205,7 +1235,7 @@ async function jiraConnect(opts: JiraConnectOpts): Promise<void> {
   const first = targets[0] as (typeof targets)[number];
   const done = () => {
     for (const t of targets) touchRecheck(t.paths.secrets);
-    console.log('A running runner reports the new status to the server within a minute.');
+    console.log('The running Guildwise app reports the new status to the server within a minute.');
   };
   const current = first.store.load() ?? first.config.jira;
   if (opts.disconnect) {
@@ -1218,7 +1248,7 @@ async function jiraConnect(opts: JiraConnectOpts): Promise<void> {
   if (opts.status) {
     const s = await first.jira.status();
     if (s.state === 'not_connected' && !current) {
-      console.log('Jira: not connected. Run `guildwise-runner jira-connect`.');
+      console.log(`Jira: not connected. Run \`${cliHint('jira-connect')}\`.`);
       process.exitCode = 1;
       return;
     }
@@ -1231,7 +1261,7 @@ async function jiraConnect(opts: JiraConnectOpts): Promise<void> {
     return;
   }
   console.log(
-    'Connecting this workstation to Jira. Nothing leaves this machine except the calls to your Jira site.\n' +
+    'Connecting this computer to Jira. Nothing leaves this computer except the calls to your Jira site.\n' +
       'Jira Cloud: create an API token at https://id.atlassian.com/manage-profile/security/api-tokens and use your Atlassian e-mail.\n' +
       'Jira Data Center: leave the e-mail empty and use a personal access token.\n',
   );
@@ -1260,7 +1290,7 @@ async function jiraConnect(opts: JiraConnectOpts): Promise<void> {
     return;
   }
   console.log(
-    `Connected to ${result.site}${result.account ? ` as ${result.account}` : ''}. Saved on this machine only, sealed with the runner key.`,
+    `Connected to ${result.site}${result.account ? ` as ${result.account}` : ''}. Saved on this computer only, sealed with the key of the Guildwise app.`,
   );
   done();
 }
@@ -1311,7 +1341,7 @@ async function reviewerTokenCommand(
   }
   for (const s of stores) touchRecheck(s.paths.secrets);
   console.log(
-    'Saved on this machine only (encrypted, mode 0600). A running runner reports "present" within a minute.',
+    'Saved on this computer only (encrypted, mode 0600). The Guildwise app reports "present" within a minute.',
   );
 }
 
@@ -1357,7 +1387,7 @@ async function statusTokenCommand(
   }
   for (const s of stores) touchRecheck(s.paths.secrets);
   console.log(
-    'Saved on this machine only (encrypted, mode 0600). A running runner reports it within a minute.',
+    'Saved on this computer only (encrypted, mode 0600). The Guildwise app reports it within a minute.',
   );
 }
 
@@ -1402,7 +1432,7 @@ async function gitConnect(providerArg: string, opts: GitConnectOpts): Promise<vo
   };
   const done = () => {
     for (const s of stores) touchRecheck(s.paths.secrets);
-    console.log('A running runner reports the new status to the server within a minute.');
+    console.log('The running Guildwise app reports the new status to the server within a minute.');
   };
   if (opts.disconnect) {
     for (const s of stores) s.store.remove(provider, host);
@@ -1418,7 +1448,7 @@ async function gitConnect(providerArg: string, opts: GitConnectOpts): Promise<vo
     return;
   }
 
-  console.log(`Connecting this workstation to ${provider} (${host}). Nothing leaves this machine.\n`);
+  console.log(`Connecting this computer to ${provider} (${host}). Nothing leaves this machine.\n`);
   for (const l of connectSteps(provider, host)) console.log(l);
   console.log('');
   if (provider === 'github') {
@@ -1545,12 +1575,10 @@ async function gitConnectSsh(
     }
     if (defaultMethod)
       console.log(
-        `\nNew repositories on ${host} are cloned over ${defaultMethod === 'ssh' ? 'SSH' : 'https'} on this workstation. A repository can override this in its project settings.`,
+        `\nNew repositories on ${host} are cloned over ${defaultMethod === 'ssh' ? 'SSH' : 'https'} on this computer. A repository can override this in its project settings.`,
       );
     console.log(
-      'SSH covers git (clone, fetch, push). Pull requests, branch rules and the repository list still need the API token or CLI login (guildwise-runner git-connect ' +
-        provider +
-        ').',
+      `SSH covers git (clone, fetch, push). Pull requests, branch rules and the repository list still need the API token or CLI login (${cliHint(`git-connect ${provider}`)}).`,
     );
   }
   if (opts.check !== undefined || opts.ssh || opts.sshKey) {
@@ -1568,6 +1596,79 @@ async function gitConnectSsh(
   }
   done();
   return code;
+}
+
+/** `connect <ai|github> --terminal`: the sign-in for a computer with no screen (the installer's last two steps). */
+async function connectCommand(
+  target: string,
+  opts: {
+    dataDir?: string;
+    pairing?: string;
+    terminal?: boolean;
+    host?: string;
+    timeout?: string;
+    codeTimeout?: string;
+  },
+): Promise<void> {
+  if (target !== 'ai' && target !== 'github')
+    throw new Error('Connect what? Use: connect ai --terminal or connect github --terminal.');
+  if (!opts.terminal)
+    throw new Error('Add --terminal: the sign-in shows a link and a code in this terminal.');
+  const paths = pairingPaths(opts);
+  const { env, adapters } = headlessAdapters(paths);
+  // GitHub: "already signed in" and the repository list ask the runner's own gh, where the sign-in lives
+  if (target === 'github') bindRepoLimit(fileAccessStore(paths.root), hostname(), privateGhPaths(paths.root));
+  const kind = target === 'ai' ? 'claude-code' : 'github';
+  const adapter = adapters.get(kind);
+  if (!adapter?.begin) throw new Error('The Guildwise app cannot sign in to that from the terminal.');
+  const begin = adapter.begin.bind(adapter);
+  const instance = target === 'ai' ? '' : (opts.host ?? 'github.com');
+  const { spawnLoginProcess } = await import('./integrations/pty.ts');
+  const seconds = Number(opts.timeout ?? '');
+  const codeSeconds = Number(opts.codeTimeout ?? '');
+  const { terminalPrompter } = await import('./setup/prompt.ts');
+  // macOS with a person at the terminal: Claude runs on that terminal itself (`pty.ts`, the script-tty plan)
+  const ownsTerminal =
+    target === 'ai' && terminalOwnsSignIn(process.platform, !!process.stdin.isTTY, !!process.stdout.isTTY);
+  const { terminalSkipWatch } = await import('./setup/skip-key.ts');
+  process.exitCode = await runTerminalLogin({
+    target: target as ConnectTarget,
+    status: () => adapter.status(instance),
+    // one method, chosen once: the one that can work for this mode and platform (no silent second attempt)
+    begin: async () =>
+      target === 'github'
+        ? begin(instance, 'device', {})
+        : begin('', aiSignInMethod(env.runnerUserMode?.() ?? 'current', process.platform), {}),
+    spawn: ownsTerminal ? (s) => spawnLoginProcess({ ...s, terminal: true }) : spawnLoginProcess,
+    terminalOwnsInput: ownsTerminal,
+    out: (l) => console.log(l),
+    interactive: Boolean(process.stdin.isTTY),
+    confirm: (q, d) => terminalPrompter.confirm(q, d),
+    secret: (q, signal) => terminalPrompter.secret(q, signal),
+    // no key watch while Claude reads this terminal itself: two readers would fight over its keys
+    ...(process.stdin.isTTY && !ownsTerminal ? { watchSkip: () => terminalSkipWatch() } : {}),
+    ...(Number.isFinite(seconds) && seconds > 0 ? { limitMs: seconds * 1000 } : {}),
+    ...(Number.isFinite(codeSeconds) && codeSeconds > 0 ? { codeLimitMs: codeSeconds * 1000 } : {}),
+    instance,
+    ...(target === 'github'
+      ? {
+          afterSignIn: (fresh: boolean) =>
+            githubAfterSignIn(
+              {
+                dataDir: paths.root,
+                secretsDir: paths.secrets,
+                host: instance,
+                prompter: terminalPrompter,
+                out: (l) => console.log(l),
+                interactive: Boolean(process.stdin.isTTY),
+                listRepos: async () =>
+                  (await new GitHubForge(env.forge, instance).listRepos({})).map((r) => r.fullName),
+              },
+              fresh,
+            ),
+        }
+      : {}),
+  });
 }
 
 /** `aom-runner integrations`: every integration of this workstation, as the Integrations page shows them. */
@@ -1608,7 +1709,7 @@ function appAdapters(opts: { dataDir?: string; pairing?: string }): AutomatedApp
 
 function appAdapter(opts: { dataDir?: string; pairing?: string }, provider: string): AutomatedAppIntegration {
   const a = appAdapters(opts).find((x) => x.kind === provider);
-  if (!a) throw new Error(`This runner does not support ${provider}.`);
+  if (!a) throw new Error(`The Guildwise app does not support ${provider}.`);
   return a;
 }
 
@@ -1651,8 +1752,8 @@ async function appsRemoveCmd(instance: string, opts: { dataDir?: string; pairing
   await a.remove(instance);
   console.log(
     had
-      ? `Removed ${instance}: the sealed key is deleted on this workstation.`
-      : `${instance} is not on this workstation.`,
+      ? `Removed ${instance}: the sealed key is deleted on this computer.`
+      : `${instance} is not on this computer.`,
   );
 }
 
@@ -1739,9 +1840,7 @@ async function accountsLogin(key: string, opts: { dataDir?: string; pairing?: st
   const { env } = headlessAdapters(paths);
   const account = env.claudeAccounts?.get(key);
   if (!account?.configDir)
-    throw new Error(
-      `No config-dir account "${key}" here. Run \`guildwise-runner accounts add ${key}\` first.`,
-    );
+    throw new Error(`No config-dir account "${key}" here. Run \`${cliHint(`accounts add ${key}`)}\` first.`);
   const clean: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: account.configDir };
   delete clean.CLAUDE_CODE_OAUTH_TOKEN;
   delete clean.ANTHROPIC_API_KEY;
@@ -1756,18 +1855,31 @@ async function accountsLogin(key: string, opts: { dataDir?: string; pairing?: st
 }
 
 /** `aom-runner accounts remove <key>`: unregisters it; the folder, the alias and any sign-in stay. */
-function accountsRemove(key: string, opts: { dataDir?: string; pairing?: string }): void {
+async function accountsRemove(key: string, opts: { dataDir?: string; pairing?: string }): Promise<void> {
   const paths = pairingPaths(opts);
-  const had = unregisterAccount(paths.config, key);
+  // the account's lock (the one prepare and harvest take), read before the name stops leading to its folder
+  const cfg = loadConfig(paths.config).runtimes['claude-code'].accounts.find((a) => a.key === key);
+  const lock = cfg?.configDir
+    ? join(expandHome(cfg.configDir, homedir()), '.aom-credentials.lock')
+    : undefined;
+  let had = false;
+  let copies = 0;
+  const run = async () => {
+    had = unregisterAccount(paths.config, key);
+    // the agents' copies of the account go in the same step (a running runner's harvest sees the account is gone)
+    if (had) copies = removeAccountCopiesLocked('claude', paths.agents, key);
+  };
+  await (lock ? withLock(lock, run, { createDir: false }) : run());
   console.log(
-    had ? `Account ${key} unregistered (its folder and alias were not touched).` : `No account ${key}.`,
+    had
+      ? `Account ${key} unregistered and ${copies} agent ${copies === 1 ? 'copy' : 'copies'} of its sign-in removed (its folder and alias were not touched).`
+      : `No account ${key}.`,
   );
 }
 
 /** `aom-runner integrations allow-web on|off`: the local switch for credentials and sign-ins submitted from the web. */
 function integrationsAllowWeb(value: string, opts: { dataDir?: string; pairing?: string }): void {
-  if (value !== 'on' && value !== 'off')
-    throw new Error('use: guildwise-runner integrations allow-web on|off');
+  if (value !== 'on' && value !== 'off') throw new Error(`use: ${cliHint('integrations allow-web on|off')}`);
   const { root, entries } = selectPairings(opts);
   for (const e of entries) {
     const file = entryConfigPath(root, e);
@@ -1777,8 +1889,8 @@ function integrationsAllowWeb(value: string, opts: { dataDir?: string; pairing?:
   }
   console.log(
     value === 'on'
-      ? 'Credentials and sign-ins submitted from the web are accepted on this workstation.'
-      : 'Credentials and sign-ins submitted from the web are now refused on this workstation. Use the terminal commands instead.',
+      ? 'Credentials and sign-ins submitted from the web are accepted on this computer.'
+      : 'Credentials and sign-ins submitted from the web are now refused on this computer. Use the terminal commands instead.',
   );
 }
 
@@ -1788,7 +1900,7 @@ function ceoFullPower(
   opts: { dataDir?: string; pairing?: string; strict?: boolean; bypass?: boolean },
 ): void {
   if (value !== 'on' && value !== 'off' && value !== 'status')
-    throw new Error('use: guildwise-runner ceo full-power on|off|status');
+    throw new Error(`use: ${cliHint('ceo full-power on|off|status')}`);
   if (opts.strict && opts.bypass) throw new Error('use --strict or --bypass, not both');
   const { root, entries } = selectPairings(opts);
   // R18-S: the opt-in lives in the local policy; config.json keeps the permission style
@@ -1818,7 +1930,7 @@ function ceoFullPower(
     console.log(
       `${entries.length > 1 ? `${e.id}: ` : ''}CEO full power is ${now ? 'ON' : 'off'}${
         now
-          ? `: the CEO chat with the Owner runs as your own Claude Code (your ~/.claude, your home directory, no sandbox), ${
+          ? `: the CEO chat with the Owner runs as your own Claude Code (your ~/.claude, your home directory, no private space), ${
               after.ceo.ownerPermissions === 'bypass'
                 ? 'with no permission prompts, because you chose --bypass (the safety floor, the audit and the masking of secrets still apply; `on --strict` goes back to the classifier and the desk questions)'
                 : 'in Claude Code auto mode with desk questions for what it lacks (`on --bypass` runs it without prompts, like your terminal)'
@@ -1829,7 +1941,7 @@ function ceoFullPower(
   }
   if (value !== 'status')
     console.log(
-      'Restart the runner (`guildwise-runner start`, or restart its service) so the server learns the change; until then the old state is announced.',
+      `Restart the Guildwise app (\`${cliHint('start')}\`, or restart its service) so the server learns the change; until then the old state is announced.`,
     );
 }
 
@@ -1846,7 +1958,7 @@ function integrationsMachineAdmin(selector: string, opts: { dataDir?: string }):
 async function extrasInstall(name: string): Promise<void> {
   if (!isExtraId(name)) throw new Error(`unknown extra ${name} (known: ${EXTRAS.join(', ')})`);
   if (typeof process.getuid === 'function' && process.getuid() === 0)
-    throw new Error('refused: run this as the runner user, not as root');
+    throw new Error('refused: run this as the app user, not as root');
   const r = await keepingToolPin(
     policyDir(),
     () => installExtra(name, { log: (l) => console.log(l) }),
@@ -1857,23 +1969,91 @@ async function extrasInstall(name: string): Promise<void> {
   console.log(r.detail);
 }
 
+/** The real installers behind the runner fixes (the same code as `pdf-renderer install` and `extras install`). */
+export function realRunnerFixDeps(log: (l: string) => void): RunnerFixDeps {
+  return {
+    async installPdfRenderer() {
+      const r = chromiumPdfRenderer();
+      try {
+        const st = await r.status();
+        if (st.ready) return { ok: true, detail: 'The PDF renderer is already installed.' };
+        if (!pdfRepairable(st)) return { ok: false, detail: `${st.detail} Nothing was downloaded.` };
+        const res = await keepingToolPin(policyDir(), () => installE2eBrowserNow(log), undefined, log);
+        return { ok: res.ok, detail: res.ok ? `The PDF renderer is installed (${res.detail}).` : res.detail };
+      } finally {
+        await r.close();
+      }
+    },
+    async installYtDlp() {
+      if (typeof process.getuid === 'function' && process.getuid() === 0)
+        return { ok: false, detail: 'Run this as the app user, not as root.' };
+      return keepingToolPin(policyDir(), () => installExtra('yt-dlp', { log }), undefined, log);
+    },
+  };
+}
+
+/** `guildwise-runner fix <id...>`: the runner-user fixes from the shared fix registry, in order. */
+async function fixCmd(ids: string[], opts: { json?: boolean }): Promise<void> {
+  const log = opts.json ? (l: string) => console.error(l) : (l: string) => console.log(l);
+  const { refused, results } = await runRunnerFixes(ids, realRunnerFixDeps(log));
+  if (refused.length) {
+    process.exitCode = 64;
+    throw new Error(`not a fix this account runs: ${refused.join(', ')}`);
+  }
+  if (opts.json) process.stdout.write(renderFixJson(results));
+  else for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.id}: ${r.detail}`);
+  if (results.some((r) => !r.ok)) process.exitCode = 1;
+}
+
 export function buildProgram(): Command {
-  const program = new Command('aom-runner').description('Guildwise HQ runner').version(RUNNER_VERSION);
+  const program = new Command('aom-runner').description('The Guildwise app').version(RUNNER_VERSION);
   program
     .command('pair')
     .description(
-      'pair this machine with a server using a code from the Workstations page; an already paired machine gets an additional pairing',
+      'pair this computer with a server using a code from the Computers page; an already paired computer gets an additional pairing',
     )
     .requiredOption('--server <url>', 'server URL, e.g. https://aom.example.com')
-    .requiredOption('--code <code>', 'pairing code XXXX-XXXX')
-    .option('--name <name>', 'workstation name (default: hostname)')
+    .option('--code <code>', 'pairing code XXXX-XXXX')
+    .option(
+      '--link-token-stdin',
+      "read a download link's token (gwpl_...) from stdin instead of --code; it is never shown",
+    )
+    .option('--name <name>', 'computer name (default: hostname)')
     .option('--mock', 'enable the mock runtime (CI and development)')
     .option(
       '--new-workstation',
-      'pair as a NEW workstation even when the link cannot re-link the one this computer is paired as (another account, or it was unlinked)',
+      'pair as a NEW computer even when the link cannot re-link the one this computer is paired as (another account, or it was unlinked)',
+    )
+    .option(
+      '--office',
+      'office work only (Windows without the Linux feature): business agents on an AI API key, no files, no shell, no code work',
+    )
+    .option(
+      '--office-reason <reason>',
+      'why the Linux feature cannot run: no_admin, virtualization_off or linux_feature_failed',
+    )
+    .option(
+      '--previous-file <path>',
+      'a pairing proof written by `pairing-proof` on this computer (the upgrade from office work only): re-links that computer; the file is deleted once read',
     )
     .option(...dataDirOpt)
     .action(pair);
+  program
+    .command('pairing-proof')
+    .description(
+      "write this computer's pairing with a server to a file only you can read, for another app user on this computer to re-link the same computer (`pair --previous-file`)",
+    )
+    .requiredOption('--server <url>', 'server URL')
+    .requiredOption('--out <path>', 'the file to write')
+    .option('--name <name>', 'computer name (default: hostname)')
+    .option(...dataDirOpt)
+    .action((o: { server: string; out: string; name?: string; dataDir?: string }) => {
+      const ok = exportPairingProof(resolveDataDir(o.dataDir), o.server, o.name ?? hostname(), o.out);
+      if (!ok) {
+        console.error(`This computer has no pairing with ${o.server} to hand over.`);
+        process.exitCode = 3;
+      }
+    });
   program
     .command('up')
     .description(
@@ -1881,7 +2061,7 @@ export function buildProgram(): Command {
     )
     .option('--server <url>', 'server URL (or GUILDWISE_SERVER)')
     .option('--code <code>', 'pairing code (or GUILDWISE_PAIR_CODE); ignored when already paired')
-    .option('--name <name>', 'workstation name (or GUILDWISE_NAME; default: hostname)')
+    .option('--name <name>', 'computer name (or GUILDWISE_NAME; default: hostname)')
     .option('--mock', 'enable the mock runtime (CI and development)')
     .option(...dataDirOpt)
     .action(up);
@@ -1889,7 +2069,7 @@ export function buildProgram(): Command {
     .command('auth')
     .description('store your own Claude credential on this machine (the server never sees it)');
   for (const [name, text] of [
-    ['api-key', 'your Anthropic API key (recommended for cloud workstations), read from stdin'],
+    ['api-key', 'your Anthropic API key (recommended for cloud computers), read from stdin'],
     ['oauth-token', 'a subscription token from `claude setup-token` (individual use only), read from stdin'],
   ] as const)
     auth
@@ -1912,6 +2092,25 @@ export function buildProgram(): Command {
     .option('--mock', 'enable the mock runtime for this process (also AOM_RUNNER_MOCK=1)')
     .option(...dataDirOpt)
     .action(start);
+  const mergeCheck = program
+    .command('merge-check')
+    .description('the merge-check service: test suites in a sealed private space before a merge');
+  mergeCheck
+    .command('serve', { hidden: true })
+    .description('run the merge-check service (started by its own system unit)')
+    .option(...dataDirOpt)
+    .action(mergeCheckServe);
+  mergeCheck
+    .command('status')
+    .description('show whether the merge-check service runs, its limits and its queue')
+    .option(...dataDirOpt)
+    .action(mergeCheckStatus);
+  mergeCheck
+    .command('run', { hidden: true })
+    .description('submit a job (JSON file) to the local service and print the result')
+    .requiredOption('--job <file.json>', 'the job')
+    .option(...dataDirOpt)
+    .action(mergeCheckRun);
   program
     .command('status')
     .description('show configuration and process state (of every pairing)')
@@ -1919,15 +2118,50 @@ export function buildProgram(): Command {
     .option(...dataDirOpt)
     .action(status);
   program
+    .command('git-credential <operation>', { hidden: true })
+    .description(
+      "git's credential helper for GitHub signed in with the Guildwise app's own gh (checks the repository limit)",
+    )
+    .requiredOption('--data-dir <path>', 'the data dir of the pairing')
+    .action(async (operation: string, o: { dataDir: string }) => {
+      process.exitCode = await gitCredential(operation, o, {
+        input: async () => {
+          const chunks: Buffer[] = [];
+          for await (const c of process.stdin) chunks.push(c as Buffer);
+          return Buffer.concat(chunks).toString('utf8');
+        },
+        write: (s) => process.stdout.write(s),
+        error: (s) => process.stderr.write(s),
+      });
+    });
+  program
     .command('doctor')
     .description('check git, node, claude, docker and server connectivity')
     .option(...pairingOpt)
     .option(...dataDirOpt)
+    .option('--json', 'print the checks as one JSON document (version 1)')
+    .option(
+      '--lines',
+      'print one tab-separated line per check: state, id, fix id, who runs the fix here, title, detail',
+    )
+    .option('--only <id>', 'with --lines: only the records of this check id')
+    .option(
+      '--states <n>',
+      'with --json or --lines: 2 prints the optional and warning states too (default 1: as ok and needs_you)',
+      '1',
+    )
     .action(doctor);
+  program
+    .command('fix <ids...>')
+    .description(
+      'run the fixes the doctor names that this account may run (e.g. install-pdf-renderer, install-yt-dlp)',
+    )
+    .option('--json', 'print the results as one JSON document (version 1)')
+    .action(fixCmd);
   program
     .command('ready')
     .description(
-      'say whether the projects of this workstation are ready: clones and development environments since the runner connected (exit 0 ready, 1 missing, 4 still preparing)',
+      'say whether the projects of this computer are ready: clones and development environments since the Guildwise app connected (exit 0 ready, 1 missing, 4 still preparing)',
     )
     .option('--wait <seconds>', 'wait up to this long for the projects to settle', '0')
     .option('--quiet-for <seconds>', 'settled once nothing new happened for this long', '30')
@@ -1944,25 +2178,39 @@ export function buildProgram(): Command {
     .action(pdfRendererCmd);
   program
     .command('rotate-token')
-    .description('replace the runner token with a freshly issued one (stop the runner first)')
+    .description('replace the token of the Guildwise app with a freshly issued one (stop the app first)')
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(rotateToken);
   program
     .command('pairings')
-    .description('list the workstations this machine is paired with (one per account or organization)')
+    .description('list the computers this machine is paired as (one per account or organization)')
     .option(...dataDirOpt)
     .action(pairingsList);
   program
     .command('unpair <pairing>')
-    .description('forget one pairing on this machine (id, name or workstation id); the others keep running')
+    .description('forget one pairing on this machine (id, name or computer id); the others keep running')
     .option('--purge', "also delete that pairing's data directory (worktrees, clones, logs)")
     .option(...dataDirOpt)
     .action(unpair);
   program
+    .command('leave <pairing>')
+    .description(
+      'tell the server this computer leaves (unlinks it there: cards released, token refused); the pairing stays here until `unpair`',
+    )
+    .option('--json', 'print the result as one JSON line')
+    .option(
+      '--timeout <seconds>',
+      `give up after this many seconds (default 15, at most ${MAX_LEAVE_TIMEOUT_SEC})`,
+    )
+    .option(...dataDirOpt)
+    .action(async (selector: string, opts: { dataDir?: string; json?: boolean; timeout?: string }) => {
+      process.exitCode = await leaveCommand(selector, opts);
+    });
+  program
     .command('git-connect <provider>')
     .description(
-      `set up this workstation's login to a git host (${CONNECTABLE_FORGES.join(', ')}); the credential stays on this machine`,
+      `set up this computer's login to a git host (${CONNECTABLE_FORGES.join(', ')}); the credential stays on this machine`,
     )
     .option('--host <host>', 'a self-managed host (GitHub Enterprise, GitLab)')
     .option('--user <email>', 'Bitbucket Cloud: your Atlassian e-mail address')
@@ -1984,6 +2232,76 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(gitConnect);
+  program
+    .command('connect <target>')
+    .description(
+      'sign in to your AI (ai) or connect your code (github) from this terminal: a link and a code to approve in any browser; the sign-in stays on this machine',
+    )
+    .option('--terminal', 'show the link and the code here (for a computer with no screen)')
+    .option('--host <host>', 'github: the host (default github.com)')
+    .option(
+      '--code-timeout <seconds>',
+      'how long to wait for the sign-in link or code (default 30 for github, 60 for ai); S skips any wait',
+    )
+    .option(
+      '--timeout <seconds>',
+      'how long to wait for your approval once the link is shown (default 300 for github, 600 for ai)',
+    )
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(connectCommand);
+  const benchmark = program
+    .command('review-benchmark', { hidden: true })
+    .description(
+      'run the seeded-defect review benchmark through the PR-review path or the card Review stage, or compare two runs',
+    );
+  benchmark
+    .command('run')
+    .description(
+      'review every case of the set with the named models; prints the number of review calls first',
+    )
+    .option('--target <name>', 'pr-review (default) or card-review')
+    .option('--set <dir>', `the set folder holding manifest.json (default ${DEFAULT_BENCHMARK_SET})`)
+    .option('--model <id>', 'a reviewer model (repeatable; required)', (v: string, all: string[] = []) => [
+      ...all,
+      v,
+    ])
+    .option('--runtime <id>', 'the runtime (default claude-code)')
+    .option('--samples <n>', 'samples per case (default 3)')
+    .option('--cases <ids>', 'only these case ids, comma separated (the report marks the run partial)')
+    .option('--out <dir>', 'the output folder (default <set>/results/<UTC stamp>)')
+    .option('--dry-run', 'print the plan and stop')
+    .option(
+      '--prompt <which>',
+      'current (default) or baseline: the pinned reviewer prompt from before intent review',
+    )
+    .option('--yes', 'start without asking')
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(async (opts: RunBenchmarkArgs & { dataDir?: string; pairing?: string }) => {
+      const b = await loadReviewBenchmark();
+      await b.reviewBenchmarkRun(opts, {
+        env: process.env,
+        isTTY: !!process.stdin.isTTY,
+        print: (l) => console.log(l),
+        confirm: b.askYes,
+        runtime: async () => b.realBenchmarkRuntime(pairingPaths(opts)),
+      });
+    });
+  benchmark
+    .command('compare <a> <b>')
+    .description('compare two result.json files of the same set version and prompt')
+    .option(
+      '--threshold <pp>',
+      'flag a model whose catch or false-alarm rate moved more than this (default 15)',
+    )
+    .option('--force', 'compare runs of different set versions or prompts (marked NOT COMPARABLE)')
+    .option('--prompts', 'compare two prompts on the same set (difference intervals per category)')
+    .option('--out <dir>', 'also write compare.json and compare.md here')
+    .action(async (a: string, b: string, opts: CompareBenchmarkArgs) => {
+      const m = await loadReviewBenchmark();
+      process.exitCode = m.reviewBenchmarkCompare(a, b, opts, (l) => console.log(l));
+    });
   program
     .command('reviewer-token <action> [remote-url]')
     .description(
@@ -2017,7 +2335,7 @@ export function buildProgram(): Command {
   program
     .command('jira-connect')
     .description(
-      "set up this workstation's Jira login (to download ticket attachments for agents and post approved updates); the API token stays on this machine",
+      "set up this computer's Jira login (to download ticket attachments for agents and post approved updates); the API token stays on this computer",
     )
     .option('--base-url <url>', 'your Jira site, e.g. https://yourcompany.atlassian.net')
     .option('--email <address>', 'your Atlassian e-mail address (empty for a Data Center token)')
@@ -2028,9 +2346,7 @@ export function buildProgram(): Command {
     .action(jiraConnect);
   const integrations = program
     .command('integrations')
-    .description(
-      'the integrations of this workstation (what the Integrations page shows) and the local policy',
-    );
+    .description('the integrations of this computer (what the Integrations page shows) and the local policy');
   integrations
     .command('list', { isDefault: true })
     .option(...pairingOpt)
@@ -2050,7 +2366,7 @@ export function buildProgram(): Command {
   const apps = program
     .command('apps')
     .description(
-      'automated apps (a GitHub App) this workstation can act as; the key is sealed here, tokens stay in memory',
+      'automated apps (a GitHub App) this computer can act as; the key is sealed here, tokens stay in memory',
     );
   apps
     .command('list', { isDefault: true })
@@ -2079,7 +2395,7 @@ export function buildProgram(): Command {
     .action(appsTestCmd);
   apps
     .command('remove <instance>')
-    .description('delete the sealed key of an app on this workstation')
+    .description('delete the sealed key of an app on this computer')
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(appsRemoveCmd);
@@ -2116,7 +2432,7 @@ export function buildProgram(): Command {
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action(accountsRemove);
-  const ceo = program.command('ceo').description('the CEO on this workstation');
+  const ceo = program.command('ceo').description('the CEO on this computer');
   ceo
     .command('full-power <on|off|status>')
     .description(
@@ -2146,7 +2462,7 @@ export function buildProgram(): Command {
     });
   program
     .command('key')
-    .description("print this workstation's key fingerprint: check it here, never in the web (R18-S)")
+    .description("print this computer's key fingerprint: check it here, never in the web (R18-S)")
     .option(...pairingOpt)
     .option(...dataDirOpt)
     .action((o: { dataDir?: string; pairing?: string }) => {
@@ -2202,7 +2518,7 @@ export function buildProgram(): Command {
     .action(reposList);
   const relay = program
     .command('relay')
-    .description('the inbound webhook integrations this workstation serves (Business mode)');
+    .description('the inbound webhook integrations this computer serves (Business mode)');
   relay
     .command('add <integration-id>')
     .requiredOption('--kind <kind>', 'form_webhook, webhook_in, calendar_push or generic')
@@ -2240,13 +2556,90 @@ export function buildProgram(): Command {
     .action(orgFolderList);
   const extras = program
     .command('extras')
-    .description('optional tools the runner installs for itself, in its own home (never system-wide)');
+    .description('optional tools the Guildwise app installs for itself, in its own home (never system-wide)');
   extras
     .command('install <name>')
-    .description(`install or update an extra as the runner user (name: ${EXTRAS.join(' | ')}); never as root`)
+    .description(
+      `install or update an extra as the Guildwise app's own user (name: ${EXTRAS.join(' | ')}); never as root`,
+    )
     .action(extrasInstall);
+  const backend = program
+    .command('backend')
+    .description('Claude Code backends of this computer (a gateway or a local model server)');
+  backend
+    .command('set <backend>')
+    .description(
+      'register an Anthropic-compatible gateway or local model server (backend: gateway); the key is read from stdin only',
+    )
+    .requiredOption('--base-url <url>', 'the gateway URL, without /v1 (for example http://localhost:8080)')
+    .option('--auth-style <style>', 'send the key as bearer (default) or x-api-key')
+    .option('--token-stdin', 'read the key from stdin (leave out for a server that needs none)')
+    .option('--model <id>', 'the model the agents run on')
+    .option('--list-models', 'print the models the gateway lists, one per line, and store nothing')
+    .option(
+      '--request-override',
+      'ask the server to run every agent of this computer on this gateway and model',
+    )
+    .option(...pairingOpt)
+    .option(...dataDirOpt)
+    .action(backendSet);
   registerSetupCommand(program);
+  registerAppleCommands(program);
   return program;
+}
+
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return '';
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(Buffer.from(c as Uint8Array));
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
+}
+
+async function backendSet(
+  id: string,
+  o: {
+    baseUrl: string;
+    authStyle?: string;
+    tokenStdin?: boolean;
+    model?: string;
+    listModels?: boolean;
+    requestOverride?: boolean;
+    dataDir?: string;
+    pairing?: string;
+  },
+): Promise<void> {
+  if (id !== 'gateway')
+    throw new Error('Only "gateway" can be set here; set Bedrock or Vertex AI in the web app.');
+  const token = o.tokenStdin ? await readStdin() : '';
+  if (o.listModels) {
+    for (const m of await listGatewayModels({ baseUrl: o.baseUrl, token, authStyle: o.authStyle }))
+      console.log(m);
+    return;
+  }
+  if (o.requestOverride && !o.model?.trim()) throw new Error('--request-override needs --model');
+  const paths = pairingPaths(o);
+  const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
+  const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
+  const r = await setGatewayBackend(
+    { store, publicKey: keys.publicKey },
+    {
+      baseUrl: o.baseUrl,
+      token,
+      ...(o.authStyle ? { authStyle: o.authStyle } : {}),
+      ...(o.model ? { model: o.model } : {}),
+    },
+  );
+  if (!r.ok) throw new Error(`The gateway was not stored: ${r.error}`);
+  if (r.note) console.log(`${r.note} Using ${r.url}`);
+  console.log(`Gateway stored: ${r.url}`);
+  if (o.requestOverride && o.model) {
+    writeOverrideRequest(paths.root, { backend: 'gateway', model: o.model.trim() });
+    console.log(
+      `Every agent of this computer will run on ${o.model.trim()} once the Guildwise app reports to the server.`,
+    );
+  }
 }
 
 // `pnpm run dev -- --data-dir x` forwards the literal `--`; drop it so the options still parse.
@@ -2260,3 +2653,26 @@ buildProgram()
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   });
+
+/** Is a pairing of this computer in office-work-only mode (setup --office)? Then the local AI key page is served. */
+function officePaired(root: string): boolean {
+  try {
+    return loadIndex(root).pairings.some((e) => {
+      try {
+        return loadConfig(entryConfigPath(root, e)).mode === 'office';
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+function officeRunner(host: RunnerHost | undefined): OfficeWindowDeps | null {
+  for (const r of host?.running.values() ?? []) {
+    const o = r.runner.officeWindow();
+    if (o) return o;
+  }
+  return null;
+}

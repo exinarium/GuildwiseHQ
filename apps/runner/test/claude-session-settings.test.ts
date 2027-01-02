@@ -30,7 +30,7 @@ import type { RuntimeSession } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ensureSandbox } from '../src/sandbox/sandbox.ts';
-import { cleanupTmp, tmp, waitUntil } from './helpers.ts';
+import { cleanupTmp, signedIn, tmp, waitUntil } from './helpers.ts';
 
 cleanupTmp();
 
@@ -172,10 +172,8 @@ exit 0
     chmodSync(bin, 0o755);
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Ada');
-    const adapter = new ClaudeCodeAdapter(
-      ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' }),
-      paths,
-    );
+    const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
     const wt = (name: string) => {
       const d = join(paths.root, 'worktrees', 'P4-98eeafb0', name);
       mkdirSync(d, { recursive: true });

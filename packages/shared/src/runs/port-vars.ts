@@ -141,7 +141,7 @@ export function detectHardcodedPorts(services: DetectService[]): HardcodedPort[]
         where: 'command',
         port: h.port,
         text: h.text,
-        hint: 'Write the port as ${port}, or read it from the variable the runner sets (PORT, WEB_PORT, API_PORT).',
+        hint: 'Write the port as ${port}, or read it from the variable the Guildwise app sets (PORT, WEB_PORT, API_PORT).',
       });
     const defaults = new Set(svc.ports.map((p) => p.default));
     const ownVars = new Set(svc.ports.map((p) => p.envVar).filter((v): v is string => !!v));
@@ -156,7 +156,7 @@ export function detectHardcodedPorts(services: DetectService[]): HardcodedPort[]
           push({ service: svc.name, where: 'env', port: Number(mm[1]), text: `${k}=${v}`, hint });
     }
     const h = svc.health;
-    const hint = 'The runner probes the allocated port; write ${port} instead of the number.';
+    const hint = 'The Guildwise app probes the allocated port; write ${port} instead of the number.';
     if (h?.kind === 'http')
       for (const mm of h.url.matchAll(LOOPBACK_PORT))
         push({ service: svc.name, where: 'health', port: Number(mm[1]), text: h.url, hint });

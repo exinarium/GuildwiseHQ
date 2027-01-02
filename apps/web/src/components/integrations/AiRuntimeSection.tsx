@@ -5,18 +5,24 @@ import {
   type AiRuntimeTile,
   accountScopeDef,
   backendDef,
+  type IntegrationStatus,
   integrationKind,
   isKeyScope,
   ProviderAccountKeySchema,
   type ProviderKeyId,
 } from '@aom/shared';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
-import { useAiRuntimes, usePromoteAccount, useSetAccountSharing } from '../../api/queries/ai-runtimes.ts';
-import { useRemoveIntegration } from '../../api/queries/integrations.ts';
+import { usePromoteAccount, useSetAccountSharing } from '../../api/queries/ai-runtimes.ts';
+import {
+  isRequestTerminal,
+  useIntegrationRequest,
+  useRemoveIntegration,
+} from '../../api/queries/integrations.ts';
 import { useRemoveProviderKey, useSetProviderKey } from '../../api/queries/providers.ts';
+import { mainSignOut } from '../../lib/ai-accounts.ts';
 import type { PageCtx } from '../../lib/integrations.ts';
 import { canSealHere, newId } from '../../lib/secure.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import {
   type CredentialDraft,
   CredentialFields,
@@ -26,6 +32,7 @@ import {
   secretOf,
 } from '../providers/CredentialFields.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
+import { providerOf, SIGN_OUT_WORDS } from '../settings/ai-accounts-words.ts';
 import { formatUntil } from '../UsageLimitBanner.tsx';
 import { Badge, Button, Callout, ConfirmDialog, Dialog, ErrorBox, TextInput, useToast } from '../ui.tsx';
 import { ConnectDialog } from './ConnectDialog.tsx';
@@ -120,7 +127,7 @@ function ProviderKeyDialog({
           ? `Add a named ${label} account`
           : `${existing ? 'Replace' : 'Set'} the ${label} key${acct ? ` of ${acct}` : ' (main account)'}`
       }
-      description="The key is encrypted in this browser for the runner of this workstation and kept only there."
+      description="The key is encrypted in this browser for the Guildwise app on this computer and kept only there."
       footer={
         <>
           <Button onClick={() => onOpenChange(false)}>Cancel</Button>
@@ -146,7 +153,7 @@ function ProviderKeyDialog({
             value={name}
             autoComplete="off"
             error={nameProblem && name.trim() !== '' ? nameProblem : undefined}
-            hint="A short name, the same on every workstation. A project picks the account by this name."
+            hint="A short name, the same on every computer. A project picks the account by this name."
             data-testid="ai-key-name"
             onChange={(e) => setName(e.target.value)}
           />
@@ -158,6 +165,118 @@ function ProviderKeyDialog({
   );
 }
 
+/** Text with `command` parts: the commands show as code (the runner's one step names at most one command). */
+function WithCode({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('`').map((part, i) =>
+        i % 2 === 1 ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed sentence
+          <code key={i} className="rounded bg-surface px-1">
+            {part}
+          </code>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+/** Why the page does not sign this main account out, and the one thing to do instead (the runner's words). */
+export function SignOutNote({
+  testId,
+  signOut,
+}: {
+  testId: string;
+  signOut: NonNullable<IntegrationStatus['signOut']>;
+}) {
+  return (
+    <p className="mt-1 text-xs text-muted" data-testid={testId}>
+      {signOut.reason ? <WithCode text={signOut.reason} /> : null}
+      {signOut.reason && signOut.step ? ' ' : null}
+      {signOut.step ? <WithCode text={signOut.step} /> : null}
+    </p>
+  );
+}
+
+/**
+ * The main ChatGPT (Codex) or Gemini sign-in: "Disconnect" when the runner says the page may sign it out (a confirmation names the
+ * agents that use it), else its reason and one step. The runner decides; the page only shows its answer.
+ */
+function MainSignOut({
+  tile,
+  ctx,
+  blocked,
+  signOut,
+  agents,
+}: {
+  tile: AiRuntimeTile;
+  ctx: PageCtx;
+  blocked: string | null;
+  signOut: NonNullable<IntegrationStatus['signOut']>;
+  agents: AiRuntimesResponse['mainAccountAgents'];
+}) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const removeLogin = useRemoveIntegration(ctx.workstationId);
+  const req = useIntegrationRequest(ctx.workstationId, requestId);
+  const provider = providerOf(tile.id);
+  const testId = `${tile.id}-main`;
+  const state = req.data?.state;
+  useEffect(() => {
+    if (state === 'done') toast.success(SIGN_OUT_WORDS.done(provider));
+  }, [state, toast, provider]);
+  const refused = state === 'failed' ? req.data?.status?.signOut : undefined;
+  const names = agents.filter((x) => x.scope === tile.id).map((x) => x.name);
+  if (signOut.from === 'terminal') return <SignOutNote testId={`ai-signout-${testId}`} signOut={signOut} />;
+  return (
+    <>
+      {refused?.from === 'terminal' ? (
+        <SignOutNote testId={`ai-signout-${testId}`} signOut={refused} />
+      ) : (
+        <Button
+          size="sm"
+          variant="danger-ghost"
+          disabled={!!blocked || removeLogin.isPending || (!!requestId && !isRequestTerminal(state))}
+          title={blocked ?? undefined}
+          data-testid={`ai-disconnect-${testId}`}
+          onClick={() => setOpen(true)}
+        >
+          {SIGN_OUT_WORDS.disconnect}
+        </Button>
+      )}
+      <ConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={SIGN_OUT_WORDS.title(provider, ctx.workstationName)}
+        description={SIGN_OUT_WORDS.body(ctx.workstationName)}
+        confirmLabel={SIGN_OUT_WORDS.disconnect}
+        pending={removeLogin.isPending}
+        onConfirm={() => {
+          setOpen(false);
+          const id = newId();
+          removeLogin.mutate(
+            { requestId: id, kind: tile.id as never, instance: '' },
+            { onSuccess: () => setRequestId(id) },
+          );
+        }}
+      >
+        <p className="text-sm text-muted" data-testid="ai-disconnect-agents">
+          {names.length > 0
+            ? `${SIGN_OUT_WORDS.agentsIntro(provider)} ${names.join(', ')}.`
+            : SIGN_OUT_WORDS.noAgents}
+        </p>
+      </ConfirmDialog>
+      {state === 'failed' && refused?.from !== 'terminal' && req.data?.error && (
+        <ErrorBox error={new Error(req.data.error)} />
+      )}
+      <ErrorBox error={removeLogin.error} />
+    </>
+  );
+}
+
 function AccountRow({
   tile,
   a,
@@ -166,18 +285,22 @@ function AccountRow({
   focused,
   openOnArrival,
   pinned,
+  agents,
 }: {
   tile: AiRuntimeTile;
   a: AiRuntimeAccount;
   ctx: PageCtx;
   /** Projects that name an account of a scope explicitly (for the "Make main" confirmation). */
   pinned: AiRuntimesResponse['pinnedProjects'];
+  /** Agents that use the main account of a login scope (for the "Disconnect" confirmation). */
+  agents: AiRuntimesResponse['mainAccountAgents'];
   /** Why the actions are off now (or null). */
   blocked: string | null;
   focused: boolean;
   openOnArrival: boolean;
 }) {
   const toast = useToast();
+  const ceoName = useCeoName();
   const scope = tile.id as AccountScope;
   const kind = tile.integrationKind ? integrationKind(tile.integrationKind) : undefined;
   const [signIn, setSignIn] = useState(false);
@@ -192,6 +315,11 @@ function AccountRow({
   const name = a.main ? 'Main account' : a.key;
   const id = `${tile.id}-${a.key}`;
   const login = a.kind === 'login';
+  // the main ChatGPT / Gemini sign-in: the runner says whether the page may sign it out (Claude has its own tile)
+  const signOut =
+    login && a.main && a.state !== 'none' && (tile.id === 'codex' || tile.id === 'gemini')
+      ? mainSignOut(ctx.page.integrations, tile.id)
+      : undefined;
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (focused) ref.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
@@ -255,7 +383,13 @@ function AccountRow({
           a.state === 'ok' &&
           a.source === 'workstation' &&
           btn('Remove', () => setRemove(true), `ai-remove-${id}`, 'danger-ghost')}
+        {signOut?.from === 'page' && (
+          <MainSignOut tile={tile} ctx={ctx} blocked={blocked} signOut={signOut} agents={agents} />
+        )}
       </div>
+      {signOut?.from === 'terminal' && (
+        <SignOutNote testId={`ai-signout-${tile.id}-main`} signOut={signOut} />
+      )}
       {login && kind && (
         <ConnectDialog
           open={signIn}
@@ -307,9 +441,9 @@ function AccountRow({
         open={promote}
         onOpenChange={setPromote}
         title={`Make ${a.key} the main ${tile.label} account?`}
-        description={`${a.key} takes the place of the main account and the main account becomes ${a.key}: nothing is lost, and doing it again undoes it. Work that uses the main account (the CEO, DevOps, chats, projects without an account) moves with it.${
+        description={`${a.key} takes the place of the main account and the main account becomes ${a.key}: nothing is lost, and doing it again undoes it. Work that uses the main account (${ceoName}, DevOps, chats, projects without an account) moves with it.${
           scope === 'claude-code'
-            ? ' Only the Claude sign-in changes places (plugin sign-ins and settings stay), and the workstation must be idle: no agent working.'
+            ? ' Only the Claude sign-in changes places (plugin sign-ins and settings stay), and the computer must be idle: no agent working.'
             : ''
         }${
           affected.length > 0
@@ -325,7 +459,7 @@ function AccountRow({
           setPromote(false);
           promoteM.mutate(
             { scope, key: a.key },
-            { onSuccess: () => toast.success('Asked the workstation to swap them') },
+            { onSuccess: () => toast.success('Asked the computer to swap them') },
           );
         }}
       />
@@ -334,17 +468,20 @@ function AccountRow({
   );
 }
 
-function AiTile({
+export function AiTile({
   tile,
   ctx,
   online,
   focus,
   openConnect,
   pinned,
+  agents = [],
 }: {
   tile: AiRuntimeTile;
   ctx: PageCtx;
   pinned: AiRuntimesResponse['pinnedProjects'];
+  /** Agents that use the main account of a login scope (named in the "Disconnect" confirmation). */
+  agents?: AiRuntimesResponse['mainAccountAgents'];
   online: boolean;
   focus: { kind: string; instance: string } | null;
   openConnect: boolean;
@@ -356,9 +493,9 @@ function AiTile({
   const blocked = !online
     ? `${ctx.workstationName} is offline.`
     : tile.runnerTooOld
-      ? 'Update the runner on this workstation to 0.1.58 or later to use accounts.'
+      ? 'Update the Guildwise app on this computer to 0.1.58 or later to use accounts.'
       : notInstalled
-        ? `${tile.label} is not installed on this workstation.`
+        ? `${tile.label} is not installed on this computer.`
         : null;
   const isFocusTile = focus?.kind === tile.id;
   const login = tile.kind === 'login';
@@ -383,14 +520,14 @@ function AiTile({
         )}
         {tile.runnerTooOld && (
           <Badge tone="amber" data-testid={`ai-old-runner-${tile.id}`}>
-            Runner too old
+            Guildwise app too old
           </Badge>
         )}
         {tile.keyInEffect && tile.keyInEffect !== 'none' && (
           <span className="text-xs text-subtle" data-testid={`ai-key-in-effect-${tile.id}`}>
             {tile.keyInEffect === 'org'
               ? 'The organization’s key is in effect'
-              : 'This workstation’s own key is in effect'}
+              : 'This computer’s own key is in effect'}
           </span>
         )}
       </div>
@@ -402,7 +539,8 @@ function AiTile({
       )}
       {tile.runnerTooOld && (
         <p className="mt-2 text-sm text-muted">
-          This runner does not keep accounts for {tile.label} yet. Update it to 0.1.58 or later.
+          This version of the Guildwise app does not keep accounts for {tile.label} yet. Update it to 0.1.58
+          or later.
         </p>
       )}
       {tile.kind === 'runtime' && tile.installed === true && tile.note && (
@@ -420,6 +558,7 @@ function AiTile({
               focused={isFocusTile && (focus?.instance === a.key || (!focus?.instance && a.main))}
               openOnArrival={openConnect}
               pinned={pinned}
+              agents={agents}
             />
           ))}
         </ul>
@@ -456,103 +595,47 @@ function AiTile({
       )}
       {def?.kind === 'key' && (
         <p className="mt-2 text-xs text-subtle">
-          Calls go from this workstation straight to the provider. A named account is this workstation’s own
-          key and is not capped.
+          Calls go from this computer straight to the provider. A named account is this computer’s own key and
+          is not capped.
         </p>
       )}
     </article>
   );
 }
 
-/**
- * Integrations > AI runtime (S-A): one tile per runtime and provider, each listing its accounts (the main one and the named
- * ones) with their state and the actions that make sense: sign in (the CLI's own login, run on the workstation), set or
- * replace a key (sealed in this browser), add a named account, remove, make main. Organization keys and their monthly caps
- * stay under Settings, Model providers.
- */
-export function AiRuntimeSection({
-  ctx,
-  focus,
-  openConnect,
-}: {
-  ctx: PageCtx;
-  focus: { kind: string; instance: string } | null;
-  openConnect: boolean;
-}) {
-  const q = useAiRuntimes(ctx.workstationId);
-  const sharing = useSetAccountSharing(ctx.workstationId);
-  if (q.isPending)
-    return (
-      <p className="text-sm text-muted" data-testid="ai-loading">
-        Reading the AI runtimes of {ctx.workstationName}...
-      </p>
-    );
-  if (q.error || !q.data)
-    return (
-      <Callout tone="warning" data-testid="ai-error">
-        Could not read the AI runtimes of {ctx.workstationName}.
-      </Callout>
-    );
-  const { tiles = [], online, lastPromote, pinnedProjects: pinned = [], shareAccounts = false } = q.data;
-  // Claude Code has its own tiles above; opencode and the providers follow the login runtimes
-  const rest = tiles.filter((t) => t.id !== 'claude-code');
-  const keys = rest.filter((t) => t.kind === 'key');
-  const runtimes = rest.filter((t) => t.kind !== 'key');
+/** The answer to a refused "Make main", right after the click. */
+export function PromoteError({ lastPromote }: { lastPromote: AiRuntimesResponse['lastPromote'] }) {
+  if (!lastPromote || lastPromote.ok) return null;
   return (
-    <div className="flex flex-col gap-3" data-testid="ai-section">
-      {lastPromote && !lastPromote.ok && (
-        <Callout tone="warning" role="alert" data-testid="ai-promote-error">
-          Could not make {lastPromote.key} the main account: {lastPromote.error ?? 'the workstation refused'}.
-        </Callout>
-      )}
-      <label className="flex items-start gap-2 text-sm text-fg" data-testid="ai-share-accounts">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={shareAccounts}
-          disabled={sharing.isPending}
-          onChange={(e) => sharing.mutate(e.target.checked)}
-        />
-        <span>
-          <strong>Allow projects to use my accounts.</strong> A project picks one of the named accounts on
-          this workstation, which spend your own keys and logins. Off: only projects you are a member of may
-          do that here; others wait or use the main account.
-        </span>
-      </label>
-      <p className="text-sm text-muted">
-        Each runtime and provider has a <strong>main account</strong> and any number of{' '}
-        <strong>named accounts</strong>. A project picks an account per provider in its settings and falls
-        back to the main account when you allow it; the CEO, DevOps and chats always use the main account.{' '}
-        <Link to="/settings/providers" className="text-brand-text underline" data-testid="ai-models-link">
-          Organization keys and monthly caps: Settings, Model providers
-        </Link>
-        .
-      </p>
-      {runtimes.map((t) => (
-        <AiTile
-          key={t.id}
-          tile={t}
-          ctx={ctx}
-          online={online}
-          focus={focus}
-          openConnect={openConnect}
-          pinned={pinned}
-        />
-      ))}
-      <h3 className="mt-2 text-sm font-semibold text-fg" id="h-ai-keys">
-        API keys and cloud accounts
-      </h3>
-      {keys.map((t) => (
-        <AiTile
-          key={t.id}
-          tile={t}
-          ctx={ctx}
-          online={online}
-          focus={focus}
-          openConnect={openConnect}
-          pinned={pinned}
-        />
-      ))}
-    </div>
+    <Callout tone="warning" role="alert" data-testid="ai-promote-error">
+      Could not make {lastPromote.key} the main account: {lastPromote.error ?? 'the computer refused'}.
+    </Callout>
+  );
+}
+
+/** "Allow projects to use my accounts" for one workstation. */
+export function AccountSharing({
+  workstationId,
+  shareAccounts,
+}: {
+  workstationId: string;
+  shareAccounts: boolean;
+}) {
+  const sharing = useSetAccountSharing(workstationId);
+  return (
+    <label className="flex items-start gap-2 text-sm text-fg" data-testid="ai-share-accounts">
+      <input
+        type="checkbox"
+        className="mt-0.5"
+        checked={shareAccounts}
+        disabled={sharing.isPending}
+        onChange={(e) => sharing.mutate(e.target.checked)}
+      />
+      <span>
+        <strong>Allow projects to use my accounts.</strong> A project picks one of the named accounts on this
+        computer, which spend your own keys and logins. Off: only projects you are a member of may do that
+        here; others wait or use the main account.
+      </span>
+    </label>
   );
 }

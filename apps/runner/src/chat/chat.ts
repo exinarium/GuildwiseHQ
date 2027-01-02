@@ -6,11 +6,13 @@ import {
   type ChatContext,
   type ChatSegment,
   capChatSegments,
+  ceoFullPowerProblem,
   chatSegmentsText,
   chatToolsFor,
   DEFAULT_DEVOPS_ACCESS,
   DELEGATE_RPC,
   type DevOpsAccess,
+  dedupeStandingOrders,
   type IpcReportRequest,
   type IpcReportResponse,
   type IpcRpcRequest,
@@ -20,11 +22,13 @@ import {
   isSessionRpc,
   JIRA_SKILL_PATH,
   type ReadableFolder,
+  RUNTIME_LABEL,
   type RunnerDiagnosticsResult,
   renderChatInstructions,
   renderDirectSystemPrompt,
   renderSessionTurnInstructions,
   type ServerToRunnerOf,
+  type SessionToolDef,
   sessionToolsFor,
   splitBackendModel,
   summarizeCommandTexts,
@@ -46,9 +50,18 @@ import {
 } from '../attachments/index.ts';
 import type { PackViewer } from '../capabilities/packs.ts';
 import { type CapabilityRegistry, makePackScriptGate, skillRpc } from '../capabilities/registry.ts';
+import {
+  type ConversationDir,
+  conversationDirOf,
+  dropAgentConversations,
+  openConversationDir,
+  sealConversationDir,
+  sweepConversationDirs,
+  sweepTurnDirs,
+} from '../ceo/conversation-dir.ts';
 import { type GuardClone, markJobStarted } from '../ceo/guard-hook.ts';
 import { selectChatProfile } from '../ceo/profile.ts';
-import { composeOwnerMessage, removeTurnDir, turnDirOf, writeTurnFiles } from '../ceo/turn-files.ts';
+import { composeTurnMessage, removeTurnDir, turnDirOf, writeTurnFiles } from '../ceo/turn-files.ts';
 import {
   type DelegateCaller,
   DelegateRunner,
@@ -66,6 +79,8 @@ import {
 } from '../devops/card-fence.ts';
 import { redactCommand } from '../devops/guard.ts';
 import { withInstallScriptsOff } from '../devops/install-env.ts';
+import { markWorktree } from '../devops/repair/marks.ts';
+import { ceoFileDocRequest, ceoFileDocument } from '../documents/file.ts';
 import { type ExternalAdapters, formatSource, readScopedJira } from '../external/index.ts';
 import { confine } from '../fs-safe.ts';
 import { resolveCommitIdentity } from '../git/identity.ts';
@@ -76,13 +91,24 @@ import type { IpcServer, ShiftIpcHandler } from '../ipc/server.ts';
 import { type Logger, nullLogger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { playbookNote } from '../playbooks/note.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { mergeReadFolders, resolveOrgFolderRepos, resolveReadRepos } from '../read-repos.ts';
 import type { RestartAfterReply } from '../restart-after-reply.ts';
-import { cleanAgentTmp, ensureSandbox, holdAgentTmp, type Sandbox, sandboxEnv } from '../sandbox/sandbox.ts';
+import {
+  agentTmpDir,
+  agentTmpHeld,
+  cleanAgentTmp,
+  ensureSandbox,
+  holdAgentTmp,
+  type Sandbox,
+  sandboxEnv,
+} from '../sandbox/sandbox.ts';
 import { type IssuedShiftCredential, issueShiftCredential } from '../session/shift-credential.ts';
 import { noteOutside } from '../toolchain/ensure-lock.ts';
 import { agentPath, type ToolchainRegistry, toolchainRpc } from '../toolchain/registry.ts';
-import { readVaultContext } from '../vaults/context.ts';
+import { chatVaultsOf, mergeVaultContexts, readVaultContexts } from '../vaults/context.ts';
+import { withResumeFallback } from './resume-fallback.ts';
+import { startErrorOf } from './start-error.ts';
 
 type ChatStartMsg = ServerToRunnerOf<'chat.start'>;
 
@@ -97,9 +123,18 @@ export interface ChatDeps {
   log?: Logger;
   /** Acked types (`chat.done`, `chat.error`) go through the outbox; `chat.delta` is dropped while offline. */
   send(
-    type: 'chat.delta' | 'chat.activity' | 'run.usage' | 'chat.done' | 'chat.error' | 'devops.audit',
+    type:
+      | 'chat.delta'
+      | 'chat.activity'
+      | 'chat.profile'
+      | 'run.usage'
+      | 'chat.done'
+      | 'chat.error'
+      | 'devops.audit',
     payload: Record<string, unknown>,
   ): string | undefined;
+  /** The server accepts `chat.profile` (it announced `CHAT_PROFILE_FEATURE` in `welcome`); absent: no. */
+  turnProfile?: () => boolean;
   /** The server accepts `chat.activity` (it announced `CHAT_ACTIVITY_FEATURE` in `welcome`); absent: yes. */
   chatActivity?: () => boolean;
   /** The server accepts `run.usage` (it announced `RUN_USAGE_FEATURE`); absent: no. */
@@ -139,10 +174,14 @@ export interface ChatDeps {
   git?: { handle(method: string, params: Record<string, unknown>): Promise<IpcRpcResponse> };
   /** Agent toolchains (`aom toolchain` in the DevOps engineer's chat; PATH and read access of every chat). */
   toolchains?: ToolchainRegistry;
+  /** Resolves when the first tool-folder check after a start has an outcome; awaited before a session takes its toolchains. */
+  firstToolCheck?: () => Promise<unknown> | undefined;
 }
 
 interface ActiveChat {
   msg: ChatStartMsg;
+  /** A resume was asked for but the session was not on this workstation: a new one started from the history. */
+  notResumed?: boolean;
   /** quiet-approvals R1: a DevOps chat turn inside the box (builder-like sandbox, no guard, no DevOps verbs). */
   devopsBox?: boolean;
   /** An @mention that works in a card worktree holds it for the turn (the DevOps fence never judges it, REVIEW B1). */
@@ -159,6 +198,8 @@ interface ActiveChat {
   /** A CEO owner or order turn in the full-power profile: it survives a dropped connection. */
   fullPower?: 'owner' | 'order';
   turnDir?: string;
+  /** An owner turn's kept conversation dir (`ceo-conversations/<agentId>/<threadId>`): not removed when the turn ends. */
+  conversationDir?: string;
   /** What a delegate that reads shares with this turn (its working directory and read folders). */
   delegateWork?: DelegateWork;
   /** T9: the card worktrees when this unsandboxed turn (DevOps chat, CEO full power) started. */
@@ -233,6 +274,32 @@ function insideDir(root: string, dir: string): boolean {
 }
 
 const zeroUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+
+/** The name a person knows a runtime by (`claude-code` is Claude Code); an unknown id stays as it is. */
+const runtimeName = (runtime: string): string => RUNTIME_LABEL[runtime] ?? runtime;
+
+/** The texts a person reads when a chat turn fails: `chat.error` is shown as it is in the conversation. */
+export const CHAT_ERROR_TEXT = {
+  signInExpired:
+    'The Claude sign-in on this computer has expired. To fix it, open Settings > AI accounts in Guildwise and sign in again on that computer (or, on that computer, run `claude` in a Terminal, then `/login`). This conversation works again once you have.',
+  usageLimit: (at: string): string =>
+    `The Claude usage limit on this computer has been reached. Conversations and agents work again at ${at}; nothing is lost, please try again then.`,
+  notAvailable: (runtime: string, use: 'chat' | 'ceo' | 'session'): string =>
+    `${runtimeName(runtime)} is not available ${
+      use === 'chat'
+        ? 'for chat'
+        : use === 'ceo'
+          ? "for the CEO's full-power turns"
+          : 'for Discovery and Boardroom sessions'
+    } on this computer`,
+  personaNotFound: (name: string): string => `persona "${name}" was not found on this computer`,
+  cardFolderNotHere:
+    "the card's working folder is not on this computer, so the agent cannot work on it from a comment",
+  cardFolderRefused:
+    "a full-power turn never works in a card's folder; ask the card's own agents, or read it from elsewhere",
+  exited: (runtime: string, code: number | null): string =>
+    `${runtimeName(runtime)} exited with code ${code}`,
+} as const;
 
 /**
  * Runs chat conversations on the agent's workstation (docs/ARCHITECTURE.md section 14): one headless call per user
@@ -336,6 +403,18 @@ export class ChatManager {
     this.error(msg, error);
   }
 
+  /** GWP-729: tells the server the profile of a CEO owner turn. Never awaited; a failure leaves the profile unknown there. */
+  private reportProfile(msg: ChatStartMsg, profile: 'full' | 'restricted'): void {
+    if (msg.ceoMode !== 'owner' || !(this.deps.turnProfile?.() ?? false)) return;
+    try {
+      this.deps.send('chat.profile', { chatId: msg.chatId, threadId: msg.threadId, profile });
+    } catch (err) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: the profile report was not sent: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   private error(msg: ChatStartMsg, error: string): void {
     this.terminal(
       msg.chatId,
@@ -391,8 +470,16 @@ export class ChatManager {
     try {
       await this.run(chat);
     } catch (err) {
-      this.log.error(`chat ${msg.chatId} failed unexpectedly`, err);
-      this.error(msg, err instanceof Error ? err.message : String(err));
+      // the conversation gets plain words (start-error.ts); the original message and its stack go to the app's log only
+      const original = err instanceof Error ? err.message : String(err);
+      const verdict = startErrorOf(err, {
+        runtime: msg.agent.runtime,
+        ...(chat.stopReason ? { stopReason: chat.stopReason } : {}),
+      });
+      if (verdict.kind === 'unknown')
+        this.log.error(`chat ${msg.chatId} failed unexpectedly: ${original}`, err);
+      else this.log.warn(`chat ${msg.chatId} ended while starting (${verdict.kind}): ${original}`, err);
+      this.error(msg, verdict.text);
     } finally {
       if (outside) noteOutside(-1);
       if (chat.credential) chat.credential.revoke();
@@ -401,6 +488,9 @@ export class ChatManager {
       this.active.delete(msg.chatId);
       this.remember(msg.chatId);
       if (chat.turnDir) removeTurnDir(chat.turnDir);
+      // the Claude process has exited: what it wrote into the kept dir (the transcript) is made private
+      if (chat.conversationDir && !sealConversationDir(chat.conversationDir))
+        this.log.warn(`chat ${msg.chatId.slice(0, 8)}: the kept conversation dir could not be made private`);
       this.deps.restart?.turnFinished(msg.chatId, this.terminalFrames.get(msg.chatId));
       chat.releaseWorktree?.();
       await chat.releaseWriter?.().catch(() => undefined);
@@ -442,7 +532,28 @@ export class ChatManager {
       delegation: this.mayDelegate(msg) ? this.delegationOf(msg) : undefined,
       ...(msg.agent.packScriptsGated ? { packScriptsGated: true } : {}),
       ...(chat.delegateWork ? { work: chat.delegateWork } : {}),
+      ...(chat.sandbox ? { agentTmp: chat.sandbox.tmp } : {}),
     };
+  }
+
+  /**
+   * The agent's sandbox for a chat. While a live shift, chat or delegate of the agent holds its TMPDIR, the scratch
+   * `.git` is theirs and left alone; otherwise a broken one is repaired as before. Read before this chat's own hold.
+   */
+  private async chatSandbox(msg: ChatStartMsg): Promise<Sandbox> {
+    const { paths } = this.deps;
+    const keepScratchGit = agentTmpHeld(agentTmpDir(paths, msg.agent.agentId));
+    return ensureSandbox(
+      paths,
+      msg.agent.agentId,
+      msg.agent.name,
+      await resolveCommitIdentity(paths.root),
+      undefined,
+      {
+        log: this.log,
+        keepScratchGit,
+      },
+    );
   }
 
   async handleCancel(chatId: string): Promise<void> {
@@ -584,6 +695,28 @@ export class ChatManager {
           return req.method === 'ledger.search' || isSessionRpc(req.method) || isBoardRpc(req.method)
             ? this.deps.rpc(chatId, req.method, req.params)
             : { ok: false, error: `${req.method} is not available in a session turn` };
+        // `aom ceo act file-doc` in the owner's chat with the CEO: a file of this conversation's folders (scratch, temp and
+        // its attachments), staged then filed under her policy.
+        if (req.method === 'ceo.file_doc') {
+          if (chat.msg.agent.roleKey !== 'ceo')
+            return { ok: false, error: 'not_ceo: only the CEO may use `aom ceo`' };
+          const sb = chat.sandbox;
+          const http = this.deps.http;
+          if (!sb || !http) return { ok: false, error: 'this conversation cannot send files to the server' };
+          try {
+            return {
+              ok: true,
+              result: await ceoFileDocument({
+                req: ceoFileDocRequest(req.params),
+                roots: [sb.scratch, sb.tmp],
+                ceo: (p) => this.deps.rpc(chatId, 'ceo', p),
+                http,
+              }),
+            };
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
+        }
         // The owner's chat with the CEO: `aom ceo ...` (the server checks the agent and the owner again).
         if (req.method === 'ceo') {
           if (chat.msg.agent.roleKey !== 'ceo')
@@ -635,7 +768,7 @@ export class ChatManager {
             return { ok: false, error: `${req.method} is not available in a chat conversation` };
           const g = this.deps.graph?.();
           return g
-            ? g.rpc(req.method, req.params, chat.msg.context.graph)
+            ? await g.rpc(req.method, req.params, chat.msg.context.graph)
             : { ok: false, error: 'the code graph is not available on this workstation' };
         }
         return CHAT_RPC.has(req.method) ||
@@ -820,25 +953,25 @@ export class ChatManager {
     const adapter = this.deps.adapters.get(msg.agent.runtime);
     const caps = adapter ? await adapter.capabilities() : undefined;
     if (!adapter?.startOwnerTurn || !caps?.available || !mainOk(adapter))
-      return this.error(
-        msg,
-        `runtime ${msg.agent.runtime} is not available for the CEO's full-power turns on this workstation`,
-      );
+      return this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'ceo'));
     // T8: a server-chosen folder inside the card worktrees is refused (relative paths there would escape the floor)
     const inCards = [msg.cwd, ...(msg.addDirs ?? [])].find(
       (d): d is string => typeof d === 'string' && insideDir(paths.worktrees, d),
     );
-    if (inCards)
-      return this.error(
-        msg,
-        `a full-power turn never works in a card's folder (${inCards}); ask the card's own agents, or read it from elsewhere`,
-      );
+    if (inCards) {
+      this.log.warn(`chat ${msg.chatId.slice(0, 8)}: full-power turn refused in a card folder: ${inCards}`);
+      return this.error(msg, CHAT_ERROR_TEXT.cardFolderRefused);
+    }
     chat.fullPower = mode;
     const permissionMode = this.deps.ceoOwnerPermissions?.() ?? 'auto';
     const effective = mode === 'owner' && permissionMode === 'bypass' ? 'bypass' : 'auto';
     this.auditCommands(msg.chatId, [`# ${mode} turn, permission mode: ${effective}`]);
+    // per turn (removed when it ends): the token, floor, guard and brief
     const turnDir = turnDirOf(paths.root, msg.chatId);
     chat.turnDir = turnDir;
+    // per owner conversation (kept between turns): the transcript's config dir and the working folder's path
+    const conv = mode === 'owner' ? this.claimConversation(chat) : undefined;
+    const keep = conv?.dir ?? turnDir;
     const shiftEnv = this.issueCredential(chat, { extra: { AOM_CEO_TURN_DIR: turnDir } });
     writeTurnFiles({
       turnDir,
@@ -851,22 +984,45 @@ export class ChatManager {
     });
     const cwd = msg.cwd && existsSync(msg.cwd) ? msg.cwd : homedir();
     await this.fenceStart(chat);
-    chat.session = await adapter.startOwnerTurn({
-      chatId: msg.chatId,
-      mode,
-      message: composeOwnerMessage(msg),
-      cwd,
-      agent: msg.agent,
-      env: {
-        ...shiftEnv,
-        PATH: `${paths.bin}${delimiter}${process.env.PATH ?? ''}`,
-      },
-      turnDir,
-      ...(msg.resumeSessionId ? { resumeSessionId: msg.resumeSessionId } : {}),
-      ...(msg.addDirs?.length ? { addDirs: msg.addDirs } : {}),
-      permissionMode,
-      logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
-    });
+    // A full-power turn runs in a config dir of its own (`<conversation>/config`, kept per owner conversation; an order turn's
+    // is `<turnDir>/config`), keyed by its working folder `work/`. When the earlier session is not there it starts a new one
+    // and reads the conversation history instead of failing on `--resume`.
+    const resume = this.resumeFor(chat, adapter, { configDir: join(keep, 'config') }, join(keep, 'work'));
+    if (resume.sessionId)
+      this.log.info(
+        `chat ${msg.chatId.slice(0, 8)}: full-power turn resumes session ${resume.sessionId} of conversation ${msg.threadId.slice(0, 8)}`,
+      );
+    const startOwnerTurn = adapter.startOwnerTurn.bind(adapter);
+    const start = (r: { sessionId?: string; withHistory: boolean; notResumed?: boolean }) =>
+      startOwnerTurn({
+        chatId: msg.chatId,
+        mode,
+        message: composeTurnMessage(msg, r),
+        cwd,
+        agent: msg.agent,
+        env: {
+          ...shiftEnv,
+          PATH: `${paths.bin}${delimiter}${process.env.PATH ?? ''}`,
+        },
+        turnDir,
+        ...(conv ? { conversationDir: conv.dir } : {}),
+        ...(r.sessionId ? { resumeSessionId: r.sessionId } : {}),
+        ...(msg.addDirs?.length ? { addDirs: msg.addDirs } : {}),
+        permissionMode,
+        logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
+      });
+    let session = await start(resume);
+    if (resume.sessionId)
+      session = withResumeFallback(
+        session,
+        async (why) => {
+          // the reset without keepSession drops the transcript that could not be resumed
+          this.noResume(chat, `the session could not be resumed: ${why}`);
+          return start({ withHistory: true, notResumed: true });
+        },
+        () => !!chat.stopReason,
+      );
+    chat.session = session;
     if (chat.stopReason) void chat.session.stop(`chat.${chat.stopReason}`);
     await this.finishTurn(chat, {
       fullPower: true,
@@ -883,10 +1039,10 @@ export class ChatManager {
   private async fenceStart(chat: ActiveChat): Promise<void> {
     if (!(chat.msg.agent.isDevops === true || chat.fullPower)) return;
     try {
-      chat.cardFence = {
-        before: await snapshotCardWorktrees(this.deps.paths.worktrees),
-        startedAtMs: Date.now(),
-      };
+      // the window opens before the snapshot: a runner removal that runs while it is taken is still the runner's
+      const startedAtMs = Date.now();
+      const before = await snapshotCardWorktrees(this.deps.paths.worktrees);
+      chat.cardFence = { before, startedAtMs };
     } catch (err) {
       this.log.warn(`chat ${chat.msg.chatId}: the card worktrees could not be recorded: ${String(err)}`);
     }
@@ -918,7 +1074,7 @@ export class ChatManager {
         })),
       });
       const all = findings.every((f) => f.reverted);
-      return `This ${chat.fullPower ? 'turn' : 'chat'} changed a card's folder, which it never may; the runner ${all ? 'put it back' : 'put back what it could (check it)'}: ${findings.map((f) => f.path).join(', ')}.`;
+      return `This ${chat.fullPower ? 'turn' : 'chat'} changed a card's folder, which it never may; the Guildwise app ${all ? 'put it back' : 'put back what it could (check it)'}: ${findings.map((f) => f.path).join(', ')}.`;
     } catch (err) {
       this.log.warn(`chat ${chat.msg.chatId}: the card worktree check failed: ${String(err)}`);
       return '';
@@ -936,6 +1092,114 @@ export class ChatManager {
       // every exit, a thrown error and a stop included: the card worktrees are checked once
       if (chat.cardFence) await this.fenceEnd(chat);
     }
+  }
+
+  /**
+   * Whether this turn resumes `resumeSessionId`: only when the runtime still has that session here. Otherwise (the server asked
+   * for a new session, or the session is not on this workstation) the turn starts a new one and carries the history.
+   */
+  private resumeFor(
+    chat: ActiveChat,
+    adapter: RuntimeAdapter,
+    sandbox: { configDir: string },
+    cwd: string,
+  ): { sessionId?: string; withHistory: boolean; notResumed?: boolean } {
+    const sid = chat.msg.resumeSessionId;
+    if (!sid) return { withHistory: true };
+    let present = true;
+    try {
+      present = adapter.hasSession?.({ sandbox, cwd, sessionId: sid }) ?? true;
+    } catch (err) {
+      this.log.warn(`chat ${chat.msg.chatId.slice(0, 8)}: the session check failed: ${String(err)}`);
+    }
+    if (present) return { sessionId: sid, withHistory: false };
+    this.noResume(chat, 'the session is not on this computer');
+    return { withHistory: true, notResumed: true };
+  }
+
+  /** A dir a running turn uses (its per-turn dir or its conversation dir): never removed by a drop or a sweep. */
+  private dirInUse = (dir: string): boolean =>
+    [...this.active.values()].some((c) => c.conversationDir === dir || c.turnDir === dir);
+
+  /**
+   * The kept dir of this owner turn's conversation (`ceo-conversations/<agentId>/<threadId>`), made or checked. The first
+   * full-power turn of another thread of the same CEO is the end of its earlier conversation ("New chat" replaced it): that
+   * conversation's dir is dropped. Undefined (the turn uses the per-turn layout, no resume) when an id is not a safe path
+   * segment, another running turn holds the same dir, or the dir cannot be made.
+   */
+  private claimConversation(chat: ActiveChat): ConversationDir | undefined {
+    const { msg } = chat;
+    const root = this.deps.paths.root;
+    const conv = conversationDirOf(root, msg.agent.agentId, msg.threadId);
+    if (!conv) return undefined;
+    if (this.dirInUse(conv.dir)) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: another turn of conversation ${msg.threadId.slice(0, 8)} is running: this one does not keep its session`,
+      );
+      return undefined;
+    }
+    try {
+      const dropped = dropAgentConversations(root, msg.agent.agentId, msg.threadId, this.dirInUse);
+      if (dropped > 0)
+        this.log.info(
+          `chat ${msg.chatId.slice(0, 8)}: a new CEO conversation: removed ${dropped} earlier one(s)`,
+        );
+      const opened = openConversationDir(conv, new Date());
+      if (opened.why === 'corrupt')
+        this.log.warn(
+          `chat ${msg.chatId.slice(0, 8)}: the kept dir of conversation ${msg.threadId.slice(0, 8)} was not a plain folder: made again`,
+        );
+    } catch (err) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: the conversation dir could not be opened: ${String(err)}`,
+      );
+      return undefined;
+    }
+    chat.conversationDir = conv.dir;
+    return conv;
+  }
+
+  /** A CEO turn that runs restricted (full power off, or no local turn): its full-power transcript is never resumed again. */
+  private dropFullPowerConversations(msg: ChatStartMsg): void {
+    if (msg.agent.roleKey !== 'ceo') return;
+    try {
+      const n = dropAgentConversations(this.deps.paths.root, msg.agent.agentId, undefined, this.dirInUse);
+      if (n > 0)
+        this.log.info(
+          `chat ${msg.chatId.slice(0, 8)}: a restricted CEO turn: removed ${n} kept full-power conversation(s)`,
+        );
+    } catch (err) {
+      this.log.warn(
+        `chat ${msg.chatId.slice(0, 8)}: kept conversations could not be removed: ${String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Runner start and hourly: kept owner conversations nobody resumes any more (idle past the server's session rotation, or not
+   * the newest of their CEO) are removed; at start also the per-turn dirs a stopped runner left behind. Returns how many.
+   */
+  sweepConversations(when: 'start' | 'hourly', now = Date.now()): number {
+    const root = this.deps.paths.root;
+    let n = sweepConversationDirs(root, { now, inUse: this.dirInUse });
+    if (when === 'start') n += sweepTurnDirs(root, this.dirInUse);
+    return n;
+  }
+
+  private noResume(chat: ActiveChat, why: string): void {
+    chat.notResumed = true;
+    this.log.warn(
+      `chat ${chat.msg.chatId.slice(0, 8)}: session ${chat.msg.resumeSessionId} not resumed (${why}): starting a new one with the conversation history`,
+    );
+  }
+
+  /**
+   * The turn's message: a CEO turn always carries its context (and the handover in it), whatever its profile; the full
+   * first-turn context when the session it asked to resume is not here.
+   */
+  private turnMessage(msg: ChatStartMsg, resume: { withHistory: boolean; notResumed?: boolean }): string {
+    if (msg.ceoMode || msg.agent.roleKey === 'ceo') return composeTurnMessage(msg, resume);
+    return composeTurnMessage({ message: msg.message, history: msg.history }, resume);
   }
 
   private async readTurn(
@@ -1039,25 +1303,13 @@ export class ChatManager {
       return fenceNote;
     }
     if (exit.code !== 0) {
-      if (exit.authFailed)
-        this.error(
-          msg,
-          withFence(
-            'The Claude login on this workstation has expired. On that machine run `claude`, then `/login`; this conversation works again once you have.',
-          ),
-        );
+      if (exit.authFailed) this.error(msg, withFence(CHAT_ERROR_TEXT.signInExpired));
       else if (exit.usageLimit)
         this.error(
           msg,
-          withFence(
-            `The Claude usage limit on this workstation has been reached. Conversations and agents work again at ${formatLimitTime(new Date(exit.usageLimit.until))}; nothing is lost, please try again then.`,
-          ),
+          withFence(CHAT_ERROR_TEXT.usageLimit(formatLimitTime(new Date(exit.usageLimit.until)))),
         );
-      else
-        this.error(
-          msg,
-          withFence(exit.error ?? `the ${msg.agent.runtime} process exited with code ${exit.code}`),
-        );
+      else this.error(msg, withFence(exit.error ?? CHAT_ERROR_TEXT.exited(msg.agent.runtime, exit.code)));
       return fenceNote;
     }
     for (const seg of segments) if (seg.type === 'tool' && seg.status === 'running') seg.status = 'ok';
@@ -1065,6 +1317,7 @@ export class ChatManager {
     if (!turn.some((x) => x.type === 'text') && (finalText ?? streamed).trim())
       turn.push({ type: 'text', text: finalText ?? streamed });
     const usage = session.usage() ?? zeroUsage();
+    const contextTokens = session.contextTokens?.() ?? 0;
     if (o.fullPower && commands.length) this.auditCommands(msg.chatId, commands);
     this.terminal(
       msg.chatId,
@@ -1076,6 +1329,9 @@ export class ChatManager {
         ...(turn.length ? { segments: capChatSegments(turn) } : {}),
         usage,
         ...(sessionId ? { runtimeSessionId: sessionId } : {}),
+        // the context size after the turn: the server rotates a long session on it (not on the summed usage)
+        ...(contextTokens ? { contextTokens } : {}),
+        ...(chat.notResumed ? { resumed: false } : {}),
         // The server gets each command's first word and counts only; the full (redacted) text stays in a local audit file.
         ...(o.fullPower
           ? {
@@ -1104,10 +1360,7 @@ export class ChatManager {
     const adapter = this.deps.adapters.get(msg.agent.runtime);
     const caps = adapter ? await adapter.capabilities() : undefined;
     if (!adapter?.startChat || !caps?.available || !mainOk(adapter, msg.agent.model))
-      return this.error(
-        msg,
-        `runtime ${msg.agent.runtime} is not available for session turns on this workstation`,
-      );
+      return this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'session'));
     // A persona that lives in the organization vault travels without its text: read it from the registry here.
     const stored = session.speaker.personaKey
       ? this.deps.capabilities?.persona(
@@ -1121,7 +1374,7 @@ export class ChatManager {
     if (session.speaker.kind === 'persona' && !persona)
       return this.error(
         msg,
-        `persona "${session.speaker.personaKey ?? session.speaker.name}" was not found on this workstation`,
+        CHAT_ERROR_TEXT.personaNotFound(session.speaker.personaKey ?? session.speaker.name),
       );
     const spec = {
       ...session,
@@ -1131,12 +1384,7 @@ export class ChatManager {
         ...(session.speaker.voice || !stored ? {} : { voice: stored.meta.voice }),
       },
     };
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      await resolveCommitIdentity(paths.root),
-    );
+    const sandbox = await this.chatSandbox(msg);
     chat.sandbox = sandbox;
     chat.releaseTmp = holdAgentTmp(sandbox);
     const capIndex =
@@ -1166,6 +1414,7 @@ export class ChatManager {
       ? undefined
       : `${renderSessionTurnInstructions(spec, persona ?? '', { scratchFiles: msg.agent.runtime === 'claude-code' })}${capIndex ? `\n\n${capIndex}\n` : ''}${note ? `\n\n${note}\n` : ''}`;
     if (instructionsMarkdown !== undefined) await adapter.writeInstructions(sandbox, instructionsMarkdown);
+    await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     const env = {
       ...sandboxEnv(sandbox, undefined, tc?.env),
@@ -1213,18 +1462,13 @@ export class ChatManager {
    * and ledger tools. No repositories, no vault, no worktree, no shell: the instructions say so. The CEO's full-power owner turns
    * are never run here (they need Claude Code): a CEO chat on a direct model is a restricted conversation.
    */
-  private async runDirectChat(chat: ActiveChat, adapter: RuntimeAdapter): Promise<void> {
+  private async runDirectChat(chat: ActiveChat, adapter: RuntimeAdapter, degraded?: string): Promise<void> {
     const { msg } = chat;
     const { paths } = this.deps;
     const caps = await adapter.capabilities();
     if (!adapter.startChat || !caps.available)
-      return this.error(msg, `runtime ${msg.agent.runtime} is not available for chat on this workstation`);
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      await resolveCommitIdentity(paths.root),
-    );
+      return this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'chat'));
+    const sandbox = await this.chatSandbox(msg);
     chat.sandbox = sandbox;
     chat.releaseTmp = holdAgentTmp(sandbox);
     const capIndex =
@@ -1236,19 +1480,17 @@ export class ChatManager {
       ) ?? '';
     const instructions = renderDirectSystemPrompt({
       chat: { agent: msg.agent, context: msg.context },
-      tools: chatToolsFor({
-        playbook: !!msg.playbookGrants?.length,
-        delegate: !!msg.delegation?.targets.length && this.mayDelegate(msg),
-      }),
+      tools: directChatTools(msg, this.mayDelegate(msg)),
       capabilityIndex: `${capIndex}${this.mayDelegate(msg) && delegateNote(msg.delegation) ? `\n\n${delegateNote(msg.delegation)}` : ''}`,
     });
     const env = {
       ...sandboxEnv(sandbox),
       ...this.issueCredential(chat, { socket: false }),
     };
+    const resume = this.resumeFor(chat, adapter, sandbox, sandbox.scratch);
     chat.session = await adapter.startChat({
       chatId: msg.chatId,
-      message: msg.ceoMode ? composeOwnerMessage(msg) : msg.message,
+      message: this.turnMessage(msg, resume),
       cwd: sandbox.scratch,
       sandbox,
       agent: msg.agent,
@@ -1259,25 +1501,42 @@ export class ChatManager {
       instructions,
       ...(msg.playbookGrants?.length ? { playbookGrants: msg.playbookGrants } : {}),
       ...(msg.delegation?.targets.length && this.mayDelegate(msg) ? { delegate: true } : {}),
-      ...(msg.resumeSessionId ? { resumeSessionId: msg.resumeSessionId } : {}),
+      ...(resume.sessionId ? { resumeSessionId: resume.sessionId } : {}),
       logFile: `${paths.shiftLogs}/chat-${msg.chatId}.jsonl`,
     });
     if (chat.stopReason) void chat.session.stop(`chat.${chat.stopReason}`);
-    await this.finishTurn(chat, { fullPower: false });
+    await this.finishTurn(chat, { fullPower: false, ...(degraded ? { degraded } : {}) });
   }
 
   private async run(chat: ActiveChat): Promise<void> {
     const { msg } = chat;
     const { paths } = this.deps;
     if (msg.session) return this.runSessionTurn(chat);
-    const chosen = this.deps.adapters.get(msg.agent.runtime);
-    if (chosen?.instructionStyle === 'tools') return this.runDirectChat(chat, chosen);
+    // the profile first, on every runtime: a full-power turn where the runtime cannot hold it degrades or is refused, by text
     const profile = selectChatProfile(msg, {
       fullPower: this.deps.ceoFullPower?.() ?? false,
       ...(this.deps.takeOwnerTurn ? { takeLocalTurn: this.deps.takeOwnerTurn } : {}),
     });
-    if (profile.kind === 'refuse') return this.error(msg, profile.error);
+    if (profile.kind === 'refuse')
+      return this.error(
+        msg,
+        profile.error === 'full_power_runtime'
+          ? (ceoFullPowerProblem(msg.agent.runtime, msg.agent.model) ?? profile.error)
+          : profile.error,
+      );
+    const chosen = this.deps.adapters.get(msg.agent.runtime);
+    // GWP-729: the server learns the profile this owner turn really runs in, before its first tool can run (best effort)
+    this.reportProfile(
+      msg,
+      profile.kind === 'full' && chosen?.instructionStyle !== 'tools' ? 'full' : 'restricted',
+    );
+    if (chosen?.instructionStyle === 'tools') {
+      // a direct-model CEO turn is restricted too: it ends the full-power conversation as on every other runtime
+      if (profile.kind !== 'full') this.dropFullPowerConversations(msg);
+      return this.runDirectChat(chat, chosen, profile.kind === 'degraded' ? profile.degraded : undefined);
+    }
     if (profile.kind === 'full') return this.runOwnerTurn(chat, profile.mode);
+    this.dropFullPowerConversations(msg);
     const adapter = this.deps.adapters.get(msg.agent.runtime);
     const caps = adapter ? await adapter.capabilities() : undefined;
     if (
@@ -1285,15 +1544,10 @@ export class ChatManager {
       !caps?.available ||
       !mainOk(adapter, msg.agent.model, msg.account?.key ?? 'main')
     ) {
-      this.error(msg, `runtime ${msg.agent.runtime} is not available for chat on this workstation`);
+      this.error(msg, CHAT_ERROR_TEXT.notAvailable(msg.agent.runtime, 'chat'));
       return;
     }
-    const sandbox = await ensureSandbox(
-      paths,
-      msg.agent.agentId,
-      msg.agent.name,
-      await resolveCommitIdentity(paths.root),
-    );
+    const sandbox = await this.chatSandbox(msg);
     chat.sandbox = sandbox;
     chat.releaseTmp = holdAgentTmp(sandbox);
     const attachDir = cardAttachmentsDir(sandbox.tmp);
@@ -1307,15 +1561,21 @@ export class ChatManager {
     const asksWork = msg.mentionWork === true && !devops && msg.agent.runtime === 'claude-code';
     const workTools = msg.agent.permissions.allowedTools.some((t) => t === 'edit' || t === 'shell');
     if (asksWork && workTools && !hasWt) {
-      this.error(
-        msg,
-        "the card's working folder is not on this workstation, so the agent cannot work on it from a comment",
-      );
+      this.error(msg, CHAT_ERROR_TEXT.cardFolderNotHere);
       return;
     }
     const work = asksWork && workTools && hasWt;
     const readOnly = hasWt && !work;
-    if (work && wt) chat.releaseWorktree = holdWorktree(wt, `chat:${msg.chatId}`);
+    if (work && wt) {
+      const release = holdWorktree(wt, `chat:${msg.chatId}`);
+      const cardRef = msg.context.cardRef ?? '';
+      const root = paths.root;
+      // GWP-597: at release, what the work turn left uncommitted is recorded (clean-stray-files keeps exactly that)
+      chat.releaseWorktree = () => {
+        release();
+        void markWorktree(root, wt, `chat:${msg.chatId}`, cardRef);
+      };
+    }
     // gate-fixes-2 D2: a mention that works writes the clone's .git (its own branch): a writer until the turn ends
     if (work && wt) chat.releaseWriter = await writerStart(wt);
     const cwd = hasWt && wt ? wt : sandbox.scratch;
@@ -1345,25 +1605,26 @@ export class ChatManager {
             runnerRoot: paths.root,
           })
         : [];
-    // The knowledge vault of this chat (read-only): its clone is a read-only folder like a reference repository (secret
-    // files blocked); no clone here: the instructions say so. The DevOps engineer reads anywhere anyway.
-    const vaultCtx =
-      !devops && msg.context.vault ? await readVaultContext(paths.vaults, msg.context.vault) : null;
-    const vaultFolder: ReadableFolder[] = vaultCtx
-      ? [
-          {
-            name: msg.context.vault?.kind === 'org' ? 'organization' : 'project',
-            path: vaultCtx.addDir,
-            kind: 'vault',
-          },
-        ]
-      : [];
+    // The knowledge vaults of this chat (read-only): every one the server named (`vaults`; an older server sends only
+    // `vault`). Each clone is a read-only folder like a reference repository (secret files blocked); no clone here: the
+    // instructions say so. The DevOps engineer reads anywhere anyway.
+    const chatVaults = devops ? [] : chatVaultsOf(msg.context);
+    const vaultCtxs = chatVaults.length ? await readVaultContexts(paths.vaults, chatVaults) : [];
+    const vaultCtx = mergeVaultContexts(vaultCtxs);
+    // Each standing order once: the vault file copies the ledger, and the ledger copy wins.
+    const orders = dedupeStandingOrders(vaultCtx?.standingOrders ?? [], msg.context.standingOrders ?? []);
+    const vaultFolder: ReadableFolder[] = vaultCtxs.map((c) => ({
+      name: c.kind === 'org' ? 'organization' : 'project',
+      path: c.addDir,
+      kind: 'vault',
+    }));
     const folders = mergeReadFolders(mergeReadFolders(registered, fromFolder), vaultFolder);
 
     const signIn = devops ? '' : (this.deps.mcpSignInNote?.(msg.context.mcpServers) ?? '');
     // The project's code graph (read-only verbs): only when this workstation can read it and the chat is not the holdout.
     const gs = msg.context.graph;
-    const graphNote = gs && gs.arm === 'on' && this.deps.graph?.()?.load(gs) ? `\n${CHAT_GRAPH_NOTE}\n` : '';
+    const graphNote =
+      gs && gs.arm === 'on' && (await this.deps.graph?.()?.hasGraph(gs)) ? `\n${CHAT_GRAPH_NOTE}\n` : '';
     const capIndex =
       this.deps.capabilities?.instructionsIndex(
         msg.agent.skills,
@@ -1373,6 +1634,7 @@ export class ChatManager {
       ) ?? '';
     // Delegation (R3b): the agent's grants; a Claude Code chat also gets them as native subagents (read only, like the chat).
     // review S3: the toolchains are resolved once per turn (each resolve checks the Guildwise tool folder)
+    await this.deps.firstToolCheck?.();
     const tc = this.deps.toolchains?.resolve();
     chat.delegateWork = {
       cwd,
@@ -1400,16 +1662,17 @@ export class ChatManager {
       ) ?? [];
     const instructionsMarkdown = `${signIn ? `${signIn}\n` : ''}${graphNote}${capIndex ? `${capIndex}\n\n` : ''}${note ? `${note}\n\n` : ''}${playbookNote(msg.playbookGrants) ? `${playbookNote(msg.playbookGrants)}\n\n` : ''}${renderChatInstructions(
       msg.agent,
-      msg.context,
+      msg.context.standingOrders ? { ...msg.context, standingOrders: orders.ledger } : msg.context,
       {
         jiraSkill: await this.jiraSkill(msg),
         readFolders: folders,
+        runnerCommand: cliHint,
         // gate-fixes-2 F7b: a work mention is told it may change the card's folder, not "scratch only"
         ...(work && wt ? { work: { folder: wt } } : {}),
-        ...(!devops && msg.context.vault
+        ...(chatVaults.length
           ? {
               vault: vaultCtx
-                ? { projectDoc: vaultCtx.projectDoc, standingOrders: vaultCtx.standingOrders }
+                ? { projectDoc: vaultCtx.projectDoc, standingOrders: orders.vault }
                 : { missing: true },
             }
           : {}),
@@ -1424,9 +1687,10 @@ export class ChatManager {
     // T4: a DevOps chat always runs installs with scripts off (it names no repository the owner allowed)
     const env = devops ? withInstallScriptsOff(baseEnv) : baseEnv;
     await this.fenceStart(chat);
+    const resume = this.resumeFor(chat, adapter, sandbox, cwd);
     chat.session = await adapter.startChat({
       chatId: msg.chatId,
-      message: msg.ceoMode ? composeOwnerMessage(msg) : msg.message,
+      message: this.turnMessage(msg, resume),
       cwd,
       sandbox,
       agent: msg.agent,
@@ -1441,7 +1705,7 @@ export class ChatManager {
       // Skills this agent's role grants, loaded natively by a runtime that has them (never for the CEO's conversation or DevOps).
       ...(!devops && msg.agent.roleKey !== 'ceo' ? { grantedSkills } : {}),
       ...(msg.context.intake ? { intake: true } : {}),
-      ...(msg.resumeSessionId ? { resumeSessionId: msg.resumeSessionId } : {}),
+      ...(resume.sessionId ? { resumeSessionId: resume.sessionId } : {}),
       // the account the server chose for a chat about a project's card (absent: main)
       ...(msg.account && msg.account.key !== 'main' ? { account: msg.account.key } : {}),
       ...(chat.devopsBox ? { devopsBox: true } : {}),
@@ -1487,4 +1751,23 @@ function chatWorktree(paths: RunnerPaths, c: ChatContext): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The tools of a plain chat on the direct-model runtime: what the system prompt lists is what `DirectModelAdapter.startChat`
+ * gives (the same `chatToolsFor` call), the CEO's `aom` tool included.
+ */
+export function directChatTools(
+  msg: {
+    agent: { roleKey: string };
+    playbookGrants?: readonly unknown[];
+    delegation?: { targets: readonly unknown[] };
+  },
+  mayDelegate: boolean,
+): SessionToolDef[] {
+  return chatToolsFor({
+    playbook: !!msg.playbookGrants?.length,
+    delegate: !!msg.delegation?.targets.length && mayDelegate,
+    ceo: msg.agent.roleKey === 'ceo',
+  });
 }

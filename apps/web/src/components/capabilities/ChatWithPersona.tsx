@@ -57,7 +57,7 @@ export function ChatWithPersona({ personaKey, name }: { personaKey: string; name
           onOpenChange={(o) => !o && setOpen(false)}
           title={`Chat with ${name}`}
           description={t.reword(
-            'A one-to-one chat on your own workstation. The persona can read skills and search the ledger and does nothing else; what it costs is tracked.',
+            'A one-to-one chat on your own computer. The persona can read skills and search the ledger and does nothing else; what it costs is tracked.',
           )}
           footer={
             <>

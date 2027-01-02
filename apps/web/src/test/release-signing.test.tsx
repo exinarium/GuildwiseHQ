@@ -12,7 +12,7 @@ vi.mock('../lib/orgRole.ts', () => ({
 }));
 
 /**
- * Release-flow signing on the release sheet (R30): per place, "Runner: not required", "waiting for signature" with the two
+ * Release-flow signing on the release sheet (R30): per place, "Guildwise app: not required", "waiting for signature" with the two
  * ways to sign, or "signed by <key id>"; Release now stays off for a place that takes only a signed runner until it is signed.
  */
 const U = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -125,7 +125,7 @@ describe('ReleaseSheet: runner signature per place (R30)', () => {
     route(signingBody(target({})));
     open();
     expect(await screen.findByTestId('release-signing-uat-state')).toHaveTextContent(
-      `Runner: waiting for signature by key ${KEY}`,
+      `Guildwise app: waiting for signature by key ${KEY}`,
     );
     expect(screen.getByTestId('release-signing-uat-download')).toHaveTextContent(
       `Download manifest.json (sha256 ${ART.slice(0, 12)}`,
@@ -136,7 +136,7 @@ describe('ReleaseSheet: runner signature per place (R30)', () => {
     );
     expect(screen.getByTestId('release-now')).toBeDisabled();
     expect(screen.getByTestId('release-disabled-reason')).toHaveTextContent(
-      'Waiting for a signed runner for uat.',
+      'Waiting for a signed Guildwise app for uat.',
     );
     // the status is asked for the commit the sheet shows
     expect(calls.some((c) => c.url.includes(`/release-signing?env=uat&commit=${SHA}`))).toBe(true);
@@ -172,7 +172,7 @@ describe('ReleaseSheet: runner signature per place (R30)', () => {
     route(signingBody(target({ state: 'not_prepared', artefactSha256: null, preparedAt: null })));
     open();
     expect(await screen.findByTestId('release-signing-uat-state')).toHaveTextContent(
-      'Package the runner for this place first',
+      'Package the Guildwise app for this place first',
     );
     expect(screen.queryByTestId('release-signing-uat-download')).toBeNull();
     await userEvent.click(screen.getByTestId('release-signing-uat-prepare'));
@@ -196,7 +196,7 @@ describe('ReleaseSheet: runner signature per place (R30)', () => {
     );
     open();
     expect(await screen.findByTestId('release-signing-uat-state')).toHaveTextContent(
-      `Runner: signed by ${KEY}`,
+      `Guildwise app: signed by ${KEY}`,
     );
     await waitFor(() => expect(screen.getByTestId('release-now')).toBeEnabled());
   });
@@ -214,6 +214,7 @@ describe('ReleaseSheet: runner signature per place (R30)', () => {
     const button = await screen.findByTestId('release-signing-uat-repackage');
     expect(button).toHaveTextContent('Package again (needs a new signature)');
     expect(screen.getByTestId('release-signing-uat')).toHaveTextContent('kept for a rollback');
+    expect(screen.getByTestId('release-signing-uat')).toHaveTextContent('only if the computer that deploys');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
     await userEvent.click(button);
     expect(calls.some((c) => c.url.endsWith('/release-signing/prepare'))).toBe(false);

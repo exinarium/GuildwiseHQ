@@ -230,7 +230,7 @@ describe('the automatic start', () => {
       (o) => o.projectId === d.w.projectId,
     );
     expect(item.autoStartBlocked).toMatch(
-      /^No workstation has .+ yet\. Wait for the clone to finish, then try again\.$/,
+      /^No computer has .+ yet\. Wait for the clone to finish, then try again\.$/,
     );
   });
 });

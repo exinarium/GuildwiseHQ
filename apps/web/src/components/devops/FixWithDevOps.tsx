@@ -53,7 +53,7 @@ export function FixWithDevOps({
   const create = useCreateDevOpsRequest();
   const requests = useDevOpsRequests(workstationId);
   const summary = [
-    `Fix this problem on this workstation: ${problem}.`,
+    `Fix this problem on this computer: ${problem}.`,
     errorText ? `What the check reported: ${errorText}` : '',
     suggestedFix ? `Suggested fix: ${suggestedFix}` : '',
     'Fix it within your granted access (ask for approval otherwise). When you are done, say what you changed.',

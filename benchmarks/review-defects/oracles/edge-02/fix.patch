@@ -1,0 +1,11 @@
+diff --git a/src/catalog/search.ts b/src/catalog/search.ts
+index 71955f0..d798558 100644
+--- a/src/catalog/search.ts
++++ b/src/catalog/search.ts
+@@ -20,5 +20,5 @@ export function searchProducts(
+     .sort((a, b) => a.name.localeCompare(b.name));
+   if (options.page === undefined) return results;
+   const pageSize = options.pageSize ?? 20;
+-  return results.slice(options.page * pageSize, (options.page + 1) * pageSize);
++  return results.slice((options.page - 1) * pageSize, options.page * pageSize);
+ }

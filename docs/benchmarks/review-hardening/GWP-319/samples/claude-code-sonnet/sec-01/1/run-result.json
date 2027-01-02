@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "09a5500ade9a3ee66fcc2043ab81b7f00bd14b65",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 14896,
+  "summary": "Adds a sales-export download endpoint and grants staff the `exports:read` permission. The endpoint never checks that the caller belongs to the requested shop, and it passes unvalidated request parameters into the file path.",
+  "findings": [
+    {
+      "path": "src/api/handlers.ts",
+      "line": 77,
+      "severity": "high",
+      "title": "Missing shop membership check allows cross-tenant export download",
+      "body": "`getSalesExport` calls `requireSignedIn` and then `requirePermission`. It never calls `requireShopAccess(req.user, shopId)`, which every other shop-scoped handler uses. Any staff or owner user can read any other shop's sales export by passing a different `shopId`. Use `requireShopAccess(req.user, param(req,'shopId'))` instead of `requireSignedIn`, and add a test for a staff user from another shop.",
+      "anchored": true
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 79,
+      "severity": "medium",
+      "title": "Unvalidated `month` and `shopId` are used to build the file path",
+      "body": "`month` is interpolated into the file name and `shopId` is used as a path segment, both without validation. `safeJoin` only checks that the result stays under the storage root, not under `exports/<shopId>`. A `shopId` of `..` or a `month` such as `x/../../shop-b/sales-2026-03` resolves to another shop's export directory, or to other files under the storage root. Validate `month` against `/^\\d{4}-\\d{2}$/`, and once the shop-access check is in place, make sure `shopId` can't contain separators or `..`. Add traversal tests.",
+      "anchored": true
+    },
+    {
+      "path": "src/accounts/permissions.ts",
+      "line": 8,
+      "severity": "low",
+      "title": "Staff granted access to sales exports",
+      "body": "Staff now have `exports:read`, which was previously owner-only. The PR title says this is intended, but no test shows that staff can't read another shop's export, so the cross-shop problem is untested.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 30,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 1325,
+    "cacheReadTokens": 96778,
+    "cacheWriteTokens": 14010,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.07898379999999999
+  }
+}

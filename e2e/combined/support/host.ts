@@ -105,6 +105,9 @@ function bundledHost(): string {
     banner: {
       js: "import { createRequire as __aomCreateRequire } from 'node:module'; const require = __aomCreateRequire(import.meta.url);",
     },
+    // the runner code inlines src/aom/aom-cli.ts (the direct-model aom tool): its entry check must not start the CLI
+    // here, exactly as in the runner's own bundle (tsup.config.ts)
+    define: { __AOM_CLI_ENTRY__: 'false' },
     logLevel: 'error',
   });
   return join(out, 'host.mjs');

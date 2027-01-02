@@ -200,13 +200,29 @@ describe('a tester shift against a deployed target', () => {
     expect(fileBody).toBe('TEST_USER_PASSWORD="s3cret-pass-word"\n');
     // exactly the target's hosts, hostname level, on top of the runner's own list
     expect(input?.extraAllowedDomains).toEqual(['staging.example.test', 'api.staging.example.test']);
-    // the instructions tell the tester how things work here, without a value in them
-    const note = input?.instructionsMarkdown ?? '';
+    // the target note tells the tester how things work here, without a value in them; it is per shift, so it opens
+    // the first message
+    const note = input?.prompt ?? '';
+    expect(input?.instructionsMarkdown ?? '').not.toContain('deployed target "staging"');
+    expect(input?.instructionsMarkdown ?? '').not.toContain('s3cret-pass-word');
     expect(note).toContain('deployed target "staging"');
     expect(note).toContain('AOM_ENV_SECRETS_FILE');
     expect(note).toContain('TEST_USER_PASSWORD, MISSING_ONE');
-    expect(note).toContain('NODE_USE_ENV_PROXY=1');
+    expect(note).toContain('api.staging.example.test');
+    expect(note).toContain('This target does not allow tests that write or delete data.');
     expect(note).not.toContain('s3cret-pass-word');
+    // the rules of the environment stay in the instruction block, never in the first message (APP-12 R4)
+    const block = input?.instructionsMarkdown ?? '';
+    for (const rule of [
+      'NODE_USE_ENV_PROXY=1',
+      'and the package registries, nothing else',
+      'never print, save or commit them',
+      'suites marked destructive are not run here',
+      'Never print, save or commit passwords, tokens or keys',
+    ]) {
+      expect(block, rule).toContain(rule);
+      expect(note, rule).not.toContain(rule);
+    }
     // a name with no value on this workstation is said once, as a status line
     expect(JSON.stringify(res.ended)).not.toContain('s3cret-pass-word');
   });

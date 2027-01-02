@@ -36,9 +36,11 @@ import { delegationHandlers } from './handlers-delegation.ts';
 import { deploySetupHandlers } from './handlers-deploy-setup.ts';
 import { extraHandlers } from './handlers-extra.ts';
 import { governanceHandlers } from './handlers-governance.ts';
+import { healthHandlers } from './handlers-health.ts';
 import { packHandlers } from './handlers-packs.ts';
 import { releaseHandlers } from './handlers-releases.ts';
 import { runHandlers } from './handlers-run.ts';
+import { waitHandlers } from './handlers-waits.ts';
 
 const err = (status: number, code: string, message: string, details?: unknown) =>
   HttpResponse.json({ error: { code, message, ...(details ? { details } : {}) } }, { status });
@@ -104,6 +106,7 @@ export const handlers = [
   ...deploySetupHandlers,
   ...releaseHandlers,
   ...runHandlers,
+  ...healthHandlers,
   ...chatHandlers,
   http.get(`${A}/health`, () => HttpResponse.json({ ok: true, db: true })),
   http.post(`${A}/auth/login`, async ({ request }) => {
@@ -154,37 +157,8 @@ export const handlers = [
     return HttpResponse.json({ workstation: w });
   }),
   http.post(`${A}/workstations/:id/unlink`, ({ params }) => unlink(String(params.id))),
-  http.post(`${A}/workstations/:id/git/recheck`, () => HttpResponse.json({ ok: true })),
-  http.post(`${A}/workstations/:id/git/repos`, async ({ request }) => {
-    const b = (await request.json()) as { provider: string };
-    return HttpResponse.json(
-      {
-        requestId: '0192f3a0-0000-7000-8000-00000000f001',
-        provider: b.provider,
-        state: 'pending',
-        repos: [],
-        error: null,
-      },
-      { status: 202 },
-    );
-  }),
-  http.get(`${A}/workstations/:id/git/repos/:requestId`, () =>
-    HttpResponse.json({
-      requestId: '0192f3a0-0000-7000-8000-00000000f001',
-      provider: 'github',
-      state: 'done',
-      repos: [
-        {
-          provider: 'github',
-          fullName: 'acme/barcode-camera',
-          cloneUrl: 'https://github.com/acme/barcode-camera.git',
-          private: true,
-          defaultBranch: 'main',
-        },
-      ],
-      error: null,
-    }),
-  ),
+  // git check, SSH, GitHub access and the repository list: answers that take a moment, or never come
+  ...waitHandlers,
 
   // projects
   http.get(`${A}/projects`, ({ request }) => {

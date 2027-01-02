@@ -100,6 +100,7 @@ Put these in `.env` next to `docker-compose.prod.yml`. Compose reads that file a
 | --- | --- | --- |
 | `AOM_MAIL_FROM` | `Guildwise HQ <noreply@aom.local>` | From address. Quote it if it has spaces: `"Guildwise HQ <noreply@example.com>"`. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `AOM_SUITE_JOB_TIMEOUT_MINUTES`, `AOM_SUITE_JOB_BATCH_MINUTES` | `240`, `20` | The most a regression's full-suite job may run on a workstation (30 to 1440 minutes; past it the job ends as timed out with its partial results) and the time each batch of tests aims for (5 to 120). |
 | `AOM_HTTP_PORT`, `AOM_HTTPS_PORT` | `80`, `443` | Change only if another service uses those ports. |
 | `AOM_TWO_FACTOR_KEY` | unset | Encrypts the two-factor seeds with a key of their own (AES-256-GCM). At least 32 characters (`openssl rand -hex 32`), never the same value as `AOM_SECRET_KEY` (the server refuses to start if it is). Unset: a key derived from `AOM_SECRET_KEY`, with a warning at startup in production. Setting it later locks nobody out: seeds are re-sealed under the new key when they are read. Keep it with your backups. It also keys the seal on every sign-in session (`auth_sessions.mac`), so setting it the first time, or changing it, signs everyone out once. Without it that seal key derives from `AOM_SECRET_KEY` or the database key, and then the seal adds nothing against someone who can write to the database. |
 | `AOM_SECRET_KEY_FILE`, `AOM_TWO_FACTOR_KEY_FILE` | unset | Read the key from a file instead (a Docker or compose secret), trimmed. Use one or the other per key: the server refuses to start when both `X` and `X_FILE` are set, or when the file is empty or unreadable. Two files keep the two keys out of one `.env`. |
@@ -131,6 +132,7 @@ All optional. The defaults below are what a server without the variable does.
 | `AOM_TRUST_PROXY` | loopback only (the Compose file sets `loopback,uniquelocal`) | Which proxies may set `X-Forwarded-For`, and so the client address every per-address limit uses. See [Running behind a reverse proxy](#running-behind-a-reverse-proxy). |
 | `AOM_MAX_SHIFTS_PER_WORKSTATION` | `16` | Platform ceiling on shifts per workstation (`0` means no ceiling). |
 | `AOM_DATA_MIGRATIONS` | on | Set to `false` to skip data migrations on boot. |
+| `AOM_DESKTOP_RELEASE_DIR` | `desktop/` in the runner release directory | Where the server reads the Guildwise desktop app release it offers (section 10, "Desktop app downloads"). |
 
 Set these only for development or tests, never in production: `AOM_TEST_CLOCK`, `AOM_MOCK_UI`, `AOM_ALLOW_LOCAL_REMOTES`, `AOM_NO_LEAN_TEAM` (does not register the lean team workflow, code v6).
 
@@ -266,8 +268,8 @@ The runner decides on the machine what it does. New deploy scripts, recipe chang
   On Linux, copy it to `/etc/ca-certificates/extra/` and run `update-ca-certificates`. On macOS, open it and add it to the Keychain. On Windows, install it into the trusted root store.
 
   The workstation runner is a Node program and does not use the system store. Point it at the file with `NODE_EXTRA_CA_CERTS`: for pairing, `NODE_EXTRA_CA_CERTS=/path/to/root.crt guildwise-runner pair ...`; for the installed service, a systemd drop-in (`systemctl --user edit aom-runner`) with `Environment=NODE_EXTRA_CA_CERTS=/path/to/root.crt`. Without it the runner cannot connect or update itself.
-- The bundled Caddy configuration sends HSTS for every host except `localhost`.
-- If you put your own reverse proxy in front, keep the `Host` header, pass WebSocket upgrades (`/api/ws`, `/api/runner/ws`), and do not strip the security headers. `/sw.js` must not be cached.
+- The bundled Caddy configuration sends HSTS for every host except this computer (`localhost`, `*.localhost`, 127.x.x.x, `::1`). The app itself sends HSTS when `AOM_PUBLIC_ORIGIN` is https, with `max-age=0` on those local hosts, so one visit clears a rule an older version stored and plain http pages on other localhost ports keep working.
+- If you put your own reverse proxy in front, keep the `Host` header, pass WebSocket upgrades (`/api/ws`, `/api/runner/ws`, `/api/runner/leave`), and do not strip the security headers. `/sw.js` must not be cached.
 - To open the app from a second address (for example a LAN IP), list it in `AOM_EXTRA_ORIGINS`, then restart. Only list origins you control.
 
 Local test with Caddy's internal CA, for example on a laptop:
@@ -286,7 +288,7 @@ The bundled Caddy configuration (`deploy/Caddyfile`) does two things for the pub
 **Log redaction.** Caddy logs handler errors (a `502` while the app restarts, a `413`, a client abort) with the request address and headers, even without an access log. Every Caddy log line goes through one global filter that:
 
 - deletes the headers `X-Form-Link`, `X-Upload-Token`, `X-File-Name`, `X-Guildwise-Signature`, `X-Hub-Signature-256`, `X-Signature`, `X-Goog-Channel-Token`, `Idempotency-Key`, `X-Guildwise-Delivery`, `Cookie`, `Authorization`, `Proxy-Authorization` and the response `Set-Cookie`;
-- replaces with `[redacted]` the secret part of the address: everything after `/relay/in/` and `/hooks/in/` (query included), the hook secret in `/api/hooks/<id>/<secret>` (the id stays visible), the id after `/f/` and `/api/public/forms/`, the token after `/invite/` and `/api/invitations/`, the token in `/m/desk/<token>`, and the values of `token`, `code`, `invite` and `pairing_code` in a query string.
+- replaces with `[redacted]` the secret part of the address, the same parts the server's own request log hides: everything after `/relay/in/` and `/hooks/in/` (query included), the hook secret in `/api/hooks/<id>/<secret>` (the id stays visible), the id after `/f/` and `/api/public/forms/`, the token after `/invite/`, `/api/invitations/`, `/api/auth/password-reset/`, `/reset-password/` and `/verify-email/`, the installer token in `/install/<token>/` (the desktop app files under `/install/app/` stay readable), the token in `/m/desk/<token>`, and the values of `token`, `code`, `invite`, `pairing_code`, `sig` and `exp` in a query string, also when the key or the `?`, `&`, `=` are percent-encoded (a link nested in a `next=`; there the redacted value runs to the next real `&`).
 
 If a relay kind of yours sends a secret in another header, add a `request>headers>Name delete` line to the filter.
 
@@ -314,7 +316,7 @@ log {
 			request>headers>Cookie delete
 			request>headers>Authorization delete
 			resp_headers>Set-Cookie delete
-			request>uri regexp "(?i)(/(?:relay|hooks)/in/)[^#]*|(/(?:f|api/public/forms)/)[^/?#]+" "${1}${2}[redacted]"
+			request>uri regexp "(?i)(/(?:relay|hooks)/in/).*|(/(?:f|api/public/forms|api/invitations|invite|api/auth/password-reset|reset-password|verify-email)/)[^/?#]+|((?:/|%(?:25)*2F)m(?:/|%(?:25)*2F)desk(?:/|%(?:25)*2F)(?:undo(?:/|%(?:25)*2F))?)(?:[A-Za-z0-9_.~-]|%[0-9A-Fa-f][0-9A-Fa-f])+|((?:/|%(?:25)*2F)(?:api(?:/|%(?:25)*2F)invitations|invite)(?:/|%(?:25)*2F))(?:[^%/?#&]|%[0-9A-Fa-f][0-9A-Fa-f])+|((?:[?&]|%(?:25)?(?:3F|26))(?:(?:t|%(?:25)?[57]4)(?:o|%(?:25)?[46]F)(?:k|%(?:25)?[46]B)(?:e|%(?:25)?[46]5)(?:n|%(?:25)?[46]E)|(?:i|%(?:25)?[46]9)(?:n|%(?:25)?[46]E)(?:v|%(?:25)?[57]6)(?:i|%(?:25)?[46]9)(?:t|%(?:25)?[57]4)(?:e|%(?:25)?[46]5)|(?:(?:p|%(?:25)?[57]0)(?:a|%(?:25)?[46]1)(?:i|%(?:25)?[46]9)(?:r|%(?:25)?[57]2)(?:i|%(?:25)?[46]9)(?:n|%(?:25)?[46]E)(?:g|%(?:25)?[46]7)(?:[_-]|%(?:25)?(?:5F|2D))?)?(?:c|%(?:25)?[46]3)(?:o|%(?:25)?[46]F)(?:d|%(?:25)?[46]4)(?:e|%(?:25)?[46]5)|(?:s|%(?:25)?[57]3)(?:i|%(?:25)?[46]9)(?:g|%(?:25)?[46]7)|(?:e|%(?:25)?[46]5)(?:x|%(?:25)?[57]8)(?:p|%(?:25)?[57]0))(?:=|%(?:25)?3D))[^&#]*|(/api/hooks/[^/?#]+/)[^/?#]+|(/install/)(?:[^aA/?#][^/?#]*|a[^pP/?#][^/?#]*|ap[^pP/?#][^/?#]*|app[^/?#]+|ap?(?:[/?#].*)?$|app(?:[?#].*)?$)" "${1}${2}${3}${4}${5}${6}${7}[redacted]"
 		}
 	}
 }
@@ -354,6 +356,24 @@ trusting every hop. At startup the log has a `trusted proxy` line that shows wha
 
 If every visitor seems to share one address (limits trigger for everyone, the logs show only the proxy's address), the
 proxy is not trusted: set `AOM_TRUST_PROXY` to its address or network.
+
+### Test copy addresses
+
+Owner-only web addresses for a running copy (the starter app of a new project, and a card's test copy) are served by the Guildwise server on a **separate domain** and relayed to the copy on the owner's computer. It is off until you set `AOM_COPY_DOMAIN`; without it copies still run, and the address shows "This Guildwise server has no address for test copies yet".
+
+| Variable | Meaning |
+| --- | --- |
+| `AOM_COPY_DOMAIN` | The domain copies are served on, for example `guildwise.run`. Each copy gets one label under it (`paw-12-sams-pc-7xq2.guildwise.run`). |
+| `AOM_COPY_PORT` | The port of the copy listener (default 4601), separate from the app's. Put your reverse proxy in front of it for `*.<domain>`. |
+| `AOM_COPY_SCHEME` | `https` (default). `http` is accepted only for a `.localhost` domain (local development). |
+| `AOM_COPY_MAX_PIPES` | Most connections to computers at once (default 256); over it a copy answers 503 and retries. |
+
+- **A domain of its own.** Copies are code the team wrote; they must not share cookies with the app. The server refuses to start when `AOM_COPY_DOMAIN` is the app's host, a parent or child of it, or shares its last two labels. Use a different registrable domain.
+- **DNS:** a wildcard record `*.<domain>` to the server.
+- **TLS, option 1:** a wildcard certificate for `*.<domain>` (DNS-01). It keeps copy names out of the public Certificate Transparency logs.
+- **TLS, option 2:** on-demand certificates (for example Caddy `on_demand_tls`). Simpler, but every copy host name appears in public logs.
+- **Proxy:** send `*.<domain>` to `AOM_COPY_PORT` and leave the app's site as it is. Keep WebSocket upgrades on (live reload). The default `deploy/Caddyfile` is not changed; add a site block such as `*.guildwise.run { reverse_proxy app:4601 }`.
+- **Who can open an address:** the organization's owner, signed in to Guildwise, checked on every request. The runner needs the `copy-address:1` capability (this version of the Guildwise app); older apps show "too old to give the test copy an address".
 
 ## 8. Upgrades
 
@@ -654,6 +674,30 @@ A form published from the forms builder is open to anyone with its address (`htt
 | `AOM_FORMS_IP_SUBMITS_PER_HOUR`, `AOM_FORMS_IP_SUBMIT_BURST` | `10`, `5` | Submissions started per client address. |
 | `AOM_FORMS_FORM_SUBMITS_PER_MIN`, `AOM_FORMS_FORM_SUBMIT_BURST` | `60`, `30` | Submissions started per form, whatever the address. |
 
+### Messages to people outside (Send a message steps)
+
+A journey started from a public form can send one e-mail to the person who filled it in (a **Send a message** step). The address comes only from an e-mail field of that form; it is kept encrypted on the run with `AOM_SECRET_KEY` and deleted when the run ends. It uses the same SMTP relay as the rest of the server and no other service.
+
+- **Mail set up.** The step can go live only when `AOM_SMTP_URL` and `AOM_MAIL_FROM` are set (a plain address such as `Acme <noreply@mail.example.com>`). Without them the journey designer shows "Outbound mail is not set up on this server" on the step and refuses go-live. This is the same on a self-hosted and the hosted server.
+- **Sender domain.** The From address stays the server's `AOM_MAIL_FROM`; the organization's name is shown as the sender name and its own confirmed reply address is the Reply-To. Use a domain you control for `AOM_MAIL_FROM` and publish for it, at your DNS provider:
+  - **SPF**: a TXT record that allows your relay, for example `v=spf1 include:<your relay's SPF domain> -all`.
+  - **DKIM**: the signing key your relay gives you, as the TXT record it names; most relays sign for you once it is published.
+  - **DMARC**: start with `v=DMARC1; p=none; rua=mailto:<you>` and tighten it once reports are clean.
+  Without them many mailboxes put the messages in spam. A relay you already pay for or run yourself is enough; nothing else is needed.
+- **Reply address.** Each organization's Owner or an Admin sets it under **Settings > Organization > General**; it counts once the link mailed to it is opened. A journey with a Send a message step cannot go live without it.
+- **Hosted server.** Set `AOM_JOURNEY_MAIL_SERVER_PER_HOUR` to cap all organizations together, and watch the relay's bounce and complaint reports.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AOM_JOURNEY_MAIL` | `true` | `false` turns Send a message steps off on this server (go-live is refused as if mail were not set up). |
+| `AOM_JOURNEY_MAIL_PER_RUN` | `5` | Most messages one run may send. |
+| `AOM_JOURNEY_MAIL_PER_JOURNEY_HOUR` | `20` | Most messages one journey may send in an hour; more wait for the next hour. |
+| `AOM_JOURNEY_MAIL_PER_ORG_DAY` | `100` | Most messages one organization may send in a day. |
+| `AOM_JOURNEY_MAIL_SERVER_PER_HOUR` | `0` | Most messages the whole server may send in an hour; `0` is no cap. |
+| `AOM_JOURNEY_CONTACT_STUCK_DAYS` | `30` | The stored address of a run that has not moved for this many days is deleted. |
+
+Reaching a limit sends nothing and puts one notice on the Desk for that limit and window. A message is never sent twice: it is claimed before it is handed to the relay, and a send whose result is unknown after a restart is marked unknown, not sent again.
+
 ### Analytics on public pages
 
 The core sends no analytics: a self-hosted install loads no third-party script and ships no Measurement ID. The
@@ -679,6 +723,21 @@ defaults for analytics only (`analytics_storage` granted; `ad_storage`, `ad_user
 denied), turns Google signals and ad personalisation off, reports the page address without its query (only `utm_*`
 parameters are kept) and sends one page view. Blog and release pages may be cached for up to 5 minutes, so a change can
 take that long to reach a visitor who already has the page.
+
+### Desktop app downloads
+
+The **Add a workstation** page offers the Guildwise app when the server has a desktop release in
+`AOM_DESKTOP_RELEASE_DIR` (default: `desktop/` in the runner release directory). Put the files of one release there:
+`desktop-manifest.json`, `desktop-manifest.json.minisig` and every file the manifest lists, from the GitHub release
+`desktop-v<version>`. The server checks the signature with the runner release key (`AOM_RUNNER_RELEASE_PUBKEY` in
+own-key mode) and every file's size and sha256; when any check fails it offers no desktop app at all, logs
+`desktop app release does not verify; none is offered` with the reason, and `GET /api/platform/runner-updates` returns
+it under `desktop.reason` (`no_trusted_key`, `bad_signature`, `bad_manifest`, `missing_file` or `bad_file`). Mount the directory read-only into the app container. A hand-made `latest.json` in the same
+directory (no `desktop-manifest.json`) is offered as an unsigned **test build** for download only; installed apps never
+update from it. Pausing runner updates pauses the app's updates too. The manifest records per file whether it carries the system's
+code signature: a Windows file that is not signed by a publisher (allowed for a final release; a final macOS file is
+always signed and notarized) makes the page explain, before the download, what Windows shows and how to check the file
+with its SHA-256.
 
 ## 11. Operations
 

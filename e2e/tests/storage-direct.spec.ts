@@ -513,7 +513,7 @@ test('setup: a runner with an https S3-compatible bucket (direct uploads ready) 
     const d = page.getByTestId('storage-add-dialog');
     await d.getByLabel('Type').selectOption(kind);
     await d.getByLabel('Display name').fill(label);
-    await expect(d.getByLabel('Workstation')).toHaveValue(workstationId);
+    await expect(d.getByLabel('Computer')).toHaveValue(workstationId);
     await page.getByTestId('storage-add-next').click();
     await expect(page.getByTestId('storage-connect-dialog')).toBeVisible();
   };
@@ -527,7 +527,7 @@ test('setup: a runner with an https S3-compatible bucket (direct uploads ready) 
 
   await add('local', 'Office folder');
   const dialog = page.getByTestId('storage-connect-dialog');
-  await dialog.getByLabel('Folder on the workstation').fill(FOLDER);
+  await dialog.getByLabel('Folder on the computer').fill(FOLDER);
   await page.getByTestId('storage-seal-connect').click();
   await expect(dialog).toBeHidden({ timeout: 30_000 });
   localId = (await listed()).find((c) => c.label === 'Office folder')?.id as string;

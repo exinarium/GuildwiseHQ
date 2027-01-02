@@ -152,23 +152,49 @@ test('[E6] the approvals page refuses a second browser until it is paired (and a
   expect(JSON.stringify(await before.json())).toContain('not paired');
   // a wrong Host (DNS rebinding) and a cross-site form post are refused too
   // (undici's fetch refuses to set Host, so a raw request names the wrong host)
-  const rebindStatus = await new Promise<number>((resolve, reject) => {
-    const r = httpRequest(
-      {
-        host: '127.0.0.1',
-        port: host.approvalsPort,
-        path: '/api/hello',
-        headers: { host: `localhost:${host.approvalsPort}` },
-      },
-      (res) => {
-        res.resume();
-        resolve(res.statusCode ?? 0);
-      },
-    );
-    r.once('error', reject);
-    r.end();
+  const port = host.approvalsPort;
+  const raw = (
+    hostHeader: string,
+    path: string,
+    init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  ) =>
+    new Promise<number>((resolve, reject) => {
+      const r = httpRequest(
+        {
+          host: '127.0.0.1',
+          port,
+          path,
+          method: init.method ?? 'GET',
+          headers: { host: hostHeader, ...(init.headers ?? {}) },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      r.once('error', reject);
+      r.end(init.body);
+    });
+  // a foreign host name (DNS rebinding), and the right names on another port, are refused
+  for (const h of [`rebind.example:${port}`, `127.0.0.1.nip.io:${port}`, `localhost:${port + 1}`]) {
+    expect(await raw(h, '/api/hello'), `a request that names ${h} (DNS rebinding)`).toBe(421);
+  }
+  // localhost is allowed on purpose (9bdba9b83: the approval passkey needs a host name, WebAuthn takes no IP address).
+  // Without a session only the sign-in page and its calls and the passkey routes answer there; the rest is refused
+  const lh = `localhost:${port}`;
+  const json = (h: string) => ({
+    method: 'POST',
+    body: '{}',
+    headers: { origin: `http://${h}`, 'content-type': 'application/json' },
   });
-  expect(rebindStatus, 'a request that names another host (DNS rebinding)').toBe(421);
+  expect(await raw(lh, '/api/hello')).toBe(200);
+  expect(await raw(lh, '/api/state'), 'no session on localhost').toBe(401);
+  expect(await raw(lh, '/api/change', json(lh)), 'no session on localhost').toBe(401);
+  expect(await raw(lh, '/api/passkey/session-challenge', json(lh))).toBe(200);
+  // the passkey routes answer on localhost alone
+  expect(await raw(`127.0.0.1:${port}`, '/api/passkey/session-challenge', json(`127.0.0.1:${port}`))).toBe(
+    421,
+  );
   const form = await fetch(`${origin}/api/pair`, {
     method: 'POST',
     headers: { 'content-type': 'text/plain', origin: 'http://evil.example' },

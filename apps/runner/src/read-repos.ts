@@ -2,7 +2,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import type { LocalReadRepo, ReadableFolder, ReadRepo } from '@aom/shared';
-import { HOME_SECRETS, inside } from './adapters/claude-policy.ts';
+import { homeSecretsOf, inside } from './adapters/claude-policy.ts';
 import { scanAllRepos } from './git/repo-scan.ts';
 
 export interface ResolvedReadRepo extends ReadableFolder {
@@ -25,7 +25,7 @@ export interface ReadRepoDeps {
  */
 export function forbiddenReadPath(path: string, runnerRoot: string, realHome?: string): boolean {
   const home = realHome ?? homedir();
-  const secrets = HOME_SECRETS.map((s) => join(home, s));
+  const secrets = homeSecretsOf(home);
   return (
     path === '/' ||
     inside(runnerRoot, path) || // the data dir itself or a parent of it

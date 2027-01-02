@@ -12,7 +12,7 @@
   },
   "scripts": {
     "dev": "AOM_MOCK_UI=${AOM_MOCK_UI:-true} AOM_SMTP_URL=${AOM_SMTP_URL:-smtp://127.0.0.1:1026} tsx watch src/main.ts",
-    "build": "tsup && rm -rf dist/video-assets && cp -r ../../packages/video/assets dist/video-assets && rm -rf dist/release-notes && mkdir -p dist/release-notes && cp ../../CHANGELOG.md dist/release-notes/CHANGELOG.md && cp -r ../web/src/whats-new/entries dist/release-notes/whats-new && node scripts/build-library-manifest.mjs",
+    "build": "tsup && rm -rf dist/video-assets && cp -r ../../packages/video/assets dist/video-assets && rm -rf dist/release-notes && mkdir -p dist/release-notes && cp ../../CHANGELOG.md dist/release-notes/CHANGELOG.md && cp -r ../web/src/whats-new/entries dist/release-notes/whats-new && node scripts/build-library-manifest.mjs && node ../../scripts/build-stamp.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --passWithNoTests",
     "db:migrate": "tsx src/db/migrate.ts",
@@ -48,10 +48,11 @@
     "postal-mime": "^4.2.0",
     "ssh2": "^1.17.0",
     "web-push": "3.6.7",
-    "ws": "^8.23.0",
+    "ws": "^8.23.4",
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@seriousme/openapi-schema-validator": "^2.12.0",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.0.0",
     "@types/ssh2": "^1.15.6",

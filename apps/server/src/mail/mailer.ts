@@ -61,9 +61,40 @@ export function transportMessage(msg: MailMessage): Omit<MailMessage, 'sensitive
   };
 }
 
+/** What the relay answered to an accepted hand-over: its code and enhanced status only, never the reply text. */
+export interface MailReceipt {
+  accepted: boolean;
+  smtpCode: number | null;
+  smtpStatus: string | null;
+}
+
+/** `250 2.0.0 Ok: queued as X` → code 250, status 2.0.0. */
+export function parseSmtpReply(response: unknown): { smtpCode: number | null; smtpStatus: string | null } {
+  const text = typeof response === 'string' ? response : '';
+  const code = /^\s*([2-5]\d\d)\b/.exec(text);
+  const status = /\b([245]\.\d{1,3}\.\d{1,3})\b/.exec(text);
+  return { smtpCode: code ? Number(code[1]) : null, smtpStatus: status ? (status[1] as string) : null };
+}
+
+/** E-mail-shaped text in a relay reply (`550 <jane@x.com>: Recipient address rejected`) becomes `[address]`. */
+export const redactAddresses = (text: string): string =>
+  text.replace(/<?[^\s<>@"']+@[^\s<>@"']+>?/g, '[address]');
+
 export interface Mailer {
   send(msg: MailMessage): Promise<void>;
+  /** Like `send`, with the relay's answer (optional: test fakes need not have it). */
+  sendWithReceipt?(msg: MailMessage): Promise<MailReceipt>;
   close(): void;
+}
+
+/**
+ * Sends with the relay's answer when the mailer gives one; a mailer without `sendWithReceipt` counts a send that did
+ * not throw as accepted (no code).
+ */
+export async function sendForReceipt(mailer: Mailer, msg: MailMessage): Promise<MailReceipt> {
+  if (mailer.sendWithReceipt) return mailer.sendWithReceipt(msg);
+  await mailer.send(msg);
+  return { accepted: true, smtpCode: null, smtpStatus: null };
 }
 
 /** The logger the mailer reports refusals and rejections to (pino/Fastify shape). */
@@ -144,43 +175,59 @@ export function createMailer(smtpUrl: string, from: string | undefined, opts: Ma
   const log = opts.log ?? consoleLog;
   const base = senderOf(from);
   const support = senderOf(opts.supportFrom);
+  const sendWithReceipt = async (msg: MailMessage): Promise<MailReceipt> => {
+    const kind = msg.kind?.trim() || 'unspecified';
+    const recipients = recipientCount(msg.to);
+    // An API key's operator user has no mailbox: nothing is ever sent to its synthetic address.
+    if (
+      recipients > 0 &&
+      (msg.to ?? '').split(',').every((a) => a.trim().toLowerCase().endsWith('@operators.invalid'))
+    )
+      return { accepted: false, smtpCode: null, smtpStatus: null };
+    if (!base) {
+      log.error({ mailKind: kind, recipients }, 'mail not sent: AOM_MAIL_FROM is empty or has no address');
+      throw new MailNotSentError('mail not sent: AOM_MAIL_FROM is empty or has no address');
+    }
+    const header = resolveFrom(base, support, msg, kind, log);
+    const { from: _from, ...rest } = transportMessage(msg);
+    try {
+      // `from` last: nothing in the message can overwrite it
+      const info = (await transport.sendMail({ ...rest, from: header.name ? header : header.address })) as {
+        response?: unknown;
+        rejected?: unknown[];
+      } | null;
+      const reply = parseSmtpReply(info?.response);
+      const rejected = Array.isArray(info?.rejected) && info.rejected.length > 0;
+      return { accepted: !rejected, ...reply };
+    } catch (err) {
+      const e = (err ?? {}) as { responseCode?: unknown; response?: unknown; code?: unknown };
+      const smtpCode = typeof e.responseCode === 'number' ? e.responseCode : undefined;
+      // never the error message (a connection error can name the host), the body, the subject or the addresses
+      log.error(
+        {
+          mailKind: kind,
+          recipients,
+          smtpCode,
+          smtpReply: clip(typeof e.response === 'string' ? redactAddresses(e.response) : e.response, 300),
+          code: typeof e.code === 'string' ? e.code : undefined,
+        },
+        smtpCode !== undefined ? 'mail rejected by the SMTP relay' : 'mail not sent',
+      );
+      if (typeof err === 'object' && err !== null) {
+        try {
+          (err as { mailLogged?: boolean }).mailLogged = true;
+        } catch {
+          /* frozen error: callers just log it again */
+        }
+      }
+      throw err;
+    }
+  };
   return {
     async send(msg) {
-      const kind = msg.kind?.trim() || 'unspecified';
-      const recipients = recipientCount(msg.to);
-      if (!base) {
-        log.error({ mailKind: kind, recipients }, 'mail not sent: AOM_MAIL_FROM is empty or has no address');
-        throw new MailNotSentError('mail not sent: AOM_MAIL_FROM is empty or has no address');
-      }
-      const header = resolveFrom(base, support, msg, kind, log);
-      const { from: _from, ...rest } = transportMessage(msg);
-      try {
-        // `from` last: nothing in the message can overwrite it
-        await transport.sendMail({ ...rest, from: header.name ? header : header.address });
-      } catch (err) {
-        const e = (err ?? {}) as { responseCode?: unknown; response?: unknown; code?: unknown };
-        const smtpCode = typeof e.responseCode === 'number' ? e.responseCode : undefined;
-        // never the error message (a connection error can name the host), the body, the subject or the addresses
-        log.error(
-          {
-            mailKind: kind,
-            recipients,
-            smtpCode,
-            smtpReply: clip(e.response, 300),
-            code: typeof e.code === 'string' ? e.code : undefined,
-          },
-          smtpCode !== undefined ? 'mail rejected by the SMTP relay' : 'mail not sent',
-        );
-        if (typeof err === 'object' && err !== null) {
-          try {
-            (err as { mailLogged?: boolean }).mailLogged = true;
-          } catch {
-            /* frozen error: callers just log it again */
-          }
-        }
-        throw err;
-      }
+      await sendWithReceipt(msg);
     },
+    sendWithReceipt,
     close() {
       transport.close();
     },

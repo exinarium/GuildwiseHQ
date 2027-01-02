@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { git } from './git.ts';
+import { gitlinks } from './gitlinks.ts';
 
 /** A submodule checked out at another commit than the one the card branch pins (its index entry). */
 export interface SubmoduleDrift {
@@ -16,22 +17,6 @@ export interface SubmoduleDriftResult {
   reset: SubmoduleDrift[];
   /** Set when a drifted submodule could not be reset: the builder's handoff is refused with this text. */
   refused?: string;
-}
-
-const GITLINK = '160000';
-
-/** The submodules of the worktree's index: `{ path, pin }` for every gitlink (mode 160000, stage 0). */
-async function gitlinks(worktree: string): Promise<Array<{ path: string; pin: string }>> {
-  const r = await git(worktree, ['ls-files', '-s', '-z']);
-  if (r.exitCode !== 0) return [];
-  const out: Array<{ path: string; pin: string }> = [];
-  for (const entry of r.stdout.split('\0')) {
-    const tab = entry.indexOf('\t');
-    if (tab < 0) continue;
-    const [mode, sha, stage] = entry.slice(0, tab).split(' ');
-    if (mode === GITLINK && sha && stage === '0') out.push({ path: entry.slice(tab + 1), pin: sha });
-  }
-  return out;
 }
 
 const short = (sha: string): string => sha.slice(0, 10);
@@ -103,7 +88,7 @@ export async function submoduleCommitOffPin(worktree: string, path: string): Pro
 export async function resetSubmoduleDrift(worktree: string): Promise<SubmoduleDriftResult> {
   const result: SubmoduleDriftResult = { reset: [] };
   const problems: string[] = [];
-  const links = await gitlinks(worktree);
+  const links = [...(await gitlinks(worktree))].map(([path, pin]) => ({ path, pin }));
   const modules = links.length ? await modulesRoot(worktree) : null;
   for (const { path, pin } of links) {
     const abs = join(worktree, path);

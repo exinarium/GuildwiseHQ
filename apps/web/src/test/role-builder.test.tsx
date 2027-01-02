@@ -346,7 +346,7 @@ describe('role builder form', () => {
     expect(last.permissions.allowedTools).toEqual(['read', 'shell', 'web']);
     expect(last.permissions.mayCommit).toBe(true);
     expect(last.permissions.deniedShellPatterns).toContain('git push*');
-    expect(screen.getByTestId('permission-summary')).toHaveTextContent('run commands (sandboxed)');
+    expect(screen.getByTestId('permission-summary')).toHaveTextContent('run commands (in the private space)');
     await user.type(screen.getByLabelText(/External tools/), 'github');
     expect((values.at(-1) as RoleDraftInput).permissions.allowedTools).toContain('mcp:github');
     await user.click(screen.getByRole('checkbox', { name: 'Only these folders' }));

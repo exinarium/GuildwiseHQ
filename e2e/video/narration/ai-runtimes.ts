@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Integrations in the sidebar and pick your workstation. Under AI runtime there is one tile for each program and provider.',
+        text: 'Open Integrations from Settings, under More pages and pick your workstation. Under AI runtime there is one tile for each program and provider.',
       },
       {
         id: 'c1-b',

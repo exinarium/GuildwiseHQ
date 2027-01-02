@@ -1,5 +1,5 @@
 ---
-title: Approvals on a team member's workstation
+title: Approvals on a team member's computer
 date: 2026-10-10
 audience: admin
 help: /help/devops-and-hygiene#devops-engineer

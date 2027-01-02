@@ -14,6 +14,7 @@ import { SshSettingsStore } from '../forge/ssh.ts';
 import { FileTokenStore } from '../forge/tokens.ts';
 import { discoverPluginMcpServers, mcpAuthStates } from '../mcp/plugins.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { PolicyStore } from '../policy/store.ts';
 import { fileKeyOf } from '../secrets/keys.ts';
 import { realExecutor } from '../toolchain/exec.ts';
 import { ClaudeCredentialStore, claudeFile, resolveClaudeCredential } from './claude-store.ts';
@@ -105,6 +106,14 @@ export function headlessEnv(paths: RunnerPaths, overrides: Partial<AdapterEnv> =
     repoHosts: () => ({}),
     sessionCwd: join(paths.root, 'tmp', 'integrations'),
     touchRecheck: () => touchRecheck(paths.secrets),
+    // the same source and default as the running runner: the policy's runner-user mode, read only when asked
+    runnerUserMode: () => {
+      try {
+        return new PolicyStore().get().runnerUser?.mode ?? 'current';
+      } catch {
+        return 'current';
+      }
+    },
     // the CLI's own broker for `apps connect|test|list`: the key sealed with the runner's file key, tokens in memory only
     apps: new AppTokenBroker({
       store: new AppKeyStore(paths.secrets, keyOf),

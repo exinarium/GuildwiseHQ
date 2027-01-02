@@ -13,6 +13,7 @@ import {
   resetHr,
 } from './helpers/hr.ts';
 import { pipeline } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { createWorld, fullFields, ok, until, type World } from './helpers/world.ts';
 
 // Each rule fires on its fixture and not on a control fixture (docs/PLAN.md M9 AC). Fixtures are real event logs: cards
@@ -48,7 +49,7 @@ async function ask(text: string, fields: Record<string, unknown> = RICH) {
   const res = (await p.report(r, start.shiftId, {
     kind: 'question',
     text,
-    options: [],
+    ...twoOptions(),
     doing: 'working',
     blocking: true,
     // the ledger may already answer it: asking anyway is what these suites measure

@@ -1,4 +1,4 @@
-import type { CardAttachmentDto, WorkstationDto } from '@aom/shared';
+import { ATTACHMENT_ACCEPT, type CardAttachmentDto, type WorkstationDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -174,6 +174,18 @@ describe('the attachments section of a card', () => {
   });
 });
 
+describe('what the card attachment pickers offer', () => {
+  it('offers exactly the types the server accepts, and no audio or video', () => {
+    wrap(<AttachmentsPanel cardId={CARD} attachments={[]} canAttach />);
+    wrap(<NewCardFiles files={[]} onChange={() => undefined} />);
+    for (const id of ['attachment-input', 'new-card-file-input']) {
+      const accept = screen.getByTestId(id).getAttribute('accept') ?? '';
+      expect(accept).toBe(ATTACHMENT_ACCEPT);
+      expect(accept).not.toMatch(/audio\/|video\//);
+    }
+  });
+});
+
 describe('files on the New card form', () => {
   it('queues files, shows them, drops one, and refuses a file over 20 MB', async () => {
     const user = userEvent.setup({ applyAccept: false });
@@ -196,8 +208,9 @@ describe('files on the New card form', () => {
 });
 
 describe('Jira on the Workstations page', () => {
+  const FULL = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
   const ws = (jira: WorkstationDto['jira'], connected = true) =>
-    ({ connected, jira }) as unknown as WorkstationDto;
+    ({ connected, jira, localAuthority: { cli: FULL, shortCli: null } }) as unknown as WorkstationDto;
   it('says connected (with the account), not connected (with the command) or refused (with the reason)', () => {
     const { unmount } = wrap(
       <JiraStatusLine
@@ -214,7 +227,8 @@ describe('Jira on the Workstations page', () => {
 
     const none = wrap(<JiraStatusLine w={ws({ status: { state: 'not_connected' }, checkedAt: null })} />);
     expect(screen.getByText('Not connected')).toBeTruthy();
-    expect(screen.getByText('guildwise-runner jira-connect')).toBeTruthy();
+    expect(screen.getByText(`${FULL} jira-connect`)).toBeTruthy();
+    expect(screen.queryByTestId('runner-command-help')).toBeNull();
     none.unmount();
 
     wrap(

@@ -6,6 +6,7 @@ import type { BaTaskShift } from '../phases/index.ts';
 import type { ShiftBrief } from '../protocol/runner.ts';
 import { AOM_NO_PIPES_NOTE, commandForOutcome } from './commands.ts';
 import { renderReviewInstructions, renderReviewPrompt } from './review-task.ts';
+import type { ShiftNoteSink } from './shift-context.ts';
 import { renderBindingStandingOrders } from './standing-orders.ts';
 
 const TASK_TITLE: Record<
@@ -22,12 +23,17 @@ const TASK_TITLE: Record<
  * Instructions of a `ba_task` shift (docs/design/phases.md A5.5, A9): the BA works for the manager on a phase, in the
  * background, with no card and no worktree. The server runs the sequence; the BA writes, delegates and reports.
  */
-export function renderBaTaskInstructions(brief: ShiftBrief, task: BaTaskShift): string {
+export function renderBaTaskInstructions(
+  brief: ShiftBrief,
+  task: BaTaskShift,
+  /** APP-12: given `notes`, the task's per-shift values go there (a mail draft's sender, a spec card's card). */
+  opts: ShiftNoteSink = {},
+): string {
   if (task.batch) return renderBatchInstructions(brief, brief.shift.outcomes, commandForOutcome);
   if (task.mailDraft)
-    return renderMailDraftInstructions(brief, task.mailDraft, brief.shift.outcomes, commandForOutcome);
+    return renderMailDraftInstructions(brief, task.mailDraft, brief.shift.outcomes, commandForOutcome, opts);
   if (task.specCard)
-    return renderSpecCardInstructions(brief, task.specCard, brief.shift.outcomes, commandForOutcome);
+    return renderSpecCardInstructions(brief, task.specCard, brief.shift.outcomes, commandForOutcome, opts);
   if (!task.phase) return renderReviewInstructions(brief, task);
   const phase = task.phase;
   const kind = task.kind as keyof typeof TASK_TITLE;

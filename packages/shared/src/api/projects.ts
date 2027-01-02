@@ -38,8 +38,10 @@ import {
 import { SignOffOverrideSchema } from '../repo/sign-off.ts';
 import { PrReviewProblemSchema } from '../review/pr-review.ts';
 import { ReviewTargetsDtoSchema } from '../review/replay.ts';
+import { PrReviewRepoSettingsShapeSchema } from '../review/repo-settings.ts';
 import { ReviewerTokenStateSchema } from '../review/reviewer-run.ts';
 import { KnownEnvFailuresSchema } from '../runs/post-merge.ts';
+import { RegressionCatalogSchema, RegressionScopeSchema } from '../runs/regression-scope.ts';
 import {
   BranchPrefixSchema,
   GitRefSchema,
@@ -50,6 +52,23 @@ import {
 import { IsoTime } from './common.ts';
 import { BudgetDtoSchema } from './costs.ts';
 import { RepoSyncDtoSchema } from './workstations.ts';
+
+export const REPO_MOVE_STATUS = [
+  'waiting_for_host',
+  'waiting_for_team',
+  'moving',
+  'moved',
+  'failed',
+] as const;
+export type RepoMoveStatus = (typeof REPO_MOVE_STATUS)[number];
+export const RepoMoveDtoSchema = z.object({
+  id: z.uuid(),
+  status: z.enum(REPO_MOVE_STATUS),
+  error: z.string().nullable(),
+  targetName: z.string().nullable(),
+  at: z.string(),
+});
+export type RepoMoveDto = z.infer<typeof RepoMoveDtoSchema>;
 
 export const ProjectRepoDtoSchema = z.object({
   id: z.uuid(),
@@ -66,6 +85,10 @@ export const ProjectRepoDtoSchema = z.object({
   accessMethod: GitAccessMethodSchema.nullable().optional(),
   /** PR-only review: open pull requests of this repository are recorded for review and no card is built for them. */
   prOnly: z.boolean().optional(),
+  /** Set when the code is kept on a computer (no git host): which computer holds it. Null/absent: a hosted repository. */
+  local: z.object({ workstationId: z.uuid(), workstationName: z.string() }).nullable().optional(),
+  /** The latest move to a git host, when one was asked for. */
+  move: RepoMoveDtoSchema.nullable().optional(),
   /** The repository's "Sign off commits (DCO)" override: null = inherit the project value. */
   signOff: SignOffOverrideSchema.optional(),
   /** The "Sign off commits (DCO)" value in effect for this repository (override, else the project value). */
@@ -86,6 +109,8 @@ export const ProjectRepoDtoSchema = z.object({
   reviewerToken: ReviewerTokenStateSchema.nullable().optional(),
   /** The main branch (where pull requests go) when the owner named one; null: the repository's default branch. */
   mainBranch: z.string().nullable().optional(),
+  /** Per-repository PR review settings; null: none (reviewed as before). */
+  prReviewSettings: PrReviewRepoSettingsShapeSchema.nullable().optional(),
   /** The component version rules (expert mode); empty: a release only gets the release version. */
   componentRules: ComponentRulesSchema.optional(),
   /** When the runner created the missing working branch, from which branch, and whether it was pushed; null: not (yet). */
@@ -269,10 +294,16 @@ export const ProjectDtoSchema = z.object({
   fullSuiteAfterFinalize: z.boolean().optional(),
   /** Run the full unit suites after each merge (default on). */
   postMergeUnits: z.boolean().optional(),
+  /** Test every card before it lands (the merge check, default on); only the project owner changes it. */
+  mergeCheck: z.boolean().optional(),
   /** Tests that always fail in a known environment: never a bug card after a merge. */
   postMergeKnownFailures: KnownEnvFailuresSchema.optional(),
   /** A failed regression run is redeployed by DevOps and run again once its bugs are merged (default false). */
   regressionLoop: z.boolean().optional(),
+  /** "What the regression runs" (always the effective scope: the defaults until changed). */
+  regressionScope: RegressionScopeSchema.optional(),
+  /** Who last changed the scope and when (null: never). */
+  regressionScopeChanged: z.object({ byName: z.string(), at: IsoTime }).nullable().optional(),
   /** The owner's targets for reviewer precision and baseline review effort (set after the 20-PR replay). */
   reviewTargets: ReviewTargetsDtoSchema.optional(),
   /** lean team: when the owner approves a card after the review (large and high-risk cards by default). */
@@ -492,8 +523,13 @@ export const ProjectDetailResponseSchema = z.object({
       }),
     )
     .default([]),
+  /** The E2E areas of each repository as the runner last listed them (empty before the first full-suite run). */
+  regressionCatalogs: z.array(RegressionCatalogSchema.extend({ repoName: z.string() })).default([]),
 });
 export type ProjectDetailResponse = z.infer<typeof ProjectDetailResponseSchema>;
+
+export const LocalCodeSchema = z.object({ kind: z.literal('local'), workstationId: z.uuid() }).strict();
+export type LocalCode = z.infer<typeof LocalCodeSchema>;
 
 export const CreateProjectRequestSchema = z.object({
   key: ProjectKeySchema,
@@ -509,8 +545,24 @@ export const CreateProjectRequestSchema = z.object({
    * stop on `no_commit_identity`. Absent: the clone's or the workstation's git identity (Project settings > Commit as).
    */
   commitAs: CommitAsSchema.optional(),
+  /**
+   * "Keep it on {computer} for now": the code starts in a git repository on that computer, made by its runner. Strict:
+   * no URL or credential can ride along. Absent: unchanged.
+   */
+  code: LocalCodeSchema.optional(),
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>;
+
+/** `POST /api/projects/:id/repos/:repoId/move-to-host` (project owner, or an organization Owner or Admin). */
+export const MoveRepoToHostRequestSchema = z
+  .object({
+    provider: z.literal('github'),
+    /** `owner/repo` or a bare name (the computer's default owner is filled in by its runner). */
+    name: z.string().min(1).max(200).optional(),
+    visibility: z.enum(['private', 'public']).default('private'),
+  })
+  .strict();
+export type MoveRepoToHostRequest = z.infer<typeof MoveRepoToHostRequestSchema>;
 
 /** `POST /api/projects/:id/repos/:repoId/initial-commit` (project owner): the first commit of an empty repository. */
 export const InitialCommitRequestSchema = z.object({ workstationId: z.uuid() });
@@ -526,6 +578,13 @@ export const SetProjectPolicyRequestSchema = z
 export type SetProjectPolicyRequest = z.infer<typeof SetProjectPolicyRequestSchema>;
 export const SetFullSuiteRequestSchema = z.object({ enabled: z.boolean() });
 /** `PUT /api/projects/:id/regression-loop` (the project Owner, organization Owners and Admins). */
+/** `PUT /api/projects/:id/regression-scope` (the project Owner, organization Owners and Admins). */
+/** Only the request takes longer off-area names, so the server refuses them with a clear 422 instead of a 400. */
+export const SetRegressionScopeRequestSchema = z.object({
+  scope: RegressionScopeSchema.extend({
+    e2eAreasOff: z.array(z.string().trim().min(1).max(1000)).max(200).default([]),
+  }),
+});
 export const SetRegressionLoopRequestSchema = z.object({ enabled: z.boolean() });
 /** `PUT /api/projects/:id/architect-settings` (organization Owner, Admins and the project owner). */
 export const SetArchitectSettingsRequestSchema = z.object({

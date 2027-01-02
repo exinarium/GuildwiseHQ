@@ -254,6 +254,32 @@ describe('refusals', () => {
     expect(Number(retry)).toBeGreaterThan(0);
   });
 
+  it('a trigger whose creator no longer owns the project starts nothing: 404 disabled and one Desk notice', async () => {
+    const h = await newHook();
+    await q(`UPDATE project_members SET role='manager' WHERE project_id=$1 AND user_id=$2`, [
+      w.projectId,
+      w.owner.id,
+    ]);
+    try {
+      for (const id of ['LEFT-1', 'LEFT-2']) {
+        const r = await post(h, { id, name: 'Left' });
+        expect(r.statusCode).toBe(404);
+      }
+    } finally {
+      await q(`UPDATE project_members SET role='owner' WHERE project_id=$1 AND user_id=$2`, [
+        w.projectId,
+        w.owner.id,
+      ]);
+    }
+    expect(await q(`SELECT 1 FROM journey_records WHERE external_id IN ('LEFT-1','LEFT-2')`)).toHaveLength(0);
+    expect((await calls(h.id)).map((c) => c.outcome)).toEqual(['disabled', 'disabled']);
+    expect(
+      await q(`SELECT 1 FROM desk_items WHERE subject_key=$1`, [`hook-start:${h.id}:setter_left`]),
+    ).toHaveLength(1);
+    // the owner again: the same trigger starts
+    expect((await post(h, { id: 'LEFT-3', name: 'Back' })).statusCode).toBe(202);
+  });
+
   it('a disabled trigger and a rotated token answer 404', async () => {
     const h = await newHook();
     await asOwner('PATCH', `/api/journeys/${journeyId}/hooks/${h.id}`, { enabled: false });
@@ -313,6 +339,63 @@ describe('webhook waits resume', () => {
     ).toBe('after');
     const again = await post(resume, { id: 'RES-1' });
     expect(again.json()).toEqual({ resumed: 0 });
+  });
+
+  it('a resume trigger still resumes a started run when its creator no longer owns the project', async () => {
+    const resume = await newHook({ purpose: 'resume', name: 'Docs back' });
+    const waiting = await asOwner(
+      'POST',
+      '/api/journeys',
+      {
+        projectId: w.projectId,
+        definition: {
+          name: 'Waiter demoted',
+          recordType: 'client',
+          firstStepId: 'a',
+          steps: [
+            {
+              kind: 'wait',
+              id: 'a',
+              label: 'A',
+              waitFor: { kind: 'webhook', triggerId: resume.id },
+              duration: { amount: 1, unit: 'days' },
+              onTimeout: { action: 'cancel' },
+            },
+            { kind: 'wait', id: 'after', label: 'After' },
+          ],
+          handoffs: [{ id: 'h1', from: 'a', on: 'done', to: 'after' }],
+        },
+      },
+      201,
+    );
+    const inst = await ok<any>(
+      w.t.req('POST', '/api/journey-instances', {
+        cookie: w.owner.cookie,
+        body: { journeyId: waiting.id, record: { type: 'client', displayName: 'Dem', externalId: 'DEM-1' } },
+      }),
+      201,
+    );
+    await journeyTick(w.t.app.ctx, { projectId: w.projectId });
+    await q(`UPDATE project_members SET role='manager' WHERE project_id=$1 AND user_id=$2`, [
+      w.projectId,
+      w.owner.id,
+    ]);
+    try {
+      const r = await post(resume, { id: 'DEM-1' });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toEqual({ resumed: 1 });
+    } finally {
+      await q(`UPDATE project_members SET role='owner' WHERE project_id=$1 AND user_id=$2`, [
+        w.projectId,
+        w.owner.id,
+      ]);
+    }
+    expect(
+      ((await q('SELECT * FROM journey_instances WHERE id=$1', [inst.id]))[0] as any).current_step_id,
+    ).toBe('after');
+    expect(
+      await q(`SELECT 1 FROM desk_items WHERE subject_key LIKE $1`, [`hook-start:${resume.id}:%`]),
+    ).toHaveLength(0);
   });
 });
 

@@ -39,7 +39,7 @@ export async function requestToolchainRemove(
     `SELECT id FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   await enqueueRunnerCommand(ctx.pool, workstationId, 'toolchain.remove', { name: body.name });
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
 }

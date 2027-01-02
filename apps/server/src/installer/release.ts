@@ -119,7 +119,16 @@ export async function runnerUpdateSettings(ctx: Ctx): Promise<RunnerUpdateSettin
     paused: row?.value === true,
     updatedAt: iso(row?.updated_at ?? null),
     latestVersion: (await latestRelease(ctx.config))?.version ?? null,
+    desktop: await desktopUpdateSettings(ctx),
   };
+}
+
+/** The desktop app line next to the runner release: its version, verified or a test build, or why none is offered. */
+async function desktopUpdateSettings(ctx: Ctx): Promise<NonNullable<RunnerUpdateSettings['desktop']>> {
+  const { loadDesktopRelease } = await import('./desktop-release.ts');
+  const state = await loadDesktopRelease(ctx.config, ctx.log);
+  if (state.ok) return { latestVersion: state.version, verified: state.verified, reason: null };
+  return { latestVersion: null, verified: false, reason: state.reason === 'none' ? null : state.reason };
 }
 
 export async function findRelease(
@@ -305,22 +314,21 @@ export async function verifyServedRelease(
     };
   const mf = servedReleaseFile(config, RELEASE_MANIFEST_FILE);
   const sf = servedReleaseFile(config, RELEASE_MINISIG_FILE);
-  if (!mf || !sf)
-    return { ok: false, reason: 'the runner release has no manifest.json and manifest.json.minisig' };
+  if (!mf || !sf) return { ok: false, reason: 'the release has no manifest.json and manifest.json.minisig' };
   const bytes = readFileSync(mf);
   const v = verifyMinisign(bytes, readFileSync(sf, 'utf8'), key);
-  if (!v) return { ok: false, reason: 'the runner release manifest is not signed by the trusted key' };
+  if (!v) return { ok: false, reason: 'the release manifest is not signed by the trusted key' };
   let manifest: RunnerReleaseManifest;
   try {
     manifest = RunnerReleaseManifestSchema.parse(JSON.parse(bytes.toString('utf8')));
   } catch {
-    return { ok: false, reason: 'the runner release manifest is not valid' };
+    return { ok: false, reason: 'the release manifest is not valid' };
   }
   const tgz = servedReleaseFile(config, manifest.file);
   if (!tgz || manifest.file !== `aom-runner-${manifest.version}.tgz`)
-    return { ok: false, reason: `the runner release ${manifest.file} is missing` };
+    return { ok: false, reason: `the release file ${manifest.file} is missing` };
   const st = statSync(tgz);
   if ((await sha256File(tgz, `${st.size}:${st.mtimeMs}`)) !== manifest.sha256)
-    return { ok: false, reason: `the runner release ${manifest.file} does not match the signed sha256` };
+    return { ok: false, reason: `the release file ${manifest.file} does not match the signed sha256` };
   return { ok: true, version: manifest.version, keyId: v.keyId };
 }

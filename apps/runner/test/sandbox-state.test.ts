@@ -26,7 +26,7 @@ describe('sandboxState (platform x config)', () => {
     expect(noBwrap.reason).toContain('bwrap and socat not installed');
     const win = sandboxState({ sandbox: 'required' }, 'win32');
     expect(win.state).toBe('unavailable');
-    expect(win.reason).toContain('Native Windows: install the runner in WSL2');
+    expect(win.reason).toContain('Native Windows: install the Guildwise app in WSL2');
   });
 
   it('allowUnsandboxed does not matter for required', () => {

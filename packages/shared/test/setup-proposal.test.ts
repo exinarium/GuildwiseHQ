@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkPointer,
+  devopsBriefOutcomes,
   itemConfidence,
   localAdoptEnv,
   parsePointer,
@@ -8,6 +9,7 @@ import {
   SetupProposalSchema,
   setPointer,
 } from '../src/index.ts';
+import { buildBrief } from './fixtures.ts';
 
 const repoId = '11111111-1111-4111-8111-111111111111';
 const run = {
@@ -152,5 +154,61 @@ describe('the scan brief', () => {
     expect(text).toContain('found');
     expect(text).toContain('This is a scan request');
     expect(text).not.toContain('This is a run request');
+  });
+
+  it('a scan brief never tells the agent to run aom card (a read-only scan refuses card.get)', async () => {
+    const { renderDevopsInstructions, renderDevopsPrompt } = await import('../src/index.ts');
+    const repos = [
+      { repoId, name: 'toy', remoteUrlNormalized: 'github.com/acme/toy', clonePath: '/home/mia/src/toy' },
+    ];
+    const scan = {
+      projectKey: 'TOY',
+      projectName: 'Toy',
+      repos,
+      runInstructions: '',
+      repoInstructions: [],
+      currentPlan: null,
+    };
+    const target = { appUrl: null, production: false, workstationName: null };
+    const devops = (area: 'run' | 'deploy') =>
+      ({
+        requestId: '22222222-2222-4222-8222-222222222222',
+        threadId: '22222222-2222-4222-8222-222222222222',
+        summary: `Scan Toy (${area}).`,
+        requestedBy: { kind: 'user', id: 'u', name: 'Mia' },
+        workstationName: 'Office PC',
+        access: { allowInstall: false, allowDocker: false, allowedPaths: [], sudo: false },
+        history: [],
+        // a scan request has no card (setup-proposals: the server files it without one)
+        scanKind: area === 'run' ? 'run_scan' : 'deploy_scan',
+        scan: {
+          ...scan,
+          area,
+          ...(area === 'deploy'
+            ? {
+                deploy: {
+                  targets: [
+                    { name: 'here', kind: 'local_docker', host: null, ...target },
+                    { name: 'live', kind: 'remote_ssh', host: 'prod', ...target },
+                  ],
+                  currentSetup: null,
+                  currentRecipe: null,
+                  probes: [],
+                },
+              }
+            : {}),
+        },
+      }) as never;
+    const brief = {
+      ...buildBrief(),
+      shift: { ...buildBrief().shift, kind: 'devops' as const, outcomes: devopsBriefOutcomes() },
+    } as never;
+    for (const area of ['run', 'deploy'] as const) {
+      const prompt = renderDevopsPrompt(devops(area));
+      expect(prompt, area).not.toContain('aom card');
+      expect(prompt, area).toContain(`aom setup propose --area ${area}`);
+      expect(prompt, area).toContain('aom devops-done');
+      expect(renderDevopsInstructions(brief, devops(area)), area).not.toContain('aom card');
+    }
   });
 });

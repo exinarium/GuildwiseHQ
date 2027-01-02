@@ -11,7 +11,7 @@ export const VIDEOS_STEP: ReleaseDocsPrepStepDef = {
   id: 'videos',
   label: 'Generate videos',
   description:
-    'Re-renders the help videos whose screens changed and records new ones (slow; needs the voice, ffmpeg and browsers on the workstation).',
+    'Re-renders the help videos whose screens changed and records new ones (slow; needs the voice, ffmpeg and browsers on the computer).',
   order: 40,
   defaultOn: false,
   producesFiles: true,
@@ -275,7 +275,7 @@ export function checkVideoVoice(
   if (!probe.available)
     return `voice unavailable: ${probe.label} is not installed on ${workstation} (run e2e/video/setup-voice.sh; ask DevOps)`;
   if (library.label && probe.label !== library.label)
-    return `voice unavailable: the workstation's environment selects ${probe.label} (AOM_VIDEO_TTS/AOM_VIDEO_VOICE), the videos use ${library.label}`;
+    return `voice unavailable: the computer's environment selects ${probe.label} (AOM_VIDEO_TTS/AOM_VIDEO_VOICE), the videos use ${library.label}`;
   return null;
 }
 

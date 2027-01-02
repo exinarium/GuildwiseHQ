@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { builtinPlaybookText } from '../capabilities/builtin.ts';
+import type { ShiftNoteSink } from '../prompt/shift-context.ts';
 import {
   CHANGELOG_PROPOSAL_SHAPE,
   CHANGELOG_WRITER_RULES,
@@ -249,13 +250,13 @@ export function prepWriterUnavailable(
   o: { workstation?: string; reason?: string; what?: string } = {},
 ): string {
   const spec = PREP_TASK_KINDS[kind];
-  const ws = o.workstation || 'the workstation that has the repository';
+  const ws = o.workstation || 'the computer that has the repository';
   const what = o.what ?? (kind === 'new_video' ? 'the video' : spec.what({ kind } as ReleasePrepTask));
   const manual = spec.manual ? ` ${spec.manual}` : '';
   if (code === 'no_writer')
-    return `${spec.step}: no agent on ${ws} can write ${what}. Release prep is written by the ${joinRoles(spec.roles)} engineer, so it needs the active ${joinRoles(spec.roles)} agent of that workstation (not paused). Bring it back (or turn the step off), then Retry prep.${manual}`;
+    return `${spec.step}: no agent on ${ws} can write ${what}. Release prep is written by the ${joinRoles(spec.roles)} engineer, so it needs the active ${joinRoles(spec.roles)} agent of that computer (not paused). Bring it back (or turn the step off), then Retry prep.${manual}`;
   if (code === 'writer_unreachable')
-    return `${spec.step}: no agent on ${ws} could write ${what} within 2 hours${o.reason ? ` (${o.reason})` : ''}. Check the runner and the agents' model accounts, then Retry prep.${manual}`;
+    return `${spec.step}: no agent on ${ws} could write ${what} within 2 hours${o.reason ? ` (${o.reason})` : ''}. Check the Guildwise app and the agents' model accounts, then Retry prep.${manual}`;
   return `${spec.step}: ${what} could not be written${o.reason ? `: ${o.reason}` : ''}`;
 }
 
@@ -286,18 +287,29 @@ export function renderReleasePrepInstructions(
   agent: { name: string },
   project: { key: string; name: string },
   rp: ReleasePrepShift,
+  opts: ShiftNoteSink = {},
 ): string {
+  // split (APP-12): the agent's name and the file list go to `# This shift`; the rule that limits the files stays here
+  if (opts.notes) opts.notes.push({ key: 'task', text: releasePrepTaskNote(agent, rp) });
   const head = [
     `# Release prep task`,
     '',
-    `You are ${agent.name}, writing one part of the release preparation of project ${project.key} (${project.name}).`,
+    opts.notes
+      ? `You are writing one part of the release preparation of project ${project.key} (${project.name}).`
+      : `You are ${agent.name}, writing one part of the release preparation of project ${project.key} (${project.name}).`,
     'You work in a detached checkout of the release work (your working directory). Nothing you do is pushed: the release',
     'prep commits it later, after every step passed.',
     '',
     '# Rules',
     '',
-    '- Create or change only these files (any other change refuses your work):',
-    ...rp.writable.map((f) => `  - ${f}`),
+    ...(opts.notes
+      ? [
+          '- Create or change only the files listed under "# This shift" in the first message (any other change refuses your work).',
+        ]
+      : [
+          '- Create or change only these files (any other change refuses your work):',
+          ...rp.writable.map((f) => `  - ${f}`),
+        ]),
   ];
   const task = rp.task;
   if (task.kind === 'new_video')
@@ -342,6 +354,14 @@ export function renderReleasePrepInstructions(
     '- `aom prep done --summary "<what you wrote>"` when the file is written. If the proposal is refused, the refusal names what to fix: fix exactly that and run it again in this shift;',
     '- `aom prep fail --reason "<why not>"` when nothing can be written.',
     '',
+  ].join('\n');
+}
+
+/** The per-shift values of a release prep task, for `# This shift` (APP-12): who writes and the files it may write. */
+export function releasePrepTaskNote(agent: { name: string }, rp: ReleasePrepShift): string {
+  return [
+    `You are ${agent.name}. The files you may create or change in this shift:`,
+    ...rp.writable.map((f) => `- ${f}`),
   ].join('\n');
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import {
   LOCAL_STEP_KINDS,
   localCliOk,
@@ -6,6 +7,7 @@ import {
   PAGE_ONLY_STEP_KINDS,
   PASSKEY_APPROVABLE_KINDS,
   PasskeyAlgSchema,
+  SHORT_CLI_RE,
   urlHasPassword,
 } from '../security/index.ts';
 
@@ -146,6 +148,9 @@ export const PlainNameSchema = z
   .string()
   .regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,200}$/u, 'no control characters');
 
+/** The role word of an offer (Owner, Admin, Member): plain text, no control characters. */
+const SetupRoleSchema = z.string().regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,40}$/u);
+
 /**
  * What the server offers for the installer's one screen (`guildwise-runner setup`): the organisations this workstation
  * works for, the role the server says the user has, its DevOps helper here, and the repositories of their projects. The
@@ -157,9 +162,20 @@ export const SetupOffersWireSchema = z.object({
       z.object({
         orgId: z.uuid(),
         orgName: PlainNameSchema,
-        role: z.string().regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,40}$/u),
+        role: SetupRoleSchema,
         devopsAgentId: z.uuid().optional(),
         devopsAgentName: PlainNameSchema.optional(),
+        /**
+         * The involvement question: the stored level, and whether nobody has answered it yet (Owner only). Also the
+         * organisation's effective switch 7 (DevOps outside the sandbox), read only: a later computer uses it only to
+         * decide whether to offer "Start without asking"; nothing here sets anything on the computer.
+         */
+        involvement: z
+          .object({ level: InvolvementLevel, ask: z.boolean(), devopsOutside: SwitchValue.optional() })
+          .optional()
+          .catch(undefined),
+        /** The name the organization gave its CEO; absent: none (shown as Ada). Additive: a bad value is dropped, not the offer. */
+        ceoName: PlainNameSchema.optional().catch(undefined),
       }),
     )
     .max(500),
@@ -181,9 +197,36 @@ export const SetupOffersWireSchema = z.object({
 });
 export type SetupOffersWire = z.infer<typeof SetupOffersWireSchema>;
 
+/** Runner announces in `hello.capabilities`: it applies the `org.facts` command. */
+export const ORG_FACTS_CAPABILITY = 'org-facts:1';
+
+/**
+ * Runner command `org.facts`: the values that also go out at pairing and in `welcome.setupOffers`, pushed when one of
+ * them changes (the organisation or the CEO was renamed, the CEO was replaced, the involvement level changed). Exactly
+ * these values and no others; the runner drops unknown fields and never widens a right because of them.
+ */
+export const OrgFactWireSchema = z.object({
+  orgId: z.uuid(),
+  orgName: PlainNameSchema,
+  role: SetupRoleSchema,
+  devopsAgentId: z.uuid().optional(),
+  devopsAgentName: PlainNameSchema.optional(),
+  involvementLevel: InvolvementLevel.optional().catch(undefined),
+  ceoName: PlainNameSchema.optional().catch(undefined),
+});
+export type OrgFactWire = z.infer<typeof OrgFactWireSchema>;
+export const OrgFactsWireSchema = z.object({ orgs: z.array(OrgFactWireSchema).max(500) });
+export type OrgFactsWire = z.infer<typeof OrgFactsWireSchema>;
+
 /** `hello.local` (additive): how this runner's local commands start, and its approvals page port or why it did not start. */
 export const HelloLocalSchema = z.object({
-  cli: z.string().max(400).refine(localCliOk, 'not a local CLI'),
+  /** The full form (`sudo -u <runner user> -H <home>/.local/bin/guildwise-runner`): an older server accepts only this. */
+  cli: z.string().max(400).refine(localCliOk, 'not a local CLI').optional(),
+  /**
+   * The per-runner short command (`guildwise-runner[-<instance>]`), present only when the runner found the installer's
+   * root-owned command for its user in /usr/local/bin. Additive: a bad value is dropped, not the whole hello.
+   */
+  shortCli: z.string().regex(SHORT_CLI_RE).optional().catch(undefined),
   windowPort: z.number().int().min(1024).max(65535).optional(),
   windowError: z.string().max(200).optional(),
 });

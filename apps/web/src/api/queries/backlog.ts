@@ -67,7 +67,10 @@ export const useEditBacklogItem = () =>
   );
 
 export const useDropBacklogItem = () =>
-  useBacklogMutation((id: string) => post<{ item: BacklogItemDto }>(`/backlog/${id}/drop`));
+  useBacklogMutation((v: string | { id: string; reason?: string }) => {
+    const { id, reason } = typeof v === 'string' ? { id: v, reason: undefined } : v;
+    return post<{ item: BacklogItemDto }>(`/backlog/${id}/drop`, reason ? { reason } : undefined);
+  });
 
 /** One item or several: always the bulk endpoint's shape, one result per item. */
 export const useSendBacklog = () =>

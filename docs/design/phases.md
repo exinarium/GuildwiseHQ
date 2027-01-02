@@ -767,7 +767,7 @@ These override the recommended defaults above where they differ.
 | A8 | The server decides each result from its status; the BA may flag a result as doubtful. |
 | A9 | **A "deploy to local stack" follow-up fans out to every workstation of every project member**: one DevOps request per workstation, each run by that workstation's DevOps engineer. The follow-up succeeds only when all of them succeed. Remote-host targets name their workstation as before. |
 | A10/A11 | Follow-ups are editable until approval, then frozen. A phase can be reopened only before approval. |
-| A12 | With no BA, or no BA within 15 minutes, the server posts template reports. A custom follow-up the BA was to do itself fails with "no BA available". |
+| A12 | With no BA hired, the server posts template reports at once. With BAs hired but none able to work (all paused, or every computer offline) for 15 minutes, counted from when the last of them stopped, it does the same. A BA busy with other BA tasks is waited for, however long the queue. A custom follow-up the BA was to do itself fails with "no BA available". |
 | A13/A14 | Testers get the target URL in the card and as `AOM_TARGET_URL`. The board gets a phase filter and a chip on each card. |
 
 ### Part B

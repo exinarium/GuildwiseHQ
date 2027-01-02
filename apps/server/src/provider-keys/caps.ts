@@ -81,7 +81,7 @@ export async function providerCapState(
 /** The text shown when a run is refused because the cap on the organization's key is reached. */
 export function capReachedText(provider: string, s: ProviderCapState): string {
   const label = PROVIDER_KEY_LABEL[provider] ?? provider;
-  return `The organization's ${label} key has used its monthly cap of ${formatMoney(s.capMicros ?? 0, 'USD')} (spent ${formatMoney(s.spendMicros, 'USD')}). Raise the cap or override it for this month under Settings > Model providers, or run this on a workstation with its own ${label} key.`;
+  return `The organization's ${label} key has used its monthly cap of ${formatMoney(s.capMicros ?? 0, 'USD')} (spent ${formatMoney(s.spendMicros, 'USD')}). Raise the cap or override it for this month under Settings > Model providers, or run this on a computer with its own ${label} key.`;
 }
 
 /**

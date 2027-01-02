@@ -1,5 +1,6 @@
 import { DeployExecPayloadSchema, normalizeRemoteUrl, urlHasPassword } from '@aom/shared';
 import type { HeldRecord } from './held.ts';
+import { cliHint } from './local-command.ts';
 import type { PasskeyOfferRecord } from './passkey-store.ts';
 import { PIN_COMMIT_ALL, type Policy, pinsCommitFor, WRITE_FOLDERS_MAX } from './schema.ts';
 import { normalizeTargetId } from './target-id.ts';
@@ -26,6 +27,29 @@ export function devopsRevoke(p: Policy, orgId: string): Policy {
   const writeFolders = { ...p.devops.writeFolders };
   delete writeFolders[orgId];
   return { ...p, devops: { ...p.devops, agents, writeFolders } };
+}
+
+/**
+ * Maintenance permission on for one organization on this computer. Already on: unchanged (keeps the original `at`), so
+ * a repeat changes nothing. Organization ids are kept in lowercase.
+ */
+export function maintenanceOn(p: Policy, orgId: string, now: number = Date.now()): Policy {
+  if (!UUID_RE.test(orgId)) throw new Error('an organization id is a UUID');
+  const id = orgId.toLowerCase();
+  if (p.devops.maintenance?.[id]) return p;
+  const maintenance = { ...(p.devops.maintenance ?? {}), [id]: { at: new Date(now).toISOString() } };
+  return { ...p, devops: { ...p.devops, maintenance } };
+}
+
+/** Maintenance permission off for one organization: the entry goes, and an empty record goes too. */
+export function maintenanceOff(p: Policy, orgId: string): Policy {
+  const id = orgId.toLowerCase();
+  if (!p.devops.maintenance || !Object.hasOwn(p.devops.maintenance, id)) return p;
+  const maintenance = { ...p.devops.maintenance };
+  delete maintenance[id];
+  const { maintenance: _old, ...devops } = p.devops;
+  if (Object.keys(maintenance).length === 0) return { ...p, devops };
+  return { ...p, devops: { ...devops, maintenance } };
 }
 
 /**
@@ -158,8 +182,9 @@ export function deployPinCommitAll(p: Policy, on: boolean): Policy {
   return { ...p, deployPinCommitTargets: on ? [PIN_COMMIT_ALL] : [] };
 }
 
-export const PIN_COMMIT_ALL_IS_ON =
-  'every deploy target is bound to its commit. Turn that off first (`guildwise-runner deploy pin-commit off`, or untick "Every target" on Approvals on this computer), then turn it on for the targets you want';
+/** Built when thrown, so it shows the command of this computer as it is at that moment. */
+export const pinCommitAllIsOn = (): string =>
+  `every deploy target is bound to its commit. Turn that off first (\`${cliHint('deploy pin-commit off')}\`, or untick "Every target" on Approvals on this computer), then turn it on for the targets you want`;
 
 /**
  * One deploy target's pins bind the commit (`on`) or not. Only that id changes. Turning one off while every target is
@@ -169,7 +194,7 @@ export function deployPinCommitTarget(p: Policy, targetId: string, on: boolean):
   const id = normalizeTargetId(targetId);
   if (id === null || !UUID_RE.test(id)) throw new Error('a deploy target id is a UUID');
   const cur = p.deployPinCommitTargets;
-  if (!on && cur.includes(PIN_COMMIT_ALL)) throw new Error(PIN_COMMIT_ALL_IS_ON);
+  if (!on && cur.includes(PIN_COMMIT_ALL)) throw new Error(pinCommitAllIsOn());
   // existing entries are normalised too (a hand-edited uppercase one): no case duplicates, and removal in any case works
   const kept = [...new Set(cur.map((t) => normalizeTargetId(t) ?? t))];
   const next = on ? [...new Set([...kept, id])] : kept.filter((t) => t !== id);

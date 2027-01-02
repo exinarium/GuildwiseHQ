@@ -1,7 +1,8 @@
 import { handlesNote, packAgentSection } from '../capabilities/pack-team.ts';
 import { describePriorityScale, type PriorityScale } from '../cards/priority.ts';
-import { JIRA_SKILL_MD } from '../external/index.ts';
+import { jiraSkillMd } from '../external/index.ts';
 import type { AgentRuntimeSpec, ChatContext } from '../protocol/runner.ts';
+import { type RunnerCommandFor, unknownRunnerHint } from '../security/runner-command.ts';
 import { BOARD_REPORT_RULE } from './board-report.ts';
 import { renderCeoChatSection } from './ceo.ts';
 import { type ReadableFolder, renderReadableFolders } from './readable.ts';
@@ -44,8 +45,11 @@ export function renderChatInstructions(
     vault?: ChatVaultNotes;
     /** gate-fixes-2 F7b: a work mention (the comment gave edit or shell on the card): the card's working folder. */
     work?: { folder: string };
+    /** This workstation's own runner command (the runner passes `cliHint`); unknown gives the placeholder and help. */
+    runnerCommand?: RunnerCommandFor;
   } = {},
 ): string {
+  const cmd = opts.runnerCommand ?? unknownRunnerHint;
   const out: string[] = [];
   out.push('# Who you are');
   out.push(
@@ -97,13 +101,14 @@ export function renderChatInstructions(
         '- `aom devops "<instruction>"`: turn a longer or recurring instruction into a DevOps task (a request with its own thread; the conversation shows its progress). Use it when the work should be tracked or run as a shift.',
         '- `aom repo create [--provider github|gitlab|azure-devops|bitbucket-cloud] [--host <host>] --name <name> --private|--public --project <KEY> [--description "<text>"]`: ask the project owner to create a new repository for the project. The name has the git host\'s shape: `owner/repo` (GitHub, default), `group/subgroup/project` (GitLab), `organization/project/repo` (Azure DevOps), `workspace/repo` (Bitbucket Cloud). They approve on the desk and their own runner creates it, pushes a first commit, clones it under their repository folder and adds it to the project; you are told the result in this conversation.',
         '- `aom toolchain add <name> --bin <dir> [--read <dir>] [--env KEY=VALUE]`: after you install a tool for the sandboxed agents, register it so they get it on PATH (`aom toolchain list`, `aom toolchain remove <name>`; no credentials in --env). Prefer user-space installs (~/.dotnet, ~/.local, ~/go/sdk, nvm, pyenv/uv, sdkman, mise/asdf).',
-        "- `aom git status [<provider>]` and `aom git connect <github|gitlab|azure-devops|bitbucket-cloud>`: check or set up this workstation's login to a git host. A browser or device-code sign-in prints a URL and code: show them to the user exactly and ask them to finish it in their browser, then run `aom git status`. If a token is needed the command says so: never ask for, type or handle a token yourself; tell the user to run `guildwise-runner git-connect <provider>` in a terminal here or use the Connect helper under Workstations in the app. For Azure DevOps a Microsoft Entra service principal is the best sign-in (personal access tokens are the fallback; global ones stop working on 2026-12-01).",
+        `- \`aom git status [<provider>]\` and \`aom git connect <github|gitlab|azure-devops|bitbucket-cloud>\`: check or set up this workstation's login to a git host. A browser or device-code sign-in prints a URL and code: show them to the user exactly and ask them to finish it in their browser, then run \`aom git status\`. If a token is needed the command says so: never ask for, type or handle a token yourself; tell the user to run \`${cmd('git-connect <provider>')}\` in a terminal here or use the Connect helper under Workstations in the app. For Azure DevOps a Microsoft Entra service principal is the best sign-in (personal access tokens are the fallback; global ones stop working on 2026-12-01).`,
       ].join('\n'),
     );
   if (agent.roleKey === 'ceo' && ctx.ceo) out.push(renderCeoChatSection(ctx.ceo.brief));
   if (agent.roleKey === 'ba' && !intakeChat) out.push(renderDesignSection());
   if (agent.roleKey === 'ba' && !intakeChat) out.push(renderChatCardsSection(ctx));
-  if (ctx.intake && intakeChat) out.push(renderIntakeSection(ctx.intake, opts.jiraSkill, ctx.priorityScale));
+  if (ctx.intake && intakeChat)
+    out.push(renderIntakeSection(ctx.intake, opts.jiraSkill, ctx.priorityScale, cmd));
   return `${out.join('\n\n')}\n`;
 }
 
@@ -180,8 +185,9 @@ export function renderDesignSection(): string {
 /** The BA's intake chat (M7): the ticket, the projects it may map to, the cards created so far and the verbs to use. */
 function renderIntakeSection(
   intake: NonNullable<ChatContext['intake']>,
-  jiraSkill?: string,
-  priorityScale?: PriorityScale,
+  jiraSkill: string | undefined,
+  priorityScale: PriorityScale | undefined,
+  cmd: RunnerCommandFor,
 ): string {
   const out: string[] = ['# Intake'];
   out.push(
@@ -209,7 +215,7 @@ function renderIntakeSection(
   out.push('## How to run the intake');
   out.push(
     [
-      "1. Read the source with `aom source read --ref <KEY or owner/repo#n>` (Jira: through the workstation's Jira connection; the Atlassian MCP server is only a fallback). If the runner says Jira is not connected, ask the manager to run `guildwise-runner jira-connect` on the workstation. Never invent ticket content.",
+      `1. Read the source with \`aom source read --ref <KEY or owner/repo#n>\` (Jira: through the workstation's Jira connection; the Atlassian MCP server is only a fallback). If the runner says Jira is not connected, ask the manager to run \`${cmd('jira-connect')}\` on the workstation. Never invent ticket content.`,
       '2. Map the ticket to a project; if none fits, run `aom intake unmapped` instead of guessing. `aom ledger search` shows earlier mapping decisions.',
       '3. Investigate with PROJECT.md, the vault, the ledger and the ticket. Do not read source code and never ask the manager for repository or reference-repository access: put code questions into the card and set designNeeded (or investigationOnly) so the Architect investigates.',
       '4. Draft one card per independently deliverable change with every field a builder needs: context, requirements, acceptance criteria (each one checkable), affected areas, constraints, test plan, repo, dependencies and the ticket key as externalRef.',
@@ -219,7 +225,7 @@ function renderIntakeSection(
   out.push('## Intake commands');
   out.push(
     [
-      "- `aom source read --ref <KEY>`: read a Jira ticket (fields, description, comments, links) through the workstation's Jira connection, or a GitHub issue `<owner/repo#n>` through `gh` (read-only). The Atlassian MCP server is only a fallback; if the runner says Jira is not connected, ask the manager to run `guildwise-runner jira-connect` on the workstation.",
+      `- \`aom source read --ref <KEY>\`: read a Jira ticket (fields, description, comments, links) through the workstation's Jira connection, or a GitHub issue \`<owner/repo#n>\` through \`gh\` (read-only). The Atlassian MCP server is only a fallback; if the runner says Jira is not connected, ask the manager to run \`${cmd('jira-connect')}\` on the workstation.`,
       ...(intake.externalSystem === 'jira' || !intake.externalSystem
         ? [
             '- `aom source attachments <KEY>` / `aom source attachment <KEY> [<filename|id> | --all]`: your shell has no network, so the runner downloads them through its own Jira connection into your scratch directory (20 MB per file) and prints the paths; open screenshots and SVG with the Read tool. Only the ticket of this intake.',
@@ -238,6 +244,6 @@ function renderIntakeSection(
   const rule = renderDraftPriorityRule(priorityScale);
   if (rule) out.push(`## Priority and Docs needed\n${rule}`);
   out.push('## Jira skill');
-  out.push((jiraSkill?.trim() || JIRA_SKILL_MD).trim());
+  out.push((jiraSkill?.trim() || jiraSkillMd(cmd)).trim());
   return out.join('\n\n');
 }

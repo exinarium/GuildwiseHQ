@@ -105,7 +105,7 @@ describe('Settings: time zone (the BA no longer reports to you)', () => {
     await waitFor(() => expect(zone.value).toBe('Africa/Johannesburg'));
     await waitFor(() =>
       expect(screen.getByTestId('timezone-help').textContent).toMatch(
-        /daily report is written at 08:00 on your clock.*Reporting & alerts tab on the CEO's page/,
+        /daily report is written at 08:00 on your clock.*Reporting & alerts tab of Ada's page/,
       ),
     );
     await userEvent.selectOptions(zone, 'UTC');

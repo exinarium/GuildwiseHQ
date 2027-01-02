@@ -48,7 +48,7 @@ describe('a DevOps shift without the local grant', () => {
       h.server.send('shift.start', start);
       const rej = await h.server.waitFor('shift.rejected', (m) => m.shiftId === start.shiftId);
       expect(rej.reason).toBe(reason);
-      expect(rej.detail).toContain('DevOps is not granted to this agent on this workstation');
+      expect(rej.detail).toContain('DevOps is not granted to this agent on this computer');
       expect(rej.devopsBlocked).toMatchObject({ cause: 'grant', orgId: ORG, agentId });
       expect(rej.devopsBlocked?.command).toContain(`devops grant ${ORG} --agent ${agentId}`);
     });

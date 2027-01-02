@@ -8,7 +8,18 @@ import { NO_TOUR, type TourApi, TourContext } from '../components/tour/TourConte
 import { WhatsNewHost } from '../components/whatsnew/WhatsNew.tsx';
 import { ARTICLES } from '../help/articles.ts';
 import { Help } from '../pages/Help.tsx';
-import { ENTRIES, entriesFor, parseEntry, unseenFor, type WhatsNewEntry } from '../whats-new/entries.ts';
+import {
+  ENTRIES,
+  entriesFor,
+  parseEntry,
+  unseenFor,
+  type WhatsNewEntry,
+  withCeoNameInBlocks,
+} from '../whats-new/entries.ts';
+import { markOld, withCurrentVideos } from './video-screens-helper.ts';
+
+// the entries about the getting-started video are offered while it is current; the hidden case has its own test
+withCurrentVideos();
 
 const entry = (id: string, date: string, audience: string, extra = ''): WhatsNewEntry =>
   parseEntry(
@@ -75,6 +86,30 @@ describe('the entry files', () => {
     }
     const dates = ENTRIES.map((e) => e.date);
     expect(dates).toEqual([...dates].sort().reverse());
+  });
+});
+
+describe('the CEO name in an entry', () => {
+  const e = parseEntry(
+    'x',
+    '---\ntitle: Ada plans\ndate: 2026-10-10\n---\n## Ask Ada\n\nAda now **asks Ada-style** questions; the Adapter stays. Run `ada --help`.\n\n- Ada reads it',
+  );
+
+  it('shows the configured name in every text block, but never inside code or longer words', () => {
+    const named = withCeoNameInBlocks(e.blocks, 'Max');
+    expect(JSON.stringify(named)).toContain('Ask Max');
+    expect(JSON.stringify(named)).toContain('Max now ');
+    expect(JSON.stringify(named)).toContain('asks Max-style');
+    expect(JSON.stringify(named)).toContain('the Adapter stays');
+    expect(JSON.stringify(named)).toContain('ada --help');
+    expect(JSON.stringify(named)).toContain('Max reads it');
+    expect(JSON.stringify(named)).not.toMatch(/\bAda\b/);
+  });
+
+  it('keeps the file text (body and blocks) as written, with Ada', () => {
+    withCeoNameInBlocks(e.blocks, 'Max');
+    expect(e.body).toContain('Ada now');
+    expect(JSON.stringify(e.blocks)).toContain('Ask Ada');
   });
 });
 
@@ -205,5 +240,35 @@ describe('the What’s new popup', () => {
     const list = await screen.findByTestId('whats-new-list');
     expect(within(list).getAllByRole('listitem').length).toBe(entriesFor(me({ role: 'member' })).length);
     expect(puts).toHaveLength(0);
+  });
+});
+
+describe('entries about a hidden video', () => {
+  it('read the video of an entry from its front matter', () => {
+    expect(parseEntry('x', '---\ntitle: T\ndate: 2026-10-10\nvideo: getting-started\n---\nBody').video).toBe(
+      'getting-started',
+    );
+    expect(parseEntry('x', '---\ntitle: T\ndate: 2026-10-10\n---\nBody').video).toBeUndefined();
+    const aboutVideo = ENTRIES.filter((e) => e.video === 'getting-started').map((e) => e.id);
+    expect(aboutVideo.sort()).toEqual(['2026-10-10-tour-starts-with-video', '2026-10-10-training-video']);
+  });
+
+  it('are left out of the list on the Help page and of the popup while the video is hidden', async () => {
+    markOld('getting-started');
+    current = me({ role: 'member', seen: ENTRIES.map((e) => e.id) });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/help']}>
+          <Help />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByTestId('help-open-whats-new'));
+    const list = await screen.findByTestId('whats-new-list');
+    const all = entriesFor(me({ role: 'member' }));
+    expect(within(list).getAllByRole('listitem').length).toBe(all.filter((e) => !e.video).length);
+    expect(within(list).queryByTestId('whats-new-2026-10-10-training-video')).toBeNull();
+    expect(within(list).queryByTestId('whats-new-2026-10-10-tour-starts-with-video')).toBeNull();
   });
 });

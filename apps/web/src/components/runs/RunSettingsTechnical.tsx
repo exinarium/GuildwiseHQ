@@ -141,8 +141,8 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
         <p className="text-sm text-muted">
           For developers. Tell the DevOps engineer how to run this project. It reads this and the repository's
           BUILD.md the first time someone starts a branch, works out the steps and saves them as a plan for
-          the workstation. Later starts replay that plan with no DevOps run; changing these settings or
-          BUILD.md makes the plan stale and the DevOps engineer works it out again. Nothing is added to your
+          the computer. Later starts replay that plan with no DevOps run; changing these settings or BUILD.md
+          makes the plan stale and the DevOps engineer works it out again. Nothing is added to your
           repositories.
         </p>
         <TextArea
@@ -159,7 +159,7 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
           rows={2}
           value={guides}
           disabled={!canEdit}
-          hint="Absolute path(s) on the workstation, one per line, for example /home/you/src/sources/BUILD.md. When set, only these guides are given to the DevOps engineer; otherwise the runner finds BUILD.md in the repository and in the folders above the clones. The files are read when an environment starts and are not stored here."
+          hint="Absolute path(s) on the computer, one per line, for example /home/you/src/sources/BUILD.md. When set, only these guides are given to the DevOps engineer; otherwise the Guildwise app finds BUILD.md in the repository and in the folders above the clones. The files are read when an environment starts and are not stored here."
           data-testid="run-build-guides"
           onChange={(e) => setGuides(e.target.value)}
         />
@@ -213,7 +213,7 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
         {docker && (
           <Callout tone="warning">
             Docker (compose, docker run) gives the code root-equivalent access to this machine. With this on,
-            such steps run outside any sandbox.
+            such steps run outside the private space.
           </Callout>
         )}
 
@@ -287,7 +287,7 @@ export function RunSettingsTechnical({ projectId, canEdit }: { projectId: string
                   onChange={(e) => patchRow(r.key, { after: e.target.value })}
                 />
                 <TextInput
-                  label="Env file (absolute path on the workstation)"
+                  label="Env file (absolute path on the computer)"
                   value={r.envFile}
                   disabled={!canEdit}
                   placeholder="/home/you/.config/app/api.env"

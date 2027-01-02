@@ -1,4 +1,10 @@
-import { type EventOf, LEGACY_CODE_V6_KEY, normalizeProjectPath, scrubRemoteUrl } from '@aom/shared';
+import {
+  type EventOf,
+  LEGACY_CODE_V6_KEY,
+  normalizeProjectPath,
+  rangeChangeId,
+  scrubRemoteUrl,
+} from '@aom/shared';
 import { exec } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import type { Projector } from '../eventstore/types.ts';
@@ -19,10 +25,12 @@ const PROJECT_COLUMNS: Record<string, string> = {
 
 /**
  * Removes every row that belongs to a project, in foreign-key order (the `ProjectDeleted` projector). Owned by the
- * project: its cards and everything hanging off them, its threads, desk items, ledger entries, schedules, feed and
- * research rows, repositories, vault registration and members. Other rows that merely point at its cards are detached
- * (a parent/worktree reference, a DevOps request, a workstation hold, an intake mapping). Idempotent: a rebuild replays it after the events
- * that created the rows.
+ * project: its cards and everything hanging off them (sub-workflow links included), its threads, desk items, ledger
+ * entries, consultations with their answerers, turns and refusals (the one case where a consultation is deleted),
+ * schedules, feed and research rows, its merge-check queue, graphs, repositories, vault registration and members. Other rows that merely
+ * point at its cards, Desk items or consultations are detached (a parent/worktree reference, a DevOps request, a
+ * workstation hold, an intake mapping, a ledger entry's source Desk item, a consultation of another project).
+ * Idempotent: a rebuild replays it after the events that created the rows.
  */
 export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void> {
   const P = [projectId];
@@ -48,12 +56,40 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
       WHERE project_id=$1 OR card_id IN (${cards})`,
     P,
   );
+  // Consultations (migrations 3070, 3072): the project's own go with their answerers, turns and refusals; one of
+  // another project (or of none) only loses its pointers into this project, nested ones included.
+  const consults = 'SELECT id FROM consultations WHERE project_id=$1';
+  await exec(tx, `UPDATE consultations SET parent_id = NULL WHERE parent_id IN (${consults})`, P);
+  for (const [col, doomed] of [
+    ['card_id', cards],
+    ['asker_card_id', cards],
+    ['desk_item_id', desk],
+    ['escalated_desk_item_id', desk],
+  ] as const) {
+    await exec(
+      tx,
+      `UPDATE consultations SET ${col} = NULL
+        WHERE ${col} IN (${doomed}) AND project_id IS DISTINCT FROM $1::uuid`,
+      P,
+    );
+  }
+  for (const t of ['consultation_answerers', 'consultation_turns', 'consultation_refusals'])
+    await exec(tx, `DELETE FROM ${t} WHERE consultation_id IN (${consults})`, P);
+  await exec(tx, 'DELETE FROM consultations WHERE project_id=$1', P);
   // Run environments and plans of the project (migrations 1890, 1900).
   await exec(tx, 'DELETE FROM backlog_items WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM backlog_item_cards WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_environments WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_plans WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM post_merge_suite_bugs WHERE project_id=$1', P);
+  // The merge-check queue of the project (migration 3071; no foreign keys).
+  for (const t of [
+    'merge_check_entries',
+    'merge_check_batches',
+    'merge_check_base_results',
+    'merge_check_lanes',
+  ])
+    await exec(tx, `DELETE FROM ${t} WHERE project_id=$1`, P);
   await exec(tx, 'DELETE FROM setup_proposals WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM run_plan_consents WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM delivery_setup_drafts WHERE project_id=$1', P);
@@ -63,11 +99,14 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(tx, 'DELETE FROM deploy_ops WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM deploy_target_moves WHERE project_id=$1', P);
   await exec(tx, 'UPDATE intakes SET mapped_project_id = NULL WHERE mapped_project_id=$1', P);
+  // A ledger entry the project does not own (`IS NOT TRUE`: an organization entry has no card, and NULL IN (...) is
+  // NULL) keeps its row and loses only its links into the project.
+  const notOwnedLedger = `(project_id IS NOT DISTINCT FROM $1::uuid OR card_id IN (${cards})) IS NOT TRUE`;
   await exec(
     tx,
     `UPDATE ledger_entries SET superseded_by = NULL
       WHERE superseded_by IN (SELECT id FROM ledger_entries WHERE project_id=$1 OR card_id IN (${cards}))
-        AND NOT (project_id IS NOT DISTINCT FROM $1::uuid OR card_id IN (${cards}))`,
+        AND ${notOwnedLedger}`,
     P,
   );
   // Phases, their follow-ups, deploy targets and the BA tasks (the follow-ups' DevOps requests belong to workstations).
@@ -88,6 +127,21 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(
     tx,
     `DELETE FROM card_dependencies WHERE card_id IN (${cards}) OR depends_on_card_id IN (${cards})`,
+    P,
+  );
+  await exec(
+    tx,
+    `DELETE FROM dependency_decisions
+      WHERE card_id IN (${cards}) OR cancelled_card_id IN (${cards}) OR via_card_id IN (${cards})
+         OR replacement_card_id IN (${cards})`,
+    P,
+  );
+  // A sub-workflow run links two cards (possibly of two projects) and has no nullable key: the link goes when either
+  // side does (archiving the project already ended its children and released their parents).
+  await exec(
+    tx,
+    `DELETE FROM subworkflow_runs
+      WHERE parent_card_id IN (${cards}) OR child_card_id IN (${cards}) OR child_project_id=$1`,
     P,
   );
   await exec(tx, `DELETE FROM card_blockers WHERE card_id IN (${cards}) OR desk_item_id IN (${desk})`, P);
@@ -117,11 +171,15 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
   await exec(tx, `DELETE FROM chat_archives WHERE thread_id IN (${threads})`, P);
   await exec(tx, `DELETE FROM chat_reads WHERE thread_id IN (${threads})`, P);
   await exec(tx, `DELETE FROM threads WHERE id IN (${threads})`, P);
+  // An entry of another project (or of the organization) recorded from one of this project's Desk items stays,
+  // without the link; the project's own entries go.
   await exec(
     tx,
-    `DELETE FROM ledger_entries WHERE project_id=$1 OR card_id IN (${cards}) OR source_desk_item_id IN (${desk})`,
+    `UPDATE ledger_entries SET source_desk_item_id = NULL
+      WHERE source_desk_item_id IN (${desk}) AND ${notOwnedLedger}`,
     P,
   );
+  await exec(tx, `DELETE FROM ledger_entries WHERE project_id=$1 OR card_id IN (${cards})`, P);
   await exec(tx, `DELETE FROM desk_items WHERE id IN (${desk})`, P);
   // Journeys of the project, in foreign-key order (step runs point at its cards).
   const instances = 'SELECT id FROM journey_instances WHERE project_id=$1';
@@ -191,6 +249,7 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
     'release_ships',
     'release_proposals',
     'schedules',
+    'project_graphs',
   ]) {
     await exec(tx, `DELETE FROM ${t} WHERE project_id=$1`, P);
   }
@@ -205,6 +264,7 @@ export async function deleteProjectRows(tx: Tx, projectId: string): Promise<void
     P,
   );
   await exec(tx, 'DELETE FROM repo_pr_requests WHERE project_id=$1', P);
+  await exec(tx, 'DELETE FROM repo_moves WHERE project_id=$1', P);
   await exec(tx, 'DELETE FROM project_repos WHERE project_id=$1', P);
   await exec(
     tx,
@@ -400,9 +460,40 @@ export const projectProjectors: Record<string, Projector> = {
       [p.projectId, p.decisionsProjectOnly ?? null, p.testWithoutEnvironment ?? null],
     );
   },
+  ProjectRegressionScopeSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectRegressionScopeSet'>).payload;
+    await exec(
+      tx,
+      `UPDATE projects SET regression_scope=$2::jsonb, regression_scope_changed_by=$3, regression_scope_changed_at=$4
+        WHERE id=$1`,
+      [p.projectId, JSON.stringify(p.scope), p.by, e.createdAt],
+    );
+  },
+  RegressionCatalogListed: async (tx, e) => {
+    const p = (e.event as EventOf<'RegressionCatalogListed'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO regression_catalogs (project_id, repo_id, commit, source, areas, listed_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6)
+       ON CONFLICT (project_id, repo_id) DO UPDATE SET commit=EXCLUDED.commit, source=EXCLUDED.source,
+         areas=EXCLUDED.areas, listed_at=EXCLUDED.listed_at`,
+      [
+        p.projectId,
+        p.repoId,
+        p.catalog.commit,
+        p.catalog.source,
+        JSON.stringify({ areas: p.catalog.areas, warnings: p.catalog.warnings ?? [] }),
+        p.catalog.listedAt,
+      ],
+    );
+  },
   ProjectFullSuiteSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectFullSuiteSet'>).payload;
     await exec(tx, 'UPDATE projects SET full_suite_after_finalize=$2 WHERE id=$1', [p.projectId, p.enabled]);
+  },
+  ProjectMergeCheckSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectMergeCheckSet'>).payload;
+    await exec(tx, 'UPDATE projects SET merge_check_enabled=$2 WHERE id=$1', [p.projectId, p.enabled]);
   },
   ProjectPostMergeUnitsSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectPostMergeUnitsSet'>).payload;
@@ -478,6 +569,20 @@ export const projectProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'ProjectSecondReviewerSet'>).payload;
     await exec(tx, 'UPDATE projects SET pr_review_second_reviewer=$2 WHERE id=$1', [p.projectId, p.enabled]);
   },
+  ProjectRepoPrReviewSettingsSet: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectRepoPrReviewSettingsSet'>).payload;
+    // the first time the pull request or merge trigger is on, pick-up starts from now: older pull requests are not reviewed
+    const triggers = (p.settings as { triggers?: { pullRequest?: unknown; merge?: unknown } } | null)
+      ?.triggers;
+    const on = triggers?.pullRequest === true || triggers?.merge === true;
+    await exec(
+      tx,
+      `UPDATE project_repos SET pr_review_settings=$3::jsonb,
+              pr_review_since = CASE WHEN $4 THEN COALESCE(pr_review_since, $5) ELSE NULL END
+        WHERE id=$2 AND project_id=$1`,
+      [p.projectId, p.repoId, p.settings === null ? null : JSON.stringify(p.settings), on, e.createdAt],
+    );
+  },
   ProjectPrReviewCapSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectPrReviewCapSet'>).payload;
     await exec(tx, 'UPDATE projects SET pr_review_daily_cap=$2 WHERE id=$1', [p.projectId, p.cap]);
@@ -518,13 +623,13 @@ export const projectProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'ProjectRepoAdded'>).payload;
     await exec(
       tx,
-      `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, forge_kind, project_path, access_method, main_branch)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      `INSERT INTO project_repos (id, project_id, name, remote_url, remote_url_normalized, working_branch, forge_kind, project_path, access_method, main_branch, local_workstation_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (project_id, remote_url_normalized) DO UPDATE
          SET removed_at = NULL, name = EXCLUDED.name, remote_url = EXCLUDED.remote_url,
              working_branch = EXCLUDED.working_branch, forge_kind = EXCLUDED.forge_kind,
              project_path = EXCLUDED.project_path, access_method = EXCLUDED.access_method,
-             main_branch = EXCLUDED.main_branch`,
+             main_branch = EXCLUDED.main_branch, local_workstation_id = EXCLUDED.local_workstation_id`,
       [
         p.repoId,
         p.projectId,
@@ -536,6 +641,7 @@ export const projectProjectors: Record<string, Projector> = {
         normalizeProjectPath(p.projectPath),
         p.accessMethod ?? null,
         p.mainBranch ?? null,
+        p.localWorkstationId ?? null,
       ],
     );
   },
@@ -573,6 +679,30 @@ export const projectProjectors: Record<string, Projector> = {
         e.createdAt,
         p.state,
         p.changedLines ?? null,
+      ],
+    );
+  },
+  PrReviewRangeRecorded: async (tx, e) => {
+    const p = (e.event as EventOf<'PrReviewRangeRecorded'>).payload;
+    await exec(
+      tx,
+      `INSERT INTO pr_reviews (id, project_id, project_repo_id, change_id, url, title, author, head_branch, base_branch,
+                               opened_at, recorded_at, review_state, changed_lines, subject_kind, range_base_sha,
+                               range_head_sha)
+       VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,$7,$8,$9,'not_reviewed',NULL,'commit_range',$10,$11)
+       ON CONFLICT (project_repo_id, change_id) DO NOTHING`,
+      [
+        p.prReviewId,
+        p.projectId,
+        p.repoId,
+        rangeChangeId(p.branch, p.headSha),
+        p.url,
+        p.title,
+        p.branch,
+        p.at,
+        e.createdAt,
+        p.baseSha,
+        p.headSha,
       ],
     );
   },

@@ -162,7 +162,7 @@ describe('what the workstation offers', () => {
     const rep = runtimes([OPENAI]);
     expect(runtimeProblem(rep, { runtime: 'direct-model', model: 'openai:gpt-5' })).toBeNull();
     expect(runtimeProblem(rep, { runtime: 'direct-model', model: 'google:gemini-2.5-pro' })).toContain(
-      'Google Gemini is not set up on this workstation',
+      'Google Gemini is not set up on this computer',
     );
     expect(runtimeProblem(rep, { runtime: 'direct-model', model: 'openai:gpt-9' })).toContain(
       'does not offer the model',
@@ -402,7 +402,7 @@ describe('session turns on direct models', () => {
     });
     expect(res.status).toBe(409);
     expect(JSON.stringify(res.body)).toContain('runtime_unavailable');
-    expect(JSON.stringify(res.body)).toContain('Google Gemini is not set up on this workstation');
+    expect(JSON.stringify(res.body)).toContain('Google Gemini is not set up on this computer');
     const bad = await raw('POST', `/api/sessions/${s.threadId}/turns`, {
       participantId: pid,
       message: 'hi',
@@ -445,7 +445,7 @@ describe('session turns on direct models', () => {
     );
     const row = (await q('SELECT error FROM session_turns WHERE id=$1', [waiting.turn.id]))[0];
     expect(row.error).toContain('runtime_unavailable');
-    expect(row.error).toContain('OpenAI is not set up on this workstation');
+    expect(row.error).toContain('OpenAI is not set up on this computer');
     await report([OPENAI, GEMINI]);
   });
 
@@ -606,7 +606,7 @@ describe('a boardroom on mixed providers', () => {
       10_000,
     );
     const sys = (await owner('GET', `/api/threads/${st.threadId}/messages`)).messages as any[];
-    expect(sys.some((m) => m.kind === 'system' && /not set up on this workstation/.test(m.body))).toBe(true);
+    expect(sys.some((m) => m.kind === 'system' && /not set up on this computer/.test(m.body))).toBe(true);
     await report([OPENAI, GEMINI]);
   });
 });

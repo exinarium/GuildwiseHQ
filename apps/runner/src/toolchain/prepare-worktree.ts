@@ -22,6 +22,9 @@ export const SUBMODULES_NOT_PREPARED =
 
 /** The whole preparation of one new worktree may take this long; what is left over is reported as not prepared. */
 export const PREPARE_BUDGET_MS = 5 * 60_000;
+/** The build of a worktree for E2E may take this long (its own limit, apart from the install budget). */
+export const BUILD_BUDGET_MS = 15 * 60_000;
+const BUILD_TAIL = 1500;
 const MAX_STEPS = 20;
 
 export interface PrepStep {
@@ -67,6 +70,10 @@ export interface PrepareWorktreeInput {
    * dependencies are installed after the project folder's, the same way. Each step's name gets the folder as a prefix.
    */
   extraDirs?: string[];
+  /** Run the project's dependency installs (default true). False: only the build (the dependencies are current). */
+  installs?: boolean;
+  /** Build after the installs, in the project folder, same launcher, its own time limit (`steps`: test hook). */
+  build?: { budgetMs: number; steps?: (dir: string) => DepStep[] };
 }
 
 /**
@@ -92,6 +99,13 @@ function defaultStacks(dir: string, platform: Platform): Array<{ id: string; ste
   }));
 }
 
+/** The project's build steps (the root build script of the detected stacks), in the stack table's order. */
+export function defaultBuildSteps(dir: string, platform: Platform): DepStep[] {
+  return detectStacks(viewOf(dir, platform)).flatMap(
+    (d) => STACKS.find((s) => s.id === d.id)?.build?.(d, platform) ?? [],
+  );
+}
+
 /**
  * Dependency steps whose output does not land in the worktree or a shared cache: inside the run-step sandbox they write to
  * its private home, which is removed after the step (bundler's user gem dir, cargo's unshared `CARGO_HOME`). They are
@@ -108,7 +122,7 @@ const tail = (text: string, n = 400): string => {
 };
 
 /** Changed and new paths in the worktree (`git status`), submodule contents left out. */
-async function changedPaths(dir: string): Promise<Array<{ path: string; untracked: boolean }>> {
+export async function changedPaths(dir: string): Promise<Array<{ path: string; untracked: boolean }>> {
   const r = await git(dir, ['status', '--porcelain=v1', '-z', '--ignore-submodules=dirty']);
   if (r.exitCode !== 0) return [];
   const out: Array<{ path: string; untracked: boolean }> = [];
@@ -170,8 +184,8 @@ export async function prepareWorktree(i: PrepareWorktreeInput): Promise<PrepResu
       });
       return finish();
     }
-    await installIn(dir, '');
-    for (const extra of i.extraDirs ?? []) {
+    if (i.installs !== false) await installIn(dir, '');
+    for (const extra of i.installs === false ? [] : (i.extraDirs ?? [])) {
       let rel = '';
       try {
         rel = normalizeProjectPath(extra) ?? '';
@@ -185,7 +199,24 @@ export async function prepareWorktree(i: PrepareWorktreeInput): Promise<PrepResu
       await installIn(join(i.worktree, rel), `${rel}: `);
     }
 
-    // 3. Leave the tree as git had it: restore what an install changed, remove what it added outside .gitignore.
+    // 3. The build, after the installs (not after a failed one), with its own time limit.
+    if (i.build && !steps.some((x) => x.status === 'failed')) {
+      let built: DepStep[] = [];
+      try {
+        built = (i.build.steps ?? ((d: string) => defaultBuildSteps(d, i.platform)))(dir);
+      } catch (err) {
+        add({
+          name: 'build',
+          status: 'failed',
+          detail: `detecting the build failed: ${errText(err)}`,
+          ms: 0,
+        });
+      }
+      for (const step of built)
+        if (!(await runStep(step, dir, i.build.budgetMs, i.build.budgetMs, true))) break;
+    }
+
+    // 4. Leave the tree as git had it: restore what an install changed, remove what it added outside .gitignore.
     const changed = (await changedPaths(i.worktree)).filter((c) => !before.has(c.path));
     if (changed.length) {
       const t = now();
@@ -230,74 +261,75 @@ export async function prepareWorktree(i: PrepareWorktreeInput): Promise<PrepResu
     for (const stack of stacks) {
       for (const step0 of stack.steps) {
         const step = prefix ? { ...step0, name: `${prefix}${step0.name}` } : step0;
-        const t = now();
-        const argv = [depCommand(step, dir), ...step.args];
-        if (i.signal?.aborted) {
-          add({ name: step.name, status: 'skipped', detail: 'the shift was stopped', ms: 0 });
-          break;
-        }
-        if (!i.launch) {
-          add({ name: step.name, status: 'skipped', detail: 'no sandboxed launcher on this runner', ms: 0 });
-          break;
-        }
-        if (OUTPUT_OUTSIDE_WORKTREE.has(step.cmd)) {
-          add({
-            name: step.name,
-            status: 'skipped',
-            detail: 'not run: its output would not be kept in the worktree',
-            ms: 0,
-          });
-          break;
-        }
-        const remaining = left();
-        if (remaining <= 0) {
-          add({
-            name: step.name,
-            status: 'failed',
-            detail: `not run: over the ${minutes(budget)} budget`,
-            ms: 0,
-          });
-          break;
-        }
-        let l: CheckLaunch;
-        try {
-          l = await i.launch(argv, `prep-${step.name}`);
-        } catch {
-          // No run-step sandbox here (no bubblewrap, macOS, Windows): like no launcher, not a failure of the card.
-          add({
-            name: step.name,
-            status: 'skipped',
-            detail: 'no run-step sandbox on this workstation, so it was not run',
-            ms: now() - t,
-          });
-          break;
-        }
-        try {
-          const c = await capture(
-            withExtraEnv(l, {
-              ...IN_PROJECT_ENV,
-              ...(i.trustLockfile === false ? {} : TRUST_LOCKFILE_ENV),
-            }),
-            dir,
-            remaining,
-            i.signal,
-            i.spawnImpl ?? nodeSpawn,
-          );
-          const fail = (detail: string) => add({ name: step.name, status: 'failed', detail, ms: now() - t });
-          if (c.aborted) fail('stopped: the shift ended');
-          else if (c.spawnError !== undefined) fail(`could not start: ${c.spawnError}`);
-          else if (c.timedOut) fail(`timed out: over the ${minutes(budget)} budget`);
-          else if (c.exitCode !== 0)
-            fail(
-              offlineInstallProblem(c.output) ??
-                `exit ${c.exitCode ?? '?'}: ${tail(c.output) || 'no output'}`,
-            );
-          else add({ name: step.name, status: 'done', ms: now() - t });
-          if (c.exitCode !== 0) break; // later steps of this stack depend on this one
-        } finally {
-          if (l.tmp) rmSync(l.tmp, { recursive: true, force: true });
-        }
+        if (!(await runStep(step, dir, left(), budget, false))) break; // later steps of this stack depend on this one
       }
+    }
+  }
+
+  /**
+   * One step (an install or the build) in the run-step sandbox: the launcher, capture, abort, the temp folder's removal and
+   * the failure detail are the same for both. `remaining` is the time this step may take, `limit` the limit it names.
+   * Returns true when the step is done (the next one may run).
+   */
+  async function runStep(
+    step: DepStep,
+    dir: string,
+    remaining: number,
+    limit: number,
+    isBuild: boolean,
+  ): Promise<boolean> {
+    const t = now();
+    const argv = [depCommand(step, dir), ...step.args];
+    const skip = (detail: string, ms = 0): false => {
+      add({ name: step.name, status: 'skipped', detail, ms });
+      return false;
+    };
+    if (i.signal?.aborted) return skip('the shift was stopped');
+    if (!i.launch) return skip('no sandboxed launcher on this runner');
+    if (OUTPUT_OUTSIDE_WORKTREE.has(step.cmd))
+      return skip('not run: its output would not be kept in the worktree');
+    if (remaining <= 0) {
+      add({ name: step.name, status: 'failed', detail: `not run: over the ${minutes(limit)} budget`, ms: 0 });
+      return false;
+    }
+    let l: CheckLaunch;
+    try {
+      l = await i.launch(argv, `prep-${step.name}`);
+    } catch {
+      // No run-step sandbox here (no bubblewrap, macOS, Windows): like no launcher, not a failure of the card.
+      return skip('no run-step sandbox on this workstation, so it was not run', now() - t);
+    }
+    try {
+      const c = await capture(
+        withExtraEnv(l, {
+          ...IN_PROJECT_ENV,
+          ...(i.trustLockfile === false ? {} : TRUST_LOCKFILE_ENV),
+        }),
+        dir,
+        remaining,
+        i.signal,
+        i.spawnImpl ?? nodeSpawn,
+      );
+      const fail = (detail: string) => add({ name: step.name, status: 'failed', detail, ms: now() - t });
+      if (c.aborted) fail('stopped: the shift ended');
+      else if (c.spawnError !== undefined) fail(`could not start: ${c.spawnError}`);
+      else if (c.timedOut)
+        fail(
+          isBuild
+            ? `timed out: over the ${minutes(limit)} limit`
+            : `timed out: over the ${minutes(limit)} budget`,
+        );
+      else if (c.exitCode !== 0)
+        fail(
+          isBuild
+            ? `\`${step.cmd} ${step.args.join(' ')}\` exit ${c.exitCode ?? '?'}: ${tail(c.output, BUILD_TAIL) || 'no output'}`
+            : (offlineInstallProblem(c.output) ??
+                `exit ${c.exitCode ?? '?'}: ${tail(c.output) || 'no output'}`),
+        );
+      else add({ name: step.name, status: 'done', ms: now() - t });
+      return c.exitCode === 0 && !c.aborted && c.spawnError === undefined && !c.timedOut;
+    } finally {
+      if (l.tmp) rmSync(l.tmp, { recursive: true, force: true });
     }
   }
 }
@@ -348,7 +380,14 @@ function workspacePatterns(worktree: string): string[] {
 }
 
 /** A manifest of a stack whose install belongs in the folder itself. */
-const MANIFESTS = ['package.json', 'pyproject.toml', 'requirements.txt', 'go.mod', 'Gemfile', 'Cargo.toml'];
+export const MANIFESTS = [
+  'package.json',
+  'pyproject.toml',
+  'requirements.txt',
+  'go.mod',
+  'Gemfile',
+  'Cargo.toml',
+];
 
 /**
  * The filled submodule folders that need their own dependency install: those holding a manifest of their own that the

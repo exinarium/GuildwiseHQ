@@ -43,7 +43,7 @@ export class OutboundDelivery {
   async run(p: DeliverySendPayload): Promise<DeliverySendResult> {
     const started = Date.now();
     const result = await this.dispatch(p).catch(
-      (): DeliverySendResult => ({ ok: false, error: 'the workstation could not send', retryable: true }),
+      (): DeliverySendResult => ({ ok: false, error: 'the computer could not send', retryable: true }),
     );
     // Channel, run, status and duration only.
     this.deps.log?.(
@@ -55,8 +55,7 @@ export class OutboundDelivery {
   private async dispatch(p: DeliverySendPayload): Promise<DeliverySendResult> {
     if (p.channel === 'whatsapp') {
       const acct = whatsappStore(this.deps.secretsDir, this.deps.keyOf).load()?.accounts[p.instance];
-      if (!acct)
-        return { ok: false, error: 'WhatsApp is not connected on this workstation', retryable: false };
+      if (!acct) return { ok: false, error: 'WhatsApp is not connected on this computer', retryable: false };
       if (!p.whatsapp) return { ok: false, error: 'the command has no WhatsApp message', retryable: false };
       return sendWhatsapp(
         { phoneNumberId: p.instance, accessToken: acct.accessToken },
@@ -66,8 +65,7 @@ export class OutboundDelivery {
     }
     const sa: ServiceAccount | undefined = sheetsStore(this.deps.secretsDir, this.deps.keyOf).load()
       ?.accounts[p.instance];
-    if (!sa)
-      return { ok: false, error: 'Google Sheets is not connected on this workstation', retryable: false };
+    if (!sa) return { ok: false, error: 'Google Sheets is not connected on this computer', retryable: false };
     if (!p.sheet) return { ok: false, error: 'the command has no row', retryable: false };
     return appendSheetRow(sa, p.sheet, this.deps.fetch, this.deps.now);
   }

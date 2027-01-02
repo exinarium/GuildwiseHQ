@@ -98,7 +98,7 @@ export function devopsRoutes(ctx: Ctx) {
         requireStepUp(ctx, s);
         await patchDevOpsAccess(ctx, s.user, req.params.id, req.body);
         const [w] = await workstationDtos(ctx, 'w.id = $1 AND w.user_id = $2', [req.params.id, s.user.id]);
-        if (!w) throw notFound('workstation not found');
+        if (!w) throw notFound('computer not found');
         return w;
       },
     );
@@ -130,7 +130,7 @@ export function devopsRoutes(ctx: Ctx) {
         const s = await requireUser(ctx, req);
         await setHygieneInterval(ctx, s.user, req.params.id, req.body.intervalHours);
         const [w] = await workstationDtos(ctx, 'w.id = $1 AND w.user_id = $2', [req.params.id, s.user.id]);
-        if (!w) throw notFound('workstation not found');
+        if (!w) throw notFound('computer not found');
         return w;
       },
     );

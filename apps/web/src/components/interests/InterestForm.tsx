@@ -134,7 +134,7 @@ export function InterestForm({
             data-testid="interest-manual"
             onChange={(e) => set('manual', e.target.checked)}
           />
-          Only when I press Run now
+          Only when I press Run scan
         </label>
         {!v.manual && (
           <>

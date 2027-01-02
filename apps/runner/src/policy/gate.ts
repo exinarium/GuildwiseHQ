@@ -12,7 +12,7 @@ import {
   redactUrlPassword,
 } from '@aom/shared';
 import { canonicalJson, deployPinHashes, sha256Hex } from './deploy-pin.ts';
-import { localCommand, runnerCli } from './local-command.ts';
+import { cliHint, localCommand, runnerCli } from './local-command.ts';
 import { type Policy, pinsCommitFor } from './schema.ts';
 import {
   beyondKind,
@@ -80,8 +80,8 @@ export function withBeyond(policy: Policy, d: GateDecision, extra: string[] = []
   if (!lines.length) return rest;
   return {
     ...rest,
-    summary: `${rest.summary} (beyond Standard: ${lines[0]})`.slice(0, 300),
-    detail: `${rest.detail}\n\nBeyond the Standard trust profile on this computer:\n${lines.map((l) => `  - ${l}`).join('\n')}`,
+    summary: `${rest.summary} (beyond Balanced: ${lines[0]})`.slice(0, 300),
+    detail: `${rest.detail}\n\nBeyond Balanced on this computer:\n${lines.map((l) => `  - ${l}`).join('\n')}`,
   };
 }
 
@@ -93,9 +93,11 @@ export const ALWAYS_HELD: Readonly<Record<string, string>> = {
   'provider.key.reseal': 'provider.reseal',
   // the private-endpoint allow-list widens where provider keys and webhooks may go (R18-L): local only
   'provider.endpoints.set': 'provider.endpoints',
+  // A6: the server proposes a change of the safety settings; only the approval passkey of this computer approves it
+  'safety.request': 'safety.change',
 };
 
-export const SETUP_PENDING_NOTE = 'setup pending: run `guildwise-runner setup` on the workstation first';
+export const SETUP_PENDING_NOTE = `setup pending: run \`${cliHint('setup')}\` on this computer first`;
 
 /** "Setup pending" [R20, Q13]: until a local `setup`, unsandboxed paths are held even when a pin or autoSign would run them. */
 export const setupPending = (p: Policy): boolean => !p.setupDone;
@@ -175,10 +177,18 @@ export function heldTarget(command: string, payload: Record<string, unknown>): s
       : `no vaults (stop syncing every vault)${resume}`;
   }
   if (command === 'provider.key.reseal')
-    return `the ${str(payload.provider) ?? 'provider'} key of organization ${str(payload.orgId) ?? '?'}${str(payload.targetKeyId) ? ` to runner key ${str(payload.targetKeyId)}` : ''}`;
+    return `the ${str(payload.provider) ?? 'provider'} key of organization ${str(payload.orgId) ?? '?'}${str(payload.targetKeyId) ? ` to the Guildwise app's key ${str(payload.targetKeyId)}` : ''}`;
   if (command === 'provider.endpoints.set') {
     const n = Array.isArray(payload.endpoints) ? payload.endpoints.length : 0;
     return `${n} private endpoint${n === 1 ? '' : 's'}`;
+  }
+  if (command === 'safety.request') {
+    const ch = payload.change as
+      | { kind?: string; preset?: string; set?: Record<string, unknown> }
+      | undefined;
+    return ch?.kind === 'preset'
+      ? `the choice ${ch.preset === 'balanced' ? 'Balanced' : 'Strict'}`
+      : `${Object.keys(ch?.set ?? {}).length} settings`;
   }
   if (command === 'env.secret.set')
     return `secret ${str(payload.name) ?? '?'} of environment target ${str(payload.targetId) ?? '?'}`;
@@ -205,7 +215,7 @@ export function gateDeploy(policy: Policy, payload: unknown): GateDecision {
   if (!parsed.success) return { action: 'refuse', reason: 'malformed deploy.exec payload' };
   const p = parsed.data;
   if (policy.deploy === 'off')
-    return { action: 'refuse', reason: 'deploys are off on this workstation (policy.json deploy: "off")' };
+    return { action: 'refuse', reason: 'deploys are off on this computer (policy.json deploy: "off")' };
   const hashes = deployPinHashes(p);
   // Per deploy target: a listed target's pin also binds the commit; an unlisted one redeploys any commit. The target id
   // is compared case-insensitively (pinsCommitFor); the pin hashes keep it as received.
@@ -236,7 +246,7 @@ export function gateReleaseSign(policy: Policy, payload: unknown): GateDecision 
   if (!key)
     return {
       action: 'refuse',
-      reason: `this workstation holds no signing key ${p.keyId} (guildwise-runner signing add-key --key-id ${p.keyId} --key-file <path>)`,
+      reason: `this computer holds no signing key ${p.keyId} (${cliHint(`signing add-key --key-id ${p.keyId} --key-file <path>`)})`,
     };
   if (key.autoSign && !setupPending(policy)) return { action: 'run' };
   return {
@@ -359,8 +369,8 @@ export function gateEnvEnsure(
       .filter((x) => !inCodeFolder(x, roots))
       .map((x) =>
         roots.length
-          ? `write to ${x} is outside the runner code folder (${roots.join(', ')})`
-          : `write to ${x}: this computer has no runner code folder`,
+          ? `write to ${x} is outside the Guildwise app's code folder (${roots.join(', ')})`
+          : `write to ${x}: this computer has no code folder for the Guildwise app`,
       );
     const overCeiling = p.access.allowedPaths.filter(
       (x) =>
@@ -371,7 +381,7 @@ export function gateEnvEnsure(
     if (overCeiling.length)
       return {
         action: 'refuse',
-        reason: `the folder ${overCeiling[0]} is inside the Standard profile but beyond the most this computer gives DevOps (Approvals on this computer > folders DevOps may be given): nothing ran`,
+        reason: `the folder ${overCeiling[0]} is covered by Balanced but beyond the most this computer gives DevOps (Approvals on this computer > folders DevOps may be given): nothing ran`,
       };
     if (outside.length) return envEnsureHold(policy, p, outside);
     // A12.4: the dependency installs of the repositories accepted at setup run inside the same tools-only run
@@ -402,8 +412,8 @@ export function outsidePaths(
     .map((x) => ({
       path: x,
       line: codeRoots.length
-        ? `write to ${x} is outside the runner code folder (${codeRoots.join(', ')})`
-        : `write to ${x}: this computer has no runner code folder`,
+        ? `write to ${x} is outside the Guildwise app's code folder (${codeRoots.join(', ')})`
+        : `write to ${x}: this computer has no code folder for the Guildwise app`,
     }));
 }
 
@@ -432,7 +442,7 @@ export function heldEnvEnsure(
       const repo = policy.dependencyInstallRepos ? depRepoOf?.(x) : undefined;
       return repo
         ? depsBeyond(repo)
-        : `${x} is a dependency install or a tool without a checksum: not part of the Standard profile`;
+        : `${x} is a dependency install or a tool without a checksum: not covered by Balanced`;
     }),
   );
 }
@@ -506,16 +516,16 @@ export function gateReleasePrepare(
     action: 'hold',
     kind: 'release.prepare',
     summary:
-      `package ${p.projectName} ${p.version} for ${p.targetName}: runs ${remote ?? p.repoId} scripts/package-runner.sh outside the sandbox`.slice(
+      `package ${p.projectName} ${p.version} for ${p.targetName}: runs ${remote ?? p.repoId} scripts/package-runner.sh outside the private space`.slice(
         0,
         300,
       ),
     detail: [
-      'release packaging (R30): runs repository code OUTSIDE the sandbox, as you',
+      'release packaging (R30): runs repository code OUTSIDE the private space, as you',
       line('project', p.projectName),
       line('target', `${p.targetName} (${p.targetId})`),
       line('version', p.version),
-      line('repository', remote ?? `${p.repoId} (no known clone on this workstation: the run will refuse)`),
+      line('repository', remote ?? `${p.repoId} (no known clone on this computer: the run will refuse)`),
       line('commit', p.commit),
       line(
         'runs',
@@ -525,7 +535,7 @@ export function gateReleasePrepare(
       line('key id', p.keyId),
       line('public key', p.publicKey),
       '',
-      `Approving runs scripts/package-runner.sh of commit ${p.commit} of ${remote ?? 'that repository'} on this workstation, outside the sandbox (it builds the runner: pnpm, npm). Approve only a release you trust.`,
+      `Approving runs scripts/package-runner.sh of commit ${p.commit} of ${remote ?? 'that repository'} on this computer, outside the private space (it builds the Guildwise app: pnpm, npm). Approve only a release you trust.`,
     ].join('\n'),
     commandHash: commandHashOf('release.prepare', p),
     ...(setupPending(policy) ? { note: SETUP_PENDING_NOTE } : {}),
@@ -575,7 +585,9 @@ function gateCommandBase(
             0,
             300,
           )
-        : `${command} for ${heldTarget(command, payload)}`.slice(0, 300),
+        : command === 'safety.request'
+          ? `Change the safety settings of this computer: ${heldTarget(command, payload)}`.slice(0, 300)
+          : `${command} for ${heldTarget(command, payload)}`.slice(0, 300),
     detail: command === 'recipe.write' ? describeRecipeWrite(payload) : describeGeneric(command, payload),
     commandHash: commandHashOf(command, payload),
     ...(setupPending(policy) ? { note: SETUP_PENDING_NOTE } : {}),
@@ -677,7 +689,7 @@ export function gateDevopsShift(
     return {
       action: 'refuse',
       // card 22: where the missing switch lives, with the exact command (the runner user's CLI, as the Desk step shows it)
-      reason: `DevOps is not granted to this agent on this workstation. The grant is ${grantPlace(command, s.orgId)}`,
+      reason: `DevOps is not granted to this agent on this computer. The grant is ${grantPlace(command, s.orgId)}`,
       blocked: { cause: 'grant', missing: 'the DevOps grant for this organisation', command },
     };
   }
@@ -691,7 +703,7 @@ export function gateDevopsShift(
       300,
     ),
     detail: [
-      'DevOps task (runs outside the sandbox)',
+      'DevOps task (runs outside the private space)',
       line('organization', s.orgId),
       line('agent', `${s.agentName ?? ''} ${s.agentId}`.trim()),
       line('shift', s.shiftId),
@@ -706,7 +718,7 @@ export function gateDevopsShift(
                 'docker',
                 a.allowDocker
                   ? s.docker === 'proxy'
-                    ? "yes, through the runner's Docker gatekeeper"
+                    ? "yes, through the Guildwise app's Docker gatekeeper"
                     : 'yes (allowed locally)'
                   : s.access.allowDocker
                     ? 'asked, NOT allowed here'
@@ -727,7 +739,7 @@ export function gateDevopsShift(
       ...(s.request ? ['', 'request (as received, untrusted):', s.request] : []),
       '',
       policy.devopsRequests === 'ask'
-        ? 'DevOps tasks wait for a local yes (policy.json devopsRequests: "ask"). `guildwise-runner devops requests auto` opts out.'
+        ? `DevOps tasks wait for a local yes (policy.json devopsRequests: "ask"). \`${cliHint('devops requests auto')}\` opts out.`
         : '',
     ]
       .filter((l) => l !== '')
@@ -759,7 +771,7 @@ export function gateHygiene(
       line('shift', s.shiftId),
       line('repositories', s.repos.join(', ')),
       '',
-      'Tick "Tidy the code folders every day" on Approvals on this computer (or `guildwise-runner setup --hygiene run`) to stop asking.',
+      `Tick "Tidy the code folders every day" on Approvals on this computer (or \`${cliHint('setup --hygiene run')}\`) to stop asking.`,
     ].join('\n'),
     commandHash: commandHashOf('devops.hygiene', { orgId: s.orgId, repos: s.repos }),
     ...(pending ? { note: SETUP_PENDING_NOTE } : {}),

@@ -16,6 +16,13 @@ export const MAX_JIRA_ATTACHMENT_BYTES = MAX_ATTACHMENT_BYTES;
 export const MAX_JIRA_CALL_BYTES = 60 * 1024 * 1024;
 export const MAX_NAME_LENGTH = 200;
 
+/** The `source` of a tester's suite log (`aom test suite --log`): a file a card shift may attach to its own card. */
+export const TEST_SUITE_SOURCE = 'test suite';
+/** The `source` of a screenshot from the runner's browser tool (`aom browser screenshot`): also attachable to its own card. */
+export const BROWSER_SCREENSHOT_SOURCE = 'browser screenshot';
+/** The sources a tester's own card shift may attach (everything else stays refused for a card shift). */
+export const TESTER_OWN_CARD_SOURCES: readonly string[] = [TEST_SUITE_SOURCE, BROWSER_SCREENSHOT_SOURCE];
+
 export interface AttachmentKind {
   /** Served content type (never the browser's guess). */
   contentType: string;
@@ -60,6 +67,20 @@ export const ATTACHMENT_KINDS: Record<string, AttachmentKind> = {
   html: TEXT('text/plain; charset=utf-8'),
   htm: TEXT('text/plain; charset=utf-8'),
 };
+
+/**
+ * The file picker's `accept` for card attachments: exactly ATTACHMENT_KINDS, as extensions and (for pictures and binary
+ * kinds) their MIME types. One list for the server check and every picker, so they cannot drift apart. Text kinds are
+ * served as `text/plain` (html included), so only their extensions are listed; no `/*` wildcards.
+ */
+export const ATTACHMENT_ACCEPT: string = [
+  ...Object.keys(ATTACHMENT_KINDS).map((e) => `.${e}`),
+  ...new Set(
+    Object.values(ATTACHMENT_KINDS)
+      .filter((k) => !k.text || k.image)
+      .map((k) => k.contentType),
+  ),
+].join(',');
 
 /** Named so the refusal can say why. */
 export const EXECUTABLE_EXTENSIONS = new Set([
@@ -247,15 +268,23 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/**
+ * APP-12: the rule of a card's attachments, the same for every card shift (the instruction block); the list is in
+ * `renderCardAttachments(..., { rules: false })` under `# This shift`.
+ */
+export const CARD_ATTACHMENTS_RULE =
+  'A card\'s attachments (listed under "# This shift" when it has any) are read-only copies outside the worktree: never commit them.';
+
 /** The part of the instructions that lists a card's attachments (the runner copied them to `dir`). */
 export function renderCardAttachments(
   dir: string,
   files: Array<{ name: string; size: number; path: string }>,
+  opts: { rules?: boolean } = {},
 ): string {
   if (files.length === 0) return '';
   return [
     '# Attachments of this card',
-    `The manager or the BA attached these files to the card. They are read-only copies in ${dir} (outside the worktree; never commit them). Images can be looked at with the Read tool; SVG and text files read as text.`,
+    `The manager or the BA attached these files to the card. They are read-only copies in ${dir} (outside the worktree${opts.rules === false ? '' : '; never commit them'}). Images can be looked at with the Read tool; SVG and text files read as text.`,
     ...files.map((f) => `- ${f.path} (${f.name}, ${formatBytes(f.size)})`),
     'If a file is missing or changed, `aom card attachments` copies them again.',
   ].join('\n');

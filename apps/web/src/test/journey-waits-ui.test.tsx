@@ -80,9 +80,15 @@ describe('journey desk items', () => {
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({ url: `/api/journey-gates/${W1}/decide`, body: { decision: 'approved' } });
   });
-  it('rejects a gate only with a note', async () => {
+  it('rejects a gate without a note (the note is optional)', async () => {
     wrap(<JourneyDeskItem item={desk('journey_gate')} />);
-    expect(screen.getByTestId('journey-gate-reject')).toBeDisabled();
+    expect(screen.getByTestId('journey-gate-reject')).toBeEnabled();
+    await userEvent.click(screen.getByTestId('journey-gate-reject'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toEqual({ decision: 'rejected' });
+  });
+  it('rejects a gate with a note', async () => {
+    wrap(<JourneyDeskItem item={desk('journey_gate')} />);
     await userEvent.type(screen.getByTestId('journey-gate-note'), 'Income not proven');
     await userEvent.click(screen.getByTestId('journey-gate-reject'));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -137,6 +143,32 @@ describe('instance wait panel', () => {
     expect(screen.getByTestId('wait-events')).toHaveTextContent('Reminder 1 of 3 recorded.');
     expect(screen.getByText('Documents')).toBeInTheDocument();
   });
+  it('leaves out the reminders line for a wait the submission filled at once', async () => {
+    waits = {
+      waits: [
+        wait({
+          status: 'resolved',
+          resolution: 'form_submitted',
+          deadlineAt: null,
+          linkUrl: null,
+          remindersSent: 0,
+          remindersMax: 3,
+          filledAtStart: true,
+        }),
+      ],
+      calls: [],
+    };
+    wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
+    expect(await screen.findByText('Documents')).toBeInTheDocument();
+    expect(screen.queryByTestId('wait-deadline')).toBeNull();
+    expect(screen.queryByText(/Reminders/)).toBeNull();
+  });
+  it('never starts the deadline line with a dot', async () => {
+    waits = { waits: [wait({ deadlineAt: null, status: 'resolved', remindersSent: 0 })], calls: [] };
+    wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
+    const line = await screen.findByTestId('wait-deadline');
+    expect(line.textContent).toBe('Reminders 0 of 3');
+  });
   it('shows a timed out wait without actions and a failed call with its error', async () => {
     waits = {
       waits: [wait({ status: 'timed_out', linkUrl: null })],
@@ -165,6 +197,26 @@ describe('instance wait panel', () => {
     wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
     await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(posts[0]?.url).toBe(`/api/journey-gates/${W1}/decide`));
+  });
+  it('asks for the form submission of an open gate only when the viewer may read it', async () => {
+    const asked = () =>
+      (fetch as unknown as { mock: { calls: Array<[string]> } }).mock.calls.filter(([u]) =>
+        String(u).endsWith('/submission'),
+      );
+    waits = { waits: [wait({ kind: 'gate', stepId: 'g', linkUrl: null })], calls: [] };
+    const first = wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
+    expect(await screen.findByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.queryByTestId('submission-panel')).toBeNull();
+    expect(asked()).toHaveLength(0);
+    first.unmount();
+
+    waits = {
+      waits: [wait({ kind: 'gate', stepId: 'g', linkUrl: null, submissionReadable: true })],
+      calls: [],
+    };
+    wrap(<InstanceWaitPanel instanceId={I1} def={def()} active />);
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    expect(asked()[0]![0]).toBe(`/api/journey-gates/${W1}/submission`);
   });
 });
 

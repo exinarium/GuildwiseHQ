@@ -88,7 +88,7 @@ export async function runGh(
     return env ? await exec(bin, args, { env }) : await exec(bin, args);
   } catch (err) {
     if ((err as { code?: string }).code === 'ENOENT')
-      throw wrap('the GitHub CLI (`gh`) is not installed on this workstation');
+      throw wrap('the GitHub CLI (`gh`) is not installed on this computer');
     throw err;
   }
 }

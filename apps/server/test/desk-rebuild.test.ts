@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PROJECTION_TABLES } from '../src/projections/index.ts';
 import { rebuildProjections } from '../src/projections/rebuild.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { shiftHelpers } from './helpers/shifts.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -75,7 +76,7 @@ describe('projections:rebuild with the decision desk', () => {
     await h.report(r, second.shiftId, {
       kind: 'question',
       text: 'What colour is the bike shed?',
-      options: [],
+      ...twoOptions(),
       doing: '',
       blocking: true,
     });

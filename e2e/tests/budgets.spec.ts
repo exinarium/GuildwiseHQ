@@ -156,14 +156,17 @@ test('80% notice: one desk item for the Owner, and a budget signal for the BA re
     'the 80% desk notice',
     () =>
       q<{ title: string; status: string }>(
-        `SELECT title, status FROM desk_items WHERE subkind='budget_warning' AND title LIKE 'BUD %'`,
+        `SELECT title, status FROM desk_items WHERE subkind='budget_warning' AND title LIKE 'BUD %' AND project_id=$1`,
+        [projectId],
       ),
     (r) => r.length === 1,
     30_000,
   );
   expect(items[0]?.title).toMatch(/BUD has used 80% of its monthly budget/);
   await page.goto('/desk');
-  await expect(page.getByText('BUD has used 80% of its monthly budget')).toBeVisible();
+  await expect(
+    page.getByTestId('desk-list').getByText('BUD has used 80% of its monthly budget'),
+  ).toBeVisible();
   // the reporter's detector turns it into a signal on its next sweep
   await waitFor(
     'a budget signal',
@@ -194,8 +197,9 @@ test('100%: the project pauses, the board says so, nothing new starts; raise the
   const desk = await waitFor(
     'the pause desk item',
     () =>
-      q<{ title: string }>(
-        `SELECT title FROM desk_items WHERE subkind='budget_paused' AND status='open' AND title LIKE 'BUD %'`,
+      q<{ id: string; title: string }>(
+        `SELECT id, title FROM desk_items WHERE subkind='budget_paused' AND status='open' AND title LIKE 'BUD %' AND project_id=$1`,
+        [projectId],
       ),
     (r) => r.length === 1,
     30_000,
@@ -207,7 +211,8 @@ test('100%: the project pauses, the board says so, nothing new starts; raise the
   expect([waiting?.stage, waiting?.status]).toEqual(['build', 'queued']);
   expect(await spendOf()).toBe(10_500_000);
   // the desk item offers both ways out
-  await page.goto('/desk');
+  // open the budget-paused item itself: other blocking items may sort above it
+  await page.goto(`/desk/${desk[0]?.id}`);
   const item = page.locator('[data-testid^="desk-item-"]').filter({ hasText: 'BUD is paused' });
   await expect(item.getByRole('button', { name: 'Raise budget' })).toBeVisible();
   await expect(item.getByRole('button', { name: 'Override for this month' })).toBeVisible();
@@ -224,7 +229,8 @@ test('100%: the project pauses, the board says so, nothing new starts; raise the
     'the desk item closed',
     () =>
       q<{ status: string }>(
-        `SELECT status FROM desk_items WHERE subkind='budget_paused' AND title LIKE 'BUD %'`,
+        `SELECT status FROM desk_items WHERE subkind='budget_paused' AND title LIKE 'BUD %' AND project_id=$1`,
+        [projectId],
       ),
     (r) => r[0]?.status !== 'open',
     30_000,

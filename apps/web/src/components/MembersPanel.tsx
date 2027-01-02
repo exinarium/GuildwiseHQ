@@ -32,7 +32,7 @@ export function MembersPanel({
       <h2 className="mb-3 text-lg font-semibold text-fg">Members</h2>
       <p className="mb-2 text-xs text-subtle">
         Invited users join this project as additional managers once they accept: they see its board and desk
-        and can hire agents for it onto their own workstations. Everything else of theirs stays private.
+        and can hire agents for it onto their own computers. Everything else of theirs stays private.
       </p>
       <ul className="flex flex-col gap-1.5 text-sm" data-testid="members">
         {members.map((m) => (

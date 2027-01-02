@@ -1,0 +1,14 @@
+The sort reorders the result array, so it no longer matches the order of the weights. That breaks the documented contract and the existing test.
+
+- `allocate(100, [1,1,1])` has equal remainders, so the sort is stable and the result is `[34, 33, 33]`, which still passes.
+- `allocate(5, [1,2])` gives the exact shares 1.666 and 3.333. The parts are 1 and 3, the remainders are 0.666 and 0.333, and rest is 1. After sorting, the entry for weight 1 is first and gets the extra cent. That gives `[2, 3]`, so this case works only by coincidence.
+- `allocate(5, [2,1])` gives the shares 3.333 and 1.666. After sorting, the entry for weight 1 comes first and becomes 2. The mapped result is `[2, 3]`, which is wrong. The expected result is `[3, 2]`.
+
+I did not run any of this.
+
+Other issues:
+- With negative `totalCents`, `rest` is negative. The loop never reaches `rest === 0` and adds 1 to every part, which makes it worse. The old code's `rest > 0` condition did not have this problem.
+- Floating-point error can leave `rest` larger than the number of parts or negative. Negative weights can have the same effect.
+
+===REVIEW-JSON===
+{"summary":"Changes allocate() to give leftover cents to the largest remainders, but sorts the shares array in place, so results no longer follow the order of the weights.","findings":[{"path":"src/money/money.ts","line":26,"severity":"high","title":"Sorting shares in place scrambles output order","body":"`shares.sort(...)` reorders the entries, and the function then returns `shares.map(...)` in the sorted order. The documented contract is one entry per weight, in the order of the weights. For example, allocate(5,[2,1]) returns [2,3] instead of [3,2]. The new test only passes because its weights are already in the order the sort produces. Keep the original indices (or sort an array of indices) and write the extra cents back to the original positions. Add a test with descending weights.","line":26},{"path":"src/money/money.ts","line":27,"severity":"medium","title":"Loop is unsafe for negative totals and float error","body":"The loop stops only when `rest === 0`. If `totalCents` is negative, `rest` is negative and every part gets +1, which makes the result worse. Floating-point error in the exact shares can also leave `rest` at an unexpected value. The old code used `rest > 0`. Use `rest > 0` as the condition, or handle negative totals explicitly. Compute the remainders with integer arithmetic if exactness matters.","line":27}]}

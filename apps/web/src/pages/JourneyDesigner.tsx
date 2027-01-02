@@ -1,7 +1,7 @@
 import { type JourneyDefinition, RECORD_TYPES, validateJourney } from '@aom/shared';
 import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, errorMessage } from '../api/client.ts';
 import { useJourney, useSaveJourney, useStartJourneyInstance } from '../api/queries/journeys.ts';
 import { useSlashCommands } from '../api/queries/playbooks.ts';
@@ -9,6 +9,7 @@ import { useProjectWorkflows } from '../api/queries/project-workflows.ts';
 import { HookTriggerPanel } from '../components/journeys/HookTriggerPanel.tsx';
 import { StartInstanceDialog } from '../components/journeys/StartInstanceDialog.tsx';
 import { StepEditor } from '../components/journeys/StepEditor.tsx';
+import { UploadScanSetting, UploadScanWarning } from '../components/journeys/UploadScan.tsx';
 import {
   Button,
   Callout,
@@ -30,6 +31,27 @@ import {
   updateHandoff,
   updateStep,
 } from '../lib/journeys.ts';
+
+/** "Started when someone fills in <form>": the forms whose public link starts this journey. */
+export function StartedByForms({ forms }: { forms: Array<{ formId: string; title: string }> }) {
+  if (forms.length === 0) return null;
+  return (
+    <span className="block" data-testid="journey-started-by-forms">
+      Started when someone fills in{' '}
+      {forms.map((f, i) => (
+        <span key={f.formId}>
+          {i > 0 ? ', ' : ''}
+          <Link className="underline" to={`/forms/${f.formId}?tab=share`}>
+            {f.title}
+          </Link>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Issues only the server knows (its outbound mail setup, the organization's reply address). */
+const SERVER_MAIL_ISSUES = new Set(['mail_not_configured', 'no_reply_address']);
 
 /** The journey designer: steps in order (Move up and Move down work on touch), handoffs per step, save and reopen. */
 export function JourneyDesigner() {
@@ -61,11 +83,16 @@ export function JourneyDesigner() {
         .map((s) => ({ key: s.key, name: s.name })),
     [slash.data],
   );
-  const issues = useMemo(
-    () =>
-      def ? validateJourney(def, wfs.data ? { enabledWorkflowKeys: workflows.map((w) => w.key) } : {}) : null,
-    [def, wfs.data, workflows],
-  );
+  const issues = useMemo(() => {
+    if (!def) return null;
+    const local = validateJourney(def, wfs.data ? { enabledWorkflowKeys: workflows.map((w) => w.key) } : {});
+    // outbound mail and the reply address are server facts: keep the server's issues for steps still in the draft
+    const sendSteps = new Set(def.steps.filter((s) => s.kind === 'send_message').map((s) => s.id));
+    const serverOnly = (q.data?.validation?.errors ?? []).filter(
+      (i) => SERVER_MAIL_ISSUES.has(i.code) && !!i.stepId && sendSteps.has(i.stepId),
+    );
+    return { ...local, errors: [...local.errors, ...serverOnly] };
+  }, [def, wfs.data, workflows, q.data]);
 
   if (q.isLoading || !def) return q.error ? <ErrorBox error={q.error} /> : <PageSkeleton />;
   const canEdit = q.data?.canEdit ?? false;
@@ -95,7 +122,12 @@ export function JourneyDesigner() {
       <PageHeader
         title={def.name || 'Journey'}
         back={{ to: '/journeys', label: 'Journeys' }}
-        sub={`Version ${q.data?.currentVersion}${dirty ? ' · unsaved changes' : ''}`}
+        sub={
+          <>
+            {`Version ${q.data?.currentVersion}${dirty ? ' · unsaved changes' : ''}`}
+            <StartedByForms forms={q.data?.startedByForms ?? []} />
+          </>
+        }
         actions={
           <>
             {canEdit && (
@@ -160,7 +192,18 @@ export function JourneyDesigner() {
             onChange={(e) => edit({ ...def, description: e.target.value })}
           />
         </div>
+        <div className="sm:col-span-2">
+          <UploadScanSetting
+            checked={def.requires?.uploadScan === true}
+            disabled={!canEdit}
+            onChange={(on) => {
+              const { requires: _drop, ...rest } = def;
+              edit(on ? { ...rest, requires: { uploadScan: true } } : rest);
+            }}
+          />
+        </div>
       </div>
+      <UploadScanWarning warnings={q.data?.warnings ?? []} />
       <ol className="flex flex-col gap-4" data-testid="journey-steps">
         {def.steps.map((s, i) => (
           <StepEditor
@@ -195,6 +238,12 @@ export function JourneyDesigner() {
           </Button>
           <Button variant="secondary" onClick={() => edit(addStep(def, 'webhook_call', 'Call a webhook'))}>
             Add a webhook call
+          </Button>
+          <Button variant="secondary" onClick={() => edit(addStep(def, 'pr_review', 'Review on GitHub'))}>
+            Add a review on GitHub
+          </Button>
+          <Button variant="secondary" onClick={() => edit(addStep(def, 'send_message', 'Send a message'))}>
+            Add a message to the person who filled in the form
           </Button>
         </div>
       )}

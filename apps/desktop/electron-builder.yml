@@ -1,0 +1,79 @@
+# The desktop app packages. Local `pnpm --filter @aom/desktop package` builds unsigned. The release workflow
+# (.github/workflows/desktop-release.yml) signs Windows and macOS only when its signing settings exist; the identities
+# come from that workflow's environment secrets and variables, never from this file.
+appId: com.guildwisehq.app
+productName: Guildwise
+directories:
+  output: release
+files:
+  - dist/**
+  # the window and tray icons main/index.ts loads (build/ is not packed unless listed)
+  - build/icons/256x256.png
+  - build/tray.png
+  - build/tray@2x.png
+  - package.json
+# The web page's "Open the Guildwise app" opens guildwise://connect links: Info.plist on macOS, the .desktop MimeType
+# in the deb and rpm. Windows registers the scheme for the person when the app starts.
+protocols:
+  - name: Guildwise
+    schemes: [guildwise]
+# Icons: build/, made by scripts/make-icons.mjs from apps/web/public/brand (README).
+linux:
+  icon: build/icons # the PNG set: deb/rpm hicolor icons and the desktop entry
+  target: [deb, rpm]
+  executableName: guildwise
+  category: Utility
+  artifactName: '${name}-${version}-${arch}.${ext}'
+# The package name the updater checks (dpkg-query / rpm -q guildwise, and root's check before install). Without it
+# fpm names the rpm after the product, 'Guildwise' (it lowercases only deb names). The linux: section has no such key.
+#
+# depends: an own list replaces electron-builder's default list (app-builder-lib FpmTarget.js), so every default entry
+# is kept word for word and the libraries Electron links that no default pulls in (ALSA libasound.so.2, libgbm.so.1)
+# are added; without them a trimmed system installs the package and the app then fails to start.
+# test/linux-depends.test.ts guards both lists.
+deb:
+  packageName: guildwise
+  artifactName: 'guildwise_${version}_${arch}.${ext}'
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - 'libasound2t64 | libasound2' # t64: Ubuntu 24.04+, Debian 13; libasound2: Ubuntu 22.04, Debian 12
+    - libgbm1
+rpm:
+  packageName: guildwise
+  artifactName: 'guildwise-${version}.${arch}.${ext}'
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - libXScrnSaver
+    - '(libXtst or libXtst6)'
+    - xdg-utils
+    - at-spi2-core
+    - '(libuuid or libuuid1)'
+    - 'libasound.so.2()(64bit)' # the soname: alsa-lib on Fedora, libasound2 on openSUSE (linux builds x64 only)
+    - 'libgbm.so.1()(64bit)'
+mac:
+  icon: build/icon.icns # the .app, the Dock and the dmg
+  target: [dmg, zip]
+  hardenedRuntime: true
+  category: public.app-category.developer-tools
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+dmg:
+  artifactName: 'Guildwise-${version}-universal.${ext}'
+win:
+  icon: build/icon.ico # the exe, the nsis installer and uninstaller, the shortcuts
+  target: [nsis]
+# Per-user, one click: no administrator prompt for the app itself (the runner setup asks once).
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: 'Guildwise-Setup-${version}-${arch}.${ext}'

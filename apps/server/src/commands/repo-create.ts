@@ -23,6 +23,7 @@ import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { loadCommitAs } from './commit-as.ts';
 import { agentActor, orgScope, projectScope, SYSTEM_ACTOR, userActor } from './common.ts';
 import { settleConversionIn } from './convert.ts';
+import { retryLocalRepoIn } from './local-repo.ts';
 import { addRepoIn } from './projects.ts';
 import { projectWorkstations, repoSetupEvents } from './workstation-setup.ts';
 
@@ -45,13 +46,13 @@ async function isSimulationOrg(db: Queryable, orgId: string): Promise<boolean> {
 }
 
 const simulatedApprovalText = (projectKey: string): string =>
-  `This is a simulation organization, so approving creates a simulated repository (README.md and one commit on main) on the Guildwise server only and adds it to project ${projectKey}. Nothing is created on GitHub or any other git host, and no workstation of yours is needed.`;
+  `This is a simulation organization, so approving creates a simulated repository (README.md and one commit on main) on the Guildwise server only and adds it to project ${projectKey}. Nothing is created on GitHub or any other git host, and none of your computers is needed.`;
 
 const approvalText = (provider: RepoProvider, projectKey: string): string => {
   const how =
     provider === 'github'
-      ? 'with your own GitHub login on that workstation (gh)'
-      : `on ${FORGE_LABELS[provider]} with the login you saved on that workstation (Connect git hosts)`;
+      ? 'with your own GitHub login on that computer (gh)'
+      : `on ${FORGE_LABELS[provider]} with the login you saved on that computer (Connect git hosts)`;
   return `Approving creates this repository ${how}, pushes a first commit (README.md) to main, clones it next to your other repositories and adds it to project ${projectKey}. Nothing is created until you approve.`;
 };
 const LIVE = ['pending', 'approved', 'created'];
@@ -168,7 +169,7 @@ export async function repoCreateRpc(
     return [
       false,
       undefined,
-      "the project owner has no connected workstation: the repository is created with the owner's GitHub login there. Ask them to start their runner",
+      "the project owner has no connected computer: the repository is created with the owner's GitHub login there. Ask them to start the Guildwise app on their computer",
     ];
 
   const live = () =>
@@ -204,7 +205,7 @@ export async function repoCreateRpc(
     `Project: ${project.key} (${project.name})`,
     ...(p.data.description ? [`Description: ${p.data.description}`] : []),
     `Requested by: ${agent.name}`,
-    ...(sim ? [] : [`Runs on: ${ws?.name ?? 'your connected workstation'} (your workstation)`]),
+    ...(sim ? [] : [`Runs on: ${ws?.name ?? 'your connected computer'} (your computer)`]),
     '',
     sim ? simulatedApprovalText(project.key) : approvalText(p.data.provider, project.key),
   ].join('\n');
@@ -308,7 +309,7 @@ export async function repoCreateRequestEvents(
     `Project: ${project.key} (${project.name})`,
     ...(spec.description ? [`Description: ${spec.description}`] : []),
     `Requested by: ${user.displayName ?? 'a manager'}, ${context}`,
-    ...(sim ? [] : [`Runs on: ${ws?.name ?? 'your connected workstation'} (your workstation)`]),
+    ...(sim ? [] : [`Runs on: ${ws?.name ?? 'your connected computer'} (your computer)`]),
     '',
     sim ? simulatedApprovalText(project.key) : approvalText('github', project.key),
   ].join('\n');
@@ -418,7 +419,7 @@ export async function resolveRepoCreateIn(
   if (!ws)
     throw conflict(
       'no_workstation',
-      'None of your workstations is connected, so the repository cannot be created now. Start your runner and approve again.',
+      'None of your computers is connected, so the repository cannot be created now. Start the Guildwise app and approve again.',
     );
   await ctx.store.append(
     [
@@ -581,11 +582,12 @@ export async function retryRepoCreateIn(ctx: Ctx, tx: Tx, user: { id: string }, 
     );
   if (req.status !== 'failed')
     throw conflict('not_failed', `this request is ${req.status}, only a failed request can be retried`);
+  if (req.provider === 'local') return retryLocalRepoIn(ctx, tx, user, req);
   const ws = await connectedWorkstation(tx, user.id);
   if (!ws)
     throw conflict(
       'no_workstation',
-      'None of your workstations is connected, so the repository cannot be created now. Start your runner and retry.',
+      'None of your computers is connected, so the repository cannot be created now. Start the Guildwise app and retry.',
     );
   await ctx.store.append(
     [
@@ -664,7 +666,7 @@ export async function applyRepoCreateResult(
               kind: 'alert',
               subkind: DESK_SUBKIND.repoCreateFailed,
               title: `Could not create repository ${req.name}`,
-              body: `${failure}\n\nNothing was added to project ${req.project_key}. Once this is fixed, retry here (the same request is run again on your workstation) or dismiss this and ask the agent to request it again.`,
+              body: `${failure}\n\nNothing was added to project ${req.project_key}. Once this is fixed, retry here (the same request is run again on your computer) or dismiss this and ask the agent to request it again.`,
               options: [
                 { id: 'retry', label: 'Retry' },
                 { id: 'dismiss', label: 'Dismiss' },

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool, waitFor } from '../support/db.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/documents.ts';
 import { createProject, demoApi, pairWorkstation } from './seed.ts';
@@ -87,12 +87,12 @@ test('record the documents video', async ({ browser }) => {
 
   // ---- the walk-through: starts on the board, opens Documents from the sidebar ----------------------------------------
   await page.goto('/p/SHOP/board');
-  await expect(page.getByTestId('nav-documents')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-documents'));
+    await openFromSettings(page, 'documents');
     await expect(page.getByTestId('document-row')).toHaveCount(3);
     await pause(1500);
   });

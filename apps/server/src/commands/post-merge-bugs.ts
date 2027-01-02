@@ -635,13 +635,13 @@ async function couldNotRunNotice(ctx: Ctx, tx: Tx, o: PostMergeRunOutcome, s: Ju
               whole
                 ? `${o.repoName}: the unit suites could not run after a merge`
                 : s.kind === 'image'
-                  ? `${o.repoName}: image "${s.name}" could not be built after a merge on ${o.workstationName ?? 'a workstation'}`
-                  : `${o.repoName}: unit suite "${s.name}" could not run after a merge on ${o.workstationName ?? 'a workstation'}`,
+                  ? `${o.repoName}: image "${s.name}" could not be built after a merge on ${o.workstationName ?? 'a computer'}`
+                  : `${o.repoName}: unit suite "${s.name}" could not run after a merge on ${o.workstationName ?? 'a computer'}`,
               280,
             ),
             body: [
               `The post-merge ${s.kind === 'image' ? 'image build' : 'unit run'} could not get a result from ${whole ? 'the unit suites' : `${s.kind === 'image' ? 'image ' : ''}"${s.name}"${cmd ? ` (${cmd})` : ''}`} at ${sha10(o.commit)} on ${o.branch}: ${reason}.`,
-              `${s.environment ? `It needed ${s.environment}. ` : ''}This is a problem on the workstation, not in the code, so no bug card was opened.`,
+              `${s.environment ? `It needed ${s.environment}. ` : ''}This is a problem on the computer, not in the code, so no bug card was opened.`,
               'Let DevOps fix it, or fix it yourself and say what you did. The next merge runs the suite again.',
             ].join('\n'),
             options: [

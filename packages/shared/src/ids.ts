@@ -17,7 +17,11 @@ export const streamId = {
   invitation: (id: string) => `invitation-${id}`,
   workstation: (id: string) => `workstation-${id}`,
   project: (id: string) => `project-${id}`,
+  /** One bootstrap job ("Start the project"). */
+  bootstrap: (id: string) => `bootstrap-${id}`,
   card: (id: string) => `card-${id}`,
+  /** One consultation (a read-only question to a colleague without a card). */
+  consultation: (id: string) => `consultation-${id}`,
   journey: (id: string) => `journey-${id}`,
   journeyInstance: (id: string) => `journey-instance-${id}`,
   journeyRecord: (id: string) => `journey-record-${id}`,

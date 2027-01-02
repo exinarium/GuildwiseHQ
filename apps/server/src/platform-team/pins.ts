@@ -113,12 +113,12 @@ export async function setRunnerPin(
   req: { workstationId: string | null; version: string | null; reason?: string | undefined },
 ): Promise<{ notified: number }> {
   if (req.version && !(await findRelease(ctx.config, req.version)))
-    throw badRequest('unknown_release', `this server has no runner release ${req.version}`);
+    throw badRequest('unknown_release', `this server has no release ${req.version} of the Guildwise app`);
   // A runner never goes back below the floor (R18-U): such a pin could never be followed, so it is not stored.
   if (req.version && belowPairableFloor(req.version))
     throw conflict(
       RUNNER_PIN_BELOW_FLOOR,
-      `runner ${req.version} is older than the oldest runner ${SIGNED_RUNNERS_SINCE} trusts (${MIN_PAIRABLE_RUNNER}): pin ${MIN_PAIRABLE_RUNNER} or newer, or reinstall the workstation`,
+      `Guildwise app ${req.version} is older than the oldest version ${SIGNED_RUNNERS_SINCE} trusts (${MIN_PAIRABLE_RUNNER}): pin ${MIN_PAIRABLE_RUNNER} or newer, or reinstall the Guildwise app on the computer`,
     );
   const team = await getPlatformTeam(ctx.pool);
   if (!team) throw notFound('no platform team is designated');
@@ -128,12 +128,12 @@ export async function setRunnerPin(
     const ws = await one(ctx.pool, `SELECT id, name FROM workstations WHERE id=$1 AND status='active'`, [
       req.workstationId,
     ]);
-    if (!ws) throw notFound('workstation not found');
+    if (!ws) throw notFound('computer not found');
     if (!(await isPlatformWorkstation(ctx.pool, team, req.workstationId)))
       throw new HttpError(
         403,
         'outside_platform_org',
-        "the platform team pins only its own members' workstations",
+        "the platform team pins only its own members' computers",
       );
     if (req.version)
       await exec(
@@ -172,9 +172,9 @@ export async function setRunnerPin(
     subjectKey: `platform_runner_pin:${req.workstationId ?? 'all'}`,
     subkind: PLATFORM_DESK_SUBKIND.runnerPin,
     title: req.version
-      ? `Safe mode: ${req.workstationId ? 'a workstation' : 'all workstations'} pinned to runner ${req.version}`
-      : `Safe mode ended for ${req.workstationId ? 'a workstation' : 'all workstations'}`,
-    body: `${req.version ? `Runners run exactly ${req.version} and do not follow newer releases.` : 'Runners follow the latest release again.'}${req.reason ? ` Reason: ${req.reason}` : ''}`,
+      ? `Safe mode: ${req.workstationId ? 'a computer' : 'all computers'} pinned to Guildwise app ${req.version}`
+      : `Safe mode ended for ${req.workstationId ? 'a computer' : 'all computers'}`,
+    body: `${req.version ? `The Guildwise apps run exactly ${req.version} and do not follow newer releases.` : 'The Guildwise apps follow the latest release again.'}${req.reason ? ` Reason: ${req.reason}` : ''}`,
     data: { workstationId: req.workstationId, version: req.version },
   });
   return { notified: affected.length };

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ComputerWaitDtoSchema } from '../api/workstation-holds.ts';
 import { ChangeGroupSchema } from '../delivery/changes.ts';
 import { DeployKeyDtoSchema } from '../delivery/connect.ts';
 import { ProposalMergeInfoSchema } from '../delivery/environments.ts';
@@ -8,7 +9,7 @@ import {
   ProbeReportSchema,
   ProbeScopeSchema,
 } from '../delivery/probe.ts';
-import { DeployScriptsResultSchema } from '../delivery/protocol.ts';
+import { DeployScriptsResultSchema, RecipeFilesResultSchema } from '../delivery/protocol.ts';
 import { DeliverySetupSchema } from '../delivery/setup.ts';
 import { DeployTargetSigningSchema } from '../security/index.ts';
 import { ProposalDtoSchema, ScanStateDtoSchema } from './api.ts';
@@ -104,6 +105,11 @@ export const PublishStatusDtoSchema = z.object({
   status: z.enum(['pending', 'written', 'failed']),
   error: z.string().nullable(),
   at: z.iso.datetime(),
+  /**
+   * What the computer does with the save while it is `pending` (sending, held, writing, not connected, no answer), or
+   * why it `failed` when it was refused or ran out. Null when there is nothing to say. Older servers: absent.
+   */
+  wait: ComputerWaitDtoSchema.nullable().optional(),
 });
 
 export const SetupStateDtoSchema = z.object({
@@ -255,6 +261,24 @@ export const PublishSetupRequestSchema = z.object({
 });
 export type PublishSetupRequest = z.infer<typeof PublishSetupRequestSchema>;
 export const PublishSetupResponseSchema = z.object({ commandId: z.string(), hash: z.string() });
+
+/** `recipe.files` asked through the server: the text of the recipe written by hand, for review before approval. */
+export const RecipeFilesStatusDtoSchema = z.object({
+  commandId: z.string(),
+  status: z.enum(['pending', 'done', 'failed', 'expired']),
+  result: RecipeFilesResultSchema.nullable(),
+  /** The files read hash to the recipe version the server observes now (an approval of that hash is possible). */
+  current: z.boolean(),
+  observedHash: z.string().nullable(),
+});
+export type RecipeFilesStatusDto = z.infer<typeof RecipeFilesStatusDtoSchema>;
+
+/** Dry run one environment of a recipe written by hand, bound to the version the Owner looked at. */
+export const RecipeDryRunRequestSchema = z.object({
+  env: z.string().min(1).max(40),
+  hash: z.string().length(64),
+});
+export type RecipeDryRunRequest = z.infer<typeof RecipeDryRunRequestSchema>;
 
 export const SetupDryRunRequestSchema = z.object({ env: z.string().min(1).max(40) });
 export type SetupDryRunRequest = z.infer<typeof SetupDryRunRequestSchema>;

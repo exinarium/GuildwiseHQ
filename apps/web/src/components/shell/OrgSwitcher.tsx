@@ -125,7 +125,6 @@ export function OrgSwitcher({
                     className={cx(
                       'flex min-h-11 w-full items-center gap-2.5 rounded-[6px] px-3 py-1.5 text-left hover:bg-sunken',
                       o.id === active.id && 'bg-sunken',
-                      suspended && 'opacity-70',
                     )}
                   >
                     <OrgMark name={o.name} size={26} />

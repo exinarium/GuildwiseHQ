@@ -20,15 +20,32 @@ describe('AC4: the owner sees "reviewer token missing" on a PR-only repository',
     const { container } = render(<RepoReviewerTokenStatus repo={repo({ reviewerToken: 'missing' })} />);
     const box = screen.getByTestId('repo-reviewer-token-app');
     expect(box.textContent).toMatch(/Reviewer token missing/);
-    expect(box.textContent).toMatch(/guildwise-runner reviewer-token set/);
-    expect(box.textContent).toMatch(/stays on the workstation/);
+    // no single known workstation: the placeholder command and the help line
+    expect(screen.getByTestId('runner-command').textContent).toBe(
+      '<runner command> reviewer-token set <remote url>',
+    );
+    expect(screen.getByTestId('runner-command-help')).toHaveTextContent('Settings › Computers');
+    expect(box.textContent).toMatch(/The token stays on that computer\./);
+    expect(box.textContent).not.toMatch(/workstation/i);
     expect(container.querySelector('input, textarea, button')).toBeNull();
+  });
+
+  it("shows the command of the project's only workstation when it is known", () => {
+    const full = 'sudo -u guildwise-runner -H /Users/pieter/.local/bin/guildwise-runner';
+    render(
+      <RepoReviewerTokenStatus
+        repo={repo({ reviewerToken: 'missing' })}
+        w={{ localAuthority: { cli: full } }}
+      />,
+    );
+    expect(screen.getByTestId('runner-command').textContent).toBe(`${full} reviewer-token set <remote url>`);
+    expect(screen.queryByTestId('runner-command-help')).toBeNull();
   });
 
   it('shows a neutral line when a workstation holds the token', () => {
     render(<RepoReviewerTokenStatus repo={repo({ reviewerToken: 'present' })} />);
     const box = screen.getByTestId('repo-reviewer-token-app');
-    expect(box.textContent).toMatch(/Reviewer token set on a workstation/);
+    expect(box.textContent).toMatch(/Reviewer token set on a computer/);
     expect(box.textContent).not.toMatch(/missing/i);
   });
 

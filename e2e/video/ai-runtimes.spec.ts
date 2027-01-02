@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pool, q } from '../support/db.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/ai-runtimes.ts';
 import { createProject, demoApi, pairWorkstation } from './seed.ts';
@@ -67,13 +67,9 @@ test('record the ai-runtimes video', async ({ browser }) => {
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-integrations'));
-    const choose = page.getByTestId(`choose-${ws}`);
-    if (await choose.isVisible().catch(() => false)) await click(page, choose);
-    await expect(page.getByRole('heading', { name: "Integrations on Alex's laptop" })).toBeVisible();
-    await page.reload();
-    await expect(page.getByTestId('ai-section')).toBeVisible({ timeout: 30_000 });
-    await scrollTo('ai-section');
+    await page.goto(`/settings/ai?computer=${ws}&service=codex`);
+    await expect(page.getByTestId(`ai-${ws}-codex`)).toBeVisible({ timeout: 30_000 });
+    await scrollTo(`ai-${ws}-codex`);
     await pause(1500);
   });
   await narrate('c1-b', async () => {

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { pool, q, waitFor } from '../support/db.ts';
 import { paths } from '../support/env.ts';
 import { approveVaultsBeforeStart, makeVault, registeredVaults } from '../support/vault.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/interests.ts';
 import { demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -109,12 +109,12 @@ test('record the interests video', async ({ browser }) => {
   const { page, narrate, chapter, finish } = await startRecording(prepared, browser, api);
 
   await page.goto('/desk');
-  await expect(page.getByTestId('nav-interests')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-interests'));
+    await openFromSettings(page, 'interests');
     await expect(page.getByTestId('interest-Web performance')).toBeVisible();
     await expect(page.getByTestId('interest-Web performance')).toContainText('3 waiting for delivery');
     await pause(800);
@@ -153,7 +153,7 @@ test('record the interests video', async ({ browser }) => {
     await pause(800);
   });
   await narrate('c3-b', async () => {
-    await click(page, page.getByTestId('nav-interests'));
+    await openFromSettings(page, 'interests');
     const capPanel = page.getByTestId('quiet-cap');
     await capPanel.scrollIntoViewIfNeeded();
     await click(page, page.getByTestId('quiet-cap-edit'));
@@ -182,7 +182,7 @@ test('record the interests video', async ({ browser }) => {
 
   await chapter(5);
   await narrate('c5-a', async () => {
-    await click(page, page.getByTestId('nav-interests'));
+    await openFromSettings(page, 'interests');
     await click(page, page.getByTestId('interest-Electric bikes').getByTestId('interest-edit'));
     await expect(page.getByTestId('interest-detail')).toBeVisible();
     await click(page, page.getByRole('button', { name: 'More actions' }));
@@ -191,7 +191,7 @@ test('record the interests video', async ({ browser }) => {
     await expect(page.getByText('Archived', { exact: true }).first()).toBeVisible();
   });
   await narrate('c5-b', async () => {
-    await click(page, page.getByTestId('nav-interests'));
+    await openFromSettings(page, 'interests');
     await expect(page.getByTestId('interest-Electric bikes')).toHaveCount(0);
     await click(page, page.getByTestId('interests-archived'));
     await click(page, page.getByTestId('interest-Electric bikes').getByTestId('interest-edit'));
@@ -200,7 +200,7 @@ test('record the interests video', async ({ browser }) => {
     await expect(page.getByTestId('interest-run')).toBeVisible();
   });
   await narrate('outro-1', async () => {
-    await click(page, page.getByTestId('nav-interests'));
+    await openFromSettings(page, 'interests');
     await expect(page.getByTestId('interest-Electric bikes')).toBeVisible();
   });
 

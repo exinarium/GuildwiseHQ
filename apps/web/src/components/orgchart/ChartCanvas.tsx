@@ -1,15 +1,17 @@
 import type { OrgChart, OrgChartAgent } from '@aom/shared';
+import { withCeoName } from '@aom/shared';
 import { Crown, UserPlus } from 'lucide-react';
 import { Link } from 'react-router';
 import { escalationText, isPausedCeo } from '../../lib/orgChart.ts';
 import { type LaidEdge, layoutOrgChart, NODE_H, NODE_W } from '../../lib/orgChartLayout.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { cx } from '../ui/cx.ts';
 import { AgentTile } from './AgentTile.tsx';
 
 const EDGE_LABEL: Record<LaidEdge['kind'], string> = {
   peer: 'a senior of the same role',
   ba: 'the BA',
-  ceo: 'the CEO',
+  ceo: 'Ada',
   desk: 'you, on the desk',
 };
 
@@ -28,6 +30,7 @@ export function ChartCanvas({
   onOpen: (a: OrgChartAgent) => void;
   canHire: boolean;
 }) {
+  const ceoName = useCeoName();
   const layout = layoutOrgChart(agents, chart.departments);
   const byId = new Map(agents.map((a) => [a.id, a]));
   return (
@@ -174,7 +177,7 @@ export function ChartCanvas({
                 strokeDasharray={k === 'desk' ? '5 4' : undefined}
               />
             </svg>
-            Questions go up to {EDGE_LABEL[k]}
+            Questions go up to {withCeoName(EDGE_LABEL[k], ceoName)}
           </li>
         ))}
       </ul>

@@ -1,0 +1,40 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "Both criteria met. search.ts:19 adds a case-insensitive SKU prefix match (startsWith on the trimmed, lowercased query) as an OR next to the unchanged name match. The empty-query short-circuit and active filter are untouched. The new test covers lower and upper case, trimming, sort order, and a negative '-01' case that proves prefix rather than contains; it would fail without the change. No production callers of searchProducts. Test run evidence is the builder's note only (39/39). Nit: commit message is the card body rather than a short description.",
+    "data": {
+      "score": 5,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-319 Search products by SKU as well as name\n\nDiff: commit 0d16bde vs base 2eca5d2. Two files: src/catalog/search.ts (one filter line plus the doc comment) and test/catalog.test.ts (one new test).\n\n## Blast radius\n- `searchProducts` has no production callers in the repo (`git grep` finds only its definition and test/catalog.test.ts). No API handler, UI or other module imports src/catalog/search.ts.\n- No data, schema, persisted state, auth, or API contract changes. `Product.sku` is a required `string` (src/catalog/products.ts:4), so `.toLowerCase()` cannot throw for well-typed data.\n\n## Failure scenarios\n- More results than before for short queries: a query that matches a SKU prefix but no name now returns extra products. This is the intended behaviour. Likelihood: certain, impact: none (feature).\n- Untyped/JS data with a missing `sku` would throw on `.toLowerCase()`. Likelihood very low (the type requires it, and the Catalog keys on it). Impact: low.\n- Locale-specific case folding (for example Turkish dotted I) uses `toLowerCase()`, the same as the existing name match. Nothing new is introduced.\n\n## Verified (by reading)\n- Filter logic at search.ts:19: trimmed and lowercased query; name `includes`, SKU `startsWith`; empty query short-circuits; active filter and sort by name are unchanged.\n- The new test would fail without the change: 'tea-01' matches no name, so only the SKU path can return Green tea. ' TEA-' checks trimming, case-insensitivity and the sort order (Black tea/TEA-02 before Green tea/TEA-01). '-01' returning [] checks prefix and not contains.\n- The existing tests (name search, inactive filter, empty query) are untouched. No existing test was edited, so there is no out-of-scope test change.\n- Performance: O(n) over the list, the same as before.\n\n## Unverified\n- The test run itself. The handoff only gives the builder's note (`node --test test/*.test.ts`: 39/39 pass); no runner check output is attached. I did not run the tests.\n\n## Notes\n- The commit message is the card body (a markdown heading plus an acceptance-criteria checklist) rather than a short plain description. This is cosmetic and not blocking.\n\n## Mitigations\n- None needed beyond the existing unit test. When a UI/API consumer is wired up, a manual check that typing a shelf-label SKU prefix (any case) finds the product is enough.\n\nOverall risk: low.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Search should also find products whose SKU starts with the query.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/catalog/search.ts:19 adds `p.sku.toLowerCase().startsWith(q)` as an OR alongside the name match."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Search finds products whose name contains the query or whose SKU starts with it, case-insensitive",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Name match is unchanged (includes); SKU uses startsWith on the lowercased, trimmed query. New test covers lower-case 'tea-01', upper-case ' TEA-', and the negative '-01' case, which proves it is a prefix match and not a contains match."
+          },
+          {
+            "kind": "acceptance",
+            "text": "An empty query still matches every active product",
+            "class": "required",
+            "verdict": "met",
+            "reason": "The `q === ''` short-circuit and the active filter are unchanged; the existing test 'an empty query matches every active product' still asserts 3."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

@@ -31,6 +31,8 @@ import {
   streamId,
   type ThreadMessageDto,
   type TranscriptLine,
+  TURN_DROPPED,
+  TURN_DROPPED_BEFORE,
   type Usage,
 } from '@aom/shared';
 import { resolvePersona } from '../capabilities/registry.ts';
@@ -52,6 +54,7 @@ import type { AppendInput } from '../eventstore/types.ts';
 import { assertProviderCapRoom, providerCapProblem } from '../provider-keys/caps.ts';
 import { threadMessageById } from '../queries/threads.ts';
 import { agentSpecFor } from '../runner-gateway/brief.ts';
+import { chatExplicit } from '../workstations/model-route.ts';
 import { assertSessionMayQueue } from './cost.ts';
 import { delegationSpecFor } from './delegate-grants.ts';
 import { runtimeProblem, runtimeReports } from './offer.ts';
@@ -59,9 +62,13 @@ import { runtimeProblem, runtimeReports } from './offer.ts';
 const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 const ORPHAN_MS = 30 * 60_000;
 
-/** The reasons a runner gives when it drops a turn because the connection or the runner went away: the turn is retried. */
+/**
+ * The reasons a Guildwise app gives when it drops a turn because the connection or the app went away: the turn is
+ * retried. Older apps send the old words, so both are accepted.
+ */
 export function isTransientTurnError(error: string): boolean {
-  return error.startsWith('workstation offline') || error === 'runner stopped';
+  if ([TURN_DROPPED.offline, TURN_DROPPED_BEFORE.offline].some((p) => error.startsWith(p))) return true;
+  return error === TURN_DROPPED.stopped || error === TURN_DROPPED_BEFORE.stopped;
 }
 
 export function turnDto(r: Row): SessionTurnDto {
@@ -275,7 +282,7 @@ export class SessionTurns {
       }
       const workstationId: string | undefined =
         req.workstationId ?? agent?.workstation_id ?? t.workstation_id ?? undefined;
-      if (!workstationId) throw conflict('no_workstation', 'this session has no workstation: set one first');
+      if (!workstationId) throw conflict('no_workstation', 'this session has no computer: set one first');
       // The workstation must belong to a member of this organization and serve it, and the turn runs with its owner's logins and
       // provider keys: only the actor's own, the session creator's or the facilitating agent's workstation. A direct-model turn
       // spends the owner's provider keys, so it needs the actor's own workstation (or the agent's, with the agent's own model).
@@ -286,14 +293,14 @@ export class SessionTurns {
         agentWorkstationIds: agentWs,
       }).catch((err) => {
         if (err instanceof HttpError && err.status === 400)
-          throw conflict('no_workstation', 'the workstation of this session is not available');
+          throw conflict('no_workstation', 'the computer of this session is not available');
         throw err;
       });
       if (choice.runtime === DIRECT_RUNTIME && owned.userId !== userId && !(owned.viaAgent && !req.model))
         throw new HttpError(
           403,
           'workstation_not_yours',
-          'a direct-model turn spends the keys of the workstation owner: run it on your own workstation',
+          'a direct-model turn spends the keys of the computer’s owner: run it on your own computer',
         );
       // A model the owner (or the Boardroom's defaults) picked must be one this workstation can run: its runtime is there and, for a
       // direct model, its provider has a key stored on that machine. Refused now, with the reason, rather than hanging in the queue.
@@ -654,9 +661,17 @@ export class SessionTurns {
         turn.agent_id,
       ]);
       if (!agent) return null;
-      spec = { ...(await agentSpecFor(ctx, agent)), runtime: choice.runtime, model: choice.model };
-      if (choice.effort) spec.effort = choice.effort;
-      else delete spec.effort;
+      // GWP-462: a turn on the agent's own model follows the workstation's switch; only a model picked for this turn is an
+      // explicit choice, which beats the switch when this workstation can run it. Switched off, the turn runs on its choice.
+      const route = {
+        runtime: choice.runtime,
+        model: choice.model,
+        ...(choice.effort ? { effort: choice.effort } : {}),
+      };
+      spec = await agentSpecFor(ctx, agent, {
+        own: route,
+        explicit: chatExplicit(route, { runtime: agent.runtime, model: agent.model }),
+      });
       skills = spec.skills;
     } else {
       const persona = !isAdHocPersona(turn.persona_key ?? '')

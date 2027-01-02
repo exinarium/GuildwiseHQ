@@ -77,7 +77,7 @@ export const RUNNER_BUG_SIGNATURE_SQL = (col: string): string =>
   `('runner:' || substr(encode(sha256(convert_to(${col}, 'UTF8')), 'hex'), 1, 16))`;
 
 const SOURCE_LABEL: Record<BugSource, string> = {
-  runner_error: 'Runner error',
+  runner_error: 'Guildwise app error',
   server_5xx: 'Server error',
   loop: 'Loop',
   rejection_storm: 'Rejection storm',
@@ -244,7 +244,7 @@ async function fileBugCard(
         'A regression test reproduces the bug without the fix and passes with it',
       ],
       testPlan: 'Run the regression test and the tests of the area; no new failures.',
-      affectedAreas: 'Guildwise server or runner (the architect finds the exact place).',
+      affectedAreas: 'Guildwise server or the Guildwise app (the architect finds the exact place).',
       constraints: 'Keep the change minimal; no unrelated clean-up.',
     },
     priority: 3, // High (the scale is Urgent 1, High 3, Normal 5, Low 8; a 2 on an old event meant the old default)

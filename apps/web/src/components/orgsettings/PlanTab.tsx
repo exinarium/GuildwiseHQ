@@ -17,7 +17,7 @@ const USAGE: Array<{
 }> = [
   { key: 'members', label: 'Members', limit: 'maxMembers' },
   { key: 'projects', label: 'Projects', limit: 'maxProjects' },
-  { key: 'workstations', label: 'Workstations', limit: 'maxWorkstations' },
+  { key: 'workstations', label: 'Computers', limit: 'maxWorkstations' },
 ];
 
 const day = (iso: string | null | undefined) =>

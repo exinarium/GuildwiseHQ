@@ -4,8 +4,24 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, DEPLOYER, E2E_DIR, paths } from '../support/env.ts';
-import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  DEPLOYER,
+  E2E_DIR,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  paths,
+} from '../support/env.ts';
+import {
+  addRepoRoot,
+  approveHeld,
+  grantDevops,
+  killRunner,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { git } from '../support/vault.ts';
 
 // Guided deploy setup (docs/design/deploy-run-ux-design.md, v1b), against REAL Docker: a throwaway Compose stack (project
@@ -15,6 +31,9 @@ import { git } from '../support/vault.ts';
 // Standalone: one user, one runner (mock runtime; deploys run outside any model), project DPS on its own repository.
 // The VPS path (ssh) is covered by the runner tests with fake docker/ssh; no sshd container is used here.
 test.describe.configure({ mode: 'serial' });
+test.beforeEach(() => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
+});
 
 const PROJECT_NAME = 'aomv1b-e2e';
 const PORT = 14711;
@@ -70,6 +89,7 @@ let api: APIRequestContext;
 let projectId: string;
 let before: Record<string, string>;
 let volume: string;
+let workstationId = '';
 
 test.beforeAll(async ({ browser }) => {
   await inviteAndAccept(await apiAs(ADMIN.email, ADMIN.password), DEPLOYER);
@@ -153,12 +173,41 @@ volumes:
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Office PC', HOME);
+  // this test's own computer: other specs name computers 'Office PC' too, so everything below goes by its id
+  const own = await waitFor(
+    'this computer is paired',
+    async () =>
+      (
+        (await (await api.get('/api/workstations')).json()).workstations as Array<{
+          id: string;
+          name: string;
+        }>
+      ).filter((w) => w.name === 'Office PC'),
+    (w) => w.length === 1,
+    30_000,
+  );
+  workstationId = own[0]!.id;
   addRepoRoot(join(DIR, 'repos'), HOME);
+  // the first-time questions are finished at setup, so approving a held command is not refused
+  ownerSetupBeforeStart(HOME, { setupDone: true });
+  // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start
+  const ops = await waitFor(
+    'its DevOps engineer',
+    () =>
+      q<{ id: string; org_id: string }>(
+        `SELECT a.id, a.org_id FROM agents a
+         WHERE a.is_devops AND a.status='active' AND a.workstation_id=$1`,
+        [workstationId],
+      ),
+    (r) => r.length === 1,
+    30_000,
+  );
+  grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
   startRunner({ AOM_MOCK_STEP_MS: '100' }, HOME);
   await waitFor(
     'runner connected',
     async () => (await (await api.get('/api/workstations')).json()).workstations as any[],
-    (w) => w[0]?.connected === true,
+    (w) => w.find((x) => x.id === workstationId)?.connected === true,
     30_000,
   );
   const proj = await api.post('/api/projects', { data: { key: 'DPS', name: 'Deploy setup project' } });
@@ -170,11 +219,17 @@ volumes:
   expect(add.status()).toBe(201);
   await waitFor(
     'the workstation holds the repo',
-    async () => (await (await api.get('/api/workstations')).json()).workstations[0].repos.length,
+    async () =>
+      (await (await api.get('/api/workstations')).json()).workstations.find(
+        (w: any) => w.id === workstationId,
+      )?.repos.length,
     (n) => n === 1,
     30_000,
   );
-  const caps = await q<{ capabilities: string[] }>('SELECT capabilities FROM workstation_capabilities');
+  const caps = await q<{ capabilities: string[] }>(
+    'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
+    [workstationId],
+  );
   expect(caps.some((c) => c.capabilities.includes('deploy-setup:1'))).toBe(true);
 });
 
@@ -204,6 +259,23 @@ test('Save writes the generated files; nothing is approved and nothing runs yet'
   await page.getByTestId('env-to-review').click();
   await expect(page.getByTestId('review-save')).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId('review-save').click();
+  // the computer holds the save for an approval: the dialog says so instead of spinning
+  const wait = page.getByTestId('env-save-wait');
+  await expect(wait).toHaveAttribute('data-state', 'held', { timeout: 60_000 });
+  await expect(wait).toContainText('Office PC');
+  await expect(wait).toContainText('approve');
+  const holds = await waitFor(
+    'the hold of the save',
+    () =>
+      q<{ hold_id: string }>(
+        `SELECT hold_id FROM workstation_holds WHERE closed_at IS NULL AND command_id =
+           (SELECT last_publish->>'commandId' FROM delivery_setup_drafts WHERE project_id=$1)`,
+        [projectId],
+      ),
+    (r) => r.length === 1,
+    30_000,
+  );
+  approveHeld(HOME, holds[0]!.hold_id);
   await expect(page.getByTestId('review-saved')).toBeVisible({ timeout: 60_000 });
   await page.getByTestId('review-done').click();
   const row = (
@@ -228,7 +300,9 @@ test('approval waits for a dry run; the dry run changes nothing', async () => {
   await page.goto('/p/DPS/environments');
   await expect(page.getByTestId('env-approve-test-site')).toHaveCount(0);
   await page.getByTestId('env-try-test-site').click();
-  await expect(page.getByTestId('env-tried-test-site')).toBeVisible({ timeout: 120_000 });
+  await approveHoldsWhile(() =>
+    expect(page.getByTestId('env-approve-test-site')).toBeVisible({ timeout: 120_000 }),
+  );
   expect(ids()).toEqual(before);
   expect(readdirSync(STACK)).toEqual(['docker-compose.yml']); // no backup folder: a dry run writes nothing
   await expect(page.getByTestId('env-approve-test-site')).toBeEnabled();
@@ -246,6 +320,32 @@ test('approval waits for a dry run; the dry run changes nothing', async () => {
   expect(set.ok(), await set.text()).toBeTruthy();
 });
 
+/** Approve every open hold on the runner while `work` runs (deploy.exec of a try, update or rollback is held too). */
+async function approveHoldsWhile<T>(work: () => Promise<T>): Promise<T> {
+  let done = false;
+  const approved = new Set<string>();
+  const loop = (async () => {
+    while (!done) {
+      const rows = await q<{ hold_id: string }>(
+        'SELECT hold_id FROM workstation_holds WHERE closed_at IS NULL AND workstation_id=$1',
+        [workstationId],
+      );
+      for (const r of rows) {
+        if (approved.has(r.hold_id)) continue;
+        approved.add(r.hold_id);
+        approveHeld(HOME, r.hold_id);
+      }
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+  })();
+  try {
+    return await work();
+  } finally {
+    done = true;
+    await loop;
+  }
+}
+
 type DeployRow = { status: string; summary: string; log_tail: string };
 const release = async (sha: string, timeoutMs = 240_000): Promise<DeployRow> => {
   const res = await api.post(`/api/projects/${projectId}/delivery/deploy`, {
@@ -253,17 +353,19 @@ const release = async (sha: string, timeoutMs = 240_000): Promise<DeployRow> => 
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   const run = (await res.json()).runs[0];
-  return (await waitFor(
-    'the deploy finished',
-    async () =>
-      (
-        await q<{ status: string; summary: string; log_tail: string }>(
-          'SELECT status, summary, log_tail FROM deploy_runs WHERE id=$1',
-          [run.runId],
-        )
-      )[0],
-    (r) => r?.status === 'succeeded' || r?.status === 'failed' || r?.status === 'refused',
-    timeoutMs,
+  return (await approveHoldsWhile(() =>
+    waitFor(
+      'the deploy finished',
+      async () =>
+        (
+          await q<{ status: string; summary: string; log_tail: string }>(
+            'SELECT status, summary, log_tail FROM deploy_runs WHERE id=$1',
+            [run.runId],
+          )
+        )[0],
+      (r) => r?.status === 'succeeded' || r?.status === 'failed' || r?.status === 'refused',
+      timeoutMs,
+    ),
   )) as DeployRow;
 };
 

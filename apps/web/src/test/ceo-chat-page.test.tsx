@@ -1,10 +1,12 @@
 import type { ChatDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { openCeoChat } from '../lib/openCeoChat.ts';
 import { CeoChat } from '../pages/CeoChat.tsx';
+import { initSocket } from '../ws/socket.ts';
 import { ceoStatus, Fail, stubApi, U } from './ceo-fixtures.tsx';
 
 // Let the query cache deliver what it has queued (it flushes in a timer) before the test environment is torn down:
@@ -46,6 +48,30 @@ const mount = (path: string) => {
           <Route path="/ceo-chat/:threadId" element={<CeoChat />} />
         </Routes>
         <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+};
+
+/** Opens the chat with router state, plus a button that opens the same chat again with a new prefill. */
+function PrefillAgain() {
+  const nav = useNavigate();
+  return (
+    <button type="button" onClick={() => openCeoChat(nav, U(1), { prefill: 'second question' })}>
+      prefill again
+    </button>
+  );
+}
+const mountWith = (entry: { pathname: string; state: unknown }) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[entry]}>
+        <Routes>
+          <Route path="/ceo-chat/:threadId" element={<CeoChat />} />
+        </Routes>
+        <PrefillAgain />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -132,7 +158,7 @@ describe('CEO chat page', () => {
     stubApi('admin', routes() as never);
     mount(`/ceo-chat/${U(1)}`);
     expect(await screen.findByText('No CEO to chat with')).toBeInTheDocument();
-    expect(screen.getByText('Only the organization Owner chats with the CEO.')).toBeInTheDocument();
+    expect(screen.getByText('Only the organization Owner chats with Ada.')).toBeInTheDocument();
   });
 
   it('tells the Owner the CEO is not set up yet when there is no CEO row', async () => {
@@ -141,6 +167,87 @@ describe('CEO chat page', () => {
       routes([['GET /api/ceo/status', () => ceoStatus({ hired: false, agent: null })]]) as never,
     );
     mount(`/ceo-chat/${U(1)}`);
-    expect(await screen.findByText('Your CEO is not set up yet. Try again in a moment.')).toBeInTheDocument();
+    expect(await screen.findByText('Ada is not set up yet. Try again in a moment.')).toBeInTheDocument();
+  });
+
+  it('a failed status refresh keeps the chat and the typed message with the error above; after a good refresh it is sent', async () => {
+    const socket = initSocket(new QueryClient());
+    socket.enableMockTransport();
+    socket.start();
+    const sent: Array<{ threadId: string; body: string }> = [];
+    vi.spyOn(socket, 'sendChat').mockImplementation((threadId, body) => {
+      sent.push({ threadId, body });
+      return true;
+    });
+    const state: { status: unknown } = { status: ceoStatus() };
+    stubApi('owner', routes([['GET /api/ceo/status', () => state.status]]) as never);
+    const user = userEvent.setup();
+    mount(`/ceo-chat/${U(1)}`);
+    const box = await screen.findByLabelText('Message');
+    await user.type(box, 'Hello Cora');
+    const client = clients[clients.length - 1] as QueryClient;
+    const refresh = () => act(() => client.refetchQueries({ queryKey: ['ceo', 'status'] }));
+
+    state.status = new Fail(500, 'boom', 'internal');
+    await refresh();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('boom');
+    expect(screen.getByRole('heading', { name: /Chat with Cora/ })).toBeInTheDocument();
+    // the same element: the chat is not remounted and the typed text is kept
+    expect(screen.getByLabelText('Message')).toBe(box);
+    expect(box).toHaveValue('Hello Cora');
+    expect(alert.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    state.status = ceoStatus();
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByLabelText('Message')).toBe(box);
+    expect(box).toHaveValue('Hello Cora');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sent).toEqual([{ threadId: U(1), body: 'Hello Cora' }]));
+  });
+
+  it('a prefill from the router state is in the message box, not sent', async () => {
+    const socket = initSocket(new QueryClient());
+    socket.enableMockTransport();
+    socket.start();
+    const send = vi.spyOn(socket, 'sendChat').mockImplementation(() => true);
+    send.mockClear();
+    stubApi('owner', routes() as never);
+    mountWith({ pathname: `/ceo-chat/${U(1)}`, state: { ceoPrefill: 'Größe — 東京, why?' } });
+    const box = await screen.findByLabelText('Message');
+    await waitFor(() => expect(box).toHaveValue('Größe — 東京, why?'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a second prefill for the chat that is already open replaces the box text, without remounting the chat', async () => {
+    stubApi('owner', routes() as never);
+    const user = userEvent.setup();
+    mountWith({ pathname: `/ceo-chat/${U(1)}`, state: { ceoPrefill: 'first question' } });
+    const box = await screen.findByLabelText('Message');
+    await waitFor(() => expect(box).toHaveValue('first question'));
+    await user.click(screen.getByRole('button', { name: 'prefill again' }));
+    await waitFor(() => expect(screen.getByLabelText('Message')).toHaveValue('second question'));
+    expect(screen.getByLabelText('Message')).toBe(box);
+  });
+
+  it('a status that never loaded still shows only the error', async () => {
+    stubApi('owner', routes([['GET /api/ceo/status', () => new Fail(500, 'boom', 'internal')]]) as never);
+    mount(`/ceo-chat/${U(1)}`);
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    expect(screen.queryByLabelText('Message')).toBeNull();
+  });
+
+  it('a 401 status refresh replaces the chat with the error, as before', async () => {
+    const state: { status: unknown } = { status: ceoStatus() };
+    stubApi('owner', routes([['GET /api/ceo/status', () => state.status]]) as never);
+    mount(`/ceo-chat/${U(1)}`);
+    await screen.findByLabelText('Message');
+    const client = clients[clients.length - 1] as QueryClient;
+    state.status = new Fail(401, 'Not signed in', 'unauthenticated');
+    await act(() => client.refetchQueries({ queryKey: ['ceo', 'status'] }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not signed in');
+    expect(screen.queryByLabelText('Message')).toBeNull();
   });
 });

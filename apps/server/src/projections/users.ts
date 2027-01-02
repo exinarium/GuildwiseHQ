@@ -34,6 +34,13 @@ export const userProjectors: Record<string, Projector> = {
       [p.userId, p.entryIds],
     );
   },
+  UserSetupStartSeen: async (tx, e) => {
+    const p = (e.event as EventOf<'UserSetupStartSeen'>).payload;
+    await exec(tx, 'UPDATE users SET setup_start_seen_at = COALESCE(setup_start_seen_at, $2) WHERE id=$1', [
+      p.userId,
+      e.createdAt,
+    ]);
+  },
   UserSetupChecklistChanged: async (tx, e) => {
     const p = (e.event as EventOf<'UserSetupChecklistChanged'>).payload;
     await exec(tx, 'UPDATE users SET setup_checklist_dismissed=$2 WHERE id=$1', [p.userId, p.dismissed]);
@@ -151,6 +158,7 @@ export const userProjectors: Record<string, Projector> = {
     await exec(tx, 'DELETE FROM org_members WHERE org_id=$1', [p.orgId]);
     // The built-in CEO the sign-up created goes with the organization (nothing else was ever hired).
     await exec(tx, 'DELETE FROM ceo_wakes WHERE org_id=$1', [p.orgId]);
+    await exec(tx, 'DELETE FROM ceo_wake_counts WHERE org_id=$1', [p.orgId]);
     await exec(tx, 'DELETE FROM ceo_settings WHERE org_id=$1', [p.orgId]);
     await exec(tx, 'DELETE FROM agents WHERE org_id=$1 AND is_builtin', [p.orgId]);
     await exec(tx, 'DELETE FROM organizations WHERE id=$1', [p.orgId]);

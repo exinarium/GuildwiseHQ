@@ -240,9 +240,9 @@ describe('integrations registry', () => {
     expect(validIntegrationInstance(kind, 'work')).toBe(true);
     expect(validIntegrationInstance(kind, 'Work!')).toBe(false);
   });
-  it('claude_login needs a non-empty instance', () => {
+  it('claude_login is accepted for a named account and for main (the runner refuses main outside dedicated mode)', () => {
     expect(checkIntegrationRequest('claude-code', 'work', 'claude_login', 'interactive')).toBeNull();
-    expect(checkIntegrationRequest('claude-code', '', 'claude_login', 'interactive')).not.toBeNull();
+    expect(checkIntegrationRequest('claude-code', '', 'claude_login', 'interactive')).toBeNull();
     expect(checkIntegrationRequest('claude-code', '', 'setup_token', 'interactive')).toBeNull();
   });
 });

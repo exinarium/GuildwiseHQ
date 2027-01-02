@@ -1,7 +1,17 @@
 import type { InstallerOs, InstallerSession, InstallerStatus, InstallerStep } from '@aom/shared';
-import { CircleAlert, CircleCheck, CircleDashed, Download, LifeBuoy } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleSlash,
+  Download,
+  Hourglass,
+  LifeBuoy,
+  SkipForward,
+} from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { isStepUpRefused } from '../../api/client.ts';
 import { useCreateInstaller, useInstallerStatus } from '../../api/queries/workstations.ts';
 import { ext } from '../../extension/index.ts';
 import {
@@ -12,7 +22,9 @@ import {
   OS_OPTIONS,
   whatItDoes,
 } from '../../lib/installer-guide.ts';
+import { installerView, nowLine, type StepRow, type StepRowState } from '../../lib/installer-progress.ts';
 import { copyText } from '../../lib/secure.ts';
+import { ComputerChecklist } from '../setup/ComputerChecklist.tsx';
 import {
   Badge,
   Button,
@@ -26,12 +38,21 @@ import {
   useToast,
 } from '../ui.tsx';
 import { AddCodespaceForm, AddVpsForm } from './AddCloudWorkstation.tsx';
+import { DesktopAppDownload } from './DesktopAppDownload.tsx';
+import { DESKTOP_WORDS } from './desktop-app-words.ts';
 import { InstallArt } from './InstallArt.tsx';
+import { OfficeProgress, officeView } from './OfficeSetup.tsx';
 import { SignedRunnersInstallNote } from './SignedRunners.tsx';
 
-type Where = 'local' | 'vps' | 'codespaces';
+type Where = 'local' | 'server' | 'vps' | 'codespaces';
 const WHERE: Array<{ value: Where; label: string; sub: string }> = [
-  { value: 'local', label: 'My computer', sub: 'Windows, Mac or Linux, with the installer' },
+  { value: 'local', label: 'My computer', sub: 'Windows, Mac or Linux, with the Guildwise app' },
+  // the always-on server route: the one-line Linux command, run over SSH on a machine with no screen
+  {
+    value: 'server',
+    label: 'A server that is always on',
+    sub: 'Your team keeps working while your laptop is closed.',
+  },
   { value: 'vps', label: 'A VPS (SSH)', sub: 'Any Linux server you can log in to' },
   { value: 'codespaces', label: 'GitHub Codespaces', sub: 'A cloud machine from GitHub' },
 ];
@@ -61,24 +82,47 @@ export function AddWorkstationWizard({
 
   // Changing the system, or reopening, starts a new session: a new one-time code and link.
   const made = useRef<string>('');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new session only when the system changes or the dialog opens
-  useEffect(() => {
-    if (!open || where !== 'local') return;
-    const key = `${os}`;
-    if (made.current === key && session) return;
-    made.current = key;
+  // The person has asked for a command in this opening. Until then nothing is requested, so opening the window does
+  // not ask the "Confirm it's you" question; a cancelled question sends them back to the button.
+  const [wanted, setWanted] = useState(false);
+  const request = () => {
+    made.current = `${os}`;
     setSession(null);
-    create.mutate({ os, ...(name.trim() ? { name: name.trim() } : {}) }, { onSuccess: (s) => setSession(s) });
-  }, [open, os, where]);
+    create.mutate(
+      { os, ...(name.trim() ? { name: name.trim() } : {}) },
+      {
+        onSuccess: (s) => setSession(s),
+        onError: (e) => {
+          if (!isStepUpRefused(e)) return;
+          made.current = '';
+          setWanted(false);
+        },
+      },
+    );
+  };
+  // The button: the first press sets `wanted` and the effect sends the one request; a retry after an error sends it.
+  const getCommand = () => {
+    if (create.isPending) return;
+    if (wanted) request();
+    else setWanted(true);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new session only when the system changes, the dialog opens or the person asks
+  useEffect(() => {
+    if (!open || (!wanted && !session) || (where !== 'local' && where !== 'server')) return;
+    if (made.current === `${os}` && (session || create.isPending)) return;
+    request();
+  }, [open, os, where, wanted]);
 
   const close = (o: boolean) => {
     onOpenChange(o);
     if (!o) {
       made.current = '';
+      setWanted(false);
       setSession(null);
       create.reset();
     }
   };
+  const refused = isStepUpRefused(create.error);
 
   const st = status.data;
   return (
@@ -86,13 +130,13 @@ export function AddWorkstationWizard({
       open={open}
       onOpenChange={close}
       size="xl"
-      title="Add a workstation"
-      description="A workstation is a computer of yours that runs your agents. This takes about ten minutes and you do not need to know anything about servers."
+      title="Add a computer"
+      description="Connect a computer of yours for your team to work on. This takes about ten minutes and you do not need to know anything about servers."
     >
       <div className="flex flex-col gap-5" data-testid="add-workstation">
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-sm font-semibold text-fg">Where should your agents run?</legend>
-          <div role="radiogroup" aria-label="Where agents run" className="grid gap-2 sm:grid-cols-3">
+          <legend className="mb-1 text-sm font-semibold text-fg">Where should your team work?</legend>
+          <div role="radiogroup" aria-label="Where your team works" className="grid gap-2 sm:grid-cols-3">
             {WHERE.map((o) => (
               <button
                 key={o.value}
@@ -100,7 +144,10 @@ export function AddWorkstationWizard({
                 role="radio"
                 aria-checked={where === o.value}
                 data-testid={`where-${o.value}`}
-                onClick={() => setWhere(o.value)}
+                onClick={() => {
+                  setWhere(o.value);
+                  if (o.value === 'server') setOs('linux');
+                }}
                 className={cx(
                   'rounded-card border p-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none',
                   where === o.value
@@ -116,12 +163,12 @@ export function AddWorkstationWizard({
         </fieldset>
         {where === 'vps' && <AddVpsForm onDone={() => close(false)} />}
         {where === 'codespaces' && <AddCodespaceForm onDone={() => close(false)} />}
-        {where === 'local' && (
+        {(where === 'local' || where === 'server') && (
           <>
             <SignedRunnersInstallNote />
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-1 text-sm font-semibold text-fg">
-                1. Which computer will run your agents?
+                1. Which computer will your team work on?
               </legend>
               <div role="radiogroup" aria-label="Operating system" className="grid gap-2 sm:grid-cols-3">
                 {OS_OPTIONS.map((o) => (
@@ -167,15 +214,15 @@ export function AddWorkstationWizard({
               )}
               {os === 'windows' && (
                 <p className="text-sm text-muted">
-                  Windows runs the agents inside <strong>WSL2</strong>, Microsoft's built-in Linux. It keeps
-                  them safely fenced in. The installer sets it up for you.
+                  On Windows your team works inside <strong>WSL2</strong>, Microsoft's built-in Linux, in a
+                  private space of its own. Setup takes care of it for you.
                 </p>
               )}
             </fieldset>
 
             <div className="max-w-sm">
               <TextInput
-                label="Name for this workstation (optional)"
+                label="Name for this computer (optional)"
                 id="workstation-name"
                 value={name}
                 maxLength={80}
@@ -193,58 +240,78 @@ export function AddWorkstationWizard({
               />
             </div>
 
-            {create.isPending && !session && <Spinner label="Preparing your install command" />}
-            <ErrorBox error={create.error} onRetry={() => create.mutate({ os })} />
+            <DesktopAppSection os={os} onOsChange={setOs} name={name} />
+
+            <section aria-labelledby="install-steps" className="flex flex-col gap-3">
+              <h3 id="install-steps" className="text-sm font-semibold text-fg">
+                2. Install the Guildwise app on that computer
+              </h3>
+              <ol className="flex flex-col gap-2" data-testid="install-steps">
+                {guideSteps(os).map((s, i) => (
+                  <li
+                    key={s.id}
+                    className="flex items-start gap-3 rounded-card border border-line bg-surface p-3"
+                  >
+                    <InstallArt kind={s.art} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-semibold text-fg">
+                        <span className="mr-1.5 text-subtle">{i + 1}.</span>
+                        {s.title}
+                      </p>
+                      <p className="mt-0.5 text-sm text-muted">{s.body}</p>
+                      {s.command &&
+                        (session ? (
+                          <CommandBox session={session} />
+                        ) : (
+                          // Stays mounted while the request runs, so a cancelled "Confirm it's you" returns focus here.
+                          <div className="mt-2 flex flex-col gap-2">
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={getCommand}
+                                aria-busy={create.isPending}
+                                data-testid="get-install-command"
+                              >
+                                Get the command
+                              </Button>
+                              {create.isPending && <Spinner inline label="Preparing your install command" />}
+                            </div>
+                            <p className="text-xs text-subtle">
+                              The command is made only when you ask. You may be asked to confirm it's you.
+                            </p>
+                            <ErrorBox error={refused ? null : create.error} onRetry={getCommand} />
+                          </div>
+                        ))}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <Disclosure summary="What will this change on my computer?" data-testid="what-it-does">
+                <ul className="list-disc space-y-1 pl-6 text-sm text-muted">
+                  {whatItDoes(os).map((l) => (
+                    <li key={l}>{l}</li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-sm text-muted">
+                  You can read the whole script before you run it: use <strong>Download the script</strong>.
+                  It contains a one-time pairing code and this server's address, and no password or long-lived
+                  key.
+                </p>
+              </Disclosure>
+            </section>
 
             {session && (
-              <>
-                <section aria-labelledby="install-steps" className="flex flex-col gap-3">
-                  <h3 id="install-steps" className="text-sm font-semibold text-fg">
-                    2. Run the installer on that computer
-                  </h3>
-                  <ol className="flex flex-col gap-2" data-testid="install-steps">
-                    {guideSteps(os).map((s, i) => (
-                      <li
-                        key={s.id}
-                        className="flex items-start gap-3 rounded-card border border-line bg-surface p-3"
-                      >
-                        <InstallArt kind={s.art} />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-base font-semibold text-fg">
-                            <span className="mr-1.5 text-subtle">{i + 1}.</span>
-                            {s.title}
-                          </p>
-                          <p className="mt-0.5 text-sm text-muted">{s.body}</p>
-                          {s.command && <CommandBox session={session} />}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                  <Disclosure summary="What will this change on my computer?" data-testid="what-it-does">
-                    <ul className="list-disc space-y-1 pl-6 text-sm text-muted">
-                      {whatItDoes(os).map((l) => (
-                        <li key={l}>{l}</li>
-                      ))}
-                    </ul>
-                    <p className="mt-2 text-sm text-muted">
-                      You can read the whole script before you run it: use{' '}
-                      <strong>Download the script</strong>. It contains a one-time pairing code and this
-                      server's address, and no password or long-lived key.
-                    </p>
-                  </Disclosure>
-                </section>
-
-                <section aria-labelledby="install-progress" className="flex flex-col gap-3">
-                  <h3 id="install-progress" className="text-sm font-semibold text-fg">
-                    3. Watch it connect
-                  </h3>
-                  <Progress session={session} status={st} onClose={() => close(false)} />
-                </section>
-              </>
+              <section aria-labelledby="install-progress" className="flex flex-col gap-3">
+                <h3 id="install-progress" className="text-sm font-semibold text-fg">
+                  3. Watch it connect
+                </h3>
+                <Progress session={session} status={st} onClose={() => close(false)} />
+              </section>
             )}
 
             <p className="border-t border-line pt-3 text-sm text-muted">
-              Already have the runner on this computer?{' '}
+              Already have the Guildwise app on this computer?{' '}
               <button
                 type="button"
                 data-testid="pair-with-code"
@@ -279,7 +346,7 @@ function CommandBox({ session }: { session: InstallerSession }) {
         data-testid="install-command"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
         tabIndex={0}
-        className="overflow-x-auto rounded-control bg-side p-2.5 font-mono text-xs text-side-strong"
+        className="overflow-x-auto rounded-control bg-ink p-2.5 font-mono text-xs text-ink-strong"
       >
         {session.oneLiner}
       </pre>
@@ -298,13 +365,13 @@ function CommandBox({ session }: { session: InstallerSession }) {
         </a>
         <span className="text-xs text-subtle">
           Works for 30 minutes
-          {session.release ? ` · runner ${session.release.version}` : ''}
+          {session.release ? ` · Guildwise app ${session.release.version}` : ''}
         </span>
       </div>
       {!session.release && (
         <Callout tone="warning" data-testid="no-release">
-          This server has no runner download yet, so the installer cannot finish. Ask your platform
-          administrator to publish the runner release.
+          This server has no download of the Guildwise app yet, so the install cannot finish. Ask your
+          platform administrator to publish a release.
         </Callout>
       )}
     </div>
@@ -312,23 +379,6 @@ function CommandBox({ session }: { session: InstallerSession }) {
 }
 
 const STAGES = ['started', 'paired', 'checks', 'done'] as const;
-
-/** How many stages are complete for a state (a failed run keeps what it reached). */
-function stagesDone(status: InstallerStatus | undefined): number {
-  if (!status) return 0;
-  switch (status.state) {
-    case 'waiting':
-    case 'expired':
-      return 0;
-    case 'running':
-      return status.workstationId ? 2 : 1;
-    case 'paired':
-    case 'checking':
-      return 2;
-    case 'done':
-      return status.result === 'failed' ? (status.workstationId ? 2 : 1) : 4;
-  }
-}
 
 function Progress({
   session,
@@ -340,20 +390,34 @@ function Progress({
   onClose: () => void;
 }) {
   const state = status?.state ?? 'waiting';
-  const complete = stagesDone(status);
   const failed = status?.result === 'failed';
+  const succeeded = state === 'done' && !failed;
   const lastFail: InstallerStep | undefined = status?.steps.filter((s) => s.status === 'fail').at(-1);
+  // office work only shows its own connected and failed states
+  const office = ['setting-up', 'key', 'failed', 'connected'].includes(officeView(status).kind);
+  const view = installerView(status);
+  const started = state !== 'waiting' && state !== 'expired';
+  const running = state === 'running' || state === 'paired' || state === 'checking';
+  // Only "started" (before the command runs) and "checks" (once the check lines come in) ever spin: the step the
+  // installer is at is shown below, from what it reported, never guessed from the overall state.
+  const stage = {
+    started: { done: started, current: state === 'waiting' },
+    paired: {
+      done: Boolean(status?.workstationId) || state === 'paired' || state === 'checking' || succeeded,
+      current: false,
+    },
+    checks: { done: view.checks === 'done', current: view.checks === 'current' && !failed },
+    done: { done: succeeded, current: false },
+  };
   return (
     <div className="flex flex-col gap-3" data-testid="install-progress" data-state={state}>
       <ol className="flex flex-col gap-1.5" aria-label="Progress">
-        {STAGES.map((id, i) => {
-          const done = i < complete;
-          const current = i === complete && state !== 'expired' && !failed && state !== 'done';
+        {STAGES.map((id) => {
+          const { done, current } = stage[id];
           const label = {
-            started:
-              complete > 0
-                ? 'The installer is running on your computer'
-                : 'Waiting for you to run the command',
+            started: started
+              ? 'The Guildwise app is installing on your computer'
+              : 'Waiting for you to run the command',
             paired: status?.workstationName
               ? `Paired as ${status.workstationName}`
               : 'Paired with your account',
@@ -384,7 +448,12 @@ function Progress({
         })}
       </ol>
 
-      {status && status.doctor.length > 0 && (
+      {running && view.current && <InstallNow row={view.current} />}
+      {view.rows.length > 0 && <TerminalSteps rows={view.rows} current={view.current} />}
+
+      {status?.checks && status.checks.length > 0 && <ComputerChecklist checks={status.checks} />}
+
+      {status && status.doctor.length > 0 && !status.checks?.length && (
         <ul
           className="grid gap-1 rounded-card border border-line bg-surface p-3 text-sm sm:grid-cols-2"
           data-testid="doctor-checks"
@@ -404,7 +473,7 @@ function Progress({
       )}
 
       {status && status.steps.length > 0 && (
-        <Disclosure summary="Installer log" data-testid="install-log">
+        <Disclosure summary="Install log" data-testid="install-log">
           <ul className="space-y-0.5 font-mono text-xs text-muted">
             {status.steps.map((s) => (
               <li key={`${s.at}-${s.step}-${s.status}`}>
@@ -416,7 +485,8 @@ function Progress({
         </Disclosure>
       )}
 
-      {state === 'done' && !failed && (
+      <OfficeProgress status={status} onRetry={onClose} />
+      {state === 'done' && !failed && !office && (
         <Callout tone="success" role="status" data-testid="install-success">
           <span className="flex flex-wrap items-center gap-3">
             <span>
@@ -429,7 +499,7 @@ function Progress({
           </span>
         </Callout>
       )}
-      {(failed || state === 'expired') && (
+      {(state === 'expired' || (failed && !office)) && (
         <InstallFailure expired={state === 'expired'} reason={lastFail?.detail} onClose={onClose} />
       )}
       {state === 'waiting' && (
@@ -439,6 +509,80 @@ function Progress({
       )}
       <span className="sr-only">{session.id}</span>
     </div>
+  );
+}
+
+/** What the terminal is doing right now: waiting for the person, or working on a step. */
+function InstallNow({ row }: { row: StepRow }) {
+  const { headline, detail } = nowLine(row);
+  return (
+    <Callout
+      tone={row.state === 'waiting' ? 'warning' : 'info'}
+      role="status"
+      data-testid="install-now"
+      data-state={row.state}
+      title={headline}
+    >
+      {detail && <p>{detail}</p>}
+    </Callout>
+  );
+}
+
+const ROW_ICON: Record<StepRowState, ReactNode> = {
+  done: <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-success" />,
+  busy: null,
+  waiting: <Hourglass aria-hidden="true" className="size-4 shrink-0 text-warning" />,
+  skipped: <SkipForward aria-hidden="true" className="size-4 shrink-0 text-warning" />,
+  off: <CircleSlash aria-hidden="true" className="size-4 shrink-0 text-subtle" />,
+  warn: <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-warning" />,
+  failed: <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-danger" />,
+};
+
+const ROW_BADGE: Partial<Record<StepRowState, ReactNode>> = {
+  skipped: <Badge tone="amber">Skipped</Badge>,
+  off: <Badge tone="neutral">Off</Badge>,
+  failed: <Badge tone="red">Failed</Badge>,
+};
+
+/** The steps the installer reported in this run, in its order, with the one it is at marked. */
+function TerminalSteps({ rows, current }: { rows: StepRow[]; current: StepRow | null }) {
+  return (
+    <ol
+      aria-label="Steps on your computer"
+      data-testid="terminal-steps"
+      className="flex flex-col gap-1 rounded-card border border-line bg-surface p-3 text-sm"
+    >
+      {rows.map((r) => {
+        const isCurrent = r === current;
+        const showDetail = r.detail && r.state !== 'done' && r.state !== 'busy';
+        return (
+          <li
+            key={r.name}
+            data-testid="terminal-step"
+            data-step={r.name}
+            data-state={r.state}
+            aria-current={isCurrent ? 'step' : undefined}
+            className={cx(
+              'flex items-start gap-2',
+              r.state === 'done' ? 'text-muted' : isCurrent ? 'font-medium text-fg' : 'text-fg',
+            )}
+          >
+            <span className="mt-0.5 inline-flex">
+              {r.state === 'busy' ? <Spinner inline label={r.name} /> : ROW_ICON[r.state]}
+            </span>
+            {r.state !== 'busy' && (
+              <span className="min-w-0">
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {r.name}
+                  {ROW_BADGE[r.state]}
+                </span>
+                {showDetail && <span className="block break-words font-normal text-muted">{r.detail}</span>}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -457,7 +601,7 @@ export function InstallFailure({
       tone={expired ? 'warning' : 'danger'}
       role="alert"
       data-testid="install-failure"
-      title={expired ? 'This command has expired' : 'The installer did not finish'}
+      title={expired ? 'This command has expired' : 'The install did not finish'}
     >
       <p>
         {expired
@@ -472,7 +616,7 @@ export function InstallFailure({
           data-testid="install-help"
         >
           <LifeBuoy aria-hidden="true" className="size-4" />
-          Read the installer help
+          Read the install help
         </Link>
         {ext.helpTabs?.some((t) => t.id === 'contact') && (
           <Link
@@ -487,5 +631,14 @@ export function InstallFailure({
         )}
       </p>
     </Callout>
+  );
+}
+
+/** The desktop app download, when this server offers it; the terminal installer below stays as it is. */
+function DesktopAppSection(props: { os: InstallerOs; onOsChange: (os: InstallerOs) => void; name: string }) {
+  return (
+    <section aria-label={DESKTOP_WORDS.section} className="flex flex-col gap-2">
+      <DesktopAppDownload {...props} />
+    </section>
   );
 }

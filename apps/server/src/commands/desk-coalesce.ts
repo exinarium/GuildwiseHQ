@@ -43,10 +43,10 @@ export async function anyItemForSubject(
   db: Queryable,
   orgId: string,
   subjectKey: string,
-): Promise<{ id: string; status: string } | undefined> {
+): Promise<{ id: string; status: string; created_at: Date } | undefined> {
   return one(
     db,
-    `SELECT id, status FROM desk_items WHERE org_id=$1 AND subject_key=$2 ORDER BY created_at DESC LIMIT 1`,
+    `SELECT id, status, created_at FROM desk_items WHERE org_id=$1 AND subject_key=$2 ORDER BY created_at DESC LIMIT 1`,
     [orgId, subjectKey],
   );
 }

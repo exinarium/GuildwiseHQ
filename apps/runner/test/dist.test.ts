@@ -1,13 +1,12 @@
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { execa } from 'execa';
 import { describe, expect, it } from 'vitest';
+import { nonBuiltinImports } from './bundle-imports.ts';
 import { FakeServer } from './fake-server.ts';
 import { makeShiftStart } from './fixtures.ts';
 import { cleanupTmp, makeRepo, tmp } from './helpers.ts';
 
-const require = createRequire(import.meta.url);
 cleanupTmp();
 const dist = join(import.meta.dirname, '..', 'dist');
 const built =
@@ -21,12 +20,8 @@ describe.skipIf(!built)('bundled runner (dist/)', () => {
   // unreadable; a real BA shift failed with "Cannot find package 'zod'". dist/aom.mjs must stand alone.
   it('dist/aom.mjs imports only node built-ins and runs from a directory with no node_modules', async () => {
     const src = readFileSync(join(dist, 'aom.mjs'), 'utf8');
-    const specifiers = [...src.matchAll(/^import\s[^;]*?from\s*["']([^"']+)["']/gm)].map(
-      (m) => m[1] as string,
-    );
-    const nodeBuiltins = new Set(require('node:module').builtinModules as string[]);
-    const bare = specifiers.filter((sp) => !sp.startsWith('node:') && !nodeBuiltins.has(sp));
-    expect(bare).toEqual([]);
+    // Real module imports only: the embedded starter files hold import lines as string content.
+    expect(nonBuiltinImports(src)).toEqual([]);
     const dir = tmp();
     copyFileSync(join(dist, 'aom.mjs'), join(dir, 'aom.mjs'));
     const r = await execa('node', [join(dir, 'aom.mjs'), 'ledger', 'search', 'x'], {
@@ -50,19 +45,21 @@ describe.skipIf(!built)('bundled runner (dist/)', () => {
     const repo = makeRepo();
     const node = process.execPath;
     const bin = join(dist, 'aom-runner.mjs');
-    await execa(node, [
-      bin,
-      'pair',
-      '--server',
-      server.url,
-      '--code',
-      'ABCD-EFGH',
-      '--data-dir',
-      dir,
-      '--mock',
-    ]);
-    await execa(node, [bin, 'repos', 'add', repo.scanRoot, '--data-dir', dir]);
-    const child = execa(node, [bin, 'start', '--data-dir', dir], { reject: false });
+    // The first tool-folder check hashes the whole tool folder; the developer's real one (GBs, and no digest cache
+    // without a policy key) made this test wait 30-60 s. This test is about pair, start and a shift, so the runner
+    // gets an empty tool folder and its own policy folder, never the developer's settings.
+    const env = {
+      AOM_RUNNER_MOCK: '1',
+      AOM_RUNNER_TOOLCHAINS_ROOT: tmp(),
+      AOM_RUNNER_POLICY_DIR: tmp(),
+    };
+    await execa(
+      node,
+      [bin, 'pair', '--server', server.url, '--code', 'ABCD-EFGH', '--data-dir', dir, '--mock'],
+      { env },
+    );
+    await execa(node, [bin, 'repos', 'add', repo.scanRoot, '--data-dir', dir], { env });
+    const child = execa(node, [bin, 'start', '--data-dir', dir], { env, reject: false });
     try {
       await server.waitFor('hello');
       const msg = makeShiftStart({ remoteNormalized: repo.remoteNormalized });

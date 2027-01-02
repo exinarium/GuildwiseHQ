@@ -143,6 +143,21 @@ export interface TestServicesNoteOptions {
    * directly. False (builders, reviewers): only a command run through `aom-env` does.
    */
   autoBridged?: boolean;
+  /** APP-12: false leaves the rule sentences out (they are in `testServicesRule`, in the instruction block). */
+  rules?: boolean;
+}
+
+/**
+ * APP-12: the rule of the local test services, the same for every shift of the role (the instruction block); the list of
+ * services is in `testServicesNote(..., { rules: false })` under `# This shift`. A tester is also told that every other
+ * local port is closed.
+ */
+export function testServicesRule(tester: boolean): string {
+  return [
+    '## Local test services: the rule',
+    'Your shell may connect only to the local test services listed under "# This shift" in the first message (and to no other local port).',
+    ...(tester ? [CLOSED_PORTS_LINE] : []),
+  ].join('\n');
 }
 
 /** The section of the shift's instructions (empty when nothing was declared for this shift). */
@@ -155,7 +170,7 @@ export function testServicesNote(d: TestServiceDecision[], opts: TestServicesNot
   const lines = ['## Local test services'];
   if (ok.length > 0) {
     lines.push(
-      'Your shell may connect to these services on this workstation (and to no other local port):',
+      `Your shell may connect to these services on this workstation${opts.rules === false ? '' : ' (and to no other local port)'}:`,
       ...ok.map((x) => `- ${x.name}: ${testServiceDomain(x)}`),
       ...(opts.autoBridged
         ? [
@@ -177,19 +192,19 @@ export function testServicesNote(d: TestServiceDecision[], opts: TestServicesNot
     );
   const silent = ok.filter((x) => x.answering === false);
   if (silent.length > 0) lines.push(...silent.map(notAnsweringLine));
-  if (opts.autoBridged) lines.push(CLOSED_PORTS_LINE);
+  if (opts.autoBridged && opts.rules !== false) lines.push(CLOSED_PORTS_LINE);
   return lines.join('\n');
 }
 
 /**
  * A tester shift of a project that declared no local test service: what it can reach, and where the Owner opens more.
  */
-export function noTestServicesNote(): string {
+export function noTestServicesNote(opts: { rules?: boolean } = {}): string {
   return [
     '## Local test services',
     `This project declares no local test service (${TEST_SERVICES_SETTING}), so no workstation port (a database, a mail catcher, a hosted build) is reachable from this shift.`,
     'A server the suite starts itself on 127.0.0.1 is reachable from the same Bash call (the browser included).',
-    CLOSED_PORTS_LINE,
+    ...(opts.rules === false ? [] : [CLOSED_PORTS_LINE]),
   ].join('\n');
 }
 
@@ -306,6 +321,8 @@ export interface CheckServiceInput {
   platform: NodeJS.Platform;
   /** Ports the runner itself owns: its local HTTP port and every port of a run environment. Never bridged. */
   runnerPorts: ReadonlySet<number>;
+  /** A tester's handoff runs guard tests (GWP-323): its unit launches get the services too. */
+  testerGuards?: boolean;
 }
 
 /**
@@ -316,7 +333,8 @@ export interface CheckServiceInput {
 export function decideCheckServices(i: CheckServiceInput): TestServiceDecision[] {
   const services = i.services ?? [];
   if (services.length === 0) return [];
-  if (i.kind !== 'card' || i.isDevops || i.roleKey !== 'builder') return [];
+  if (i.kind !== 'card' || i.isDevops) return [];
+  if (i.roleKey !== 'builder' && !(i.roleKey === 'tester' && i.testerGuards)) return [];
   return services.map((s) => decideServiceRoute(s, i.platform, i.runnerPorts));
 }
 

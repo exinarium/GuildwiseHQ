@@ -123,7 +123,7 @@ export async function approveHeldDraftEvents(
         card,
         { kind: 'system' },
         'system',
-        `The update for ${d.external_key} (${KIND_LABEL[d.kind as OutboundKind]}) was approved by manual QA (${how === 'passed' ? 'passed' : 'skipped'}); your workstation posts it.`,
+        `The update for ${d.external_key} (${KIND_LABEL[d.kind as OutboundKind]}) was approved by manual QA (${how === 'passed' ? 'passed' : 'skipped'}); your computer posts it.`,
       ),
     );
   }

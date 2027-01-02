@@ -34,7 +34,7 @@ let page: ApprovalsPage;
 let projectId: string;
 let repoId: string;
 let card = '';
-const TERMINAL = (s?: string) => s === 'done' || s === 'failed';
+const TERMINAL = (s?: string) => s === 'done' || s === 'failed' || s === 'cancelled';
 
 test.afterAll(async () => {
   await host?.stop();
@@ -239,7 +239,10 @@ test('[C13] an upgrade over a sealed policy with the shared Docker daemon: setup
       '--no-ytdlp',
     ]);
     expect(setup.code, setup.out).toBe(0);
-    expect(setup.out).toContain('policy record-shared-docker');
+    // a re-run with the same shared socket keeps the sealed choice and its recorded acceptance (c7b1e734c): it only repeats
+    // the root step, and asks for no record step
+    expect(setup.out).toContain(`docker shared --docker-socket ${sock} --accept-shared-daemon`);
+    expect(setup.out).not.toContain('policy record-shared-docker');
     // the installer's record step after root's join: already recorded for this socket, nothing to change
     const rec = runnerCli(h, ['policy', 'record-shared-docker']);
     expect(rec.code, rec.out).toBe(0);
@@ -253,6 +256,7 @@ test('[C13] an upgrade over a sealed policy with the shared Docker daemon: setup
     expect(after.out).toContain('"docker": "shared"');
     expect(after.out).toContain(`"socket": "${sock}"`);
     expect(after.out).toContain('"group": "docker-c13"');
+    expect(after.out).toContain('"acceptedAt": "2026-11-26T08:00:00.000Z"');
     const page13 = new ApprovalsPage(h.approvalsPort, h.policyDir);
     expect((await page13.state()).status.policyError ?? '').toBe('');
     const ws = await q<{ connected: boolean }>('SELECT connected FROM workstations WHERE id=$1', [

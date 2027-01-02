@@ -92,7 +92,7 @@ export function briefingMail(opts: {
     body.push(list(d.blocked.items, d.blocked.count));
   }
   if (d.health.length > 0) {
-    body.push(heading('Agents and workstations'));
+    body.push(heading('Team and computers'));
     body.push({ list: d.health.map((h) => (h.detail ? `${h.title}: ${h.detail}` : h.title)) });
   }
   if (d.manager) {

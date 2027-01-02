@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "6a2c133286f6e9e2cc3b9c621074945f0af8a38c",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 12553,
+  "summary": "Adds a recordFailedSignIn helper that counts failures and sets a 15-minute lock at 5. The helper's lock logic is untested, and I couldn't check whether any sign-in code calls it.",
+  "findings": [
+    {
+      "path": "src/accounts/users.ts",
+      "line": 14,
+      "severity": "medium",
+      "title": "Failure counter is not reset when a lock expires",
+      "body": "After the lock expires, failedSignIns is still at or above 5. The next single wrong password goes through `>=` and locks the account for another 15 minutes. The counter should reset when the lock lapses, or the check should handle an expired lock. Failures recorded while the account is already locked also push the lock time forward. Decide whether that is intended, or skip recording when the account is locked.",
+      "anchored": true
+    },
+    {
+      "path": "test/accounts.test.ts",
+      "line": 30,
+      "severity": "medium",
+      "title": "Test never checks that the lock is applied",
+      "body": "The new test only asserts that failedSignIns is 5. It does not check that lockedUntil is set at the fifth failure, that it is not set at four, or that the lock lasts 15 minutes. The lock logic is the point of this change and has no coverage. Add assertions for those three cases, plus the behaviour after the lock expires.",
+      "anchored": true
+    },
+    {
+      "path": "src/accounts/users.ts",
+      "line": 12,
+      "severity": "low",
+      "title": "Helper may not be wired into the sign-in flow",
+      "body": "The diff only adds the function and a test. I couldn't search the repo to see whether the sign-in path calls recordFailedSignIn and checks isLocked before verifying the password. If it doesn't, accounts are never actually locked.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 19,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 916,
+    "cacheReadTokens": 95085,
+    "cacheWriteTokens": 11841,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.06604850000000001
+  }
+}

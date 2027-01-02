@@ -13,6 +13,7 @@ import {
   sshHostFor,
 } from '@aom/shared';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
+import { cliHint } from '../policy/local-command.ts';
 import type { Executor } from '../toolchain/exec.ts';
 import { ensureSshKey, sshKeyPathFor } from './connect.ts';
 import type { GitAuth } from './types.ts';
@@ -160,12 +161,12 @@ export function classifySshOutput(exitCode: number, text: string, host: string):
   if (exitCode === 127 || /ssh: command not found|No such file or directory.*ssh/i.test(t))
     return {
       state: 'tool_missing',
-      detail: 'The ssh program is not installed on this workstation (install the OpenSSH client).',
+      detail: 'The ssh program is not installed on this computer (install the OpenSSH client).',
     };
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i.test(t))
     return {
       state: 'host_key',
-      detail: `The host key of ${host} differs from the one seen before. If you did not expect that, stop; otherwise remove the ${host} line from the runner's secrets/known_hosts.`,
+      detail: `The host key of ${host} differs from the one seen before. If you did not expect that, stop; otherwise remove the ${host} line from secrets/known_hosts in the Guildwise app's data folder.`,
     };
   if (/Permission denied|publickey|Authentication failed|access denied/i.test(t))
     return {
@@ -202,7 +203,7 @@ export async function checkSsh(
   if (key.keyPath && !existsSync(key.keyPath))
     return {
       state: 'no_key',
-      detail: `The key ${key.keyPath} does not exist. Create it with "guildwise-runner git-connect ${q.provider ?? '<provider>'} --ssh" or choose another key.`,
+      detail: `The key ${key.keyPath} does not exist. Create it with "${cliHint(`git-connect ${q.provider ?? '<provider>'} --ssh`)}" or choose another key.`,
     };
   mkdirSync(dirname(ssh.knownHosts), { recursive: true, mode: 0o700 });
   if (q.repoUrl) {
@@ -297,7 +298,7 @@ export async function runSshAction(
     if (a.defaultMethod) base.default = a.defaultMethod;
     if (base.key === 'path' && !base.keyPath) throw new Error('name the private key file (keyPath)');
     if (base.key === 'path' && !existsSync(base.keyPath as string))
-      throw new Error(`${base.keyPath} does not exist on this workstation`);
+      throw new Error(`${base.keyPath} does not exist on this computer`);
   }
   if (a.action === 'prepare') {
     if (base.key !== 'generated') {

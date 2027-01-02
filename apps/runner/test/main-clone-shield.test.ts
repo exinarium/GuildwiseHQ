@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -248,5 +257,68 @@ describe('versionAtLeast', () => {
     expect(versionAtLeast('bubblewrap 0.11.0', [0, 9])).toBe(true);
     expect(versionAtLeast('bubblewrap 0.8.0', [0, 9])).toBe(false);
     expect(versionAtLeast('nonsense', [0, 9])).toBe(false);
+  });
+});
+
+describe('GWP-584: the folders on the way to the own branch are mount points', () => {
+  const sh = (cwd: string, ...a: string[]) =>
+    spawnSync('git', ['-C', cwd, ...a], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'a',
+        GIT_AUTHOR_EMAIL: 'a@b.c',
+        GIT_COMMITTER_NAME: 'a',
+        GIT_COMMITTER_EMAIL: 'a@b.c',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+      },
+    });
+  function linked(branch: string, others: string[]) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'shield-own-')));
+    dirs.push(root);
+    const repo = join(root, 'repo');
+    spawnSync('git', ['init', '-q', '-b', 'main', repo]);
+    writeFileSync(join(repo, 'a'), 'a\n');
+    sh(repo, 'add', '-A');
+    sh(repo, 'commit', '-q', '-m', 'init');
+    for (const o of others) sh(repo, 'branch', o);
+    const cwd = join(root, 'wt');
+    sh(repo, 'worktree', 'add', '-q', '-b', branch, cwd);
+    return { c: join(repo, '.git'), cwd };
+  }
+
+  it('binds refs/heads and each namespace folder onto itself, after the refs bind and before every read-only branch bind', () => {
+    const { c, cwd } = linked('guildwise/x-1', ['guildwise/x-2', 'other']);
+    const args = mainCloneShieldArgs({ gitDirs: [c], cwd }) as string[];
+    const heads = join(c, 'refs', 'heads');
+    const at = (flag: string, p: string) => args.findIndex((a, i) => a === flag && args[i + 1] === p);
+    const refsBind = at('--bind', join(c, 'refs'));
+    const headsSelf = at('--bind-try', heads);
+    const nsSelf = at('--bind-try', join(heads, 'guildwise'));
+    expect(args.slice(headsSelf, headsSelf + 3)).toEqual(['--bind-try', heads, heads]);
+    expect(args.slice(nsSelf, nsSelf + 3)).toEqual([
+      '--bind-try',
+      join(heads, 'guildwise'),
+      join(heads, 'guildwise'),
+    ]);
+    expect(refsBind).toBeGreaterThan(-1);
+    expect(headsSelf).toBeGreaterThan(refsBind);
+    expect(nsSelf).toBeGreaterThan(headsSelf);
+    const firstFence = args.indexOf('--ro-bind-try');
+    expect(firstFence).toBeGreaterThan(nsSelf);
+    expect(at('--ro-bind-try', join(heads, 'main'))).toBeGreaterThan(nsSelf);
+    // the own branch itself stays writable: no bind of its file
+    expect(args).not.toContain(join(heads, 'guildwise', 'x-1'));
+  });
+
+  it('a plain own branch binds only refs/heads; no cwd, or a detached HEAD, no self-bind', () => {
+    const { c, cwd } = linked('x-1', ['x-2']);
+    const heads = join(c, 'refs', 'heads');
+    const args = mainCloneShieldArgs({ gitDirs: [c], cwd }) as string[];
+    expect(args.filter((a) => a === '--bind-try')).toHaveLength(1);
+    expect(args).toContain(heads);
+    expect((mainCloneShieldArgs({ gitDirs: [c] }) as string[]).includes('--bind-try')).toBe(false);
+    sh(cwd, 'checkout', '-q', '--detach');
+    expect((mainCloneShieldArgs({ gitDirs: [c], cwd }) as string[]).includes('--bind-try')).toBe(false);
   });
 });

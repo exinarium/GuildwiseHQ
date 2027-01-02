@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { CompensationResult } from '../ceo/compensation.ts';
+import { InvolvementKind, InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import { CeoPolicySchema } from '../ceo/policy.ts';
 import { type CeoSettingsSchema, UpdateCeoSettingsRequestSchema } from '../ceo/settings.ts';
 import { type CeoMemoryKind, CeoTaskStatus } from '../events/ceo.ts';
@@ -16,7 +18,29 @@ export const UpdateCeoPolicyRequestSchema = z.object({
 });
 export type UpdateCeoPolicyRequest = z.infer<typeof UpdateCeoPolicyRequestSchema>;
 
+/** The Owner's first answer to "How involved do you want to be?" (setup, GW2-07 1.1). */
+export const ChooseFirstInvolvementRequestSchema = z.object({
+  level: InvolvementLevel,
+  /** Only the kinds that differ from the level's preset need be sent. */
+  kinds: z.partialRecord(InvolvementKind, SwitchValue).optional(),
+  goWithRecommendations: z.boolean().optional(),
+});
+export type ChooseFirstInvolvementRequest = z.infer<typeof ChooseFirstInvolvementRequestSchema>;
+export const ChooseFirstInvolvementResponseSchema = z.object({
+  applied: z.boolean(),
+  level: InvolvementLevel,
+});
+export type ChooseFirstInvolvementResponse = z.infer<typeof ChooseFirstInvolvementResponseSchema>;
+
+/** The reset confirms the delegations the defaults restore; `false` refuses them as a plain update would. */
+export const ResetCeoPolicyRequestSchema = z.object({ confirmDelegation: z.boolean().optional() });
+export type ResetCeoPolicyRequest = z.infer<typeof ResetCeoPolicyRequestSchema>;
+
 export { UpdateCeoSettingsRequestSchema };
+
+/** Loose on purpose: the server gives the plain-language error (empty, too long, control characters), not a schema 400. */
+export const RenameCeoRequestSchema = z.object({ name: z.string().max(200) });
+export type RenameCeoRequest = z.infer<typeof RenameCeoRequestSchema>;
 
 export const MoveCeoRequestSchema = z.object({
   workstationId: z.uuid(),
@@ -61,11 +85,21 @@ export const PatchCeoTaskRequestSchema = z.object({
 
 export type CeoState = 'none' | 'active' | 'paused' | 'offline' | 'disabled';
 
+/** Where the CEO lives: `removed` when its computer was unlinked or retired (never shown as offline), `none` when it never
+ * had one. `choices` counts the Owner's active computers that serve the organization (choose one, else add one). */
+export interface CeoHomeDto {
+  state: 'online' | 'offline' | 'removed' | 'none';
+  removedName: string | null;
+  choices: number;
+}
+
 export interface CeoStatusDto {
   /** The organization has (had) a CEO. */
   hired: boolean;
   state: CeoState;
   offlineReason: string | null;
+  /** Absent from an older server. */
+  home?: CeoHomeDto;
   isOwner: boolean;
   canPause: boolean;
   agent: {
@@ -142,6 +176,8 @@ export interface CeoActionDto {
   acceptedFrom: string | null;
   /** The owner corrected this action (the rule he gave), or null. */
   correction: { id: string; rule: string; at: string } | null;
+  /** The way back taken with the correction (a revert card, the previous release again, a new hire). */
+  compensation?: CompensationResult | null;
   /** Set when the call was made inside an order turn: the Owner-authorized standing order it enforced. */
   order: { entryId: string; title: string | null } | null;
 }

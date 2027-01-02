@@ -223,11 +223,11 @@ export async function addLocalStorage(
     const add = page.getByTestId('storage-add-dialog');
     await add.getByLabel('Type').selectOption('local');
     await add.getByLabel('Display name').fill(label);
-    await expect(add.getByLabel('Workstation')).toHaveValue(workstationId);
+    await expect(add.getByLabel('Computer')).toHaveValue(workstationId);
     await page.getByTestId('storage-add-next').click();
     const dialog = page.getByTestId('storage-connect-dialog');
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Folder on the workstation').fill(folder);
+    await dialog.getByLabel('Folder on the computer').fill(folder);
     await expect(page.getByTestId('storage-seal-connect')).toBeEnabled();
     await page.getByTestId('storage-seal-connect').click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });

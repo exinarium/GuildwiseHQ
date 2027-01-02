@@ -256,17 +256,17 @@ export async function startFollowup(ctx: Ctx, tx: Tx, phase: Row, project: Row, 
       }
       if (stations.length === 0 && skipped.length > 0)
         return void (await fail(
-          `every workstation with a DevOps engineer is offline (${skipped.map((s) => `${s.name} (${s.owner})`).join(', ')})`,
+          `every computer with a DevOps engineer is offline (${skipped.map((s) => `${s.name} (${s.owner})`).join(', ')})`,
         ));
       if (stations.length === 0)
         return void (await fail(
           target.kind === 'remote_ssh'
-            ? `the workstation of ${target.name} is gone or has no DevOps engineer`
-            : 'no workstation of a project member has a DevOps engineer to deploy',
+            ? `the computer of ${target.name} is gone or has no DevOps engineer`
+            : 'no computer of a project member has a DevOps engineer to deploy',
         ));
     } else {
       const ws = await customWorkstation(tx, project, phase);
-      if (!ws) return void (await fail('no workstation with a DevOps engineer is available'));
+      if (!ws) return void (await fail('no computer with a DevOps engineer is available'));
       stations = [ws];
     }
     // 1.10.0 (R18-D): only workstations with this organization's own DevOps engineer; a guest's machine is never
@@ -275,7 +275,7 @@ export async function startFollowup(ctx: Ctx, tx: Tx, phase: Row, project: Row, 
     for (const s of stations)
       if (await devopsAgentOn(tx, s.id, project.org_id, { strict: true })) own.push(s);
     if (own.length === 0)
-      return void (await fail('no workstation has a DevOps engineer of this organization to deploy'));
+      return void (await fail('no computer has a DevOps engineer of this organization to deploy'));
     stations = own;
     const requestIds: string[] = [];
     const lines: string[] = [];
@@ -283,7 +283,7 @@ export async function startFollowup(ctx: Ctx, tx: Tx, phase: Row, project: Row, 
       const summary =
         `${f.brief ?? f.instruction}\n\n---\nPhase ${phase.ref} (${phase.name}), follow-up ${n} of ${list.length}.` +
         (stations.length > 1
-          ? `\nThis deploy runs on every project member's workstation; you are deploying on "${ws.name}" (${ws.owner}).`
+          ? `\nThis deploy runs on every project member's computer; you are deploying on "${ws.name}" (${ws.owner}).`
           : '') +
         `\nWhen done, report with \`aom devops-done --summary\` stating the deployed commit and the URL you verified.`;
       const { requestId } = await createDevOpsRequestIn(ctx, tx, {
@@ -372,7 +372,7 @@ export async function startFollowup(ctx: Ctx, tx: Tx, phase: Row, project: Row, 
         phaseMessage(
           phase,
           { kind: 'system' },
-          `${prefix}: regression run ${run.cards.map((c) => c.ref).join(', ')}${pin ? ' pinned to the workstation that was just deployed' : ''}${target?.app_url ? ` against ${target.app_url}` : ''}.`,
+          `${prefix}: regression run ${run.cards.map((c) => c.ref).join(', ')}${pin ? ' pinned to the computer that was just deployed' : ''}${target?.app_url ? ` against ${target.app_url}` : ''}.`,
         ),
       ],
       { tx },

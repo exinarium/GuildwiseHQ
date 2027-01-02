@@ -1,12 +1,16 @@
 import {
+  chmodSync,
   closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
+  readFileSync,
   rmdirSync,
   statSync,
   unlinkSync,
+  writeSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { git } from '../git/git.ts';
@@ -21,6 +25,9 @@ import { git } from '../git/git.ts';
  * (empty) before a read-only shift and removes the ones it made when the shift ends.
  *
  * Verified against Claude Code 2.1.300 with `apps/runner/test/claude-sandbox-real.test.ts` (real binary, real bwrap).
+ *
+ * When a branch update brings in the first file under a protected name, `placeholdersInTheWay`, `setPlaceholdersAside`
+ * and `putPlaceholdersBack` take only that name's empty placeholder out of git's way and put it back if the update stops.
  */
 export const SANDBOX_PROTECTED_FILES = [
   '.gitconfig',
@@ -62,6 +69,9 @@ export const SANDBOX_PROTECTED_DIRS = ['.vscode', '.idea'] as const;
 /**
  * The empty folders Claude Code's scrub start-up makes in the working directory (2.1.330), deepest first: removed at
  * shift end while they are empty (`rmdir` fails on anything with content, so a real `node_modules` or `.claude` stays).
+ * They are also mount points: in a working directory that is read-only on disk (a PR review checkout) bwrap cannot make
+ * them (`bwrap: Can't mkdir <checkout>/node_modules: Read-only file system`), so `createSandboxPlaceholders` makes the
+ * missing ones (shallowest first) before the tree loses its write bit.
  */
 export const SCRUB_STUB_DIRS = [
   join('node_modules', '.bin'),
@@ -70,7 +80,40 @@ export const SCRUB_STUB_DIRS = [
   join('.claude', 'agents'),
   '.claude',
 ] as const;
-export const SANDBOX_PROTECTED_GIT_FILES = ['config.lock', 'config.worktree.lock'] as const;
+/**
+ * `modules` and `hooks` are protected the same way: when one is missing (a repository with no submodules has no
+ * `modules`), bwrap makes an empty file as its mount point, which fails in a checkout that is read-only on disk
+ * (`bwrap: Can't create file at <checkout>/.git/modules: Read-only file system`). The stub is an empty read-only file,
+ * like the one bwrap would make; git only looks inside them for a submodule or a hook, which a read-only shift never runs.
+ */
+export const SANDBOX_PROTECTED_GIT_FILES = [
+  'config.lock',
+  'config.worktree.lock',
+  'config.worktree',
+  'modules',
+  'hooks',
+] as const;
+/** The folders Claude Code mounts over inside a `.git` directory: made empty when missing, removed while still empty. */
+export const SANDBOX_PROTECTED_GIT_DIRS = ['worktrees', 'glab-cli'] as const;
+/**
+ * The scrub keeps its own stub names out of `git status` through `info/exclude`, so Claude Code binds over that file
+ * too. A template-less `git init` (the PR review checkout) has no `info/` at all, and in a checkout that is read-only on
+ * disk bwrap cannot make the mount point (`bwrap: Can't create file at <checkout>/.git/info/exclude: Read-only file
+ * system`). The runner makes `info/` and an empty `exclude` when missing (an empty exclude adds no ignore rule); an
+ * existing one is never touched.
+ */
+export const SANDBOX_PROTECTED_GIT_INFO_FILES = [join('info', 'exclude')] as const;
+/**
+ * Claude Code's sandbox leaves this empty marker in `info/` after binding over `info/exclude`. In an `info/` the runner
+ * made, the cleanup removes it (only while it is an empty regular file) so the folder can go too; elsewhere it is left alone.
+ */
+export const SANDBOX_GIT_INFO_MARKER = '.claude-sandbox-noreplace';
+/**
+ * `commondir` is a mount point too, but git reads it: an empty one fails (`fatal: failed to read .../commondir`). The
+ * stub points the repository at itself (`.`), which is what a standalone repository means without the file. Made only
+ * when missing (a real linked worktree's `commondir` is never touched) and removed only while it still holds exactly this.
+ */
+export const SANDBOX_COMMONDIR_STUB = '.\n';
 
 /**
  * Names (at the worktree root) of the sandbox mount stubs: the protected files, which show up in `git status` as empty
@@ -125,16 +168,50 @@ export async function withWorktreeHeld<T>(cwd: string, what: string, fn: () => P
   }
 }
 
+/** Does a shift (not the runner's own git work, `runner:` holders) work in `cwd` right now? */
+export function heldByShift(cwd: string): boolean {
+  const s = worktreeUsers.get(resolve(cwd));
+  return !!s && [...s].some((id) => !id.startsWith('runner:'));
+}
+
 /** Did any shift work in `cwd` at some point since `sinceMs` (or does one now)? */
 export function usedSince(cwd: string, sinceMs: number): boolean {
   const key = resolve(cwd);
   return (worktreeUsers.get(key)?.size ?? 0) > 0 || (worktreeLastUse.get(key) ?? -1) >= sinceMs;
 }
 
+/**
+ * Drops `id`'s hold on every worktree (a stopped shift's leaked hold, `clear-stopped-shift`); the worktrees it held.
+ */
+export function dropWorktreeHolder(id: string): string[] {
+  const dropped: string[] = [];
+  for (const [key, set] of worktreeUsers) {
+    if (!set.delete(id)) continue;
+    dropped.push(key);
+    if (set.size === 0) worktreeUsers.delete(key);
+    worktreeLastUse.set(key, Date.now());
+  }
+  return dropped;
+}
+
+/** The ids registered as working in `cwd` right now (shifts, chats and the runner's own git work). */
+export function worktreeHolders(cwd: string): string[] {
+  return [...(worktreeUsers.get(resolve(cwd)) ?? [])];
+}
+
 /** Does a shift other than `shiftId` work in `cwd`? */
 export function otherShiftsUse(cwd: string, shiftId: string): boolean {
   const s = worktreeUsers.get(resolve(cwd));
   return !!s && [...s].some((id) => id !== shiftId);
+}
+
+/**
+ * Does a shift or chat other than `shiftId` work in `cwd`? The runner's own git work (`runner:` holders, such as the
+ * hold `ensureWorktree` takes while it prepares the worktree) does not count.
+ */
+export function otherShiftsWork(cwd: string, shiftId: string): boolean {
+  const s = worktreeUsers.get(resolve(cwd));
+  return !!s && [...s].some((id) => id !== shiftId && !id.startsWith('runner:'));
 }
 
 const isDir = (p: string): boolean => {
@@ -249,6 +326,157 @@ export async function placeholderPathsBetween(
   return out;
 }
 
+/** A sandbox placeholder taken out of the way of a merge: its name, kind and mode, to put back the same. */
+export interface PlaceholderAside {
+  name: string;
+  kind: 'file' | 'dir';
+  mode: number;
+}
+
+/** What each root stub name is at `rev`: `blob` or `tree` (absent: not in the map). */
+async function stubEntriesAt(
+  rev: string,
+  run: (args: string[]) => Promise<{ stdout: string; exitCode?: number }>,
+): Promise<Map<string, 'blob' | 'tree' | 'commit'>> {
+  const m = new Map<string, 'blob' | 'tree' | 'commit'>();
+  const r = await run(['ls-tree', '-z', rev, '--', ...SANDBOX_STUB_NAMES]);
+  if (r.exitCode !== undefined && r.exitCode !== 0)
+    throw new Error(`the tree of ${rev.slice(0, 12)} could not be read`);
+  for (const e of r.stdout.split('\0')) {
+    const x = /^\d+ (blob|tree|commit) [0-9a-f]{40,64}\t(.+)$/.exec(e);
+    if (x && isSandboxStubName(x[2] as string)) m.set(x[2] as string, x[1] as 'blob' | 'tree' | 'commit');
+  }
+  return m;
+}
+
+const isEmptyDir = (p: string): boolean => {
+  try {
+    return lstatSync(p).isDirectory() && readdirSync(p).length === 0;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Of the protected names (SANDBOX_STUB_NAMES) that `head` does not have and `incoming` (the merge result, or the tip
+ * merged) does, what stands at that name in `cwd`:
+ * - `aside`: a placeholder in git's way: an empty untracked regular file (any incoming entry), or an empty folder where
+ *   `incoming` has a file.
+ * - `blocked`: anything else in git's way: a non-empty or tracked file, a symbolic link, or a non-empty folder where
+ *   `incoming` has a file. It is never touched.
+ * A folder where `incoming` has a folder is not in the way (git merges into it). `run` reads the trees (the private
+ * merge repository, or `cwd` itself).
+ */
+export async function placeholdersInTheWay(
+  cwd: string,
+  head: string,
+  incoming: string,
+  run: (args: string[]) => Promise<{ stdout: string; exitCode?: number }>,
+): Promise<{ aside: string[]; blocked: string[] }> {
+  const aside: string[] = [];
+  const blocked: string[] = [];
+  const [atHead, atIncoming] = [await stubEntriesAt(head, run), await stubEntriesAt(incoming, run)];
+  for (const [name, type] of atIncoming) {
+    if (atHead.has(name)) continue;
+    const p = join(cwd, name);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(p);
+    } catch {
+      continue; // nothing there: nothing in the way
+    }
+    if (st.isDirectory()) {
+      if (type === 'tree') continue;
+      (isEmptyDir(p) ? aside : blocked).push(name);
+      continue;
+    }
+    if (!st.isFile() || st.size !== 0) {
+      blocked.push(name);
+      continue;
+    }
+    // a tracked file (even an empty one) is the project's own
+    if ((await git(cwd, ['ls-files', '--error-unmatch', '--', name])).exitCode === 0) blocked.push(name);
+    else aside.push(name);
+  }
+  return { aside, blocked };
+}
+
+/** Makes the placeholder again at its name (never over an existing name), with its old mode. */
+function makePlaceholder(cwd: string, a: PlaceholderAside): void {
+  const p = join(cwd, a.name);
+  if (a.kind === 'dir') mkdirSync(p, a.mode & 0o777);
+  else closeSync(openSync(p, 'wx', a.mode & 0o777));
+  chmodSync(p, a.mode & 0o777); // the umask may have taken bits off
+}
+
+/**
+ * Removes the given placeholders (only while each is still an empty file or empty folder, never through a symbolic
+ * link) and records each one. Throws nothing. A name that cannot be removed is returned in `failed`, and those already
+ * removed are put back before returning.
+ */
+export function setPlaceholdersAside(
+  cwd: string,
+  names: string[],
+): { aside: PlaceholderAside[]; failed: string[]; notBack?: string[] } {
+  const aside: PlaceholderAside[] = [];
+  for (const name of names) {
+    const p = join(cwd, name);
+    try {
+      const st = lstatSync(p);
+      if (st.isFile() && st.size === 0) {
+        unlinkSync(p);
+        aside.push({ name, kind: 'file', mode: st.mode });
+      } else if (st.isDirectory() && readdirSync(p).length === 0) {
+        rmdirSync(p);
+        aside.push({ name, kind: 'dir', mode: st.mode });
+      } else throw new Error('not a placeholder');
+    } catch {
+      const notBack = putPlaceholdersBack(cwd, aside);
+      return { aside: [], failed: [name], ...(notBack.length ? { notBack } : {}) };
+    }
+  }
+  return { aside, failed: [] };
+}
+
+/** Removes `p` when it is a folder holding only empty folders (deepest first, each only while empty). */
+function removeEmptyTree(p: string): boolean {
+  try {
+    if (!lstatSync(p).isDirectory()) return false;
+    for (const e of readdirSync(p)) if (!removeEmptyTree(join(p, e))) return false;
+    rmdirSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Puts back each placeholder whose name is absent now. An empty folder left at the name (git clean removed the files
+ * under it) counts as absent and is removed first, deepest first, only while empty. A name that exists with content
+ * now (the merge brought it in) is left alone: no placeholder is needed. Returns the names that could not be put back.
+ */
+export function putPlaceholdersBack(cwd: string, aside: PlaceholderAside[]): string[] {
+  const failed: string[] = [];
+  for (const a of aside) {
+    const p = join(cwd, a.name);
+    let st: ReturnType<typeof lstatSync> | null = null;
+    try {
+      st = lstatSync(p);
+    } catch {}
+    if (st) {
+      if (!st.isDirectory()) continue; // a file is there: the merge brought it in
+      if (a.kind === 'dir' && isEmptyDir(p)) continue; // as it was
+      if (!removeEmptyTree(p)) continue; // a folder with content: the merge brought it in
+    }
+    try {
+      makePlaceholder(cwd, a);
+    } catch {
+      failed.push(a.name);
+    }
+  }
+  return failed;
+}
+
 /** `:(exclude,top)` pathspecs for the given placeholders (none: an empty list). */
 export const excludeStubs = (stubs: Iterable<string>): string[] =>
   [...stubs].map((n) => `:(exclude,top,literal)${n}`);
@@ -299,29 +527,51 @@ export async function restoreTrackedSandboxStubs(cwd: string): Promise<string[]>
 export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => void {
   const files: string[] = [];
   const dirs: string[] = [];
-  try {
-    for (const n of SANDBOX_PROTECTED_FILES) {
-      const p = join(cwd, n);
-      if (existsSync(p)) continue;
+  // best effort, one name at a time: a name that cannot be made (a worktree that cannot be written to) is as before
+  const makeFile = (p: string) => {
+    try {
+      if (existsSync(p)) return;
       closeSync(openSync(p, 'wx', 0o444));
       files.push(p);
-    }
-    for (const n of SANDBOX_PROTECTED_DIRS) {
-      const p = join(cwd, n);
-      if (existsSync(p)) continue;
-      mkdirSync(p);
+    } catch {}
+  };
+  const makeDir = (p: string) => {
+    try {
+      if (existsSync(p)) return;
+      mkdirSync(p); // never recursive: the parent exists already (made or checked just before)
       dirs.push(p);
+    } catch {}
+  };
+  for (const n of SANDBOX_PROTECTED_FILES) makeFile(join(cwd, n));
+  for (const n of SANDBOX_PROTECTED_DIRS) makeDir(join(cwd, n));
+  // shallowest first (the list is deepest first); never through a symbolic link, wherever it points
+  for (const n of [...SCRUB_STUB_DIRS].reverse()) {
+    if (throughLink(cwd, n)) continue;
+    makeDir(join(cwd, n));
+  }
+  const gitDir = join(cwd, '.git');
+  let commondir: string | undefined;
+  if (isDir(gitDir)) {
+    // a template-less `git init` (the PR review checkout) has no info/: the sandbox binds over info/exclude
+    if (!throughLink(gitDir, 'info')) {
+      makeDir(join(gitDir, 'info'));
+      for (const n of SANDBOX_PROTECTED_GIT_INFO_FILES) makeFile(join(gitDir, n));
     }
-    const gitDir = join(cwd, '.git');
-    if (isDir(gitDir))
-      for (const n of SANDBOX_PROTECTED_GIT_FILES) {
-        const p = join(gitDir, n);
-        if (existsSync(p)) continue;
-        closeSync(openSync(p, 'wx', 0o444));
-        files.push(p);
+    for (const n of SANDBOX_PROTECTED_GIT_FILES) makeFile(join(gitDir, n));
+    for (const n of SANDBOX_PROTECTED_GIT_DIRS) makeDir(join(gitDir, n));
+    const p = join(gitDir, 'commondir');
+    try {
+      if (!existsSync(p)) {
+        // 'wx': never over an existing name, a dangling symbolic link included
+        const fd = openSync(p, 'wx', 0o444);
+        try {
+          writeSync(fd, SANDBOX_COMMONDIR_STUB);
+        } finally {
+          closeSync(fd);
+        }
+        commondir = p;
       }
-  } catch {
-    // best effort: a worktree that cannot be written to is as before
+    } catch {}
   }
   return () => {
     // another shift of this worktree still runs: it may be using these as mount points; the last one to end cleans up
@@ -331,10 +581,43 @@ export function createSandboxPlaceholders(cwd: string, shiftId?: string): () => 
         if (statSync(p).size === 0) unlinkSync(p);
       } catch {}
     }
-    for (const p of dirs) {
+    if (commondir) {
+      try {
+        if (
+          !lstatSync(commondir).isSymbolicLink() &&
+          readFileSync(commondir, 'utf8') === SANDBOX_COMMONDIR_STUB
+        )
+          unlinkSync(commondir);
+      } catch {}
+    }
+    // the sandbox's empty marker in an info/ we made; never through a link, never one with content
+    const info = join(cwd, '.git', 'info');
+    if (dirs.includes(info)) {
+      const marker = join(info, SANDBOX_GIT_INFO_MARKER);
+      try {
+        const st = lstatSync(marker);
+        if (st.isFile() && st.size === 0) unlinkSync(marker);
+      } catch {}
+    }
+    // deepest first: a nested folder (node_modules/.bin) goes before its parent
+    for (const p of [...dirs].reverse()) {
       try {
         rmdirSync(p);
       } catch {}
     }
   };
+}
+
+/** True when an existing component of `rel` under `cwd` (including the last) is a symbolic link. */
+function throughLink(cwd: string, rel: string): boolean {
+  let p = cwd;
+  for (const part of rel.split(/[\\/]/)) {
+    p = join(p, part);
+    try {
+      if (lstatSync(p).isSymbolicLink()) return true;
+    } catch {
+      return false; // missing: nothing below it exists either
+    }
+  }
+  return false;
 }

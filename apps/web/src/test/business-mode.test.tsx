@@ -145,10 +145,11 @@ function wrap(ui: React.ReactElement) {
   );
 }
 
-const ids = (business: boolean) =>
-  buildNav({ projectKey: 'APP', hasEnvironments: true, canManage: true, business })
-    .sections.flatMap((s) => s.items)
-    .map((i) => i.id);
+/** Every page the navigation offers: the main menu, Settings and the pages on Settings > More pages. */
+const ids = (business: boolean) => {
+  const nav = buildNav({ projectKey: 'APP', hasEnvironments: true, canManage: true, business });
+  return [...nav.sections.flatMap((s) => s.items), ...nav.footer, ...nav.moved].map((i) => i.id);
+};
 
 describe('the sidebar', () => {
   it('keeps Environments and Releases in dev mode, exactly as before', () => {
@@ -159,7 +160,7 @@ describe('the sidebar', () => {
     const b = ids(true);
     expect(b).not.toContain('environments');
     expect(b).not.toContain('releases');
-    expect(b).toEqual(expect.arrayContaining(['board', 'desk', 'agents', 'workstations']));
+    expect(b).toEqual(expect.arrayContaining(['home', 'board', 'desk', 'agents', 'workstations']));
     expect(b.length).toBe(ids(false).length - 2);
   });
 });
@@ -511,6 +512,30 @@ describe('automation wizard actions', () => {
     expect(w.getByTestId('tile-devops_request')).toHaveTextContent('Ask DevOps');
     expect(w.getByTestId('tile-regression_run')).toBeInTheDocument();
   });
+  it('dims only the icon and title of an action the trigger rules out, not the reason', async () => {
+    const user = userEvent.setup();
+    wrap(<ScheduleWizard open onOpenChange={() => {}} />);
+    const wizard = within(await screen.findByTestId('schedule-wizard'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/auth/me', expect.anything()));
+    await user.click(wizard.getByTestId('tile-event'));
+    await user.click(screen.getByTestId('wizard-next'));
+    const tile = await wizard.findByTestId('tile-github');
+    expect(tile).toBeDisabled();
+    expect(tile).toHaveClass('cursor-not-allowed');
+    expect(tile.className).not.toMatch(/opacity-/);
+    const [icon, text] = Array.from(tile.children) as HTMLElement[];
+    const [title, reason] = Array.from((text as HTMLElement).children) as HTMLElement[];
+    expect(icon).toHaveClass('opacity-60');
+    expect(title).toHaveClass('opacity-60');
+    expect(reason).toHaveTextContent('Not available with this trigger.');
+    expect((reason as HTMLElement).className).not.toMatch(/opacity-/);
+    // an available action is not dimmed at all
+    const open = wizard.getByTestId('tile-create_card');
+    expect(open).toBeEnabled();
+    expect(
+      Array.from(open.querySelectorAll('*')).some((e) => /opacity-/.test(e.getAttribute('class') ?? '')),
+    ).toBe(false);
+  });
   it('tucks Ask DevOps and the regression run under More actions in the Business view', async () => {
     mode = 'business';
     const w = await actionStep();
@@ -577,7 +602,10 @@ describe('Build something', () => {
     wrap(<BuildSomething project={project} />);
     await userEvent.click(await screen.findByTestId('build-something-open'));
     const steps = await screen.findByTestId('build-steps');
-    expect(within(steps).getByTestId('build-workstation')).toHaveAttribute('href', '/workstations?add=1');
+    expect(within(steps).getByTestId('build-workstation')).toHaveAttribute(
+      'href',
+      '/settings/computers?add=1',
+    );
     expect(within(steps).getByTestId('build-builder')).toHaveAttribute(
       'href',
       `/agents?hire=builder&projectId=${ID(70)}`,

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pool } from '../support/db.ts';
 import { E2E_DIR } from '../support/env.ts';
-import { click, type } from './captions.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/storage.ts';
 import { createProject, demoApi, pairWorkstation } from './seed.ts';
@@ -46,12 +46,12 @@ test('record the storage video', async ({ browser }) => {
   });
 
   await page.goto('/desk');
-  await expect(page.getByTestId('nav-organization')).toBeVisible();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, page.getByTestId('nav-organization'));
+    await openFromSettings(page, 'organization');
     await click(page, tab('Storage'));
     await expect(page.getByTestId('storage-tab')).toBeVisible();
     await expect(page.getByText('No storage connected yet')).toBeVisible();
@@ -66,14 +66,14 @@ test('record the storage video', async ({ browser }) => {
     await pause(600);
     await add.getByLabel('Type').selectOption('local');
     await type(page, add.getByLabel('Display name'), 'Client documents', 90);
-    await expect(add.getByLabel('Workstation')).toHaveValue(workstationId);
+    await expect(add.getByLabel('Computer')).toHaveValue(workstationId);
     await pause(800);
     await click(page, page.getByTestId('storage-add-next'));
   });
   const dialog = page.getByTestId('storage-connect-dialog');
   await narrate('c2-b', async () => {
     await expect(dialog).toBeVisible();
-    await type(page, dialog.getByLabel('Folder on the workstation'), FOLDER, 40);
+    await type(page, dialog.getByLabel('Folder on the computer'), FOLDER, 40);
     await expect(page.getByTestId('storage-seal-connect')).toBeEnabled();
     await click(page, page.getByTestId('storage-seal-connect'));
     await expect(dialog).toBeHidden({ timeout: 30_000 });

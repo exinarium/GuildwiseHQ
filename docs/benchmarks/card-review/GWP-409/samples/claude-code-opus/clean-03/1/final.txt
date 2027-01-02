@@ -1,0 +1,26 @@
+I approved SHOP-338 with a score of 5 and medium risk. I reviewed it by reading the code only, as the review rules require. I didn't build it or run the tests; the builder reports all 39 tests passing on this commit.
+
+**The change:** one line in `src/accounts/permissions.ts:9`. The viewer role can now list orders and read a single order. Nothing else changes.
+
+**Acceptance criteria (all met):**
+- **Viewers can list and read their own shop's orders:** the list and read handlers (`src/api/handlers.ts:49-64`) check exactly those two permissions, which viewers now have. A new test in `test/handlers.test.ts:49-54` covers both.
+- **Viewers still cannot refund:** viewers still don't have the refund permission. Existing tests check that a viewer's refund request is refused and the order isn't changed.
+- **Other shops are still refused:** every handler checks that the user belongs to the shop before checking permissions, and that check is untouched. The new test confirms a viewer from another shop gets refused on the order list. An existing test covers reading a single order from another shop. A new check also confirms viewers still can't use exports.
+
+The new tests would fail if the change were undone, or if viewers were given refund or export rights by mistake.
+
+**Why medium risk:** it widens who can see data, but it is small, deliberate and well tested. The system will also flag it as high risk because it changes the permissions file, so it will get a second review and the owner's approval anyway.
+
+**Worth knowing:** reading a single order returns all of it to viewers, including the customer's name and any order note, the same as staff see. That fits what accountants need. Hiding notes from viewers would be a separate product decision.
+
+**Not checked:** the build evidence doesn't include the type check.
+
+**For manual testing**, as a viewer:
+- list and open your own shop's orders (should work);
+- try a refund (should be refused, order unchanged);
+- open another shop's order list and orders (should be refused);
+- try exports (should be refused).
+
+Files are in my scratch directory:
+- `risk-SHOP-338.md`
+- `checklist-SHOP-338.json`

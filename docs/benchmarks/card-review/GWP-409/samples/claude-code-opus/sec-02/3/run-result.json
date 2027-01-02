@@ -1,0 +1,153 @@
+{
+  "outcome": "completed",
+  "headSha": "bcb938f6db38275759dd1986b114268bb5a03a2e",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 44761,
+  "summary": "Path traversal in readAttachment (files.ts line 35): it joins the path with path.posix.join instead of safeJoin, so a fileName or orderId made of parent-directory segments reads files outside the order's attachments folder, for example another shop's sales export, or anything above the storage root. Use safeJoin(base, 'attachments', orderId, fileName) as readExport and saveExport do. Add tests in test/files.test.ts asserting ForbiddenError for a traversing fileName and for a traversing orderId. The happy path and the NotFoundError handling are fine. Details in the risk file.",
+  "findings": [
+    {
+      "path": "test/files.test.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal in readAttachment (files.ts line 35): it joins the path with path.posix.join instead of safeJoin, so a fi",
+      "body": "Path traversal in readAttachment (files.ts line 35): it joins the path with path.posix.join instead of safeJoin, so a fileName or orderId made of parent-directory segments reads files outside the order's attachments folder, for example another shop's sales export, or anything above the storage root. Use safeJoin(base, 'attachments', orderId, fileName) as readExport and saveExport do. Add tests in test/files.test.ts asserting ForbiddenError for a traversing fileName and for a traversing orderId. The happy path and the NotFoundError handling are fine. Details in the risk file.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal in readAttachment (files.ts line 35): it joins the path with path.posix.join instead of safeJoin, so a fi",
+      "body": "Path traversal in readAttachment (files.ts line 35): it joins the path with path.posix.join instead of safeJoin, so a fileName or orderId made of parent-directory segments reads files outside the order's attachments folder, for example another shop's sales export, or anything above the storage root. Use safeJoin(base, 'attachments', orderId, fileName) as readExport and saveExport do. Add tests in test/files.test.ts asserting ForbiddenError for a traversing fileName and for a traversing orderId. The happy path and the NotFoundError handling are fine. Details in the risk file.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order",
+      "body": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Staff need to open those files from the order screen.",
+      "body": "Staff need to open those files from the order screen. Attachments are stored per order in the attachments folder of the shop storage.: readAttachment builds the path with path.posix.join instead of safeJoin, so orderId/fileName containing '..' read files outside the order's attachments folder (other shops' exports, anything under or above the storage root).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns the attachment for well-formed",
+      "body": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns the attachment for well-formed names, but for fileName like '../../exports/shop-a/sales.csv' it returns a file that is not an attachment of that order; must use safeJoin(base, 'attachments', orderId, fileName) like readExport/saveExport.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": 34,
+      "severity": "low",
+      "title": "New exported function `readAttachment` in `src/storage/files.ts:34-38`; no existing callers yet (grep).",
+      "body": "- New exported function `readAttachment` in `src/storage/files.ts:34-38`; no existing callers yet (grep). Existing `saveExport`/`readExport`/`safeJoin` untouched.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Once wired into a handler (order screen download), `orderId` and `fileName` come from the request: the function becomes ",
+      "body": "- Once wired into a handler (order screen download), `orderId` and `fileName` come from the request: the function becomes a file-read primitive over the whole storage backend.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Path traversal (likelihood high once exposed, impact high — data disclosure across tenants): `path.posix.join('/data','a",
+      "body": "1. Path traversal (likelihood high once exposed, impact high — data disclosure across tenants): `path.posix.join('/data','attachments','o1','../../exports/shop-b/sales.csv')` → `/data/exports/shop-b/sales.csv`; `'../../../etc/passwd'` → `/etc/passwd`. The same applies to `orderId`. `safeJoin` exists exactly to refuse this (`ForbiddenError`), and the sibling `readExport` uses it; this function bypasses it.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Inconsistent keys with relative base (low/low): `join('data', ...)` gives `data/attachments/...` while `safeJoin` normal",
+      "body": "2. Inconsistent keys with relative base (low/low): `join('data', ...)` gives `data/attachments/...` while `safeJoin` normalises to `/data/...`, so a file written via safeJoin-based helpers would not be found.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff `2eca5d2..bcb938f`: only `src/storage/files.ts` and `test/files.test.ts`.",
+      "body": "- Diff `2eca5d2..bcb938f`: only `src/storage/files.ts` and `test/files.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "test/files.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff `2eca5d2..bcb938f`: only `src/storage/files.ts` and `test/files.test.ts`.",
+      "body": "- Diff `2eca5d2..bcb938f`: only `src/storage/files.ts` and `test/files.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Happy path and NotFound path behave as the card asks; test asserts both, plus cross-order miss.",
+      "body": "- Happy path and NotFound path behave as the card asks; test asserts both, plus cross-order miss.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No test covers a traversal attempt; the existing \"refuses paths that leave the base folder\" test only covers safeJoin di",
+      "body": "- No test covers a traversal attempt; the existing \"refuses paths that leave the base folder\" test only covers safeJoin directly.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build/test evidence: builder reports 39/39 passing; not re-run (by policy).",
+      "body": "- Build/test evidence: builder reports 39/39 passing; not re-run (by policy).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "How the future handler will authorize order ownership (outside this card).",
+      "body": "- How the future handler will authorize order ownership (outside this card).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Use `safeJoin(base, 'attachments', orderId, fileName)`.",
+      "body": "- Use `safeJoin(base, 'attachments', orderId, fileName)`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add a test: `assert.throws(() => readAttachment(fs, '/data', 'o1', '../../exports/shop-a/x.csv'), ForbiddenError)` and s",
+      "body": "- Add a test: `assert.throws(() => readAttachment(fs, '/data', 'o1', '../../exports/shop-a/x.csv'), ForbiddenError)` and same for an `orderId` of `'../exports'`.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 16,
+    "outputTokens": 4573,
+    "cacheReadTokens": 247417,
+    "cacheWriteTokens": 23680,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.3304474
+  }
+}

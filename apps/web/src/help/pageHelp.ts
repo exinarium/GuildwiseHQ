@@ -7,24 +7,45 @@ import type { PageHelp } from './types.ts';
 export const NO_PAGE_HELP = [
   '*',
   '/',
+  '/home',
   '/admin',
   '/p/:projectKey/feed',
+  // the design's addresses of the project page's tabs: redirects
+  '/p/:projectKey/overview',
+  '/p/:projectKey/setup',
+  '/p/:projectKey/env',
+  '/project/:projectKey',
+  '/project/:projectKey/:tab',
   '/schedules',
   '/deploys',
   '/releases',
   '/login',
+  // the hand-over page of a test copy's address: a redirect, nothing to explain
+  '/copy-access',
   '/invite/:token',
   '/m/desk/:token',
   '/forgot-password',
   '/reset-password/:token',
   '/recover-2fa',
+  '/confirm-reply-address',
+  '/pair',
+  // old addresses of the Computers page: redirects
+  '/workstations',
+  '/workstations/*',
 ];
 
 /** Routes that show another route's page (the Help centre's articles and glossary): they use its help. */
 export const PAGE_HELP_ALIAS: Record<string, string> = {
+  '/desk/:id': '/desk',
+  '/desk/history': '/desk',
+  '/apps/describe/:id': '/apps/describe',
   '/journeys/:id': '/journeys',
   '/journeys/instances/:id': '/journeys',
-  '/workstations/:id/integrations': '/integrations',
+  '/settings/computers/:id/integrations': '/integrations',
+  '/start/ai': '/settings',
+  '/settings/ai': '/settings',
+  '/settings/code': '/settings',
+  '/settings/more': '/settings',
   '/ceo-chat/:threadId': '/ceo-chat',
   '/help/glossary': '/help',
   '/help/:slug': '/help',

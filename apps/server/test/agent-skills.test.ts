@@ -108,7 +108,7 @@ describe('the skills an agent is given', () => {
     for (const k of [full('bmad-agent-analyst'), ...EXTENDED.map(full)])
       expect(index).toContain(`skill:${k}`);
     expect(renderCapabilityIndex(['bmad-agent-analyst'], packMeta)).toContain(
-      '`bmad-agent-analyst`: not found in the registry on this workstation',
+      '`bmad-agent-analyst`: not found in the registry on this computer',
     );
     b.close();
   });

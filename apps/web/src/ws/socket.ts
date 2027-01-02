@@ -26,8 +26,10 @@ export type ChatEvent =
   | { type: 'delta'; text: string; turnId?: string }
   | { type: 'done'; messageId: string; message?: ThreadMessageDto; turnId?: string; participantId?: string }
   | { type: 'activity'; activity: ChatActivityMessage; turnId?: string }
-  | { type: 'queued'; clientMsgId?: string; workstationName?: string }
-  | { type: 'error'; reason: string }
+  | { type: 'queued'; clientMsgId?: string; workstationName?: string; removed?: boolean }
+  | { type: 'error'; reason: string; notAnswered?: boolean; messageId?: string }
+  /** The reply was cut off before anything was done: the same message is being answered again (once). */
+  | { type: 'retrying' }
   /** The connection dropped: any reply in flight may be lost, so the panel stops waiting (the history is refetched on reconnect). */
   | { type: 'disconnected' };
 type ChatListener = (ev: ChatEvent) => void;
@@ -170,12 +172,18 @@ export class LiveSocket {
         void this.qc.invalidateQueries({ queryKey: ['workstations'] });
         void this.qc.invalidateQueries({ queryKey: ['admin', 'workstations'] });
         void this.qc.invalidateQueries({ queryKey: ['chats'] });
+        void this.qc.invalidateQueries({ queryKey: ['setup-checklist'] });
+        void this.qc.invalidateQueries({ queryKey: ['ai-capacity'] });
         break;
       case 'shift.progress':
         for (const cb of this.watchers.get(msg.shiftId) ?? []) cb(msg.items, msg.cardId);
         break;
       case 'run.changed':
         void this.qc.invalidateQueries({ queryKey: ['runs'] });
+        break;
+      case 'preflight.changed':
+        // a computer sent a new check report: Settings Overview, Computers and Code hosting refetch it
+        void this.qc.invalidateQueries({ queryKey: ['org-health'] });
         break;
       case 'run.log':
         for (const cb of this.runWatchers.get(msg.envId) ?? [])
@@ -220,10 +228,21 @@ export class LiveSocket {
           type: 'queued',
           ...(msg.clientMsgId ? { clientMsgId: msg.clientMsgId } : {}),
           ...(msg.workstationName ? { workstationName: msg.workstationName } : {}),
+          ...(msg.removed ? { removed: true } : {}),
         });
         break;
       case 'chat.error':
-        this.emitChat(msg.threadId, { type: 'error', reason: msg.reason });
+        if (msg.notAnswered) void this.qc.invalidateQueries({ queryKey: ['thread', msg.threadId] });
+        this.emitChat(msg.threadId, {
+          type: 'error',
+          reason: msg.reason,
+          ...(msg.notAnswered ? { notAnswered: true } : {}),
+          ...(msg.messageId ? { messageId: msg.messageId } : {}),
+        });
+        break;
+      case 'chat.retrying':
+        void this.qc.invalidateQueries({ queryKey: ['thread', msg.threadId] });
+        this.emitChat(msg.threadId, { type: 'retrying' });
         break;
       default:
         break;
@@ -280,6 +299,9 @@ export class LiveSocket {
     body: string,
     clientMsgId: string,
     model?: { choice: ModelChoice; scope: 'message' | 'thread' },
+    /** "Send again": the id of the message that was not answered. */
+    resendOf?: string,
+    pasted?: Array<{ start: number; end: number }>,
   ): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN && !this.mocked) return false;
     this.send({
@@ -288,6 +310,8 @@ export class LiveSocket {
       body,
       clientMsgId,
       ...(model ? { model: model.choice, modelScope: model.scope } : {}),
+      ...(resendOf ? { resendOf } : {}),
+      ...(pasted?.length ? { pasted } : {}),
     });
     return true;
   }

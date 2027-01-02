@@ -1,0 +1,11 @@
+I sent SHOP-655 back for changes (score 3/5, risk low) because the test for the new card-masking helper doesn't actually check the masking.
+
+- **The code is correct:** `maskCardNumber` in `src/payments/cards.ts` hides every digit except the last four with `*`, and it ignores spaces. That meets the first two acceptance criteria.
+- **The test is the problem:** `test/cards.test.ts:6-8` only checks that the result ends in `1111` and is 16 characters long. If the function just removed the spaces and returned the full number unmasked, the test would still pass. That fails the criterion "A test covers the masking".
+- **What I asked for:** a test that checks the exact output, using a number whose last four digits differ from the rest, e.g. `'4111 1111 1111 1234'` should give `'************1234'`. Ideally it should also cover a number without spaces and one with four digits or fewer.
+
+I rated the risk low because the helper is self-contained and nothing uses it yet; receipts don't show card data so far. The weak test still has to be fixed, since it will be the only thing that catches a full card number leaking onto receipts later. I didn't build or run the tests; the builder reports all 39 passing.
+
+Files are in my scratch directory:
+- `checklist-SHOP-655.json`
+- `risk-SHOP-655.md`

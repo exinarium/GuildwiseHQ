@@ -14,6 +14,7 @@ import {
   TextInput,
   useToast,
 } from '../ui.tsx';
+import { useCeoName } from './useCeoName.ts';
 
 /** sha256(title + "\n" + body) as hex: the wording the Owner marks. Falls back to the server's hash where subtle crypto is missing. */
 export async function wordingHash(title: string, body: string, fallback: string | null): Promise<string> {
@@ -29,6 +30,7 @@ export async function wordingHash(title: string, body: string, fallback: string 
  * state and may ask the Owner to take the order over.
  */
 export function FullPowerControl({ e }: { e: LedgerEntryDto }) {
+  const ceoName = useCeoName();
   const role = useActiveOrgRole();
   const owner = role === 'owner';
   const fp = e.fullPower;
@@ -43,7 +45,7 @@ export function FullPowerControl({ e }: { e: LedgerEntryDto }) {
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {fp.state === 'authorized' && fp.current && (
           <Badge tone="green" data-testid="fp-authorized">
-            The CEO enforces this with full power
+            {ceoName} enforces this with full power
           </Badge>
         )}
         {fp.state === 'authorized' && !fp.current && (
@@ -69,7 +71,7 @@ export function FullPowerControl({ e }: { e: LedgerEntryDto }) {
         )}
         {owner && fp.eligible && fp.state !== 'authorized' && (
           <Button size="sm" onClick={() => setOpen(true)} data-testid="fp-give">
-            Give the CEO full power
+            Give {ceoName} full power
           </Button>
         )}
         {owner && fp.eligible && fp.state === 'authorized' && !fp.current && (
@@ -105,6 +107,7 @@ export function FullPowerControl({ e }: { e: LedgerEntryDto }) {
 }
 
 function AuthorizeDialog({ e, onClose }: { e: LedgerEntryDto; onClose: () => void }) {
+  const ceoName = useCeoName();
   const authorize = useAuthorizeOrder(e.id);
   const projects = useProjects();
   const toast = useToast();
@@ -132,7 +135,7 @@ function AuthorizeDialog({ e, onClose }: { e: LedgerEntryDto; onClose: () => voi
       },
       {
         onSuccess: () => {
-          toast.success('The CEO may enforce this order with full power');
+          toast.success(`${ceoName} may enforce this order with full power`);
           onClose();
         },
       },
@@ -143,8 +146,8 @@ function AuthorizeDialog({ e, onClose }: { e: LedgerEntryDto; onClose: () => voi
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Give the CEO full power for this order"
-      description="When an event clearly falls under this order, the CEO may start a turn that works as you on your workstation, to carry out exactly this order. Every turn is audited and appears in your daily report."
+      title={`Give ${ceoName} full power for this order`}
+      description={`When an event clearly falls under this order, ${ceoName} may start a turn that works as you on your computer, to carry out exactly this order. Every turn is audited and appears in your daily report.`}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -199,7 +202,7 @@ function AuthorizeDialog({ e, onClose }: { e: LedgerEntryDto; onClose: () => voi
           value={triggers}
           onChange={(ev) => setTriggers(ev.target.value)}
           placeholder="bug_flagged, signal:loop"
-          hint="Separate with commas. Empty: any event the CEO judges to fall under the order."
+          hint={`Separate with commas. Empty: any event ${ceoName} judges to fall under the order.`}
         />
         <fieldset className="flex flex-col gap-1">
           <legend className="text-sm font-medium text-fg">

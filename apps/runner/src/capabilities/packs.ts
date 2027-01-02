@@ -763,7 +763,7 @@ esac
     return this.serial(async () => {
       const l = this.packs.get(packId);
       if (!l?.sha) {
-        this.opts.report({ packId, state: 'failed', message: 'the pack is not on this workstation yet' });
+        this.opts.report({ packId, state: 'failed', message: 'the pack is not on this computer yet' });
         return;
       }
       const d = l.desired;
@@ -808,7 +808,7 @@ esac
   // ------------------------------------------------------------------------------------------------ authored packs
 
   private openSealed(sealed: string): string {
-    if (!this.opts.open) throw new Error('this runner cannot open sealed values');
+    if (!this.opts.open) throw new Error('this Guildwise app cannot open sealed values');
     return this.opts.open(sealed);
   }
 
@@ -822,11 +822,11 @@ esac
     return this.serial(async () => {
       const l0 = this.packs.get(p.packId);
       if (l0?.desired.source !== 'authored')
-        return { ok: false, error: 'this pack is not an authored pack on this workstation', issues: [] };
+        return { ok: false, error: 'this pack is not an authored pack on this computer', issues: [] };
       if (this.opts.keyId && p.keyId !== this.opts.keyId())
         return {
           ok: false,
-          error: 'the files were sealed for another runner key: reload the page and save again',
+          error: 'the files were sealed for another key of the Guildwise app: reload the page and save again',
           issues: [],
         };
       let tree: Record<string, string>;
@@ -901,7 +901,7 @@ esac
   /** `pack.read`: the files of an authored pack (the pinned revision, or the newest save) sealed to the browser's one-time key. */
   async readFiles(p: PackReadPayload): Promise<PackReadResult> {
     const l = this.packs.get(p.packId);
-    if (l?.desired.source !== 'authored') return { ok: false, error: 'this pack is not on this workstation' };
+    if (l?.desired.source !== 'authored') return { ok: false, error: 'this pack is not on this computer' };
     const st = this.authored(p.packId);
     const sha = st.latest ?? l.desired.pinnedSha;
     if (!sha || !existsSync(this.revDir(p.packId, sha)))
@@ -922,10 +922,10 @@ esac
   /** `pack.persona.read`: the persona file as pinned, for hiring. Only a pack that may be used here is read. */
   readPersona(packId: string, key: string): PackPersonaReadResult {
     const l = this.packs.get(packId);
-    if (!l) return { ok: false, error: 'the pack is not on this workstation' };
+    if (!l) return { ok: false, error: 'the pack is not on this computer' };
     this.verify(l);
     if (!this.usable(l) || !l.index)
-      return { ok: false, error: 'the pack is not approved or its files changed on this workstation' };
+      return { ok: false, error: 'the pack is not approved or its files changed on this computer' };
     const e = this.servable(l).find((x) => x.kind === 'persona' && x.key === `${l.desired.name}:${key}`);
     if (!e?.files[e.main]) return { ok: false, error: `the pack has no persona "${key}"` };
     return { ok: true, text: e.files[e.main], hash: e.hash, sha: l.sha as never };
@@ -935,10 +935,9 @@ esac
   async bundleRequest(p: PackBundleRequestPayload): Promise<PackBundleRequestResult> {
     const l = this.packs.get(p.packId);
     if (l?.desired.source !== 'authored' || l.sha !== p.sha || !l.dir)
-      return { ok: false, error: 'this workstation does not hold that revision', bundles: [] };
+      return { ok: false, error: 'this computer does not hold that revision', bundles: [] };
     this.verify(l);
-    if (l.integrity !== 'ok')
-      return { ok: false, error: 'the files changed on this workstation', bundles: [] };
+    if (l.integrity !== 'ok') return { ok: false, error: 'the files changed on this computer', bundles: [] };
     const { tree } = readPackTree(l.dir);
     const body = JSON.stringify({ tree });
     const bundles = [];
@@ -952,9 +951,9 @@ esac
     return this.serial(async () => {
       const l = this.packs.get(p.packId);
       if (l?.desired.source !== 'authored' || !l.desired.accepted)
-        return { stored: false, error: 'this workstation does not hold that pack' };
+        return { stored: false, error: 'this computer does not hold that pack' };
       if (this.opts.keyId && p.keyId !== this.opts.keyId())
-        return { stored: false, error: 'sealed for another runner key' };
+        return { stored: false, error: 'sealed for another key of the Guildwise app' };
       let tree: Record<string, string>;
       try {
         tree = PackFileSetSchema.parse(JSON.parse(this.openSealed(p.ciphertext))).tree;

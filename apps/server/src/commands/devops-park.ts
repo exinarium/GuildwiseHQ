@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { DEVOPS_FIX_PLACE, localCommandOk, type RunnerToServerOf, streamId } from '@aom/shared';
+import {
+  DEVOPS_FIX_PLACE,
+  localCommandOk,
+  type RunnerToServerOf,
+  runnerCommandText,
+  streamId,
+} from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -13,7 +19,11 @@ import { threadMessage } from './devops.ts';
  * item per park, addressed to the workstation owner, closes itself with a note that the work resumed.
  */
 
-const GRANT_TEXT = 'DevOps is not granted to this agent on this workstation';
+/** The refusal's first words; older Guildwise apps say "workstation", so both are accepted. */
+const GRANT_TEXTS = [
+  'DevOps is not granted to this agent on this computer',
+  'DevOps is not granted to this agent on this workstation',
+] as const;
 const BOX_TEXT = 'DevOps cannot work on this computer yet:';
 
 export interface DevopsBlock {
@@ -49,7 +59,7 @@ export function classifyDevopsRejection(
   }
   if (msg.reason !== 'internal') return null;
   const detail = msg.detail ?? '';
-  if (detail.startsWith(GRANT_TEXT)) {
+  if (GRANT_TEXTS.some((t) => detail.startsWith(t))) {
     const cmd = COMMAND_RE.exec(detail)?.[1];
     return {
       cause: 'grant',
@@ -91,10 +101,10 @@ function fixText(block: DevopsBlock, ws: string): string {
   if (block.cause === 'grant')
     return block.command
       ? `run \`${block.command}\` once in a terminal on ${ws}`
-      : `grant DevOps for this organisation once in a terminal on ${ws} (\`guildwise-runner devops grant\`)`;
+      : `grant DevOps for this organisation once in a terminal on ${ws} (\`${runnerCommandText(null, 'devops grant').text}\`)`;
   return block.command
     ? `fix it on ${ws}, then run \`${block.command}\``
-    : `fix it on ${ws}, then run \`guildwise-runner setup\``;
+    : `fix it on ${ws}, then run \`${runnerCommandText(null, 'setup').text}\``;
 }
 
 export function parkedText(
@@ -145,7 +155,7 @@ export async function parkOnRejection(
   runnerPushesState: boolean,
 ): Promise<{ first: boolean; text: string }> {
   const w = await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
-  const wsName = w?.name ?? 'this workstation';
+  const wsName = w?.name ?? 'this computer';
   let active = await one(tx, `SELECT * FROM devops_parks WHERE ${parkKeySql} FOR UPDATE`, [
     ws.id,
     block.orgId,
@@ -273,7 +283,7 @@ export async function resumePark(
     wsName ??
     (await one<{ name: string }>(tx, 'SELECT name FROM workstations WHERE id=$1', [park.workstation_id]))
       ?.name ??
-    'the workstation';
+    'the computer';
   const queued = await one<{ n: string }>(
     tx,
     `SELECT count(*)::text AS n FROM devops_requests

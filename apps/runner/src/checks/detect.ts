@@ -45,7 +45,7 @@ const read = (p: string): string | null => {
   }
 };
 
-function readJson(p: string): { scripts: Record<string, string>; packageManager?: string } | null {
+export function readJson(p: string): { scripts: Record<string, string>; packageManager?: string } | null {
   const t = read(p);
   if (t === null) return null;
   try {
@@ -89,7 +89,7 @@ const kindName = (cmdText: string): string =>
       : 'lint';
 
 /** The package script a `pnpm|npm|yarn` command line runs, or null. */
-function scriptOf(argv: string[]): string | null {
+export function scriptOf(argv: string[]): string | null {
   if (!['pnpm', 'npm', 'yarn'].includes(argv[0] ?? '')) return null;
   return argv.slice(1).find((a) => !a.startsWith('-') && !PM_FLAGS.has(a)) ?? null;
 }

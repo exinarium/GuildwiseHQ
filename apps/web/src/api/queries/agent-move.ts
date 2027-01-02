@@ -44,7 +44,15 @@ export function useMoveAllAgents(sourceId: string) {
     mutationFn: (b: MoveAllAgentsRequest) =>
       post(`/workstations/${sourceId}/move-agents`, b, MoveAllAgentsResponseSchema),
     onSuccess: () => {
-      for (const k of ['agents', 'hr', 'agent-homes', 'move-targets', 'workstations', 'org-chart'])
+      for (const k of [
+        'agents',
+        'hr',
+        'agent-homes',
+        'move-targets',
+        'workstations',
+        'org-chart',
+        'org-health',
+      ])
         qc.invalidateQueries({ queryKey: [k] });
     },
   });

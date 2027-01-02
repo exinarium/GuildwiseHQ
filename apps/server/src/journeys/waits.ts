@@ -50,7 +50,7 @@ const GATE_REMINDER_OPTIONS = [
   {
     id: 'reject',
     label: 'Reject',
-    description: 'Stop here: the journey follows its reject handoff. A note is required.',
+    description: 'Stop here: the journey follows its reject handoff. A note is optional.',
   },
 ];
 
@@ -169,6 +169,23 @@ export async function enterWaitStep(
         payload: { ...base, kind: 'date', deadlineAt: iso(fireAt), nextFireAt: iso(fireAt) },
       }),
     ];
+  }
+
+  // The run was started by a public submission of this very form: that submission fills the first wait. No link and
+  // no Desk task; enterServerStepIn resolves it at once.
+  if (waitFor.kind === 'form' && waitFor.formId && run.visit === 1 && run.step_id === def.firstStepId) {
+    const s = await one(
+      tx,
+      `SELECT submission_id FROM form_starts WHERE instance_id=$1 AND form_id=$2 AND status='started'`,
+      [inst.id, waitFor.formId],
+    );
+    if (s)
+      return [
+        ev(inst, {
+          type: 'JourneyWaitStarted',
+          payload: { ...base, kind: 'form', submissionId: String(s.submission_id) },
+        }),
+      ];
   }
 
   if (!step.duration) return manualWait(inst, run, now);

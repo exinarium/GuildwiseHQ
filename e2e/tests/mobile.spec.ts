@@ -95,12 +95,15 @@ test('answer a desk question: tap the card, pick an option in the full-screen sh
   await expect(row).toBeVisible();
   expect(await noHorizontalScroll(page)).toBe(true);
   await row.tap();
-  const sheet = page.getByTestId('desk-sheet');
-  await expect(sheet).toBeVisible();
-  await expect(sheet.getByRole('radio', { name: /yes/ })).toBeChecked();
+  const view = page.getByTestId('desk-item-view'); // the item on its own page, with 'All {n}' above it (p-03)
+  await expect(view).toBeVisible();
+  await expect(page).toHaveURL(/\/desk\/[0-9a-f-]{36}/);
+  await expect(page.getByTestId('desk-back')).toContainText(/^All \d+/);
+  await expect(view.getByRole('radio', { name: /yes/ })).toBeChecked();
   await page.screenshot({ path: shotPath('mobile-desk-sheet.png') });
-  await sheet.getByRole('button', { name: 'Answer' }).tap();
-  await expect(sheet).toHaveCount(0);
+  const article = page.getByRole('article', { name: `Mock question for ${card.ref}?` });
+  await view.getByRole('button', { name: 'Answer' }).tap();
+  await expect(article).toHaveCount(0); // the next open item (or the list) shows instead
   const done = await q<any>(
     `SELECT status FROM desk_items WHERE card_id=$1 ORDER BY created_at DESC LIMIT 1`,
     [card.id],
@@ -163,7 +166,7 @@ test('approve an owner approval: unified diff accordion, approval binds to the s
   });
   await page.goto('/desk');
   await page.getByRole('button', { name: 'Approve MOB-1?' }).tap();
-  const sheet = page.getByTestId('desk-sheet');
+  const sheet = page.getByTestId('desk-item-view');
   await sheet.getByTestId('approval-desk-diff-toggle').tap();
   await expect(sheet.getByTestId('diff-view')).toBeVisible();
   const toggles = sheet.getByTestId('diff-file-toggle');
@@ -200,8 +203,10 @@ test('create a card from the intake form (New card) on a phone', async () => {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   expect(await noHorizontalScroll(page)).toBe(true);
   await page.getByLabel(/^Title/).fill('Phone-made card');
-  const accept = await page.getByTestId('new-card-file-input').getAttribute('accept');
-  expect(accept).toContain('image/*');
+  // the picker offers exactly the kinds the server takes; photos from the camera stay possible (image/jpeg, image/png)
+  const accept = (await page.getByTestId('new-card-file-input').getAttribute('accept')) ?? '';
+  expect(accept.split(',')).toEqual(expect.arrayContaining(['image/jpeg', 'image/png']));
+  expect(accept).not.toMatch(/audio\/|video\//);
   await page.getByRole('button', { name: 'Save draft' }).tap();
   await expect
     .poll(async () => (await q<any>(`SELECT 1 FROM cards WHERE title='Phone-made card'`)).length)
@@ -241,9 +246,11 @@ const PAGES = [
   '/org-chart',
   '/org/ceo',
   '/costs',
-  '/workstations',
+  '/settings/computers',
   '/integrations',
   '/settings',
+  '/settings/computers',
+  '/settings/account',
   '/settings/vaults',
   '/settings/org',
   '/automations',

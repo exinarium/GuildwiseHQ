@@ -88,6 +88,24 @@ export const workflowInput = (key = 'support', over: Record<string, unknown> = {
   ...over,
 });
 
+/**
+ * A custom role that edits with an empty write scope: no harness runtime can limit its writes, so Codex, the Gemini CLI and
+ * opencode refuse it (the refusal path once covered by built-in roles that these runtimes now accept).
+ */
+export const emptyScopeRole = (key: string) =>
+  roleInput(key, [[`${key}-wf`, '*']], {
+    department: 'delivery',
+    permissions: {
+      allowedTools: ['read', 'edit', 'shell'],
+      deniedShellPatterns: [],
+      writableGlobs: [],
+      mayCommit: false,
+      browser: false,
+      riskTiers: ['small', 'large'],
+      repoIds: null,
+    },
+  });
+
 export const triagerRole = () => roleInput('triager', [['support', 'triage']]);
 export const responderRole = () => roleInput('responder', [['support', 'resolve']]);
 

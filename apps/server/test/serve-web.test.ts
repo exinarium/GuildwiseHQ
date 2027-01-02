@@ -26,6 +26,7 @@ describe('AOM_SERVE_WEB', () => {
   it('serves the SPA, falls back to index.html for client routes, and keeps /api as JSON', async () => {
     const root = await t.app.inject({ method: 'GET', url: '/' });
     expect(root.statusCode).toBe(200);
+    expect(String(root.headers['content-type'])).toContain('text/html');
     expect(root.body).toContain('<div id=root>');
     expect((await t.app.inject({ method: 'GET', url: '/app.js' })).body).toBe('console.log(1)');
     const route = await t.app.inject({ method: 'GET', url: '/cards/TOY-1' });
@@ -83,13 +84,46 @@ describe('HSTS (review M8)', () => {
     const https = await createTestApp({ env: { AOM_PUBLIC_ORIGIN: 'https://aom.example.com' } });
     try {
       const r = await https.app.inject({ method: 'GET', url: '/api/health' });
-      expect(r.headers['strict-transport-security']).toMatch(/max-age=31536000/);
+      expect(r.headers['strict-transport-security']).toBe('max-age=31536000; includeSubDomains');
       expect(String(r.headers['content-security-policy'])).toContain('wss://aom.example.com');
       expect(String(r.headers['content-security-policy'])).toContain('upgrade-insecure-requests');
     } finally {
       await https.close();
     }
   });
+
+  const hstsOn = async (origin: string): Promise<unknown[]> => {
+    const t = await createTestApp({ env: { AOM_PUBLIC_ORIGIN: origin } });
+    try {
+      const api = await t.app.inject({ method: 'GET', url: '/api/health' });
+      const page = await t.app.inject({ method: 'GET', url: '/' });
+      return [api.headers['strict-transport-security'], page.headers['strict-transport-security']];
+    } finally {
+      await t.close();
+    }
+  };
+
+  it.each(['https://localhost:4443', 'https://gw.localhost', 'https://127.0.0.1:4443', 'https://[::1]:4443'])(
+    'clears an old rule with max-age=0 when the public origin %s is this machine',
+    async (origin) => {
+      expect(await hstsOn(origin)).toEqual(['max-age=0', 'max-age=0']);
+    },
+  );
+
+  it.each(['https://guildwise.example.com', 'https://localhost.example.com'])(
+    'keeps the one-year rule for the real domain %s',
+    async (origin) => {
+      const v = 'max-age=31536000; includeSubDomains';
+      expect(await hstsOn(origin)).toEqual([v, v]);
+    },
+  );
+
+  it.each(['http://localhost:8026', 'http://guildwise.example.com'])(
+    'sends none for the plain http origin %s',
+    async (origin) => {
+      expect(await hstsOn(origin)).toEqual([undefined, undefined]);
+    },
+  );
 });
 
 describe('access logs do not carry secrets (review low)', () => {
