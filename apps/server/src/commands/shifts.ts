@@ -76,7 +76,7 @@ import { appIdentityAlertEvents } from './app-identity-alert.ts';
 import { baFinalizeEvents } from './ba-finalize.ts';
 import { applyBaTaskReport, endBaTaskShift } from './ba-tasks.ts';
 import { checkBriefNote } from './brief-check.ts';
-import { cardView, workflowView } from './cards.ts';
+import { cancelCardIn, cardView, workflowView } from './cards.ts';
 import { markAccountOut } from './claude-accounts.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
@@ -107,6 +107,7 @@ import { runtimeRefusalOf } from './devops-refusal.ts';
 import { e2eResolvedEvents, routedE2eChangeEvents } from './e2e-changes.ts';
 import { applyQuestionReport, endQuestionShift } from './escalation.ts';
 import { buildDigestEvents } from './feeds.ts';
+import { recordGameFilesStarted, rejectGameFilesForCard } from './game-files.ts';
 import {
   handoffRefusalEvents,
   passedAfterOverloadNote,
@@ -1367,8 +1368,12 @@ export async function applyShiftStarted(ctx: Ctx, tx: Tx, ws: WsRef, msg: Runner
     if (p) await resumePark(ctx, tx, p, 'shift_accepted');
   }
   const created = msg.branchCreated;
+  // The upload step of a later game-files version: its commit is recorded once (a rebuild reports the same one).
+  const gameFilesNew =
+    card && msg.gameFiles ? await recordGameFilesStarted(tx, card.id, msg.gameFiles) : false;
   await ctx.store.append(
     [
+      ...(card && msg.gameFiles && gameFilesNew ? [gameFilesStartedMessage(card, msg.gameFiles)] : []),
       ...(card?.repo_id && msg.originBranches
         ? [
             {
@@ -1726,6 +1731,23 @@ export async function applyShiftSession(
     ],
     { tx },
   );
+}
+
+/** `shift.started.gameFiles`, once per version: what the runner did with the person's new game files. */
+export function gameFilesStartedMessage(
+  card: Row,
+  g: NonNullable<RunnerToServerOf<'shift.started'>['gameFiles']>,
+): AppendInput {
+  const files = g.files ?? [];
+  const text =
+    g.result === 'merging'
+      ? `The runner built the commit of the new game files (${g.commitSha.slice(0, 9)}) and started merging it into the card branch; ${files.length} file(s) changed on both sides are left for the builder to resolve.`
+      : g.result === 'merged'
+        ? `The runner built the commit of the new game files (${g.commitSha.slice(0, 9)}) and merged it into the card branch.`
+        : `The card branch already holds the commit of the new game files (${g.commitSha.slice(0, 9)}).`;
+  return cardMessage(card, { kind: 'system' }, 'system', text, {
+    gameFiles: { versionId: g.versionId, result: g.result, commitSha: g.commitSha, fileCount: files.length },
+  });
 }
 
 /** `shift.started.branchUpdate` with a conflict: the card thread says which files and that the builder resolves it first. */
@@ -2117,6 +2139,23 @@ export async function applyShiftRejected(
       if (atLimit) ev.event.payload.rejectionLimit = atLimit;
     }
   await ctx.store.append(released, { tx });
+  // The runner could not bring a person's game files in: the version is not added, with its plain reason, and the
+  // card that was to bring them in is stopped (the person adds the files again).
+  const filesRejected =
+    msg.reason === 'internal'
+      ? await rejectGameFilesForCard(tx, card.id, msg.detail ?? '', ctx.clock.now())
+      : null;
+  if (filesRejected) {
+    const fresh = await one(tx, 'SELECT * FROM cards WHERE id=$1', [card.id]);
+    if (fresh && filesRejected.userId && !['done', 'cancelled'].includes(fresh.status)) {
+      const who = { id: filesRejected.userId, displayName: '' };
+      const to = await cancelCardIn(ctx, tx, who, fresh, 'game files could not be added', {
+        actor: SYSTEM_ACTOR,
+        note: "The person's game files could not be added (the files changed on the way or are gone). They can add them again from the project page.",
+      });
+      if (to) deliverTo.add(to);
+    }
+  }
   return deliverTo.size ? { deliverTo: [...deliverTo] } : undefined;
 }
 

@@ -77,6 +77,19 @@ export class ServerHttp {
     return Buffer.from(await res.arrayBuffer());
   }
 
+  /** One stored part of a later game upload, for the shift of the card that brings it in. 404/410: the upload is gone. */
+  async gameFilesPart(versionId: string, n: number, shiftId: string): Promise<Buffer> {
+    const url = new URL(`/api/runner/game-files/${versionId}/parts/${n}`, this.opts.base());
+    url.searchParams.set('shift', shiftId);
+    const res = await this.f()(url.toString(), {
+      method: 'GET',
+      headers: { authorization: `Bearer ${this.opts.token()}` },
+    });
+    if (res.status === 404 || res.status === 410) throw new UploadGoneError('the game files are gone');
+    if (res.status < 200 || res.status >= 300) throw new Error(await httpError(res, 'the download'));
+    return Buffer.from(await res.arrayBuffer());
+  }
+
   /** The bytes of a document upload ticket (`aom doc file`, or a vault file to adopt); the server's answer. */
   async uploadDocument(uploadId: string, bytes: Buffer): Promise<unknown> {
     const res = await this.f()(

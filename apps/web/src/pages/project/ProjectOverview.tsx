@@ -8,6 +8,7 @@ import { useRunningShifts } from '../../api/queries/shifts.ts';
 import { StarterCopyAddress } from '../../components/copy-address/CopyAddress.tsx';
 import { type FrameProject, ProjectFrame } from '../../components/project/ProjectFrame.tsx';
 import { ButtonLink, EmptyState, ErrorBox, Skeleton } from '../../components/ui.tsx';
+import { GameFilesPart } from './GameFilesPart.tsx';
 import { overviewOf } from './overview-model.ts';
 import { W } from './words.ts';
 
@@ -44,6 +45,7 @@ function OverviewBody({ project }: { project: FrameProject }) {
   if (vm.empty)
     return (
       <div className="grid gap-4">
+        <GameFilesPart projectId={project.id} />
         <EmptyState
           data-testid="overview-empty"
           icon={SquareKanban}
@@ -61,6 +63,7 @@ function OverviewBody({ project }: { project: FrameProject }) {
 
   return (
     <div className="grid gap-4" data-testid="overview">
+      <GameFilesPart projectId={project.id} />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1.3fr_1fr_1fr]">
         <section
           data-testid="overview-progress"

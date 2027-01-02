@@ -9,6 +9,7 @@ import { publishPendingDocuments } from '../commands/documents.ts';
 import { followUpSweep } from '../commands/follow-up.ts';
 import { sweepFormStarts } from '../commands/form-starts.ts';
 import { sweepFormsOffline } from '../commands/forms-offline.ts';
+import { settleGameFileVersions } from '../commands/game-files.ts';
 import { pruneGameUploads } from '../commands/game-uploads.ts';
 import { fireDueHousekeeping } from '../commands/housekeeping.ts';
 import { fireDueHygiene } from '../commands/hygiene.ts';
@@ -164,6 +165,10 @@ export class Scheduler {
       // Game uploads no project uses go 14 days after their last file (commands/game-uploads.ts).
       await pruneGameUploads(this.ctx).catch((err) =>
         this.ctx.log.error({ err }, 'game upload retention failed'),
+      );
+      // Versions of game files whose card landed or was stopped (commands/game-files.ts).
+      await settleGameFileVersions(this.ctx.pool, this.ctx.clock.now()).catch((err) =>
+        this.ctx.log.error({ err }, 'game files settle failed'),
       );
       // Failed sign-ins older than 90 days (R2); at most once a day.
       await pruneLoginFailures(this.ctx).catch((err) =>

@@ -25,6 +25,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { baIntakeIn } from '../commands/ba-intake.ts';
 import { orgScope, userActor } from '../commands/common.ts';
 import { hireCrewIn } from '../commands/crews.ts';
+import { recordFirstGameFiles } from '../commands/game-files.ts';
 import { addRepoIn, createProjectIn } from '../commands/projects.ts';
 import { startRunIn } from '../commands/runs.ts';
 import { orgToolPolicy, runnerHasToolManager } from '../commands/tools.ts';
@@ -441,8 +442,10 @@ export async function applyBootstrapStepResult(
       );
       return true;
     }
-    if (key === 'starter' && r.facts.sha && specOf(job).upload)
+    if (key === 'starter' && r.facts.sha && specOf(job).upload) {
       await exec(tx, 'UPDATE game_upload_projects SET commit_sha=$2 WHERE job_id=$1', [jobId, r.facts.sha]);
+      await recordFirstGameFiles(tx, job, r.facts.sha, ctx.clock.now());
+    }
     if (key === 'repository') {
       const spec = specOf(job);
       if (spec.repository.kind === 'github' || spec.repository.kind === 'local') {

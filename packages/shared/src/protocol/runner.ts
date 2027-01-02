@@ -2700,6 +2700,58 @@ export const BranchUpdateWireSchema = z.object({
   reason: z.string().max(500).optional(),
 });
 export type BranchUpdateWire = z.infer<typeof BranchUpdateWireSchema>;
+
+const GIT_SHA = z.string().regex(/^[0-9a-f]{40,64}$/);
+const FILE_SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
+/** `ShiftStart.prepare.gameFiles`: the later upload a card brings in (docs/investigations/APP-19 §3.2). */
+export const GameFilesPrepareSchema = z.object({
+  versionId: z.uuid(),
+  n: z.number().int().min(2),
+  kind: z.enum(['replace', 'add']),
+  /** The commit of the previous upload: the upload commit's only parent. */
+  parentSha: GIT_SHA,
+  /** Known after the first report: the runner re-uses it. */
+  commitSha: GIT_SHA.optional(),
+  /** The stored parts to fetch. */
+  parts: z
+    .array(
+      z.object({
+        n: z.number().int().min(1),
+        path: z.string().max(1000),
+        size: z.number().int().min(0),
+        sha256: FILE_SHA256,
+      }),
+    )
+    .max(2000),
+  /** `from` = the path in the upload; `path` = the path in the project, under `game/`. */
+  put: z
+    .array(
+      z.object({
+        part: z.number().int().min(1),
+        from: z.string().max(1000),
+        path: z.string().max(1000),
+        size: z.number().int().min(0),
+        sha256: FILE_SHA256,
+      }),
+    )
+    .max(2000),
+  /** Paths under `game/` to take out; always empty for `add`. */
+  remove: z.array(z.string().max(1000)).max(2000),
+  /** The confirm time: author and committer date of the upload commit. */
+  at: z.iso.datetime(),
+});
+export type GameFilesPrepare = z.infer<typeof GameFilesPrepareSchema>;
+/**
+ * `shift.started.gameFiles`: `merged` (clean merge into the card branch), `merging` (left for the builder; `files` are
+ * the ones changed on both sides), `in_branch` (the card branch already holds the upload commit).
+ */
+export const GameFilesStartedSchema = z.object({
+  versionId: z.uuid(),
+  result: z.enum(['merged', 'merging', 'in_branch']),
+  commitSha: GIT_SHA,
+  files: z.array(z.string().max(1000)).max(200).optional(),
+});
+export type GameFilesStarted = z.infer<typeof GameFilesStartedSchema>;
 export const ShiftStartedSchema = msg('shift.started', {
   shiftId: z.uuid(),
   runtimeSessionId: z.string().optional(),
@@ -2745,6 +2797,8 @@ export const ShiftStartedSchema = msg('shift.started', {
     .optional(),
   /** What the update of `prepare.updateBranch` did (absent: not asked, or an older runner). */
   branchUpdate: BranchUpdateWireSchema.optional(),
+  /** What the upload step of `prepare.gameFiles` did (absent: not asked, or an older runner). */
+  gameFiles: GameFilesStartedSchema.optional(),
   /**
    * Additive (1.7.0): the runner prepared the card worktree it just created (submodules at their pinned commits, the
    * project's dependencies installed in the run-step sandbox). Absent: nothing was prepared (a reused worktree, an older runner).
@@ -3241,6 +3295,11 @@ export const ShiftStartSchema = msg('shift.start', {
     updateBranchCommand: z
       .object({ workingBranch: z.string().max(250), refused: z.string().max(40).optional() })
       .optional(),
+    /**
+     * A later upload of game files this card brings in (docs/investigations/APP-19 §3.2): at a build shift the runner
+     * builds the upload commit on `parentSha` and merges it into the card branch. Ignored by older runners.
+     */
+    gameFiles: GameFilesPrepareSchema.optional(),
     /** lean team: the commit the owner approved; the runner reports the paths changed since it in `shift.started.approvalDiff`. */
     approvalDiffFrom: z
       .string()

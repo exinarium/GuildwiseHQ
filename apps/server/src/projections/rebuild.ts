@@ -176,6 +176,8 @@ export const SAVED: Array<{ table: string; restoreWhere: string }> = [
   { table: 'game_upload_parts', restoreWhere: 'upload_id IN (SELECT id FROM game_uploads)' },
   // Which project was started from which game of an upload (migration 3088).
   { table: 'game_upload_projects', restoreWhere: 'upload_id IN (SELECT id FROM game_uploads)' },
+  // The file line of a project made from a game: its versions (migration 3089).
+  { table: 'game_file_versions', restoreWhere: 'org_id IN (SELECT id FROM organizations)' },
   // What a runner found when it read a repository (migration 3052): operational, written by the runner's answer.
   {
     table: 'repo_inspections',

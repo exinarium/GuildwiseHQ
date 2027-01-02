@@ -274,127 +274,192 @@ export async function mergeMainIntoCard(
       if (local && (await ingest(mr, local, { what: `the ${main} branch` })).ok) mainSha = local;
     }
     if (!mainSha) return { error: `the main branch '${main}' does not exist in this repository` };
-    const head = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
-    // no `recorded` pin: nothing is pushed here, and an architect may merge on commits of its own shift that are not
-    // recorded yet (the sha is still pinned: fetched by sha). The record rule applies again at completion.
-    if (head) {
-      const got = await ingest(mr, head, { what: 'the card branch' });
-      if (!got.ok) return { error: `the card branch was not merged: ${got.reason}` };
-      if (await isAncestorIn(mr, mainSha, head)) return { result: 'up_to_date', main: mainSha };
-    }
-    // Resolved before git runs: a selected app that cannot mint throws AppIdentityError and nothing is merged.
-    const env = commitEnv(await requireCommitIdentity(worktree, opts.commitAs, opts.postAs));
-    const message = `Merge ${main} into the card branch`;
-    // gate-fixes-2 Rework 1 (B3): the branch moves by compare-and-swap from the head read here; the result is recorded
-    // only when that head was the branch's latest record
-    const branch = (await git(worktree, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
-    if (!branch || !isSafeGitRef(branch) || !head) return { error: 'the card worktree is not on a branch' };
-    await knowClone(worktree);
-    const trustedBefore = (await latestTip(worktree, `refs/heads/${branch}`))?.sha === head;
-    const tm = await mergeTreesOverPlaceholders(mr, head, mainSha);
-    if (tm.kind === 'error') return { error: `git merge ${mainSha} failed: ${tm.message.slice(0, 300)}` };
-    if (tm.kind === 'clean') {
-      const result = await commitMerge(mr, {
-        tree: tm.tree,
-        parents: [head, mainSha],
-        message,
-        ...(opts.signOff ? { signOff: true } : {}),
-        env,
-      });
-      const back = await bringBack(mr, result);
-      if (back.exitCode !== 0)
-        return {
-          error: `the card branch was not moved: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
-        };
-      // the sandbox's empty placeholders at protected names the merge adds are taken out of git's way (only those)
-      const way = await placeholdersInTheWay(worktree, head, result, (args) => gitIn(mr, args));
-      if (way.blocked.length) return { error: placeholderBlockedReason(`origin's ${main}`, way.blocked) };
-      const set = setPlaceholdersAside(worktree, way.aside);
-      if (set.failed.length)
-        return {
-          error: `${placeholderStuckReason(`origin's ${main}`, set.failed)}${notBackText(set.notBack ?? [])}`,
-        };
-      return withPlaceholdersBack(worktree, set.aside, async (putBack) => {
-        const moved = await moveBranchAt(
-          worktree,
-          branch,
-          head,
-          `merge ${main} ${mainSha.slice(0, 7)} into the card branch`,
-          () => git(worktree, ['merge', '--ff-only', result]),
-        );
-        const notBack = putBack();
-        if (!moved.ok) {
-          const raw = moved.opFailed ? (moved.opFailed.stderr || moved.opFailed.stdout).trim() : '';
-          return {
-            error: `the card branch was not moved: ${raw ? mergeWriteFailure(raw) : moved.reason}${notBackText(notBack)}`,
-            ...(raw ? { detail: raw } : {}),
-          };
-        }
-        if (trustedBefore) await recordTip(worktree, `refs/heads/${branch}`, moved.sha, 'merged');
-        return {
-          result: 'merged_into_card',
-          commit: moved.sha,
-          main: mainSha,
-          ...(notBack.length ? { notBack } : {}),
-        };
-      });
-    }
-    // A conflict is left in the worktree for the agent to resolve (on its branch): the merge stops before it moves
-    // anything, and the commit that resolves it is the session's own (recorded at its shift end, Rule D).
-    const back = await bringBack(mr, mainSha);
+    return mergeSourceIn(worktree, mr, mainSha, {
+      ...opts,
+      message: `Merge ${main} into the card branch`,
+      what: `origin's ${main}`,
+      moveWhy: `merge ${main} ${mainSha.slice(0, 7)} into the card branch`,
+      notBrought: 'the latest main could not be brought in',
+      notUndone: 'the merge of main could not be undone cleanly',
+    });
+  });
+}
+
+interface MergeSourceOpts {
+  commitAs?: CommitAs | null;
+  postAs?: BoundPostAs | null;
+  signOff?: boolean;
+  scopeCheck?: (conflicted: string[]) => string[];
+  /** The merge commit's message. */
+  message: string;
+  /** What is merged, in messages ("origin's main"). */
+  what: string;
+  /** Why the branch moves (the ref log). */
+  moveWhy: string;
+  notBrought: string;
+  notUndone: string;
+}
+
+/**
+ * The merge of `mainSha` (already in the private merge repository) into the card branch checked out in `worktree`: a
+ * clean merge is made in the private repository and the branch moves by compare-and-swap; a conflict is replayed in
+ * the worktree with `git merge --no-ff` and left there; a conflict outside the write scope is undone.
+ */
+async function mergeSourceIn(
+  worktree: string,
+  mr: MergeRepo,
+  mainSha: string,
+  opts: MergeSourceOpts,
+): Promise<CardMergeOutcome | { error: string; detail?: string }> {
+  const head = (await git(worktree, ['rev-parse', '--verify', '-q', 'HEAD'])).stdout.trim();
+  // no `recorded` pin: nothing is pushed here, and an architect may merge on commits of its own shift that are not
+  // recorded yet (the sha is still pinned: fetched by sha). The record rule applies again at completion.
+  if (head) {
+    const got = await ingest(mr, head, { what: 'the card branch' });
+    if (!got.ok) return { error: `the card branch was not merged: ${got.reason}` };
+    if (await isAncestorIn(mr, mainSha, head)) return { result: 'up_to_date', main: mainSha };
+  }
+  // Resolved before git runs: a selected app that cannot mint throws AppIdentityError and nothing is merged.
+  const env = commitEnv(await requireCommitIdentity(worktree, opts.commitAs, opts.postAs));
+  const message = opts.message;
+  // gate-fixes-2 Rework 1 (B3): the branch moves by compare-and-swap from the head read here; the result is recorded
+  // only when that head was the branch's latest record
+  const branch = (await git(worktree, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).stdout.trim();
+  if (!branch || !isSafeGitRef(branch) || !head) return { error: 'the card worktree is not on a branch' };
+  await knowClone(worktree);
+  const trustedBefore = (await latestTip(worktree, `refs/heads/${branch}`))?.sha === head;
+  const tm = await mergeTreesOverPlaceholders(mr, head, mainSha);
+  if (tm.kind === 'error') return { error: `git merge ${mainSha} failed: ${tm.message.slice(0, 300)}` };
+  if (tm.kind === 'clean') {
+    const result = await commitMerge(mr, {
+      tree: tm.tree,
+      parents: [head, mainSha],
+      message,
+      ...(opts.signOff ? { signOff: true } : {}),
+      env,
+    });
+    const back = await bringBack(mr, result);
     if (back.exitCode !== 0)
       return {
-        error: `the latest main could not be brought in: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
+        error: `the card branch was not moved: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
       };
-    // a conflict-free retry here makes a merge commit in the worktree: signed with the author of `env` when asked
-    const signed =
-      opts.signOff && env.GIT_AUTHOR_NAME && env.GIT_AUTHOR_EMAIL
-        ? addSignOff(message, { name: env.GIT_AUTHOR_NAME, email: env.GIT_AUTHOR_EMAIL })
-        : message;
-    // names absent at head and present at the tip: their empty placeholders are taken out of the merge's way
-    const way = await placeholdersInTheWay(worktree, head, mainSha, (args) => gitIn(mr, args));
-    if (way.blocked.length) return { error: placeholderBlockedReason(`origin's ${main}`, way.blocked) };
+    // the sandbox's empty placeholders at protected names the merge adds are taken out of git's way (only those)
+    const way = await placeholdersInTheWay(worktree, head, result, (args) => gitIn(mr, args));
+    if (way.blocked.length) return { error: placeholderBlockedReason(opts.what, way.blocked) };
     const set = setPlaceholdersAside(worktree, way.aside);
     if (set.failed.length)
       return {
-        error: `${placeholderStuckReason(`origin's ${main}`, set.failed)}${notBackText(set.notBack ?? [])}`,
+        error: `${placeholderStuckReason(opts.what, set.failed)}${notBackText(set.notBack ?? [])}`,
       };
     return withPlaceholdersBack(worktree, set.aside, async (putBack) => {
-      const again = await git(worktree, ['merge', '--no-ff', '-m', signed, mainSha], { env });
-      if (again.exitCode === 0) {
-        const notBack = putBack();
-        return {
-          result: 'merged_into_card',
-          commit: await gitOk(worktree, ['rev-parse', 'HEAD']),
-          main: mainSha,
-          ...(notBack.length ? { notBack } : {}),
-        };
-      }
-      const files = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout
-        .split('\n')
-        .filter(Boolean);
-      if (files.length === 0) {
-        // Not a content conflict: nothing is left half done.
-        await git(worktree, ['merge', '--abort']);
-        const notBack = putBack();
-        const raw = (again.stderr || again.stdout).trim();
-        return {
-          error: `origin's ${main} (${mainSha.slice(0, 7)}) was not merged: ${mergeWriteFailure(raw)}${notBackText(notBack)}`,
-          detail: raw,
-        };
-      }
-      // path-limited edit: a conflict in a file the session cannot write is never handed to it; the merge is undone and the
-      // worktree checked to be exactly as before
-      const outOfScope = opts.scopeCheck ? opts.scopeCheck(files) : [];
-      if (outOfScope.length) {
-        const undone = await undoMerge(worktree, head);
-        const notBack = putBack();
-        if (undone)
-          return { error: `the merge of main could not be undone cleanly: ${undone}${notBackText(notBack)}` };
-        return { result: 'aborted_out_of_scope', files, outOfScope, main: mainSha };
-      }
+      const moved = await moveBranchAt(worktree, branch, head, opts.moveWhy, () =>
+        git(worktree, ['merge', '--ff-only', result]),
+      );
       const notBack = putBack();
-      return { result: 'conflict_in_card', files, main: mainSha, ...(notBack.length ? { notBack } : {}) };
+      if (!moved.ok) {
+        const raw = moved.opFailed ? (moved.opFailed.stderr || moved.opFailed.stdout).trim() : '';
+        return {
+          error: `the card branch was not moved: ${raw ? mergeWriteFailure(raw) : moved.reason}${notBackText(notBack)}`,
+          ...(raw ? { detail: raw } : {}),
+        };
+      }
+      if (trustedBefore) await recordTip(worktree, `refs/heads/${branch}`, moved.sha, 'merged');
+      return {
+        result: 'merged_into_card',
+        commit: moved.sha,
+        main: mainSha,
+        ...(notBack.length ? { notBack } : {}),
+      };
+    });
+  }
+  // A conflict is left in the worktree for the agent to resolve (on its branch): the merge stops before it moves
+  // anything, and the commit that resolves it is the session's own (recorded at its shift end, Rule D).
+  const back = await bringBack(mr, mainSha);
+  if (back.exitCode !== 0)
+    return {
+      error: `${opts.notBrought}: ${(back.stderr || back.stdout).trim().slice(0, 300)}`,
+    };
+  // a conflict-free retry here makes a merge commit in the worktree: signed with the author of `env` when asked
+  const signed =
+    opts.signOff && env.GIT_AUTHOR_NAME && env.GIT_AUTHOR_EMAIL
+      ? addSignOff(message, { name: env.GIT_AUTHOR_NAME, email: env.GIT_AUTHOR_EMAIL })
+      : message;
+  // names absent at head and present at the tip: their empty placeholders are taken out of the merge's way
+  const way = await placeholdersInTheWay(worktree, head, mainSha, (args) => gitIn(mr, args));
+  if (way.blocked.length) return { error: placeholderBlockedReason(opts.what, way.blocked) };
+  const set = setPlaceholdersAside(worktree, way.aside);
+  if (set.failed.length)
+    return {
+      error: `${placeholderStuckReason(opts.what, set.failed)}${notBackText(set.notBack ?? [])}`,
+    };
+  return withPlaceholdersBack(worktree, set.aside, async (putBack) => {
+    const again = await git(worktree, ['merge', '--no-ff', '-m', signed, mainSha], { env });
+    if (again.exitCode === 0) {
+      const notBack = putBack();
+      return {
+        result: 'merged_into_card',
+        commit: await gitOk(worktree, ['rev-parse', 'HEAD']),
+        main: mainSha,
+        ...(notBack.length ? { notBack } : {}),
+      };
+    }
+    const files = (await git(worktree, ['diff', '--name-only', '--diff-filter=U'])).stdout
+      .split('\n')
+      .filter(Boolean);
+    if (files.length === 0) {
+      // Not a content conflict: nothing is left half done.
+      await git(worktree, ['merge', '--abort']);
+      const notBack = putBack();
+      const raw = (again.stderr || again.stdout).trim();
+      return {
+        error: `${opts.what} (${mainSha.slice(0, 7)}) was not merged: ${mergeWriteFailure(raw)}${notBackText(notBack)}`,
+        detail: raw,
+      };
+    }
+    // path-limited edit: a conflict in a file the session cannot write is never handed to it; the merge is undone and the
+    // worktree checked to be exactly as before
+    const outOfScope = opts.scopeCheck ? opts.scopeCheck(files) : [];
+    if (outOfScope.length) {
+      const undone = await undoMerge(worktree, head);
+      const notBack = putBack();
+      if (undone) return { error: `${opts.notUndone}: ${undone}${notBackText(notBack)}` };
+      return { result: 'aborted_out_of_scope', files, outOfScope, main: mainSha };
+    }
+    const notBack = putBack();
+    return { result: 'conflict_in_card', files, main: mainSha, ...(notBack.length ? { notBack } : {}) };
+  });
+}
+
+/**
+ * Merges one commit of the clone (kept at a ref there, such as the upload commit of a later game upload) into the card
+ * branch checked out in `worktree`, the same way as `mergeMainIntoCard` merges main: clean, left for the agent
+ * (`conflict_in_card`), already contained (`up_to_date`) or undone (`aborted_out_of_scope`).
+ */
+export async function mergeCommitIntoCard(
+  worktree: string,
+  opts: {
+    sourceSha: string;
+    /** What is merged, in messages. */
+    label: string;
+    message: string;
+    commitAs?: CommitAs | null;
+    postAs?: BoundPostAs | null;
+    signOff?: boolean;
+    scopeCheck?: (conflicted: string[]) => string[];
+  },
+): Promise<CardMergeOutcome | { error: string; detail?: string }> {
+  const clone = await cloneRootOf(worktree);
+  if (!clone) return { error: 'the card worktree is not in a git clone' };
+  return withMergeRepo(clone, async (mr): Promise<CardMergeOutcome | { error: string; detail?: string }> => {
+    const got = await ingest(mr, opts.sourceSha, { what: opts.label });
+    if (!got.ok) return { error: `${opts.label} could not be read: ${got.reason}` };
+    const { sourceSha, label, ...rest } = opts;
+    return mergeSourceIn(worktree, mr, sourceSha, {
+      ...rest,
+      what: label,
+      moveWhy: `merge ${label} ${sourceSha.slice(0, 7)} into the card branch`,
+      notBrought: `${label} could not be brought in`,
+      notUndone: `the merge of ${label} could not be undone cleanly`,
     });
   });
 }

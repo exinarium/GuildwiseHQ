@@ -177,6 +177,8 @@ const config = defineConfig({
     { name: 'game-upload', testMatch: 'game-upload.spec.ts', dependencies: ['auth'] },
     // Start a project from an uploaded web game (APP-4 card 2, S3/S4): its own owner with a paired mock runner.
     { name: 'game-upload-start', testMatch: 'game-upload-start.spec.ts', dependencies: ['ceo-chat'] },
+    // Adding files to a web-game project later (APP-4 card 4, S5): the Game files part, Add files, the list, Cancel, nothing new.
+    { name: 'game-files', testMatch: 'game-files.spec.ts', dependencies: ['ceo-chat'] },
     { name: 'team', testMatch: 'team.spec.ts', dependencies: ['auth'] },
     // The CEO's configured name in server refusals, only for members; the setup checklist says "Add a computer".
     { name: 'ceo-name-refusals', testMatch: 'ceo-name-refusals.spec.ts', dependencies: ['auth'] },
