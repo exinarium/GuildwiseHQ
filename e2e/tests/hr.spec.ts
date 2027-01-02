@@ -169,6 +169,10 @@ test('stats: four clean small cards give exact numbers against the team average,
   for (const n of [1, 2, 3, 4]) {
     const ref = await createCard(`Clean card ${n}`);
     expect(ref).toBe(`HRB-${n}`);
+    await new Promise((r) => setTimeout(r, 30000));
+    console.log('DBG agents', JSON.stringify(await q(`SELECT name, role_key, status, paused_at, allowed_project_ids, hired_for_project_id, permissions, capacity, workstation_id FROM agents`)));
+    console.log('DBG ws', JSON.stringify(await q(`SELECT * FROM workstations`)), JSON.stringify(await q(`SELECT * FROM projects`)).slice(0,1500));
+    console.log('DBG trans', JSON.stringify(await q(`SELECT id, project_id, stage, status, required_capabilities, excluded_agent_ids, retry_after, claim_id FROM cards`)));
     await inTest(ref);
   }
   await page.goto('/agents');
