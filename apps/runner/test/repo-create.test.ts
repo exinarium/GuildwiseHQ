@@ -33,6 +33,11 @@ case "$1 $2" in
     K=$(key "$3")
     if [ -f "$D/fail-view-after-create" ] && [ -f "$D/created-$K" ]; then echo "HTTP 502: view failed" >&2; exit 1; fi
     if [ ! -d "$D/$K.git" ]; then echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1; fi
+    if [ "$5" = "viewerPermission" ]; then
+      if [ -f "$D/fail-perm" ]; then echo "HTTP 502" >&2; exit 1; fi
+      echo "{\\"viewerPermission\\":\\"$(cat "$D/$K.perm" 2>/dev/null)\\"}"
+      exit 0
+    fi
     OWNER=$(cat "$D/$K.owner")
     EMPTY=true
     if [ -n "$(git --git-dir="$D/$K.git" for-each-ref refs/heads)" ]; then EMPTY=false; fi
@@ -200,6 +205,120 @@ describe('repo.create on the runner', () => {
   });
 });
 
+describe('repo.create retry on a repository of the named organization', () => {
+  // login octo, request acme/newrepo: the owner acme is the owner this request named, not the login
+  function orgRepo(
+    gh: ReturnType<typeof fakeGh>,
+    opts: { owner?: string; perm?: string; content?: boolean } = {},
+  ) {
+    const origin = gh.origin('acme_newrepo');
+    execFileSync('git', ['init', '--bare', '-q', origin]);
+    writeFileSync(join(gh.dir, 'acme_newrepo.owner'), opts.owner ?? 'acme');
+    if (opts.perm !== undefined) writeFileSync(join(gh.dir, 'acme_newrepo.perm'), opts.perm);
+    if (opts.content) {
+      const seed = tmp('aom-seed-');
+      git(seed, 'init', '-q', '-b', 'main');
+      writeFileSync(join(seed, 'a.txt'), 'x');
+      git(seed, 'add', '.');
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x'], { cwd: seed });
+      git(seed, 'push', origin, 'main');
+    }
+    return origin;
+  }
+  const permCalls = (gh: ReturnType<typeof fakeGh>) =>
+    gh
+      .calls()
+      .split('\n')
+      .filter((l) => l === 'repo view acme/newrepo --json viewerPermission').length;
+
+  it.each(['WRITE', 'ADMIN', 'MAINTAIN'])(
+    'an empty one GitHub lets the account push to (%s) is reused',
+    async (perm) => {
+      const { gh, root, make } = setup('octo');
+      orgRepo(gh, { perm });
+      const r = await make().run(payload());
+      expect(r).toMatchObject({ ok: true, existing: true, remoteUrl: gh.origin('acme_newrepo') });
+      expect(permCalls(gh)).toBe(1);
+      expect(gh.calls()).not.toContain('repo create');
+      expect(existsSync(join(root, 'newrepo', 'README.md'))).toBe(true);
+    },
+  );
+
+  it('our own clone with content is reused when the account may push', async () => {
+    const { gh, root, make } = setup('octo');
+    const origin = orgRepo(gh, { perm: 'WRITE', content: true });
+    git(root, 'clone', '-q', origin, 'newrepo');
+    const r = await make().run(payload());
+    expect(r).toMatchObject({ ok: true, existing: true });
+    expect(permCalls(gh)).toBe(1);
+    expect(gh.calls()).not.toContain('repo create');
+  });
+
+  it.each(['READ', 'TRIAGE', ''])(
+    'is refused when GitHub says the account may not push (%s)',
+    async (perm) => {
+      const { gh, root, make } = setup('octo');
+      orgRepo(gh, { perm });
+      const r = await make().run(payload());
+      expect(r).toMatchObject({ ok: false, code: 'repo_exists_other' });
+      expect(permCalls(gh)).toBe(1);
+      expect(existsSync(join(root, 'newrepo'))).toBe(false);
+    },
+  );
+
+  it('is refused when GitHub does not answer the permission question, or answers without the field', async () => {
+    const { gh, root, make } = setup('octo');
+    orgRepo(gh, { perm: 'WRITE' });
+    writeFileSync(join(gh.dir, 'fail-perm'), '');
+    expect(await make().run(payload())).toMatchObject({ ok: false, code: 'repo_exists_other' });
+    expect(permCalls(gh)).toBe(1);
+    rmSync(join(gh.dir, 'fail-perm'));
+    rmSync(join(gh.dir, 'acme_newrepo.perm'));
+    expect(await make().run(payload({ requestId: '019e3f6a-7b1c-7a2d-8c3e-0123456789b1' }))).toMatchObject({
+      ok: false,
+      code: 'repo_exists_other',
+    });
+    expect(existsSync(join(root, 'newrepo'))).toBe(false);
+  });
+
+  it('a repository of another owner is refused without asking for the permission', async () => {
+    const { gh, root, make } = setup('octo');
+    orgRepo(gh, { owner: 'someone-else', perm: 'ADMIN' });
+    expect(await make().run(payload())).toMatchObject({ ok: false, code: 'repo_exists_other' });
+    expect(gh.calls()).not.toContain('viewerPermission');
+    expect(existsSync(join(root, 'newrepo'))).toBe(false);
+  });
+
+  it('a repository with content that is not our clone is refused even with push permission', async () => {
+    const { gh, root, make } = setup('octo');
+    orgRepo(gh, { perm: 'ADMIN', content: true });
+    expect(await make().run(payload())).toMatchObject({ ok: false, code: 'repo_exists_other' });
+    expect(existsSync(join(root, 'newrepo'))).toBe(false);
+  });
+
+  it('a repository of the signed-in login is reused as before, without asking for the permission', async () => {
+    const { gh, make } = setup('octo');
+    orgRepo(gh, { owner: 'octo' });
+    expect(await make().run(payload())).toMatchObject({ ok: true, existing: true });
+    expect(gh.calls()).not.toContain('viewerPermission');
+  });
+
+  it('a retry with its record gone reuses the empty repository and never creates a second one', async () => {
+    const { gh, records, make } = setup('octo');
+    const first = await make().run(payload());
+    expect(first.ok).toBe(true);
+    // the repository was made by the earlier try (under the organization, empty again for this case), the record lost
+    rmSync(gh.origin('acme_newrepo'), { recursive: true });
+    orgRepo(gh, { perm: 'WRITE' });
+    rmSync(records, { recursive: true });
+    mkdirSync(records);
+    rmSync(join(first.localPath as string), { recursive: true });
+    const again = await make().run(payload());
+    expect(again).toMatchObject({ ok: true, existing: true, remoteUrl: first.remoteUrl });
+    expect(gh.calls().match(/repo create/g)).toHaveLength(1);
+  });
+});
+
 describe('repo.create under the limit "Only repositories Guildwise creates"', () => {
   afterEach(() => bindRepoLimit(null));
 
@@ -305,6 +424,18 @@ describe('repo.create under the limit "Only repositories Guildwise creates"', ()
     expect(gh.calls()).not.toContain('repo create');
     expect(created(store)).toEqual([{ fullName: 'acme/newrepo', id: 4242 }]);
     expect(git(gh.origin('acme_newrepo'), 'log', '--format=%s', 'main').trim()).toBe('Initial commit');
+  });
+
+  it('an empty repository of the default owner organization the account may push to is recorded before the clone', async () => {
+    const { gh, root, make } = setup('octo');
+    execFileSync('git', ['init', '--bare', '-q', gh.origin('acme_newrepo')]);
+    writeFileSync(join(gh.dir, 'acme_newrepo.owner'), 'acme');
+    writeFileSync(join(gh.dir, 'acme_newrepo.perm'), 'WRITE');
+    const store = bindCreated(() => expect(existsSync(join(root, 'newrepo'))).toBe(false));
+    const r = await make().run(payload());
+    expect(r).toMatchObject({ ok: true, existing: true });
+    expect(gh.calls()).not.toContain('repo create');
+    expect(created(store)).toEqual([{ fullName: 'acme/newrepo', id: 4242 }]);
   });
 
   it('an empty repository outside the default owner is reused but never recorded as created', async () => {

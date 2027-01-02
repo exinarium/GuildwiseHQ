@@ -246,6 +246,109 @@ describe('bootstrap job', () => {
     expect(stateOf(await job(jobId), 'repository')).toBe('failed');
   });
 
+  it('a refusal before anything was made stays create_refused with its words', async () => {
+    const from = r.received.length;
+    const { jobId } = await startJob('REFUSE');
+    await answer(await stepCommand(from, 'repository'), true, {
+      ok: false,
+      code: 'create_refused',
+      facts: { repoFullName: 'acme/refuse' },
+    });
+    const step = (await job(jobId)).steps.find((s) => s.key === 'repository')!;
+    expect(step.state).toBe('failed');
+    expect(step.lastError?.code).toBe('create_refused');
+    expect(step.error).toEqual({
+      code: 'create_refused',
+      title: 'acme/refuse was not created.',
+      body: 'Nothing was changed. Try again, or ask Atlas to look.',
+    });
+  });
+
+  it('a repository made but not added to the project says so, and Try again adds it once', async () => {
+    const from = r.received.length;
+    const { jobId, projectId } = await startJob('NOTADD');
+    const url = 'https://github.com/acme/notadd';
+    // the add fails with a database error (not an HttpError)
+    await qa(`CREATE OR REPLACE FUNCTION test_refuse_notadd() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.remote_url = '${url}' THEN RAISE EXCEPTION 'refused by test'; END IF;
+        RETURN NEW;
+      END $$`);
+    await qa(
+      'CREATE TRIGGER test_refuse_notadd BEFORE INSERT ON project_repos FOR EACH ROW EXECUTE FUNCTION test_refuse_notadd()',
+    );
+    try {
+      await answer(await stepCommand(from, 'repository'), true, {
+        ok: true,
+        facts: { repoFullName: 'acme/notadd' },
+        remoteUrl: url,
+      });
+      const j = await job(jobId);
+      const step = j.steps.find((s) => s.key === 'repository')!;
+      expect(step.state).toBe('failed');
+      expect(step.lastError?.code).toBe('created_not_added');
+      expect(step.error?.code).toBe('created_not_added');
+      expect(step.canRetry).toBe(true);
+      const text = `${step.error?.title} ${step.error?.body}`;
+      expect(text).toContain('acme/notadd exists');
+      expect(text).toContain('could not add it to the project');
+      expect(text).toContain('Try again: it is safe');
+      expect(text).not.toMatch(/was not created|Nothing was changed/);
+      expect(stateOf(j, 'tools')).toBe('waiting');
+      const [row] = await qa(
+        `SELECT error_facts FROM bootstrap_steps WHERE job_id=$1 AND step='repository'`,
+        [jobId],
+      );
+      expect(row.error_facts).toEqual({ repoFullName: 'acme/notadd' });
+      expect(JSON.stringify(row)).not.toContain('refused by test');
+    } finally {
+      await qa('DROP TRIGGER IF EXISTS test_refuse_notadd ON project_repos');
+      await qa('DROP FUNCTION IF EXISTS test_refuse_notadd()');
+    }
+    expect(
+      (await qa('SELECT count(*)::int AS n FROM project_repos WHERE project_id=$1', [projectId]))[0].n,
+    ).toBe(0);
+
+    // Try again: the runner answers the same request with the same repository; it is added once
+    expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/repository/retry`)).status).toBe(200);
+    const again = await stepCommand(from, 'repository', 2);
+    expect(again.payload.jobId).toBe(jobId);
+    const found = { ok: true, facts: { repoFullName: 'acme/notadd' }, remoteUrl: url };
+    await answer(again, true, found);
+    await answer(again, true, found);
+    const j = await job(jobId);
+    expect(stateOf(j, 'repository')).toBe('done');
+    expect(stateOf(j, 'tools')).toBe('running');
+    expect(
+      (
+        await qa('SELECT count(*)::int AS n FROM project_repos WHERE project_id=$1 AND remote_url=$2', [
+          projectId,
+          url,
+        ])
+      )[0].n,
+    ).toBe(1);
+  });
+
+  it('an address the project refuses after the repository was made is created_not_added with its code', async () => {
+    const from = r.received.length;
+    const { jobId, projectId } = await startJob('BADURL');
+    await answer(await stepCommand(from, 'repository'), true, {
+      ok: true,
+      facts: { repoFullName: 'acme/badurl' },
+      remoteUrl: 'not a remote',
+    });
+    const step = (await job(jobId)).steps.find((s) => s.key === 'repository')!;
+    expect(step.state).toBe('failed');
+    expect(step.lastError?.code).toBe('created_not_added');
+    const [row] = await qa(`SELECT error_facts FROM bootstrap_steps WHERE job_id=$1 AND step='repository'`, [
+      jobId,
+    ]);
+    expect(row.error_facts).toEqual({ repoFullName: 'acme/badurl', httpCode: 'invalid_remote_url' });
+    expect(
+      (await qa('SELECT count(*)::int AS n FROM project_repos WHERE project_id=$1', [projectId]))[0].n,
+    ).toBe(0);
+  });
+
   it('resumes after the runner is lost mid-step and makes nothing twice', async () => {
     const from = r.received.length;
     const agentsBefore = (await qa('SELECT count(*)::int AS n FROM agents'))[0].n;

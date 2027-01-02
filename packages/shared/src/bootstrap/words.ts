@@ -225,6 +225,11 @@ export function failureText(
         title: `${repo || 'The repository'} was created on GitHub but could not be copied to ${computer}.`,
         body: 'Try again.',
       };
+    case 'created_not_added':
+      return {
+        title: `${repo || 'The repository'} exists, but Guildwise could not add it to the project.`,
+        body: 'Try again: it is safe and does not make a second repository. If it happens again, ask Atlas to look.',
+      };
     case 'starter_failed':
     case 'starter_timeout': {
       const st = STARTERS.find((s) => s.id === spec.starter.id);

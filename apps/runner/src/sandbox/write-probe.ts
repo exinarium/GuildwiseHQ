@@ -97,6 +97,14 @@ export function leakMessage(r: Extract<WriteProbeResult, { state: 'leaked' }>): 
   );
 }
 
+/** The plain-language message of a leak from the box of a DevOps job (the box's version is bubblewrap's). */
+export function devopsLeakMessage(r: Extract<WriteProbeResult, { state: 'leaked' }>): string {
+  return (
+    `Shell commands of DevOps jobs (bubblewrap ${r.version}) could write outside the job's folders on this computer ` +
+    `(${r.wrote.join(', ')}). DevOps jobs do not start until this is fixed.`
+  );
+}
+
 /**
  * One probe run: `run` executes the script in the session's box (its exit status does not count), then the host checks the
  * canaries. A run that throws is `failed` with its reason; any canary left behind is removed either way.

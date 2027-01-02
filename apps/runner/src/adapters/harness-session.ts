@@ -3,19 +3,20 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { endpointListed, hostKey } from '@aom/shared';
+import { devopsWriteProblem } from '../box/devops-write-check.ts';
 import { GUARDED_MARKER, stripShellStartupEnv } from '../box/guard-shell.ts';
 import { isModelApiHost } from '../box/launch.ts';
 import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox/egress-proxy.ts';
 import {
   type HarnessSandboxInput,
   harnessBwrapArgs,
-  proxyEnv,
   REAL_SHELL_IN_BOX,
   realShellPath,
   shellShimScript,
   type WrappedCommand,
   wrapInHarnessSandbox,
 } from '../sandbox/harness-sandbox.ts';
+import { withProxyEnv } from '../sandbox/java-proxy.ts';
 import { TEST_SERVICE_ROLES } from '../sandbox/test-services.ts';
 import { REGISTRY_DOMAINS } from './claude-policy.ts';
 
@@ -206,7 +207,7 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
 
 /** The environment the CLI of a harness launch starts with (before the box adds the shim folder to PATH). */
 export function harnessCliEnv(l: HarnessLaunch, shimDir?: string): Record<string, string> {
-  const env = { ...l.cmd.env, ...proxyEnv(BRIDGE_PORT) };
+  const env = withProxyEnv(l.cmd.env, BRIDGE_PORT);
   if (shimDir) env.SHELL = join(shimDir, 'bash');
   // GWP-638: the CLI of an aom-only session, and every shell it starts, gets no variable that makes bash run a startup file or an
   // imported function. Only then: the tester's BASH_ENV bridges (GWP-102) live in sessions with a full shell.
@@ -375,9 +376,22 @@ let cachedDevops: { at: number; result: { ok: boolean; reason: string } } | unde
 /**
  * gate-fixes-5 (S5): does a DevOps box start here with its read-only root? Runs the `devopsBox: true` argv (which ends with
  * `--remount-ro /`) and checks that `/` cannot be written while `/tmp` can. No nested bubblewrap (a DevOps box has no user
- * namespace inside it), so `probeHarnessSandbox` stays as it is. Cached for ten minutes; `run` is a test hook.
+ * namespace inside it), so `probeHarnessSandbox` stays as it is. Cached for ten minutes; `run` is a test hook. A finding of
+ * the DevOps box's write check (`box/devops-write-check.ts`) makes a box that starts fail here too.
  */
 export function probeDevopsBox(
+  platform: NodeJS.Platform = process.platform,
+  now: () => number = Date.now,
+  run?: (args: string[], cwd: string) => { status: number | null; stderr: string },
+): { ok: boolean; reason: string } {
+  const r = probeDevopsBoxStart(platform, now, run);
+  if (!r.ok) return r;
+  const leak = devopsWriteProblem();
+  return leak ? { ok: false, reason: leak } : r;
+}
+
+/** Whether the DevOps box starts here with its read-only root (the write check's precondition; no finding folded in). */
+export function probeDevopsBoxStart(
   platform: NodeJS.Platform = process.platform,
   now: () => number = Date.now,
   run?: (args: string[], cwd: string) => { status: number | null; stderr: string },

@@ -630,9 +630,16 @@ export function formatToolchainList(entries: ToolchainEntry[], home: string = ho
 export const GRADLE_HOME_NOTE =
   'Before any Gradle command (`./gradlew`, `gradle`) in a shell, run `export GRADLE_USER_HOME="$AOM_GRADLE_HOME"` in that same command. Each Bash call is a new shell; scripts started from it inherit the variable. Without it Gradle does not use the shared Gradle folder, where the Gradle wrapper\'s distribution is already set up, and tries to download it again.';
 
+/**
+ * Maven's shared repository for the agent's shells. Claude Code's scrub removes MAVEN_OPTS (and any JVM option naming
+ * maven.repo.local), so the folder comes as AOM_MAVEN_REPO and the agent passes it on the Maven command line.
+ */
+export const MAVEN_REPO_NOTE =
+  'Run Maven as `mvn -Dmaven.repo.local="$AOM_MAVEN_REPO" ...` (also `./mvnw`). Without it Maven tries to write to a home folder it cannot use and downloads everything again.';
+
 /** The instruction line for sandboxed agents (appended by the supervisor). */
 export const toolchainNote = (available: string, offNote?: string): string =>
-  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`. ${GRADLE_HOME_NOTE}`;
+  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`. ${GRADLE_HOME_NOTE} ${MAVEN_REPO_NOTE}`;
 
 /** `aom toolchain list|add|remove` over the IPC: anyone may list, only the DevOps engineer changes the list. */
 export function toolchainRpc(
