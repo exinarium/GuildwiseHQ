@@ -6781,7 +6781,7 @@ export class ShiftSupervisor {
     if (!s.identity)
       return {
         ok: false,
-        error: 'no commit identity is set for this shift, so the runner cannot commit the starter',
+        error: 'no commit identity is set for this shift, so the Guildwise app cannot commit the starter',
       } as IpcRpcResponse;
     if (!this.deps.addStarter)
       return { ok: false, error: '`aom starter add` is not available on this computer' } as IpcRpcResponse;

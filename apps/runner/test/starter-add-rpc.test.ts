@@ -115,6 +115,19 @@ describe('ShiftSupervisor starter.add', () => {
     });
     expect(addStarter).not.toHaveBeenCalled();
   });
+
+  it('refuses a shift with no commit identity in plain words, before the starter is added', async () => {
+    const { addStarter, call } = setup();
+    const { identity: _none, ...s } = shift();
+    const res = await call(s, { starter: 'capacitor-web-game' });
+    expect(res).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('no commit identity is set for this shift'),
+    });
+    expect(String(res.error)).toContain('cannot commit the starter');
+    expect(String(res.error)).not.toMatch(/\brunner\b/i);
+    expect(addStarter).not.toHaveBeenCalled();
+  });
 });
 
 describe('starter add helpers', () => {
