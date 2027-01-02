@@ -52,6 +52,7 @@ function setup(sha256: string, level: ComputerLevel = 'balanced', arch = 'x64') 
   const root = toolchainsRoot(home);
   const downloads: string[] = [];
   const raised: string[] = [];
+  const labels: string[] = [];
   const passkey: boolean[] = [];
   const installer = createUserInstaller({
     uid: () => 1000,
@@ -76,11 +77,12 @@ function setup(sha256: string, level: ComputerLevel = 'balanced', arch = 'x64') 
     list: listWith(sha256),
     raise: async (r) => {
       raised.push(r.requestId);
+      labels.push(r.label);
       passkey.push(r.needsPasskey);
     },
     now: () => '2026-12-16T10:00:00.000Z',
   });
-  return { mgr, store, root, downloads, raised, passkey, state };
+  return { mgr, store, root, downloads, raised, labels, passkey, state };
 }
 
 describe('decide', () => {
@@ -217,6 +219,13 @@ describe('ToolManager', () => {
     expect(done).toMatchObject({ status: 'approved' });
     expect(s.mgr.list()).toEqual([]);
     expect(s.downloads).toEqual([]);
+  });
+
+  it("an off-list question names the tool's display name, not its id", async () => {
+    const s = setup(GOOD);
+    await s.mgr.ensure([{ id: 'other', label: 'Other Tool', version: '9.9.9' }], ctx('trusted'));
+    await s.mgr.ensure([{ id: 'plain', version: '1.0.0' }], ctx('trusted'));
+    expect(s.labels).toEqual(['Other Tool', 'plain']);
   });
 
   it('declines a request and ignores unknown or repeated answers', async () => {

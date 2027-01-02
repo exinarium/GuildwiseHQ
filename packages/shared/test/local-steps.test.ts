@@ -243,3 +243,27 @@ describe('setup offers: switch 7 next to the involvement level (read only)', () 
     expect(bad?.involvement).toBeUndefined();
   });
 });
+
+describe('GWP-934: the devops.box sentence on a Mac', () => {
+  const LINUX =
+    'DevOps cannot work on this computer yet, because its safety box cannot start here. Nothing was run. The line above says why (often: bubblewrap is too old; Ubuntu 24.04 and newer have a recent enough one). Fix that on the computer, then run this there.';
+
+  it('a Mac gets a fix that exists there: Claude Code in the macOS box, no apt, no bubblewrap', () => {
+    const mac = localStepText('devops.box', 'darwin');
+    expect(mac).not.toMatch(/\bapt\b|bubblewrap/i);
+    expect(mac).toContain('Claude Code');
+    expect(mac).toContain('macOS safety box');
+  });
+
+  it('Linux and an unknown platform keep the sentence as it was', () => {
+    expect(localStepText('devops.box')).toBe(LINUX);
+    expect(localStepText('devops.box', 'linux')).toBe(LINUX);
+    expect(localStepText('devops.box', null)).toBe(LINUX);
+  });
+
+  it('every other kind is the same on a Mac, and an unknown kind still gets the held sentence', () => {
+    for (const k of LOCAL_STEP_KINDS.filter((k) => k !== 'devops.box'))
+      expect(localStepText(k, 'darwin')).toBe(localStepText(k));
+    expect(localStepText('nope', 'darwin')).toBe(localStepText('held'));
+  });
+});

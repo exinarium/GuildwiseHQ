@@ -285,6 +285,37 @@ describe('user-space installs per stack (fixture downloads)', () => {
     );
   });
 
+  it("a starter's pin (nodeExact) installs exactly that release, not the newest of the major", async () => {
+    const index = JSON.stringify([
+      { version: 'v22.24.0', lts: 'Jod' },
+      { version: 'v22.23.5', lts: 'Jod' },
+      { version: 'v22.23.4', lts: 'Jod' },
+    ]);
+    const ctx = (params: Record<string, string>) => ({
+      params,
+      platform: 'linux' as const,
+      arch: 'x64',
+      root: '/tc',
+      fetchText: async (url: string) => {
+        if (url.endsWith('index.json')) return index;
+        const v = /dist\/(v[\d.]+)\//.exec(url)?.[1] ?? '';
+        return `${'a'.repeat(64)}  node-${v}-linux-x64.tar.xz\n`;
+      },
+    });
+    const exact = { nodeVersion: '22.23.5', nodeMajor: '22', nodeExact: '1' };
+    expect((await nodeUserInstall(ctx(exact)))?.archives?.[0]).toMatchObject({
+      version: '22.23.5',
+      url: 'https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz',
+    });
+    // without the flag a repository's pin keeps "the newest of the major that meets it"
+    expect(
+      (await nodeUserInstall(ctx({ nodeVersion: '22.23.5', nodeMajor: '22' })))?.archives?.[0]?.version,
+    ).toBe('22.24.0');
+    await expect(nodeUserInstall(ctx({ ...exact, nodeVersion: '22.23.9' }))).rejects.toThrow(
+      'no Node.js 22.23.9 in nodejs.org/dist/index.json',
+    );
+  });
+
   it('node: a bad checksum is refused and nothing is unpacked', async () => {
     const w = world();
     nodeFixture(w, false);

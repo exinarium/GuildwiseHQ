@@ -68,7 +68,9 @@ describe('GWP-584: the macOS release prep profile', () => {
     expect(p).not.toContain('.git-credentials');
     expect(p).not.toContain(`${WT}/.git`);
     // the same text as before the release prep input existed: no line differs from the prep profile but the two additions
-    const extra = lines(macDevopsProfile(prep)).filter((l) => !lines(p).includes(l));
+    // (the parent folders' metadata line follows the read list, which has no ~/.ssh in a prep: left out of the comparison)
+    const noMeta = (ls: string[]) => ls.filter((l) => !l.startsWith('(allow file-read-metadata'));
+    const extra = noMeta(lines(macDevopsProfile(prep))).filter((l) => !lines(p).includes(l));
     expect(extra).toHaveLength(3);
     expect(macDevopsProfile({ ...base, level: 'inner' })).not.toContain(`${HOME}/.ssh`);
   });

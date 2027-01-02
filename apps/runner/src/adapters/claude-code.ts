@@ -79,6 +79,7 @@ import {
   launchMacScopedBox,
   macBoxMissing,
   macCeoReadBoxReads,
+  macDevopsBoxMissing,
   macGitPointers,
   macHiddenReads,
   probeMacScopedBox,
@@ -952,7 +953,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   constructor(
     private readonly cfg: ClaudeConfig,
     private readonly paths?: RunnerPaths,
-    /** Test hook: simulate the platform and PATH the sandbox check sees. */
+    /** Test hook: simulate the platform and PATH the sandbox check sees (unset in the app: `process.platform`). */
     private readonly host: {
       platform?: NodeJS.Platform;
       pathVar?: string;
@@ -1011,7 +1012,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       seatbeltProbe?: () => { ok: boolean; reason: string };
       /** Test hook: the Seatbelt launch of a path-limited session on macOS (default: `launchMacScopedBox`). */
       macLaunch?: typeof launchMacScopedBox;
-      /** Test hook: why the macOS Seatbelt box cannot start here (default: `macBoxMissing()`, the real sandbox-exec). Never passed by registry.ts. */
+      /** Test hook: why the macOS Seatbelt box cannot start here (default: `macBoxMissing()`, then a real start of the DevOps box, `probeMacDevopsBox`). Never passed by registry.ts. */
       macBoxMissing?: () => string | null;
       /**
        * Test hook (GWP-522): the fetch a boxed Vertex route mints its access token with, and a token endpoint other than Google's
@@ -1137,6 +1138,11 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return this.host.home ?? homedir();
   }
 
+  /** The OS this runner's boxes are built for: the test hook when set, else this computer's. */
+  private platform(): NodeJS.Platform {
+    return this.host.platform ?? process.platform;
+  }
+
   private pluginServers(): PluginMcpServer[] {
     return (this.host.mcpServers ?? (() => discoverPluginMcpServers()))();
   }
@@ -1149,7 +1155,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   /** A "Scan with DevOps" needs the OS sandbox enforced; `off` and "unsandboxed by choice" do not count. */
   private assertScanSandbox(): void {
-    const missing = sandboxMissing(this.host.platform, this.host.pathVar);
+    const missing = sandboxMissing(this.platform(), this.host.pathVar);
     if (missing)
       throw new Error(
         `A scan runs inside the OS private space and this computer cannot provide it: ${missing}. Install bubblewrap and socat (apt install bubblewrap socat), or run the Guildwise app in WSL2/Linux/macOS; then scan again.`,
@@ -1162,16 +1168,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
    */
   boxMissing(agent?: BoxAgent): string | null {
     // macOS: the boxes are Seatbelt profiles applied by the runner (S5)
-    if (this.host.platform === 'darwin')
-      return (this.host.macBoxMissing ?? macBoxMissing)() ?? this.boxModelMissing(agent);
-    const missing = sandboxMissing(this.host.platform, this.host.pathVar);
+    const platform = this.platform();
+    if (platform === 'darwin') return this.macDevopsBoxMissing() ?? this.boxModelMissing(agent);
+    const missing = sandboxMissing(platform, this.host.pathVar);
     if (missing) return missing;
     const bw = probeBwrap();
     if (!bw.ok) return bw.reason;
-    const hs = probeHarnessSandbox(this.host.platform);
+    const hs = probeHarnessSandbox(platform);
     if (!hs.ok) return hs.reason;
     // gate-fixes-5 (S5): the DevOps box itself, with its read-only root (also the CEO full-power turn)
-    const db = probeDevopsBox(this.host.platform);
+    const db = probeDevopsBox(platform);
     if (!db.ok) return db.reason;
     return this.boxModelMissing(agent);
   }
@@ -1209,7 +1215,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   /** Effective OS-sandbox state of this runtime (see `sandboxState`). */
   sandboxStatus(): SandboxState {
     return foldWriteProbe(
-      sandboxState(this.cfg, this.host.platform, this.host.pathVar),
+      sandboxState(this.cfg, this.platform(), this.host.pathVar),
       this.writeProbe,
       this.cfg.sandbox === 'best_effort' && this.cfg.allowUnsandboxed === true,
     );
@@ -1345,7 +1351,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ]),
       sharedCacheDir: input.sandbox.cacheRoot ?? join(root, 'cache'),
       ...(nugetFallbackDir ? { nugetFallbackDir } : {}),
-      ...(process.platform === 'linux'
+      ...(this.platform() === 'linux'
         ? { dotnetShmDir: DOTNET_SHM_DIR, pnpmLockDirs: usablePnpmLockDirs() }
         : {}),
       otherAgentTmps: this.paths ? otherAgentTmps(this.paths, dirname(input.sandbox.home)) : [],
@@ -2026,7 +2032,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
   /** The inputs of the enforcement decision, one place for the shift start and the runtime report (they must not drift). */
   private pathLimitedInput() {
-    const platform = this.host.platform ?? process.platform;
+    const platform = this.platform();
     return {
       runtime: 'claude-code' as const,
       platform,
@@ -2071,7 +2077,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     input: Pick<ShiftStartInput, 'agent' | 'cwd' | 'kind' | 'writeScopeGlobs' | 'devopsBox' | 'boxRequestId'>,
   ): WriteScope | null {
     const a = input.agent;
-    const platform = this.host.platform ?? process.platform;
+    const platform = this.platform();
     return harnessWriteScope({
       pathLimited:
         !a.isDevops &&
@@ -2171,7 +2177,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     if (isDevopsPrep(input)) this.refusePrepOutsideBox(input);
     // runner-bare-bin: the binary first, before any config dir, guard, Docker proxy or launch
     const bin = this.boxedBin();
-    if (this.host.platform === 'darwin') {
+    const platform = this.platform();
+    if (platform === 'darwin') {
       // GWP-584: a release prep gets the Seatbelt profile narrowed for it (no git sign-in, no write to the `.git` pointer)
       return this.startMacBoxedSession(input, account, level, bin, bk, prep);
     }
@@ -2182,9 +2189,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         `the DevOps safety box cannot start on this computer: ${reason}`,
       );
     if (!bw.ok) throw noBox(bw.reason);
-    const hs = probeHarnessSandbox(this.host.platform);
+    const hs = probeHarnessSandbox(platform);
     if (!hs.ok) throw noBox(hs.reason);
-    const db = probeDevopsBox(this.host.platform);
+    const db = probeDevopsBox(platform);
     if (!db.ok) throw noBox(db.reason);
     const cred = await this.boxCredentialReady(input, bk);
     const requestId = input.boxRequestId as string;
@@ -2214,7 +2221,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const tcw: OpenedToolchainWrite | null =
       level === 'outer' && !prep
         ? openOuterToolchainWrite(input.toolchainWrite, {
-            platform: this.host.platform ?? process.platform,
+            platform,
             shiftId: input.shiftId,
             policyDir: localPolicyDir(),
             nl,
@@ -2271,7 +2278,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
           );
           opened.push(...grants.always, ...grants.once);
         }
-      } else if (input.alwaysWriteFolders?.length && (this.host.platform ?? process.platform) === 'linux') {
+      } else if (input.alwaysWriteFolders?.length && platform === 'linux') {
         // Rework 2 (AC3): the inner box binds the remembered "Always" folders (same checks, no once folders: it has no
         // approved commands), so the next request writes there without leaving the box
         grantContext = {
@@ -2549,6 +2556,16 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     return boxAuditOf(input);
   }
 
+  /**
+   * Why the DevOps Seatbelt box cannot start here, or null: `sandbox-exec` must exist, and a real start of both levels must
+   * run a program and keep its writes inside (`probeMacDevopsBox`, cached), so a Mac that cannot start the box never begins
+   * a shift. The test hook replaces both.
+   */
+  private macDevopsBoxMissing(): string | null {
+    if (this.host.macBoxMissing) return this.host.macBoxMissing();
+    return macBoxMissing() ?? macDevopsBoxMissing();
+  }
+
   /** quiet-approvals S5: the same session on macOS, in the Seatbelt profile of its level (unit-tested; Mac QA required). */
   private async startMacBoxedSession(
     input: ShiftStartInput,
@@ -2559,7 +2576,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     /** GWP-584: a DevOps release prep: its worktree and the clone it reads (outer level only). */
     prep?: { worktree: string; clone: string },
   ): Promise<RuntimeSession> {
-    const missing = (this.host.macBoxMissing ?? macBoxMissing)();
+    const missing = this.macDevopsBoxMissing();
     if (missing)
       throw startFailure(
         START_FAILURE.privateSpace,
@@ -2952,7 +2969,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       const shielded = await this.shielded(cmd, input.cwd, input.agent.isDevops === true);
       const releaseRepo = holdSandboxRepo(gitDirsOf(input.cwd));
       // GWP-538: other cards' branches are fenced only inside the shield (Linux) or by Seatbelt (macOS)
-      const otherBranchesFenced = !!shielded.wrapped || (this.host.platform ?? process.platform) === 'darwin';
+      const otherBranchesFenced = !!shielded.wrapped || this.platform() === 'darwin';
       return Object.assign(
         spawnSession({
           bin: shielded.bin,
@@ -3020,7 +3037,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     },
   ): Promise<RuntimeSession> {
     const { cmd, bk, parser, hooks } = s;
-    const platform = this.host.platform ?? process.platform;
+    const platform = this.platform();
     const seatbelt = scopedLauncherFor(platform) === 'seatbelt';
     // macOS has no second sandbox for the shell: a signing backend's credential would be readable by the agent's commands
     if (seatbelt && bk && bk.backend !== 'gateway') {
@@ -3273,7 +3290,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       !isPathLimitedEdit(a)
     )
       return null;
-    const platform = this.host.platform ?? process.platform;
+    const platform = this.platform();
     const e = pathLimitedEnforcement(this.pathLimitedInput());
     if (e.kind === 'refused') {
       if (work) throw new Error(`runtime_role_refused: ${e.reason}`);
@@ -3583,7 +3600,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       aomReadPaths: policyCtx.aomReadPaths,
     });
     const sb = boxSandbox(planInput);
-    const darwin = this.host.platform === 'darwin';
+    const darwin = this.platform() === 'darwin';
     const bound = new Set(darwin ? [] : boundDirsOf(sb));
     writeBoxSettings(
       configDir,
@@ -3756,7 +3773,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const hooks = this.ownerHooks(mr.ledger);
     const baseEnv: Record<string, string> = ownerBoxEnv(base.env, { configDir, home });
     // macOS (REVIEW S8): the same turn in the outer Seatbelt profile; Seatbelt checks resolved paths (no fd binds)
-    if (this.host.platform === 'darwin') {
+    if (this.platform() === 'darwin') {
       const readable: string[] = [];
       for (const p of named) {
         const r = openNamedFolder(p, nl, { fdPath: () => realpathSync(p) });

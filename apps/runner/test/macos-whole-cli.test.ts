@@ -195,9 +195,12 @@ describe('harness box selection', () => {
     const w = probeHarnessBox('win32');
     expect(w.ok).toBe(false);
     expect(w.reason).toMatch(/no Windows private space/);
-    // not a Mac here: the macOS probe reports why
+    // off a Mac the macOS probe reports why; on a Mac it starts the real box, so it either works or reports the same text
     const m = probeHarnessBox('darwin');
-    expect(m.ok).toBe(false);
-    expect(m.reason).toMatch(/^the Guildwise app's private space on macOS \(Seatbelt\) cannot start here \(/);
+    if (process.platform !== 'darwin') expect(m.ok).toBe(false);
+    if (!m.ok)
+      expect(m.reason).toMatch(
+        /^the Guildwise app's private space on macOS \(Seatbelt\) cannot start here \(/,
+      );
   });
 });

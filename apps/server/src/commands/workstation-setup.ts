@@ -17,6 +17,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
+import { envCheckRepointEvents } from '../bootstrap/env-gate.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -40,7 +41,7 @@ export const RUNNER_NOT_STARTED =
  */
 
 /** A preparing environment older than this is asked again (a lost command or a crashed runner). */
-const PREPARE_STALE_MS = 45 * 60_000;
+export const PREPARE_STALE_MS = 45 * 60_000;
 
 /**
  * The one rule linking a workstation to a project: its user is an active member of the project (invited and removed
@@ -335,7 +336,7 @@ export async function applyRepoCloneResult(
 // ------------------------------------------------------------------------------------------- environment
 
 /** True while a bootstrap job of the project has not yet finished its commit step (done, skipped or not needed). */
-async function bootstrapHoldsEnvironment(tx: Tx, projectId: string): Promise<boolean> {
+export async function bootstrapHoldsEnvironment(tx: Tx, projectId: string): Promise<boolean> {
   const hold = await one(
     tx,
     `SELECT 1 FROM bootstrap_jobs j JOIN bootstrap_steps s ON s.job_id = j.id AND s.step = 'commit'
@@ -355,7 +356,14 @@ export async function environmentRequestEvents(
   tx: Tx,
   projectId: string,
   workstationId: string,
-  reason: 'repo_cloned' | 'repo_found' | 'manual' | 'access_changed' | 'tool_approved' | 'bootstrap',
+  reason:
+    | 'repo_cloned'
+    | 'repo_found'
+    | 'manual'
+    | 'access_changed'
+    | 'tool_approved'
+    | 'bootstrap'
+    | 'bootstrap_testcopy',
 ): Promise<AppendInput[]> {
   const project = await one(tx, `SELECT id, org_id FROM projects WHERE id=$1 AND status='active'`, [
     projectId,
@@ -386,6 +394,7 @@ export async function environmentRequestEvents(
     current?.state === 'preparing' &&
     reason !== 'manual' &&
     reason !== 'tool_approved' &&
+    reason !== 'bootstrap_testcopy' &&
     Date.now() - new Date(current.updated_at).getTime() < PREPARE_STALE_MS
   )
     return [];
@@ -424,6 +433,8 @@ export async function environmentRequestEvents(
       actor: SYSTEM_ACTOR,
       scope: projectScope(project.org_id, projectId),
     },
+    // a test copy of the setup that waits for its environment waits for this newer check from now on
+    ...(await envCheckRepointEvents(tx, projectId, workstationId, requestId)),
   ];
 }
 
@@ -482,6 +493,7 @@ export async function applyEnvEnsureResult(
         logTail: [],
       };
   let askedAgain = false;
+  let testCopyJob: string | null = null;
   await withAppendTx(ctx.pool, async (tx) => {
     const project = await one(tx, 'SELECT id, org_id FROM projects WHERE id=$1', [payload.projectId]);
     if (!project) return;
@@ -516,8 +528,18 @@ export async function applyEnvEnsureResult(
         }
       }
     }
+    // the setup's test copy waits for this check: ready starts it, a tool question makes it wait on the Desk
+    if (typeof payload.requestId === 'string') {
+      const { bootstrapEnvChecked } = await import('../bootstrap/engine.ts');
+      testCopyJob = await bootstrapEnvChecked(ctx, tx, project.id, workstationId, payload.requestId, report);
+    }
   });
   if (askedAgain) deliver(ctx, [workstationId]);
+  if (testCopyJob) {
+    deliver(ctx, [workstationId]);
+    const { advanceBootstrap } = await import('../bootstrap/engine.ts');
+    await advanceBootstrap(ctx, testCopyJob);
+  }
   ctx.services.dispatcher.trigger();
 }
 

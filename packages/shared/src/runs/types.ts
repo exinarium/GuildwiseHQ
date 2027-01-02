@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CommitAsSchema } from '../repo/commit-identity.ts';
 import { PostAsPlanSchema } from '../repo/post-as.ts';
 import { RebaseErrorInfoSchema } from '../repo/rebase-error.ts';
-import { RunDockerAccessSchema } from './docker.ts';
+import { RUN_DOCKER_PARTS_MAX, RunDockerAccessSchema, RunDockerPartSchema } from './docker.ts';
 import { RunPlanSchema, RunSettingsSchema } from './plan.ts';
 
 /**
@@ -354,6 +354,8 @@ export const RunStatusSchema = z.object({
   rebaseError: RebaseErrorInfoSchema.optional(),
   /** Whether docker/compose steps may run in this environment and which switch is off (absent: an older runner). */
   docker: RunDockerAccessSchema.optional(),
+  /** The first step or service the runner refused because Docker is not allowed (absent: nothing refused, or an older runner). */
+  dockerRefused: RunDockerPartSchema.optional(),
   /**
    * With `state: 'failed'`: the services were stopped but these ports are still held, so the environment does not count
    * as stopped. Optional (an older server strips it; the error text names the ports too).
@@ -451,6 +453,10 @@ export const RunEnvironmentDtoSchema = z.object({
   canDismiss: z.boolean().default(false),
   /** Docker for this environment's steps and which switch is off; null when the runner did not say. */
   docker: RunDockerAccessSchema.nullable().default(null),
+  /** The steps and services of this environment's plan that use Docker (empty: none, or the plan is not known yet). */
+  dockerUse: z.array(RunDockerPartSchema).max(RUN_DOCKER_PARTS_MAX).default([]),
+  /** The step or service the runner refused because Docker is not allowed; null when nothing was refused. */
+  dockerRefused: RunDockerPartSchema.nullable().default(null),
   /** A manual environment: started for a branch, as a try of the run steps, or a try kept running. */
   origin: z.enum(['branch', 'try', 'try_keep']).nullable().default(null),
   /** Why the server stopped it (a RunStopCause), null when the runner ended it on its own. */
@@ -509,6 +515,10 @@ export const StartRunRequestSchema = z.object({
   note: z.string().max(2000).optional(),
 });
 export type StartRunRequest = z.infer<typeof StartRunRequestSchema>;
+
+/** Dismiss several ended environments at once (one group of tries). All or nothing. */
+export const DismissRunsRequestSchema = z.object({ ids: z.array(z.uuid()).min(1).max(100) });
+export type DismissRunsRequest = z.infer<typeof DismissRunsRequestSchema>;
 
 export const RestartRunRequestSchema = z.object({ update: z.boolean().optional() });
 export type RestartRunRequest = z.infer<typeof RestartRunRequestSchema>;

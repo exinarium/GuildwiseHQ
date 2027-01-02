@@ -1,10 +1,11 @@
 import { type BootstrapStepKey, nextStepOf, STEP_WHERE, streamId } from '@aom/shared';
 import { orgScope, userActor } from '../commands/common.ts';
+import { deliver, environmentRequestEvents, PREPARE_STALE_MS } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
-import { withAppendTx } from '../db/tx.ts';
+import { afterCommit, withAppendTx } from '../db/tx.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { advanceBootstrap, loadSteps, toolDeskOf } from './engine.ts';
+import { advanceBootstrap, bootstrapEnvChecked, loadSteps, toolDeskOf } from './engine.ts';
 
 /**
  * The backstop for what no answer arrives for: a command the queue gave up on, a test copy that came up or failed, and a
@@ -64,6 +65,58 @@ async function settle(ctx: Ctx, jobId: string): Promise<void> {
         : null;
       if (!c || c.status === 'failed')
         await ctx.store.append([ev('BootstrapStepFailed', { code: 'runner_lost', facts: {} })], { tx });
+      return;
+    }
+    if (step.key === 'testcopy' && !step.envId && step.envCheckId) {
+      // the test copy waits for its environment check: a missed answer, a missed Desk answer or a check that never ends
+      const projectId = job.project_id as string;
+      const wsId = job.workstation_id as string;
+      const pe = await one(
+        tx,
+        'SELECT state, request_id, updated_at FROM project_environments WHERE project_id=$1 AND workstation_id=$2',
+        [projectId, wsId],
+      );
+      const current = pe?.request_id === step.envCheckId;
+      if (step.waitingFor) {
+        const item = await one(tx, 'SELECT status, answer_option, data FROM desk_items WHERE id=$1', [
+          step.waitingFor.deskItemId,
+        ]);
+        if (!item || item.status === 'open') return;
+        if (item.answer_option !== 'approved') {
+          await ctx.store.append(
+            [
+              ev('BootstrapStepFailed', {
+                code: 'env_tool_declined',
+                facts: {
+                  ...(step.waitingFor.toolId ? { toolId: step.waitingFor.toolId } : {}),
+                  ...(step.waitingFor.toolVersion ? { toolVersion: step.waitingFor.toolVersion } : {}),
+                },
+              }),
+            ],
+            { tx },
+          );
+          return;
+        }
+        // approved, but the check after the yes never reached the step: ask once more
+        if (current && pe?.state !== 'preparing') {
+          const again = await environmentRequestEvents(ctx, tx, projectId, wsId, 'tool_approved');
+          if (again.length) {
+            await ctx.store.append(again, { tx });
+            afterCommit(tx, () => deliver(ctx, [wsId]));
+          }
+        }
+        return;
+      }
+      if (!current || !pe) return;
+      if (pe.state === 'preparing') {
+        if (Date.now() - new Date(pe.updated_at as Date).getTime() >= PREPARE_STALE_MS)
+          await ctx.store.append([ev('BootstrapStepFailed', { code: 'env_not_ready', facts: {} })], { tx });
+        return;
+      }
+      await bootstrapEnvChecked(ctx, tx, projectId, wsId, step.envCheckId, {
+        state: pe.state as 'ready' | 'failed' | 'needs_access',
+      });
+      afterCommit(tx, () => deliver(ctx, [wsId]));
       return;
     }
     if (step.key === 'testcopy' && step.envId) {

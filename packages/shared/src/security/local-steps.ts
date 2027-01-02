@@ -229,7 +229,20 @@ export const PAGE_ONLY_STEP_KINDS: ReadonlySet<string> = new Set<LocalStepKind>(
   'scratch.git',
 ]);
 
-/** The sentence for a held item or a step kind (unknown kinds get the held sentence). */
-export function localStepText(kind: string): string {
+/** The sentences that differ on a Mac (`LOCAL_STEP_TEXT` names Linux fixes a Mac does not have). */
+export const LOCAL_STEP_TEXT_MAC: Readonly<Partial<Record<LocalStepKind, string>>> = {
+  'devops.box':
+    'DevOps cannot work on this computer yet, because its safety box cannot start here. Nothing was run. The line above says why. On a Mac the DevOps engineer runs on Claude Code in the macOS safety box; pick Claude Code for the DevOps engineer if it uses another runtime. Fix that on the computer, then run this there.',
+};
+
+/**
+ * The sentence for a held item or a step kind (unknown kinds get the held sentence). `platform`: the computer's operating
+ * system when known (`process.platform`, e.g. 'darwin'); a Mac gets its own sentence where one exists.
+ */
+export function localStepText(kind: string, platform?: string | null): string {
+  if (platform === 'darwin') {
+    const mac = (LOCAL_STEP_TEXT_MAC as Record<string, string>)[kind];
+    if (mac) return mac;
+  }
   return (LOCAL_STEP_TEXT as Record<string, string>)[kind] ?? LOCAL_STEP_TEXT.held;
 }

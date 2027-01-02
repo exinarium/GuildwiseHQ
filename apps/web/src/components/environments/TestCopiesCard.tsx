@@ -5,6 +5,7 @@ import { useRunPlanOverview } from '../../api/queries/run-plan.ts';
 import { useIntegrationTests, useRuns } from '../../api/queries/runs.ts';
 import { IntegrationTestsSettings } from '../runs/IntegrationTestsSettings.tsx';
 import { RunList } from '../runs/RunPanel.tsx';
+import { groupRuns } from '../runs/runGroups.ts';
 import { Badge, Button, Callout, Dialog, Disclosure } from '../ui.tsx';
 
 /**
@@ -19,7 +20,9 @@ export function TestCopiesCard({ projectId, canEdit }: { projectId: string; canE
   const all = runs.data ?? [];
   // The list also holds failed environments (for example one ended because its stop was never confirmed).
   const live = all.filter((r) => isLiveRunState(r.state));
-  const failed = all.filter((r) => r.state === 'failed');
+  // one entry per group of tries: an old failed try under a newer one does not count as failed
+  const entries = groupRuns(all);
+  const failed = entries.filter((g) => g.env.state === 'failed');
   const hasPlan = !!plan?.projectPlan;
   const computers = (plan?.workstations ?? []).map((w) => w.name);
   const keep = tests?.keepOnFailureMin;
@@ -72,9 +75,9 @@ export function TestCopiesCard({ projectId, canEdit }: { projectId: string; canE
         {all.length > 0 && (
           <Disclosure
             summary={
-              all.length === live.length
+              entries.every((g) => isLiveRunState(g.env.state) && g.older.length === 0)
                 ? `Show the ${live.length} running`
-                : `Show the ${all.length} environments`
+                : `Show the ${entries.length} environments`
             }
             data-testid="test-copies-list"
           >

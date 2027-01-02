@@ -153,7 +153,7 @@ describe('desk kind labels', () => {
     ['approval', 'outbound', 'Outbound update'],
     ['approval', 'large_merge', 'Merge approval'],
     ['approval', 'repo_create', 'Create repository'],
-    ['alert', 'repo_create_failed', 'Repository not created'],
+    ['alert', 'repo_create_failed', 'Repository setup failed'],
     ['alert', 'release_failed', 'Release stopped'],
     ['rating', 'digest', 'Digest to rate'],
     ['escalation', null, 'Escalation'],

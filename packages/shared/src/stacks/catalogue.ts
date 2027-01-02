@@ -127,6 +127,8 @@ const npx = (pkg: string, version: string, rest: string[]): CreateStep => ({
 });
 const pkgDep = (name: string): IdentifyRule => ({ kind: 'dependency', manifest: 'package.json', name });
 const file = (pattern: string): IdentifyRule => ({ kind: 'file', pattern });
+/** Pins the project to the one Node.js version Guildwise installs, whatever the template's `engines` says. */
+const nvmrc: CreateStep = { kind: 'write', path: '.nvmrc', text: `${NODE.version}\n` };
 
 const GO_MAIN = `package main
 
@@ -175,6 +177,7 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
           '--skip-install',
           '--disable-git',
         ]),
+        nvmrc,
       ],
       pins: [{ package: 'create-next-app', version: '16.5.2' }],
     },
@@ -206,6 +209,7 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
           '--skip-houston',
           '--yes',
         ]),
+        nvmrc,
       ],
       pins: [{ package: 'astro', version: '5.3.3' }],
     },
@@ -228,7 +232,7 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
     parts: ['Vite 8 · React 19 · TypeScript', 'Browser app only', 'No database'],
     tools: [NODE],
     create: {
-      steps: [npmCreate('vite', '9.4.1', ['--template', 'react-ts', '--no-interactive'])],
+      steps: [npmCreate('vite', '9.4.1', ['--template', 'react-ts', '--no-interactive']), nvmrc],
       pins: [{ package: 'vite', version: '9.4.1' }],
     },
     identify: { runtime: 'node', allOf: [pkgDep('vite'), pkgDep('@vitejs/plugin-react')] },
@@ -261,6 +265,7 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
           '--no-add-ons',
           '--no-install',
         ]),
+        nvmrc,
       ],
       pins: [{ package: 'sv', version: '1.10.0' }],
     },
@@ -283,7 +288,10 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
     parts: ['Expo · React Native', 'TypeScript'],
     tools: [NODE],
     create: {
-      steps: [npx('create-expo-app', '5.0.0', ['{name}', '--template', 'blank-typescript', '--no-install'])],
+      steps: [
+        npx('create-expo-app', '5.0.0', ['{name}', '--template', 'blank-typescript', '--no-install']),
+        nvmrc,
+      ],
       pins: [{ package: 'create-expo-app', version: '5.0.0' }],
     },
     identify: { runtime: 'node', allOf: [pkgDep('expo'), file('app.json')] },

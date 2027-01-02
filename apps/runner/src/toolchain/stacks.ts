@@ -560,6 +560,25 @@ const VER = /(\d+(?:\.\d+){0,3})/;
  */
 export const ownNode = (p: Params, platform: Platform): boolean => !!p.nodeVersion && platform !== 'win32';
 
+/**
+ * The params a tool's checks read for a version a starter pins (the project's "Install the tools" step, before the
+ * repository has files). Node.js: exactly that version of Guildwise's own Node.js (`nodeExact`), so a system Node.js does
+ * not count and the install takes that release, not the newest of the major.
+ */
+export const pinParams = (toolId: string, version: string | undefined): Params => {
+  if (!version) return {};
+  switch (toolId) {
+    case 'node':
+      return { nodeVersion: version, nodeMajor: version.split('.')[0], nodeExact: '1' };
+    case 'python':
+      return { pythonVersion: version.split('.').slice(0, 2).join('.') };
+    case 'dotnet-sdk':
+      return { sdkMajor: version.split('.')[0] };
+    default:
+      return {};
+  }
+};
+
 /** The npm that goes with the accepted Node.js: Guildwise's own by absolute path when Node is pinned, else PATH's. */
 export const nodeNpm = (p: Params, platform: Platform): string =>
   ownNode(p, platform) ? join(toolchainsRoot(), 'bin', 'npm') : 'npm';

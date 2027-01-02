@@ -130,13 +130,32 @@ export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
                     <p className={cx('text-sm text-muted', s.mono && 'font-mono')}>{s.subtitle}</p>
                   )}
                   {s.note && <p className="text-sm text-muted">{s.note}</p>}
-                  {s.needsYou?.kind === 'desk' && (
-                    <p className="text-sm">
-                      {BOOTSTRAP_WORDS.waitingOnDesk(s.needsYou.count)}{' '}
-                      <ButtonLink to="/desk" variant="link">
-                        {BOOTSTRAP_WORDS.openDesk}
+                  {s.needsYou?.kind === 'desk' && s.needsYou.deskItemId ? (
+                    <div
+                      className="mt-1 flex flex-wrap items-center gap-2"
+                      data-testid={`bootstrap-waiting-${s.key}`}
+                    >
+                      <p className="min-w-0 break-words text-sm">
+                        {s.needsYou.text ?? BOOTSTRAP_WORDS.waitingOnDesk(s.needsYou.count)}
+                      </p>
+                      <ButtonLink
+                        to={`/desk/${s.needsYou.deskItemId}`}
+                        variant="secondary"
+                        size="sm"
+                        data-testid={`bootstrap-desk-item-${s.key}`}
+                      >
+                        {BOOTSTRAP_WORDS.answerOnDesk}
                       </ButtonLink>
-                    </p>
+                    </div>
+                  ) : (
+                    s.needsYou?.kind === 'desk' && (
+                      <p className="text-sm">
+                        {BOOTSTRAP_WORDS.waitingOnDesk(s.needsYou.count)}{' '}
+                        <ButtonLink to="/desk" variant="link">
+                          {BOOTSTRAP_WORDS.openDesk}
+                        </ButtonLink>
+                      </p>
+                    )
                   )}
                   {s.needsYou?.kind === 'computer_offline' && (
                     <p className="text-sm text-muted">{BOOTSTRAP_WORDS.offline(s.needsYou.computer)}</p>
@@ -151,6 +170,31 @@ export function BootstrapStepList({ job }: { job?: BootstrapJobDto }) {
                         <div className="min-w-0">
                           <p className="font-semibold">{s.error.title}</p>
                           <p className="text-sm">{s.error.body}</p>
+                          {s.error.output && (
+                            <>
+                              <p className="mt-2 break-words text-sm font-medium">{s.error.output.reason}</p>
+                              {s.error.output.lines.length > 0 && (
+                                <pre
+                                  title={BOOTSTRAP_WORDS.failedStepOutput}
+                                  data-testid="bootstrap-error-output"
+                                  className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs"
+                                >
+                                  {s.error.output.lines.join('\n')}
+                                </pre>
+                              )}
+                            </>
+                          )}
+                          {s.error.deskItemId && (
+                            <ButtonLink
+                              to={`/desk/${s.error.deskItemId}`}
+                              variant="secondary"
+                              size="sm"
+                              className="mt-2"
+                              data-testid={`bootstrap-error-desk-item-${s.key}`}
+                            >
+                              {BOOTSTRAP_WORDS.answerOnDesk}
+                            </ButtonLink>
+                          )}
                         </div>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2">

@@ -43,6 +43,12 @@ export const BOOTSTRAP_WORDS = {
     `Waiting for ${computer} to come back online. The step carries on by itself.`,
   waitingOnDesk: (n: number) => `Waiting for your answer on the Desk (${n})`,
   openDesk: 'Open Desk',
+  waitingForYes: (tool: string, version: string, computer: string) =>
+    `Waiting for your yes: install ${tool}${version ? ` ${version}` : ''} on ${computer}`,
+  answerOnDesk: 'Answer on the Desk',
+  checkingTools: (computer: string) =>
+    `Checking the tools on ${computer} first. The test copy starts when they are ready.`,
+  failedStepOutput: 'Last output',
   homeTitle: (name: string) => `Setting up ${name}`,
   homeProgress: (done: number) => `${done} of 8 steps done`,
   homeNeedsYou: (title: string) => `${title} needs you`,
@@ -125,6 +131,10 @@ export function stepSubtitle(
 const TOOL_PLAIN: Record<string, string> = { 'playwright-browser': 'browser for tests' };
 const plain = (spec: BootstrapSpec, id?: string) =>
   id ? (TOOL_PLAIN[id] ?? spec.tools.find((t) => t.id === id)?.label ?? id) : 'tool';
+
+/** A tool's display name as the plan shows it ("Node.js", never "node"). */
+export const toolName = (spec: BootstrapSpec, id?: string): string =>
+  id ? (spec.tools.find((t) => t.id === id)?.label ?? TOOL_PLAIN[id] ?? id) : 'tool';
 
 /** The drawn failed callout (np-07 pattern): a bold title and a body. */
 export function failureText(
@@ -263,6 +273,16 @@ export function failureText(
       return {
         title: 'The test copy did not start.',
         body: `${sentenceStart(devops)} can look at why; the team can work without it.`,
+      };
+    case 'env_tool_declined':
+      return {
+        title: `You said no to installing ${toolName(spec, facts.toolId)}${facts.toolVersion ? ` ${facts.toolVersion}` : ''} on ${computer}.`,
+        body: 'The test copy needs it. Try again to be asked again, or skip and start the test copy later.',
+      };
+    case 'env_not_ready':
+      return {
+        title: `The tools on ${computer} are not ready.`,
+        body: 'The environment check did not pass. See Computers, Development environment, then try again.',
       };
     case 'hire_refused':
       return {

@@ -44,6 +44,26 @@ export interface MacProfileInput {
    * files and code folders, as `roOverlays` on Linux). Denied after the write allow (the last rule wins).
    */
   denyWrite?: { files: readonly string[]; dirs: readonly string[] };
+  /**
+   * The developer tools folder (`/Library/Developer/CommandLineTools`, else the folder `xcode-select -p` names): readable and
+   * startable, so git works in the box (`/usr/bin/git` only hands over to it).
+   */
+  developerDir?: string;
+}
+
+/** The metadata reads the DevOps profile always grants (the root's own entries are read in full). */
+const MAC_ALWAYS_METADATA: readonly string[] = ['/', '/private', '/var', '/tmp'];
+
+/**
+ * Every folder above the given paths (not `/` and the folders the profile already lists), and `/etc`: node and git `lstat`
+ * each parent of a path they open. Literal only: nothing in these folders is listed or read. In the order found, no duplicates.
+ */
+export function macParentFolders(paths: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const d of paths)
+    for (let p = d.slice(0, d.lastIndexOf('/')); p.length > 0; p = p.slice(0, p.lastIndexOf('/'))) out.add(p);
+  out.add('/etc');
+  return [...out].filter((p) => !MAC_ALWAYS_METADATA.includes(p)).sort();
 }
 
 /** GWP-584: the git sign-ins in the owner's home, never readable from a release prep's box (Seatbelt: the last rule wins). */
@@ -102,6 +122,9 @@ export const MAC_SYSTEM_READ: readonly string[] = [
   '/private/var/db/timezone',
 ];
 
+/** The folder of the links `/bin/sh` follows to pick its shell; the DevOps box reads it (no shell starts without it). */
+export const MAC_DEVOPS_SHELL_SELECT = '/private/var/select';
+
 /** The extra deny of the DevOps profile (Seatbelt: the last matching rule wins, so what the level reads on purpose stays out). */
 function devopsHiddenReads(i: MacProfileInput): string[] {
   const keep = i.level === 'outer' ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`] : [];
@@ -120,21 +143,32 @@ export function macDevopsProfile(i: MacProfileInput): string {
   const sys = [...MAC_SYSTEM_READ.slice(0, 6), '/dev', ...MAC_SYSTEM_READ.slice(6)];
   const read = [
     ...sys,
+    // /bin/sh picks the shell it starts through the links in this folder
+    MAC_DEVOPS_SHELL_SELECT,
     ...i.readPaths,
+    // the box reads back what it writes: its own work folder and the request folder
+    ...i.writePaths,
     ...(i.level === 'outer' && !i.releasePrep && i.gitCredentials !== false
       ? [`${i.home}/.ssh`, `${i.home}/.gitconfig`]
       : []),
+    ...(i.developerDir ? [i.developerDir] : []),
   ];
   const lines = [
     '(version 1)',
     '(deny default)',
     '(allow process-fork)',
     '(allow process-exec (subpath "/usr") (subpath "/bin") (subpath "/sbin"))',
-    ...i.readPaths.map((p) => `(allow process-exec (subpath ${lit(p)}))`),
+    // programs the box builds or installs in its work folder start from there
+    ...[...i.readPaths, ...i.writePaths, ...(i.developerDir ? [i.developerDir] : [])].map(
+      (p) => `(allow process-exec (subpath ${lit(p)}))`,
+    ),
     '(allow sysctl-read)',
     '(allow signal (target same-sandbox))',
     `(allow file-read* ${read.map((p) => `(subpath ${lit(p)})`).join(' ')})`,
+    // no program starts without reading the root folder itself
+    '(allow file-read* (literal "/"))',
     '(allow file-read-metadata (literal "/") (literal "/private") (literal "/var") (literal "/tmp"))',
+    `(allow file-read-metadata ${literals(macParentFolders([...read, ...i.writePaths]))})`,
     `(allow file-write* ${i.writePaths.map((p) => `(subpath ${lit(p)})`).join(' ')} (literal "/dev/null") (literal "/dev/tty"))`,
     `(deny file-write* (subpath ${lit(`${i.home}/Library/LaunchAgents`)}))`,
     // GWP-584: the worktree's git pointer is read-only (also a `.git` folder made after an unlink), after the write allow

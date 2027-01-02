@@ -501,7 +501,12 @@ import {
   isRequestShift,
   routeDevopsShift,
 } from './policy/devops-route.ts';
-import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
+import {
+  daemonSocket,
+  dockerUnavailableFor,
+  missingDockerSocket,
+  pingDockerDaemon,
+} from './policy/docker-env.ts';
 import { envPlanHold } from './policy/env-plan.ts';
 import {
   beyondCeiling,
@@ -859,6 +864,8 @@ interface EnsureEnvOpts {
   toolsOnly?: boolean;
   onlyTools?: readonly string[];
   extraTools?: readonly string[];
+  /** The version each extra tool must have (a starter's pins). */
+  extraToolVersions?: Readonly<Record<string, string>>;
   /** Grouped approvals: only these exact actions run (an approved `env.ensure`). */
   approvedActions?: ReadonlySet<string>;
   /** With `approvedActions`: the checksum-verified downloads the profile or the tick allows run too. */
@@ -1735,6 +1742,7 @@ export class Runner {
         };
       },
       dockerUnavailable: () => this.dockerUnavailableReason(),
+      dockerSetUpWithout: () => this.authority.policy().docker === 'none',
       heldRequestIds: () =>
         this.approvals
           .list()
@@ -2032,6 +2040,10 @@ export class Runner {
           ? await this.findRepo(p.repoRemoteUrlNormalized).catch(() => undefined)
           : undefined;
         const ids = (p.tools ?? []).map((t) => t.id);
+        // The starter's pins: "Install the tools" installs exactly these versions (the system Node.js does not count).
+        const extraToolVersions = Object.fromEntries(
+          (p.tools ?? []).filter((t) => t.version).map((t) => [t.id, t.version as string]),
+        );
         const report = await this.ensureEnv(
           {
             requestId: p.jobId,
@@ -2048,7 +2060,7 @@ export class Runner {
             ...(p.toolPolicy ? { toolPolicy: p.toolPolicy } : {}),
             ...(p.orgId ? { orgId: p.orgId } : {}),
           } as EnvEnsurePayload,
-          { toolsOnly: true, onlyTools: ids, extraTools: ids },
+          { toolsOnly: true, onlyTools: ids, extraTools: ids, extraToolVersions },
         );
         void repo;
         return toolReportsById(ids, report.tools, (name) => catalogueToolId(name));
@@ -4719,6 +4731,7 @@ export class Runner {
         ...(opts.toolsOnly ? { toolsOnly: true } : {}),
         ...(opts.onlyTools ? { onlyTools: opts.onlyTools } : {}),
         ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
+        ...(opts.extraToolVersions ? { extraToolVersions: opts.extraToolVersions } : {}),
         ...(opts.depsAllowed ? { depsAllowed: opts.depsAllowed } : {}),
         platform: this.platform(),
         findRepo: (n) => this.findRepo(n),
@@ -6137,8 +6150,12 @@ export class Runner {
   /** GWP-509: where the agent's runtime runs here, for the DevOps rule (Codex: its harness sandbox or its own). */
   private devopsEnvOf(msg: {
     agent: { runtime: string };
-  }): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'> {
-    const env = this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {};
+  }): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion' | 'platform'> {
+    // GWP-934: the OS too, so a runtime whose DevOps box is Linux-only is refused plainly on a Mac (nothing parked)
+    const env = {
+      platform: this.platform(),
+      ...(this.adapters.get(msg.agent.runtime)?.devopsEnvironment?.() ?? {}),
+    };
     // GWP-650: the runner always knows the version of a runtime with proven versions: no adapter (the program is not
     // installed here) or no version from it reads as unreadable, which is refused (deny by default)
     if (RUNTIME_GUARANTEES[msg.agent.runtime]?.devopsProvenVersions && env.runtimeVersion === undefined)
@@ -6227,11 +6244,7 @@ export class Runner {
 
   /** Why DevOps has no Docker on this computer (the local ceiling, or no daemon for the policy), or null. */
   private dockerUnavailableReason(): string | null {
-    const p = this.authority.policy();
-    if (!p.ceiling.docker)
-      return 'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
-    if (!daemonSocket(p, process.getuid?.() ?? null)) return 'no Docker daemon was found on this computer';
-    return null;
+    return dockerUnavailableFor(this.authority.policy(), process.getuid?.() ?? null);
   }
 
   /** `ci.run`: the CI executor with the sandbox launch, the job secrets (grant + local yes) and a test Postgres per job. */

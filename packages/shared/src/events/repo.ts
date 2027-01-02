@@ -44,7 +44,15 @@ export const repoEvents = [
   ),
   defineEvent(
     'RepoCreateFailed',
-    z.object({ requestId: Id, error: z.string(), alertDeskItemId: Id.optional() }),
+    z.object({
+      requestId: Id,
+      error: z.string(),
+      alertDeskItemId: Id.optional(),
+      /** The repository exists (the runner made or reused it) but could not be added to the project: Retry adds it. */
+      remoteUrl: z.string().optional(),
+      localPath: z.string().optional(),
+      existing: z.boolean().optional(),
+    }),
   ),
   /** The owner asked to move a project's local repository to a git host. */
   defineEvent(

@@ -63,10 +63,13 @@ export const bootstrapProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'BootstrapStepStarted'>).payload;
     await exec(
       tx,
-      `UPDATE bootstrap_steps SET state='running', attempt=$3, command_id=$4, env_id=COALESCE($5, env_id),
-              started_at=$6, finished_at=NULL, waiting_on_desk=NULL, updated_at=$6
+      `UPDATE bootstrap_steps SET state='running', attempt=$3, command_id=$4,
+              env_id = CASE WHEN $7::uuid IS NOT NULL THEN NULL ELSE COALESCE($5, env_id) END,
+              env_check_id = COALESCE($7, env_check_id), waiting_for=NULL,
+              started_at = CASE WHEN $5::uuid IS NOT NULL AND state='running' THEN started_at ELSE $6 END,
+              finished_at=NULL, waiting_on_desk=NULL, updated_at=$6
         WHERE job_id=$1 AND step=$2`,
-      [p.jobId, p.step, p.attempt, p.commandId ?? null, p.envId ?? null, e.createdAt],
+      [p.jobId, p.step, p.attempt, p.commandId ?? null, p.envId ?? null, e.createdAt, p.envCheckId ?? null],
     );
     await refreshJob(tx, p.jobId, e.createdAt);
   },
@@ -74,7 +77,7 @@ export const bootstrapProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'BootstrapStepDone'>).payload;
     await exec(
       tx,
-      `UPDATE bootstrap_steps SET state='done', facts=$3::jsonb, waiting_on_desk=NULL, finished_at=$4, updated_at=$4,
+      `UPDATE bootstrap_steps SET state='done', facts=$3::jsonb, waiting_on_desk=NULL, waiting_for=NULL, finished_at=$4, updated_at=$4,
               started_at=COALESCE(started_at, $4)
         WHERE job_id=$1 AND step=$2`,
       [p.jobId, p.step, JSON.stringify(p.facts), e.createdAt],
@@ -86,7 +89,7 @@ export const bootstrapProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE bootstrap_steps SET state='failed', error_code=$3, error_facts=$4::jsonb, error_at=$5, finished_at=$5,
-              updated_at=$5, waiting_on_desk=NULL, started_at=COALESCE(started_at, $5), attempt=$6
+              updated_at=$5, waiting_on_desk=NULL, waiting_for=NULL, started_at=COALESCE(started_at, $5), attempt=$6
         WHERE job_id=$1 AND step=$2`,
       [p.jobId, p.step, p.code, JSON.stringify(p.facts), e.createdAt, p.attempt],
     );
@@ -96,8 +99,25 @@ export const bootstrapProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'BootstrapStepNeedsYou'>).payload;
     await exec(
       tx,
-      `UPDATE bootstrap_steps SET waiting_on_desk=$3, updated_at=$4 WHERE job_id=$1 AND step=$2`,
-      [p.jobId, p.step, p.waitingOnDesk, e.createdAt],
+      `UPDATE bootstrap_steps SET waiting_on_desk=$3, updated_at=$4, waiting_for=$5::jsonb WHERE job_id=$1 AND step=$2`,
+      [
+        p.jobId,
+        p.step,
+        p.waitingOnDesk,
+        e.createdAt,
+        p.deskItemId
+          ? JSON.stringify({ deskItemId: p.deskItemId, toolId: p.toolId, toolVersion: p.toolVersion })
+          : null,
+      ],
+    );
+  },
+  BootstrapStepEnvCheck: async (tx, e) => {
+    const p = (e.event as EventOf<'BootstrapStepEnvCheck'>).payload;
+    await exec(
+      tx,
+      `UPDATE bootstrap_steps SET env_check_id=$4, waiting_on_desk=NULL, waiting_for=NULL, updated_at=$5
+        WHERE job_id=$1 AND step=$2 AND attempt=$3`,
+      [p.jobId, p.step, p.attempt, p.requestId, e.createdAt],
     );
   },
   BootstrapStepRetried: async (tx, e) => {
@@ -105,7 +125,7 @@ export const bootstrapProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE bootstrap_steps SET state='waiting', attempt=$3, command_id=NULL, started_at=NULL, finished_at=NULL,
-              waiting_on_desk=NULL, updated_at=$4
+              waiting_on_desk=NULL, waiting_for=NULL, env_check_id=NULL, updated_at=$4
         WHERE job_id=$1 AND step=$2`,
       [p.jobId, p.step, p.attempt, e.createdAt],
     );

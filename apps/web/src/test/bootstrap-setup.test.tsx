@@ -160,6 +160,102 @@ describe('Setting up', () => {
     expect(screen.getByText('Open Desk')).toBeInTheDocument();
   });
 
+  const ITEM = '0b7a9a1e-5d3c-4c8e-9a61-3f1b2c4d5e6f';
+  for (const width of [375, 1280])
+    it(`the test copy waiting for a tool names it and opens that exact Desk item (${width} px)`, async () => {
+      window.innerWidth = width;
+      window.dispatchEvent(new Event('resize'));
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={['/setup']}>
+            <Routes>
+              <Route
+                path="/setup"
+                element={
+                  <SettingUpView
+                    job={job(
+                      {},
+                      {
+                        testcopy: {
+                          state: 'running',
+                          needsYou: {
+                            kind: 'desk',
+                            count: 1,
+                            deskItemId: ITEM,
+                            text: BOOTSTRAP_WORDS.waitingForYes('Node.js', '22.23.5', 'Studio'),
+                          },
+                        },
+                      },
+                    )}
+                  />
+                }
+              />
+              <Route path="/desk/:id" element={<p>desk item page</p>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const waiting = screen.getByTestId('bootstrap-waiting-testcopy');
+      expect(waiting).toHaveTextContent('Waiting for your yes: install Node.js 22.23.5 on Studio');
+      expect(waiting.className).toContain('flex-wrap');
+      const button = screen.getByTestId('bootstrap-desk-item-testcopy');
+      expect(button).toHaveAttribute('href', `/desk/${ITEM}`);
+      expect(button).toHaveTextContent('Answer on the Desk');
+      expect(screen.queryByText('Open Desk')).toBeNull();
+      await userEvent.click(button);
+      expect(await screen.findByText('desk item page')).toBeInTheDocument();
+    });
+
+  it('a failed test copy shows the failing step and its last lines, and the Desk item when that is the reason', () => {
+    mount(
+      <SettingUpView
+        job={job(
+          {},
+          {
+            testcopy: {
+              state: 'failed',
+              canRetry: true,
+              error: {
+                code: 'start_failed',
+                title: 'The test copy did not start.',
+                body: 'Atlas can look at why; the team can work without it.',
+                output: {
+                  reason: 'step "install" failed (exit 127)',
+                  lines: ['npm install', 'sh: npm: command not found'],
+                },
+                deskItemId: ITEM,
+              },
+            },
+          },
+        )}
+      />,
+    );
+    const callout = screen.getByTestId('bootstrap-error');
+    expect(callout).toHaveTextContent('step "install" failed (exit 127)');
+    expect(screen.getByTestId('bootstrap-error-output').textContent).toBe(
+      'npm install\nsh: npm: command not found',
+    );
+    expect(screen.getByTestId('bootstrap-error-desk-item-testcopy')).toHaveAttribute('href', `/desk/${ITEM}`);
+  });
+
+  it('a failed step without output shows only the title and body', () => {
+    mount(
+      <SettingUpView
+        job={job(
+          {},
+          {
+            testcopy: {
+              state: 'failed',
+              error: { code: 'start_failed', title: 'The test copy did not start.', body: 'b' },
+            },
+          },
+        )}
+      />,
+    );
+    expect(screen.queryByTestId('bootstrap-error-output')).toBeNull();
+    expect(screen.queryByTestId('bootstrap-error-desk-item-testcopy')).toBeNull();
+  });
+
   it('the ready page says the project is running', () => {
     mount(
       <SetupReady
