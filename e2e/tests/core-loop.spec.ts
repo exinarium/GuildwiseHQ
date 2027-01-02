@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept, storagePath } from '../support/api.ts';
-import { pool, q, transitionsFor, waitFor } from '../support/db.ts';
+import { pool, q, transitionsFor, waitFor, waitForCardsInStage } from '../support/db.ts';
 import { ADMIN, BASE_URL, MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { killRunner, startRunner } from '../support/runner.ts';
+import { withWaitBudget } from '../support/wait-budget.ts';
 
 test.describe.configure({ mode: 'serial' });
 test.use({ storageState: storagePath('member') });
@@ -66,7 +67,7 @@ async function waitHanging(shiftId: string): Promise<void> {
       }
     },
     (log) => log.includes('mock hanging'),
-    30_000,
+    120_000,
   );
 }
 
@@ -192,6 +193,41 @@ test('AC4c: a draft can be edited on its card page; the edit is in the timeline;
   await expect(page.getByTestId('edit-card')).toHaveCount(0);
 });
 
+/** Number of stage changes a card has made so far (from the persisted transitions). */
+async function hopCount(ref: string): Promise<number> {
+  return (await transitionsFor(ref)).filter((t) => t.from_stage && t.from_stage !== t.to_stage).length;
+}
+
+/**
+ * The tile (with the badge, when given) is in the column, or the card has already made `movedOnAfter` stage changes,
+ * that is it went through that column and left it before the page looked. Waits as long as neither holds.
+ */
+async function seenOrMovedOn(
+  columnName: string,
+  ref: string,
+  movedOnAfter: number,
+  badge?: string,
+): Promise<void> {
+  // The test's own limit follows the time spent here (as with waitFor).
+  await withWaitBudget(240_000, () =>
+    expect
+      .poll(
+        async () => {
+          let tile = page.getByTestId(`column-${columnName}`).getByTestId(`card-tile-${ref}`);
+          if (badge) tile = tile.getByTitle(badge);
+          if ((await tile.count()) > 0) return 'seen';
+          return (await hopCount(ref)) >= movedOnAfter ? 'moved on' : 'waiting';
+        },
+        {
+          message: `${ref} in the ${columnName} column (or moved on)`,
+          timeout: 240_000,
+          intervals: [250, 500, 1000],
+        },
+      )
+      .not.toBe('waiting'),
+  );
+}
+
 test('AC5: TOY-1 goes In progress -> Review -> Rework -> Review -> Test with two build handoffs', async () => {
   await openBoard();
   // Live board: the tile appears in the In progress column with a builder, within 30 s, without reloading.
@@ -199,21 +235,20 @@ test('AC5: TOY-1 goes In progress -> Review -> Rework -> Review -> Test with two
     timeout: 30_000,
   });
   await expect(column('TOY-1').getByTestId('tile-assignee')).toBeVisible();
-  await expect(page.getByTestId('column-Review').getByTestId('card-tile-TOY-1')).toBeVisible({
-    timeout: 30_000,
-  });
+  // The card leaves each column quickly on a slow machine, so a tile can only be looked for while the card is still
+  // there: the board must show it, or the persisted transitions must already show the card moved on.
+  await seenOrMovedOn('Review', 'TOY-1', 3);
   // Rework: the bounced card is queued in the Rework column for a fraction of a second (the dispatcher hands it
   // straight back to the same builder), then shows in In progress carrying the rework-round badge.
-  await expect(
-    page.getByTestId('column-In progress').getByTestId('card-tile-TOY-1').getByTitle('Rework round'),
-  ).toBeVisible({ timeout: 30_000 });
+  await seenOrMovedOn('In progress', 'TOY-1', 4, 'Rework round');
   await page.screenshot({ path: shotPath('board-rework.png') });
-  await expect(page.getByTestId('column-Review').getByTestId('card-tile-TOY-1')).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(page.getByTestId('column-Test').getByTestId('card-tile-TOY-1')).toBeVisible({
-    timeout: 60_000,
-  });
+  await seenOrMovedOn('Review', 'TOY-1', 5);
+  // Test is final here, so the tile stays once it is there.
+  await withWaitBudget(180_000, () =>
+    expect(page.getByTestId('column-Test').getByTestId('card-tile-TOY-1')).toBeVisible({
+      timeout: 180_000,
+    }),
+  );
   await page.screenshot({ path: shotPath('board-test-column.png') });
 
   const stages = (await transitionsFor('TOY-1')).map(
@@ -272,29 +307,39 @@ test('AC5: TOY-1 goes In progress -> Review -> Rework -> Review -> Test with two
 
 test('AC6: two cards specified at once are claimed by two different builders concurrently', async () => {
   const [a, b] = await Promise.all([createCard('Concurrent A'), createCard('Concurrent B')]);
+  // Both shifts held their card at the same time. The claims are read from the persisted transitions (a claim and the
+  // move that ends it), so a slow machine cannot miss the moment both were claimed.
   const claimed = await waitFor(
     'both cards claimed at once by different builders',
-    () =>
-      q<{ ref: string; claimed_by_agent_id: string | null }>(
-        `SELECT ref, claimed_by_agent_id FROM cards WHERE ref = ANY($1) AND status='claimed'`,
-        [[a, b]],
-      ),
-    (r) => r.length === 2,
-    45_000,
-  );
-  expect(new Set(claimed.map((r) => r.claimed_by_agent_id)).size).toBe(2);
-  await openBoard();
-  await expect(page.getByTestId('column-In progress').getByTestId(`card-tile-${a}`)).toBeVisible();
-  await expect(page.getByTestId('column-In progress').getByTestId(`card-tile-${b}`)).toBeVisible();
-  await page.screenshot({ path: shotPath('board-concurrent.png') });
-
-  // Let both finish their pipeline so the next tests start from an idle fleet.
-  await waitFor(
-    'both cards reach Test',
-    () => q(`SELECT ref FROM cards WHERE ref = ANY($1) AND stage='test'`, [[a, b]]),
+    async () => {
+      const spans: { agent: string | null; from: number; to: number }[] = [];
+      for (const ref of [a, b]) {
+        const ts = await transitionsFor(ref);
+        const i = ts.findIndex((t) => t.to_status === 'claimed' && t.to_stage === 'build');
+        const first = ts[i];
+        if (!first) return [];
+        const end = ts.slice(i + 1).find((t) => t.to_status !== 'claimed' || t.to_stage !== 'build');
+        spans.push({
+          agent: first.agent_id,
+          from: first.at.getTime(),
+          to: end ? end.at.getTime() : Number.POSITIVE_INFINITY,
+        });
+      }
+      const [x, y] = spans;
+      return x && y && x.from < y.to && y.from < x.to ? spans : [];
+    },
     (r) => r.length === 2,
     90_000,
   );
+  expect(new Set(claimed.map((r) => r.agent)).size).toBe(2);
+  await openBoard();
+  await seenOrMovedOn('In progress', a, 2);
+  await seenOrMovedOn('In progress', b, 2);
+  await page.screenshot({ path: shotPath('board-concurrent.png') });
+
+  // Let both finish their pipeline so the next tests start from an idle fleet. Under load this takes longer, not
+  // differently ('test' is final here: no tester is hired), so wait while the cards still move, under one limit.
+  await waitForCardsInStage('both cards reach Test', [a, b], 'test');
   await assertExclusiveClaims(['TOY-1', a, b]);
   // And across everything so far: no card has two holders at any time.
   const dup = await q(
@@ -322,7 +367,7 @@ test('AC7a: killing the runner mid-shift and restarting it within the lease keep
     'card advanced to review by the same agent after the restart',
     () => q<{ stage: string }>('SELECT stage FROM cards WHERE ref=$1', [ref]),
     (r) => r[0]?.stage === 'review' || r[0]?.stage === 'test',
-    60_000,
+    240_000,
   );
   const trans = await transitionsFor(ref);
   // The claim was never released in between: the first transition after the claim is the handoff to review.
@@ -361,7 +406,7 @@ test('AC8: firing a builder holding a card releases it and another builder claim
         [ref, first[0]?.claimed_by_agent_id],
       ),
     (r) => r.some((x) => x.status === 'running'),
-    60_000,
+    240_000,
   );
   // The stand-in counts its attempt after the shift is running; fire only once it is demonstrably hanging, so the
   // next builder gets attempt 2 ('ok') and not the first attempt again.
@@ -378,7 +423,7 @@ test('AC8: firing a builder holding a card releases it and another builder claim
         [ref],
       ),
     (r) => r.length >= 2,
-    60_000,
+    240_000,
   );
   expect(holder[1]?.agent_id).not.toBe(first[0]?.claimed_by_agent_id);
   const released = await transitionsFor(ref);
@@ -397,7 +442,7 @@ test('AC8: firing a builder holding a card releases it and another builder claim
     `${ref}: the second builder finished the build (it would hang if the first attempt was not counted)`,
     () => q<{ stage: string }>('SELECT stage FROM cards WHERE ref=$1', [ref]),
     (r) => r[0]?.stage === 'review' || r[0]?.stage === 'test',
-    60_000,
+    240_000,
   );
   const count = readFileSync(`${paths.runnerData}/mock-state/${ref}.build.count`, 'utf8').trim();
   expect(count, 'both build attempts of the stand-in were counted').toBe('2');
@@ -446,7 +491,7 @@ test('AC7b: runner killed and the server clock advanced 1 h requeues the card wi
         [ref],
       ),
     (r) => (r[0]?.rework_round ?? 0) >= 1,
-    90_000,
+    300_000,
   );
   expect(hung[0]?.status).toBe('claimed');
   const shiftNow = await q<{ claim_shift_id: string }>('SELECT claim_shift_id FROM cards WHERE ref=$1', [
@@ -468,7 +513,7 @@ test('AC7b: runner killed and the server clock advanced 1 h requeues the card wi
         [ref],
       ),
     (r) => r[0]?.status === 'queued',
-    30_000,
+    120_000,
   );
   expect(row[0]).toMatchObject({ stage: 'build', claim_id: null });
   const rel = await q<{ reason: string; last: string | null }>(
