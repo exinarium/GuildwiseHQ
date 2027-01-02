@@ -304,6 +304,8 @@ export const RpcMethodSchema = z.enum([
   'devops.request',
   /** A card shift's package install in its worktree, run by the DevOps side of the runner (`aom devops install`, owner 2026-11-21). */
   'devops.install',
+  /** The builder of a card has the runner add a catalogue starter to its worktree (`aom starter add <starter>`). */
+  'starter.add',
   /** A DevOps request filed for a card: comment on that one card (`aom card comment`); read and update use `card.get`/`card.update`. */
   'card.comment',
   /** M7, BA intake chat: draft and specify cards, map the ticket to a project, ask the manager when it cannot. */

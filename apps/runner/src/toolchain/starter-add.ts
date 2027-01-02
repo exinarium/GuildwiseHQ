@@ -49,6 +49,10 @@ export type AddStarterResult =
   | { status: 'failed'; message: string };
 
 export const STARTER_TRAILER = 'Starter';
+/** The IPC method of `aom starter add`; its only parameter is `starter`. */
+export const STARTER_ADD_RPC = 'starter.add';
+/** What a starter name may look like before the catalogue decides. */
+export const STARTER_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
 interface GitOut {
   exitCode: number;
@@ -398,4 +402,48 @@ async function rollback(
   const headOk = (h.exitCode === 0 ? h.stdout.trim() : null) === oldHead;
   if (headOk && s.stdout.trim() === '') return null;
   return `The repository could not be put back: ${headOk ? '' : 'HEAD moved; '}${s.stdout.trim()}`;
+}
+
+/** `{name}` for the starter: the repository name from the normalized remote, else `app` (as the bootstrap does). */
+export function starterProjectName(remote: string | null | undefined): string {
+  const last = (remote ?? '').replace(/\/+$/, '').split(/[/:]/).pop() ?? '';
+  const name = last.replace(/\.git$/i, '').toLowerCase();
+  return /^[a-z0-9][a-z0-9-]{0,62}$/.test(name) ? name : 'app';
+}
+
+/** What `aom starter add` prints, its exit code and the card note. */
+export interface StarterAddAnswer {
+  status: AddStarterResult['status'];
+  exitCode: 0 | 1;
+  message: string;
+  note?: string;
+}
+
+/** The IPC answer for a result: always `ok:true` with the body, so the CLI can print it and return its exit code. */
+export function starterAddAnswer(
+  id: string,
+  res: AddStarterResult,
+  installHint?: string,
+): { ok: true; result: StarterAddAnswer } {
+  let message: string;
+  let note: string | undefined;
+  if (res.status === 'added') {
+    message = [
+      `${id} was added in commit ${res.sha.slice(0, 12)}: ${res.added.length} files.`,
+      ...(res.kept.length ? [`Kept as they were: ${res.kept.join(', ')}.`] : []),
+      ...(res.identical.length ? [`Already there with the same content: ${res.identical.length} files.`] : []),
+      'Nothing under game/ was changed. Follow docs/PLAYBOOK.md next.',
+      'If the Android or iOS tools were not prepared for this shift, ask with `aom devops "<request>"`.',
+      ...(installHint ? [installHint] : []),
+    ].join('\n');
+    note = `Starter ${id} added by the runner in commit ${res.sha}: ${res.added.length} files added, ${res.kept.length} kept, ${res.identical.length} already identical.`;
+  } else if (res.status === 'present') {
+    message = `${id} is already present${res.sha ? ` (commit ${res.sha.slice(0, 12)})` : ''}; nothing was changed.`;
+    note = `Starter ${id}: already present${res.sha ? ` (commit ${res.sha})` : ''}; nothing was changed.`;
+  } else if (res.status === 'conflict') {
+    message = res.message;
+    note = `Starter ${id} was not added: ${res.paths.length} files are in the way (${res.paths.slice(0, 10).join(', ')}${res.paths.length > 10 ? ', …' : ''}). Nothing was changed.`;
+  } else message = res.message;
+  const exitCode = res.status === 'added' || res.status === 'present' ? 0 : 1;
+  return { ok: true, result: { status: res.status, exitCode, message, ...(note ? { note } : {}) } };
 }
