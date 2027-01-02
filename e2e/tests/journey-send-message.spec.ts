@@ -17,7 +17,11 @@ import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
 test.describe.configure({ mode: 'default' });
 
 const RUN = randomUUID().slice(0, 8);
-const OWNER = { email: runEmail(`msgown${RUN}`), name: `E2E Sender ${RUN}`, password: 'sender-password-12345' };
+const OWNER = {
+  email: runEmail(`msgown${RUN}`),
+  name: `E2E Sender ${RUN}`,
+  password: 'sender-password-12345',
+};
 const REPLY = runEmail(`firmreply${RUN}`);
 const HOME = paths.runnerHome('journey-send-message');
 const FOLDER = join(E2E_DIR, 'journey-send-message-local');
@@ -74,7 +78,9 @@ const point = async (journeyId: string) =>
     (await api.put(`/api/forms/${formId}/start-target`, { data: { kind: 'journey', journeyId } })).status(),
   ).toBe(200);
 const codes = async (journeyId: string) =>
-  ((await (await api.get(`/api/journeys/${journeyId}`)).json()).validation.errors as any[]).map((e) => e.code);
+  ((await (await api.get(`/api/journeys/${journeyId}`)).json()).validation.errors as any[]).map(
+    (e) => e.code,
+  );
 
 /** A visitor fills the published form in a browser. */
 async function visit(browser: Browser, address: string, name: string, notes = 'Hello there') {
@@ -116,7 +122,8 @@ test.beforeAll(async ({ browser }) => {
   expect(proj.status(), await proj.text()).toBe(201);
   projectId = (await proj.json()).project.id;
 
-  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
   pairRunner(BASE_URL, code, 'Message Box', HOME);
   startRunner({}, HOME);
   const ws = await waitFor(
@@ -214,12 +221,17 @@ test('go-live needs a confirmed reply address: it is requested, confirmed from t
   expect(put.status(), await put.text()).toBe(200);
   expect(await codes(j)).toContain('no_reply_address'); // pending is not enough
   const mail = await waitForMail(REPLY, 30_000);
-  const token = new URL(/https?:\/\/\S+confirm-reply-address\?\S+/.exec(mail.text)?.[0] as string).searchParams.get('token');
+  const token = new URL(
+    /https?:\/\/\S+confirm-reply-address\?\S+/.exec(mail.text)?.[0] as string,
+  ).searchParams.get('token');
   expect(token).toBeTruthy();
-  const ok = await (await request.newContext({ baseURL: BASE_URL })).post('/api/public/reply-address/confirm', {
-    headers: { origin: BASE_URL },
-    data: { token },
-  });
+  const ok = await (await request.newContext({ baseURL: BASE_URL })).post(
+    '/api/public/reply-address/confirm',
+    {
+      headers: { origin: BASE_URL },
+      data: { token },
+    },
+  );
   expect(ok.status(), await ok.text()).toBe(200);
   expect(await codes(j)).not.toContain('no_reply_address');
   expect(await codes(j)).not.toContain('mail_not_configured');
@@ -239,7 +251,9 @@ test('review mode: the reviewer approves on the Desk and the message reaches the
   expect(await runMailDetail(to)).toHaveLength(0); // nothing is sent before a person decides
 
   // the address is encrypted on the run and absent from the rows of the message, the events and the Desk
-  const contact = (await q('SELECT c::text AS x FROM journey_run_contacts c WHERE instance_id=$1', [msg.instance_id])) as any[];
+  const contact = (await q('SELECT c::text AS x FROM journey_run_contacts c WHERE instance_id=$1', [
+    msg.instance_id,
+  ])) as any[];
   expect(contact).toHaveLength(1);
   expect(contact[0].x).not.toContain(to);
   for (const table of ['journey_messages', 'events', 'desk_items', 'form_starts']) {
