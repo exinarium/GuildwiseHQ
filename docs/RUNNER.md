@@ -1694,6 +1694,17 @@ aom fetch-pinned --url <https file> --mirror <the same file on a second host>
 ```
 See "Pinned upstream files (`aom fetch-pinned`)" below.
 
+**A starter in an existing repository (builder shifts):**
+```sh
+aom starter add <starter>
+```
+The runner adds a catalogue starter that allows it (today only `capacitor-web-game`) to the card's worktree: it creates
+the starter in its own staging folder, copies the files a new project would commit beside the existing ones, and commits
+them. Nothing existing is changed; files in the way stop the run and are named. It takes the starter name only (no
+option, path or second word). Exit 0: added, or already present; 1: refused, files in the way, or failed (nothing was
+changed). The result is posted on the card. See "Adding a starter to an existing repository" in
+`docs/STACK-CATALOGUE.md`.
+
 **Exit codes:**
 - `0`: recorded successfully
 - `1`: error or rejected report (reason printed; can fix and retry within the shift)
@@ -3118,7 +3129,8 @@ they share one total (below).
   fix it, commit and hand off again, or `aom question --topic environment` when the check itself cannot run. A project with
   no confirmed check of a kind is unaffected, except for the built-in assistant pack check below. Error and timeout results are never cached; other results are cached per head.
   A package install through `aom devops install` in the worktree drops the cached results of the shifts working there
-  (other worktrees keep theirs); a run already in flight finishes as it is and is not cached.
+  (other worktrees keep theirs); a run already in flight finishes as it is and is not cached. `aom starter add` drops
+  them too.
   `aom checks rerun` does the same for the agent's own worktree (GWP-879): after a change outside git (an ignored folder
   such as node_modules removed or reinstalled) the next handoff runs every check again, and its result decides as always.
   It is refused while the checks are running. A refusal that came from the cache says so and names the command. An empty

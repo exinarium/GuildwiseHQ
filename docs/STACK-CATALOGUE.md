@@ -39,6 +39,7 @@ does not replace it. A starter is a framework on a runtime.
 | `create.pins` | The package versions the steps pin; each must appear in the command (`pkg@1.2.3`, `pkg==1.2.3`, `pkg=1.2.3` or `-v 1.2.3`) or as the exact version in a `package.json` that a `write` step writes (`dependencies` or `devDependencies`). |
 | `identify` | `runtime` (a `STACKS` id) and `allOf` rules: `file` (glob; a pattern without `/` matches the file name up to three folders down), `contains` (a file with a text), `dependency` (a name in `package.json`, `pyproject.toml`, `Gemfile`, `composer.json` or `go.mod`; a `pyproject.toml` rule also holds when the name is in `requirements.txt`), `empty`. All rules must hold. |
 | `start` | `http` (command, `{port}`, path, status 200, seconds to wait), `process` (still alive after N seconds) or `none` (the empty repository). |
+| `addLater` | Optional. The starter may be added to a repository that already exists (`aom starter add`, below). `personal`: top-level folders that belong to that repository; the starter never writes into them (its own placeholder files there are dropped). `keepExisting`: starter files (paths of `write` steps) written only when the repository has none; an existing one is kept as it is. Not allowed on `empty`. Only `capacitor-web-game` sets it: `{ personal: ['game'], keepExisting: ['README.md'] }`. |
 
 `commandText(steps)` writes the create command for a person to read; it is derived from the steps and never stored twice.
 
@@ -50,6 +51,36 @@ does not replace it. A starter is a framework on a runtime.
 4. Add a fixture to `packages/shared/test/stack-catalogue.test.ts` and `apps/runner/test/stack-catalogue-runner.test.ts`.
 5. If the starter needs a tool or runtime the runner does not know, add it to `stacks.ts` first.
 6. Run the real test (below) for the new id.
+7. Set `addLater` only when the starter can sit beside files that already exist, and add a case to
+   `apps/runner/test/starter-add.test.ts` for it.
+
+## Adding a starter to an existing repository
+
+`aom starter add <starter>` lets the builder of a card have the runner add a starter to the card's worktree. It is how a
+project started from an uploaded web game (only `README.md` and `game/` in its first commit) gets the
+`capacitor-web-game` app shell: the first card of such a project tells its builder to run
+`aom starter add capacitor-web-game`. The builder gives only the starter name: no path, address, command or option.
+The target is always the card's worktree as the runner knows it (`apps/runner/src/toolchain/starter-add.ts`).
+
+- Only a starter whose entry sets `addLater` is accepted; any other name, or an unknown one, is refused with the name
+  and the reason, and nothing changes.
+- The worktree must be clean and on a branch.
+- "Already present": a commit reachable from HEAD carries the trailer `Starter: <id>`, or the repository is identified
+  as the starter. Then nothing runs and nothing changes.
+- The create commands never run in the repository. The runner creates the starter in its own staging folder with the
+  same boxed create a new project uses, and takes the files a new project would commit (what the starter's own
+  `.gitignore` keeps). Files under a `personal` folder are dropped.
+- Every one of those files is checked against the repository before anything is written: missing is added, identical
+  bytes are skipped, a `keepExisting` file that exists is kept, anything else (other content, a folder, a symlink on the
+  way, a path the repository's `.gitignore` ignores) is a conflict. One conflict stops the run: every conflicting path is
+  named and nothing is written. The `write` steps are checked before the staging copy is made, so those conflicts stop
+  it before any command runs.
+- The files are written without following or replacing anything (`O_EXCL`), added, and committed in one commit whose
+  message names the starter, lists the added files by folder and names the kept files. The `personal` folders are
+  hashed before and after; any difference, or any failure after the first write, removes exactly what was written and
+  puts HEAD and the index back.
+- After the commit the runner runs the locked install as for `aom devops install pnpm`; when that is refused or fails
+  the answer says so and the commit stays.
 
 ## `capacitor-web-game`
 
