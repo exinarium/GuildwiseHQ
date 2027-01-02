@@ -186,6 +186,14 @@ export function runDockerNotice(i: {
       text: `Docker: ${named} ${others > 0 ? 'run' : 'runs'} with Docker, outside the private space.`,
       action: null,
     };
+  // The runner has not said whether Docker may run (not started yet, refused before the start, an older runner): name
+  // the part, but do not give Docker as the cause of anything.
+  if (!i.docker && !i.refused)
+    return {
+      tone: 'muted',
+      text: `Docker: ${named} ${others > 0 ? 'use' : 'uses'} Docker.`,
+      action: null,
+    };
   const off = i.docker?.off ?? [];
   const known = NOTICE_ORDER.find((k) => off.includes(k)) ?? null;
   const { why, action } = noticeReason(known, computer);

@@ -241,6 +241,26 @@ describe('environment panel', () => {
     expect(screen.queryByTestId('run-docker-action')).toBeNull();
   });
 
+  it('a failed run whose runner never reported Docker access does not blame Docker', () => {
+    wrap(
+      <RunPanel
+        env={
+          env({
+            state: 'failed',
+            lastError: 'the computer refused the start',
+            docker: null,
+            dockerUse: [{ kind: 'service', name: 'db' }],
+            dockerRefused: null,
+          }) as never
+        }
+      />,
+    );
+    expect(screen.getByTestId('run-docker')).toHaveTextContent('Docker: the service "db" uses Docker.');
+    expect(screen.getByTestId('run-docker')).not.toHaveTextContent(/switched off|but/);
+    expect(screen.getByTestId('run-docker')).toHaveClass('text-muted');
+    expect(screen.queryByTestId('run-docker-action')).toBeNull();
+  });
+
   it('while it starts it says who is working on it, with no links', () => {
     wrap(
       <RunPanel

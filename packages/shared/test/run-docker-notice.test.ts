@@ -132,6 +132,19 @@ describe('runDockerNotice', () => {
     });
   });
 
+  it('gives no cause and no action when the runner has not reported Docker access and refused nothing', () => {
+    for (const docker of [null, undefined]) {
+      const n = runDockerNotice({
+        docker,
+        use: [{ kind: 'service', name: 'db' }],
+        refused: null,
+        computer: 'uat-box',
+      });
+      expect(n).toEqual({ tone: 'muted', text: 'Docker: the service "db" uses Docker.', action: null });
+      expect(n?.text).not.toMatch(/switched off|but/);
+    }
+  });
+
   it('never shows a command or a placeholder, for every reason', () => {
     for (const off of [['project'], ['ceiling'], ['docker_none'], ['setup'], ['rootless_only'], []]) {
       const n = runDockerNotice({
