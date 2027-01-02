@@ -99,8 +99,9 @@ export async function jobDto(
       ];
     }
     if (state === 'running' && !dto.questionIds?.length && r.started_at) {
-      // a yes to a tool since the step started, and nothing left to answer: it is being installed
-      const started = new Date(r.started_at as Date).getTime();
+      // a yes to a tool since this step's turn began (the step is sent again after the yes, so not its own start), and
+      // nothing left to answer: it is being installed
+      const started = stepTurnBegan(stepRows.slice(0, i), job);
       const yes = toolItems.find(
         (i) =>
           i.status !== 'open' &&
@@ -239,6 +240,14 @@ async function testCopyDetails(
   );
   if (open) out.openDeskItemId = open.id as string;
   return out;
+}
+
+/** When a step's turn began: the last step before it finished, else when the job started (epoch ms). */
+function stepTurnBegan(before: readonly Row[], job: Row): number {
+  const times = before
+    .map((s) => (s.finished_at ? new Date(s.finished_at as Date).getTime() : 0))
+    .filter((t) => t > 0);
+  return Math.max(new Date(job.created_at as Date).getTime(), ...times);
 }
 
 /** The failing step and the last 15 lines of its output, each kept short. */
