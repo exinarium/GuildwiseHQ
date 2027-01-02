@@ -34,6 +34,7 @@ import {
 import { addSignOff } from '../git/sign-off.ts';
 import { cliHint } from '../policy/local-command.ts';
 import { ghRepoId } from './gh-repo-id.ts';
+import { ownerMayReuse } from './gh-reuse.ts';
 
 /** A failure once the repository is on GitHub: it says so, with the real reason. */
 function notCopied(p: RepoCreatePayload, why: string): RepoCreateResult {
@@ -193,7 +194,8 @@ export class RepoCreator {
         isEmpty?: boolean;
         owner?: { login?: string };
       };
-      const mine = v.owner?.login?.toLowerCase() === login.toLowerCase();
+      // the signed-in account's own, or the owner this request named when GitHub says the account may push there
+      const mine = await ownerMayReuse((a) => this.gh(a), { fullName: p.name, owner: v.owner?.login, login });
       if (!(mine && (v.isEmpty || (await this.isOurClone(target, [v.url, v.sshUrl])))))
         return {
           ok: false,

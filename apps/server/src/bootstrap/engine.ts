@@ -445,6 +445,10 @@ export async function applyBootstrapStepResult(
           );
           return true;
         }
+        // The runner made the repository (it answered with its address): a failure to add it to the project says so,
+        // and Try again is safe (the runner answers the same request from its record, no second repository). The
+        // savepoint undoes a half-done add, and any error fails the step instead of leaving it running.
+        await tx.query('SAVEPOINT bootstrap_repo_row');
         try {
           await ensureRepoRow(
             ctx,
@@ -453,11 +457,22 @@ export async function applyBootstrapStepResult(
             { name: repoNameOf(spec), remoteUrl: r.remoteUrl },
             spec.repository.kind === 'local',
           );
+          await tx.query('RELEASE SAVEPOINT bootstrap_repo_row');
         } catch (e) {
-          if (!(e instanceof HttpError)) throw e;
-          ctx.log.warn({ jobId, code: e.code }, 'bootstrap repository was refused');
+          await tx.query('ROLLBACK TO SAVEPOINT bootstrap_repo_row');
+          if (e instanceof HttpError) {
+            ctx.log.warn(
+              { jobId, code: e.code },
+              'bootstrap repository was made but not added to the project',
+            );
+          } else {
+            ctx.log.error({ jobId, err: e }, 'bootstrap repository was made but not added to the project');
+          }
+          const facts: BootstrapFacts = {};
+          if (r.facts.repoFullName) facts.repoFullName = r.facts.repoFullName;
+          if (e instanceof HttpError) facts.httpCode = e.code.slice(0, 40);
           await ctx.store.append(
-            [ev(job, 'BootstrapStepFailed', { step: key, attempt, code: 'create_refused', facts: {} })],
+            [ev(job, 'BootstrapStepFailed', { step: key, attempt, code: 'created_not_added', facts })],
             { tx },
           );
           return true;

@@ -22,6 +22,7 @@ import { isRunnerLocalOrigin } from '../git/local-origin.ts';
 import { tipStore } from '../git/pushable-tips.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
 import { ghRepoId } from './gh-repo-id.ts';
+import { ownerMayReuse } from './gh-reuse.ts';
 
 type MoveStep = NonNullable<RepoMoveToHostResult['step']>;
 /** `limit`: refused by the repository limit, reported as it is (not as a copy failure). */
@@ -202,7 +203,8 @@ export class RepoMover {
         owner?: { login?: string };
       };
       // empty, or left by an earlier try of this same move (pushes are never forced, so a diverged ref still fails)
-      const ours = v.owner?.login?.toLowerCase() === login.toLowerCase();
+      // of the signed-in account, or of the owner this request named when GitHub says the account may push there
+      const ours = await ownerMayReuse((a) => this.gh(a), { fullName, owner: v.owner?.login, login });
       if (!(ours && (v.isEmpty || this.ourTarget(p.remoteUrlNormalized) === fullName.toLowerCase())))
         return {
           ok: false,
