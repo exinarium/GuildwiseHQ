@@ -132,6 +132,38 @@ describe('a setup question in its step row', () => {
     });
   });
 
+  it('Not now to a tool the starter needs says the setup stops there, not the optional sentence', async () => {
+    const item = toolItem();
+    mount(<BootstrapStepList job={job(item, { toolsNeededBy: 'Next.js' })} />);
+    await userEvent.click(screen.getByTestId('setup-question-not-now'));
+    const confirm = screen.getByTestId('setup-question-refuse').textContent;
+    expect(confirm).toContain(BOOTSTRAP_WORDS.refusedToolRequired('Node.js', 'Next.js'));
+    expect(confirm).not.toContain(BOOTSTRAP_WORDS.refusedToolOptional('Node.js'));
+  });
+
+  it('a refused tool the starter needs shows the stop sentence with Ask again', () => {
+    const item = toolItem();
+    const body = BOOTSTRAP_WORDS.refusedToolRequired('Node.js', 'Next.js');
+    const j = job(item, { questions: [], toolsNeededBy: 'Next.js' });
+    j.steps = j.steps.map((s) =>
+      s.key === 'tools'
+        ? {
+            ...s,
+            state: 'failed',
+            canRetry: true,
+            canSkip: true,
+            needsYou: undefined,
+            questionIds: [],
+            error: { code: 'tools_declined', title: 'The Node.js was declined.', body },
+          }
+        : s,
+    );
+    mount(<BootstrapStepList job={j} />);
+    const row = screen.getByTestId('bootstrap-step-tools');
+    expect(row.textContent).toContain(body);
+    expect(within(row).getByTestId('bootstrap-retry-tools').textContent).toContain(BOOTSTRAP_WORDS.askAgain);
+  });
+
   it('a question only the computer can answer says what to open there', () => {
     const item = toolItem({}, { needsPasskey: true });
     mount(<BootstrapStepList job={job(item)} />);
@@ -256,6 +288,27 @@ describe('Before we start', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe(`setup-question-${PASSKEY}`));
     const resolved = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.endsWith('/resolve'));
     expect(resolved).toEqual([`/api/desk/${ITEM}/resolve`]);
+  });
+
+  it('Not now on a line the starter needs says the setup stops there; without a starter only the test copy is left out', async () => {
+    const item = toolItem();
+    const view = mount(
+      <SetupNeedsList job={job(item, { upFront: lines(item), toolsNeededBy: 'Next.js' })} />,
+    );
+    await userEvent.click(
+      within(screen.getByTestId('setup-need-tool:node')).getByTestId('setup-question-not-now'),
+    );
+    expect(screen.getByTestId('setup-question-refuse').textContent).toContain(
+      BOOTSTRAP_WORDS.refusedToolRequired('Node.js 22.23.5', 'Next.js'),
+    );
+    view.unmount();
+    mount(<SetupNeedsList job={job(item, { upFront: lines(item) })} />);
+    await userEvent.click(
+      within(screen.getByTestId('setup-need-tool:node')).getByTestId('setup-question-not-now'),
+    );
+    expect(screen.getByTestId('setup-question-refuse').textContent).toContain(
+      BOOTSTRAP_WORDS.refusedToolOptional('Node.js 22.23.5'),
+    );
   });
 
   it('Approve all never answers a passkey or computer-only line by itself', () => {

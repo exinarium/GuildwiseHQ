@@ -76,7 +76,12 @@ async function settle(ctx: Ctx, jobId: string): Promise<void> {
         return;
       }
       if (desk.declined) {
-        await ctx.store.append([ev('BootstrapStepFailed', { code: 'tools_declined', facts: {} })], { tx });
+        // the callout names the refused tool and what a Not now to it stops
+        const toolId = desk.declinedToolIds[0]?.slice(0, 60);
+        await ctx.store.append(
+          [ev('BootstrapStepFailed', { code: 'tools_declined', facts: toolId ? { toolId } : {} })],
+          { tx },
+        );
         return;
       }
       await ctx.store.append(

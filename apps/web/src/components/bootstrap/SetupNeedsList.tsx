@@ -1,4 +1,10 @@
-import { BOOTSTRAP_WORDS, type BootstrapJobDto, type DeskItemDto, type SetupNeedLine } from '@aom/shared';
+import {
+  BOOTSTRAP_WORDS,
+  type BootstrapJobDto,
+  type DeskItemDto,
+  refusedToolText,
+  type SetupNeedLine,
+} from '@aom/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, CircleDashed, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
@@ -145,7 +151,7 @@ export function SetupNeedsList({ job }: { job: BootstrapJobDto }) {
                     refusedText={
                       l.family === 'environment'
                         ? BOOTSTRAP_WORDS.refusedEnvironment(l.computer)
-                        : BOOTSTRAP_WORDS.refusedToolOptional(l.label)
+                        : refusedToolText(l.label, job.toolsNeededBy)
                     }
                     onAnswered={() => void qc.invalidateQueries({ queryKey: bootstrapKey(job.id) })}
                   />

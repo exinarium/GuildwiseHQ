@@ -1,4 +1,10 @@
-import { BOOTSTRAP_WORDS, type BootstrapJobDto, DESK_SUBKIND, type DeskItemDto } from '@aom/shared';
+import {
+  BOOTSTRAP_WORDS,
+  type BootstrapJobDto,
+  DESK_SUBKIND,
+  type DeskItemDto,
+  refusedToolText,
+} from '@aom/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { bootstrapKey } from '../../api/queries/bootstrap.ts';
 import { SetupAnswerControls } from '../desk/SetupAnswerControls.tsx';
@@ -8,7 +14,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 /** The plain words of one setup question: what is asked, why, and the refusal sentence. */
 export function setupQuestionWords(
   item: DeskItemDto,
-  job: Pick<BootstrapJobDto, 'projectName' | 'computer'>,
+  job: Pick<BootstrapJobDto, 'projectName' | 'computer' | 'toolsNeededBy'>,
 ): { title: string; why: string; computer: string; refused: string } {
   const d = item.data ?? {};
   const computer = item.hold?.workstationName ?? (str(d.workstationName) || job.computer);
@@ -18,7 +24,7 @@ export function setupQuestionWords(
       title: BOOTSTRAP_WORDS.questionTool(label, str(d.toolVersion), computer),
       why: BOOTSTRAP_WORDS.whyToolSetup(label),
       computer,
-      refused: BOOTSTRAP_WORDS.refusedToolOptional(label),
+      refused: refusedToolText(label, job.toolsNeededBy),
     };
   }
   if (item.subkind === DESK_SUBKIND.workstationHold)
@@ -47,7 +53,7 @@ export function SetupQuestion({
   job,
 }: {
   item: DeskItemDto;
-  job: Pick<BootstrapJobDto, 'id' | 'projectName' | 'computer'>;
+  job: Pick<BootstrapJobDto, 'id' | 'projectName' | 'computer' | 'toolsNeededBy'>;
 }) {
   const qc = useQueryClient();
   const w = setupQuestionWords(item, job);

@@ -13,10 +13,11 @@ import {
   stepSubtitle,
   stepTitle,
   toolName,
+  toolsNeededBy,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
-import { loadSteps, repoNameOf, specOf, toolRequiredByStarter } from './engine.ts';
+import { loadSteps, repoNameOf, specOf } from './engine.ts';
 import { jobToolItems, setupQuestionsOf, upFrontLines } from './questions.ts';
 
 /**
@@ -159,6 +160,8 @@ export async function jobDto(
     computer,
     steps,
   };
+  const neededBy = toolsNeededBy(spec);
+  if (neededBy) dtoJob.toolsNeededBy = neededBy;
   if (opts.viewerId) {
     dtoJob.questions = questions;
     const lines = await upFrontLines(
@@ -169,7 +172,7 @@ export async function jobDto(
       questions,
       computer,
       dtoJob.projectName,
-      toolRequiredByStarter(spec),
+      neededBy,
     );
     if (lines.length) dtoJob.upFront = { lines };
   }

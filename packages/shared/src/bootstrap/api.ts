@@ -86,6 +86,11 @@ export const BootstrapJobDtoSchema = z.object({
   steps: z.array(BootstrapStepDtoSchema),
   /** The open Desk items the setup waits on, as this viewer sees them on the Desk (only on the job's own read). */
   questions: z.array(DeskItemDtoSchema).optional(),
+  /**
+   * The starter a Not now to one of the plan's tools stops (its tools are needed to make it); absent when the setup goes
+   * on without the tool. Picks the refusal sentence of a tool question.
+   */
+  toolsNeededBy: z.string().optional(),
   /** "Before we start": the needs known from the plan (only on the job's own read). */
   upFront: z.object({ lines: z.array(SetupNeedLineSchema) }).optional(),
   ready: z

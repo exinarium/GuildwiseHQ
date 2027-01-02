@@ -2,8 +2,9 @@ import {
   BOOTSTRAP_WORDS,
   type BootstrapSpec,
   type DeskItemDto,
+  refusedToolText,
   type SetupNeedLine,
-  STARTERS,
+  starterName,
   toolName,
 } from '@aom/shared';
 import type { Queryable, Row } from '../db/sql.ts';
@@ -65,9 +66,6 @@ async function environmentAsked(db: Queryable, job: Row): Promise<boolean> {
   return r.length > 0;
 }
 
-const starterName = (spec: BootstrapSpec): string =>
-  STARTERS.find((s) => s.id === spec.starter.id)?.name ?? spec.builtWith.name;
-
 /**
  * "Before we start": one line per tool of the plan and one for preparing the environment, each with its state and, once
  * it exists, the Desk item that asks it. Nothing is asked here: the lines follow the questions the setup raises anyway.
@@ -80,7 +78,7 @@ export async function upFrontLines(
   questions: readonly DeskItemDto[],
   computer: string,
   projectName: string,
-  toolRequired: boolean,
+  neededBy: string | undefined,
 ): Promise<SetupNeedLine[]> {
   const tools = steps.find((s) => s.key === 'tools');
   const copy = steps.find((s) => s.key === 'testcopy');
@@ -113,9 +111,7 @@ export async function upFrontLines(
         ...(open && item ? { deskItemId: item.id as string } : {}),
         ...(state === 'refused'
           ? {
-              refusedText: toolRequired
-                ? BOOTSTRAP_WORDS.refusedToolRequired(label, starterName(spec))
-                : BOOTSTRAP_WORDS.refusedToolOptional(label),
+              refusedText: refusedToolText(label, neededBy),
             }
           : {}),
       });

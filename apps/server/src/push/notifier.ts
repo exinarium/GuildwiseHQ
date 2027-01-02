@@ -309,10 +309,13 @@ export async function setupAttentionPass(ctx: Ctx): Promise<number> {
   );
   let sent = 0;
   for (const q of due) {
-    await exec(ctx.pool, 'DELETE FROM bootstrap_push_quieted WHERE desk_item_id=$1 AND user_id=$2', [
-      q.desk_item_id,
-      q.user_id,
-    ]);
+    // only the pass that removes the row sends it: two passes at once push once
+    const claimed = await exec(
+      ctx.pool,
+      'DELETE FROM bootstrap_push_quieted WHERE desk_item_id=$1 AND user_id=$2',
+      [q.desk_item_id, q.user_id],
+    );
+    if (claimed === 0) continue;
     const d = await one(ctx.pool, `${DECISION_SQL} WHERE d.id=$1`, [q.desk_item_id]);
     if (!d || d.status !== 'open' || !d.waiting) continue;
     const url = `/new/${q.job_id}`;

@@ -1,5 +1,6 @@
 import { STARTERS } from '../stacks/catalogue.ts';
 import { commandText } from '../stacks/command.ts';
+import { stepsNotApplicable } from './derive.ts';
 import type { BootstrapErrorCode, BootstrapFacts } from './errors.ts';
 import type { BootstrapSpec } from './spec.ts';
 import type { BootstrapStepKey } from './steps.ts';
@@ -168,6 +169,23 @@ const TOOL_PLAIN: Record<string, string> = { 'playwright-browser': 'browser for 
 const plain = (spec: BootstrapSpec, id?: string) =>
   id ? (TOOL_PLAIN[id] ?? spec.tools.find((t) => t.id === id)?.label ?? id) : 'tool';
 
+/** The starter's name as the setup page shows it ("Next.js"). */
+export const starterName = (spec: BootstrapSpec): string =>
+  STARTERS.find((s) => s.id === spec.starter.id)?.name ?? spec.builtWith.name;
+
+/**
+ * The starter a Not now to one of the plan's tools stops (its tools are needed to make it), or undefined when the setup
+ * goes on without the tool.
+ */
+export const toolsNeededBy = (spec: BootstrapSpec): string | undefined =>
+  stepsNotApplicable(spec).includes('starter') ? undefined : starterName(spec);
+
+/** What a Not now to a tool means: the setup stops when the starter needs it, else only the test copy is left out. */
+export const refusedToolText = (label: string, neededBy?: string): string =>
+  neededBy
+    ? BOOTSTRAP_WORDS.refusedToolRequired(label, neededBy)
+    : BOOTSTRAP_WORDS.refusedToolOptional(label);
+
 /** A tool's display name as the plan shows it ("Node.js", never "node"). */
 export const toolName = (spec: BootstrapSpec, id?: string): string =>
   id ? (spec.tools.find((t) => t.id === id)?.label ?? TOOL_PLAIN[id] ?? id) : 'tool';
@@ -220,11 +238,15 @@ export function failureText(
         title: `The ${tool} is not on your trusted list.`,
         body: 'Change the trusted list under Settings, then try again.',
       };
-    case 'tools_declined':
+    case 'tools_declined': {
+      const neededBy = toolsNeededBy(spec);
       return {
         title: `The ${tool} was declined.`,
-        body: 'Skip it for now, or try again and say yes on the Desk.',
+        body: neededBy
+          ? refusedToolText(facts.toolId ? tool : 'it', neededBy)
+          : 'Skip it for now, or try again and say yes on the Desk.',
       };
+    }
     case 'tool_install_failed':
       return {
         title: `The ${tool} was not installed.`,

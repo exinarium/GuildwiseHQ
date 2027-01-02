@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BOOTSTRAP_CAPABILITY,
   BOOTSTRAP_STEPS,
+  BOOTSTRAP_WORDS,
   type BootstrapJobDto,
   completePlan,
   PROJECT_PLAN_CAPABILITY,
@@ -312,6 +313,72 @@ describe('after a yes the setup goes on by itself', () => {
   }, 60_000);
 });
 
+describe('Not now to a tool', () => {
+  /** Runs the job to the tools step held on a real tool question, and refuses it through the Desk route. */
+  async function refuseTool(key: string, beforeTools?: (jobId: string) => Promise<void>) {
+    const from = r.received.length;
+    const { jobId, projectId, orgId } = await startJob(key);
+    await answer(await stepCommand(from, 'repository'), true, {
+      ok: true,
+      facts: {},
+      remoteUrl: `https://github.com/acme/${key.toLowerCase()}`,
+    });
+    await beforeTools?.(jobId);
+    const itemId = await toolRequest(projectId, orgId);
+    await answer(await stepCommand(from, 'tools'), true, {
+      ok: true,
+      held: true,
+      facts: { waitingOnDesk: 1 },
+    });
+    await bootstrapPass(ctx());
+    expect((await stepOf(jobId, 'tools')).questionIds).toEqual([itemId]);
+    expect((await owner('POST', `/api/desk/${itemId}/resolve`, { resolution: 'rejected' })).status).toBe(200);
+    return jobId;
+  }
+
+  it('a tool the starter needs: the job says so, the setup stops at tools and the callout offers Ask again', async () => {
+    const jobId = await refuseTool('NOWRQ');
+    const before = await job(jobId);
+    const starter = before.toolsNeededBy;
+    expect(starter).toBeTruthy();
+    await bootstrapPass(ctx());
+    const tools = await stepOf(jobId, 'tools');
+    expect(tools.state).toBe('failed');
+    expect(tools.error?.code).toBe('tools_declined');
+    expect(tools.error?.body).toBe(BOOTSTRAP_WORDS.refusedToolRequired('Node.js', starter!));
+    expect(tools.canRetry).toBe(true);
+    expect((await stepOf(jobId, 'testcopy')).state).toBe('waiting');
+  }, 60_000);
+
+  it('a tool the plan can do without: tools and the test copy are skipped and Ready names what is missing', async () => {
+    // code that already exists: no starter is made, so the setup can go on without the tool
+    const jobId = await refuseTool('NOWOP', async (id) => {
+      await qa(
+        `UPDATE bootstrap_jobs
+            SET spec = jsonb_set(spec, '{repository}', '{"kind":"existing","remote":"https://github.com/acme/nowop","name":"nowop"}'::jsonb)
+          WHERE id=$1`,
+        [id],
+      );
+      await qa(
+        `UPDATE bootstrap_steps SET state='skipped', facts = '{"notApplicable":true}'::jsonb
+          WHERE job_id=$1 AND step IN ('starter','commit')`,
+        [id],
+      );
+    });
+    expect((await job(jobId)).toolsNeededBy).toBeUndefined();
+    for (let i = 0; i < 3; i++) await bootstrapPass(ctx());
+    const j = await job(jobId);
+    const tools = j.steps.find((s) => s.key === 'tools')!;
+    const copy = j.steps.find((s) => s.key === 'testcopy')!;
+    expect(tools.state).toBe('skipped');
+    expect(tools.without).toEqual(['Node.js']);
+    expect(copy.state).toBe('skipped');
+    expect(j.steps.some((s) => s.state === 'failed')).toBe(false);
+    expect(j.state).toBe('done');
+    expect(j.ready?.missing).toEqual(expect.arrayContaining(['Node.js', BOOTSTRAP_WORDS.missingTestCopy]));
+  }, 60_000);
+});
+
 /**
  * The computer holds a step of `projectId` (the approval to prepare the environment): the hold's command carries the
  * project, as env.ensure does. `open` is the computer's whole list (a hold left out of it is closed).
@@ -395,8 +462,11 @@ describe('quiet while the setup page is open', () => {
     // the page closes: the counts are back and the held push goes out, pointing at the setup page
     expect((await owner('DELETE', `/api/bootstrap-jobs/${jobId}/page-open`)).status).toBe(204);
     expect(await openCount()).toBe(whileOpen + 3);
-    await setupAttentionPass(ctx());
+    // two passes at once (two dispatchers) still push it once
+    await Promise.all([setupAttentionPass(ctx()), setupAttentionPass(ctx())]);
     await until(() => pushed('qquit-quiet'), 5000, 'held push');
+    await ctx().services.push?.flush();
+    expect(await pushedFor('qquit-quiet')).toHaveLength(1);
     expect((await pushedFor('qquit-quiet'))[0]?.url).toBe(`/new/${jobId}`);
     expect(await pushedFor('qquit-answered')).toEqual([]);
     expect(await qa('SELECT 1 FROM bootstrap_push_quieted WHERE job_id=$1', [jobId])).toEqual([]);
