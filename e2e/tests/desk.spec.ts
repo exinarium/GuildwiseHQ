@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, storagePath } from '../support/api.ts';
-import { pool, q, waitFor, TEST_OR_LATER, waitForCardsInStage } from '../support/db.ts';
+import { pool, q, TEST_OR_LATER, waitFor, waitForCardsInStage } from '../support/db.ts';
 import { MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';

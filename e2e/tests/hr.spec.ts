@@ -139,8 +139,9 @@ test('setup: a paired mock runner, project HRB on the toy repo, a senior reviewe
     data: { name: 'Tess', roleKey: 'tester', seniority: 'senior', workstationId, projectId, runtime: 'mock' },
   });
   expect(tess.status(), await tess.text()).toBe(201);
-  const tessId = (await q<{ id: string }>(`SELECT id FROM agents WHERE name='Tess' AND org_id=$1`, [orgId]))[0]
-    ?.id as string;
+  const tessId = (
+    await q<{ id: string }>(`SELECT id FROM agents WHERE name='Tess' AND org_id=$1`, [orgId])
+  )[0]?.id as string;
   expect((await api.post(`/api/agents/${tessId}/pause`, { data: {} })).status()).toBe(200);
 
   // Hire the builder from the HR board: themed name generator, then the model typed in.
