@@ -852,6 +852,8 @@ export interface SupervisorDeps {
   serverTakesRepair?: () => boolean;
   /** gate-fixes-1 F3: why `dockerGate` is null (no daemon, off on this computer); null when it is not. */
   dockerUnavailable?: () => string | null;
+  /** The computer was set up without Docker on purpose (Docker mode "none"): the clean-up report says nothing of Docker. */
+  dockerSetUpWithout?: () => boolean;
   /** Rework 1 (REVIEW S3): the deploy target hosts this computer deployed to (the outer box may reach them). */
   deployHosts?: () => string[];
   /** Rework 1 (REVIEW S2): the local ceiling's folder roots. */
@@ -6856,6 +6858,8 @@ export class ShiftSupervisor {
   /** GWP-183: the hygiene container scan (never throws). Removes only containers of finished requests and expired keeps. */
   private async hygieneContainers(shiftId: string): Promise<HygieneContainers | undefined> {
     const gate = this.deps.dockerGate?.();
+    // set up without Docker on purpose: no containers to look at and nothing to complain about
+    if (!gate && this.deps.dockerSetUpWithout?.()) return undefined;
     if (!gate)
       return {
         skipped: this.deps.dockerUnavailable?.() ?? 'Docker is not available on this computer',

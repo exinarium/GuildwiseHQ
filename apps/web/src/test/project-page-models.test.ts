@@ -106,6 +106,11 @@ describe('whereItRuns', () => {
     devops: 'Atlas',
   };
   const run = (over: Partial<WhereRun>): WhereRun => ({
+    id: 'r1',
+    workstationId: 'w1',
+    cardId: 'c1',
+    sources: [{ repoId: 'repo1', repoName: 'shop', branch: 'main', commit: null }],
+    createdAt: '2027-01-01T10:00:00.000Z',
     purpose: 'test',
     cardRef: 'PAW-1',
     state: 'healthy',
@@ -113,6 +118,16 @@ describe('whereItRuns', () => {
     lastError: null,
     ...over,
   });
+  const tries = (n: number, over: Partial<WhereRun> = {}) =>
+    Array.from({ length: n }, (_, i) =>
+      run({
+        id: `try-${i + 1}`,
+        state: 'failed',
+        lastError: `failed try ${i + 1}`,
+        createdAt: `2027-01-01T10:0${i}:00.000Z`,
+        ...over,
+      }),
+    );
 
   it('never live: the drawn words', () => {
     const { cards, everLive } = whereItRuns(base);
@@ -142,6 +157,34 @@ describe('whereItRuns', () => {
       .cards[0];
     expect(failed?.chip).toEqual({ label: 'Failed', tone: 'red' });
     expect(failed?.rows?.[0]?.reason).toBe('port taken');
+  });
+
+  it('eight failed tries of one branch give one row, the newest', () => {
+    const c = whereItRuns({ ...base, runs: tries(8) }).cards[0];
+    expect(c?.rows).toHaveLength(1);
+    expect(c?.rows?.[0]).toMatchObject({ key: 'try-8', state: 'failed', reason: 'failed try 8' });
+    expect(c?.chip.label).toBe('Failed');
+  });
+
+  it('a Try again that is starting takes the place of the failed tries', () => {
+    const again = run({ id: 'again', state: 'starting', createdAt: '2027-01-01T11:00:00.000Z' });
+    const rows = whereItRuns({ ...base, runs: [...tries(3), again] }).cards[0]?.rows;
+    expect(rows?.map((r) => [r.key, r.state])).toEqual([['again', 'starting']]);
+  });
+
+  it('failed runs of another branch, computer or card keep their own rows', () => {
+    const runs = [
+      ...tries(2),
+      run({
+        id: 'other-branch',
+        state: 'failed',
+        sources: [{ repoId: 'repo1', repoName: 'shop', branch: 'dev', commit: null }],
+      }),
+      run({ id: 'other-computer', state: 'failed', workstationId: 'w2' }),
+      run({ id: 'other-card', state: 'failed', cardId: 'c2', cardRef: 'PAW-2' }),
+    ];
+    const rows = whereItRuns({ ...base, runs }).cards[0]?.rows;
+    expect(rows?.map((r) => r.key).sort()).toEqual(['other-branch', 'other-card', 'other-computer', 'try-2']);
   });
 
   it('a test site and a live site', () => {

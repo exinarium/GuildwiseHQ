@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type {
   RebaseErrorInfo,
   RunDockerOff,
+  RunDockerPart,
   RunEndReason,
   RunEnvState,
   RunPlan,
@@ -87,6 +88,8 @@ export interface EnvState {
   allowDocker: boolean;
   /** Why Docker is not allowed (the switches that are off). Absent on environments saved by an older runner. */
   dockerOff?: RunDockerOff[];
+  /** The first step or service refused because Docker is not allowed (shown on the run panel). */
+  dockerRefused?: RunDockerPart;
   /** The project's "Build guide" setting: absolute paths that replace the discovery of BUILD.md. */
   buildGuides?: string[];
   state: RunEnvState;

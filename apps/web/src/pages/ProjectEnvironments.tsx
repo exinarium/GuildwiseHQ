@@ -135,11 +135,13 @@ function EnvironmentsBody({
     next.delete('commit');
     setParams(next, { replace: true });
   }, [params, setParams]);
-  // the address may end in an anchor (#places, #start-steps)
+  // the address may end in an anchor (#places, #start-steps, #run-technical: a folded section is opened)
   useEffect(() => {
     if (!s) return;
     const id = window.location.hash.slice(1);
-    if (id) document.getElementById(id)?.scrollIntoView({ block: 'start' });
+    const el = id ? document.getElementById(id) : null;
+    if (el instanceof HTMLDetailsElement) el.open = true;
+    el?.scrollIntoView({ block: 'start' });
   }, [s]);
 
   const items = useMemo(() => (s ? allEnvironments(s) : []), [s]);

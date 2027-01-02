@@ -501,7 +501,12 @@ import {
   isRequestShift,
   routeDevopsShift,
 } from './policy/devops-route.ts';
-import { daemonSocket, missingDockerSocket, pingDockerDaemon } from './policy/docker-env.ts';
+import {
+  daemonSocket,
+  dockerUnavailableFor,
+  missingDockerSocket,
+  pingDockerDaemon,
+} from './policy/docker-env.ts';
 import { envPlanHold } from './policy/env-plan.ts';
 import {
   beyondCeiling,
@@ -1735,6 +1740,7 @@ export class Runner {
         };
       },
       dockerUnavailable: () => this.dockerUnavailableReason(),
+      dockerSetUpWithout: () => this.authority.policy().docker === 'none',
       heldRequestIds: () =>
         this.approvals
           .list()
@@ -6231,11 +6237,7 @@ export class Runner {
 
   /** Why DevOps has no Docker on this computer (the local ceiling, or no daemon for the policy), or null. */
   private dockerUnavailableReason(): string | null {
-    const p = this.authority.policy();
-    if (!p.ceiling.docker)
-      return 'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
-    if (!daemonSocket(p, process.getuid?.() ?? null)) return 'no Docker daemon was found on this computer';
-    return null;
+    return dockerUnavailableFor(this.authority.policy(), process.getuid?.() ?? null);
   }
 
   /** `ci.run`: the CI executor with the sandbox launch, the job secrets (grant + local yes) and a test Postgres per job. */

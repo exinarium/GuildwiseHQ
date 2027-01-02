@@ -13,10 +13,12 @@ import {
   isLiveRunState,
   isOrgManager,
   isSafeGitRef,
+  planDockerParts,
   type RestartRunRequest,
   RUN_STOP_TIMEOUT_REASON,
   RUN_WORKTREE_KEEP_HOURS,
   RunDockerAccessSchema,
+  RunDockerPartSchema,
   type RunEnvironmentDto,
   type RunnerToServerOf,
   type RunPlan,
@@ -179,6 +181,8 @@ async function toDto(
     canRetry: manage && r.state === 'failed' && r.purpose === 'manual',
     canDismiss: manage && (r.state === 'failed' || r.state === 'stopped') && r.dismissed_at == null,
     docker: r.docker ? (RunDockerAccessSchema.safeParse(r.docker).data ?? null) : null,
+    dockerUse: r.docker_use ? (RunDockerPartSchema.array().max(40).safeParse(r.docker_use).data ?? []) : [],
+    dockerRefused: r.docker_refused ? (RunDockerPartSchema.safeParse(r.docker_refused).data ?? null) : null,
     origin: manual && ['branch', 'try', 'try_keep'].includes(r.origin) ? r.origin : null,
     stopCause: r.stop_cause ?? null,
     stopProblem,
@@ -219,7 +223,7 @@ export async function listRuns(
         AND ($6::boolean IS NOT TRUE OR e.state NOT IN ('stopped','failed')
              OR (e.state = 'failed' AND e.purpose = 'manual' AND e.dismissed_at IS NULL AND e.created_at > $7)
              OR (e.state = 'failed' AND e.stop_timed_out_at IS NOT NULL AND e.dismissed_at IS NULL AND e.created_at > $7))
-      ORDER BY e.created_at DESC, e.id LIMIT 100`,
+      ORDER BY (e.state NOT IN ('stopped','failed')) DESC, e.created_at DESC, e.id LIMIT 100`,
     [
       visible,
       userId,
@@ -268,7 +272,37 @@ export async function dismissRun(
   return getRun(ctx, user.id, id);
 }
 
-/** "Try again": a failed manual environment is started anew with the same repositories, branches and services. */
+/**
+ * "Dismiss" for a group of tries: every id must be an ended environment the user may manage, else nothing is dismissed.
+ * Only the ids sent are touched.
+ */
+export async function dismissRuns(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  ids: string[],
+): Promise<{ ids: string[] }> {
+  const unique = [...new Set(ids)];
+  await withAppendTx(ctx.pool, async (tx) => {
+    for (const id of unique) {
+      const r = await loadEnv(tx, user.id, id, true);
+      if (!(await mayManage(tx, user.id, r))) throw notFound('environment not found');
+      if (!['failed', 'stopped'].includes(r.state))
+        throw conflict('still_running', 'one of these environments still runs: stop it first');
+    }
+    await exec(
+      tx,
+      'UPDATE run_environments SET dismissed_at = COALESCE(dismissed_at, $2) WHERE id = ANY($1::uuid[])',
+      [unique, ctx.clock.now()],
+    );
+  });
+  for (const id of unique) ctx.services.browser.runChanged(id);
+  return { ids: unique };
+}
+
+/**
+ * "Try again": a failed manual environment is started anew with the same repositories, branches and services. The
+ * failed one stays (undismissed): the lists show it among the earlier tries of the new one.
+ */
 export async function retryRun(ctx: Ctx, user: AuthSession['user'], id: string): Promise<RunEnvironmentDto> {
   const r = await loadEnv(ctx.pool, user.id, id);
   if (!(await mayManage(ctx.pool, user.id, r))) throw notFound('environment not found');
@@ -282,11 +316,6 @@ export async function retryRun(ctx: Ctx, user: AuthSession['user'], id: string):
     sources: sources.map((s) => ({ repoId: s.repoId, branch: s.branch })),
     ...((r.services ?? []).length ? { services: r.services } : {}),
   });
-  await exec(ctx.pool, 'UPDATE run_environments SET dismissed_at = COALESCE(dismissed_at, $2) WHERE id=$1', [
-    id,
-    ctx.clock.now(),
-  ]);
-  ctx.services.browser.runChanged(id);
   return fresh;
 }
 
@@ -709,8 +738,9 @@ export async function startRunIn(
   await exec(
     tx,
     `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,
-        requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, origin, touched_at, started_at)
-     VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14,$15,$10,$10)`,
+        requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, origin, touched_at, started_at,
+        docker_use)
+     VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14,$15,$10,$10,$16::jsonb)`,
     [
       envId,
       project.org_id,
@@ -727,6 +757,7 @@ export async function startRunIn(
       replayPlanRow?.id ?? null,
       replayPlanRow?.version ?? null,
       origin,
+      replay ? JSON.stringify(planDockerParts(replay.plan)) : null,
     ],
   );
   let requestId: string | null = null;
@@ -1257,6 +1288,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
               stopped_at = CASE WHEN $8::boolean THEN $6 ELSE stopped_at END,
               stop_reason = CASE WHEN $8::boolean THEN $9::text ELSE stop_reason END,
               docker = COALESCE($10::jsonb, docker),
+              docker_refused = COALESCE(docker_refused, $13::jsonb),
               stop_problem = CASE WHEN $8::boolean THEN $11::jsonb ELSE stop_problem END,
               waiting_for = CASE WHEN $2::text = 'queued' THEN $12::jsonb ELSE NULL END,
               queued_at = CASE WHEN $2::text = 'queued' THEN COALESCE(queued_at, $6) ELSE NULL END,
@@ -1277,6 +1309,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
         msg.docker ? JSON.stringify(msg.docker) : null,
         state === 'failed' && msg.stopProblem ? JSON.stringify(msg.stopProblem) : null,
         state === 'queued' && msg.waitingFor ? JSON.stringify(msg.waitingFor) : null,
+        msg.dockerRefused ? JSON.stringify(msg.dockerRefused) : null,
       ],
     );
     const events: AppendInput[] = [];
@@ -1485,11 +1518,11 @@ export async function applyRunPlanSaved(
     ],
     { tx },
   );
-  await exec(tx, 'UPDATE run_environments SET plan_id=$2, plan_version=$3 WHERE id=$1', [
-    r.id,
-    planId,
-    version,
-  ]);
+  await exec(
+    tx,
+    'UPDATE run_environments SET plan_id=$2, plan_version=$3, docker_use=$4::jsonb WHERE id=$1',
+    [r.id, planId, version, JSON.stringify(planDockerParts(plan.data))],
+  );
 }
 
 /** `command.result` of `run.start`: a refusal ends the environment as failed. */

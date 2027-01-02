@@ -1,6 +1,7 @@
 import {
   AnswerProposalRequestSchema,
   ConfirmSuiteRequestSchema,
+  DismissRunsRequestSchema,
   ExtendRunRequestSchema,
   IdParamsSchema,
   PlanConsentRequestSchema,
@@ -31,6 +32,7 @@ import {
 import {
   closeRunPanel,
   dismissRun,
+  dismissRuns,
   extendRun,
   getRun,
   getRunSettings,
@@ -117,6 +119,11 @@ export function runRoutes(ctx: Ctx) {
         return { environment };
       },
     );
+
+    app.post('/api/runs/dismiss', { schema: { body: DismissRunsRequestSchema } }, async (req) => {
+      const s = await requireUser(ctx, req);
+      return dismissRuns(ctx, s.user, req.body.ids);
+    });
 
     app.post('/api/runs/:id/dismiss', { schema: { params: IdParamsSchema } }, async (req) => {
       const s = await requireUser(ctx, req);
