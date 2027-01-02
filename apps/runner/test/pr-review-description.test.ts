@@ -12,6 +12,7 @@ import { type StagedCase, stageCase, stageRoot } from '../src/review/benchmark/s
 import { forgeIntent, PrReviewCommands } from '../src/review/pr-review-commands.ts';
 import { MemoryReviewerTokenStore } from '../src/review/reviewer-tokens.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 import { scriptedReviewer } from './helpers/scripted-reviewer.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
@@ -27,6 +28,8 @@ class FakeExec implements Executor {
   async run(cmd: string, args: string[], _opts?: ExecOptions): Promise<ExecResult> {
     const line = [cmd, ...args].join(' ');
     this.calls.push(line);
+    const badJson = /(^|\/)gh$/.test(cmd) ? ghJsonFieldError(args) : null;
+    if (badJson) return badJson;
     for (const [re, r] of this.rules) if (re.test(line)) return { exitCode: 0, stdout: '', stderr: '', ...r };
     return { exitCode: 127, stdout: '', stderr: 'not found' };
   }

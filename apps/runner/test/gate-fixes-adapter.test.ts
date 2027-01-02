@@ -163,7 +163,8 @@ describe('F4: a working @mention commits in the card worktree', () => {
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Ada');
     const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
-    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
+    // Claude Code's own sandbox rules for the card's git dir: the mention stays on that launch path
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths, { agentBox: false }));
     process.env.AOM_CLAUDE_SMOKE = '1';
     const s = await adapter.startChat({
       chatId: 'c1',

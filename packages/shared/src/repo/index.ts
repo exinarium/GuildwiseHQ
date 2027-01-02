@@ -188,5 +188,7 @@ export const RepoMoveToHostResultSchema = z.object({
   pushed: z.object({ branches: z.array(z.string()), tags: z.number() }).optional(),
   step: z.enum(['create', 'push', 'verify', 'switch']).optional(),
   error: z.string().optional(),
+  /** Set when the repository is on GitHub but the move did not finish (`created_not_copied`). */
+  code: z.string().max(40).optional(),
 });
 export type RepoMoveToHostResult = z.infer<typeof RepoMoveToHostResultSchema>;

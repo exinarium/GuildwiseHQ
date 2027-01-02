@@ -78,7 +78,8 @@ async function record(name: string) {
     : (name.split('-').find((x) => ['builder', 'reviewer', 'tester'].includes(x)) ?? 'builder');
   const sandbox = await ensureSandbox(paths, A, 'Ada');
   const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
-  const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
+  // the recorded policy is the one of Claude Code's own sandbox: the session stays on that launch path
+  const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths, { agentBox: false }));
   const cwd = join(paths.root, 'worktrees', 'P4-98eeafb0', 'P4-3');
   mkdirSync(cwd, { recursive: true });
   const readDir = join(paths.root, 'worktrees', 'P4-98eeafb0', 'P4-4');

@@ -143,6 +143,12 @@ const realDir = (p: string): string | null => {
 };
 
 /**
+ * How an agent box binds the working folder: a path-limited role's write scope (the folder read-only except the scope), the
+ * whole folder writable, or the whole folder read-only.
+ */
+export type AgentCwdMode = { kind: 'scope'; scope: WriteScope } | { kind: 'writable' } | { kind: 'readOnly' };
+
+/**
  * The mount plan of a path-limited Claude Code session: the working folder read-only except the write scope, the agent's
  * home, scratch, tmp and the box's own Claude config dir writable (the login stays outside the box; the agent's shared config
  * dir is not bound at all),
@@ -150,7 +156,10 @@ const realDir = (p: string): string | null => {
  */
 export function scopedClaudeSandbox(i: {
   cwd: string;
-  writeScope: WriteScope;
+  /** How the working folder is bound: only the write scope writable, all of it, or none of it. */
+  cwdMode: AgentCwdMode;
+  /** The role moves its own branch (the builder): otherwise the worktree's HEAD is read-only in the box. */
+  movesBranch?: boolean;
   /** `configDir` is the box's own (`openScopedConfigDir`). */
   sandbox: { home: string; scratch: string; tmp: string; configDir: string; cacheRoot?: string };
   /** The session's own settings folder inside it (settings, MCP config, guard files): read-only in the box. */
@@ -173,8 +182,8 @@ export function scopedClaudeSandbox(i: {
   const node = realDir(process.execPath);
   return {
     cwd: i.cwd,
-    readOnlyCwd: false,
-    writeScope: i.writeScope,
+    readOnlyCwd: i.cwdMode.kind === 'readOnly',
+    ...(i.cwdMode.kind === 'scope' ? { writeScope: i.cwdMode.scope } : {}),
     home: i.sandbox.home,
     scratch: i.sandbox.scratch,
     tmp: i.sandbox.tmp,
@@ -196,6 +205,7 @@ export function scopedClaudeSandbox(i: {
     ...(i.scopedVaults?.length ? { scopedVaults: i.scopedVaults } : {}),
     gitDirs: i.gitDirs,
     mayCommit: i.mayCommit,
+    ...(i.movesBranch ? {} : { fenceHead: true }),
     ...(i.ipcSocket ? { ipcSocket: i.ipcSocket } : {}),
     ...(i.nugetFallbackDir ? { nugetFallbackDir: i.nugetFallbackDir } : {}),
     ...(i.linux ? { dotnetShmDir: i.linux.dotnetShmDir, pnpmLockDirs: i.linux.pnpmLockDirs } : {}),

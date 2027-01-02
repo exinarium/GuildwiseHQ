@@ -1,5 +1,5 @@
 import type { Recommendation, RoleUpdate } from '@aom/shared';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   useApplyRecommendation,
@@ -51,6 +51,15 @@ export function RecommendationList({
   const [done, setDone] = useState<Record<string, { effect: string; deskItemId: string | null }>>({});
   // An applied recommendation disappears from the server's list at once: keep showing it with its outcome.
   const [applied, setApplied] = useState<Record<string, Recommendation>>({});
+  // the timers that let the server's list win again; cleared when the list goes away
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const live = timers.current;
+    return () => {
+      for (const t of live) clearTimeout(t);
+      live.clear();
+    };
+  }, []);
   const shown = [
     ...recommendations,
     ...Object.values(applied).filter((a) => !recommendations.some((r) => r.id === a.id)),
@@ -99,14 +108,14 @@ export function RecommendationList({
                           setDone((d) => ({ ...d, [r.id]: res }));
                           setApplied((a) => ({ ...a, [r.id]: r }));
                           // keep the outcome on screen for a moment, then let the server's list win
-                          setTimeout(
-                            () =>
-                              setApplied((a) => {
-                                const { [r.id]: _gone, ...rest } = a;
-                                return rest;
-                              }),
-                            3000,
-                          );
+                          const t = setTimeout(() => {
+                            timers.current.delete(t);
+                            setApplied((a) => {
+                              const { [r.id]: _gone, ...rest } = a;
+                              return rest;
+                            });
+                          }, 3000);
+                          timers.current.add(t);
                         },
                       });
                     }}

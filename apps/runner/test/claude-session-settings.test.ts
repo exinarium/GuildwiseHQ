@@ -173,7 +173,8 @@ exit 0
     const paths = runnerPaths(join(t, 'data'));
     const sandbox = await ensureSandbox(paths, A, 'Ada');
     const cfg = ClaudeRuntimeConfigSchema.parse({ bin, sandbox: 'best_effort' });
-    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths));
+    // the own-sandbox launch path (Linux sessions otherwise run in the runner's box)
+    const adapter = new ClaudeCodeAdapter(cfg, paths, signedIn(cfg, paths, { agentBox: false }));
     const wt = (name: string) => {
       const d = join(paths.root, 'worktrees', 'P4-98eeafb0', name);
       mkdirSync(d, { recursive: true });

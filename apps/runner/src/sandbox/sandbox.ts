@@ -7,6 +7,9 @@ import { commitEnv } from '../git/identity.ts';
 import type { Logger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
 import { PNPM_NO_SWITCH_ENV } from '../toolchain/pnpm.ts';
+import { pycacheEnv } from './pycache-env.ts';
+
+export { pycacheEnv } from './pycache-env.ts';
 
 export interface Sandbox {
   agentId: string;
@@ -411,6 +414,7 @@ export function sandboxEnv(
     ...toolchainEnv,
     ...(sb.cacheRoot ? cacheEnv(sb.cacheRoot) : {}),
     ...dotnetEnv(sb.home),
+    ...pycacheEnv(sb.home),
     ...(identity ? commitEnv(identity) : {}),
     // read-only: packages already restored for the user are found without a download
     ...(nugetFallback ? { NUGET_FALLBACK_PACKAGES: nugetFallback } : {}),

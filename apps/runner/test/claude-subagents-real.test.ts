@@ -244,9 +244,13 @@ describe.skipIf(!enabled)('real Claude Code with native subagents (fake API, ski
       for await (const e of session.events()) events.push(e);
       const exit = events.at(-1);
       expect(exit).toMatchObject({ kind: 'exit', code: 0 });
-      // the ungranted type was refused by the guard, with its words, and never reached the runner
+      // the ungranted type was refused and never reached the runner: by the guard, with its words, or (under load) first
+      // by the deny rule of the session's settings, with Claude Code's own words
       const results = api.seen.toolResults;
-      expect(results[0]).toContain('not one of your delegation targets');
+      expect(results[0]).toMatch(
+        /not one of your delegation targets|Agent type 'general-purpose' has been denied by permission rule/,
+      );
+      expect(results[0]).not.toContain('SUB-REPLY');
       expect(asked.filter((a) => a.method === 'delegate.guard')).toEqual([
         expect.objectContaining({ name: 'rev', handle: 'agent:rev', toolUseId: 'toolu_second' }),
       ]);

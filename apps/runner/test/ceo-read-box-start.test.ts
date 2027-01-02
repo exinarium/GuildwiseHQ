@@ -50,6 +50,8 @@ exit 0
       oauthToken: 'sk-ant-oat-x',
     }),
     paths,
+    // the restricted profile's own settings (on Linux the session otherwise runs in the runner's box)
+    { agentBox: false },
   );
   const shift = async (tag: string, over: object = {}) => {
     const s: RuntimeSession = await adapter.start({

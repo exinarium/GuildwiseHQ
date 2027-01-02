@@ -11,6 +11,7 @@ export const BOOTSTRAP_ERROR_CODES = [
   'folder_exists',
   'create_refused',
   'clone_failed',
+  'created_not_copied',
   'download_failed',
   'checksum_failed',
   'tool_unsupported',
