@@ -128,6 +128,20 @@ describe('the Game files part', () => {
     expect(container.querySelector('[data-testid="game-files"]')).toBeNull();
   });
 
+  it('an answer without the lists (an older server) shows nothing and does not break the page', async () => {
+    files = {} as GameFilesDto;
+    const { container } = mount();
+    await waitFor(() => expect(calls('GET', BASE)).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(container.querySelector('[data-testid="game-files"]')).toBeNull();
+    files = { fromFiles: true } as GameFilesDto;
+    cleanup();
+    const again = mount();
+    await waitFor(() => expect(calls('GET', BASE)).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(again.container.querySelector('[data-testid="game-files"]')).toBeNull();
+  });
+
   it('lists each upload with when, who, kind, file count and state', async () => {
     files.versions = [
       {

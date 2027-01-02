@@ -81,7 +81,7 @@ function VersionRow({ v }: { v: GameFileVersionDto }) {
 export function GameFilesPart({ projectId }: { projectId: string }) {
   const q = useGameFiles(projectId);
   const [open, setOpen] = useState(false);
-  if (!q.data?.fromFiles) return null;
+  if (!q.data?.fromFiles || !Array.isArray(q.data.versions)) return null;
   const busy = q.data.versions.some((v) => v.state === 'adding');
   return (
     <section data-testid="game-files" className="rounded-card border border-line bg-surface p-4">

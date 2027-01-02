@@ -19,7 +19,8 @@ export function useGameFiles(projectId: string) {
   return useQuery({
     queryKey: ['game-files', projectId],
     queryFn: () => get<GameFilesDto>(base(projectId), GameFilesDtoSchema),
-    refetchInterval: (q) => (q.state.data?.versions.some((v) => v.state === 'adding') ? 15_000 : false),
+    // an answer that does not match the schema is logged and passed on as it is: never assume its lists
+    refetchInterval: (q) => (q.state.data?.versions?.some((v) => v.state === 'adding') ? 15_000 : false),
   });
 }
 
