@@ -1,14 +1,14 @@
 import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, request, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
-import { q, waitFor } from '../support/db.ts';
+import { q, TEST_OR_LATER, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, HR, HRGUEST, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 import { openDeskItem } from '../support/ui.ts';
 
 // M9: HR board, track record, metrics, recommendations (docs/PLAN.md M9 AC). One owner with a mock runner, a builder on
-// Opus and a reviewer, project HRB on the toy repo. Cards stop at the Test queue (no tester is hired), so every number
-// below is the track record of build and review shifts only. Refs are deterministic because cards are created in order.
+// Opus and a reviewer, project HRB on the toy repo. Cards reach Test and the reviewer tests them (no tester is hired), so
+// the numbers below count cards built and approved; the reviewer's test shifts add no build or review shift. Refs are deterministic because cards are created in order.
 test.describe.configure({ mode: 'serial' });
 
 const HOME = paths.runnerHome('hr');
@@ -54,12 +54,12 @@ const cardRow = async (ref: string) =>
       ref,
     ])
   )[0];
-/** The card reached the Test queue: built and approved by the reviewer. */
+/** The card reached Test: built and approved by the reviewer. With no tester hired the reviewer tests, so it may have moved on. */
 const inTest = (ref: string) =>
   waitFor(
-    `${ref} in the test queue`,
+    `${ref} at Test or later`,
     () => cardRow(ref),
-    (c) => c?.stage === 'test' && c.status === 'queued',
+    (c) => c !== undefined && TEST_OR_LATER.includes(c.stage) && c.status !== 'claimed',
     120_000,
   );
 
